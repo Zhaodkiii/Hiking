@@ -1,0 +1,50 @@
+# Secrets（含密钥，切勿提交）
+.env
+apns_keys/
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+
+# Database backups（本地数据库备份，切勿提交）
+数据库备份/
+
+# Uploaded/generated files
+media/
+staticfiles/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Django
+db.sqlite3
+
+# Celery/beat
+celerybeat-schedule
+
+# Runtime process control
+run/
+scripts/**/.pids/
+
+
+# Logs
+logs/
+logs/*.log
+logs/*.log.*
+logs/*.stdout.log
+logs/*.stderr.log
+
+# Redis dump
+dump.rdb
+
+# Local temp artifacts
+tmp/
+
+# Editor swap
+*.swp
+*~

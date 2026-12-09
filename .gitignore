@@ -1,0 +1,12 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.local-run/
+DerivedData/
+build/
+dist/
+node_modules/
+.venv/
+__pycache__/
+*.tsbuildinfo
