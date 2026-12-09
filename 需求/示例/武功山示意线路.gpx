@@ -1,0 +1,32 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Hiking">
+  <metadata>
+    <name>武功山示意线路（虚构数据，勿用于导航）</name>
+  </metadata>
+  <wpt lat="27.4621" lon="114.1713">
+    <ele>1535</ele>
+    <name>示意观察点</name>
+  </wpt>
+  <trk>
+    <name>武功山示意线路（虚构数据，勿用于导航）</name>
+    <trkseg>
+      <trkpt lat="27.4612" lon="114.1701">
+        <ele>1510</ele>
+      </trkpt>
+      <trkpt lat="27.4621" lon="114.1713">
+        <ele>1535</ele>
+      </trkpt>
+      <trkpt lat="27.4627" lon="114.1725">
+        <ele>1560</ele>
+      </trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="27.4633" lon="114.1732">
+        <ele>1578</ele>
+      </trkpt>
+      <trkpt lat="27.4642" lon="114.1744">
+        <ele>1602</ele>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>

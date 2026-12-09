@@ -1,0 +1,381 @@
+import SwiftUI
+import CoreLocation
+import MapKit
+
+private enum RecordingSheet: String, Identifiable {
+    case activity, finish, gps, history, routes
+    var id: Self { self }
+}
+
+struct HikingRecordingView: View {
+    @ObservedObject var session: HikingRecordingSession
+    let onClose: () -> Void
+
+    private static let low = PresentationDetent.height(80)
+    private static let middle = PresentationDetent.fraction(0.40)
+    private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
+    private let lime = Color(red: 0.57, green: 1, blue: 0.43)
+    @State private var detent = low
+    @State private var drawerOpen = false
+    @State private var closing = false
+    @State private var referenceError: String?
+    @State private var sheet: RecordingSheet?
+    @State private var savedRecord: HikingSavedRecord?
+    @State private var editingFinishActivity = false
+    @Environment(\.scenePhase) private var scene
+    @AppStorage("hiking.recording.screenOn") private var screenOn = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let inset: CGFloat = detent == Self.low ? 86 : detent == Self.middle ? geo.size.height * 0.40 : geo.size.height
+            HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
+                             bottomInset: inset, location: session.location, segments: session.segments,
+                             reference: session.referenceSegments, referenceID: session.referenceRecordID,
+                             onRequestLocation: session.requestMapLocation, onClose: close)
+        }
+        .preferredColorScheme(.light)
+        .onAppear {
+            closing = false
+            drawerOpen = true
+            updateScreen()
+        }
+        .sheet(isPresented: $drawerOpen, onDismiss: {
+            if closing { onClose() }
+        }) {
+            VStack(spacing: 0) {
+                if detent == Self.low {
+                    compactCard
+                } else {
+                    ScrollView {
+                        expandedContent.padding(.horizontal, 20).padding(.top, 10)
+                    }
+                    footer
+                }
+            }
+            .padding(.top, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .presentationDetents([Self.low, Self.middle, .large], selection: $detent)
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.resizes)
+            .presentationBackgroundInteraction(.enabled(upThrough: Self.middle))
+            .interactiveDismissDisabled()
+            .presentationCornerRadius(28)
+            .presentationBackground(.white)
+            .preferredColorScheme(.light)
+            .foregroundStyle(ink)
+            .tint(ink)
+            .sheet(item: $sheet) { item in
+                sheetContent(item).presentationCornerRadius(26).preferredColorScheme(.light)
+            }
+        }
+        .onChange(of: screenOn) { updateScreen() }
+        .onChange(of: session.phase) { updateScreen() }
+        .onChange(of: scene) { updateScreen() }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private func close() {
+        closing = true
+        drawerOpen = false
+    }
+
+    private func updateScreen() {
+        UIApplication.shared.isIdleTimerDisabled = screenOn && session.phase == .recording && scene == .active
+    }
+
+    private var distance: String { String(format: "%.2f", session.distanceMeters / 1000) }
+    private var climb: String { String(Int(session.ascentMeters.rounded())) }
+
+    private func duration(_ seconds: Int) -> String {
+        seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60) :
+                          String(format: "%d:%02d", seconds/60, seconds%60)
+    }
+
+    private var clock: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Text(duration(session.seconds)).monospacedDigit()
+        }
+    }
+
+    private var compactCard: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation { detent = Self.middle }
+            } label: {
+                HStack(spacing: 12) {
+                    clock.font(.system(size: 23, weight: .medium))
+                    if !session.canResume { Divider().frame(height: 26) } else { Spacer(minLength: 0) }
+                    inlineStat(distance, "km", size: session.canResume ? 28 : 23)
+                    if session.canResume { Spacer(minLength: 0); inlineStat(climb, "m", size: 23) }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("recording.drawer")
+            if !session.canResume {
+                Spacer(minLength: 0)
+                Button(action: start) {
+                    HStack(spacing: 5) { Image(systemName: "location.fill"); Text("开始") }
+                        .font(.headline).lineLimit(1).fixedSize()
+                        .padding(.horizontal, 16).frame(minWidth: 94, minHeight: 45)
+                        .background(lime, in: Capsule())
+                }.buttonStyle(.plain).accessibilityIdentifier("recording.start")
+            }
+        }.padding(.horizontal, 22).frame(minHeight: 50)
+    }
+
+    private func inlineStat(_ value: String, _ unit: String, size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(value).font(.system(size: size, weight: .medium)).monospacedDigit()
+            Text(unit).font(.caption.weight(.semibold))
+        }
+    }
+
+    private var expandedContent: some View {
+        VStack(spacing: 18) {
+            HStack {
+                VStack(spacing: 4) { clock.font(.title2); Text("时间").font(.caption).foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity)
+                stat(distance, "距离 · km")
+                stat(climb, "爬升 · m")
+            }
+            if let message = session.locationMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if session.canResume {
+                if session.altitudeMeters == nil {
+                    Text("暂无海拔数据").font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    let altitude = session.altitudeMeters.map { "\(Int($0.rounded())) m" } ?? "—"
+                    stat(altitude, "当前海拔", size: 19)
+                    stat("\(Int(session.descentMeters.rounded())) m", "累计下降", size: 19)
+                }.padding(.vertical, 12).background(Color(white: 0.96), in: RoundedRectangle(cornerRadius: 14))
+                if detent == .large {
+                    let speed = session.speedMetersPerSecond
+                    let pace = speed.flatMap { $0 > 0 ? duration(Int(1000 / $0)) : nil }
+                    HStack {
+                        stat(speed.map { String(format: "%.1f", $0 * 3.6) } ?? "—", "速度 · km/h")
+                        stat(pace ?? "—", "配速 · /km")
+                    }
+                }
+            }
+            if !session.canResume || detent == .large {
+                VStack(spacing: 2) {
+                    row("figure.hiking", "活动类型", session.activity) { sheet = .activity }
+                    let reference = session.records.first { $0.id == session.referenceRecordID }
+                    row("map", "参考线路", reference.map { "\($0.activity) · \($0.startedAt.formatted(date: .abbreviated, time: .omitted))" } ?? "选择") { sheet = .routes }
+                    if detent == .large {
+                        row("clock.arrow.circlepath", "本地徒步记录", "\(session.records.count)") { sheet = .history }
+                        Toggle("记录时保持亮屏", isOn: $screenOn).padding(.vertical, 6)
+                        row("chevron.down", "收起记录页面", "", action: close)
+                    }
+                }
+            }
+        }.padding(.bottom, 8)
+    }
+
+    private func stat(_ value: String, _ label: String, size: CGFloat = 24) -> some View {
+        VStack(spacing: 4) {
+            Text(value).monospacedDigit().font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+    }
+
+    private func row(_ icon: String, _ title: String, _ detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 22)
+                Text(title)
+                Spacer()
+                Text(detail).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.bold())
+            }.font(.subheadline.weight(.medium)).frame(minHeight: 46).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if !session.canResume {
+                pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
+            } else {
+                Menu {
+                    Button("更改活动类型", systemImage: "figure.hiking") { sheet = .activity }
+                    Button("选择参考线路", systemImage: "map") { sheet = .routes }
+                    Button("GPS 详情", systemImage: "location") { sheet = .gps }
+                    Button("本地徒步记录", systemImage: "clock.arrow.circlepath") { sheet = .history }
+                    Toggle("记录时保持亮屏", isOn: $screenOn)
+                    Button("收起记录页面", systemImage: "chevron.down", action: close)
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 48, height: 48)
+                        .background(Color(white: 0.91), in: Circle())
+                }.accessibilityLabel("更多操作")
+                if session.phase == .paused {
+                    pill("恢复", color: lime, labelColor: ink, id: "recording.resume", action: session.resume)
+                    pill("结束", id: "recording.finish") { sheet = .finish }
+                } else { pill("暂停", id: "recording.pause", action: session.pause) }
+            }
+        }.padding(.horizontal, 18).padding(.vertical, 6)
+    }
+
+    private func start() {
+        session.start()
+        if session.phase == .recording { detent = Self.low }
+        else { detent = Self.middle }
+    }
+
+    private func pill(_ title: String, color: Color? = nil, labelColor: Color = .white, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(labelColor)
+                .frame(maxWidth: .infinity).frame(height: 48).background(color ?? ink, in: Capsule())
+        }.buttonStyle(.plain).accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder private func sheetContent(_ item: RecordingSheet) -> some View {
+        switch item {
+        case .activity:
+            TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
+        case .finish:
+            if let savedRecord {
+                HikingCompletionFlow(session: session, record: savedRecord) {
+                    self.savedRecord = nil
+                    sheet = nil
+                }
+                .presentationDetents([.large])
+                .interactiveDismissDisabled()
+            } else {
+                finishConfirmation
+            }
+        case .gps:
+            VStack(spacing: 18) {
+                Image(systemName: "location.circle").font(.largeTitle)
+                Text("GPS 详情").font(.title2.bold())
+                if let location = session.location {
+                    Text(String(format: "%.5f°, %.5f°", location.coordinate.latitude, location.coordinate.longitude))
+                        .font(.body.monospacedDigit())
+                    Text("水平精度 ±\(Int(location.horizontalAccuracy.rounded())) 米").font(.subheadline)
+                } else { Text(session.locationMessage ?? "尚未收到有效的定位点。").font(.subheadline) }
+                pill("返回地图", id: "recording.gps.close") { sheet = nil }
+            }.padding(24).presentationDetents([.height(280), .large])
+        case .history:
+            NavigationStack {
+                HikingHistoryView(session: session)
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { sheet = nil } } }
+            }.presentationDetents([.large])
+        case .routes:
+            NavigationStack {
+                List {
+                    Button {
+                        session.selectReference(nil)
+                        sheet = nil
+                    } label: {
+                        HStack {
+                            Text("自由记录")
+                            Spacer()
+                            if session.referenceRecordID == nil { Image(systemName: "checkmark") }
+                        }
+                    }
+                    Section("从本地记录选择") {
+                        let routes = session.records.filter { $0.pointCount > 1 }
+                        if routes.isEmpty {
+                            Text("本机暂无可用轨迹。可直接开始；保存一段含轨迹点的徒步记录后，即可作为参考线路。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        ForEach(routes, id: \.id) { record in
+                            Button {
+                                session.selectReference(record)
+                                if session.referenceRecordID == record.id {
+                                    sheet = nil
+                                    detent = Self.low
+                                }
+                                else { referenceError = session.locationMessage ?? "读取这条参考线路失败。" }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(record.activity).font(.headline)
+                                        Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
+                                        Text(String(format: "%.2f km", record.distanceMeters / 1000))
+                                    }.font(.subheadline)
+                                    Spacer()
+                                    if session.referenceRecordID == record.id { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    }
+                }.navigationTitle("参考线路")
+                    .alert("参考线路不可用", isPresented: Binding(
+                        get: { referenceError != nil },
+                        set: { if !$0 { referenceError = nil } }
+                    )) { Button("好") {} } message: {
+                        Text(referenceError ?? "")
+                    }
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { sheet = nil } } }
+            }.presentationDetents([.medium, .large])
+        }
+    }
+
+    private var finishConfirmation: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "checkmark.circle.fill").font(.title)
+            Text("结束这次活动？").font(.title.bold())
+            HStack {
+                stat("\(distance) km", "距离", size: 17)
+                stat("\(climb) m", "爬升", size: 17)
+                stat(duration(session.seconds), "用时", size: 17)
+            }
+            row("figure.hiking", session.activity, "") { editingFinishActivity = true }
+            if let message = session.locationMessage { Text(message).font(.footnote) }
+            VStack(spacing: 8) {
+                pill("结束并保存到本机", id: "recording.confirm") {
+                    if let record = session.finish() {
+                        savedRecord = record
+                        detent = Self.middle
+                    }
+                }
+                pill("恢复记录", color: Color(white: 0.94), labelColor: ink, id: "recording.resumeFromFinish") {
+                    session.resume()
+                    sheet = nil
+                }
+            }
+        }.padding(24).presentationDetents([.height(420), .large])
+            .sheet(isPresented: $editingFinishActivity) { TrailActivityPicker(selection: $session.activity) }
+    }
+}
+
+private struct TrailActivityPicker: View {
+    @Binding var selection: String
+    @State private var draft: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(selection: Binding<String>) {
+        _selection = selection
+        _draft = State(initialValue: selection.wrappedValue)
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text("选择活动类型").font(.title2.bold())
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").frame(width: 40, height: 40).background(.quaternary, in: Circle())
+                }.accessibilityLabel("关闭")
+            }
+            ForEach(["徒步", "步行"], id: \.self) { kind in
+                Button { draft = kind } label: {
+                    HStack {
+                        Image(systemName: kind == "徒步" ? "figure.hiking" : "figure.walk").frame(width: 32)
+                        Text(kind)
+                        Spacer()
+                        Image(systemName: draft == kind ? "checkmark.circle.fill" : "circle")
+                    }.frame(height: 48).contentShape(Rectangle())
+                }
+            }
+            Spacer()
+            Button {
+                selection = draft
+                dismiss()
+            } label: {
+                Text("保存").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
+                    .background(draft == selection ? Color(white: 0.94) : Color(red: 0.57, green: 1, blue: 0.43), in: Capsule())
+            }.disabled(draft == selection)
+        }.buttonStyle(.plain).padding(24).preferredColorScheme(.light)
+    }
+}

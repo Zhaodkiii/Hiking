@@ -1,0 +1,74 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "seg-1",
+      "properties": {
+        "kind": "track_segment",
+        "name": "武功山示意线路（虚构数据，勿用于导航）",
+        "sequence": 1
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            114.1701,
+            27.4612,
+            1510
+          ],
+          [
+            114.1713,
+            27.4621,
+            1535
+          ],
+          [
+            114.1725,
+            27.4627,
+            1560
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seg-2",
+      "properties": {
+        "kind": "track_segment",
+        "name": "武功山示意线路（虚构数据，勿用于导航）",
+        "sequence": 2
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            114.1732,
+            27.4633,
+            1578
+          ],
+          [
+            114.1744,
+            27.4642,
+            1602
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "wp-1",
+      "properties": {
+        "kind": "waypoint",
+        "name": "示意观察点"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          114.1713,
+          27.4621,
+          1535
+        ]
+      }
+    }
+  ]
+}

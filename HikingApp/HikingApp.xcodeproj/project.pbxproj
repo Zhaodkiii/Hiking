@@ -38,87 +38,6 @@
 			membershipExceptions = (
 				"Core/Utilities/Objective-C/PureLayout/LICENSE",
 				Info.plist,
-				Projects/Features/diagram/SwiftFlow/Animation/FlowAnimation.swift,
-				Projects/Features/diagram/SwiftFlow/Animation/PropertyAnimation.swift,
-				Projects/Features/diagram/SwiftFlow/Changes/EdgeChange.swift,
-				Projects/Features/diagram/SwiftFlow/Changes/NodeChange.swift,
-				Projects/Features/diagram/SwiftFlow/Document/EdgePathType.swift,
-				Projects/Features/diagram/SwiftFlow/Document/FlowDocument.swift,
-				Projects/Features/diagram/SwiftFlow/Document/FlowEdge.swift,
-				Projects/Features/diagram/SwiftFlow/Document/FlowNode.swift,
-				Projects/Features/diagram/SwiftFlow/Document/HandleDeclaration.swift,
-				Projects/Features/diagram/SwiftFlow/Document/HandleHitArea.swift,
-				Projects/Features/diagram/SwiftFlow/Document/HandlePosition.swift,
-				Projects/Features/diagram/SwiftFlow/Document/HandleType.swift,
-				Projects/Features/diagram/SwiftFlow/Document/Viewport.swift,
-				Projects/Features/diagram/SwiftFlow/EdgePaths/BezierEdgePath.swift,
-				Projects/Features/diagram/SwiftFlow/EdgePaths/EdgePath.swift,
-				Projects/Features/diagram/SwiftFlow/EdgePaths/SimpleBezierEdgePath.swift,
-				Projects/Features/diagram/SwiftFlow/EdgePaths/SmoothStepEdgePath.swift,
-				Projects/Features/diagram/SwiftFlow/EdgePaths/StraightEdgePath.swift,
-				Projects/Features/diagram/SwiftFlow/Interaction/ConnectionProposal.swift,
-				Projects/Features/diagram/SwiftFlow/Interaction/DropPhase.swift,
-				Projects/Features/diagram/SwiftFlow/Interaction/EdgeGeometry.swift,
-				Projects/Features/diagram/SwiftFlow/Interaction/FlowActiveInteraction.swift,
-				Projects/Features/diagram/SwiftFlow/Interaction/FlowFocusTarget.swift,
-				Projects/Features/diagram/SwiftFlow/Layout/AnyFlowLayoutAlgorithm.swift,
-				Projects/Features/diagram/SwiftFlow/Layout/FlowLayoutAlgorithm.swift,
-				Projects/Features/diagram/SwiftFlow/Layout/FlowLayoutContext.swift,
-				Projects/Features/diagram/SwiftFlow/Layout/FlowLayoutOptions.swift,
-				Projects/Features/diagram/SwiftFlow/Layout/FlowLayoutResult.swift,
-				Projects/Features/diagram/SwiftFlow/Layout/FlowLayoutScope.swift,
-				"Projects/Features/diagram/SwiftFlow/Layout/FlowStore+Layout.swift",
-				Projects/Features/diagram/SwiftFlow/LiveNode/FlowNodeRenderPhase.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/FlowNodeSnapshot.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNode.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeConfiguration.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeEnvironment.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeInteractionCoordinator.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeMountedViewSnapshotHost.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeMountedWindowSnapshotter.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeMountPolicy.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeOverlay.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodePosterContext.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodePosterPolicy.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodePreferenceKeys.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodePresentationState.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeScreenGeometry.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeSnapshotCaptureError.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeSnapshotFailure.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeSnapshotNormalizer.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeSnapshotQuality.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeWindowCapturing.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/LiveNodeWindowCropGeometry.swift,
-				Projects/Features/diagram/SwiftFlow/LiveNode/ScreenCaptureKitLiveNodeWindowCapturer.swift,
-				Projects/Features/diagram/SwiftFlow/Models/FlowSelectionMode.swift,
-				Projects/Features/diagram/SwiftFlow/Previews/FlowCanvasLivePreview.swift,
-				Projects/Features/diagram/SwiftFlow/Previews/FlowCanvasPreview.swift,
-				Projects/Features/diagram/SwiftFlow/Previews/LiveMapNode.swift,
-				Projects/Features/diagram/SwiftFlow/Protocols/ConnectionValidating.swift,
-				Projects/Features/diagram/SwiftFlow/Protocols/EdgePathCalculating.swift,
-				Projects/Features/diagram/SwiftFlow/Store/FlowConfiguration.swift,
-				Projects/Features/diagram/SwiftFlow/Store/FlowStore.swift,
-				Projects/Features/diagram/SwiftFlow/Styles/BackgroundStyle.swift,
-				Projects/Features/diagram/SwiftFlow/Styles/EdgeStyle.swift,
-				Projects/Features/diagram/SwiftFlow/Utilities/CGPointExtensions.swift,
-				Projects/Features/diagram/SwiftFlow/Utilities/DoubleTapDetector.swift,
-				Projects/Features/diagram/SwiftFlow/Utilities/FlowSelectionModifier.swift,
-				Projects/Features/diagram/SwiftFlow/Utilities/GeometryHelpers.swift,
-				Projects/Features/diagram/SwiftFlow/Utilities/HandleInfo.swift,
-				Projects/Features/diagram/SwiftFlow/Utilities/SelectionRect.swift,
-				Projects/Features/diagram/SwiftFlow/Views/AccessoryOverlay.swift,
-				Projects/Features/diagram/SwiftFlow/Views/CanvasHostView.swift,
-				Projects/Features/diagram/SwiftFlow/Views/CanvasHoverTrackingView.swift,
-				Projects/Features/diagram/SwiftFlow/Views/DefaultNodeContent.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowCanvas.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowDefaultPlaceholder.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowDragHandle.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowHandle.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowNodeDragHandle.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowNodeHandles.swift,
-				Projects/Features/diagram/SwiftFlow/Views/FlowSelectionContext.swift,
-				Projects/Features/diagram/SwiftFlow/Views/MiniMap.swift,
-				Projects/Features/diagram/SwiftFlow/Views/SelectionAccessoryLayerView.swift,
 			);
 			target = 85EA7EF12FFB252D00137E68 /* HikingApp */;
 		};
@@ -468,6 +387,7 @@
 					"$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/PureLayout",
 				);
 				INFOPLIST_FILE = HikingAppClient/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Hiking;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Allow camera access to take photos and videos.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow microphone access to record videos with sound.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving to Photos so captured and edited media can be stored on this device.";
@@ -484,7 +404,6 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
-				INFOPLIST_KEY_CFBundleDisplayName = "Hiking";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -523,6 +442,7 @@
 					"$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/PureLayout",
 				);
 				INFOPLIST_FILE = HikingAppClient/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Hiking;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Allow camera access to take photos and videos.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow microphone access to record videos with sound.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving to Photos so captured and edited media can be stored on this device.";
@@ -539,7 +459,6 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
-				INFOPLIST_KEY_CFBundleDisplayName = "Hiking";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -565,7 +484,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking.tests;
@@ -587,7 +506,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking.tests;

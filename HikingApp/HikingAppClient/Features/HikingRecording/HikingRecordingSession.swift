@@ -1,0 +1,317 @@
+import Combine
+import CoreLocation
+import Foundation
+
+enum TrailPhase { case ready, recording, paused }
+
+@MainActor
+final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
+    @Published private(set) var phase: TrailPhase = .ready
+    @Published var activity = "徒步" { didSet { savePreferences() } }
+    @Published private(set) var referenceRecordID: String?
+    @Published private(set) var referenceSegments: [[CLLocationCoordinate2D]] = []
+    @Published private(set) var records: [HikingSavedRecord] = []
+    @Published private(set) var location: CLLocation?
+    @Published private(set) var locationMessage: String?
+    @Published private(set) var segments: [[CLLocationCoordinate2D]] = []
+    @Published private(set) var distanceMeters = 0.0
+    @Published private(set) var ascentMeters = 0.0
+    @Published private(set) var descentMeters = 0.0
+    var canResume: Bool { phase != .ready }
+    var lastActivity: String? {
+        records.first.map { "\($0.activity) · \($0.seconds / 60) 分 \($0.seconds % 60) 秒" }
+    }
+    var seconds: Int { Int(elapsed) }
+    var speedMetersPerSecond: Double? {
+        guard phase == .recording, let location, location.speed >= 0,
+              abs(location.timestamp.timeIntervalSinceNow) <= 30 else { return nil }
+        return location.speed
+    }
+    var altitudeMeters: Double? {
+        guard let location, location.verticalAccuracy >= 0 else { return nil }
+        return location.altitude
+    }
+
+    private let manager: CLLocationManager
+    private(set) var store: HikingTrackStore?
+    private var header: HikingTrackHeader?
+    private var runStart: ContinuousClock.Instant?
+    private var baselineSeconds = 0.0
+    private var acceptFrom = Date.distantFuture
+    private var previous: CLLocation?
+    private var altitudeAnchor: Double?
+    private var checkpointTask: Task<Void, Never>?
+    private var pending: Request?
+    private enum Request { case map, start, resume }
+
+    private var elapsed: Double {
+        guard let runStart else { return baselineSeconds }
+        let d = runStart.duration(to: .now).components
+        return baselineSeconds + Double(d.seconds) + Double(d.attoseconds) * 1e-18
+    }
+
+    init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil) {
+        manager = locationManager
+        super.init()
+        manager.delegate = self
+        manager.activityType = .fitness
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = kCLDistanceFilterNone
+        manager.pausesLocationUpdatesAutomatically = false
+        do {
+            let database = try HikingTrackStore(directory: storeDirectory)
+            store = database
+            records = try database.records()
+            if let open = try database.unfinished() {
+                activity = open.activity
+                referenceRecordID = open.referenceID
+                if let ref = open.referenceID { referenceSegments = try database.segments(for: ref) }
+                segments = try database.segments(for: open.id)
+                header = open
+                baselineSeconds = open.seconds
+                updateMetrics(open)
+                phase = .paused
+                locationMessage = "上次活动已恢复。继续记录将开启新轨迹段。"
+            }
+        } catch { store = nil; storageError(error) }
+    }
+
+    func requestMapLocation() {
+        guard phase != .recording, pending == nil else { return }
+        request(.map)
+    }
+
+    func start() { guard phase == .ready else { return }; request(.start) }
+    func resume() { guard phase == .paused else { return }; request(.resume) }
+
+    private func request(_ action: Request) {
+        guard store != nil || action == .map else { locationMessage = "本地轨迹库无法打开，请检查可用空间并重新打开应用。"; return }
+        pending = action
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            locationMessage = "请允许定位，以显示位置和记录轨迹。"
+            manager.requestWhenInUseAuthorization()
+        case .authorizedAlways, .authorizedWhenInUse: activateRequest()
+        default: permissionDenied()
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: activateRequest()
+        case .denied, .restricted:
+            if phase == .recording || pending != nil { permissionDenied() }
+        default: break
+        }
+    }
+
+    private func permissionDenied() {
+        pending = nil
+        if phase == .recording { pause() }
+        locationMessage = "定位权限不可用。请在系统设置中为 Hiking 开启使用期间定位。"
+    }
+
+    private func activateRequest() {
+        guard let action = pending else { return }
+        pending = nil
+        locationMessage = manager.accuracyAuthorization == .reducedAccuracy
+            ? "当前只允许大致位置。请在系统设置中开启精确位置以记录步道。" : "等待定位信号…"
+        if action == .map { manager.requestLocation(); return }
+        guard let store else { return }
+        var h = header ?? HikingTrackHeader(activity: activity, referenceID: referenceRecordID)
+        if action == .resume { h.segment += 1 }
+        do {
+            try store.save(h)
+            if action == .start { segments = []; baselineSeconds = 0; updateMetrics(h) }
+            header = h
+            previous = nil
+            altitudeAnchor = nil
+            runStart = .now
+            acceptFrom = Date()
+            phase = .recording
+            #if !targetEnvironment(macCatalyst)
+            manager.allowsBackgroundLocationUpdates = true
+            manager.showsBackgroundLocationIndicator = true
+            #endif
+            manager.startUpdatingLocation()
+            checkpointTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    guard let self, self.phase == .recording else { return }
+                    self.checkpoint()
+                }
+            }
+        } catch { storageError(error) }
+    }
+
+    func pause() {
+        pending = nil
+        guard phase == .recording, var h = header else { return }
+        baselineSeconds = elapsed
+        runStart = nil
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        manager.stopUpdatingLocation()
+        #if !targetEnvironment(macCatalyst)
+        manager.allowsBackgroundLocationUpdates = false
+        #endif
+        phase = .paused
+        h.seconds = baselineSeconds
+        header = h
+        do { try store?.save(h) } catch { storageError(error) }
+    }
+
+    @discardableResult func finish() -> HikingSavedRecord? {
+        guard phase == .paused, var h = header, let store else { return nil }
+        h.seconds = baselineSeconds
+        h.endedAt = Date()
+        do {
+            try store.save(h)
+            let saved = HikingSavedRecord(id: h.id, activity: h.activity, startedAt: h.startedAt,
+                endedAt: h.endedAt ?? Date(), seconds: Int(h.seconds), distanceMeters: h.distance,
+                ascentMeters: h.ascent, descentMeters: h.descent, pointCount: segments.reduce(0) { $0 + $1.count })
+            header = nil
+            baselineSeconds = 0
+            phase = .ready
+            previous = nil
+            altitudeAnchor = nil
+            segments = []
+            referenceRecordID = nil
+            referenceSegments = []
+            distanceMeters = 0
+            ascentMeters = 0
+            descentMeters = 0
+            locationMessage = nil
+            records.insert(saved, at: 0)
+            return saved
+        } catch { storageError(error); return nil }
+    }
+
+    func selectReference(_ record: HikingSavedRecord?) {
+        guard let store else { return }
+        do {
+            let path = try record.map { try store.segments(for: $0.id) } ?? []
+            if record != nil && !path.contains(where: { $0.count >= 2 }) {
+                locationMessage = "这次活动没有可连成路线的轨迹段。"
+                return
+            }
+            if var h = header {
+                h.referenceID = record?.id
+                h.seconds = elapsed
+                try store.save(h)
+                header = h
+            }
+            referenceSegments = path
+            referenceRecordID = record?.id
+        } catch { storageError(error) }
+    }
+
+    func segments(for record: HikingSavedRecord) -> [[CLLocationCoordinate2D]] {
+        do { return try store?.segments(for: record.id) ?? [] } catch { storageError(error); return [] }
+    }
+
+    @discardableResult func delete(_ record: HikingSavedRecord) -> Bool {
+        guard let store else { return false }
+        do {
+            try store.delete(record.id)
+            if referenceRecordID == record.id {
+                referenceRecordID = nil
+                referenceSegments = []
+                header?.referenceID = nil
+            }
+            records = try store.records()
+            return true
+        } catch { storageError(error); return false }
+    }
+
+    private func checkpoint() {
+        guard var h = header, elapsed - h.seconds >= 14 else { return }
+        h.seconds = elapsed
+        do { try store?.save(h); header = h } catch { pause(); storageError(error) }
+    }
+
+    private func savePreferences() {
+        guard var h = header else { return }
+        h.activity = activity
+        h.referenceID = referenceRecordID
+        h.seconds = elapsed
+        do { try store?.save(h); header = h } catch { storageError(error) }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let now = Date()
+        let usable = locations.filter {
+            CLLocationCoordinate2DIsValid($0.coordinate) && $0.horizontalAccuracy >= 0 &&
+            $0.timestamp <= now.addingTimeInterval(2)
+        }.sorted { $0.timestamp < $1.timestamp }
+        if let latest = usable.last, now.timeIntervalSince(latest.timestamp) < 30 {
+            location = latest
+            locationMessage = latest.horizontalAccuracy > 50 ? "定位精度较低，暂不写入轨迹。" : nil
+        }
+        guard phase == .recording, var h = header, let store else { return }
+        var last = previous
+        var anchor = altitudeAnchor
+        var accepted: [(Int, CLLocation)] = []
+        for point in usable where point.timestamp >= acceptFrom && point.horizontalAccuracy <= 50 {
+            if let last {
+                let dt = point.timestamp.timeIntervalSince(last.timestamp)
+                guard dt > 0 else { continue }
+                let delta = point.distance(from: last)
+                if dt > 120 {
+                    h.segment += 1
+                    anchor = nil
+                } else {
+                    // Small jitter from stationary fixes must not accumulate into walking distance.
+                    let noise = max(3, min(12, min(last.horizontalAccuracy, point.horizontalAccuracy) * 0.5))
+                    guard delta >= noise, delta / dt < 15 else { continue }
+                    h.distance += delta
+                }
+            }
+            if point.verticalAccuracy >= 0, point.verticalAccuracy <= 15 {
+                if let base = anchor {
+                    let change = point.altitude - base
+                    if abs(change) >= 3 {
+                        h.ascent += max(change, 0)
+                        h.descent += max(-change, 0)
+                        anchor = point.altitude
+                    }
+                } else { anchor = point.altitude }
+            }
+            accepted.append((h.segment, point))
+            last = point
+        }
+        // Keep a bounded recovery checkpoint even during periods with stationary or rejected fixes.
+        guard !accepted.isEmpty || elapsed - h.seconds >= 15 else { return }
+        h.seconds = elapsed
+        do {
+            try store.save(h, fixes: accepted)
+            var existingSegment: Int? = previous == nil ? nil : header?.segment
+            for (segment, point) in accepted {
+                if segment != existingSegment || segments.isEmpty { segments.append([]); existingSegment = segment }
+                segments[segments.count - 1].append(point.coordinate)
+            }
+            header = h
+            previous = last
+            altitudeAnchor = anchor
+            updateMetrics(h)
+        } catch {
+            pause()
+            storageError(error)
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if let cause = error as? CLError, cause.code == .denied { permissionDenied(); return }
+        locationMessage = "定位信号暂不可用，正在等待下一次定位。"
+    }
+
+    private func updateMetrics(_ h: HikingTrackHeader) {
+        distanceMeters = h.distance
+        ascentMeters = h.ascent
+        descentMeters = h.descent
+    }
+
+    private func storageError(_ error: Error) {
+        locationMessage = "本地轨迹存储失败：\(error.localizedDescription)"
+    }
+}
