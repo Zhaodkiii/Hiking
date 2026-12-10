@@ -1,0 +1,50 @@
+import gzip
+import json
+from io import BytesIO
+from uuid import uuid4
+
+from django.test import SimpleTestCase
+from PIL import Image
+
+from .content import process_photo, process_track
+
+
+class StoredContentTests(SimpleTestCase):
+    def track(self, segments):
+        activity_id = uuid4()
+        payload = {
+            "activity_id": str(activity_id), "schema_version": 1, "revision": 1,
+            "source": "gpx_import", "segments": segments,
+        }
+        return BytesIO(gzip.compress(json.dumps(payload).encode("utf-8"))), activity_id
+
+    def test_segments_do_not_link_across_a_gap(self):
+        source = [
+            {"id": "first", "start_reason": "imported", "points": [
+                {"seq": 0, "lat": 0, "lon": 0}, {"seq": 1, "lat": 0, "lon": 0.01},
+            ]},
+            {"id": "second", "start_reason": "imported", "points": [
+                {"seq": 0, "lat": 50, "lon": 50},
+            ]},
+        ]
+        result = process_track(*self.track(source))
+        self.assertEqual(result["point_count"], 3)
+        self.assertAlmostEqual(result["distance_m"], 1111.95, places=1)
+        self.assertEqual(result["segment_lengths_m"]["second"], 0)
+        self.assertIsNone(result["first_sample_at"])
+
+    def test_invalid_coordinates_cannot_be_registered(self):
+        source = [{"id": "one", "start_reason": "imported",
+                   "points": [{"seq": 0, "lat": 91, "lon": 0}]}]
+        with self.assertRaises(ValueError):
+            process_track(*self.track(source))
+
+    def test_photo_metadata_requires_decodable_content(self):
+        data = BytesIO()
+        Image.new("RGB", (13, 9), "blue").save(data, format="JPEG")
+        original = data.getvalue()
+        self.assertEqual(process_photo(BytesIO(original), "image/jpeg"), {"width": 13, "height": 9})
+        with self.assertRaises(ValueError):
+            process_photo(BytesIO(original), "image/png")
+        with self.assertRaises(OSError):
+            process_photo(BytesIO(original[:-2]), "image/jpeg")

@@ -3,4 +3,4 @@
 "NSMicrophoneUsageDescription" = "Allow microphone access to record videos with sound.";
 "NSPhotoLibraryUsageDescription" = "Allow photo library access to choose photos and videos for preview and editing.";
 "NSPhotoLibraryAddUsageDescription" = "Allow saving to Photos so captured and edited media can be stored on this device.";
-"NSLocationWhenInUseUsageDescription" = "Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device.";
+"NSLocationWhenInUseUsageDescription" = "Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device by default. You can choose to back them up after signing in.";

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HikingHistoryView: View {
     @ObservedObject var session: HikingRecordingSession
+    let onOpenRecording: () -> Void
     @State private var pendingDelete: HikingSavedRecord?
     @State private var deleteFailed = false
 
@@ -13,7 +14,7 @@ struct HikingHistoryView: View {
             } else {
                 List(session.records, id: \.id) { record in
                     NavigationLink {
-                        HikingSavedActivityView(session: session, record: record)
+                        HikingSavedActivityView(session: session, record: record, onOpenRecording: onOpenRecording)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(record.activity).font(.headline)

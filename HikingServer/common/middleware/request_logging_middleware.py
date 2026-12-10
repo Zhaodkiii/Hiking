@@ -167,11 +167,12 @@ class RequestLoggingMiddleware:
         request_io_logger = self._io_logger_for_path(request.path)
         is_chat_ai_path = request.path.startswith("/api/v1/ai/chat/")
         is_sensitive_auth_path = _is_sensitive_auth_path(request.path)
-        request_headers = _headers_for_log(
+        private_file_path = request.path_info.startswith(("/api/v1/hiking/", "/api/v1/oss/"))
+        request_headers = {} if private_file_path else _headers_for_log(
             dict(request.headers),
             redact_sensitive=is_chat_ai_path or is_sensitive_auth_path,
         )
-        request_body = _body_for_log(request.body, request.content_type)
+        request_body = "<redacted>" if private_file_path else _body_for_log(request.body, request.content_type)
         if is_chat_ai_path:
             request_body = _redact_chat_ai_body(request_body)
         if is_sensitive_auth_path:
@@ -249,13 +250,13 @@ class RequestLoggingMiddleware:
 
         duration_ms = int((time.perf_counter() - start) * 1000)
 
-        response_headers = _headers_for_log(dict(response.headers))
+        response_headers = {} if private_file_path else _headers_for_log(dict(response.headers))
         response_content_type = response_headers.get("Content-Type", "")
         response_body = ""
         response_bytes = 0
         if hasattr(response, "streaming") and not getattr(response, "streaming", False):
             response_content = getattr(response, "content", b"")
-            response_body = _body_for_log(response_content, response_content_type)
+            response_body = "<redacted>" if private_file_path else _body_for_log(response_content, response_content_type)
             if is_chat_ai_path:
                 response_body = _redact_chat_ai_body(response_body)
             if is_sensitive_auth_path:

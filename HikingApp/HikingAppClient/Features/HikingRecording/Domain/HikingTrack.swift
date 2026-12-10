@@ -10,6 +10,9 @@ struct HikingSavedRecord: Identifiable {
     let ascentMeters: Double
     let descentMeters: Double
     let pointCount: Int
+    var hasElevation = false
+    var ascentText: String { hasElevation ? "\(Int(ascentMeters.rounded())) m" : "—" }
+    var descentText: String { hasElevation ? "\(Int(descentMeters.rounded())) m" : "—" }
     var movingSeconds: Int? = nil
 }
 
@@ -23,5 +26,6 @@ struct HikingTrackHeader {
     var distance = 0.0
     var ascent = 0.0
     var descent = 0.0
+    var movingSeconds: Double? = 0
     var segment = 0
 }

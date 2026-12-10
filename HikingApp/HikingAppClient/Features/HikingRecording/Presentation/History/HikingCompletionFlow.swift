@@ -11,10 +11,10 @@ struct HikingCompletionFlow: View {
     var body: some View {
         if reviewing {
             HikingReviewEditorView(session: session, record: record, onClose: { reviewing = false },
-                                   onSaved: { savedReview = true; reviewing = false })
+                                   onSaved: { savedReview = true; reviewing = false }, justFinished: true)
         } else {
             NavigationStack {
-                HikingSavedActivityView(session: session, record: record, onDeleted: onDone, showInitialSaveFeedback: savedReview)
+                HikingSavedActivityView(session: session, record: record, onOpenRecording: onDone, onDeleted: onDone, showInitialSaveFeedback: savedReview)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("完成", action: onDone).accessibilityIdentifier("completed.done")

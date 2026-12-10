@@ -105,6 +105,7 @@ struct SupportMainCoordinatorView: View {
 
     @StateObject private var accountViewModel: AccountManagementViewModel
     @StateObject private var upgradeLoginViewModel: LoginViewModel
+    @State private var hikingOSS: HikingOSSContext?
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var selectedTab: SupportRootTab = .recording
     @StateObject private var recordingSession = HikingRecordingSession()
@@ -124,6 +125,8 @@ struct SupportMainCoordinatorView: View {
         NavigationStack(path: $path) {
             TabView(selection: $selectedTab) {
                 HomeDashboardView(
+                    recording: recordingSession,
+                    openRecording: { showsRecording = true },
                     session: session,
                     authRepository: dependencies.authRepository,
                     onAccountEntryTap: handleAccountEntryTap
@@ -188,6 +191,14 @@ struct SupportMainCoordinatorView: View {
                             }
                         }
                     }
+            }
+        }
+        .environment(\.hikingOSSContext, hikingOSS)
+        .task(id: session?.accountID) {
+            if let accountID = session?.accountID, let files = dependencies.makeHikingOSSFiles(accountID) {
+                hikingOSS = HikingOSSContext(accountID: accountID, files: files)
+            } else {
+                hikingOSS = nil
             }
         }
         .onOpenURL { url in
@@ -272,12 +283,26 @@ private enum AccountRoute: Hashable {
 }
 
 private struct HomeDashboardView: View {
+    @ObservedObject var recording: HikingRecordingSession
+    let openRecording: () -> Void
     let session: UserSession?
     let authRepository: AuthRepository
     let onAccountEntryTap: () -> Void
 
     var body: some View {
         Form {
+            Section("本地徒步") {
+                Button(action: openRecording) {
+                    Label(recording.canResume ? "返回当前活动" : "进入记录地图", systemImage: "figure.hiking")
+                }
+                if let latest = recording.records.first {
+                    NavigationLink {
+                        HikingSavedActivityView(session: recording, record: latest, onOpenRecording: openRecording)
+                    } label: {
+                        LabeledContent("最近活动", value: latest.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
             if let session {
                 Section(L10n.tr("home.account", fallback: "账户")) {
                     LabeledContent(L10n.tr("home.account_id", fallback: "账号 ID"), value: "\(session.accountID)")

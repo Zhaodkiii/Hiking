@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
@@ -17,6 +18,7 @@ _MOCK_STS = {
 }
 
 
+@override_settings(ALIYUN_STS_ROLE_ARN="acs:ram::123:role/oss-test")
 class OssSTSAPITests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -45,6 +47,14 @@ class OssSTSAPITests(APITestCase):
         body = r.json()
         self.assertEqual(body["code"], 0)
         self.assertEqual(body["data"]["security_token"], "fake-token")
+
+    @override_settings(ALIYUN_STS_ROLE_ARN="")
+    @patch("file_manager.oss_sts_views.get_sts_credentials")
+    def test_missing_role_does_not_issue_static_credentials(self, get_sts):
+        response = self.client.get("/api/v1/oss/sts/credentials/")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["msg"], "OSS_STS_ROLE_REQUIRED")
+        get_sts.assert_not_called()
 
     @patch("file_manager.oss_sts_views.get_sts_credentials", side_effect=ValueError("missing ak"))
     def test_sts_config_error(self, _mock):

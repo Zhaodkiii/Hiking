@@ -14,13 +14,15 @@
 		</dict>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device.</string>
+	<string>Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device by default. You can choose to back them up after signing in.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
 		<key>NSExceptionDomains</key>
 		<dict>
 			<key>192.168.1.152</key>

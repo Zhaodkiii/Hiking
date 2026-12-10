@@ -135,6 +135,8 @@ class ManagedFileUploadSerializer(serializers.Serializer):
         cleaned = dict(attrs)
         cleaned["file_md5"] = (cleaned.get("file_md5") or "").strip().lower()
         cleaned["storage_type"] = (cleaned.get("storage_type") or "oss").strip() or "oss"
+        if cleaned["object_key"].lstrip("/").startswith("hiking/") or cleaned["storage_type"] == "hiking_oss":
+            raise serializers.ValidationError({"object_key": "HIKING_FILE_SESSION_REQUIRED"})
         logger.debug(
             "文件登记参数验证通过",
             extra={

@@ -5,6 +5,7 @@ import MapKit
 struct HikingSavedActivityView: View {
     @ObservedObject var session: HikingRecordingSession
     let record: HikingSavedRecord
+    let onOpenRecording: () -> Void
     var onDeleted: (() -> Void)?
     var showInitialSaveFeedback = false
     @Environment(\.dismiss) private var dismiss
@@ -16,9 +17,18 @@ struct HikingSavedActivityView: View {
     @State private var selectedCluster: HikingWaypointGroup?
     @State private var editing = false
     @State private var editingPhotos = false
+    @State private var albumValue = HikingReview()
+    @State private var importing = false
+    @State private var albumError: String?
+    @State private var mapPanel = false
+    @State private var openRecorderAfterMap = false
+    private struct MapPreview: Identifiable {
+        let id: String
+        let elevation: HikingElevationProfile
+    }
+    @State private var mapPreview: MapPreview?
     @State private var didPresentInitialFeedback = false
     @State private var showSaveFeedback = false
-    @State private var showMap = false
     @State private var showPhotos = false
     @State private var headerPage = 0
     @State private var photoPage = 0
@@ -27,9 +37,8 @@ struct HikingSavedActivityView: View {
     @State private var deleteError = false
 
     private var photos: [UUID] {
-        guard let review else { return [] }
-        guard let cover = review.effectiveCoverID else { return review.photoIDs }
-        return [cover] + review.photoIDs.filter { $0 != cover }
+        guard let cover = albumValue.effectiveCoverID else { return [] }
+        return [cover] + albumValue.photoIDs.filter { $0 != cover }
     }
 
     var body: some View {
@@ -46,10 +55,11 @@ struct HikingSavedActivityView: View {
                     Divider().padding(.vertical, 4)
                     LabeledContent("开始", value: record.startedAt.formatted())
                     LabeledContent("结束", value: record.endedAt.formatted())
-                    LabeledContent("累计下降", value: "\(Int(record.descentMeters.rounded())) m")
+                    LabeledContent("累计下降", value: record.descentText)
                     LabeledContent("有效轨迹点", value: String(record.pointCount))
                     if !waypoints.isEmpty { waypointList }
                     album
+                    HikingActivityFileBackup(record: record, store: session.store)
                 }
                 .padding(20)
             }
@@ -92,20 +102,76 @@ struct HikingSavedActivityView: View {
                                    onClose: { editing = false }, onSaved: {
                                        editing = false
                                        showSaveFeedback = true
-                                   }, initialPhotoSection: editingPhotos)
+                                   })
                 .presentationDetents([.large])
         }
         .sheet(item: $selectedWaypoint) { point in
             HikingWaypointDetail(waypoint: point)
         }
-        .fullScreenCover(isPresented: $showMap) {
+        .sheet(isPresented: $editingPhotos, onDismiss: loadReview) {
+            NavigationStack {
+                ScrollView {
+                    HikingReviewPhotosView(session: session, record: record, review: $albumValue,
+                                           isImporting: $importing, onImport: persistAlbum)
+                        .padding()
+                }
+                .navigationTitle("活动相册")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { editingPhotos = false }.disabled(importing)
+                    }
+                }
+                .alert("照片未能保存", isPresented: Binding(get: { albumError != nil }, set: { if !$0 { albumError = nil } })) {
+                    Button("好") {}
+                } message: { Text(albumError ?? "") }
+            }
+            .interactiveDismissDisabled(importing)
+            .presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(item: $mapPreview, onDismiss: {
+            if openRecorderAfterMap {
+                openRecorderAfterMap = false
+                onOpenRecording()
+            }
+        }) { preview in
             NavigationStack {
                 routeMap(interactive: true)
                     .navigationTitle("活动轨迹").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { showMap = false } } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { mapPreview = nil } } }
             }
-            .sheet(item: $selectedMapWaypoint) { point in HikingWaypointDetail(waypoint: point) }
-            .sheet(item: $selectedCluster) { HikingWaypointClusterList(waypoints: $0.members) }
+            .onAppear { mapPanel = true }
+            .sheet(isPresented: $mapPanel) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if segments.contains(where: { $0.count >= 2 }) {
+                            Button(session.canResume ? "设为当前活动的参考线路" : "以此为参考开始记录") {
+                                session.selectReference(record)
+                                guard session.referenceRecordID == record.id else {
+                                    replayError = session.locationMessage
+                                    return
+                                }
+                                if !session.canResume { session.start() }
+                                leaveMapForRecorder()
+                            }.buttonStyle(.borderedProminent).tint(.green).foregroundStyle(.black)
+                        }
+                        if session.canResume {
+                            Button("返回当前活动", action: leaveMapForRecorder)
+                        }
+                        Button("关闭地图") { mapPreview = nil }
+                        metrics
+                        HikingElevationChart(profile: preview.elevation)
+                    }.frame(maxWidth: .infinity).padding()
+                }
+                .presentationDetents([.height(132), .medium])
+                .presentationBackgroundInteraction(.enabled)
+                .presentationDragIndicator(.visible)
+                .interactiveDismissDisabled()
+                .sheet(item: $selectedMapWaypoint) { HikingWaypointDetail(waypoint: $0) }
+                .sheet(item: $selectedCluster) { HikingWaypointClusterList(waypoints: $0.members) }
+                .alert("无法设置参考线路", isPresented: Binding(get: { replayError != nil }, set: { if !$0 { replayError = nil } })) {
+                    Button("好") {}
+                } message: { Text(replayError ?? "") }
+            }
         }
         .fullScreenCover(isPresented: $showPhotos) {
             NavigationStack {
@@ -123,15 +189,34 @@ struct HikingSavedActivityView: View {
                 } else { deleteError = true }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("本机的轨迹、评价、草稿和活动照片将一起删除。") }
+        } message: { Text("本机的轨迹、评价、草稿和活动照片将一起删除。已上传的云端文件仍按账号保留。") }
         .alert("删除失败", isPresented: $deleteError) { Button("好") {} } message: {
             Text(session.locationMessage ?? "请稍后重试。")
+        }
+    }
+
+    @State private var replayError: String?
+
+    private func leaveMapForRecorder() {
+        openRecorderAfterMap = true
+        mapPreview = nil
+    }
+
+    private func persistAlbum() -> Bool {
+        do {
+            try session.saveAlbum(albumValue, for: record)
+            return true
+        } catch {
+            albumError = error.localizedDescription
+            loadReview()
+            return false
         }
     }
 
     private func loadReview() {
         do {
             review = try session.review(for: record)
+            albumValue = try session.album(for: record).applying(to: HikingReview())
             readError = nil
             headerPage = 0
         } catch { readError = error.localizedDescription }
@@ -174,7 +259,12 @@ struct HikingSavedActivityView: View {
     }
 
     private var openMapButton: some View {
-        Button { showMap = true } label: {
+        Button {
+            do {
+                guard let store = session.store else { throw HikingReviewError.unavailable }
+                mapPreview = MapPreview(id: record.id, elevation: try store.elevationProfile(for: record.id))
+            } catch { readError = error.localizedDescription }
+        } label: {
             Color.clear.overlay(alignment: .bottomTrailing) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .padding(8).background(.regularMaterial, in: Circle()).padding(7)
@@ -251,8 +341,8 @@ struct HikingSavedActivityView: View {
                 summaryLine("通行", review.access.sorted())
                 summaryLine("停车", [review.parkingCost, review.parkingSize].compactMap { $0 })
             }
-            Button { editingPhotos = false; editing = true } label: {
-                Label(review == nil ? "添加评价和照片" : "编辑评价和照片", systemImage: "square.and.pencil")
+            Button { editing = true } label: {
+                Label(review == nil ? "添加评价" : "编辑评价", systemImage: "square.and.pencil")
             }.accessibilityIdentifier("history.editReview")
         }
     }
@@ -281,7 +371,7 @@ struct HikingSavedActivityView: View {
         }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 20) {
             metric("\(String(format: "%.2f", record.distanceMeters / 1000)) km", "距离")
-            metric("\(Int(record.ascentMeters.rounded())) m", "爬升")
+            metric(record.ascentText, "爬升")
             metric(duration, "有效用时")
             metric(moving ?? "—", "估算移动用时")
             metric(pace, "移动配速 / km")
@@ -303,7 +393,6 @@ struct HikingSavedActivityView: View {
                 Spacer()
                 Button {
                     editingPhotos = true
-                    editing = true
                 } label: { Label("添加照片", systemImage: "plus") }
                 .disabled(readError != nil)
                 .accessibilityIdentifier("history.addPhotos")

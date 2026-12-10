@@ -11,6 +11,15 @@ extension HikingRecordingSession {
         try reviewStore().review(for: record.id, draft: draft)
     }
 
+    func album(for record: HikingSavedRecord) throws -> HikingAlbum {
+        try reviewStore().album(for: record.id)
+    }
+
+    func saveAlbum(_ value: HikingReview, for record: HikingSavedRecord) throws {
+        try reviewStore().saveAlbum(value, recordID: record.id)
+        objectWillChange.send()
+    }
+
     func saveReview(_ review: HikingReview, for record: HikingSavedRecord, draft: Bool = false) throws {
         try reviewStore().saveReview(review, recordID: record.id, draft: draft)
         objectWillChange.send()

@@ -102,6 +102,12 @@ def get_sts_credentials(
                 }
             ],
         }
+        # The client file manager cannot bypass the activity file authorization.
+        policy["Statement"].append({
+            "Effect": "Deny",
+            "Action": ["oss:*"],
+            "Resource": [f"acs:oss:*:*:{bucket_name}/hiking/*"],
+        })
         request.set_Policy(json.dumps(policy))
 
         response = client.do_action_with_exception(request)

@@ -14,6 +14,7 @@ nonisolated enum JWTExpParser {
     struct Claims {
         let expDate: Date
         let subject: String?
+        let accountID: Int64?
     }
 
     static func parseClaims(_ jwt: String) throws -> Claims {
@@ -42,7 +43,9 @@ nonisolated enum JWTExpParser {
 
         guard let expSeconds else { throw JWTExpParserError.missingExp }
         let subject = dict["sub"] as? String
-        return Claims(expDate: Date(timeIntervalSince1970: expSeconds), subject: subject)
+        let accountID = (dict["user_id"] as? NSNumber)?.int64Value
+            ?? (dict["user_id"] as? String).flatMap(Int64.init)
+        return Claims(expDate: Date(timeIntervalSince1970: expSeconds), subject: subject, accountID: accountID)
     }
 
     private enum Base64URL {

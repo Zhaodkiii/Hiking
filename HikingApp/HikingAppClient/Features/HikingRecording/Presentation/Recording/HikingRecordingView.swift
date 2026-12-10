@@ -29,6 +29,9 @@ struct HikingRecordingView: View {
     @State private var sheet: RecordingSheet?
     @State private var savedRecord: HikingSavedRecord?
     @State private var editingFinishActivity = false
+    @State private var confirmDiscard = false
+    @State private var endAtCheckpoint = true
+    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
     @AppStorage("hiking.recording.screenOn") private var screenOn = false
 
@@ -155,7 +158,7 @@ struct HikingRecordingView: View {
     }
 
     private var distance: String { String(format: "%.2f", session.distanceMeters / 1000) }
-    private var climb: String { String(Int(session.ascentMeters.rounded())) }
+    private var climb: String { session.canResume && session.elevationProfile.samples.isEmpty ? "—" : String(Int(session.ascentMeters.rounded())) }
 
     private func duration(_ seconds: Int) -> String {
         seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60) :
@@ -205,7 +208,7 @@ struct HikingRecordingView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(record.startedAt.formatted(date: .abbreviated, time: .omitted)) · \(record.activity)")
                         .font(.headline).lineLimit(1)
-                    Text("\(String(format: "%.2f", record.distanceMeters / 1000)) km   ↗ \(Int(record.ascentMeters.rounded())) m   ↘ \(Int(record.descentMeters.rounded())) m   ◷ \(duration(record.seconds))")
+                    Text("\(String(format: "%.2f", record.distanceMeters / 1000)) km   ↗ \(record.ascentText)   ↘ \(record.descentText)   ◷ \(duration(record.seconds))")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -253,7 +256,7 @@ struct HikingRecordingView: View {
                             metricTile(speed.map { String(format: "%.1f", $0 * 3.6) } ?? "—", "速度 · km/h")
                         }
                         GridRow {
-                            metricTile("\(Int(session.descentMeters.rounded())) m", "累计下降")
+                            metricTile(session.elevationProfile.samples.isEmpty ? "—" : "\(Int(session.descentMeters.rounded())) m", "累计下降")
                             metricTile(sunset?.formatted(date: .omitted, time: .shortened) ?? "—", "预计日落")
                         }
                     }
@@ -276,6 +279,9 @@ struct HikingRecordingView: View {
                         row("chevron.down", "收起记录页面", "", action: close)
                     }
                 }
+            }
+            if session.needsLocationSettings, let url = URL(string: UIApplication.openSettingsURLString) {
+                Button("打开定位设置") { openURL(url) }
             }
             if let message = session.locationMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -371,6 +377,7 @@ struct HikingRecordingView: View {
                 if let location = session.location {
                     Text(String(format: "%.5f°, %.5f°", location.coordinate.latitude, location.coordinate.longitude))
                         .font(.body.monospacedDigit())
+                    Text("定位于 " + location.timestamp.formatted(date: .abbreviated, time: .standard)).font(.footnote)
                     Text("水平精度 ±\(Int(location.horizontalAccuracy.rounded())) 米").font(.subheadline)
                 } else { Text(session.locationMessage ?? "尚未收到有效的定位点。").font(.subheadline) }
                 pill("返回地图", id: "recording.gps.close") { sheet = nil }
@@ -381,13 +388,13 @@ struct HikingRecordingView: View {
         case .referenceDetail:
             if let record = previewRecord {
                 NavigationStack {
-                    HikingSavedActivityView(session: session, record: record, onDeleted: { sheet = nil; detent = Self.low })
+                    HikingSavedActivityView(session: session, record: record, onOpenRecording: { sheet = nil }, onDeleted: { sheet = nil; detent = Self.low })
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { sheet = nil } } }
                 }.presentationDetents([.large])
             }
         case .history:
             NavigationStack {
-                HikingHistoryView(session: session)
+                HikingHistoryView(session: session, onOpenRecording: { sheet = nil })
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { sheet = nil } } }
             }.presentationDetents([.large])
         case .routes:
@@ -443,29 +450,44 @@ struct HikingRecordingView: View {
     }
 
     private var finishConfirmation: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "checkmark.circle.fill").font(.title)
-            Text("结束这次活动？").font(.title.bold())
-            HStack {
-                stat("\(distance) km", "距离", size: 17)
-                stat("\(climb) m", "爬升", size: 17)
-                stat(duration(session.seconds), "用时", size: 17)
-            }
-            row("figure.hiking", session.activity, "") { editingFinishActivity = true }
-            if let message = session.locationMessage { Text(message).font(.footnote) }
-            VStack(spacing: 8) {
-                pill("结束并保存到本机", id: "recording.confirm") {
-                    if let record = session.finish() {
-                        savedRecord = record
-                        detent = Self.middle
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: "checkmark.circle.fill").font(.title)
+                Text("结束这次活动？").font(.title.bold())
+                HStack {
+                    stat("\(distance) km", "距离", size: 17)
+                    stat("\(climb) m", "爬升", size: 17)
+                    stat(duration(session.seconds), "用时", size: 17)
+                }
+                if let checkpoint = session.recoveredCheckpoint {
+                    Toggle("按上次记录时间结束 · " + checkpoint.formatted(date: .abbreviated, time: .shortened), isOn: $endAtCheckpoint)
+                }
+                if session.segments.isEmpty { Text("尚无轨迹，仍可保存本次用时和沿途标记。").font(.footnote) }
+                row("figure.hiking", session.activity, "") { editingFinishActivity = true }
+                if let message = session.locationMessage { Text(message).font(.footnote) }
+                VStack(spacing: 8) {
+                    pill("结束并保存到本机", id: "recording.confirm") {
+                        if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
+                            savedRecord = record
+                            detent = Self.middle
+                        }
+                    }
+                    pill("恢复记录", color: Color(white: 0.94), labelColor: ink, id: "recording.resumeFromFinish") {
+                        session.resume()
+                        sheet = nil
                     }
                 }
-                pill("恢复记录", color: Color(white: 0.94), labelColor: ink, id: "recording.resumeFromFinish") {
-                    session.resume()
-                    sheet = nil
+                if session.segments.isEmpty {
+                    Button("放弃本次记录", role: .destructive) { confirmDiscard = true }
                 }
+            }.padding(24)
+        }.presentationDetents([.height(470), .large])
+            .confirmationDialog("放弃本次记录及其沿途标记和照片？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("放弃记录", role: .destructive) {
+                    if session.discardUntrackedActivity() { sheet = nil; detent = Self.low }
+                }
+                Button("取消", role: .cancel) {}
             }
-        }.padding(24).presentationDetents([.height(420), .large])
             .sheet(isPresented: $editingFinishActivity) { TrailActivityPicker(selection: $session.activity) }
     }
 }

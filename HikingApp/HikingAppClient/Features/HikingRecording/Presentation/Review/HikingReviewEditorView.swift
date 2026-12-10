@@ -5,7 +5,7 @@ struct HikingReviewEditorView: View {
     let record: HikingSavedRecord
     let onClose: () -> Void
     let onSaved: () -> Void
-    var initialPhotoSection = false
+    var justFinished = false
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var composingNotes = false
@@ -24,32 +24,25 @@ struct HikingReviewEditorView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if isLoaded {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 26) {
-                            ratingSection
-                            if review.rating > 0 { reasonSection }
-                            notesSection
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("照片").font(.headline)
-                                HikingReviewPhotosView(session: session, record: record, review: $review,
-                                                      isImporting: $isImporting,
-                                                      onImport: persistDraft)
-                            }.id("photos")
-                            difficultySection
-                            conditionsSection
-                            accessSection
-                        }
-                        .padding(.horizontal, 22).padding(.vertical, 12)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        ratingSection
+                        if review.rating > 0 { reasonSection }
+                        notesSection
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("照片").font(.headline)
+                            HikingReviewPhotosView(session: session, record: record, review: $review,
+                                                  isImporting: $isImporting,
+                                                  onImport: persistDraft)
+                        }.id("photos")
+                        difficultySection
+                        conditionsSection
+                        accessSection
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    .task {
-                        if initialPhotoSection {
-                            await Task.yield()
-                            proxy.scrollTo("photos", anchor: .top)
-                        }
-                    }
+                    .padding(.horizontal, 22).padding(.vertical, 12)
                 }
+                .scrollDismissesKeyboard(.interactively)
+
                 saveButton
             } else {
                 ContentUnavailableView {
@@ -89,17 +82,20 @@ struct HikingReviewEditorView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("评价这次徒步").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                Text("记录路线体验与沿途见闻").font(.subheadline).foregroundStyle(.secondary)
+                Text(justFinished ? "活动已保存到本机，可以稍后评价。" : "记录路线体验与沿途见闻").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Button {
                 if isLoaded && (review != baseline || lastDraft != nil) { showExitOptions = true }
                 else { close() }
             } label: {
-                Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44)
-                    .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+                if justFinished { Text("稍后评价").font(.subheadline).frame(minHeight: 44) }
+                else {
+                    Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44)
+                        .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+                }
             }
-            .accessibilityLabel("关闭评价").accessibilityIdentifier("review.close")
+            .accessibilityLabel(justFinished ? "稍后评价" : "关闭评价").accessibilityIdentifier("review.close")
             .disabled(isImporting)
         }.padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
     }
@@ -251,7 +247,7 @@ struct HikingReviewEditorView: View {
 
     private func load() {
         do {
-            let saved = try session.review(for: record) ?? HikingReview()
+            let saved = try session.review(for: record) ?? session.album(for: record).applying(to: HikingReview())
             lastDraft = try session.review(for: record, draft: true)
             baseline = saved
             review = lastDraft ?? saved

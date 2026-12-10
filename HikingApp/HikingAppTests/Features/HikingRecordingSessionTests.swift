@@ -120,4 +120,28 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertNotNil(session.locationMessage)
         XCTAssertTrue(session.records.isEmpty)
     }
+    @MainActor func testFinishFailureRetryAndDiscardEmptyRecording() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: root)
+        session.start()
+        session.pause()
+        let store = try XCTUnwrap(session.store)
+        try store.execute("CREATE TRIGGER fail_finish BEFORE UPDATE OF ended ON hike WHEN NEW.ended IS NOT NULL BEGIN SELECT RAISE(ABORT,'disk full'); END")
+        XCTAssertNil(session.finish())
+        XCTAssertEqual(session.phase, .paused)
+        XCTAssertTrue(session.records.isEmpty)
+        try store.execute("DROP TRIGGER fail_finish")
+        let restored = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: root)
+        let checkpoint = try XCTUnwrap(restored.recoveredCheckpoint)
+        let saved = try XCTUnwrap(restored.finish(atLastCheckpoint: true))
+        XCTAssertEqual(saved.endedAt, checkpoint)
+        XCTAssertNil(saved.movingSeconds)
+        XCTAssertFalse(saved.hasElevation)
+        restored.start()
+        restored.pause()
+        XCTAssertTrue(restored.discardUntrackedActivity())
+        XCTAssertEqual(restored.records.map(\.id), [saved.id])
+        XCTAssertNil(try store.unfinished())
+    }
 }

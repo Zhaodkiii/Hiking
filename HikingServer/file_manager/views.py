@@ -45,7 +45,7 @@ class ManagedFileListView(APIView):
         if business_type and business_id:
             queryset = files_for_business(request.user, business_type, business_id)
         else:
-            queryset = ManagedFile.objects.filter(user=request.user, is_deleted=False)
+            queryset = ManagedFile.objects.exclude(storage_type="hiking_oss").filter(user=request.user, is_deleted=False)
             if business_type:
                 queryset = queryset.filter(business_relations__business_type=business_type)
             if business_id:
@@ -208,7 +208,7 @@ class ManagedFileBusinessUpdateView(APIView):
             },
         )
 
-        file_record = ManagedFile.objects.filter(id=data["file_id"], user=request.user, is_deleted=False).first()
+        file_record = ManagedFile.objects.exclude(storage_type="hiking_oss").filter(id=data["file_id"], user=request.user, is_deleted=False).first()
         if not file_record:
             logger.warning(
                 "更新文件业务绑定失败：文件不存在",
@@ -244,7 +244,7 @@ class ManagedFileDownloadURLView(APIView):
         start_time = time.perf_counter()
         logger.info("下载URL生成请求", extra={"user_id": request.user.id, "file_id": file_id})
         file_record = (
-            ManagedFile.objects.filter(id=file_id, is_deleted=False)
+            ManagedFile.objects.exclude(storage_type="hiking_oss").filter(id=file_id, is_deleted=False)
             .prefetch_related("business_relations")
             .first()
         )
@@ -283,7 +283,7 @@ class ManagedFileDeleteView(APIView):
         start_time = time.perf_counter()
         logger.info("文件删除请求", extra={"user_id": request.user.id, "file_id": file_id})
         file_record = (
-            ManagedFile.objects.filter(id=file_id, is_deleted=False)
+            ManagedFile.objects.exclude(storage_type="hiking_oss").filter(id=file_id, is_deleted=False)
             .prefetch_related("business_relations")
             .first()
         )

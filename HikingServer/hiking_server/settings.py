@@ -152,6 +152,9 @@ ALIYUN_OSS_BUCKET = (os.getenv("ALIYUN_OSS_BUCKET") or "").strip() or "spark-oss
 ALIYUN_OSS_REGION = (os.getenv("ALIYUN_OSS_REGION") or "").strip() or "cn-hangzhou"
 ALIYUN_OSS_ENDPOINT = (os.getenv("ALIYUN_OSS_ENDPOINT") or "").strip()
 ALIYUN_STS_DURATION_SECONDS = int(os.getenv("ALIYUN_STS_DURATION_SECONDS", "3600"))
+HIKING_OSS_ENV = os.getenv("HIKING_OSS_ENV", "dev").strip()
+if HIKING_OSS_ENV not in {"dev", "staging", "prod"}:
+    raise ValueError("HIKING_OSS_ENV must be dev, staging or prod")
 
 # Aliyun SMS（通知）
 ALIYUN_SMS_ACCESS_KEY_ID = (os.getenv("ALIYUN_SMS_ACCESS_KEY_ID") or "").strip()
@@ -211,6 +214,7 @@ INSTALLED_APPS = [
     'django_celery_results',
     'accounts',
     'file_manager',
+    'hiking_records',
     'notification_center',
     'backoffice',
 ]

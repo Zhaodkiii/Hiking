@@ -34,7 +34,7 @@ struct HikingRecordingEntry: View {
             }
             Section {
                 NavigationLink {
-                    HikingHistoryView(session: session)
+                    HikingHistoryView(session: session, onOpenRecording: onOpen)
                 } label: {
                     Label("本地徒步记录", systemImage: "clock.arrow.circlepath")
                 }
@@ -47,7 +47,7 @@ struct HikingRecordingEntry: View {
             if let latest = session.records.first {
                 Section("上次活动") {
                     NavigationLink {
-                        HikingSavedActivityView(session: session, record: latest)
+                        HikingSavedActivityView(session: session, record: latest, onOpenRecording: onOpen)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(latest.activity).font(.headline)

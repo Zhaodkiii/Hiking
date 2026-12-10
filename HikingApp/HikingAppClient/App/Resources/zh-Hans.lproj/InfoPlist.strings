@@ -3,4 +3,4 @@
 "NSMicrophoneUsageDescription" = "允许访问麦克风后，可以录制带声音的视频。";
 "NSPhotoLibraryUsageDescription" = "允许访问相册后，可以选择照片和视频进行预览与编辑。";
 "NSPhotoLibraryAddUsageDescription" = "允许保存到相册后，可以把拍摄和编辑结果保存到本机相册。";
-"NSLocationWhenInUseUsageDescription" = "用于在地图上显示当前位置，并在徒步期间记录轨迹；锁屏后继续记录，轨迹保存在本机。";
+"NSLocationWhenInUseUsageDescription" = "用于在地图上显示当前位置，徒步期间和锁屏后继续记录轨迹。轨迹默认保存在本机，你可以在登录后主动备份。";

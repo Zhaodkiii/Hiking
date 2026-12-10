@@ -1,5 +1,6 @@
 import logging
 
+from django.conf import settings
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -11,7 +12,12 @@ logger = logging.getLogger(__name__)
 
 
 def _sts_payload():
-    return get_sts_credentials()
+    if not settings.ALIYUN_STS_ROLE_ARN:
+        raise ValueError("OSS_STS_ROLE_REQUIRED")
+    credentials = get_sts_credentials()
+    if not credentials.get("security_token"):
+        raise RuntimeError("OSS_TEMPORARY_CREDENTIALS_REQUIRED")
+    return credentials
 
 
 class STSCredentialsAPIView(APIView):

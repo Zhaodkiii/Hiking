@@ -19,6 +19,24 @@ struct HikingReview: Codable, Equatable {
     }
 }
 
+/// The album can be saved before the hiker writes a review.
+struct HikingAlbum: Codable, Equatable {
+    var photoIDs: [UUID] = []
+    var coverID: UUID?
+
+    init(_ value: HikingReview) {
+        photoIDs = value.photoIDs
+        coverID = value.effectiveCoverID
+    }
+
+    func applying(to review: HikingReview) -> HikingReview {
+        var result = review
+        result.photoIDs = photoIDs
+        result.coverID = coverID
+        return result
+    }
+}
+
 enum HikingReviewError: LocalizedError {
     case unavailable, missingRecord, invalidRating, invalidPhotos, unreadablePhoto
 

@@ -50,4 +50,32 @@ nonisolated final class HikingReviewPersistenceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
         XCTAssertThrowsError(try reopened.saveReview(HikingReview(rating: 5), for: saved))
     }
+    @MainActor func testAlbumSurvivesWithoutRatingAndPreservesIndependentReviewDraft() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = HikingRecordingSession(locationManager: LocationSource(), storeDirectory: root)
+        session.start()
+        session.pause()
+        let record = try XCTUnwrap(session.finish())
+        let image = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGPkMaphYGBgYgADAAhyAL5mbnBMAAAAAElFTkSuQmCC"))
+        let first = try await session.importPhoto(image, for: record)
+        try session.saveAlbum(HikingReview(photoIDs: [first]), for: record)
+        let next = HikingRecordingSession(locationManager: LocationSource(), storeDirectory: root)
+        XCTAssertNil(try next.review(for: record))
+        var draft = try next.album(for: record).applying(to: HikingReview(rating: 3, notes: "未发表"))
+        XCTAssertEqual(draft.effectiveCoverID, first)
+        try next.saveReview(draft, for: record, draft: true)
+        let second = try await next.importPhoto(image, for: record)
+        try next.saveAlbum(HikingReview(photoIDs: [first, second], coverID: second), for: record)
+        draft = try XCTUnwrap(next.review(for: record, draft: true))
+        XCTAssertEqual(draft.photoIDs, [first, second])
+        XCTAssertEqual(draft.notes, "未发表")
+        XCTAssertNil(try next.review(for: record))
+        try next.saveReview(draft, for: record)
+        XCTAssertEqual(try next.review(for: record)?.rating, 3)
+        try next.saveAlbum(HikingReview(photoIDs: [first]), for: record)
+        XCTAssertEqual(try next.review(for: record)?.notes, "未发表")
+        XCTAssertEqual(try next.album(for: record).coverID, first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(next.photoURL(second, for: record)).path))
+    }
 }
