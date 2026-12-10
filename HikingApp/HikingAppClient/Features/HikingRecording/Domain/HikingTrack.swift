@@ -20,6 +20,7 @@ struct HikingTrackHeader {
     var id = UUID().uuidString
     var activity: String
     var referenceID: String?
+    var publishedReference: HikingPublishedReference? = nil
     var startedAt = Date()
     var endedAt: Date?
     var seconds = 0.0

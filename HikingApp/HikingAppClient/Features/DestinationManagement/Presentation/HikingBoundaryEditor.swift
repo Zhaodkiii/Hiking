@@ -1,0 +1,256 @@
+import MapKit
+import SwiftUI
+
+struct HikingBoundaryEditor: View {
+    let original: HikingDestinationFields
+    let onSave: (HikingDestinationFields) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var fields: HikingDestinationFields
+    @State private var vertices: [CLLocationCoordinate2D]
+    @State private var mode = Mode.browse
+    @State private var snapshot: [[CLLocationCoordinate2D]] = []
+    @State private var redo: [[CLLocationCoordinate2D]] = []
+    @State private var selected: Int?
+    @State private var fit = UUID()
+    @State private var cameraCenter: CLLocationCoordinate2D?
+    @State private var searchText = ""
+    @State private var results: [MKMapItem] = []
+    @State private var warning: String?
+    @State private var issueEdges: [Int]
+    @State private var showRadius = false
+    @State private var radius = 2000.0
+    @State private var confirmClear = false
+
+    private enum Mode: String, CaseIterable, Identifiable {
+        case browse = "浏览", center = "中心", outline = "画范围", insert = "插点"
+        var id: Self { self }
+    }
+
+    init(fields: HikingDestinationFields, issue: String? = nil, edges: [Int] = [], onSave: @escaping (HikingDestinationFields) -> Void) {
+        original = fields
+        self.onSave = onSave
+        _fields = State(initialValue: fields)
+        _warning = State(initialValue: issue)
+        _issueEdges = State(initialValue: edges)
+        if !edges.isEmpty { _mode = State(initialValue: .outline) }
+        let ring = fields.geometry?.polygons.first?.first ?? []
+        _vertices = State(initialValue: ring.dropLast().compactMap(HikingGeometry.coordinate))
+    }
+
+    private var complex: Bool {
+        let polygons = original.geometry?.polygons ?? []
+        return polygons.count > 1 || (polygons.first?.count ?? 0) > 1
+    }
+
+    private var geometry: HikingGeometry? {
+        if complex { return original.geometry }
+        return vertices.count >= 3 ? .polygon(vertices) : nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack {
+                    TextField("搜索地图地名", text: $searchText).textFieldStyle(.roundedBorder).onSubmit(search)
+                    Button("搜索", action: search).disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }.padding(.horizontal).padding(.vertical, 6)
+                if !results.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(results.indices, id: \.self) { index in
+                                let place = results[index]
+                                Button(place.name ?? "地图结果") {
+                                    fields.centerLat = place.location.coordinate.latitude
+                                    fields.centerLon = place.location.coordinate.longitude
+                                    results = []
+                                    fit = UUID()
+                                }.frame(minHeight: 38)
+                            }
+                        }.padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 130)
+                }
+                Picker("地图操作", selection: $mode) {
+                    ForEach(Mode.allCases.filter { !complex || $0 == .browse || $0 == .center }) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
+                HikingDestinationMap(boundary: geometry, center: fields.center, vertices: complex ? [] : vertices, issueEdges: issueEdges,
+                                     editing: mode == .outline || mode == .insert, selectedVertex: selected, fitRequest: fit,
+                                     onTap: handleTap, onMove: move, onRegionCenter: { cameraCenter = $0 })
+                    .overlay {
+                        if mode != .browse { Image(systemName: "scope").font(.title2).allowsHitTesting(false) }
+                    }
+                controls
+            }
+            .navigationTitle("地图范围")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") {
+                        fields.geometry = geometry
+                        onSave(fields)
+                        dismiss()
+                    }.disabled(!complex && (1...2).contains(vertices.count))
+                }
+            }
+            .sheet(isPresented: $showRadius) {
+                NavigationStack {
+                    Form {
+                        Slider(value: $radius, in: 100...20_000, step: 100)
+                        Text("半径 \(Int(radius)) 米")
+                    }
+                    .navigationTitle("估算范围")
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("应用") { applyRadius(); showRadius = false }
+                        }
+                    }
+                }.presentationDetents([.medium])
+            }
+            .confirmationDialog("清除当前草稿范围？", isPresented: $confirmClear) {
+                Button("清除范围", role: .destructive) { change([]) }
+                Button("取消", role: .cancel) {}
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if complex {
+                Text("此范围包含多个片区或内孔。可以移动展示中心，原边界会完整保留。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("\(vertices.count) 个顶点")
+                    if vertices.count >= 3 {
+                        Text("约 \(areaSquareMeters / 1_000_000, specifier: "%.2f") km²")
+                    } else if !vertices.isEmpty { Text("至少添加三个顶点") }
+                    Spacer()
+                    Button("查看全范围") { fit = UUID() }
+                }
+                HStack {
+                    Button("撤销") { if let value = snapshot.popLast() { redo.append(vertices); vertices = value; selected = nil } }
+                        .disabled(snapshot.isEmpty)
+                    Button("重做") { if let value = redo.popLast() { snapshot.append(vertices); vertices = value; selected = nil } }
+                        .disabled(redo.isEmpty)
+                    if selected != nil {
+                        Button("移除顶点", role: .destructive) {
+                            guard let selected, vertices.indices.contains(selected) else { return }
+                            var next = vertices
+                            next.remove(at: selected)
+                            change(next)
+                        }
+                    }
+                    Spacer()
+                    Menu("范围工具") {
+                        Button("按半径估算") { showRadius = true }.disabled(fields.center == nil && cameraCenter == nil)
+                        Button("清除范围", role: .destructive) { confirmClear = true }.disabled(vertices.isEmpty)
+                    }
+                }
+                if mode == .outline || mode == .insert {
+                    Button(selected == nil ? "使用十字准星位置" : "将顶点移到十字准星") {
+                        guard let cameraCenter else { return }
+                        if let selected { move(selected, cameraCenter) }
+                        else { handleTap(cameraCenter, nil) }
+                    }.disabled(cameraCenter == nil)
+                }
+            }
+            if mode == .center {
+                Button("将十字准星设为展示中心") { if let cameraCenter { handleTap(cameraCenter, nil) } }
+                    .disabled(cameraCenter == nil)
+            }
+            if let warning { Text(warning).foregroundStyle(.secondary) }
+        }
+        .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+        .padding().background(.regularMaterial)
+    }
+
+    private func handleTap(_ coordinate: CLLocationCoordinate2D, _ vertex: Int?) {
+        switch mode {
+        case .center:
+            fields.centerLat = coordinate.latitude
+            fields.centerLon = coordinate.longitude
+        case .outline:
+            if let vertex { selected = vertex }
+            else { change(vertices + [coordinate]) }
+        case .insert:
+            if let vertex { selected = vertex; return }
+            guard vertices.count >= 2 else { return }
+            let point = MKMapPoint(coordinate)
+            let edge = vertices.indices.min {
+                edgeDistance(point, from: $0) < edgeDistance(point, from: $1)
+            }
+            guard let edge else { return }
+            var next = vertices
+            next.insert(coordinate, at: edge + 1)
+            change(next)
+        case .browse: break
+        }
+    }
+
+    private func move(_ index: Int, _ coordinate: CLLocationCoordinate2D) {
+        guard vertices.indices.contains(index) else { return }
+        var next = vertices
+        next[index] = coordinate
+        change(next)
+        selected = index
+    }
+
+    private func edgeDistance(_ point: MKMapPoint, from index: Int) -> Double {
+        let a = MKMapPoint(vertices[index])
+        let b = MKMapPoint(vertices[(index + 1) % vertices.count])
+        let dx = b.x - a.x, dy = b.y - a.y
+        let scale = max(1, dx * dx + dy * dy)
+        let t = min(1, max(0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / scale))
+        return hypot(point.x - a.x - dx * t, point.y - a.y - dy * t)
+    }
+
+    private func change(_ next: [CLLocationCoordinate2D]) {
+        snapshot.append(vertices)
+        redo = []
+        issueEdges = []
+        warning = nil
+        vertices = next
+        selected = nil
+        fields.quality = "approximate"
+        fields.sourceKind = "manual"
+    }
+
+    private var areaSquareMeters: Double {
+        guard let first = vertices.first else { return 0 }
+        let origin = MKMapPoint(first)
+        let scale = MKMetersPerMapPointAtLatitude(first.latitude)
+        let points = vertices.map(MKMapPoint.init)
+        let sum = points.indices.reduce(0.0) { total, index in
+            let a = points[index], b = points[(index + 1) % points.count]
+            return total + (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y)
+        }
+        return abs(sum) * scale * scale / 2
+    }
+
+    private func applyRadius() {
+        guard let center = fields.center ?? cameraCenter else { return }
+        let origin = MKMapPoint(center)
+        let points = radius * MKMapPointsPerMeterAtLatitude(center.latitude)
+        change((0..<32).map { i in
+            let radians = Double(i) * .pi / 16
+            return MKMapPoint(x: origin.x + points * cos(radians), y: origin.y + points * sin(radians)).coordinate
+        })
+        fit = UUID()
+    }
+
+    private func search() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        warning = nil
+        Task {
+            do {
+                let request = MKLocalSearch.Request()
+                request.naturalLanguageQuery = query
+                let response = try await MKLocalSearch(request: request).start()
+                guard query == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                results = Array(response.mapItems.prefix(6))
+                if results.isEmpty { warning = "没有找到该地名，可在地图手动设置中心。" }
+            } catch { warning = "地图搜索暂不可用，可在地图手动设置中心。" }
+        }
+    }
+}

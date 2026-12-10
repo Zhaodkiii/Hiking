@@ -75,7 +75,7 @@ extension HikingTrackStore {
               }) else { throw HikingReviewError.invalidPhotos }
     }
 
-    private func writeReview(_ value: HikingReview, recordID: String, draft: Bool) throws {
+    func writeReview(_ value: HikingReview, recordID: String, draft: Bool) throws {
         var review = value
         review.coverID = value.effectiveCoverID
         try validatePhotos(review.photoIDs, recordID: recordID)

@@ -11,7 +11,6 @@ enum HikingWaypointMode: String, Identifiable {
 struct HikingWaypointComposer: View {
     @ObservedObject var session: HikingRecordingSession
     let mode: HikingWaypointMode
-    let waypointPosition: HikingWaypointMapPosition
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
     @State private var selected = Set<String>()
@@ -50,7 +49,7 @@ struct HikingWaypointComposer: View {
             Button("好") { message = nil }
         } message: { Text(message ?? "") }
         .onAppear {
-            if waypointPosition.location == nil { session.requestMapLocation() }
+            if session.location == nil { session.requestMapLocation() }
         }
         .task(id: scene) {
             guard mode == .camera, scene == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
@@ -219,7 +218,7 @@ struct HikingWaypointComposer: View {
 
     private func captureLocation() -> CLLocation? {
         do {
-            return try HikingWaypointFix.validated(waypointPosition.location)
+            return try HikingWaypointFix.validated(session.location)
         } catch {
             session.requestMapLocation()
             message = error.localizedDescription

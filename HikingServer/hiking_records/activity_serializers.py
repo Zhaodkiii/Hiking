@@ -48,6 +48,17 @@ class ActivityDeleteRequest(serializers.Serializer):
     base_revision = revision_field()
 
 
+class ActivityDestinationRequest(serializers.Serializer):
+    base_revision = revision_field()
+    destination_id = serializers.UUIDField(allow_null=True)
+    assignment = serializers.ChoiceField(choices=("manual", "skipped", "pending"))
+
+    def validate(self, attrs):
+        if (attrs["destination_id"] is not None) != (attrs["assignment"] == "manual"):
+            raise serializers.ValidationError({"destination_id": "DESTINATION_ASSIGNMENT_MISMATCH"})
+        return attrs
+
+
 class EventRequest(serializers.Serializer):
     type = serializers.ChoiceField(choices=("start", "pause", "resume", "finish"))
     time = serializers.DateTimeField()

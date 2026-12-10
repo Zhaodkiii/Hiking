@@ -1,0 +1,316 @@
+from datetime import timedelta
+from itertools import islice
+import re
+
+from django.core import signing
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.parsers import JSONParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.renderers import JSONRenderer
+from rest_framework.views import APIView
+
+from common.exceptions import APIError
+from common.response import success_response
+
+from . import serializers as inputs
+from . import services as s
+from .geometry import distance
+from .models import Destination, RouteVersion
+
+
+def validated(serializer_class, data):
+    serializer = serializer_class(data=data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data
+
+
+def page(request, records, filters):
+    scope = s.fingerprint([request.path, {key: value for key, value in filters.items() if key != "cursor"}])
+    limit = filters["limit"]
+    cursor = filters.get("cursor")
+    offset = 0
+    if cursor:
+        try:
+            payload = signing.loads(cursor, salt="hiking.routes.cursor", max_age=3600)
+            if payload["scope"] != scope:
+                raise signing.BadSignature
+            offset = payload["offset"]
+        except signing.BadSignature as exc:
+            raise APIError("INVALID_CURSOR", status_code=400) from exc
+    if hasattr(records, "query"):
+        rows = list(records[offset:offset + limit + 1])
+    else:
+        rows = list(islice(records, offset, offset + limit + 1))
+    next_cursor = signing.dumps({"scope": scope, "offset": offset + limit}, salt="hiking.routes.cursor") if len(rows) > limit else None
+    return rows[:limit], next_cursor
+
+
+class JSONView(APIView):
+    parser_classes = [JSONParser]
+    renderer_classes = [JSONRenderer]
+
+
+class PublicJSONView(JSONView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+
+class ManagementJSONView(JSONView):
+    permission_classes = [IsAuthenticated]
+
+    def require(self, request, capability):
+        actions = s.capabilities(request.user)
+        if capability not in actions:
+            raise APIError("ACTION_NOT_ALLOWED", status_code=403)
+        return actions
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class Capabilities(ManagementJSONView):
+    def get(self, request):
+        return success_response({"allowed_actions": s.capabilities(request.user)})
+
+
+class DestinationList(JSONView):
+    permission_classes = [AllowAny]
+
+    def get_permissions(self):
+        return [IsAuthenticated()] if self.request.method == "POST" else super().get_permissions()
+
+    def get(self, request):
+        filters = validated(inputs.ListInput, request.query_params)
+        query = s.search_destinations(
+            s.destination_query().filter(status=Destination.Status.PUBLISHED), filters["q"], filters["region"]
+        )
+        rows, cursor = page(request, query, filters)
+        return success_response({"items": [s.destination_data(row) for row in rows], "next_cursor": cursor})
+
+    def post(self, request):
+        values = validated(inputs.DestinationProposalInput, request.data)
+        if Destination.objects.filter(
+            created_by=request.user, status=Destination.Status.DRAFT,
+            created_at__gte=timezone.now() - timedelta(days=1),
+        ).count() >= 10:
+            raise APIError("RATE_LIMITED", status_code=429)
+        query = (
+            s.destination_query().filter(status=Destination.Status.PUBLISHED, region_code=values["region_code"])
+        )
+        duplicates = [
+            s.destination_data(row) for row in s.search_destinations(query, values["name"], "")[:8]
+        ]
+        destination = s.new_destination(request.user, values)
+        return success_response({"id": str(destination.uuid), "draft_revision": 1, "duplicate_candidates": duplicates}, status_code=201)
+
+
+class DestinationDetail(PublicJSONView):
+    def get(self, request, destination_id):
+        row = get_object_or_404(
+            s.destination_query().filter(status__in=(Destination.Status.PUBLISHED, Destination.Status.MERGED)), uuid=destination_id
+        )
+        original_id = row.uuid
+        checked = set()
+        while row.status == Destination.Status.MERGED and row.merged_into_id and row.pk not in checked:
+            checked.add(row.pk)
+            row = get_object_or_404(s.destination_query(), pk=row.merged_into_id)
+        if row.status != Destination.Status.PUBLISHED:
+            raise APIError("DESTINATION_NOT_FOUND", status_code=404)
+        data = s.destination_data(row)
+        if row.uuid != original_id:
+            data["redirected_from_id"] = str(original_id)
+        return success_response(data)
+
+
+class Regions(PublicJSONView):
+    def get(self, request):
+        filters = validated(inputs.ListInput, request.query_params)
+        query = s.visible_destinations().values_list("region_code", flat=True).distinct().order_by("region_code")
+        if filters["q"]:
+            query = query.filter(region_code__icontains=filters["q"])
+        rows, cursor = page(request, query, filters)
+        return success_response({"items": [{"region_code": row, "name": row, "parent_code": None} for row in rows], "next_cursor": cursor})
+
+
+class RouteList(PublicJSONView):
+    def get(self, request, destination_id=None):
+        filters = validated(inputs.RouteListInput, request.query_params)
+        destination = get_object_or_404(s.visible_destinations(), uuid=destination_id) if destination_id else None
+        rows, cursor = page(request, s.route_filters(s.route_queryset(destination), filters), filters)
+        return success_response({"items": [s.route_data(row.published_version) for row in rows], "next_cursor": cursor})
+
+
+class NearbyRoutes(PublicJSONView):
+    def get(self, request):
+        filters = validated(inputs.RouteListInput, request.query_params)
+        params = validated(inputs.NearbyInput, request.query_params)
+        nearby = []
+        for route in s.route_filters(s.route_queryset(), filters):
+            segments = route.published_version.geometry["coordinates"]
+            if not segments:
+                continue
+            meters = distance((params["lon"], params["lat"]), segments[0][0])
+            if meters <= params["radius_m"]:
+                nearby.append((meters, route.pk, route.published_version))
+        nearby.sort()
+        rows, cursor = page(request, nearby, {**filters, **params})
+        return success_response({
+            "items": [{**s.route_data(version), "start_distance_m": round(meters, 1)} for meters, _, version in rows],
+            "next_cursor": cursor,
+        })
+
+
+class RouteDetail(PublicJSONView):
+    def get(self, request, route_id=None, version_id=None, version_no=None):
+        if version_id or version_no:
+            # A pinned version remains accessible while its parent is public and
+            # the destination from that version is still visible.
+            versions = RouteVersion.objects.filter(
+                route_id__in=s.published_routes().values("id"),
+                primary_destination__status=Destination.Status.PUBLISHED,
+            ).select_related("route", "primary_destination")
+            lookup = {"uuid": version_id} if version_id else {"route__uuid": route_id, "version_no": version_no}
+            version = get_object_or_404(versions, **lookup)
+        else:
+            version = get_object_or_404(s.route_queryset(), uuid=route_id).published_version
+        return success_response(s.route_data(version))
+
+
+class CandidateList(JSONView):
+    def post(self, request):
+        values = validated(inputs.CandidateInput, request.data)
+        response = success_response(s.destination_candidates(values["segments"]))
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class AdminDestinations(ManagementJSONView):
+    def get(self, request):
+        actions = self.require(request, "view")
+        filters = validated(inputs.AdminListInput, request.query_params)
+        query = s.search_destinations(s.destination_query(), filters["q"], filters["region"])
+        allowed = s.operator_regions(request.user)
+        if allowed:
+            query = query.filter(region_code__in=allowed)
+            query = query.filter(Q(draft__isnull=True) | Q(draft__region_code__in=allowed))
+        if "status" in filters:
+            query = query.filter(status=filters["status"])
+        if filters["has_boundary"] is not None:
+            query = query.filter(active_boundary__isnull=not filters["has_boundary"])
+        rows, cursor = page(request, query, filters)
+        return success_response({"items": [s.destination_data(row, admin_actions=actions) for row in rows], "next_cursor": cursor})
+
+    def post(self, request):
+        actions = self.require(request, "edit")
+        values = validated(inputs.DestinationInput, request.data)
+        s.require_region(request.user, values["region_code"])
+        destination = s.new_destination(request.user, values)
+        return success_response({
+            **s.destination_data(destination, admin_actions=actions),
+            "duplicate_candidates": s.duplicates(values, request.user, excluding=destination.pk),
+        }, status_code=201)
+
+
+class AdminDestinationDetail(ManagementJSONView):
+    def get(self, request, destination_id):
+        actions = self.require(request, "view")
+        row = get_object_or_404(s.destination_query(), uuid=destination_id)
+        s.require_destination(request.user, row)
+        return success_response(s.destination_data(row, admin_actions=actions))
+
+
+class AdminDraft(ManagementJSONView):
+    def patch(self, request, destination_id):
+        actions = self.require(request, "edit")
+        values = validated(inputs.DraftInput, request.data)
+        revision = values.pop("expected_revision")
+        destination = s.edit_draft(destination_id, revision, values, request.user)
+        return success_response(s.destination_data(destination, admin_actions=actions))
+
+
+class AdminBoundary(ManagementJSONView):
+    def put(self, request, destination_id):
+        actions = self.require(request, "edit")
+        values = validated(inputs.BoundaryInput, request.data)
+        revision = values.pop("draft_revision")
+        destination = s.edit_draft(destination_id, revision, values, request.user)
+        return success_response(s.destination_data(destination, admin_actions=actions))
+
+
+class AdminPreview(ManagementJSONView):
+    def post(self, request, destination_id):
+        self.require(request, "edit")
+        values = validated(inputs.PreviewInput, request.data)
+        row = get_object_or_404(s.destination_query(), uuid=destination_id)
+        s.require_destination(request.user, row)
+        return success_response(s.preview(row, request.user, values["draft_revision"]))
+
+
+class AdminPublish(ManagementJSONView):
+    def post(self, request, destination_id):
+        self.require(request, "publish")
+        values = validated(inputs.PublishInput, request.data)
+        return success_response(s.publish(destination_id, request.user, values))
+
+
+class AdminRestore(ManagementJSONView):
+    def post(self, request, destination_id):
+        actions = self.require(request, "publish")
+        values = validated(inputs.RestoreInput, request.data)
+        row = s.restore_draft(destination_id, values["expected_revision"], values["boundary_revision_id"], values["reason"], request.user)
+        return success_response(s.destination_data(row, admin_actions=actions))
+
+
+class AdminBoundaryHistory(ManagementJSONView):
+    def get(self, request, destination_id):
+        self.require(request, "view")
+        filters = validated(inputs.ListInput, request.query_params)
+        row = get_object_or_404(Destination, uuid=destination_id)
+        s.require_destination(request.user, row)
+        rows, cursor = page(request, row.boundaries.select_related("operator").order_by("-revision"), filters)
+        return success_response({"items": [{
+            "id": str(boundary.uuid), "revision": boundary.revision, **s.boundary_data(boundary),
+            "published_at": boundary.published_at.isoformat(), "reason": boundary.reason,
+            "operator": boundary.operator.get_username() if boundary.operator else None,
+        } for boundary in rows], "next_cursor": cursor})
+
+
+class AdminDestinationRoutes(ManagementJSONView):
+    def get(self, request, destination_id):
+        self.require(request, "view")
+        filters = validated(inputs.GroupInput, request.query_params)
+        row = get_object_or_404(s.destination_query(), uuid=destination_id)
+        s.require_destination(request.user, row)
+        records = s.admin_routes(row, filters["group"], request.user, filters.get("status"))
+        rows, cursor = page(request, records, filters)
+        return success_response({"items": [data for _, data in rows], "next_cursor": cursor})
+
+
+class AdminReassign(ManagementJSONView):
+    def post(self, request, route_id):
+        self.require(request, "reassign")
+        return success_response(s.reassign(route_id, request.user, validated(inputs.ReassignInput, request.data)))
+
+
+class AdminPublishRoute(ManagementJSONView):
+    def post(self, request, route_id=None):
+        self.require(request, "publish_routes")
+        serializer = inputs.NewRouteVersionInput if route_id else inputs.PublishRouteInput
+        key = request.headers.get("Idempotency-Key")
+        if key is not None and not re.fullmatch(r"[!-~]{1,128}", key):
+            raise APIError("INVALID_IDEMPOTENCY_KEY", details={"header": "Idempotency-Key"})
+        data = s.publish_route(request.user, validated(serializer, request.data), route_id, key=key)
+        return success_response(data, status_code=201)
+
+
+class AdminDestinationVisibility(ManagementJSONView):
+    merge = False
+
+    def post(self, request, destination_id):
+        self.require(request, "publish")
+        serializer = inputs.DestinationMergeInput if self.merge else inputs.DestinationStatusInput
+        return success_response(s.change_visibility(destination_id, request.user, validated(serializer, request.data)))

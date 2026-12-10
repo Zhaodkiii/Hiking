@@ -1,0 +1,16 @@
+from django.urls import path
+
+from . import views as v
+
+urlpatterns = [
+    path("regions/", v.Regions.as_view()),
+    path("destinations/", v.DestinationList.as_view()),
+    path("destinations/<uuid:destination_id>/", v.DestinationDetail.as_view()),
+    path("destinations/<uuid:destination_id>/routes/", v.RouteList.as_view()),
+    path("routes/", v.RouteList.as_view()),
+    path("routes/nearby/", v.NearbyRoutes.as_view()),
+    path("routes/<uuid:route_id>/", v.RouteDetail.as_view()),
+    path("routes/<uuid:route_id>/versions/<int:version_no>/", v.RouteDetail.as_view()),
+    path("route-versions/<uuid:version_id>/", v.RouteDetail.as_view()),
+    path("destination-candidates/", v.CandidateList.as_view()),
+]

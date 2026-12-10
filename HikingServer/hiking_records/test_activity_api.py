@@ -65,6 +65,32 @@ class HikingActivityHTTPTests(APITestCase):
             final_key=key, file=managed_file,
         )
 
+    def test_destination_change_is_private_versioned_and_idempotent(self):
+        from hiking_routes.models import Destination
+
+        visible = Destination.objects.create(name="武功山", region_code="3603", status=Destination.Status.PUBLISHED)
+        hidden = Destination.objects.create(name="草稿", region_code="3603")
+        self.assertEqual(self.shell().status_code, 201)
+        self.assertEqual(self.commit(self.revision_payload()).status_code, 200)
+        url = self.activity_url + "destination/"
+        payload = {"base_revision": 1, "assignment": "manual", "destination_id": str(visible.uuid)}
+        self.assertEqual(self.write("patch", url, {**payload, "destination_id": str(hidden.uuid)}).status_code, 404)
+        key = str(uuid4())
+        reply = self.write("patch", url, payload, key=key)
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(reply.data["data"]["server_revision"], 2)
+        self.assertEqual(reply.data["data"]["destination_id"], str(visible.uuid))
+        self.assertEqual(self.write("patch", url, payload, key=key).data, reply.data)
+        self.assertEqual(self.write("patch", url, payload).status_code, 409)
+        old = self.client.get(self.activity_url + "revisions/1/").data["data"]
+        self.assertIsNone(old["destination_id"])
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.write("patch", url, {**payload, "base_revision": 2}).status_code, 404)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.write("patch", url, {
+            "base_revision": 2, "assignment": "skipped", "destination_id": None,
+        }).data["data"]["destination_assignment"], "skipped")
+
     def test_shell_revision_receipt_and_owner_authorization(self):
         created = self.shell()
         self.assertEqual(created.status_code, 201, created.data)

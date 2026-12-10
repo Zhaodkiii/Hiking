@@ -100,6 +100,8 @@ final class HikingOSSFiles {
         let url: URL
         let purpose: String
         let mimeType: String
+        var sizeBytes: Int?
+        var sha256: String?
     }
 
     static let directoryName = "OSSFiles"
@@ -143,32 +145,74 @@ final class HikingOSSFiles {
         let requests = try freeze(sources, activityID: activityID, in: directory)
         var receipts: [HikingOSSFile] = []
         for request in requests {
-            try await requireAccount(accountID)
-            let upload = try await api.start(request)
-            try await requireAccount(accountID)
-            if upload.state != "ready" {
-                guard upload.state == "pending" else { throw HikingOSSFileError.badResponse }
-                let result: HikingOSSUpload
-                do {
-                    result = try await api.complete(upload.uploadID)
-                } catch HikingOSSFileError.objectNotUploaded, HikingOSSFileError.invalidStagingObject {
-                    try await requireAccount(accountID)
-                    let cached = directory.appendingPathComponent(request.clientFileUUID.uuidString)
-                    try Self.verify(cached, size: request.sizeBytes, sha256: request.sha256)
-                    try await put(cached, upload: upload)
-                    try await requireAccount(accountID)
-                    result = try await api.complete(upload.uploadID)
-                }
-                try await requireAccount(accountID)
-                guard result.uploadID == upload.uploadID, result.fileID == upload.fileID,
-                      result.state == "ready" else { throw HikingOSSFileError.badResponse }
-            }
-            receipts.append(HikingOSSFile(
-                fileID: upload.fileID, clientFileUUID: request.clientFileUUID, purpose: request.purpose,
-                mimeType: request.mimeType, sizeBytes: request.sizeBytes, sha256: request.sha256
-            ))
+            let local = directory.appendingPathComponent(request.clientFileUUID.uuidString)
+            receipts.append(try await uploadFile(request, from: local, owner: accountID))
         }
         return receipts
+    }
+
+    /// The caller owns the immutable snapshot and its on-disk bytes.
+    func uploadSnapshot(activityID: UUID, accountID: Int64, sources: [Source]) async throws -> [HikingOSSFile] {
+        guard active.insert(activityID).inserted else { throw HikingOSSFileError.busy }
+        defer { active.remove(activityID) }
+        try await requireAccount(accountID)
+        try checkOwner(activityID: activityID, accountID: accountID)
+        guard !sources.isEmpty else { return [] }
+        let existing = try await api.files(activityID: activityID)
+        var receipts: [HikingOSSFile] = []
+        for source in sources {
+            try await requireAccount(accountID)
+            if let ready = existing.first(where: { $0.clientFileUUID == source.fileID }) {
+                guard ready.purpose == source.purpose, ready.mimeType == source.mimeType else {
+                    throw HikingOSSFileError.corruptFile
+                }
+                if source.purpose != "activity_track" {
+                    try Self.verify(source.url, size: ready.sizeBytes, sha256: ready.sha256)
+                }
+                // The completed track is immutable. Earlier clients can have encoded the same
+                // track with a different JSON key order but uploaded it under this stable ID.
+                receipts.append(ready)
+                continue
+            }
+
+            let (size, sha256) = try Self.digest(source.url)
+            if let expectedSize = source.sizeBytes, let expectedSHA = source.sha256,
+               expectedSize != size || expectedSHA != sha256 {
+                throw HikingOSSFileError.corruptFile
+            }
+            let request = HikingOSSUploadRequest(
+                activityID: activityID, clientFileUUID: source.fileID, purpose: source.purpose,
+                mimeType: source.mimeType, sizeBytes: size, sha256: sha256
+            )
+            receipts.append(try await uploadFile(request, from: source.url, owner: accountID))
+        }
+        return receipts
+    }
+
+    private func uploadFile(_ request: HikingOSSUploadRequest, from local: URL, owner: Int64) async throws -> HikingOSSFile {
+        try await requireAccount(owner)
+        let upload = try await api.start(request)
+        try await requireAccount(owner)
+        if upload.state != "ready" {
+            guard upload.state == "pending" else { throw HikingOSSFileError.badResponse }
+            let result: HikingOSSUpload
+            do {
+                result = try await api.complete(upload.uploadID)
+            } catch HikingOSSFileError.objectNotUploaded, HikingOSSFileError.invalidStagingObject {
+                try await requireAccount(owner)
+                try Self.verify(local, size: request.sizeBytes, sha256: request.sha256)
+                try await put(local, upload: upload)
+                try await requireAccount(owner)
+                result = try await api.complete(upload.uploadID)
+            }
+            try await requireAccount(owner)
+            guard result.uploadID == upload.uploadID, result.fileID == upload.fileID,
+                  result.state == "ready" else { throw HikingOSSFileError.badResponse }
+        }
+        return HikingOSSFile(
+            fileID: upload.fileID, clientFileUUID: request.clientFileUUID, purpose: request.purpose,
+            mimeType: request.mimeType, sizeBytes: request.sizeBytes, sha256: request.sha256
+        )
     }
 
     func download(activityID: UUID, accountID: Int64) async throws -> [URL] {
@@ -286,7 +330,7 @@ final class HikingOSSFiles {
         #endif
     }
 
-    private static func signedRequest(_ url: URL, method: String) throws -> URLRequest {
+    static func signedRequest(_ url: URL, method: String) throws -> URLRequest {
         guard url.scheme == "https", let host = url.host, host.hasSuffix(".aliyuncs.com"),
               url.user == nil, url.password == nil else { throw HikingOSSFileError.badResponse }
         var request = URLRequest(url: url, timeoutInterval: 60)
@@ -294,17 +338,17 @@ final class HikingOSSFiles {
         return request
     }
 
-    private static func check(_ response: URLResponse) throws {
+    static func check(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else { throw HikingOSSFileError.badResponse }
         guard (200..<300).contains(http.statusCode) else { throw HikingOSSFileError.ossStatus(http.statusCode) }
     }
 
-    nonisolated private static func verify(_ url: URL, size: Int, sha256: String) throws {
+    nonisolated static func verify(_ url: URL, size: Int, sha256: String) throws {
         let result = try digest(url)
         guard result.0 == size, result.1 == sha256 else { throw HikingOSSFileError.corruptFile }
     }
 
-    nonisolated private static func digest(_ url: URL) throws -> (Int, String) {
+    nonisolated static func digest(_ url: URL) throws -> (Int, String) {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
         var count = 0

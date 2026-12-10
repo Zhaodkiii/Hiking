@@ -269,17 +269,8 @@ actor AuthTokenProvider {
     }
 
     private func url(for path: String) -> URL {
-        // Absolute paths must preserve a trailing slash: split(separator: "/") drops the
-        // final empty segment, which would turn ".../refresh/" into ".../refresh" and
-        // trigger Django APPEND_SLASH → 301; URLSession then retries as GET → 405.
-        if path.hasPrefix("/"), let resolved = URL(string: path, relativeTo: baseURL) {
-            return resolved.absoluteURL
-        }
-        var url = baseURL
-        for segment in path.split(separator: "/") where segment.isEmpty == false {
-            url.appendPathComponent(String(segment))
-        }
-        return url
+        // Preserve the deployment prefix and Django's required trailing slash.
+        baseURL.appending(path: path.hasPrefix("/") ? String(path.dropFirst()) : path)
     }
 
     // MARK: - Keychain

@@ -1,7 +1,7 @@
 import XCTest
 @testable import HikingApp
 
-final class SupportAuthSessionInvalidationTests: XCTestCase {
+nonisolated final class SupportAuthSessionInvalidationTests: XCTestCase {
     func test403DoesNotInvalidate() {
         XCTAssertFalse(
             SupportAuthSessionInvalidation.shouldInvalidate(

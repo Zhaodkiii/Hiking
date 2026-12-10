@@ -4,9 +4,20 @@ struct SettingsView: View {
     @ObservedObject var accountManagementViewModel: AccountManagementViewModel
     let session: UserSession?
     let onAccountEntryTap: () -> Void
+    var destinationAPI: DestinationAPI? = nil
+    var adminCapabilities: [String] = []
 
     var body: some View {
         List {
+            if let destinationAPI {
+                Section("管理") {
+                    NavigationLink {
+                        HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities)
+                    } label: {
+                        Label("目的地管理", systemImage: "mappin.and.ellipse")
+                    }
+                }
+            }
             Section(L10n.text("settings.section.account", fallback: "账户")) {
                 Button(action: onAccountEntryTap) {
                     HStack {

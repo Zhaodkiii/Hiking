@@ -2,10 +2,11 @@ import CryptoKit
 import XCTest
 @testable import HikingApp
 
-final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
+nonisolated final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
 
     // MARK: - ETag store
 
+    @MainActor
     func testFileETagStoreWriteAndRead() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("SupportETagTests-\(UUID().uuidString)", isDirectory: true)
@@ -20,6 +21,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         XCTAssertFalse(store.record(forKey: key)?.isExpired() ?? true)
     }
 
+    @MainActor
     func testETagCacheKeyIncludesAuthorizationFingerprint() {
         let store = InMemoryETagStore()
         let interceptor = ETagHTTPInterceptor(store: store)
@@ -34,6 +36,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         XCTAssertEqual(keyA.count, 64)
     }
 
+    @MainActor
     func testETagInterceptorMerges304WithCachedBody() async throws {
         let store = InMemoryETagStore()
         let interceptor = ETagHTTPInterceptor(store: store)
@@ -61,6 +64,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         XCTAssertEqual(merged.httpResponse.statusCode, 304)
     }
 
+    @MainActor
     func testETagInterceptorDoesNotMerge304WithoutBody() {
         let store = InMemoryETagStore()
         let interceptor = ETagHTTPInterceptor(store: store)
@@ -86,6 +90,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         XCTAssertTrue(response.data.isEmpty)
     }
 
+    @MainActor
     func testETagRecordExpiresWithTTL() throws {
         let store = InMemoryETagStore()
         let key = "expired"
@@ -100,6 +105,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
 
     // MARK: - Retry
 
+    @MainActor
     func testRetryAfterParserDeltaSeconds() {
         XCTAssertEqual(RetryAfterParser.parseSeconds(from: "3"), 3)
         XCTAssertEqual(RetryAfterParser.parseSeconds(from: "0"), 0)
@@ -107,6 +113,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         XCTAssertNil(RetryAfterParser.parseSeconds(from: "not-a-date"))
     }
 
+    @MainActor
     func testRetryPolicyGETDefaultCanRetryStatus() {
         let policy = RetryPolicy()
         XCTAssertTrue(policy.shouldRetry(statusCode: 503, error: nil))
@@ -115,6 +122,7 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         XCTAssertTrue(policy.shouldRetry(statusCode: nil, error: URLError(.timedOut)))
     }
 
+    @MainActor
     func testNetworkStrategyNonGETDefaultNotIdempotent() {
         let post = NetworkStrategy(requiresAuth: true)
         XCTAssertFalse(post.isIdempotent)
@@ -128,32 +136,23 @@ final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
 
     func testSerialRequestGateSameKeyRunsSerially() async throws {
         let gate = SerialRequestGate()
-        let lock = NSLock()
-        var concurrent = 0
-        var maxConcurrent = 0
-        var finished: [Int] = []
-
+        let runs = RequestRuns()
         await withTaskGroup(of: Void.self) { group in
             for index in 0..<5 {
                 group.addTask {
                     _ = try? await gate.enqueue(serialKey: "same", priority: .normal) {
-                        lock.lock()
-                        concurrent += 1
-                        maxConcurrent = max(maxConcurrent, concurrent)
-                        lock.unlock()
-                        try await Task.sleep(nanoseconds: 30_000_000)
-                        lock.lock()
-                        concurrent -= 1
-                        finished.append(index)
-                        lock.unlock()
+                        await runs.enter()
+                        try await Task.sleep(for: .milliseconds(30))
+                        await runs.leave()
                         return index
                     }
                 }
             }
         }
 
-        XCTAssertEqual(maxConcurrent, 1)
-        XCTAssertEqual(finished.count, 5)
+        let (peak, completed) = await runs.result()
+        XCTAssertEqual(peak, 1)
+        XCTAssertEqual(completed, 5)
     }
 }
 
@@ -184,5 +183,25 @@ private final class InMemoryETagStore: ETagStore, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         records[key] = nil
         bodies[key] = nil
+    }
+}
+
+private actor RequestRuns {
+    private var active = 0
+    private var peak = 0
+    private var completed = 0
+
+    func enter() {
+        active += 1
+        peak = max(peak, active)
+    }
+
+    func leave() {
+        active -= 1
+        completed += 1
+    }
+
+    func result() -> (peak: Int, completed: Int) {
+        (peak, completed)
     }
 }

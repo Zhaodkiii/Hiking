@@ -9,6 +9,7 @@ private struct TrackStoreError: LocalizedError {
 
 final class HikingTrackStore {
     let directory: URL
+    var cloudVisibilityOwner: Int64?
     var pendingPhotos: Set<UUID> = []
     private var db: OpaquePointer?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -45,6 +46,7 @@ final class HikingTrackStore {
         if !columns.contains("reference_id") {
             try execute("ALTER TABLE hike ADD COLUMN reference_id TEXT REFERENCES hike(id) ON DELETE SET NULL")
         }
+        if !columns.contains("published_reference") { try execute("ALTER TABLE hike ADD COLUMN published_reference TEXT") }
         try execute("CREATE UNIQUE INDEX IF NOT EXISTS one_open_hike ON hike ((1)) WHERE ended IS NULL")
         try execute("""
             CREATE TABLE IF NOT EXISTS fix (
@@ -53,7 +55,10 @@ final class HikingTrackStore {
             hacc REAL NOT NULL, vacc REAL NOT NULL, PRIMARY KEY(hike, stamp))
             """)
         try installReviewStorage()
+        try installDestinationStorage()
         try installWaypointStorage()
+        try installActivityOutbox()
+        try installCloudRestoreStorage()
     }
 
     isolated deinit { sqlite3_close_v2(db) }
@@ -86,7 +91,7 @@ final class HikingTrackStore {
 
     func execute(_ sql: String, _ values: [Value] = []) throws { try query(sql, values) { _ in } }
 
-    func save(_ h: HikingTrackHeader, fixes: [(Int, CLLocation)] = [], updateCheckpoint: Bool = true) throws {
+    func save(_ h: HikingTrackHeader, fixes: [(Int, CLLocation)] = [], updateCheckpoint: Bool = true, updateReference: Bool = false) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             try execute("""
@@ -95,11 +100,15 @@ final class HikingTrackStore {
                 ended=excluded.ended, seconds=excluded.seconds, distance=excluded.distance,
                 ascent=excluded.ascent, descent=excluded.descent, segment=excluded.segment, reference_id=excluded.reference_id,
                 moving_s=excluded.moving_s, checkpoint_at=coalesce(excluded.checkpoint_at,hike.checkpoint_at)
-                """, [.text(h.id), .text(h.activity), .number(h.referenceID == nil ? 0 : 1),
+                """, [.text(h.id), .text(h.activity), .number(h.referenceID == nil && h.publishedReference == nil ? 0 : 1),
                       .number(h.startedAt.timeIntervalSince1970), h.endedAt.map { .number($0.timeIntervalSince1970) } ?? .null,
                       .number(h.seconds), .number(h.distance), .number(h.ascent), .number(h.descent), .number(Double(h.segment)),
                       h.referenceID.map(Value.text) ?? .null, h.movingSeconds.map(Value.number) ?? .null,
                       updateCheckpoint ? .number(Date().timeIntervalSince1970) : .null])
+            if updateReference {
+                let payload = try h.publishedReference.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+                try execute("UPDATE hike SET published_reference=? WHERE id=?", [payload.map(Value.text) ?? .null, .text(h.id)])
+            }
             for (segment, p) in fixes {
                 try execute("INSERT INTO fix VALUES (?,?,?,?,?,?,?,?)",
                     [.text(h.id), .number(Double(segment)), .number(p.timestamp.timeIntervalSince1970),
@@ -117,13 +126,24 @@ final class HikingTrackStore {
 
     func unfinished() throws -> HikingTrackHeader? {
         var header: HikingTrackHeader?
-        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s FROM hike WHERE ended IS NULL") { s in
+        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference FROM hike WHERE ended IS NULL") { s in
+            let raw = sqlite3_column_type(s,10) == SQLITE_NULL ? nil : Self.text(s,10)
+            let reference = raw.flatMap { try? JSONDecoder().decode(HikingPublishedReference.self, from: Data($0.utf8)) }
             header = HikingTrackHeader(id: Self.text(s,0), activity: Self.text(s,1),
-                referenceID: sqlite3_column_type(s,2) == SQLITE_NULL ? nil : Self.text(s,2), startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
+                referenceID: sqlite3_column_type(s,2) == SQLITE_NULL ? nil : Self.text(s,2), publishedReference: reference, startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: sqlite3_column_double(s,4), distance: sqlite3_column_double(s,5), ascent: sqlite3_column_double(s,6),
                 descent: sqlite3_column_double(s,7), movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL ? nil : sqlite3_column_double(s,9), segment: Int(sqlite3_column_int(s,8)))
         }
         return header
+    }
+
+    func readPublishedReference(for id: String) throws -> HikingPublishedReference? {
+        var data: Data?
+        try query("SELECT published_reference FROM hike WHERE id=? AND published_reference IS NOT NULL", [.text(id)]) {
+            data = Data(Self.text($0, 0).utf8)
+        }
+        guard let data else { return nil }
+        return try JSONDecoder().decode(HikingPublishedReference.self, from: data)
     }
 
     func lastCheckpoint(for id: String) throws -> Date? {
@@ -167,8 +187,11 @@ final class HikingTrackStore {
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
             (SELECT count(*) FROM fix WHERE fix.hike=hike.id),
             moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15)
-            FROM hike WHERE ended IS NOT NULL \(scope) ORDER BY ended DESC
-            """, id.map { [.text($0)] } ?? []) { s in
+            FROM hike WHERE ended IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM hike_sync_activity sync WHERE sync.hike_id=hike.id COLLATE NOCASE
+                AND (sync.owner_id IS NOT ? OR sync.deleted=1))
+            \(scope) ORDER BY ended DESC
+            """, [cloudVisibilityOwner.map { .text(String($0)) } ?? .null] + (id.map { [.text($0)] } ?? [])) { s in
             result.append(HikingSavedRecord(id: Self.text(s,0), activity: Self.text(s,1),
                 startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,2)), endedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: Int(sqlite3_column_double(s,4)), distanceMeters: sqlite3_column_double(s,5),

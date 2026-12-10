@@ -1,10 +1,11 @@
 import XCTest
 @testable import HikingApp
 
-final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
+nonisolated final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
     /// 与生产路径一致：全局 `convertFromSnakeCase`。
     private let decoder = JSONDecoder.supportDefault
 
+    @MainActor
     func testOSSCredentialsResponse_decodesSnakeCaseBucketNameViaGlobalStrategy() throws {
         let json = """
         {
@@ -27,6 +28,7 @@ final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
         XCTAssertEqual(config.endpointURL, "https://oss-cn-beijing.aliyuncs.com")
     }
 
+    @MainActor
     func testOSSCredentialsResponse_decodesCamelCaseBucketName() throws {
         let json = """
         {
@@ -47,6 +49,7 @@ final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
         XCTAssertEqual(config.bucketName, "zhaodkdream")
     }
 
+    @MainActor
     func testOSSCredentialsResponse_decodesLegacyBucket() throws {
         let json = """
         {
@@ -68,6 +71,7 @@ final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
     }
 
 
+    @MainActor
     func testUserSession_decodesSnakeCaseAndRoundTripsWithoutTokens() throws {
         let json = """
         {
@@ -79,16 +83,17 @@ final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
           "is_pro": true,
           "display_name": "Hua",
           "email": "a@b.com",
-          "sign_in_method": "apple"
+          "sign_in_method": "apple",
+          "signed_in_at": "2026-12-10T00:00:00Z"
         }
         """.data(using: .utf8)!
 
         let session = try decoder.decode(UserSession.self, from: json)
         XCTAssertEqual(session.accountID, 810)
-        XCTAssertEqual(session.userID, 42)
+        XCTAssertEqual(session.userID, 810)
         XCTAssertEqual(session.displayName, "Hua")
         XCTAssertEqual(session.isPro, true)
-        XCTAssertEqual(session.signInMethod, "apple")
+        XCTAssertEqual(session.signInMethod, .apple)
 
         let encoded = try JSONEncoder.supportDefault.encode(session)
         let roundTrip = try decoder.decode(UserSession.self, from: encoded)
@@ -96,11 +101,13 @@ final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
 
         let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         XCTAssertEqual(object?["account_id"] as? Int, 810)
+        XCTAssertNil(object?["user_id"])
         XCTAssertNil(object?["access_token"])
         XCTAssertNil(object?["refresh_token"])
         XCTAssertNil(object?["token_type"])
     }
 
+    @MainActor
     func testIncompleteFieldDiagnostics_reportsMissingBucketWithoutSecrets() throws {
         let json = """
         {

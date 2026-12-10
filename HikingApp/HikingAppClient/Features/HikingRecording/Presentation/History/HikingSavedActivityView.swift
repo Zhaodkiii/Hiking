@@ -9,6 +9,10 @@ struct HikingSavedActivityView: View {
     var onDeleted: (() -> Void)?
     var showInitialSaveFeedback = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.destinationAPI) private var destinationAPI
+    @State private var assignedDestination: HikingActivityDestination?
+    @State private var publishedReference: HikingPublishedReference?
+    @State private var showDestinationPicker = false
     @State private var review: HikingReview?
     @State private var segments: [[CLLocationCoordinate2D]] = []
     @State private var waypoints: [HikingWaypoint] = []
@@ -49,6 +53,14 @@ struct HikingSavedActivityView: View {
                     Text(record.activity).font(.largeTitle.bold())
                     Label(record.startedAt.formatted(date: .long, time: .shortened), systemImage: "calendar")
                         .font(.subheadline).foregroundStyle(.secondary)
+                    if destinationAPI != nil || assignedDestination != nil {
+                        Button { showDestinationPicker = true } label: {
+                            LabeledContent("活动地点", value: assignedDestination?.name ?? "未归类")
+                        }.buttonStyle(.plain)
+                    }
+                    if let publishedReference {
+                        LabeledContent("参考线路", value: "\(publishedReference.title) · 第 \(publishedReference.versionNo) 版")
+                    }
                     reviewSummary
                     Divider().padding(.vertical, 4)
                     metrics
@@ -59,7 +71,7 @@ struct HikingSavedActivityView: View {
                     LabeledContent("有效轨迹点", value: String(record.pointCount))
                     if !waypoints.isEmpty { waypointList }
                     album
-                    HikingActivityFileBackup(record: record, store: session.store)
+                    HikingActivityFileBackup(record: record)
                 }
                 .padding(20)
             }
@@ -76,6 +88,8 @@ struct HikingSavedActivityView: View {
             segments = session.segments(for: record)
             waypoints = session.waypoints(for: record)
             loadReview()
+            assignedDestination = try? session.store?.destination(for: record.id)
+            publishedReference = try? session.store?.readPublishedReference(for: record.id)
             if showInitialSaveFeedback && !didPresentInitialFeedback {
                 didPresentInitialFeedback = true
                 showSaveFeedback = true
@@ -96,6 +110,13 @@ struct HikingSavedActivityView: View {
                 try await Task.sleep(for: .seconds(2))
                 showSaveFeedback = false
             } catch { }
+        }
+        .sheet(isPresented: $showDestinationPicker) {
+            HikingActivityDestinationPicker(segments: segments, current: assignedDestination) { value in
+                guard let store = session.store else { throw HikingReviewError.unavailable }
+                try store.saveDestination(value, for: record.id)
+                assignedDestination = try store.destination(for: record.id)
+            }
         }
         .sheet(isPresented: $editing, onDismiss: loadReview) {
             HikingReviewEditorView(session: session, record: record,
@@ -189,7 +210,7 @@ struct HikingSavedActivityView: View {
                 } else { deleteError = true }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("本机的轨迹、评价、草稿和活动照片将一起删除。已上传的云端文件仍按账号保留。") }
+        } message: { Text("本机的轨迹、评价、草稿和照片将删除。已绑定当前账号且自动同步开启时，删除也会同步到其他设备。") }
         .alert("删除失败", isPresented: $deleteError) { Button("好") {} } message: {
             Text(session.locationMessage ?? "请稍后重试。")
         }

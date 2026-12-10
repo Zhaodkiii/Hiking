@@ -61,6 +61,38 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertTrue(nextLaunch.segments(for: saved).isEmpty)
     }
 
+    @MainActor func testMapLocationAndPersistedTrackUseSameCoordinates() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        session.start()
+
+        let now = Date()
+        let start = CLLocation(coordinate: .init(latitude: 27.456, longitude: 114.17), altitude: 800,
+                               horizontalAccuracy: 3, verticalAccuracy: 4, timestamp: now)
+        let end = CLLocation(coordinate: .init(latitude: 27.45604, longitude: 114.17003), altitude: 802,
+                             horizontalAccuracy: 3, verticalAccuracy: 4, timestamp: now.addingTimeInterval(1))
+        session.locationManager(manager, didUpdateLocations: [start, end])
+        session.locationManager(manager, didUpdateLocations: [start])
+
+        XCTAssertEqual(session.segments.first?.count, 2)
+        let visibleFix = try HikingWaypointFix.validated(session.location, at: end.timestamp)
+        XCTAssertEqual(visibleFix.coordinate.latitude, end.coordinate.latitude)
+        XCTAssertEqual(visibleFix.coordinate.longitude, end.coordinate.longitude)
+        try session.addWaypoint(title: "路口", note: "", symbol: "mappin", location: visibleFix, photo: nil)
+
+        session.pause()
+        let record = try XCTUnwrap(session.finish())
+        let reopened = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let endpoint = try XCTUnwrap(reopened.segments(for: record).last?.last)
+        let waypoint = try XCTUnwrap(reopened.waypoints(for: record).first)
+        XCTAssertEqual(endpoint.latitude, end.coordinate.latitude)
+        XCTAssertEqual(endpoint.longitude, end.coordinate.longitude)
+        XCTAssertEqual(waypoint.coordinate.latitude, endpoint.latitude)
+        XCTAssertEqual(waypoint.coordinate.longitude, endpoint.longitude)
+    }
+
     func testWaypointFixRejectsStaleOrInaccurateMapLocations() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let coordinate = CLLocationCoordinate2D(latitude: 27.46, longitude: 114.18)
@@ -144,4 +176,27 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertEqual(restored.records.map(\.id), [saved.id])
         XCTAssertNil(try store.unfinished())
     }
+    @MainActor func testActivityDestinationPersistsAndManualChoicesSurviveSuggestions() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        session.start()
+        session.pause()
+        let record = try XCTUnwrap(session.finish())
+        let store = try XCTUnwrap(session.store)
+        let suggestion = HikingActivityDestination(id: UUID().uuidString, name: "武功山", assignment: .auto)
+        let manual = HikingActivityDestination(id: UUID().uuidString, name: "另一目的地")
+        XCTAssertNil(try store.destination(for: record.id))
+        try store.saveDestination(suggestion, for: record.id)
+        try store.saveDestination(manual, for: record.id)
+        let reopened = try HikingTrackStore(directory: directory)
+        try reopened.saveDestination(suggestion, for: record.id)
+        XCTAssertEqual(try reopened.destination(for: record.id), manual)
+        try reopened.saveDestination(.skipped, for: record.id)
+        try reopened.saveDestination(suggestion, for: record.id)
+        XCTAssertEqual(try reopened.destination(for: record.id), .skipped)
+        XCTAssertTrue(session.delete(record))
+        XCTAssertNil(try reopened.destination(for: record.id))
+    }
+
 }

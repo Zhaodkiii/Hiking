@@ -13,6 +13,12 @@ actor SessionSnapshotStore {
         self.logger = logger
     }
 
+    init?(suiteName: String, logger: Logger = ConsoleLogger()) {
+        guard let userDefaults = UserDefaults(suiteName: suiteName) else { return nil }
+        self.userDefaults = userDefaults
+        self.logger = logger
+    }
+
     func load() -> UserSession? {
         guard let data = userDefaults.data(forKey: Keys.currentSession) else {
             logger.debug("会话快照：UserDefaults 无键 \(Keys.currentSession)", module: .auth)

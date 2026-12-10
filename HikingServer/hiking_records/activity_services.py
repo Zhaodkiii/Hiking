@@ -3,7 +3,7 @@
 from datetime import datetime, timezone as datetime_timezone
 import hashlib
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.core import signing
 from django.core.serializers.json import DjangoJSONEncoder
@@ -374,6 +374,63 @@ def commit_revision(owner, A, payload, key):
     activity.draft_items.filter(snapshot_uuid=snapshot_id).delete()
     data = _revision_response(revision)
     _receipt(owner, "activity.commit", key, digest, data)
+    return data
+
+
+@transaction.atomic
+def set_activity_destination(owner, A, payload, key):
+    from hiking_routes.models import Destination
+
+    state = _lock_owner(owner)
+    digest = _digest([str(A), payload])
+    replay = _fetch_receipt(owner, "activity.destination", key, digest)
+    if replay is not None:
+        return replay
+    activity = _activity(owner, A, lock=True)
+    _assert_version(activity.sync_revision, payload["base_revision"])
+    head = _head(activity)
+    if head is None or activity.status != "finished":
+        raise APIError("ACTIVITY_NOT_FINISHED", status_code=409)
+
+    destination_id = payload["destination_id"]
+    if destination_id is not None and not Destination.objects.filter(
+        uuid=destination_id, status=Destination.Status.PUBLISHED,
+    ).exists():
+        raise APIError("DESTINATION_NOT_FOUND", status_code=404)
+
+    assignment = payload["assignment"]
+    if activity.destination_id == destination_id and activity.destination_assignment == assignment:
+        data = _revision_detail(head)
+    else:
+        snapshot_id = uuid4()
+        manifest = _normalized({
+            **head.manifest,
+            "snapshot_id": snapshot_id,
+            "base_revision": activity.sync_revision,
+            "destination_id": destination_id,
+            "assignment_boundary_id": None,
+            "destination_assignment": assignment,
+        })
+        revision = HikingActivityRevision.objects.create(
+            activity=activity, owner=owner, revision=activity.sync_revision + 1,
+            base_revision=activity.sync_revision, snapshot_uuid=snapshot_id,
+            change_cursor=_advance(state), kind="upsert", manifest=manifest,
+            manifest_hash=_digest(manifest), request_hash=digest, track_upload=head.track_upload,
+        )
+        HikingRevisionFile.objects.bulk_create([
+            HikingRevisionFile(revision=revision, upload_id=upload_id)
+            for upload_id in head.revision_files.values_list("upload_id", flat=True)
+        ])
+        activity.destination_id = destination_id
+        activity.assignment_boundary_id = None
+        activity.destination_assignment = assignment
+        activity.sync_revision = revision.revision
+        activity.save(update_fields=[
+            "destination_id", "assignment_boundary_id", "destination_assignment", "sync_revision", "updated_at",
+        ])
+        data = _revision_detail(revision)
+
+    _receipt(owner, "activity.destination", key, digest, data)
     return data
 
 

@@ -1,16 +1,6 @@
 import SwiftUI
 import MapKit
 
-@MainActor
-final class HikingWaypointMapPosition {
-    weak var map: MKMapView?
-
-    var location: CLLocation? {
-        guard let map, map.showsUserLocation else { return nil }
-        return map.userLocation.location
-    }
-}
-
 struct HikingMapSurface: View {
     let isActive: Bool
     let isPaused: Bool
@@ -24,7 +14,8 @@ struct HikingMapSurface: View {
     var onMark: (() -> Void)?
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
-    var waypointPosition: HikingWaypointMapPosition?
+    var heading: CLLocationDirection?
+    var onHeadingFollow: ((Bool) -> Void)?
     let onRequestLocation: () -> Void
     let onClose: () -> Void
 
@@ -46,7 +37,7 @@ struct HikingMapSurface: View {
     private func gpsStatus(at now: Date) -> String {
         guard let location, location.horizontalAccuracy >= 0 else { return "等待定位" }
         if now.timeIntervalSince(location.timestamp) > 30 { return "上次定位" }
-        return location.horizontalAccuracy > 65 ? "定位较弱" : "GPS"
+        return location.horizontalAccuracy > 50 ? "定位较弱" : "GPS"
     }
 
     var body: some View {
@@ -58,7 +49,7 @@ struct HikingMapSurface: View {
                              trackingMode: $trackingMode, reduceMotion: reduceMotion,
                              searchTarget: searchTarget, bottomInset: bottomInset,
                              waypoints: waypoints, onWaypointSelect: onWaypointSelect,
-                             onWaypointCluster: onWaypointCluster, waypointPosition: waypointPosition)
+                             onWaypointCluster: onWaypointCluster, heading: heading)
                     .ignoresSafeArea()
 
                 if available > 90 {
@@ -151,7 +142,11 @@ struct HikingMapSurface: View {
         .onChange(of: isActive) { _, active in
             if active { trackingMode = .follow }
         }
-        .onChange(of: trackingMode) { navigationFeedback = modeName }
+        .onChange(of: trackingMode) {
+            navigationFeedback = modeName
+            onHeadingFollow?(trackingMode == .followWithHeading)
+        }
+        .onDisappear { onHeadingFollow?(false) }
         .task(id: navigationFeedback) {
             guard navigationFeedback != nil else { return }
             try? await Task.sleep(for: .seconds(2))
@@ -317,16 +312,13 @@ private struct TrailMapView: UIViewRepresentable {
     let waypoints: [HikingWaypoint]
     let onWaypointSelect: ((HikingWaypoint) -> Void)?
     let onWaypointCluster: (([HikingWaypoint]) -> Void)?
-    let waypointPosition: HikingWaypointMapPosition?
+    let heading: CLLocationDirection?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = TrailMapCanvas()
         map.delegate = context.coordinator
-        context.coordinator.map = map
-        waypointPosition?.map = map
-        context.coordinator.observeAuthorization()
         map.showsCompass = false
         map.showsScale = false
         let scale = MKScaleView(mapView: map)
@@ -377,9 +369,8 @@ private struct TrailMapView: UIViewRepresentable {
         state.publishMode = { newMode in
             if trackingMode != newMode { trackingMode = newMode }
         }
-        state.reduceMotion = reduceMotion
-        state.applyTracking(trackingMode, on: map, animated: !reduceMotion)
-        if let location { state.followCourse(location, on: map) }
+        state.updatePosition(location, on: map)
+        state.follow(trackingMode, fix: location, heading: heading, on: map, animated: !reduceMotion)
         state.waypointLayer.onSelect = onWaypointSelect
         state.waypointLayer.onCluster = onWaypointCluster
         state.waypointLayer.draw(waypoints, on: map)
@@ -391,120 +382,90 @@ private struct TrailMapView: UIViewRepresentable {
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
         map.delegate = nil
-        map.showsUserLocation = false
-        coordinator.authorization.delegate = nil
         (map as? TrailMapCanvas)?.afterLayout = nil
     }
 
-    final class Coordinator: NSObject, MKMapViewDelegate, @preconcurrency CLLocationManagerDelegate {
+    final class Coordinator: NSObject, MKMapViewDelegate {
         var style: TrailMapStyle?
         var showsPlaces: Bool?
-        weak var map: MKMapView?
-        let authorization = CLLocationManager()
         var publishMode: ((MKUserTrackingMode) -> Void)?
         private var desiredMode: MKUserTrackingMode = .none
         private var lastRequestedMode: MKUserTrackingMode?
+        private var lastFollowTime: Date?
+        private var lastHeading: CLLocationDirection?
+        private var positionPin: MKPointAnnotation?
+        private var accuracyCircle: MKCircle?
         private var searchID: UUID?
         private var searchPin: MKPointAnnotation?
         let waypointLayer = HikingMapWaypoints()
-        var reduceMotion = false
-        private var lastCourseFix: CLLocation?
-        private var usesGPSCourse: Bool {
-            desiredMode == .followWithHeading && !CLLocationManager.headingAvailable()
-        }
 
-        func observeAuthorization() {
-            authorization.delegate = self
-            updateAuthorization()
-        }
-
-        func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-            updateAuthorization()
-        }
-
-        private func updateAuthorization() {
-            guard let map else { return }
-            let status = authorization.authorizationStatus
-            let allowed = status == .authorizedWhenInUse || status == .authorizedAlways
-            // Permission prompts are initiated by the recording screen's explicit user actions.
-            map.showsUserLocation = allowed
-            if allowed {
-                setNativeMode(desiredMode, on: map, animated: false)
-            } else if status == .denied || status == .restricted {
-                releaseCamera(on: map)
-            }
-        }
-
-        func applyTracking(_ mode: MKUserTrackingMode, on map: MKMapView, animated: Bool) {
-            guard mode != lastRequestedMode else { return }
-            lastRequestedMode = mode
-            desiredMode = mode
-            if mode != .none { pendingReferenceRect = nil }
-            if map.showsUserLocation {
-                setNativeMode(mode, on: map, animated: animated)
-            } else if authorization.authorizationStatus == .denied || authorization.authorizationStatus == .restricted {
-                releaseCamera(on: map)
-            }
-        }
-
-        private func setNativeMode(_ mode: MKUserTrackingMode, on map: MKMapView, animated: Bool) {
-            lastCourseFix = nil
-            if usesGPSCourse {
-                if map.userTrackingMode != .none { map.setUserTrackingMode(.none, animated: false) }
-                if let fix = map.userLocation.location { followCourse(fix, on: map) }
+        func updatePosition(_ fix: CLLocation?, on map: MKMapView) {
+            guard let fix else {
+                if let positionPin { map.removeAnnotation(positionPin) }
+                if let accuracyCircle { map.removeOverlay(accuracyCircle) }
+                positionPin = nil
+                accuracyCircle = nil
                 return
             }
-            if mode == .follow && abs(map.camera.heading) > 0.1,
-               let camera = map.camera.copy() as? MKMapCamera {
-                camera.heading = 0
-                map.setCamera(camera, animated: false)
+
+            let coordinate = fix.coordinate
+            if let positionPin {
+                if !Self.samePoint(MKMapPoint(positionPin.coordinate), MKMapPoint(coordinate)) {
+                    positionPin.coordinate = coordinate
+                }
+            } else {
+                let pin = MKPointAnnotation()
+                pin.coordinate = coordinate
+                positionPin = pin
+                map.addAnnotation(pin)
             }
-            if map.userTrackingMode != mode { map.setUserTrackingMode(mode, animated: animated) }
-        }
 
-        private func releaseCamera(on map: MKMapView) {
-            updateModeFromMap(.none)
-            if map.userTrackingMode != .none { map.setUserTrackingMode(.none, animated: false) }
-        }
-
-        private func updateModeFromMap(_ mode: MKUserTrackingMode) {
-            desiredMode = mode
-            DispatchQueue.main.async { [weak self] in
-                guard let self, desiredMode == mode else { return }
-                publishMode?(mode)
+            if let accuracyCircle {
+                if Self.samePoint(MKMapPoint(accuracyCircle.coordinate), MKMapPoint(coordinate)),
+                   accuracyCircle.radius == fix.horizontalAccuracy { return }
+                map.removeOverlay(accuracyCircle)
             }
+            let circle = MKCircle(center: coordinate, radius: fix.horizontalAccuracy)
+            accuracyCircle = circle
+            map.addOverlay(circle, level: .aboveRoads)
         }
 
-        func mapView(_ mapView: MKMapView, didChange mode: MKUserTrackingMode, animated: Bool) {
-            // MapKit ends follow on a pan. Its own mode event also covers the compass and accessibility gestures.
-            guard mode == mapView.userTrackingMode, !usesGPSCourse else { return }
-            updateModeFromMap(mode)
-        }
+        func follow(_ mode: MKUserTrackingMode, fix: CLLocation?, heading: CLLocationDirection?,
+                    on map: MKMapView, animated: Bool) {
+            if mode != lastRequestedMode {
+                lastRequestedMode = mode
+                desiredMode = mode
+                lastFollowTime = nil
+                lastHeading = nil
+                if mode != .none { pendingReferenceRect = nil }
+            }
+            guard desiredMode != .none, let fix, abs(fix.timestamp.timeIntervalSinceNow) <= 30 else { return }
+            let course = fix.course >= 0 && fix.speed >= 0.5 && fix.horizontalAccuracy <= 50 ? fix.course : 0
+            let direction = desiredMode == .followWithHeading ? (heading ?? course) : 0
+            let rotation = (direction - (lastHeading ?? -180)).truncatingRemainder(dividingBy: 360)
+            let headingChanged = lastHeading == nil || min(abs(rotation), 360 - abs(rotation)) >= 3
+            guard fix.timestamp != lastFollowTime || headingChanged else { return }
 
-        func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
-            if let fix = userLocation.location { followCourse(fix, on: mapView) }
-        }
-
-        func followCourse(_ fix: CLLocation, on map: MKMapView) {
-            guard usesGPSCourse, map.showsUserLocation, fix.horizontalAccuracy >= 0,
-                  CLLocationCoordinate2DIsValid(fix.coordinate),
-                  abs(fix.timestamp.timeIntervalSinceNow) <= 30,
-                  lastCourseFix.map({ fix.timestamp > $0.timestamp }) ?? true,
-                  let camera = map.camera.copy() as? MKMapCamera else { return }
-            // Devices without a magnetometer can orient to an observed direction of travel.
-            // Use north while stationary or when Core Location has no reliable course.
-            let hasCourse = fix.course >= 0 && fix.speed >= 0.5 && fix.horizontalAccuracy <= 65
-            camera.heading = hasCourse ? fix.course : 0
+            let camera = map.camera
             camera.centerCoordinate = fix.coordinate
-            if lastCourseFix == nil && map.region.span.latitudeDelta > 10 {
-                camera.centerCoordinateDistance = 1000
+            camera.heading = direction
+            if lastFollowTime == nil && map.region.span.latitudeDelta > 10 { camera.centerCoordinateDistance = 1000 }
+            lastFollowTime = fix.timestamp
+            lastHeading = direction
+            map.setCamera(camera, animated: animated)
+        }
+
+        private func releaseCamera() {
+            guard desiredMode != .none else { return }
+            desiredMode = .none
+            DispatchQueue.main.async { [weak self] in
+                guard let self, desiredMode == .none else { return }
+                publishMode?(.none)
             }
-            lastCourseFix = fix
-            map.setCamera(camera, animated: !reduceMotion)
         }
 
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
-            if usesGPSCourse, isBrowsing(mapView) { releaseCamera(on: mapView) }
+            if desiredMode != .none, isBrowsing(mapView) { releaseCamera() }
         }
 
         private func isBrowsing(_ view: UIView) -> Bool {
@@ -521,7 +482,7 @@ private struct TrailMapView: UIViewRepresentable {
             if let searchPin { map.removeAnnotation(searchPin); self.searchPin = nil }
             guard let target else { return }
             pendingReferenceRect = nil
-            releaseCamera(on: map)
+            releaseCamera()
             let pin = MKPointAnnotation()
             pin.title = target.name
             pin.coordinate = target.coordinate
@@ -592,7 +553,7 @@ private struct TrailMapView: UIViewRepresentable {
             if !extent.isNull {
                 let pad = MKMapPointsPerMeterAtLatitude(extent.origin.coordinate.latitude) * 25
                 pendingReferenceRect = extent.insetBy(dx: -pad, dy: -pad)
-                releaseCamera(on: map)
+                releaseCamera()
             }
         }
 
@@ -616,6 +577,21 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let positionPin, positionPin === annotation {
+                let view = map.dequeueReusableAnnotationView(withIdentifier: "session-location")
+                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "session-location")
+                view.annotation = annotation
+                view.bounds.size = CGSize(width: 18, height: 18)
+                view.layer.cornerRadius = 9
+                view.layer.borderWidth = 2
+                view.layer.borderColor = UIColor.white.cgColor
+                view.backgroundColor = .systemBlue
+                view.displayPriority = .required
+                view.isEnabled = false
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = "当前位置"
+                return view
+            }
             if let view = waypointLayer.view(for: annotation, on: map) { return view }
             if guidePins.contains(where: { $0 === annotation }) {
                 let marker = (map.dequeueReusableAnnotationView(withIdentifier: "guide-point") as? MKMarkerAnnotationView)
@@ -632,9 +608,16 @@ private struct TrailMapView: UIViewRepresentable {
                 marker.markerTintColor = .systemRed
                 return marker
             }
-            return nil // Native MKUserLocation includes the accuracy halo and heading indicator.
+            return nil
         }
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let circle = overlay as? MKCircle {
+                let renderer = MKCircleRenderer(circle: circle)
+                renderer.fillColor = UIColor.systemBlue.withAlphaComponent(0.10)
+                renderer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.25)
+                renderer.lineWidth = 1
+                return renderer
+            }
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)
             let isGuide = guides.contains { $0 === line }

@@ -1,14 +1,14 @@
 import XCTest
 @testable import HikingApp
 
-final class SupportNetworkEngineAuthTests: XCTestCase {
-    private struct StubHTTPResponse {
+nonisolated final class SupportNetworkEngineAuthTests: XCTestCase {
+    nonisolated private struct StubHTTPResponse {
         var statusCode: Int
         var headers: [String: String]
         var body: Data
     }
 
-    private final class URLProtocolStub: URLProtocol, @unchecked Sendable {
+    nonisolated private final class URLProtocolStub: URLProtocol, @unchecked Sendable {
         nonisolated(unsafe) static var requestHandler: ((URLRequest) -> StubHTTPResponse)?
         private static let requestCountLock = NSLock()
         nonisolated(unsafe) static var requestCount: Int = 0
@@ -74,16 +74,19 @@ final class SupportNetworkEngineAuthTests: XCTestCase {
         return "\(base64URLEncode(headerData)).\(base64URLEncode(payloadData)).sig"
     }
 
+    @MainActor
     private func makeEngine() -> SupportNetworkEngine {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [URLProtocolStub.self]
         let session = URLSession(configuration: config)
         let transport = URLSessionNetworkTransport(session: session, logger: ConsoleLogger())
-        return SupportNetworkEngine(
-            baseURL: URL(string: "http://localhost")!,
-            transport: transport,
-            logger: ConsoleLogger()
+        let baseURL = URL(string: "http://localhost")!
+        let provider = AuthTokenProvider(
+            transport: transport, baseURL: baseURL,
+            keychainService: "Hiking.Tests.Auth.\(UUID().uuidString)"
         )
+        addTeardownBlock { await provider.clearTokens() }
+        return SupportNetworkEngine(baseURL: baseURL, transport: transport, authProvider: provider)
     }
 
     override func tearDown() {
@@ -91,6 +94,7 @@ final class SupportNetworkEngineAuthTests: XCTestCase {
         super.tearDown()
     }
 
+    @MainActor
     func testRefresh401PostsAuthInvalidationNotification() async throws {
         URLProtocolStub.reset()
         let accessJWT = makeFakeJWT(expDate: Date().addingTimeInterval(3600))
@@ -133,26 +137,21 @@ final class SupportNetworkEngineAuthTests: XCTestCase {
         }
 
         await fulfillment(of: [invalidation], timeout: 2.0)
-        let tokens = await engine.tokenStore().currentTokens()
-        XCTAssertNil(tokens)
+        let authorization = try? await engine.tokenStore().authorizationHeaderValue()
+        XCTAssertNil(authorization)
     }
 
+    @MainActor
     func testConcurrent401TriggersSingleRefresh() async throws {
         URLProtocolStub.reset()
         let accessJWT = makeFakeJWT(expDate: Date().addingTimeInterval(3600))
         let refreshJWT = makeFakeJWT(expDate: Date().addingTimeInterval(86400), sub: "refresh")
-        let lock = NSLock()
-        var protectedHits = 0
-
         URLProtocolStub.requestHandler = { req in
             let path = req.url?.path ?? ""
             if path.contains("/auth/token/refresh") {
                 // Temporary failure: keep tokens.
                 return StubHTTPResponse(statusCode: 500, headers: [:], body: Data("oops".utf8))
             }
-            lock.lock()
-            protectedHits += 1
-            lock.unlock()
             let body = Data(#"{"code":40102,"msg":"token_not_valid","data":{}}"#.utf8)
             return StubHTTPResponse(statusCode: 401, headers: ["Content-Type": "application/json"], body: body)
         }
@@ -188,10 +187,11 @@ final class SupportNetworkEngineAuthTests: XCTestCase {
         _ = await (first, second)
 
         XCTAssertEqual(URLProtocolStub.refreshCount, 1)
-        let tokens = await engine.tokenStore().currentTokens()
-        XCTAssertNotNil(tokens)
+        let authorization = try? await engine.tokenStore().authorizationHeaderValue()
+        XCTAssertEqual(authorization, "Bearer \(accessJWT)")
     }
 
+    @MainActor
     func testRefreshTemporaryFailureDoesNotClearTokens() async throws {
         URLProtocolStub.reset()
         let accessJWT = makeFakeJWT(expDate: Date().addingTimeInterval(3600))
@@ -221,30 +221,34 @@ final class SupportNetworkEngineAuthTests: XCTestCase {
                 .init(method: .get, path: "/api/v1/test/protected/", strategy: .init(requiresAuth: true))
             )
             XCTFail("Expected temporary refresh failure")
-        } catch SupportNetworkError.refreshTemporarilyUnavailable {
-            // Expected.
+        } catch SupportNetworkError.refreshFailed(_, let cause) {
+            guard case .refreshTemporarilyUnavailable? = cause as? AuthTokenProviderError else {
+                XCTFail("Expected a temporary provider error, got \(String(describing: cause))")
+                return
+            }
         } catch {
             XCTFail("Expected refreshTemporarilyUnavailable, got \(error)")
         }
 
-        let tokens = await engine.tokenStore().currentTokens()
-        XCTAssertNotNil(tokens)
-        XCTAssertEqual(tokens?.refreshToken, refreshJWT)
+        let authorization = try? await engine.tokenStore().authorizationHeaderValue()
+        XCTAssertEqual(authorization, "Bearer \(accessJWT)")
     }
 }
 
-@MainActor
-final class DeviceRegistrationBootstrapGateTests: XCTestCase {
+nonisolated final class DeviceRegistrationBootstrapGateTests: XCTestCase {
+    @MainActor
     func testAuthInvalidatedOutcomeStopsBootstrap() {
         let outcome = DeviceRegistrationRequestOutcome.authSessionInvalidated
         XCTAssertFalse(outcome.allowsAccountBootstrap)
     }
 
+    @MainActor
     func testRetryableFailureStopsBootstrapWithoutLogoutSemantics() {
         let outcome = DeviceRegistrationRequestOutcome.failedRetryable
         XCTAssertFalse(outcome.allowsAccountBootstrap)
     }
 
+    @MainActor
     func testSubmittedAllowsBootstrap() {
         XCTAssertTrue(DeviceRegistrationRequestOutcome.submitted.allowsAccountBootstrap)
         XCTAssertTrue(DeviceRegistrationRequestOutcome.skippedSameLaunchSubmission.allowsAccountBootstrap)

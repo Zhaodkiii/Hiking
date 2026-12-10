@@ -26,7 +26,7 @@ enum SupportAppEnvironment: String, CaseIterable, Sendable {
                 return url
             }
             #endif
-            return URL(string: "http://172.20.10.7:18286")!
+            return URL(string: "https://diary-dev.dreamwhale.top/hiking")!
         case .staging, .production:
             return URL(string: "https://api.dreamwhale.top")!
         }

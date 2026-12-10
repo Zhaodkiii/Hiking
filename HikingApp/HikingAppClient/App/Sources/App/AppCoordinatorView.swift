@@ -105,9 +105,16 @@ struct SupportMainCoordinatorView: View {
 
     @StateObject private var accountViewModel: AccountManagementViewModel
     @StateObject private var upgradeLoginViewModel: LoginViewModel
-    @State private var hikingOSS: HikingOSSContext?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var adminAccountID: Int64?
+    @State private var adminCapabilities: [String] = []
+    private var destinationAPI: DestinationAPI { dependencies.makeDestinationAPI(session?.accountID) }
+    private var allowedToManage: Bool { adminAccountID == session?.accountID && adminCapabilities.contains("view") }
+
+    @StateObject private var hikingCloud = HikingActivityCloudSync()
+    @StateObject private var hikingNetwork = NetworkPathMonitor()
     @State private var showsDeviceAccountUpgradeSheet = false
-    @State private var selectedTab: SupportRootTab = .recording
+    @State private var selectedTab: SupportRootTab = .healthHome
     @StateObject private var recordingSession = HikingRecordingSession()
     @State private var pendingRecordingLink = false
     @State private var showsRecording = false
@@ -124,29 +131,33 @@ struct SupportMainCoordinatorView: View {
     var body: some View {
         NavigationStack(path: $path) {
             TabView(selection: $selectedTab) {
-                HomeDashboardView(
+                HikingHomeView(
                     recording: recordingSession,
+                    destinationAPI: destinationAPI,
+                    selectPublishedRoute: { route in
+                        if recordingSession.selectPublishedReference(route) { showsRecording = true }
+                    },
+                    adminCapabilities: allowedToManage ? adminCapabilities : [],
                     openRecording: { showsRecording = true },
                     session: session,
-                    authRepository: dependencies.authRepository,
                     onAccountEntryTap: handleAccountEntryTap
                 )
                 .tabItem {
                     Label(L10n.tr("home.title", fallback: "首页"), systemImage: "house")
                 }
                 .tag(SupportRootTab.healthHome)
-
-                PhotoEditorHomeView()
-                    .tabItem {
-                        Label("照片编辑", systemImage: "photo.badge.pencil")
-                    }
-                    .tag(SupportRootTab.photoEditor)
-
-                SecondCameraHomeView()
-                    .tabItem {
-                        Label(SecondCameraEditorL10n.Home.tabTitle, systemImage: "camera.fill")
-                    }
-                    .tag(SupportRootTab.secondCamera)
+                // 隐藏
+//                PhotoEditorHomeView()
+//                    .tabItem {
+//                        Label("照片编辑", systemImage: "photo.badge.pencil")
+//                    }
+//                    .tag(SupportRootTab.photoEditor)
+//
+//                SecondCameraHomeView()
+//                    .tabItem {
+//                        Label(SecondCameraEditorL10n.Home.tabTitle, systemImage: "camera.fill")
+//                    }
+//                    .tag(SupportRootTab.secondCamera)
 
                 HikingRecordingEntry(session: recordingSession) { showsRecording = true }
                     .tabItem { Label("徒步记录", systemImage: "figure.hiking") }
@@ -155,7 +166,9 @@ struct SupportMainCoordinatorView: View {
                 SettingsView(
                     accountManagementViewModel: accountViewModel,
                     session: session,
-                    onAccountEntryTap: handleAccountEntryTap
+                    onAccountEntryTap: handleAccountEntryTap,
+                    destinationAPI: allowedToManage ? destinationAPI : nil,
+                    adminCapabilities: adminCapabilities
                 )
                 .tabItem {
                     Label(L10n.tr("tab.settings", fallback: "设置"), systemImage: "gearshape.fill")
@@ -165,11 +178,26 @@ struct SupportMainCoordinatorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { tabToolbar }
             .navigationDestination(for: AccountRoute.self) { _ in
-                if let session { AccountManagementView(viewModel: accountViewModel, session: session) }
+                if let session {
+                    AccountManagementView(viewModel: accountViewModel, session: session)
+                        .toolbarVisibility(.visible, for: .navigationBar)
+                }
             }
         }
         .fullScreenCover(isPresented: $showsRecording) {
-            HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
+            if recordingSession.canShowActiveActivity {
+                HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
+            } else {
+                NavigationStack {
+                    ContentUnavailableView("当前活动已绑定原账号", systemImage: "lock",
+                                           description: Text("请登录开始这次徒步时的账号，继续或结束记录。"))
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { showsRecording = false }
+                            }
+                        }
+                }
+            }
         }
         .sheet(isPresented: $showsAccountAccess, onDismiss: openPendingRecording) {
             NavigationStack {
@@ -193,12 +221,41 @@ struct SupportMainCoordinatorView: View {
                     }
             }
         }
-        .environment(\.hikingOSSContext, hikingOSS)
+        .environment(\.hikingActivityCloudSync, hikingCloud)
+        .environment(\.destinationAPI, destinationAPI)
+        .task(id: AdminAccessCheck(accountID: session?.accountID, active: scenePhase == .active)) {
+            guard scenePhase == .active else { return }
+            if adminAccountID != session?.accountID {
+                adminAccountID = nil
+                adminCapabilities = []
+            }
+            guard let account = session?.accountID else { return }
+            let allowed = (try? await destinationAPI.capabilities()) ?? []
+            guard !Task.isCancelled else { return }
+            if allowedToManage && !allowed.contains("view") { path = NavigationPath() }
+            adminAccountID = account
+            adminCapabilities = allowed
+        }
+        .onChange(of: session?.accountID) { old, new in
+            if old != new && old != nil {
+                path = NavigationPath()
+                showsRecording = false
+            }
+        }
         .task(id: session?.accountID) {
-            if let accountID = session?.accountID, let files = dependencies.makeHikingOSSFiles(accountID) {
-                hikingOSS = HikingOSSContext(accountID: accountID, files: files)
-            } else {
-                hikingOSS = nil
+            let context = session.flatMap { dependencies.makeHikingOSSContext($0.accountID) }
+            hikingCloud.bind(context, recording: recordingSession)
+        }
+        .task {
+            hikingNetwork.start()
+        }
+        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
+                                  accountID: session?.accountID)) {
+            guard scenePhase == .active, hikingNetwork.isSatisfied, session?.accountID != nil else { return }
+            hikingCloud.retry()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                hikingCloud.wake()
             }
         }
         .onOpenURL { url in
@@ -220,15 +277,24 @@ struct SupportMainCoordinatorView: View {
         }
     }
 
+    private struct AdminAccessCheck: Equatable {
+        let accountID: Int64?
+        let active: Bool
+    }
+
+    private struct HikingSyncWake: Equatable {
+        let active: Bool
+        let reachable: Bool
+        let accountID: Int64?
+    }
+
     @ToolbarContentBuilder
     private var tabToolbar: some ToolbarContent {
         switch selectedTab {
         case .recording:
             ToolbarItem(placement: .principal) { tabTitle("徒步记录") }
         case .healthHome:
-            ToolbarItem(placement: .principal) {
-                tabTitle(L10n.tr("home.title", fallback: "首页"))
-            }
+            ToolbarItem(placement: .automatic) { EmptyView() }
         case .photoEditor:
             ToolbarItem(placement: .principal) {
                 tabTitle("照片编辑")
@@ -280,55 +346,4 @@ private enum SupportRootTab: Hashable {
 
 private enum AccountRoute: Hashable {
     case management
-}
-
-private struct HomeDashboardView: View {
-    @ObservedObject var recording: HikingRecordingSession
-    let openRecording: () -> Void
-    let session: UserSession?
-    let authRepository: AuthRepository
-    let onAccountEntryTap: () -> Void
-
-    var body: some View {
-        Form {
-            Section("本地徒步") {
-                Button(action: openRecording) {
-                    Label(recording.canResume ? "返回当前活动" : "进入记录地图", systemImage: "figure.hiking")
-                }
-                if let latest = recording.records.first {
-                    NavigationLink {
-                        HikingSavedActivityView(session: recording, record: latest, onOpenRecording: openRecording)
-                    } label: {
-                        LabeledContent("最近活动", value: latest.startedAt.formatted(date: .abbreviated, time: .shortened))
-                    }
-                }
-            }
-            if let session {
-                Section(L10n.tr("home.account", fallback: "账户")) {
-                    LabeledContent(L10n.tr("home.account_id", fallback: "账号 ID"), value: "\(session.accountID)")
-                    LabeledContent(
-                        L10n.tr("home.sign_in_method", fallback: "登录方式"),
-                        value: session.signInMethod.rawValue
-                    )
-                    if session.isDeviceAccount {
-                        Text(L10n.text("settings.account.device_not_linked", fallback: "未登录"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section {
-                    Button(role: .destructive) {
-                        Task {
-                            try? await authRepository.signOut()
-                        }
-                    } label: {
-                        Text(L10n.tr("home.logout", fallback: "退出登录"))
-                    }
-                }
-            } else {
-                Section(L10n.tr("home.account", fallback: "账户")) {
-                    Button("进入账户", action: onAccountEntryTap)
-                }
-            }
-        }
-    }
 }

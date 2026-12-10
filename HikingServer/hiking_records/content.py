@@ -117,6 +117,7 @@ def process_track(stream, activity_id):
         or UUID(track.get("activity_id", "")) != activity_id
         or type(track.get("revision")) is not int or track["revision"] < 1
         or track.get("source") not in ("phone_gps", "gpx_import")
+        or track.get("coordinate_system") not in (None, "WGS84")
         or not isinstance(track.get("segments"), list) or len(track["segments"]) > TRACK_SEGMENT_LIMIT
     ):
         raise ValueError("Invalid track header")

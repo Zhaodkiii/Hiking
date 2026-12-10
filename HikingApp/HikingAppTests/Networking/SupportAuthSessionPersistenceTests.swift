@@ -1,14 +1,14 @@
 import XCTest
 @testable import HikingApp
 
-final class SupportAuthSessionPersistenceTests: XCTestCase {
-    private struct StubHTTPResponse {
+nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
+    nonisolated private struct StubHTTPResponse {
         var statusCode: Int
         var headers: [String: String] = [:]
         var body: Data
     }
 
-    private final class URLProtocolStub: URLProtocol, @unchecked Sendable {
+    nonisolated private final class URLProtocolStub: URLProtocol, @unchecked Sendable {
         nonisolated(unsafe) static var requestHandler: ((URLRequest) -> StubHTTPResponse)?
         private static let requestCountLock = NSLock()
         nonisolated(unsafe) static var refreshCount: Int = 0
@@ -57,59 +57,53 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
         }
     }
 
-    private var defaults: UserDefaults!
     private var suiteName: String!
 
     override func setUp() {
         super.setUp()
         suiteName = "support.auth.session.tests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
-        defaults.removePersistentDomain(forName: suiteName)
         URLProtocolStub.reset()
-        clearAuthKeychain()
     }
 
     override func tearDown() {
         URLProtocolStub.reset()
-        clearAuthKeychain()
         if let suiteName {
-            defaults?.removePersistentDomain(forName: suiteName)
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         }
         super.tearDown()
     }
 
-    func testRestoreSession_returnsNilWhenSnapshotExistsButKeychainMissing() async {
+    @MainActor
+    func testRestoreSession_returnsNilWhenSnapshotExistsButKeychainMissing() async throws {
         let engine = makeEngine()
         let tokenProvider = engine.tokenStore()
-        let snapshotStore = SessionSnapshotStore(
-            defaults: defaults,
-            logger: ConsoleLogger()
-        )
-        await snapshotStore.save(
-            UserSession(accountID: 11, userID: 11, isPro: false, displayName: "A", email: "a@b.com", signInMethod: "apple", signedInAt: Date())
+        let snapshotStore = try makeSnapshotStore()
+        try await snapshotStore.save(
+            UserSession(accountID: 11, email: "a@b.com", displayName: "A", signedInAt: Date())
         )
 
         let repository = DefaultAuthRepository(
             backend: SupportBackend(engine: engine),
             snapshotStore: snapshotStore,
-            sessionStore: await makeSessionStore(snapshotStore: snapshotStore, tokenProvider: tokenProvider),
             logger: ConsoleLogger()
         )
         let restored = await repository.restoreSession()
         XCTAssertNil(restored)
         let loadedAfterRestore = await snapshotStore.load()
-        let tokensAfterRestore = await tokenProvider.currentTokens()
+        let tokensAfterRestore = try? await tokenProvider.authorizationHeaderValue()
         XCTAssertNil(loadedAfterRestore)
         XCTAssertNil(tokensAfterRestore)
     }
 
+    @MainActor
     func testRestoreSession_keepsCachedSessionOnTemporaryRefreshFailure() async throws {
-        let nearExpiryAccess = makeFakeJWT(expDate: Date().addingTimeInterval(10))
+        let expiresAt = Date().addingTimeInterval(10)
+        let nearExpiryAccess = makeFakeJWT(expDate: expiresAt)
         let refresh = makeFakeJWT(expDate: Date().addingTimeInterval(86400), sub: "refresh")
         let engine = makeEngine()
         let tokenProvider = engine.tokenStore()
         await tokenProvider.setTokens(
-            AuthTokens(accessToken: nearExpiryAccess, refreshToken: refresh, tokenType: "Bearer")
+            AuthTokens(accessToken: nearExpiryAccess, refreshToken: refresh, expiresAt: expiresAt, tokenType: "Bearer")
         )
 
         URLProtocolStub.requestHandler = { req in
@@ -122,54 +116,48 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
             return StubHTTPResponse(statusCode: 500, body: Data())
         }
 
-        let snapshotStore = SessionSnapshotStore(
-            defaults: defaults,
-            logger: ConsoleLogger()
-        )
+        let snapshotStore = try makeSnapshotStore()
         let cached = UserSession(
             accountID: 99,
-            userID: 99,
-            isPro: true,
-            displayName: "Cached",
             email: "c@d.com",
-            signInMethod: "apple",
-            signedInAt: Date(timeIntervalSince1970: 1_700_000_000)
+            displayName: "Cached",
+            signedInAt: Date(timeIntervalSince1970: 1_700_000_000),
+            signInMethod: .apple,
+            isPro: true
         )
-        await snapshotStore.save(cached)
+        try await snapshotStore.save(cached)
 
         let repository = DefaultAuthRepository(
             backend: SupportBackend(engine: engine),
             snapshotStore: snapshotStore,
-            sessionStore: await makeSessionStore(snapshotStore: snapshotStore, tokenProvider: tokenProvider),
             logger: ConsoleLogger()
         )
         let restored = await repository.restoreSession()
         XCTAssertEqual(restored, cached)
-        let tokensAfterRestore = await tokenProvider.currentTokens()
+        let tokensAfterRestore = try? await tokenProvider.authorizationHeaderValue()
         let loadedAfterRestore = await snapshotStore.load()
         XCTAssertNotNil(tokensAfterRestore)
         XCTAssertEqual(loadedAfterRestore?.accountID, 99)
         XCTAssertGreaterThan(URLProtocolStub.refreshCount, 0)
     }
 
+    @MainActor
     func testRestoreSession_clearsStateOnDefinitiveRefreshFailure() async throws {
-        let nearExpiryAccess = makeFakeJWT(expDate: Date().addingTimeInterval(10))
+        let expiresAt = Date().addingTimeInterval(10)
+        let nearExpiryAccess = makeFakeJWT(expDate: expiresAt)
         let refresh = makeFakeJWT(expDate: Date().addingTimeInterval(86400), sub: "refresh")
         let engine = makeEngine()
         let tokenProvider = engine.tokenStore()
         await tokenProvider.setTokens(
-            AuthTokens(accessToken: nearExpiryAccess, refreshToken: refresh, tokenType: "Bearer")
+            AuthTokens(accessToken: nearExpiryAccess, refreshToken: refresh, expiresAt: expiresAt, tokenType: "Bearer")
         )
 
-        let expectation = expectation(description: "auth invalidation")
-        let observer = NotificationCenter.default.addObserver(
-            forName: SupportAuthSessionInvalidation.notificationName,
-            object: nil,
-            queue: nil
-        ) { _ in
-            expectation.fulfill()
+        let repositoryInvalidation = expectation(
+            forNotification: SupportAuthSessionInvalidation.notificationName,
+            object: nil
+        ) { notification in
+            notification.userInfo?["source"] as? String == "DefaultAuthRepository.restoreSession"
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
 
         URLProtocolStub.requestHandler = { req in
             if req.url?.path.contains("/auth/token/refresh") == true {
@@ -181,36 +169,34 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
             return StubHTTPResponse(statusCode: 500, body: Data())
         }
 
-        let snapshotStore = SessionSnapshotStore(
-            defaults: defaults,
-            logger: ConsoleLogger()
-        )
-        await snapshotStore.save(
-            UserSession(accountID: 55, userID: 55, isPro: false, displayName: "X", email: nil, signInMethod: "phone", signedInAt: Date())
+        let snapshotStore = try makeSnapshotStore()
+        try await snapshotStore.save(
+            UserSession(accountID: 55, email: "", displayName: "X", signedInAt: Date(), signInMethod: .phone)
         )
 
         let repository = DefaultAuthRepository(
             backend: SupportBackend(engine: engine),
             snapshotStore: snapshotStore,
-            sessionStore: await makeSessionStore(snapshotStore: snapshotStore, tokenProvider: tokenProvider),
             logger: ConsoleLogger()
         )
         let restored = await repository.restoreSession()
         XCTAssertNil(restored)
         let loadedAfterRestore = await snapshotStore.load()
-        let tokensAfterRestore = await tokenProvider.currentTokens()
+        let tokensAfterRestore = try? await tokenProvider.authorizationHeaderValue()
         XCTAssertNil(loadedAfterRestore)
         XCTAssertNil(tokensAfterRestore)
-        await fulfillment(of: [expectation], timeout: 2)
+        await fulfillment(of: [repositoryInvalidation], timeout: 2)
     }
 
+    @MainActor
     func testRestoreSession_fetchesCurrentSessionAndMergesWhenTokenValid() async throws {
-        let access = makeFakeJWT(expDate: Date().addingTimeInterval(3600))
+        let expiresAt = Date().addingTimeInterval(3600)
+        let access = makeFakeJWT(expDate: expiresAt)
         let refresh = makeFakeJWT(expDate: Date().addingTimeInterval(86400), sub: "refresh")
         let engine = makeEngine()
         let tokenProvider = engine.tokenStore()
         await tokenProvider.setTokens(
-            AuthTokens(accessToken: access, refreshToken: refresh, tokenType: "Bearer")
+            AuthTokens(accessToken: access, refreshToken: refresh, expiresAt: expiresAt, tokenType: "Bearer")
         )
 
         URLProtocolStub.requestHandler = { req in
@@ -223,25 +209,20 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
             return StubHTTPResponse(statusCode: 500, body: Data())
         }
 
-        let snapshotStore = SessionSnapshotStore(
-            defaults: defaults,
-            logger: ConsoleLogger()
-        )
+        let snapshotStore = try makeSnapshotStore()
         let cached = UserSession(
             accountID: 88,
-            userID: 88,
-            isPro: false,
-            displayName: "Local",
             email: "old@e.com",
-            signInMethod: "apple",
-            signedInAt: Date(timeIntervalSince1970: 1_700_000_000)
+            displayName: "Local",
+            signedInAt: Date(timeIntervalSince1970: 1_700_000_000),
+            signInMethod: .apple,
+            isPro: false
         )
-        await snapshotStore.save(cached)
+        try await snapshotStore.save(cached)
 
         let repository = DefaultAuthRepository(
             backend: SupportBackend(engine: engine),
             snapshotStore: snapshotStore,
-            sessionStore: await makeSessionStore(snapshotStore: snapshotStore, tokenProvider: tokenProvider),
             logger: ConsoleLogger()
         )
         let maybeRestored = await repository.restoreSession()
@@ -254,6 +235,7 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(URLProtocolStub.sessionCount, 1)
     }
 
+    @MainActor
     func testLoginResult_buildsTokensAndProfileWithoutEmbeddingTokensInSession() throws {
         let json = """
         {
@@ -278,12 +260,11 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
 
         let session = UserSession(
             accountID: result.userId,
-            userID: result.userId,
-            isPro: false,
-            displayName: "User",
             email: "u@e.com",
-            signInMethod: "password",
+            displayName: "User",
             signedInAt: Date(),
+            signInMethod: .email,
+            isPro: false,
             isNewUser: false
         )
         let encoded = try JSONEncoder.supportDefault.encode(session)
@@ -291,23 +272,24 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
         XCTAssertNil(object["access_token"])
         XCTAssertNil(object["refresh_token"])
         XCTAssertEqual(object["account_id"] as? Int, 12)
-        XCTAssertEqual(object["user_id"] as? Int, 12)
+        XCTAssertEqual(session.userID, 12)
+        XCTAssertNil(object["user_id"])
     }
 
+    @MainActor
     func testSnapshotSave_neverPersistsTokenFields() async throws {
-        let snapshotStore = SessionSnapshotStore(defaults: defaults, logger: ConsoleLogger())
-        await snapshotStore.save(
+        let snapshotStore = try makeSnapshotStore()
+        try await snapshotStore.save(
             UserSession(
                 accountID: 1,
-                userID: 2,
-                isPro: false,
-                displayName: "N",
                 email: "e@e.com",
-                signInMethod: "apple",
-                signedInAt: Date()
+                displayName: "N",
+                signedInAt: Date(),
+                signInMethod: .apple,
+                isPro: false
             )
         )
-        let data = try XCTUnwrap(defaults.data(forKey: "support.session.snapshot.v1"))
+        let data = try XCTUnwrap(UserDefaults(suiteName: suiteName)?.data(forKey: "support.session.snapshot.v1"))
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertNil(object["access_token"])
         XCTAssertNil(object["refresh_token"])
@@ -323,6 +305,7 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
             AuthTokens(
                 accessToken: makeFakeJWT(expDate: Date().addingTimeInterval(3600)),
                 refreshToken: makeFakeJWT(expDate: Date().addingTimeInterval(86400), sub: "refresh"),
+                expiresAt: Date().addingTimeInterval(3600),
                 tokenType: "Bearer"
             )
         )
@@ -331,76 +314,55 @@ final class SupportAuthSessionPersistenceTests: XCTestCase {
             StubHTTPResponse(statusCode: 500, body: Data(#"{"code":500,"msg":"logout failed"}"#.utf8))
         }
 
-        let snapshotStore = SessionSnapshotStore(
-            defaults: defaults,
-            logger: ConsoleLogger()
-        )
+        let snapshotStore = try makeSnapshotStore()
         let session = UserSession(
             accountID: 77,
-            userID: 77,
-            isPro: false,
-            displayName: "Logout",
             email: "l@e.com",
-            signInMethod: "apple",
-            signedInAt: Date()
+            displayName: "Logout",
+            signedInAt: Date(),
+            signInMethod: .apple,
+            isPro: false
         )
-        await snapshotStore.save(session)
+        try await snapshotStore.save(session)
 
-        let sessionStore = await makeSessionStore(snapshotStore: snapshotStore, tokenProvider: tokenProvider)
-        await MainActor.run {
-            sessionStore.setAuthenticated(session)
-        }
-        let stateBeforeLogout = await MainActor.run { sessionStore.state }
-        XCTAssertEqual(stateBeforeLogout, .signedIn(session))
+        let sessionStore = AppSessionStore(snapshotStore: snapshotStore, tokenProvider: tokenProvider)
+        sessionStore.setAuthenticated(session)
+        XCTAssertEqual(sessionStore.state, .signedIn(session))
 
         let repository = DefaultAuthRepository(
             backend: SupportBackend(engine: engine),
             snapshotStore: snapshotStore,
-            sessionStore: sessionStore,
             logger: ConsoleLogger()
         )
-        try await repository.logout()
+        try await SignOutUseCase(authRepository: repository).execute()
+        sessionStore.setSignedOut()
 
-        let stateAfterLogout = await MainActor.run { sessionStore.state }
-        XCTAssertEqual(stateAfterLogout, .signedOut)
+        XCTAssertEqual(sessionStore.state, .signedOut)
         let loaded = await snapshotStore.load()
-        let tokens = await tokenProvider.currentTokens()
+        let tokens = try? await tokenProvider.authorizationHeaderValue()
         XCTAssertNil(loaded)
         XCTAssertNil(tokens)
     }
 
     // MARK: - Helpers
 
-    private func makeSessionStore(
-        snapshotStore: SessionSnapshotStore,
-        tokenProvider: AuthTokenProvider
-    ) async -> AppSessionStore {
-        await MainActor.run {
-            AppSessionStore(
-                snapshotStore: snapshotStore,
-                tokenProvider: tokenProvider,
-                logger: ConsoleLogger()
-            )
-        }
+    private func makeSnapshotStore() throws -> SessionSnapshotStore {
+        try XCTUnwrap(SessionSnapshotStore(suiteName: suiteName))
     }
 
+    @MainActor
     private func makeEngine() -> SupportNetworkEngine {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [URLProtocolStub.self]
         let session = URLSession(configuration: config)
         let transport = URLSessionNetworkTransport(session: session, logger: ConsoleLogger())
-        return SupportNetworkEngine(
-            baseURL: URL(string: "http://localhost")!,
-            transport: transport,
-            logger: ConsoleLogger()
+        let baseURL = URL(string: "http://localhost")!
+        let provider = AuthTokenProvider(
+            transport: transport, baseURL: baseURL,
+            keychainService: "Hiking.Tests.Auth.\(UUID().uuidString)"
         )
-    }
-
-    private func clearAuthKeychain() {
-        SupportKeychain.delete(account: "accessToken")
-        SupportKeychain.delete(account: "refreshToken")
-        SupportKeychain.delete(account: "tokenType")
-        SupportKeychain.delete(account: "expiresAt")
+        addTeardownBlock { await provider.clearTokens() }
+        return SupportNetworkEngine(baseURL: baseURL, transport: transport, authProvider: provider)
     }
 
     private func makeFakeJWT(expDate: Date, sub: String = "user") -> String {

@@ -8,7 +8,7 @@ nonisolated enum HikingWaypointFix {
         var errorDescription: String? {
             switch self {
             case .missing: "还没有当前位置。请确认已允许 Hiking 使用精确位置，再等地图定位。"
-            case .stale: "地图位置尚未更新。请等蓝点刷新后重试。"
+            case .stale: "当前位置尚未更新。请等定位刷新后重试。"
             case .lowAccuracy: "当前定位误差较大。精度达到 20 米以内后再重试。"
             }
         }

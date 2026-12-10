@@ -22,7 +22,7 @@
 "login.code.request_first" = "请先获取验证码";
 "login.submit" = "登录";
 "tab.settings" = "设置";
-"home.title" = "Support";
+"home.title" = "首页";
 "home.account" = "账号";
 "home.account_id" = "账号 ID";
 "home.user_id" = "用户 ID";

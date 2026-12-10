@@ -1,0 +1,69 @@
+import SwiftUI
+
+struct HikingDestinationVisibilityView: View {
+    let api: DestinationAPI
+    let record: HikingDestination
+    let onSaved: (HikingDestination) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var merging = false
+    @State private var query = ""
+    @State private var options: [HikingDestination] = []
+    @State private var target: HikingDestination?
+    @State private var reason = ""
+    @State private var submitting = false
+    @State private var confirm = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("操作", selection: $merging) {
+                    Text("隐藏").tag(false)
+                    Text("合并").tag(true)
+                }.pickerStyle(.segmented)
+                Section("公开展示的影响") {
+                    Text("\(record.name) 将退出公开发现。")
+                    Text("当前有 \(record.publishedRouteCount) 条公开归属线路。历史引用保留，需公开展示的线路应另行确认归属。")
+                }
+                if merging {
+                    Section("合并到") {
+                        TextField("搜索已公开目的地", text: $query)
+                        if let target { LabeledContent("已选", value: target.name) }
+                        ForEach(options.filter { $0.id != record.id }) { option in
+                            Button(option.name + " · " + option.regionCode) { target = option }
+                        }
+                    }
+                }
+                TextField("填写变更原因", text: $reason, axis: .vertical)
+                if let error { Text(error).foregroundStyle(.red) }
+                Button(merging ? "确认合并" : "确认隐藏", role: .destructive) { confirm = true }
+                    .disabled(submitting || (merging && target == nil) || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .navigationTitle("维护公开状态")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() }.disabled(submitting) } }
+            .confirmationDialog(merging ? "合并目的地？" : "隐藏目的地？", isPresented: $confirm, titleVisibility: .visible) {
+                Button(merging ? "合并" : "隐藏", role: .destructive) { Task { await submit() } }
+            }
+            .interactiveDismissDisabled(submitting)
+        }
+        .task(id: query) {
+            guard !query.isEmpty else { options = []; return }
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                let list = try await api.manageDestinations(query: query, status: "published")
+                try Task.checkCancellation()
+                options = list.items
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+
+    private func submit() async {
+        submitting = true
+        defer { submitting = false }
+        do {
+            onSaved(try await api.changeVisibility(record, mergeInto: merging ? target?.id : nil,
+                                                  reason: reason.trimmingCharacters(in: .whitespacesAndNewlines)))
+        } catch { self.error = error.localizedDescription }
+    }
+}

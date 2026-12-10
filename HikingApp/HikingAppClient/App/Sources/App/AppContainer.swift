@@ -17,7 +17,8 @@ struct AppCoordinatorDependencies {
     let authRepository: AuthRepository
     let accountManagementRepository: AccountManagementRepository
     let makeLoginViewModel: () -> LoginViewModel
-    let makeHikingOSSFiles: (Int64) -> HikingOSSFiles?
+    let makeDestinationAPI: (Int64?) -> DestinationAPI
+    let makeHikingOSSContext: (Int64) -> HikingOSSContext?
     let makeAccountManagementViewModel: () -> AccountManagementViewModel
     let notificationStore: NotificationStore
 }
@@ -126,19 +127,23 @@ final class AppContainer {
                             accountSwitchHandler: accountSessionRuntime
                         )
                     },
-                    makeHikingOSSFiles: { accountID in
+                    makeDestinationAPI: { accountID in
+                        DestinationAPI(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider)
+                    },
+                    makeHikingOSSContext: { accountID in
                         guard let support = try? FileManager.default.url(for: .applicationSupportDirectory,
                             in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
                         let storage = support.appendingPathComponent("HikingTracks", isDirectory: true)
                             .appendingPathComponent(HikingOSSFiles.directoryName, isDirectory: true)
-                        return HikingOSSFiles(api: HikingOSSBackend(
-                            baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider
-                        ), root: storage, sourceAccount: {
+                        let api = HikingOSSBackend(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider)
+                        let sourceAccount: () throws -> Int64 = {
                             guard case let .signedIn(activeSession) = sessionStore.state else {
                                 throw HikingOSSFileError.accountChanged
                             }
                             return activeSession.accountID
-                        })
+                        }
+                        let files = HikingOSSFiles(api: api, root: storage, sourceAccount: { try sourceAccount() })
+                        return HikingOSSContext(accountID: accountID, files: files, api: api, sourceAccount: sourceAccount)
                     },
                     makeAccountManagementViewModel: {
                         AccountManagementViewModel(

@@ -1,0 +1,283 @@
+import CoreLocation
+import Foundation
+import SwiftUI
+
+@MainActor
+struct DestinationAPI {
+    let baseURL: URL
+    let accountID: Int64?
+    let tokens: AuthTokenProvider
+
+    private struct Empty: Encodable {}
+    private struct Capabilities: Decodable { let allowedActions: [String] }
+    private struct Candidates: Encodable { let segments: [[[Double]]] }
+
+    func regions(cursor: String? = nil) async throws -> HikingPage<HikingRegion> {
+        try await get("regions/", query: ["cursor": cursor])
+    }
+
+    func destinations(query: String = "", region: String = "", cursor: String? = nil,
+                      onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingDestination> {
+        try await get("destinations/", query: ["q": query, "region": region, "cursor": cursor], onCache: onCache)
+    }
+
+    func destination(_ id: String, onCache: ((Date?) -> Void)? = nil) async throws -> HikingDestination {
+        try await get("destinations/\(id)/", onCache: onCache)
+    }
+
+    func routes(destination id: String, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
+                cursor: String? = nil, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
+        try await get("destinations/\(id)/routes/", query: [
+            "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
+            "max_duration_s": maxDuration.map(String.init), "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
+        ], onCache: onCache)
+    }
+
+    func homeRoutes(query: String = "", region: String = "", limit: Int = 8, cursor: String? = nil,
+                    onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
+        try await get("routes/", query: ["q": query, "region": region, "limit": String(limit), "cursor": cursor], onCache: onCache)
+    }
+
+    func nearbyRoutes(center: CLLocationCoordinate2D, difficulty: String = "", maxDistance: Int?, maxDuration: Int?,
+                      maxAscent: Int?, cursor: String?, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
+        try await get("routes/nearby/", query: [
+            "lon": String(center.longitude), "lat": String(center.latitude), "radius_m": "20000", "difficulty": difficulty,
+            "max_distance_m": maxDistance.map(String.init), "max_duration_s": maxDuration.map(String.init),
+            "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
+        ], onCache: onCache)
+    }
+
+    func routeVersion(_ id: String, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPublishedRoute {
+        try await get("route-versions/\(id)/", onCache: onCache)
+    }
+
+    func candidates(segments: [[CLLocationCoordinate2D]]) async throws -> HikingDestinationCandidates {
+        let coordinates = segments.map { $0.map { [$0.longitude, $0.latitude] } }
+        return try await send("destination-candidates/", method: "POST", body: Candidates(segments: coordinates),
+                              authenticated: true)
+    }
+
+    func submit(_ fields: HikingDestinationFields) async throws -> HikingDestinationProposal {
+        try await send("destinations/", method: "POST", body: fields, authenticated: true)
+    }
+
+    func capabilities() async throws -> [String] {
+        let value: Capabilities = try await get("hiking-capabilities/", admin: true)
+        return value.allowedActions
+    }
+
+    func manageDestinations(query: String = "", region: String = "", status: String = "", hasBoundary: Bool? = nil,
+                            cursor: String? = nil) async throws -> HikingPage<HikingDestination> {
+        try await get("destinations/", query: ["q": query, "region": region, "status": status, "cursor": cursor,
+                                               "has_boundary": hasBoundary.map { $0 ? "true" : "false" }], admin: true)
+    }
+
+    func manageDestination(_ id: String) async throws -> HikingDestination {
+        try await get("destinations/\(id)/", admin: true)
+    }
+
+    func create(_ fields: HikingDestinationFields) async throws -> HikingDestination {
+        try await send("destinations/", method: "POST", body: fields, admin: true)
+    }
+
+    func saveProfile(_ fields: HikingDestinationFields, id: String, expectedRevision: Int) async throws -> HikingDestination {
+        struct Body: Encodable {
+            let expectedRevision: Int
+            let fields: HikingDestinationFields
+            func encode(to encoder: Encoder) throws {
+                try fields.encode(to: encoder)
+                var container = encoder.container(keyedBy: Keys.self)
+                try container.encode(expectedRevision, forKey: .expectedRevision)
+            }
+            enum Keys: String, CodingKey { case expectedRevision }
+        }
+        return try await send("destinations/\(id)/draft/", method: "PATCH",
+                              body: Body(expectedRevision: expectedRevision, fields: fields), admin: true)
+    }
+
+    func saveBoundary(_ fields: HikingDestinationFields, id: String, revision: Int) async throws -> HikingDestination {
+        struct Body: Encodable {
+            let draftRevision: Int
+            let geometry: HikingGeometry?
+            let quality: String
+            let sourceKind: String
+            let sourceRef: String?
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(draftRevision, forKey: .draftRevision)
+                try c.encode(geometry, forKey: .geometry)
+                try c.encode(quality, forKey: .quality)
+                try c.encode(sourceKind, forKey: .sourceKind)
+                try c.encodeIfPresent(sourceRef, forKey: .sourceRef)
+            }
+            enum CodingKeys: String, CodingKey { case draftRevision, geometry, quality, sourceKind, sourceRef }
+        }
+        let body = Body(draftRevision: revision, geometry: fields.geometry, quality: fields.quality ?? "approximate",
+                        sourceKind: fields.sourceKind ?? "manual", sourceRef: fields.sourceRef)
+        return try await send("destinations/\(id)/boundary-draft/", method: "PUT", body: body, admin: true)
+    }
+
+    func preview(_ id: String, revision: Int) async throws -> HikingBoundaryPreview {
+        struct Body: Encodable { let draftRevision: Int }
+        return try await send("destinations/\(id)/preview/", method: "POST",
+                              body: Body(draftRevision: revision), admin: true)
+    }
+
+    func publish(_ id: String, preview: HikingBoundaryPreview, reason: String, key: String) async throws -> HikingDestination {
+        struct Body: Encodable { let previewId: String; let draftRevision: Int; let baseRevision: Int; let reason: String }
+        let body = Body(previewId: preview.previewId, draftRevision: preview.draftRevision,
+                        baseRevision: preview.baseRevision, reason: reason)
+        return try await send("destinations/\(id)/publish/", method: "POST", body: body, admin: true, key: key)
+    }
+
+    func adminRoutes(_ id: String, group: String, status: String = "", cursor: String? = nil) async throws -> HikingPage<HikingPublishedRoute> {
+        try await get("destinations/\(id)/routes/", query: ["group": group, "status": status, "cursor": cursor], admin: true)
+    }
+
+    func history(_ id: String, cursor: String? = nil) async throws -> HikingPage<HikingBoundaryHistory> {
+        try await get("destinations/\(id)/boundary-history/", query: ["cursor": cursor], admin: true)
+    }
+
+    func restore(_ id: String, version: String, revision: Int, reason: String) async throws -> HikingDestination {
+        struct Body: Encodable { let boundaryRevisionId: String; let expectedRevision: Int; let reason: String }
+        return try await send("destinations/\(id)/restore-draft/", method: "POST",
+                              body: Body(boundaryRevisionId: version, expectedRevision: revision, reason: reason), admin: true)
+    }
+
+    func changeVisibility(_ destination: HikingDestination, mergeInto target: String?, reason: String) async throws -> HikingDestination {
+        struct Body: Encodable { let expectedRevision: Int; let reason: String; let targetDestinationId: String? }
+        let action = target == nil ? "hide" : "merge"
+        return try await send("destinations/\(destination.id)/\(action)/", method: "POST",
+                              body: Body(expectedRevision: destination.revision, reason: reason, targetDestinationId: target), admin: true)
+    }
+
+    func publishRoute(_ input: HikingManagedRouteInput, key: String) async throws -> HikingPublishedRoute {
+        try await send("routes/", method: "POST", body: input, admin: true, key: key)
+    }
+
+    func reassign(_ route: HikingPublishedRoute, destination: String, reason: String) async throws -> HikingPublishedRoute {
+        struct Body: Encodable { let destinationId: String; let versionId: String; let reason: String }
+        return try await send("routes/\(route.id)/reassign/", method: "POST",
+                              body: Body(destinationId: destination, versionId: route.versionId, reason: reason), admin: true)
+    }
+
+    private func get<Value: Decodable>(_ path: String, query: [String: String?] = [:], admin: Bool = false,
+                                       onCache: ((Date?) -> Void)? = nil) async throws -> Value {
+        try await send(path, method: "GET", query: query, body: nil as Empty?, admin: admin, onCache: onCache)
+    }
+
+    private func send<Body: Encodable, Value: Decodable>(_ path: String, method: String, query: [String: String?] = [:],
+        body: Body?, admin: Bool = false, authenticated: Bool = false, key: String = UUID().uuidString,
+        onCache: ((Date?) -> Void)? = nil) async throws -> Value {
+        let prefix = admin ? "api/admin/v1/" : "api/v1/hiking/"
+        let cleanURL = baseURL.appending(path: prefix + path)
+        guard var components = URLComponents(url: cleanURL, resolvingAgainstBaseURL: false) else {
+            throw DestinationAPIError.response
+        }
+        let items = query.compactMap { name, value in
+            value.flatMap { $0.isEmpty ? nil : URLQueryItem(name: name, value: $0) }
+        }
+        if !items.isEmpty { components.queryItems = items.sorted { $0.name < $1.name } }
+        guard let url = components.url else { throw DestinationAPIError.response }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            request.httpBody = try encoder.encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+        }
+
+        let needsToken = admin || authenticated
+        if needsToken { request.setValue(try await authorization(), forHTTPHeaderField: "Authorization") }
+        let cacheable = !needsToken && method == "GET" && onCache != nil
+        var data: Data
+        var raw: URLResponse
+        do {
+            (data, raw) = try await URLSession.shared.data(for: request)
+        } catch let failure as URLError where cacheable && failure.code != .cancelled && !Task.isCancelled {
+            guard let entry = HikingDiscoveryCache.load(url) else { throw failure }
+            let value: Value = try decode(entry.data)
+            onCache?(entry.modifiedAt)
+            return value
+        }
+        if needsToken, (raw as? HTTPURLResponse)?.statusCode == 401 {
+            _ = try await authorization()
+            _ = try await tokens.forceRefreshTokens()
+            request.setValue(try await authorization(), forHTTPHeaderField: "Authorization")
+            (data, raw) = try await URLSession.shared.data(for: request)
+        }
+        if needsToken { _ = try await authorization() }
+        guard let response = raw as? HTTPURLResponse else { throw DestinationAPIError.response }
+        guard (200..<300).contains(response.statusCode) else {
+            if cacheable && (response.statusCode == 404 || response.statusCode == 403) { HikingDiscoveryCache.remove(url) }
+            let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let details = envelope?["data"] as? [String: Any]
+            if let message = details?["message"] as? String,
+               envelope?["msg"] as? String == "INVALID_GEOMETRY" {
+                let edges = (details?["edges"] as? [[String: Int]] ?? []).compactMap { edge in
+                    edge["ring_index"] == 0 ? edge["edge_index"] : nil
+                }
+                throw DestinationAPIError.geometry(message, edges)
+            }
+            let text: String?
+            if let message = envelope?["msg"] as? String {
+                text = message
+            } else if let fields = envelope?["msg"] as? [String: [String]] {
+                text = fields.keys.sorted().flatMap { fields[$0] ?? [] }.joined(separator: " ")
+            } else {
+                text = nil
+            }
+            throw DestinationAPIError.http(response.statusCode, text)
+        }
+        let value: Value = try decode(data)
+        if cacheable { HikingDiscoveryCache.store(data, for: url); onCache?(nil) }
+        return value
+    }
+
+    private func decode<Value: Decodable>(_ data: Data) throws -> Value {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let result = try decoder.decode(BackendWrappedResponse<Value>.self, from: data)
+        guard result.code == 0 else { throw DestinationAPIError.response }
+        return result.data
+    }
+
+    private func authorization() async throws -> String {
+        guard let accountID else { throw DestinationAPIError.signIn }
+        let header = try await tokens.authorizationHeaderValue()
+        guard let access = header.split(separator: " ").last,
+              try JWTExpParser.parseClaims(String(access)).accountID == accountID else {
+            throw DestinationAPIError.signIn
+        }
+        return header
+    }
+}
+
+enum DestinationAPIError: LocalizedError {
+    case signIn, response, http(Int, String?), geometry(String, [Int])
+    var errorDescription: String? {
+        switch self {
+        case .signIn: "请登录后重试。"
+        case .response: "无法读取服务器返回的数据。"
+        case .geometry(let message, _): message
+        case .http(401, _), .http(403, _): "当前账户没有此操作权限，请重新核对账户。"
+        case .http(409, let text):
+            text.map { "资料或线路已更新。\($0)" } ?? "资料已更新，请重新读取后再操作。"
+        case .http(let status, let text): text ?? "暂时无法完成操作（\(status)）。"
+        }
+    }
+}
+
+private struct DestinationAPIKey: EnvironmentKey {
+    static let defaultValue: DestinationAPI? = nil
+}
+
+extension EnvironmentValues {
+    var destinationAPI: DestinationAPI? {
+        get { self[DestinationAPIKey.self] }
+        set { self[DestinationAPIKey.self] = newValue }
+    }
+}

@@ -22,7 +22,6 @@ struct HikingRecordingView: View {
     @State private var referenceError: String?
     @State private var savedMarkerID: String?
     @State private var cameraOpen = false
-    @State private var waypointPosition = HikingWaypointMapPosition()
     @State private var waypointGroup: HikingWaypointGroup?
     @State private var showingAllWaypoints = false
     @State private var selectedWaypoint: HikingWaypoint?
@@ -47,6 +46,7 @@ struct HikingRecordingView: View {
         .preferredColorScheme(.light)
         .onAppear {
             closing = false
+            updateMapMonitoring()
             detent = session.canResume ? Self.middle : compactDetent
             drawerOpen = true
             updateScreen()
@@ -65,8 +65,14 @@ struct HikingRecordingView: View {
         .onChange(of: compactDetent) { old, new in
             if detent == old { detent = new }
         }
-        .onChange(of: scene) { updateScreen() }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: scene) {
+            updateScreen()
+            updateMapMonitoring()
+        }
+        .onDisappear {
+            session.setMapVisible(false)
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
     }
 
     private var recordingMap: some View {
@@ -74,7 +80,7 @@ struct HikingRecordingView: View {
             let inset: CGFloat = detent == Self.low ? 86 : detent == Self.preview ? 156 : detent == Self.middle ? geo.size.height * 0.40 : geo.size.height
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, location: session.location, segments: session.segments,
-                             reference: session.referenceSegments, referenceID: session.referenceRecordID,
+                             reference: session.referenceSegments, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints,
                              onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
                              onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
@@ -84,7 +90,7 @@ struct HikingRecordingView: View {
                              onWaypointCluster: { members in
                                  waypointGroup = HikingWaypointGroup(members: members)
                              },
-                             waypointPosition: waypointPosition,
+                             heading: session.heading, onHeadingFollow: session.setHeadingFollow,
                              onRequestLocation: session.requestMapLocation, onClose: close)
         }
     }
@@ -128,7 +134,7 @@ struct HikingRecordingView: View {
             if !Task.isCancelled { savedMarkerID = nil }
         }
         .fullScreenCover(isPresented: $cameraOpen) {
-            HikingWaypointComposer(session: session, mode: .camera, waypointPosition: waypointPosition)
+            HikingWaypointComposer(session: session, mode: .camera)
         }
         .sheet(item: $selectedWaypoint) { HikingWaypointDetail(waypoint: $0).presentationDetents([.medium, .large]) }
         .sheet(item: $waypointGroup) { HikingWaypointClusterList(waypoints: $0.members).presentationDetents([.medium, .large]) }
@@ -151,6 +157,10 @@ struct HikingRecordingView: View {
     private func close() {
         closing = true
         drawerOpen = false
+    }
+
+    private func updateMapMonitoring() {
+        session.setMapVisible(scene != .background)
     }
 
     private func updateScreen() {
@@ -272,7 +282,7 @@ struct HikingRecordingView: View {
                 }
                 VStack(spacing: 2) {
                     row("figure.hiking", "活动类型", session.activity) { sheet = .activity }
-                    row("map", "参考线路", previewRecord?.activity ?? "选择") { sheet = .routes }
+                    row("map", "参考线路", session.publishedReference?.title ?? previewRecord?.activity ?? "选择") { sheet = .routes }
                     if detent == .large {
                         row("clock.arrow.circlepath", "本地徒步记录", "\(session.records.count)") { sheet = .history }
                         Toggle("记录时保持亮屏", isOn: $screenOn).padding(.vertical, 6)
@@ -383,7 +393,7 @@ struct HikingRecordingView: View {
                 pill("返回地图", id: "recording.gps.close") { sheet = nil }
             }.padding(24).presentationDetents([.height(280), .large])
         case .conditions:
-            HikingWaypointComposer(session: session, mode: .conditions, waypointPosition: waypointPosition)
+            HikingWaypointComposer(session: session, mode: .conditions)
                 .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         case .referenceDetail:
             if let record = previewRecord {
@@ -407,7 +417,7 @@ struct HikingRecordingView: View {
                         HStack {
                             Text("自由记录")
                             Spacer()
-                            if session.referenceRecordID == nil { Image(systemName: "checkmark") }
+                            if session.mapReferenceID == nil { Image(systemName: "checkmark") }
                         }
                     }
                     Section("从本地记录选择") {

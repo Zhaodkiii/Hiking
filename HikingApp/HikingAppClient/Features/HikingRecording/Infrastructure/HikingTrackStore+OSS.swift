@@ -6,13 +6,14 @@ import zlib
 
 extension HikingTrackStore {
     /// Collect the initial backup's original bytes. The transfer service freezes them before the first API request.
-    func backupSources(recordID id: String, trackURL: URL) throws -> [HikingOSSFiles.Source] {
+    func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true) throws -> [HikingOSSFiles.Source] {
         guard let activityID = UUID(uuidString: id) else { throw HikingOSSFileError.unavailable }
         try requireFinishedRecord(id)
-        try exportTrack(activityID: activityID, recordID: id, to: trackURL)
-        var sources = [HikingOSSFiles.Source(
-            fileID: activityID, url: trackURL, purpose: "activity_track", mimeType: "application/gzip"
-        )]
+        var sources: [HikingOSSFiles.Source] = []
+        if includeTrack {
+            try exportTrack(activityID: activityID, recordID: id, to: trackURL)
+            sources.append(.init(fileID: activityID, url: trackURL, purpose: "activity_track", mimeType: "application/gzip"))
+        }
         for photoID in try album(for: id).photoIDs {
             guard let url = photoURL(photoID, recordID: id, thumbnail: false) else { throw HikingOSSFileError.unavailable }
             sources.append(try backupPhoto(photoID, url: url))
@@ -61,7 +62,9 @@ extension HikingTrackStore {
                 verticalAccuracyM: verticalAccuracy >= 0 ? verticalAccuracy : nil
             ))
         }
-        let data = try JSONEncoder().encode(HikingTrackExport(activityID: activityID, segments: segments))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(HikingTrackExport(activityID: activityID, segments: segments))
         try Self.gzipTrack(data).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
@@ -95,11 +98,13 @@ private struct HikingTrackExport: Encodable {
     let activityID: UUID
     let revision = 1
     let source = "phone_gps"
+    let coordinateSystem = "WGS84"
     let segments: [Segment]
 
     enum CodingKeys: String, CodingKey {
         case schema_version
         case activityID = "activity_id"
+        case coordinateSystem = "coordinate_system"
         case revision, source, segments
     }
 

@@ -6,6 +6,11 @@ urlpatterns = [
     path("activities/", activity_views.ActivityList.as_view(), name="hiking-activity-list"),
     path("activities/<uuid:activity_id>/", activity_views.ActivityDetail.as_view(), name="hiking-activity-detail"),
     path(
+        "activities/<uuid:activity_id>/destination/",
+        activity_views.ActivityDestination.as_view(),
+        name="hiking-activity-destination",
+    ),
+    path(
         "activities/<uuid:activity_id>/revisions/",
         activity_views.ActivityRevisions.as_view(),
         name="hiking-activity-revisions",

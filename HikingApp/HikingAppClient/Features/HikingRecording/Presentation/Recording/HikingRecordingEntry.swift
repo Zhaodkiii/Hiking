@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HikingRecordingEntry: View {
     @ObservedObject var session: HikingRecordingSession
+    @Environment(\.hikingActivityCloudSync) private var cloudSync
     let onOpen: () -> Void
 
     var body: some View {
@@ -37,6 +38,14 @@ struct HikingRecordingEntry: View {
                     HikingHistoryView(session: session, onOpenRecording: onOpen)
                 } label: {
                     Label("本地徒步记录", systemImage: "clock.arrow.circlepath")
+                }
+                if let cloudSync {
+                    NavigationLink {
+                        HikingCloudSyncSettings(cloud: cloudSync)
+                    } label: {
+                        Label("徒步云同步", systemImage: "icloud")
+                    }
+                    .accessibilityIdentifier("hiking.sync.settings")
                 }
                 NavigationLink {
                     HikingLocationPrivacyView()

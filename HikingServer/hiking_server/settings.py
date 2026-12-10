@@ -215,6 +215,8 @@ INSTALLED_APPS = [
     'accounts',
     'file_manager',
     'hiking_records',
+    'hiking_routes',
+
     'notification_center',
     'backoffice',
 ]

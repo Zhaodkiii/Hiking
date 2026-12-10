@@ -7,6 +7,7 @@ from common.response import success_response
 from . import activity_services as activity
 from .activity_serializers import (
     ActivityDeleteRequest,
+    ActivityDestinationRequest,
     ActivityListRequest,
     ActivityShellRequest,
     AttachmentRequest,
@@ -52,6 +53,13 @@ class ActivityDetail(PrivateJSONView):
         key = request_key(request)
         payload = validated(ActivityDeleteRequest, request.data)
         return success_response(activity.delete_activity(request.user, activity_id, payload["base_revision"], key))
+
+
+class ActivityDestination(PrivateJSONView):
+    def patch(self, request, activity_id):
+        key = request_key(request)
+        payload = validated(ActivityDestinationRequest, request.data)
+        return success_response(activity.set_activity_destination(request.user, activity_id, payload, key))
 
 
 class ActivityRevisions(PrivateJSONView):
