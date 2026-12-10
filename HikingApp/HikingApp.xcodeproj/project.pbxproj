@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		162C23F356AD6852D2190005 /* HikingLiveWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 162C23F356AD6852D2190001 /* HikingLiveWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A1OSS0012FFB252D00137E68 /* CoreTelephony.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0112FFB252D00137E68 /* CoreTelephony.framework */; };
 		A1OSS0022FFB252D00137E68 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0122FFB252D00137E68 /* SystemConfiguration.framework */; };
 		A1OSS0032FFB252D00137E68 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0132FFB252D00137E68 /* libresolv.tbd */; };
@@ -14,6 +15,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		162C23F356AD6852D2190007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 85EA7EEA2FFB252D00137E68 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 162C23F356AD6852D2190000;
+			remoteInfo = HikingLiveWidget;
+		};
 		A1TEST082FFB401000137E68 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 85EA7EEA2FFB252D00137E68 /* Project object */;
@@ -23,7 +31,22 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		162C23F356AD6852D2190006 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				162C23F356AD6852D2190005 /* HikingLiveWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		162C23F356AD6852D2190001 /* HikingLiveWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HikingLiveWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		85EA7EF22FFB252D00137E68 /* HikingApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HikingApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1OSS0112FFB252D00137E68 /* CoreTelephony.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreTelephony.framework; path = System/Library/Frameworks/CoreTelephony.framework; sourceTree = SDKROOT; };
 		A1OSS0122FFB252D00137E68 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
@@ -33,6 +56,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		162C23F356AD6852D2190004 /* Exceptions for "HikingLiveWidget" folder in "HikingLiveWidget" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 162C23F356AD6852D2190000 /* HikingLiveWidget */;
+		};
 		85EA7F632FFB34EA00137E68 /* Exceptions for "HikingAppClient" folder in "HikingApp" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -44,6 +74,19 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		162C23F356AD6852D2190002 /* HikingLiveWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				162C23F356AD6852D2190004 /* Exceptions for "HikingLiveWidget" folder in "HikingLiveWidget" target */,
+			);
+			path = HikingLiveWidget;
+			sourceTree = "<group>";
+		};
+		162C23F356AD6852D2190003 /* SharedLiveActivity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SharedLiveActivity;
+			sourceTree = "<group>";
+		};
 		85EA7EF42FFB252D00137E68 /* HikingAppClient */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -60,6 +103,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		162C23F356AD6852D219000A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		85EA7EEF2FFB252D00137E68 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -86,6 +136,8 @@
 			children = (
 				85EA7EF42FFB252D00137E68 /* HikingAppClient */,
 				A1TEST062FFB401000137E68 /* HikingAppTests */,
+				162C23F356AD6852D2190002 /* HikingLiveWidget */,
+				162C23F356AD6852D2190003 /* SharedLiveActivity */,
 				85EA7EF32FFB252D00137E68 /* Products */,
 				A1OSS0202FFB252D00137E68 /* Frameworks */,
 			);
@@ -95,6 +147,7 @@
 			isa = PBXGroup;
 			children = (
 				85EA7EF22FFB252D00137E68 /* HikingApp.app */,
+				162C23F356AD6852D2190001 /* HikingLiveWidget.appex */,
 				A1TEST012FFB401000137E68 /* HikingAppTests.xctest */,
 			);
 			name = Products;
@@ -114,6 +167,27 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		162C23F356AD6852D2190000 /* HikingLiveWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 162C23F356AD6852D219000C /* Build configuration list for PBXNativeTarget "HikingLiveWidget" */;
+			buildPhases = (
+				162C23F356AD6852D2190009 /* Sources */,
+				162C23F356AD6852D219000A /* Frameworks */,
+				162C23F356AD6852D219000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				162C23F356AD6852D2190002 /* HikingLiveWidget */,
+				162C23F356AD6852D2190003 /* SharedLiveActivity */,
+			);
+			name = HikingLiveWidget;
+			productName = HikingLiveWidget;
+			productReference = 162C23F356AD6852D2190001 /* HikingLiveWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		85EA7EF12FFB252D00137E68 /* HikingApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 85EA7F022FFB252E00137E68 /* Build configuration list for PBXNativeTarget "HikingApp" */;
@@ -121,12 +195,15 @@
 				85EA7EEE2FFB252D00137E68 /* Sources */,
 				85EA7EEF2FFB252D00137E68 /* Frameworks */,
 				85EA7EF02FFB252D00137E68 /* Resources */,
+				162C23F356AD6852D2190006 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				162C23F356AD6852D2190008 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
+				162C23F356AD6852D2190003 /* SharedLiveActivity */,
 				85EA7EF42FFB252D00137E68 /* HikingAppClient */,
 			);
 			name = HikingApp;
@@ -197,11 +274,19 @@
 			targets = (
 				85EA7EF12FFB252D00137E68 /* HikingApp */,
 				A1TEST022FFB401000137E68 /* HikingAppTests */,
+				162C23F356AD6852D2190000 /* HikingLiveWidget */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		162C23F356AD6852D219000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		85EA7EF02FFB252D00137E68 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -219,6 +304,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		162C23F356AD6852D2190009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		85EA7EEE2FFB252D00137E68 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -236,6 +328,12 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		162C23F356AD6852D2190008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = 162C23F356AD6852D2190000 /* HikingLiveWidget */;
+			targetProxy = 162C23F356AD6852D2190007 /* PBXContainerItemProxy */;
+		};
 		A1TEST072FFB401000137E68 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 85EA7EF12FFB252D00137E68 /* HikingApp */;
@@ -244,6 +342,54 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		162C23F356AD6852D219000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = HikingLiveWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Hiking Live";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking.livewidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		162C23F356AD6852D219000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = HikingLiveWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Hiking Live";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking.livewidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		85EA7F002FFB252E00137E68 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -278,6 +424,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -299,6 +446,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -342,6 +490,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -357,6 +506,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -372,7 +522,6 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = HikingAppClient/HikingApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_TESTABILITY = YES;
@@ -388,7 +537,7 @@
 				);
 				INFOPLIST_FILE = HikingAppClient/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hiking;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Allow camera access to take photos and videos.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to take photos and videos, including photos you pin to your hike.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow microphone access to record videos with sound.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving to Photos so captured and edited media can be stored on this device.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Allow photo library access to choose photos and videos for preview and editing.";
@@ -402,7 +551,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -428,7 +576,6 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = HikingAppClient/HikingApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -443,7 +590,7 @@
 				);
 				INFOPLIST_FILE = HikingAppClient/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hiking;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Allow camera access to take photos and videos.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera to take photos and videos, including photos you pin to your hike.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow microphone access to record videos with sound.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving to Photos so captured and edited media can be stored on this device.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Allow photo library access to choose photos and videos for preview and editing.";
@@ -457,7 +604,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.hiking;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -523,6 +669,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		162C23F356AD6852D219000C /* Build configuration list for PBXNativeTarget "HikingLiveWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				162C23F356AD6852D219000D /* Debug */,
+				162C23F356AD6852D219000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		85EA7EED2FFB252D00137E68 /* Build configuration list for PBXProject "HikingApp" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

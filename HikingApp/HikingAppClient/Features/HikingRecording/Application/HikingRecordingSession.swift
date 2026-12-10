@@ -10,6 +10,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     @Published var activity = "徒步" { didSet { savePreferences() } }
     @Published private(set) var referenceRecordID: String?
     @Published private(set) var referenceSegments: [[CLLocationCoordinate2D]] = []
+    @Published private(set) var waypoints: [HikingWaypoint] = []
     @Published private(set) var records: [HikingSavedRecord] = []
     @Published private(set) var location: CLLocation?
     @Published private(set) var locationMessage: String?
@@ -17,6 +18,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     @Published private(set) var distanceMeters = 0.0
     @Published private(set) var ascentMeters = 0.0
     @Published private(set) var descentMeters = 0.0
+    private(set) var elevationProfile = HikingElevationProfile()
     var canResume: Bool { phase != .ready }
     var lastActivity: String? {
         records.first.map { "\($0.activity) · \($0.seconds / 60) 分 \($0.seconds % 60) 秒" }
@@ -32,6 +34,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return location.altitude
     }
 
+    private let liveActivity: HikingLiveActivityCoordinator
     private let manager: CLLocationManager
     private(set) var store: HikingTrackStore?
     private var header: HikingTrackHeader?
@@ -52,6 +55,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil) {
         manager = locationManager
+        liveActivity = HikingLiveActivityCoordinator(enabled: storeDirectory == nil)
         super.init()
         manager.delegate = self
         manager.activityType = .fitness
@@ -67,12 +71,15 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
                 referenceRecordID = open.referenceID
                 if let ref = open.referenceID { referenceSegments = try database.segments(for: ref) }
                 segments = try database.segments(for: open.id)
+                elevationProfile = try database.elevationProfile(for: open.id)
+                waypoints = try database.waypoints(for: open.id)
                 header = open
                 baselineSeconds = open.seconds
                 updateMetrics(open)
                 phase = .paused
                 locationMessage = "上次活动已恢复。继续记录将开启新轨迹段。"
             }
+            liveActivity.restore(header)
         } catch { store = nil; storageError(error) }
     }
 
@@ -129,6 +136,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             runStart = .now
             acceptFrom = Date()
             phase = .recording
+            liveActivity.update(h, running: true, elapsed: elapsed, transition: true)
             #if !targetEnvironment(macCatalyst)
             manager.allowsBackgroundLocationUpdates = true
             manager.showsBackgroundLocationIndicator = true
@@ -157,6 +165,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         #endif
         phase = .paused
         h.seconds = baselineSeconds
+        liveActivity.update(h, running: false, elapsed: baselineSeconds, transition: true)
         header = h
         do { try store?.save(h) } catch { storageError(error) }
     }
@@ -167,7 +176,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         h.endedAt = Date()
         do {
             try store.save(h)
-            let saved = HikingSavedRecord(id: h.id, activity: h.activity, startedAt: h.startedAt,
+            liveActivity.finish(h)
+            let saved = (try? store.records(matching: h.id).first) ?? HikingSavedRecord(id: h.id, activity: h.activity, startedAt: h.startedAt,
                 endedAt: h.endedAt ?? Date(), seconds: Int(h.seconds), distanceMeters: h.distance,
                 ascentMeters: h.ascent, descentMeters: h.descent, pointCount: segments.reduce(0) { $0 + $1.count })
             header = nil
@@ -176,6 +186,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             previous = nil
             altitudeAnchor = nil
             segments = []
+            waypoints = []
+            elevationProfile = HikingElevationProfile()
             referenceRecordID = nil
             referenceSegments = []
             distanceMeters = 0
@@ -206,6 +218,16 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         } catch { storageError(error) }
     }
 
+    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?) throws {
+        guard let store, let header, canResume else { throw HikingWaypointError.inactive }
+        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo)
+        waypoints.append(point)
+    }
+
+    func waypoints(for record: HikingSavedRecord) -> [HikingWaypoint] {
+        do { return try store?.waypoints(for: record.id) ?? [] } catch { storageError(error); return [] }
+    }
+
     func segments(for record: HikingSavedRecord) -> [[CLLocationCoordinate2D]] {
         do { return try store?.segments(for: record.id) ?? [] } catch { storageError(error); return [] }
     }
@@ -225,7 +247,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func checkpoint() {
-        guard var h = header, elapsed - h.seconds >= 14 else { return }
+        guard var h = header else { return }
+        liveActivity.update(h, running: true, elapsed: elapsed, transition: false)
+        guard elapsed - h.seconds >= 14 else { return }
         h.seconds = elapsed
         do { try store?.save(h); header = h } catch { pause(); storageError(error) }
     }
@@ -289,11 +313,13 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             for (segment, point) in accepted {
                 if segment != existingSegment || segments.isEmpty { segments.append([]); existingSegment = segment }
                 segments[segments.count - 1].append(point.coordinate)
+                elevationProfile.append(point, segment: segment)
             }
             header = h
             previous = last
             altitudeAnchor = anchor
             updateMetrics(h)
+            liveActivity.update(h, running: true, elapsed: elapsed, transition: false)
         } catch {
             pause()
             storageError(error)

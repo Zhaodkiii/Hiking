@@ -3,7 +3,7 @@ import CoreLocation
 import MapKit
 
 private enum RecordingSheet: String, Identifiable {
-    case activity, finish, gps, history, routes
+    case activity, finish, gps, history, routes, referenceDetail, conditions
     var id: Self { self }
 }
 
@@ -12,6 +12,7 @@ struct HikingRecordingView: View {
     let onClose: () -> Void
 
     private static let low = PresentationDetent.height(80)
+    private static let preview = PresentationDetent.height(150)
     private static let middle = PresentationDetent.fraction(0.40)
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private let lime = Color(red: 0.57, green: 1, blue: 0.43)
@@ -19,59 +20,129 @@ struct HikingRecordingView: View {
     @State private var drawerOpen = false
     @State private var closing = false
     @State private var referenceError: String?
+    @State private var savedMarkerID: String?
+    @State private var cameraOpen = false
+    @State private var waypointPosition = HikingWaypointMapPosition()
+    @State private var waypointGroup: HikingWaypointGroup?
+    @State private var showingAllWaypoints = false
+    @State private var selectedWaypoint: HikingWaypoint?
     @State private var sheet: RecordingSheet?
     @State private var savedRecord: HikingSavedRecord?
     @State private var editingFinishActivity = false
     @Environment(\.scenePhase) private var scene
     @AppStorage("hiking.recording.screenOn") private var screenOn = false
 
+    private var previewRecord: HikingSavedRecord? {
+        guard !session.canResume, let id = session.referenceRecordID else { return nil }
+        return session.records.first { $0.id == id }
+    }
+
+    private var compactDetent: PresentationDetent { previewRecord == nil ? Self.low : Self.preview }
+
     var body: some View {
-        GeometryReader { geo in
-            let inset: CGFloat = detent == Self.low ? 86 : detent == Self.middle ? geo.size.height * 0.40 : geo.size.height
-            HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
-                             bottomInset: inset, location: session.location, segments: session.segments,
-                             reference: session.referenceSegments, referenceID: session.referenceRecordID,
-                             onRequestLocation: session.requestMapLocation, onClose: close)
-        }
+        recordingMap
         .preferredColorScheme(.light)
         .onAppear {
             closing = false
+            detent = session.canResume ? Self.middle : compactDetent
             drawerOpen = true
             updateScreen()
         }
         .sheet(isPresented: $drawerOpen, onDismiss: {
             if closing { onClose() }
         }) {
-            VStack(spacing: 0) {
-                if detent == Self.low {
-                    compactCard
-                } else {
-                    ScrollView {
-                        expandedContent.padding(.horizontal, 20).padding(.top, 10)
-                    }
-                    footer
-                }
-            }
-            .padding(.top, 20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .presentationDetents([Self.low, Self.middle, .large], selection: $detent)
-            .presentationDragIndicator(.visible)
-            .presentationContentInteraction(.resizes)
-            .presentationBackgroundInteraction(.enabled(upThrough: Self.middle))
-            .interactiveDismissDisabled()
-            .presentationCornerRadius(28)
-            .presentationBackground(.white)
-            .preferredColorScheme(.light)
-            .foregroundStyle(ink)
-            .tint(ink)
-            .sheet(item: $sheet) { item in
-                sheetContent(item).presentationCornerRadius(26).preferredColorScheme(.light)
-            }
+            recordingDrawer
         }
+        .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = id }
         .onChange(of: screenOn) { updateScreen() }
-        .onChange(of: session.phase) { updateScreen() }
+        .onChange(of: session.phase) { old, new in
+            updateScreen()
+            if old == .ready, new == .recording { detent = Self.middle }
+        }
+        .onChange(of: compactDetent) { old, new in
+            if detent == old { detent = new }
+        }
         .onChange(of: scene) { updateScreen() }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private var recordingMap: some View {
+        GeometryReader { geo in
+            let inset: CGFloat = detent == Self.low ? 86 : detent == Self.preview ? 156 : detent == Self.middle ? geo.size.height * 0.40 : geo.size.height
+            HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
+                             bottomInset: inset, location: session.location, segments: session.segments,
+                             reference: session.referenceSegments, referenceID: session.referenceRecordID,
+                             waypoints: session.waypoints,
+                             onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
+                             onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
+                             onWaypointSelect: { waypoint in
+                                 selectedWaypoint = waypoint
+                             },
+                             onWaypointCluster: { members in
+                                 waypointGroup = HikingWaypointGroup(members: members)
+                             },
+                             waypointPosition: waypointPosition,
+                             onRequestLocation: session.requestMapLocation, onClose: close)
+        }
+    }
+
+    private var recordingDrawer: some View {
+        VStack(spacing: 0) {
+            if detent == Self.preview, let record = previewRecord {
+                referenceCard(record)
+            } else if detent == Self.low {
+                compactCard
+            } else {
+                ScrollView {
+                    expandedContent.padding(.horizontal, 22).padding(.top, 4)
+                }
+                if session.canResume { Divider() }
+                footer
+            }
+        }
+        .padding(.top, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .presentationDetents([compactDetent, Self.middle, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.resizes)
+        .presentationBackgroundInteraction(.enabled(upThrough: Self.middle))
+        .interactiveDismissDisabled()
+        .presentationCornerRadius(28)
+        .presentationBackground(.white)
+        .preferredColorScheme(.light)
+        .foregroundStyle(ink)
+        .tint(ink)
+        .overlay(alignment: .top) {
+            if savedMarkerID != nil {
+                Label("已保存到活动地图", systemImage: "checkmark.circle.fill")
+                    .font(.caption.bold()).padding(8)
+                    .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
+            }
+        }
+        .task(id: savedMarkerID) {
+            guard savedMarkerID != nil else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { savedMarkerID = nil }
+        }
+        .fullScreenCover(isPresented: $cameraOpen) {
+            HikingWaypointComposer(session: session, mode: .camera, waypointPosition: waypointPosition)
+        }
+        .sheet(item: $selectedWaypoint) { HikingWaypointDetail(waypoint: $0).presentationDetents([.medium, .large]) }
+        .sheet(item: $waypointGroup) { HikingWaypointClusterList(waypoints: $0.members).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showingAllWaypoints) {
+            HikingWaypointClusterList(waypoints: session.waypoints, title: "沿途标记").presentationDetents([.medium, .large])
+        }
+        .sheet(item: $sheet) { item in
+            sheetContent(item).presentationCornerRadius(26).preferredColorScheme(.light)
+        }
+    }
+
+    private func presentWaypoint(_ mode: HikingWaypointMode) {
+        guard session.canResume else { return }
+        switch mode {
+        case .camera: cameraOpen = true
+        case .conditions: sheet = .conditions
+        }
     }
 
     private func close() {
@@ -128,40 +199,77 @@ struct HikingRecordingView: View {
         }
     }
 
-    private var expandedContent: some View {
-        VStack(spacing: 18) {
+    private func referenceCard(_ record: HikingSavedRecord) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                VStack(spacing: 4) { clock.font(.title2); Text("时间").font(.caption).foregroundStyle(.secondary) }
-                    .frame(maxWidth: .infinity)
-                stat(distance, "距离 · km")
-                stat(climb, "爬升 · m")
-            }
-            if let message = session.locationMessage {
-                Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-            if session.canResume {
-                if session.altitudeMeters == nil {
-                    Text("暂无海拔数据").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(record.startedAt.formatted(date: .abbreviated, time: .omitted)) · \(record.activity)")
+                        .font(.headline).lineLimit(1)
+                    Text("\(String(format: "%.2f", record.distanceMeters / 1000)) km   ↗ \(Int(record.ascentMeters.rounded())) m   ↘ \(Int(record.descentMeters.rounded())) m   ◷ \(duration(record.seconds))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                HStack {
-                    let altitude = session.altitudeMeters.map { "\(Int($0.rounded())) m" } ?? "—"
-                    stat(altitude, "当前海拔", size: 19)
-                    stat("\(Int(session.descentMeters.rounded())) m", "累计下降", size: 19)
-                }.padding(.vertical, 12).background(Color(white: 0.96), in: RoundedRectangle(cornerRadius: 14))
+                Spacer()
+                Button {
+                    session.selectReference(nil)
+                    detent = Self.low
+                } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
+                }.accessibilityLabel("取消参考线路")
+            }
+            HStack {
+                pill("本地线路详情", color: lime, labelColor: ink, id: "recording.referenceDetail") { sheet = .referenceDetail }
+                pill("开始", color: Color(white: 0.93), labelColor: ink, id: "recording.start", action: start)
+            }
+        }.padding(.horizontal, 18)
+    }
+
+    private var expandedContent: some View {
+        VStack(spacing: 16) {
+            if session.canResume {
                 if detent == .large {
-                    let speed = session.speedMetersPerSecond
-                    let pace = speed.flatMap { $0 > 0 ? duration(Int(1000 / $0)) : nil }
+                    clock.font(.title2.weight(.semibold))
                     HStack {
-                        stat(speed.map { String(format: "%.1f", $0 * 3.6) } ?? "—", "速度 · km/h")
-                        stat(pace ?? "—", "配速 · /km")
+                        stat(distance, "距离 · km", size: 44)
+                        stat(climb, "爬升 · m", size: 44)
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(spacing: 4) {
+                            clock.font(.title2.weight(.medium))
+                            Text("时间").font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity)
+                        stat(distance, "距离 · km", size: 34)
+                        stat(climb, "爬升 · m")
                     }
                 }
-            }
-            if !session.canResume || detent == .large {
+                HikingElevationChart(profile: session.elevationProfile)
+                if detent == .large {
+                    let speed = session.speedMetersPerSecond
+                    let pace = speed.flatMap { $0 >= 0.05 ? duration(Int(1000 / $0)) : nil }
+                    let sunset = session.location.flatMap { HikingDaylight.sunset(near: $0.coordinate, on: Date()) }
+                    Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                        GridRow {
+                            metricTile(pace ?? "—", "配速 · /km")
+                            metricTile(speed.map { String(format: "%.1f", $0 * 3.6) } ?? "—", "速度 · km/h")
+                        }
+                        GridRow {
+                            metricTile("\(Int(session.descentMeters.rounded())) m", "累计下降")
+                            metricTile(sunset?.formatted(date: .omitted, time: .shortened) ?? "—", "预计日落")
+                        }
+                    }
+                }
+            } else {
+                HStack {
+                    VStack(spacing: 4) {
+                        clock.font(.title2)
+                        Text("时间").font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity)
+                    stat(distance, "距离 · km")
+                    stat(climb, "爬升 · m")
+                }
                 VStack(spacing: 2) {
                     row("figure.hiking", "活动类型", session.activity) { sheet = .activity }
-                    let reference = session.records.first { $0.id == session.referenceRecordID }
-                    row("map", "参考线路", reference.map { "\($0.activity) · \($0.startedAt.formatted(date: .abbreviated, time: .omitted))" } ?? "选择") { sheet = .routes }
+                    row("map", "参考线路", previewRecord?.activity ?? "选择") { sheet = .routes }
                     if detent == .large {
                         row("clock.arrow.circlepath", "本地徒步记录", "\(session.records.count)") { sheet = .history }
                         Toggle("记录时保持亮屏", isOn: $screenOn).padding(.vertical, 6)
@@ -169,7 +277,16 @@ struct HikingRecordingView: View {
                     }
                 }
             }
+            if let message = session.locationMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
         }.padding(.bottom, 8)
+    }
+
+    private func metricTile(_ value: String, _ title: String) -> some View {
+        stat(value, title, size: 20)
+            .frame(minHeight: 70)
+            .background(Color(white: 0.955), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func stat(_ value: String, _ label: String, size: CGFloat = 24) -> some View {
@@ -197,6 +314,11 @@ struct HikingRecordingView: View {
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
             } else {
                 Menu {
+                    Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
+                    Button("标记地点与路况", systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
+                    if !session.waypoints.isEmpty {
+                        Button("沿途标记（\(session.waypoints.count)）", systemImage: "list.bullet") { showingAllWaypoints = true }
+                    }
                     Button("更改活动类型", systemImage: "figure.hiking") { sheet = .activity }
                     Button("选择参考线路", systemImage: "map") { sheet = .routes }
                     Button("GPS 详情", systemImage: "location") { sheet = .gps }
@@ -217,8 +339,7 @@ struct HikingRecordingView: View {
 
     private func start() {
         session.start()
-        if session.phase == .recording { detent = Self.low }
-        else { detent = Self.middle }
+        detent = Self.middle
     }
 
     private func pill(_ title: String, color: Color? = nil, labelColor: Color = .white, id: String, action: @escaping () -> Void) -> some View {
@@ -254,6 +375,16 @@ struct HikingRecordingView: View {
                 } else { Text(session.locationMessage ?? "尚未收到有效的定位点。").font(.subheadline) }
                 pill("返回地图", id: "recording.gps.close") { sheet = nil }
             }.padding(24).presentationDetents([.height(280), .large])
+        case .conditions:
+            HikingWaypointComposer(session: session, mode: .conditions, waypointPosition: waypointPosition)
+                .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        case .referenceDetail:
+            if let record = previewRecord {
+                NavigationStack {
+                    HikingSavedActivityView(session: session, record: record, onDeleted: { sheet = nil; detent = Self.low })
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { sheet = nil } } }
+                }.presentationDetents([.large])
+            }
         case .history:
             NavigationStack {
                 HikingHistoryView(session: session)
@@ -283,7 +414,7 @@ struct HikingRecordingView: View {
                                 session.selectReference(record)
                                 if session.referenceRecordID == record.id {
                                     sheet = nil
-                                    detent = Self.low
+                                    detent = compactDetent
                                 }
                                 else { referenceError = session.locationMessage ?? "读取这条参考线路失败。" }
                             } label: {

@@ -6,14 +6,15 @@ struct HikingCompletionFlow: View {
     let record: HikingSavedRecord
     let onDone: () -> Void
     @State private var reviewing = true
+    @State private var savedReview = false
 
     var body: some View {
         if reviewing {
             HikingReviewEditorView(session: session, record: record, onClose: { reviewing = false },
-                                   onSaved: { reviewing = false })
+                                   onSaved: { savedReview = true; reviewing = false })
         } else {
             NavigationStack {
-                HikingSavedActivityView(session: session, record: record, onDeleted: onDone)
+                HikingSavedActivityView(session: session, record: record, onDeleted: onDone, showInitialSaveFeedback: savedReview)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("完成", action: onDone).accessibilityIdentifier("completed.done")

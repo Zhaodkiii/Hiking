@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum RecordingActivityLink {
+    static func matches(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "hiking" && url.host?.lowercased() == "recording"
+    }
+}
+
 struct AppCoordinatorView: View {
     let dependencies: AppCoordinatorDependencies
     @ObservedObject private var lifecycle: AppLifecycleCoordinator
@@ -102,6 +108,7 @@ struct SupportMainCoordinatorView: View {
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var selectedTab: SupportRootTab = .recording
     @StateObject private var recordingSession = HikingRecordingSession()
+    @State private var pendingRecordingLink = false
     @State private var showsRecording = false
     @State private var showsAccountAccess = false
     @State private var path = NavigationPath()
@@ -161,7 +168,7 @@ struct SupportMainCoordinatorView: View {
         .fullScreenCover(isPresented: $showsRecording) {
             HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
         }
-        .sheet(isPresented: $showsAccountAccess) {
+        .sheet(isPresented: $showsAccountAccess, onDismiss: openPendingRecording) {
             NavigationStack {
                 AccountAccessView(dependencies: dependencies)
                     .toolbar {
@@ -171,7 +178,7 @@ struct SupportMainCoordinatorView: View {
                     }
             }
         }
-        .sheet(isPresented: $showsDeviceAccountUpgradeSheet) {
+        .sheet(isPresented: $showsDeviceAccountUpgradeSheet, onDismiss: openPendingRecording) {
             NavigationStack {
                 LoginView(viewModel: upgradeLoginViewModel)
                     .toolbar {
@@ -181,6 +188,18 @@ struct SupportMainCoordinatorView: View {
                             }
                         }
                     }
+            }
+        }
+        .onOpenURL { url in
+            guard RecordingActivityLink.matches(url) else { return }
+            selectedTab = .recording
+            path = NavigationPath()
+            pendingRecordingLink = true
+            if showsAccountAccess || showsDeviceAccountUpgradeSheet {
+                showsAccountAccess = false
+                showsDeviceAccountUpgradeSheet = false
+            } else {
+                openPendingRecording()
             }
         }
         .onChange(of: session?.isDeviceAccount) { isDeviceAccount in
@@ -213,6 +232,12 @@ struct SupportMainCoordinatorView: View {
                 tabTitle(L10n.text("settings.title", fallback: "设置"))
             }
         }
+    }
+
+    private func openPendingRecording() {
+        guard pendingRecordingLink else { return }
+        pendingRecordingLink = false
+        showsRecording = true
     }
 
     private func tabTitle(_ title: String) -> some View {

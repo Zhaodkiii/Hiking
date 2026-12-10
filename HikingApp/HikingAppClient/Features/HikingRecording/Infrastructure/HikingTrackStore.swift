@@ -2,31 +2,6 @@ import CoreLocation
 import Foundation
 import SQLite3
 
-struct HikingSavedRecord: Identifiable {
-    let id: String
-    let activity: String
-    let startedAt: Date
-    let endedAt: Date
-    let seconds: Int
-    let distanceMeters: Double
-    let ascentMeters: Double
-    let descentMeters: Double
-    let pointCount: Int
-}
-
-struct HikingTrackHeader {
-    var id = UUID().uuidString
-    var activity: String
-    var referenceID: String?
-    var startedAt = Date()
-    var endedAt: Date?
-    var seconds = 0.0
-    var distance = 0.0
-    var ascent = 0.0
-    var descent = 0.0
-    var segment = 0
-}
-
 private struct TrackStoreError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -76,6 +51,7 @@ final class HikingTrackStore {
             hacc REAL NOT NULL, vacc REAL NOT NULL, PRIMARY KEY(hike, stamp))
             """)
         try installReviewStorage()
+        try installWaypointStorage()
     }
 
     isolated deinit { sqlite3_close_v2(db) }
@@ -157,24 +133,43 @@ final class HikingTrackStore {
         return result
     }
 
-    func records() throws -> [HikingSavedRecord] {
+    func elevationProfile(for id: String) throws -> HikingElevationProfile {
+        var profile = HikingElevationProfile()
+        try query("SELECT segment,lat,lon,altitude,hacc,vacc,stamp FROM fix WHERE hike=? ORDER BY stamp", [.text(id)]) { row in
+            let coordinate = CLLocationCoordinate2D(latitude: sqlite3_column_double(row, 1), longitude: sqlite3_column_double(row, 2))
+            let fix = CLLocation(coordinate: coordinate, altitude: sqlite3_column_double(row, 3),
+                                 horizontalAccuracy: sqlite3_column_double(row, 4), verticalAccuracy: sqlite3_column_double(row, 5),
+                                 timestamp: Date(timeIntervalSince1970: sqlite3_column_double(row, 6)))
+            profile.append(fix, segment: Int(sqlite3_column_int(row, 0)))
+        }
+        return profile
+    }
+
+    func records(matching id: String? = nil) throws -> [HikingSavedRecord] {
         var result: [HikingSavedRecord] = []
+        let scope = id == nil ? "" : "AND id = ?"
         try query("""
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
-            (SELECT count(*) FROM fix WHERE fix.hike=hike.id)
-            FROM hike WHERE ended IS NOT NULL ORDER BY ended DESC
-            """) { s in
+            (SELECT count(*) FROM fix WHERE fix.hike=hike.id),
+            (SELECT sum(span) FROM
+                (SELECT max(stamp)-min(stamp) AS span FROM fix WHERE fix.hike=hike.id GROUP BY segment))
+            FROM hike WHERE ended IS NOT NULL \(scope) ORDER BY ended DESC
+            """, id.map { [.text($0)] } ?? []) { s in
             result.append(HikingSavedRecord(id: Self.text(s,0), activity: Self.text(s,1),
                 startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,2)), endedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: Int(sqlite3_column_double(s,4)), distanceMeters: sqlite3_column_double(s,5),
-                ascentMeters: sqlite3_column_double(s,6), descentMeters: sqlite3_column_double(s,7), pointCount: Int(sqlite3_column_int64(s,8))))
+                ascentMeters: sqlite3_column_double(s,6), descentMeters: sqlite3_column_double(s,7), pointCount: Int(sqlite3_column_int64(s,8)),
+                movingSeconds: min(Int(sqlite3_column_double(s,4)), Int(sqlite3_column_double(s,9)))))
         }
         return result
     }
 
     func delete(_ id: String) throws {
+        let markerPhotos = try waypoints(for: id).compactMap(\.photoURL)
         try execute("DELETE FROM hike WHERE id=? AND ended IS NOT NULL", [.text(id)])
-        if sqlite3_changes(db) > 0, let folder = photoFolder(for: id) {
+        guard sqlite3_changes(db) > 0 else { return }
+        for url in markerPhotos { try? FileManager.default.removeItem(at: url) }
+        if let folder = photoFolder(for: id) {
             try? FileManager.default.removeItem(at: folder)
         }
     }

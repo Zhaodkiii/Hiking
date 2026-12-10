@@ -2,6 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>cn.zhaodk.hiking.recording</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>hiking</string></array>
+		</dict>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device.</string>
 	<key>UIBackgroundModes</key>

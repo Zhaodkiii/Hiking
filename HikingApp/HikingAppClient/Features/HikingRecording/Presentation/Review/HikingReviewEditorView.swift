@@ -5,9 +5,10 @@ struct HikingReviewEditorView: View {
     let record: HikingSavedRecord
     let onClose: () -> Void
     let onSaved: () -> Void
+    var initialPhotoSection = false
 
     @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var editingNotes: Bool
+    @State private var composingNotes = false
     @State private var review = HikingReview()
     @State private var baseline = HikingReview()
     @State private var lastDraft: HikingReview?
@@ -16,7 +17,6 @@ struct HikingReviewEditorView: View {
     @State private var showExitOptions = false
     @State private var errorMessage: String?
     @State private var isImporting = false
-    @State private var failedPhotoCount = 0
 
     private let ink = Color(red: 0.09, green: 0.12, blue: 0.08)
 
@@ -24,24 +24,32 @@ struct HikingReviewEditorView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if isLoaded {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        ratingSection
-                        if review.rating > 0 { reasonSection }
-                        notesSection
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("照片").font(.headline)
-                            HikingReviewPhotosView(session: session, record: record, review: $review,
-                                                  isImporting: $isImporting, failedCount: $failedPhotoCount,
-                                                  onImport: persistDraft)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 26) {
+                            ratingSection
+                            if review.rating > 0 { reasonSection }
+                            notesSection
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("照片").font(.headline)
+                                HikingReviewPhotosView(session: session, record: record, review: $review,
+                                                      isImporting: $isImporting,
+                                                      onImport: persistDraft)
+                            }.id("photos")
+                            difficultySection
+                            conditionsSection
+                            accessSection
                         }
-                        difficultySection
-                        conditionsSection
-                        accessSection
+                        .padding(.horizontal, 22).padding(.vertical, 12)
                     }
-                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .scrollDismissesKeyboard(.interactively)
+                    .task {
+                        if initialPhotoSection {
+                            await Task.yield()
+                            proxy.scrollTo("photos", anchor: .top)
+                        }
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
                 saveButton
             } else {
                 ContentUnavailableView {
@@ -85,7 +93,6 @@ struct HikingReviewEditorView: View {
             }
             Spacer()
             Button {
-                editingNotes = false
                 if isLoaded && (review != baseline || lastDraft != nil) { showExitOptions = true }
                 else { close() }
             } label: {
@@ -132,11 +139,16 @@ struct HikingReviewEditorView: View {
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("徒步心得").font(.headline)
-            TextField("写下路线特色、沿途设施，或出发前值得留意的事。", text: $review.notes, axis: .vertical)
-                .accessibilityLabel("徒步心得").accessibilityIdentifier("review.notes")
-                .textFieldStyle(.plain).focused($editingNotes).lineLimit(4...12)
-                .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-                .padding(12).overlay { RoundedRectangle(cornerRadius: 9).stroke(.quaternary) }
+            ZStack(alignment: .topLeading) {
+                HikingReviewNotesField(text: $review.notes, composing: $composingNotes)
+                if review.notes.isEmpty && !composingNotes {
+                    Text("写下路线特色、沿途设施，或出发前值得留意的事。")
+                        .foregroundStyle(.tertiary).padding(12).allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(height: 124)
+            .overlay { RoundedRectangle(cornerRadius: 9).stroke(.quaternary).allowsHitTesting(false) }
         }
     }
 
@@ -217,7 +229,6 @@ struct HikingReviewEditorView: View {
 
     private var saveButton: some View {
         Button {
-            editingNotes = false
             var value = review
             value.notes = value.notes.trimmingCharacters(in: .whitespacesAndNewlines)
             do {
@@ -229,7 +240,7 @@ struct HikingReviewEditorView: View {
             Text("保存评价").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(review.rating > 0 ? Color.white : Color.secondary)
                 .background(review.rating > 0 ? ink : Color(uiColor: .secondarySystemBackground), in: Capsule())
-        }.buttonStyle(.plain).disabled(review.rating == 0 || isImporting || isClosing)
+        }.buttonStyle(.plain).disabled(review.rating == 0 || isImporting || composingNotes || isClosing)
             .accessibilityIdentifier("review.save")
             .padding(.horizontal, 18).padding(.vertical, 8)
     }

@@ -1,0 +1,29 @@
+import CoreLocation
+import Foundation
+
+nonisolated enum HikingWaypointFix {
+    enum Unavailable: LocalizedError {
+        case missing, stale, lowAccuracy
+
+        var errorDescription: String? {
+            switch self {
+            case .missing: "还没有当前位置。请确认已允许 Hiking 使用精确位置，再等地图定位。"
+            case .stale: "地图位置尚未更新。请等蓝点刷新后重试。"
+            case .lowAccuracy: "当前定位误差较大。精度达到 20 米以内后再重试。"
+            }
+        }
+    }
+
+    static func validated(_ location: CLLocation?, at now: Date = .now) throws -> CLLocation {
+        guard let location, CLLocationCoordinate2DIsValid(location.coordinate) else {
+            throw Unavailable.missing
+        }
+        guard (-1...5).contains(now.timeIntervalSince(location.timestamp)) else {
+            throw Unavailable.stale
+        }
+        guard (0...20).contains(location.horizontalAccuracy) else {
+            throw Unavailable.lowAccuracy
+        }
+        return location
+    }
+}

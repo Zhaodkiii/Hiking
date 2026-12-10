@@ -61,6 +61,54 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertTrue(nextLaunch.segments(for: saved).isEmpty)
     }
 
+    func testWaypointFixRejectsStaleOrInaccurateMapLocations() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let coordinate = CLLocationCoordinate2D(latitude: 27.46, longitude: 114.18)
+        func fix(age: TimeInterval, accuracy: Double) -> CLLocation {
+            CLLocation(coordinate: coordinate, altitude: 800, horizontalAccuracy: accuracy,
+                       verticalAccuracy: 4, timestamp: now.addingTimeInterval(-age))
+        }
+
+        let mapLocation = fix(age: 5, accuracy: 20)
+        XCTAssertTrue(try HikingWaypointFix.validated(mapLocation, at: now) === mapLocation)
+        XCTAssertThrowsError(try HikingWaypointFix.validated(nil, at: now))
+        XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 6, accuracy: 3), at: now))
+        XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: -2, accuracy: 3), at: now))
+        XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: 21), at: now))
+        XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: -1), at: now))
+    }
+
+    @MainActor func testWaypointRecoveryPhotosAndDeletion() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let coordinate = CLLocationCoordinate2D(latitude: 27.46, longitude: 114.18)
+        let location = CLLocation(coordinate: coordinate, altitude: 800, horizontalAccuracy: 3, verticalAccuracy: 4,
+                                  timestamp: .now.addingTimeInterval(-180))
+        let photo = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAWQAAAAASUVORK5CYII="))
+        XCTAssertThrowsError(try session.addWaypoint(title: "山脊", note: "", symbol: "flag", location: location, photo: nil))
+        session.start()
+        XCTAssertThrowsError(try session.addWaypoint(title: "坏照片", note: "", symbol: "", location: location, photo: Data([0])))
+        XCTAssertTrue(session.waypoints.isEmpty)
+        try session.addWaypoint(title: " 山脊 ", note: "西侧岔口", symbol: "flag.fill", location: location, photo: photo)
+        session.pause()
+        try session.addWaypoint(title: "水源", note: "", symbol: "drop", location: location, photo: nil)
+        let restored = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        XCTAssertEqual(restored.waypoints.map(\.title), ["山脊", "水源"])
+        let marker = try XCTUnwrap(restored.waypoints.first)
+        XCTAssertEqual(marker.coordinate.longitude, coordinate.longitude)
+        XCTAssertEqual(marker.note, "西侧岔口")
+        XCTAssertEqual(marker.symbol, "flag.fill")
+        let url = try XCTUnwrap(marker.photoURL)
+        XCTAssertEqual(try Data(contentsOf: url), photo)
+        let record = try XCTUnwrap(restored.finish())
+        XCTAssertTrue(restored.waypoints.isEmpty)
+        XCTAssertEqual(restored.waypoints(for: record).map(\.id), session.waypoints.map(\.id))
+        XCTAssertTrue(restored.delete(record))
+        XCTAssertTrue(restored.waypoints(for: record).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     @MainActor func testPermissionDenialDoesNotCreateAnActivity() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
