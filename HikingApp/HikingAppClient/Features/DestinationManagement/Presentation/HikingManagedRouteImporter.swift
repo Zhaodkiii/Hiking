@@ -36,57 +36,98 @@ struct HikingManagedRouteImporter: View {
         )
     }
 
+    private var validationMessage: String? {
+        if title.count > 120 { return "线路名称最多 120 字。" }
+        if description.count > 4000 { return "线路说明最多 4,000 字。" }
+        if reason.count > 300 { return "归属确认依据最多 300 字。" }
+        if let minutes, !(1...10080).contains(minutes) { return "预计时间须在 1 至 10,080 分钟之间。" }
+        if let ascent, !(0...20000).contains(ascent) { return "累计爬升须在 0 至 20,000 米之间。" }
+        return nil
+    }
+
     var body: some View {
-        Form {
-            Section("所属地点") {
-                Text(destination.name)
-            }
-            Section("线路轨迹") {
-                Button("选择 GeoJSON 文件", systemImage: "doc.badge.plus") { importing = true }
-                if let fileName { Text(fileName).foregroundStyle(.secondary) }
-                if let track {
-                    HikingDestinationMapPreview(geometry: nil, line: track.geometry)
-                    Text("\(track.coordinates.count) 个轨迹段").foregroundStyle(.secondary)
-                }
-            }
-            Section("公开资料") {
-                TextField("线路名称", text: $title)
-                TextField("线路说明", text: $description, axis: .vertical)
-                Picker("难度", selection: $difficulty) {
-                    ForEach(HikingRouteDifficulty.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("走法", selection: $routeType) {
-                    Text("往返").tag("out_and_back")
-                    Text("环线").tag("loop")
-                    Text("穿越").tag("point_to_point")
-                }
-                TextField("预计分钟数（选填）", value: $minutes, format: .number)
-                    .keyboardType(.numberPad)
-                TextField("累计爬升（米，选填）", value: $ascent, format: .number)
-                    .keyboardType(.numberPad)
-                Toggle("完整线路", isOn: $complete)
-                TextField("归属确认依据", text: $reason, axis: .vertical)
-            }
-            .disabled(sending || response != nil)
-            if let error { Text(error).foregroundStyle(.red) }
+        Group {
             if let response {
-                NavigationLink {
-                    HikingPublishedRouteView(api: api, initial: response)
-                } label: {
-                    Label("已发布 · 查看第 \(response.versionNo) 版", systemImage: "checkmark.circle")
-                }
+                VStack(spacing: 18) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(.green)
+                    Text("线路已发布").font(.title.bold())
+                    Text("\(response.title) · \(destination.name)").foregroundStyle(.secondary)
+                    NavigationLink {
+                        HikingPublishedRouteView(api: api, initial: response)
+                    } label: { Text("查看公开线路").padding(.horizontal, 12) }
+                    .buttonStyle(.borderedProminent)
+                }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Button("确认归属并发布") { confirming = true }
-                    .disabled(request == nil || sending)
+                Form {
+                    Section {
+                        if let track {
+                            HikingDestinationMapPreview(geometry: destination.geometry, line: track.geometry)
+                            if let fileName { Text(fileName).font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                        Button(track == nil ? "选择 GeoJSON 文件" : "更换轨迹文件", systemImage: "doc.badge.plus") { importing = true }
+                    } header: { Text("线路轨迹") } footer: {
+                        if track == nil { Text("选择包含线路轨迹的 GeoJSON 文件，最大 2 MB。") }
+                    }
+
+                    if track != nil {
+                        Section("线路资料") {
+                            TextField("线路名称", text: $title)
+                            Picker("难度", selection: $difficulty) {
+                                ForEach(HikingRouteDifficulty.allCases) { Text($0.title).tag($0) }
+                            }
+                            Picker("走法", selection: $routeType) {
+                                Text("往返").tag("out_and_back")
+                                Text("环线").tag("loop")
+                                Text("穿越").tag("point_to_point")
+                            }
+                            Toggle("完整线路", isOn: $complete)
+                            DisclosureGroup("补充线路资料") {
+                                TextField("线路说明", text: $description, axis: .vertical)
+                                TextField("预计分钟数（选填）", value: $minutes, format: .number)
+                                    .keyboardType(.numberPad)
+                                TextField("累计爬升（米，选填）", value: $ascent, format: .number)
+                                    .keyboardType(.numberPad)
+                            }
+                        }
+                        Section {
+                            TextField("归属确认依据", text: $reason, axis: .vertical)
+                        } header: { Text("归属地点 · \(destination.name)") } footer: {
+                            Text("写明判断依据，例如线路经过的地标。")
+                        }
+                        if let validationMessage { Text(validationMessage).font(.footnote).foregroundStyle(.red) }
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+                .disabled(sending)
+                .scrollDismissesKeyboard(.immediately)
+                .safeAreaInset(edge: .bottom) {
+                    if track != nil {
+                        Button {
+                            confirming = true
+                        } label: {
+                            Text(sending ? "正在发布…" : "确认归属并发布")
+                                .frame(maxWidth: .infinity).padding(.vertical, 5)
+                        }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(request == nil || sending)
+                        .padding(.horizontal).padding(.vertical, 8).background(.bar)
+                    }
+                }
             }
         }
-        .navigationTitle("录入公开线路")
+        .navigationTitle(response == nil ? "发布线路" : "发布结果")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, UTType(filenameExtension: "geojson") ?? .json]) {
             do {
                 let file = try $0.get()
+                let previousTitle = fileName.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
                 track = try HikingRouteGeoJSON.read(file)
+                if title.isEmpty || title == previousTitle {
+                    title = file.deletingPathExtension().lastPathComponent
+                }
                 fileName = file.lastPathComponent
                 error = nil
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSUserCancelledError {
+                return
             } catch {
                 self.error = error.localizedDescription
             }

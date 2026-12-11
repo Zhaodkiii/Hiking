@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 from rest_framework.parsers import JSONParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
 from common.exceptions import APIError
@@ -70,7 +70,22 @@ class UploadComplete(PrivateJSONView):
 
 
 class FileLinks(PrivateJSONView):
+    permission_classes = [AllowAny]
+
     def post(self, request):
+        if "route_id" in request.data or "version_no" in request.data:
+            from hiking_routes.publication_files import file_links
+            from hiking_routes.publication_inputs import RouteDownloadInput
+
+            if "activity_id" in request.data or "server_revision" in request.data:
+                raise APIError("INVALID_FILE_CONTEXT", status_code=400)
+            serializer = RouteDownloadInput(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            values = serializer.validated_data
+            return success_response({"files": file_links(values["route_id"], values["version_no"], values["file_ids"])})
+        if not request.user.is_authenticated:
+            self.permission_denied(request)
+
         serializer = DownloadRequest(data=request.data)
         serializer.is_valid(raise_exception=True)
         activity_id, file_ids = (

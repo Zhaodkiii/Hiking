@@ -34,12 +34,12 @@
 "settings.sign_in_method" = "Sign-in Method";
 "settings.sign_in_time" = "Signed in at";
 "auth.login.title" = "Sign In";
-"auth.login.welcome" = "Welcome to Health Assistant";
+"auth.login.welcome" = "Welcome to Hiking";
 "auth.login.subtitle" = "Sign in for a more personalized experience";
 "auth.login.phone_button" = "Sign in with phone";
 "auth.login.or" = "or";
-"auth.login.safety_title" = "Security Protection";
-"auth.login.safety_body" = "We use bank-level encryption to protect your personal data.";
+"auth.login.safety_title" = "Privacy and permissions";
+"auth.login.safety_body" = "You can manage location and photo access for Hiking in Settings.";
 "auth.login.legal.checkbox_lead" = "I have read and agree to the";
 "auth.login.legal.conjunction" = "and";
 "auth.login.legal.terms" = "Terms of Service";
@@ -51,7 +51,7 @@
 "auth.login.initial_prompt.terms_link" = "Terms of Service";
 "auth.login.initial_prompt.privacy_link" = "Privacy Notice";
 "auth.login.initial_prompt.link_separator" = " and ";
-"auth.login.initial_prompt.medical_disclaimer" = "Information provided by this service is for reference only and does not replace professional advice.";
+"auth.login.initial_prompt.route_note" = "When following a route, check local conditions and signs along the way.";
 "auth.login.initial_prompt.permission.device" = "Device information: used to check network conditions and protect account data security.";
 "auth.login.initial_prompt.permission.location" = "Location information: used to provide location-related pages and services.";
 "auth.login.initial_prompt.permission.photos" = "Camera / photo library information: used to upload, recognize, download, and share images.";
@@ -63,7 +63,7 @@
 "auth.login.initial_prompt.agree" = "Agree and Continue";
 "auth.login.guest_mode" = "Guest Mode";
 "auth.phone.hero_title" = "Secure and Fast Sign-In";
-"auth.phone.hero_subtitle" = "Bank-level security with multi-region support";
+"auth.phone.hero_subtitle" = "Enter your phone number to receive a sign-in code.";
 "auth.phone.field_title" = "Phone Number *";
 "auth.phone.placeholder" = "Enter your phone number";
 "auth.phone.send_otp" = "Get code";

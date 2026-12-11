@@ -1,0 +1,292 @@
+"""Preview and publish a user-owned activity or GPX without exposing its source."""
+
+from datetime import timedelta
+from uuid import uuid4, uuid5
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+
+from common.exceptions import APIError
+from hiking_records.models import HikingActivity, HikingActivityRevision, HikingIdempotencyReceipt, HikingUploadSession
+
+from .geometry import Track
+from .models import Route, RouteVersion, RouteVersionFile, UserRoutePreview
+from .publication_files import create_package, image_derivatives, read_original
+from .publication_geometry import activity_segments, crop_track, gpx_waypoints_after_trim, parse_publication_gpx, public_waypoint
+from .services import fingerprint, lock_catalog, require_region, route_data, visible_destinations
+
+PREVIEW_LIFETIME = timedelta(hours=24)
+_FIELDS = ("title", "description", "difficulty", "route_type", "coverage", "estimated_duration_s")
+
+
+def _activity_source(owner, activity_uuid, number):
+    source = get_object_or_404(
+        HikingActivityRevision.objects.select_related("track_upload", "activity"),
+        owner=owner, activity__owner=owner, activity__deleted_at__isnull=True,
+        activity__uuid=activity_uuid, revision=number, kind="upsert",
+    )
+    _check_source(source)
+    return source
+
+
+def _check_source(source):
+    if source.activity.deleted_at is not None or source.activity.sync_revision != source.revision:
+        raise APIError("ROUTE_SOURCE_CHANGED", status_code=409)
+    if source.manifest["status"] != "finished" or source.track_upload_id is None:
+        raise APIError("FINISHED_TRACK_REQUIRED", status_code=422)
+
+
+def _attachments(source, requested, selected_points):
+    available = {item["attachment_id"]: item for item in source.manifest.get("attachments", [])}
+    selected = []
+    for identifier in requested:
+        item = available.get(str(identifier))
+        if item is None:
+            raise APIError("INVALID_ROUTE_ATTACHMENT", status_code=422)
+        waypoint = item.get("waypoint_id")
+        if waypoint and waypoint not in selected_points:
+            raise APIError("SELECT_PHOTO_WAYPOINT", status_code=422, details={"attachment_id": str(identifier)})
+        selected.append({"id": str(identifier), "waypoint_id": waypoint, "source_file_id": item["file_id"]})
+    return selected
+
+
+def _check_update(owner, route_uuid, version_uuid, destination, *, lock=False, status=None):
+    routes = Route.objects.select_for_update() if lock else Route.objects.all()
+    route = get_object_or_404(routes, uuid=route_uuid, owner=owner)
+    current = get_object_or_404(route.versions, pk=route.published_version_id)
+    if route.withdrawal_requires_operator:
+        raise APIError("ROUTE_WITHDRAWN_BY_OPERATOR", status_code=403)
+    if current.uuid != version_uuid or (status is not None and route.status != status):
+        raise APIError("REVISION_CONFLICT", status_code=409, details={"current_version_id": str(current.uuid), "current_status": route.status})
+    if current.primary_destination_id != destination.pk:
+        raise APIError("USE_ROUTE_REASSIGNMENT", status_code=422)
+    return route, current.version_no + 1
+
+
+def make_preview(owner, values):
+    if UserRoutePreview.objects.filter(owner=owner, expires_at__gt=timezone.now()).count() >= 100:
+        raise APIError("ROUTE_PREVIEW_LIMIT", status_code=429)
+    destination = get_object_or_404(visible_destinations(), uuid=values["destination_id"])
+    route_uuid = values.get("route_id") or uuid4()
+    expected = values.get("expected_version_id")
+    expected_status = None
+    if expected:
+        route, _ = _check_update(owner, route_uuid, expected, destination)
+        expected_status = route.status
+    source = None
+    waypoints = []
+    photos = []
+    if "activity_id" in values:
+        source = _activity_source(owner, values["activity_id"], values["source_revision"])
+        upload = source.track_upload
+        if (upload.owner_id != owner.pk or upload.activity_id != source.activity_id
+                or upload.purpose != HikingUploadSession.Purpose.TRACK or not upload.file_id
+                or upload.file.user_id != owner.pk or upload.file.is_deleted):
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+        segments = activity_segments(read_original(upload))
+    else:
+        segments, waypoints = parse_publication_gpx(values["gpx"], include_waypoints=values.get("include_gpx_waypoints", True))
+    retained = crop_track(segments, values["trim_start_m"], values["trim_end_m"])
+    warnings = []
+    if source is not None:
+        requested = {str(uid) for uid in values["waypoint_ids"]}
+        available = {item["waypoint_id"]: item for item in source.manifest.get("waypoints", [])}
+        if not requested <= available.keys():
+            raise APIError("INVALID_ROUTE_WAYPOINT", status_code=422)
+        original = crop_track(segments, 0, 0) if requested and (values["trim_start_m"] or values["trim_end_m"]) else retained
+        for identifier in sorted(requested):
+            waypoint = public_waypoint(available[identifier], retained, original)
+            if waypoint is None:
+                warnings.append(f"标记「{available[identifier]['name']}」在保留轨迹之外，已从预览移除")
+            else:
+                waypoints.append(waypoint)
+        included = {waypoint["id"] for waypoint in waypoints}
+        # Attachments linked to omitted points are never promoted to the gallery.
+        requested_photos = _attachments(source, values["attachment_ids"], requested)
+        for photo in requested_photos:
+            if photo["waypoint_id"] and photo["waypoint_id"] not in included:
+                warnings.append("已移除一个裁剪范围外标记的照片")
+            else:
+                photos.append(photo)
+    elif waypoints and (values["trim_start_m"] or values["trim_end_m"]):
+        waypoints, warnings = gpx_waypoints_after_trim(waypoints, retained, crop_track(segments, 0, 0))
+    geometry = {"type": "MultiLineString", "coordinates": [part["points"] for part in retained]}
+    preview = UserRoutePreview.objects.create(
+        owner=owner, destination=destination, destination_revision=destination.revision,
+        route_uuid=route_uuid, expected_version_uuid=expected, source_revision=source,
+        payload={
+            **{field: values[field] for field in _FIELDS},
+            "ascent_m": values["ascent_m"], "expected_status": expected_status,
+            "distance_m": round(Track(geometry["coordinates"]).total_m),
+            "geometry": geometry, "waypoints": waypoints, "photos": photos, "warnings": warnings,
+        },
+        expires_at=timezone.now() + PREVIEW_LIFETIME,
+    )
+    return preview
+
+
+def preview_data(preview):
+    data = {key: value for key, value in preview.payload.items() if key != "expected_status"}
+    data["photos"] = [{key: photo[key] for key in ("id", "waypoint_id")} for photo in data["photos"]]
+    source = preview.source_revision
+    return {
+        **data, "preview_id": str(preview.uuid), "expires_at": preview.expires_at,
+        "source_activity_id": str(source.activity.uuid) if source else None,
+        "source_revision": source.revision if source else None,
+        "destination_id": str(preview.destination.uuid), "destination_name": preview.destination.name,
+        "route_id": str(preview.route_uuid) if preview.expected_version_uuid else None,
+    }
+
+
+def _receipt(owner, digest, request_hash):
+    receipt = HikingIdempotencyReceipt.objects.filter(
+        owner=owner, operation="route.user.publish", key_digest=digest,
+    ).first()
+    if receipt:
+        if receipt.request_hash != request_hash:
+            raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
+        return receipt.response
+    return None
+
+
+def _result(version):
+    return {**route_data(version), "route_id": str(version.route.uuid)}
+
+
+def _private_photos(preview, points_by_source):
+    photos = preview.payload["photos"]
+    if not photos:
+        return []
+    identifiers = {photo["source_file_id"] for photo in photos}
+    source = preview.source_revision
+    uploads = {
+        str(upload.file_uuid): upload for upload in HikingUploadSession.objects.filter(
+            pk__in=source.revision_files.values("upload_id"),
+            owner_id=preview.owner_id, activity_id=source.activity_id, file_uuid__in=identifiers,
+            purpose=HikingUploadSession.Purpose.PHOTO, file__user_id=preview.owner_id, file__is_deleted=False,
+        )
+    }
+    if uploads.keys() != identifiers:
+        raise APIError("FILE_NOT_FOUND", status_code=404)
+    return [
+        (points_by_source.get(photo["waypoint_id"]), *image_derivatives(read_original(uploads[photo["source_file_id"]])))
+        for photo in photos
+    ]
+
+
+def _validate_preview(preview, destination):
+    if preview.expires_at <= timezone.now():
+        raise APIError("ROUTE_PREVIEW_EXPIRED", status_code=410)
+    if destination.status != destination.Status.PUBLISHED or destination.revision != preview.destination_revision:
+        raise APIError("ROUTE_DESTINATION_CHANGED", status_code=409)
+    if preview.source_revision_id:
+        _check_source(preview.source_revision)
+
+
+def _prepare_assets(preview, version_no):
+    payload = preview.payload
+    points = [{
+        **point, "id": str(uuid5(preview.version_uuid, f"waypoint/{index}")),
+    } for index, point in enumerate(payload["waypoints"], 1)]
+    points_by_source = {old["id"]: new["id"] for old, new in zip(payload["waypoints"], points)}
+    route = Route(uuid=preview.route_uuid)
+    version = RouteVersion(
+        uuid=preview.version_uuid, route=route, version_no=version_no, primary_destination=preview.destination,
+        assignment_confirmed_at=preview.created_at,
+        **{field: payload[field] for field in (*_FIELDS, "ascent_m", "distance_m", "geometry")},
+    )
+    return create_package(
+        route_data(version), preview.version_uuid, preview.route_uuid, version_no, points,
+        _private_photos(preview, points_by_source),
+    )
+
+
+def publish_preview(owner, preview_uuid, key):
+    digest = fingerprint(key)
+    request_hash = fingerprint(str(preview_uuid))
+    if response := _receipt(owner, digest, request_hash):
+        return response
+    preview = get_object_or_404(
+        UserRoutePreview.objects.select_related("destination", "source_revision__activity", "published_version"),
+        owner=owner, uuid=preview_uuid,
+    )
+    if preview.published_version_id:
+        return _store_publication(owner, preview_uuid, digest, request_hash, None)
+    _validate_preview(preview, preview.destination)
+    version_no = 1
+    if preview.expected_version_uuid:
+        _, version_no = _check_update(
+            owner, preview.route_uuid, preview.expected_version_uuid, preview.destination,
+            status=preview.payload.get("expected_status"),
+        )
+    package = _prepare_assets(preview, version_no)
+    return _store_publication(owner, preview_uuid, digest, request_hash, package)
+
+
+@transaction.atomic
+def _store_publication(owner, preview_uuid, digest, request_hash, package):
+    lock_catalog()
+    if response := _receipt(owner, digest, request_hash):
+        return response
+    preview = get_object_or_404(UserRoutePreview.objects.select_for_update(), owner=owner, uuid=preview_uuid)
+    if preview.published_version_id:
+        version = preview.published_version
+    else:
+        destination = preview.destination
+        if preview.source_revision_id:
+            # Serialize with activity deletion or a new private snapshot.
+            source = preview.source_revision
+            source.activity = HikingActivity.objects.select_for_update().get(pk=source.activity_id)
+        _validate_preview(preview, destination)
+        if preview.expected_version_uuid:
+            route, version_no = _check_update(
+                owner, preview.route_uuid, preview.expected_version_uuid, destination, lock=True,
+                status=preview.payload.get("expected_status"),
+            )
+        else:
+            route = Route.objects.create(uuid=preview.route_uuid, destination=destination, owner=owner)
+            version_no = 1
+        assets, points, gallery = package
+        version = RouteVersion.objects.create(
+            uuid=preview.version_uuid, route=route, version_no=version_no, primary_destination=destination,
+            assignment_boundary=destination.active_boundary, assignment_confirmed_by=owner,
+            public_waypoints=points, public_photos=gallery,
+            **{field: preview.payload[field] for field in (*_FIELDS, "ascent_m", "distance_m", "geometry")},
+        )
+        RouteVersionFile.objects.bulk_create(RouteVersionFile(version=version, **asset) for asset in assets)
+        route.destination = destination
+        route.published_version = version
+        route.status = Route.Status.PUBLISHED
+        route.withdrawn_at = None
+        route.withdrawal_reason = ""
+        route.save(update_fields=["destination", "published_version", "status", "withdrawn_at", "withdrawal_reason", "updated_at"])
+        preview.published_version = version
+        preview.save(update_fields=["published_version"])
+    response = _result(version)
+    HikingIdempotencyReceipt.objects.create(
+        owner=owner, operation="route.user.publish", key_digest=digest, request_hash=request_hash, response=response,
+    )
+    return response
+
+
+@transaction.atomic
+def withdraw(actor, route_uuid, expected_version, reason, *, operator=False):
+    lock_catalog()
+    routes = Route.objects.select_for_update()
+    if not operator:
+        routes = routes.filter(owner=actor)
+    route = get_object_or_404(routes, uuid=route_uuid)
+    version = route.published_version
+    if operator:
+        if not version:
+            raise APIError("ROUTE_NOT_FOUND", status_code=404)
+        require_region(actor, version.primary_destination.region_code)
+    if expected_version is not None and (not version or version.uuid != expected_version):
+        raise APIError("REVISION_CONFLICT", status_code=409)
+    if route.status != Route.Status.WITHDRAWN or (operator and not route.withdrawal_requires_operator):
+        route.status = Route.Status.WITHDRAWN
+        route.withdrawn_at = timezone.now()
+        route.withdrawal_reason = reason or ""
+        route.withdrawal_requires_operator = operator
+        route.save(update_fields=["status", "withdrawn_at", "withdrawal_reason", "withdrawal_requires_operator", "updated_at"])

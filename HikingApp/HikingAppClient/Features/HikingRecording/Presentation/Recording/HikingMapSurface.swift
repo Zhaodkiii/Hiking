@@ -10,6 +10,7 @@ struct HikingMapSurface: View {
     let reference: [[CLLocationCoordinate2D]]
     var referenceID: String? = nil
     var waypoints: [HikingWaypoint] = []
+    var deviationStatus: HikingReferenceDeviation.Status?
     var onCapture: (() -> Void)?
     var onMark: (() -> Void)?
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
@@ -32,6 +33,27 @@ struct HikingMapSurface: View {
     private enum Inspector: Int, Identifiable {
         case layers, gps, search
         var id: Int { rawValue }
+    }
+
+    @ViewBuilder
+    private func deviationBanner(_ status: HikingReferenceDeviation.Status) -> some View {
+        switch status {
+        case .offRoute(let meters):
+            Label("已偏离参考线路约 \(meters) 米", systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.bold())
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .foregroundStyle(.black)
+                .background(.yellow, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("recording.offRoute")
+        case .waiting, .weakSignal:
+            Label(status == .weakSignal ? "定位精度不足，暂停偏航判断" : "等待可靠定位", systemImage: "location.slash")
+                .font(.footnote)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("recording.routeLocationUnavailable")
+        case .onRoute:
+            EmptyView()
+        }
     }
 
     private func gpsStatus(at now: Date) -> String {
@@ -79,6 +101,14 @@ struct HikingMapSurface: View {
                                 }.accessibilityLabel("地图图层")
                             }
                         }.padding(.horizontal, 14)
+                        if isActive, !isPaused, let deviationStatus {
+                            TimelineView(.periodic(from: .now, by: 3)) { timeline in
+                                let fresh = location.map { timeline.date.timeIntervalSince($0.timestamp) <= 12 } ?? false
+                                deviationBanner(fresh ? deviationStatus : .waiting)
+                            }
+                            .padding(.horizontal, 14)
+                            .allowsHitTesting(false)
+                        }
                     }.padding(.top, 4)
                 }
 

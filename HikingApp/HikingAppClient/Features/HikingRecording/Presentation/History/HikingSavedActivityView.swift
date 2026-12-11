@@ -72,6 +72,14 @@ struct HikingSavedActivityView: View {
                     if !waypoints.isEmpty { waypointList }
                     album
                     HikingActivityFileBackup(record: record)
+                    if record.pointCount >= 2 {
+                        NavigationLink {
+                            HikingRoutePublicationView(initialSource: .activity(record, session, assignedDestination))
+                        } label: {
+                            Label("从活动创建公开线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        }
+                        .accessibilityIdentifier("hiking.publication.fromActivity")
+                    }
                 }
                 .padding(20)
             }

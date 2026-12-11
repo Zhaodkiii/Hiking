@@ -1,0 +1,98 @@
+import CoreLocation
+import MapKit
+
+struct HikingReferenceDeviation {
+    enum Status: Equatable {
+        case waiting, weakSignal, onRoute, offRoute(meters: Int)
+    }
+
+    private struct Edge {
+        let start: MKMapPoint
+        let dx: Double
+        let dy: Double
+
+        init(_ first: CLLocationCoordinate2D, _ second: CLLocationCoordinate2D) {
+            start = MKMapPoint(first)
+            let end = MKMapPoint(second)
+            dx = HikingReferenceDeviation.wrapped(end.x - start.x)
+            dy = end.y - start.y
+        }
+
+        func squaredDistance(to point: MKMapPoint) -> Double {
+            let x = HikingReferenceDeviation.wrapped(point.x - start.x)
+            let y = point.y - start.y
+            let lengthSquared = dx * dx + dy * dy
+            let fraction = lengthSquared > 0 ? min(1, max(0, (x * dx + y * dy) / lengthSquared)) : 0
+            let offsetX = x - fraction * dx
+            let offsetY = y - fraction * dy
+            return offsetX * offsetX + offsetY * offsetY
+        }
+    }
+
+    private let edges: [Edge]
+    private var latest: Date?
+    private var firstCandidate: Date?
+    private var candidateCount = 0
+    private var outside = false
+    private(set) var status: Status = .waiting
+
+    init(segments: [[CLLocationCoordinate2D]] = []) {
+        edges = segments.flatMap { line in zip(line, line.dropFirst()).map { Edge($0.0, $0.1) } }
+    }
+
+    var hasReference: Bool { !edges.isEmpty }
+
+    mutating func resetObservations() {
+        latest = nil
+        resetCandidate()
+        outside = false
+        status = .waiting
+    }
+
+    mutating func observe(_ fix: CLLocation, now: Date, precise: Bool) {
+        guard hasReference, now.timeIntervalSince(fix.timestamp) <= 12,
+              fix.timestamp.timeIntervalSince(now) <= 2,
+              latest.map({ fix.timestamp > $0 }) ?? true else { return }
+        if let latest, fix.timestamp.timeIntervalSince(latest) > 12 { resetObservations() }
+        latest = fix.timestamp
+        guard precise, (0...30).contains(fix.horizontalAccuracy),
+              CLLocationCoordinate2DIsValid(fix.coordinate) else {
+            resetCandidate()
+            status = .weakSignal
+            return
+        }
+
+        let meters = distance(to: fix.coordinate)
+        let candidate = outside ? meters <= 35 : meters - fix.horizontalAccuracy >= 50
+        if candidate {
+            if firstCandidate == nil { firstCandidate = fix.timestamp }
+            candidateCount += 1
+            let time = fix.timestamp.timeIntervalSince(firstCandidate ?? fix.timestamp)
+            if outside ? candidateCount >= 2 && time >= 4 : candidateCount >= 3 && time >= 8 {
+                outside.toggle()
+                resetCandidate()
+            }
+        } else {
+            resetCandidate()
+        }
+        status = outside ? .offRoute(meters: Int((meters / 5).rounded()) * 5) : .onRoute
+    }
+
+    func distance(to coordinate: CLLocationCoordinate2D) -> CLLocationDistance {
+        let point = MKMapPoint(coordinate)
+        let squared = edges.lazy.map { $0.squaredDistance(to: point) }.min() ?? .infinity
+        return squared.squareRoot() * MKMetersPerMapPointAtLatitude(coordinate.latitude)
+    }
+
+    private mutating func resetCandidate() {
+        firstCandidate = nil
+        candidateCount = 0
+    }
+
+    private static func wrapped(_ difference: Double) -> Double {
+        let width = MKMapSize.world.width
+        if difference > width / 2 { return difference - width }
+        if difference < -width / 2 { return difference + width }
+        return difference
+    }
+}

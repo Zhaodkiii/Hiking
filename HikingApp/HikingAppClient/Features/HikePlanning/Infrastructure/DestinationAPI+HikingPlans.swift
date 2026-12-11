@@ -1,0 +1,53 @@
+import Foundation
+
+extension DestinationAPI {
+    func plans(_ filters: HikingPlanFilters = .init(), cursor: String? = nil, limit: Int? = nil,
+               onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPlan> {
+        try await send(
+            "plans/", method: "GET",
+            query: [
+                "destination_id": filters.destinationId, "route_id": filters.routeId, "region": filters.region,
+                "from": filters.from.map(HikingPlanDate.string), "to": filters.until.map(HikingPlanDate.string),
+                "difficulty": filters.difficulty, "seats_available": filters.seatsAvailable ? "true" : nil,
+                "cursor": cursor, "limit": limit.map(String.init),
+            ],
+            body: nil as HikingPlanEmpty?, onCache: onCache
+        )
+    }
+
+    func homePlans() async throws -> HikingHomePlanSummary {
+        try await send("me/plans/", method: "GET", query: ["view": "home", "scope": "all", "limit": "12"],
+                       body: nil as HikingPlanEmpty?, authenticated: true)
+    }
+
+    func plan(_ id: String) async throws -> HikingPlan {
+        try await send("plans/\(id)/", method: "GET", body: nil as HikingPlanEmpty?, authenticated: accountID != nil)
+    }
+
+    func myPlans(scope: String, cursor: String? = nil) async throws -> HikingPage<HikingPlan> {
+        try await send("me/plans/", method: "GET", query: ["scope": scope, "cursor": cursor],
+                       body: nil as HikingPlanEmpty?, authenticated: true)
+    }
+
+    func planningRoutes(destinationID: String, cursor: String? = nil) async throws -> HikingPage<HikingPublishedRoute> {
+        try await send("destinations/\(destinationID)/routes/", method: "GET",
+                       query: ["purpose": "planning", "cursor": cursor], body: nil as HikingPlanEmpty?)
+    }
+
+    func createPlan(_ request: HikingPlanEditRequest, key: UUID) async throws -> HikingPlan {
+        try await send("plans/", method: "POST", body: request, authenticated: true, key: key.uuidString)
+    }
+
+    func updatePlan(_ id: String, request: HikingPlanEditRequest, key: UUID) async throws -> HikingPlan {
+        try await send("plans/\(id)/", method: "PATCH", body: request, authenticated: true, key: key.uuidString)
+    }
+
+    func publishPlan(_ id: String, revision: Int, visibility: String, key: UUID) async throws -> HikingPlan {
+        struct PublishRequest: Encodable { let revision: Int; let visibility: String }
+        return try await send("plans/\(id)/publish/", method: "POST",
+                              body: PublishRequest(revision: revision, visibility: visibility),
+                              authenticated: true, key: key.uuidString)
+    }
+}
+
+private struct HikingPlanEmpty: Encodable {}

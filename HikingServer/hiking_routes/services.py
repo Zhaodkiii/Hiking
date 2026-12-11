@@ -109,7 +109,22 @@ def profile(destination):
     }
 
 
-def destination_data(destination, *, admin_actions=None):
+def destination_review_counts(destinations):
+    """Use the same coverage rule as the review queue, scoped to this admin page."""
+    by_id = {item.pk: item for item in destinations}
+    counts = dict.fromkeys(by_id, 0)
+    versions = RouteVersion.objects.filter(
+        route__destination_id__in=by_id, route__published_version_id=F("pk"),
+        route__status=Route.Status.PUBLISHED,
+    ).values_list("route__destination_id", "geometry")
+    for destination_id, geometry in versions.iterator():
+        boundary = by_id[destination_id].active_boundary
+        if needs_review(geometry_evidence(geometry, boundary)):
+            counts[destination_id] += 1
+    return counts
+
+
+def destination_data(destination, *, admin_actions=None, review_count=None):
     boundary = destination.active_boundary
     count = getattr(destination, "published_count", None)
     if count is None:
@@ -122,7 +137,10 @@ def destination_data(destination, *, admin_actions=None):
         "merged_into_id": str(destination.merged_into.uuid) if destination.merged_into_id else None,
     }
     if admin_actions is not None:
-        data.update(draft=destination.draft, draft_revision=destination.draft_revision, allowed_actions=admin_actions)
+        if review_count is None:
+            review_count = destination_review_counts([destination])[destination.pk]
+        data.update(draft=destination.draft, draft_revision=destination.draft_revision,
+                    allowed_actions=admin_actions, review_count=review_count)
     return data
 
 
@@ -144,6 +162,7 @@ def route_data(version):
         "destination_id": str(version.primary_destination.uuid), "destination_name": version.primary_destination.name,
         "geometry": version.geometry, "route_type": version.route_type, "demo": version.demo,
         "start": segments[0][0] if segments else None, "end": segments[-1][-1] if segments else None,
+        "waypoints": version.public_waypoints, "photos": version.public_photos,
         "assignment_origin": version.assignment_origin,
         "assignment_confirmed_at": version.assignment_confirmed_at.isoformat(),
     }
@@ -156,7 +175,12 @@ def route_queryset(destination=None):
 
 def route_filters(query, filters):
     if filters["q"]:
-        query = query.filter(published_version__title__icontains=filters["q"])
+        text = filters["q"]
+        query = query.filter(
+            Q(published_version__title__icontains=text)
+            | Q(destination__name__icontains=text)
+            | Q(destination__aliases__normalized_alias__contains=normalize_alias(text))
+        ).distinct()
     if filters["region"]:
         query = query.filter(destination__region_code=filters["region"])
     mapping = {
@@ -249,9 +273,13 @@ class PreviewBoundary:
 
 
 def evidence_for(version, boundary):
-    if boundary is None or not boundary.geometry or not version.geometry["coordinates"]:
+    return geometry_evidence(version.geometry, boundary)
+
+
+def geometry_evidence(geometry, boundary):
+    if boundary is None or not boundary.geometry or not geometry["coordinates"]:
         return None
-    return Track(version.geometry["coordinates"]).evidence(boundary)
+    return Track(geometry["coordinates"]).evidence(boundary)
 
 
 def needs_review(evidence):
@@ -439,7 +467,7 @@ def reassign(route_uuid, user, values):
     version = RouteVersion.objects.create(
         route=route, version_no=current.version_no + 1, primary_destination=target,
         assignment_boundary=target.active_boundary, assignment_note=values["reason"], assignment_confirmed_by=user,
-        **{name: getattr(current, name) for name in fields},
+        content_source=current, **{name: getattr(current, name) for name in fields},
     )
     route.destination = target
     route.published_version = version
@@ -488,7 +516,13 @@ def publish_route(user, values, route_uuid=None, key=None):
     route.destination = target
     route.published_version = version
     route.status = Route.Status.PUBLISHED
-    route.save(update_fields=["destination", "published_version", "status", "updated_at"])
+    route.withdrawn_at = None
+    route.withdrawal_reason = ""
+    route.withdrawal_requires_operator = False
+    route.save(update_fields=[
+        "destination", "published_version", "status", "withdrawn_at", "withdrawal_reason",
+        "withdrawal_requires_operator", "updated_at",
+    ])
     response = route_data(version)
     if key_digest:
         HikingIdempotencyReceipt.objects.create(

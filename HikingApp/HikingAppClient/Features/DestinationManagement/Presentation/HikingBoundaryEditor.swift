@@ -7,13 +7,14 @@ struct HikingBoundaryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var fields: HikingDestinationFields
     @State private var vertices: [CLLocationCoordinate2D]
-    @State private var mode = Mode.browse
+    @State private var mode = Mode.outline
     @State private var snapshot: [[CLLocationCoordinate2D]] = []
     @State private var redo: [[CLLocationCoordinate2D]] = []
     @State private var selected: Int?
     @State private var fit = UUID()
     @State private var cameraCenter: CLLocationCoordinate2D?
     @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
     @State private var results: [MKMapItem] = []
     @State private var warning: String?
     @State private var issueEdges: [Int]
@@ -32,7 +33,10 @@ struct HikingBoundaryEditor: View {
         _fields = State(initialValue: fields)
         _warning = State(initialValue: issue)
         _issueEdges = State(initialValue: edges)
-        if !edges.isEmpty { _mode = State(initialValue: .outline) }
+        let polygons = fields.geometry?.polygons ?? []
+        if polygons.count > 1 || (polygons.first?.count ?? 0) > 1 { _mode = State(initialValue: .browse) }
+        _searchText = State(initialValue: fields.name)
+
         let ring = fields.geometry?.polygons.first?.first ?? []
         _vertices = State(initialValue: ring.dropLast().compactMap(HikingGeometry.coordinate))
     }
@@ -51,7 +55,11 @@ struct HikingBoundaryEditor: View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {
-                    TextField("搜索地图地名", text: $searchText).textFieldStyle(.roundedBorder).onSubmit(search)
+                    TextField("搜索地图地名", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($searchFocused)
+                        .submitLabel(.search)
+                        .onSubmit(search)
                     Button("搜索", action: search).disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }.padding(.horizontal).padding(.vertical, 6)
                 if !results.isEmpty {
@@ -59,19 +67,27 @@ struct HikingBoundaryEditor: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(results.indices, id: \.self) { index in
                                 let place = results[index]
-                                Button(place.name ?? "地图结果") {
+                                Button {
                                     fields.centerLat = place.location.coordinate.latitude
                                     fields.centerLon = place.location.coordinate.longitude
                                     results = []
                                     fit = UUID()
-                                }.frame(minHeight: 38)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(place.name ?? "地图结果")
+                                        if let address = place.address?.shortAddress {
+                                            Text(address).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel(place.name ?? "地图结果")
+                                .accessibilityValue(place.address?.shortAddress ?? "")
                             }
                         }.padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 130)
                 }
-                Picker("地图操作", selection: $mode) {
-                    ForEach(Mode.allCases.filter { !complex || $0 == .browse || $0 == .center }) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
                 HikingDestinationMap(boundary: geometry, center: fields.center, vertices: complex ? [] : vertices, issueEdges: issueEdges,
                                      editing: mode == .outline || mode == .insert, selectedVertex: selected, fitRequest: fit,
                                      onTap: handleTap, onMove: move, onRegionCenter: { cameraCenter = $0 })
@@ -79,6 +95,9 @@ struct HikingBoundaryEditor: View {
                         if mode != .browse { Image(systemName: "scope").font(.title2).allowsHitTesting(false) }
                     }
                 controls
+            }
+            .onAppear {
+                if fields.center == nil && vertices.isEmpty && !searchText.isEmpty { search() }
             }
             .navigationTitle("地图范围")
             .navigationBarTitleDisplayMode(.inline)
@@ -115,6 +134,20 @@ struct HikingBoundaryEditor: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Menu {
+                    Picker("地图操作", selection: $mode) {
+                        ForEach(Mode.allCases.filter { !complex || $0 == .browse || $0 == .center }) { Text($0.rawValue).tag($0) }
+                    }
+                } label: { Label(mode.rawValue, systemImage: "pencil.and.outline").frame(minHeight: 44) }
+                Spacer()
+                Button { fit = UUID() } label: { Image(systemName: "viewfinder").frame(width: 44, height: 44) }
+                    .accessibilityLabel("查看全范围")
+            }.font(.headline)
+            if mode == .outline {
+                Text(vertices.count < 3 ? "依次轻点地图上的边界，至少标出 3 个点。" : "长按并拖动顶点微调边界，完成后点右上角“应用”。")
+                    .foregroundStyle(.secondary)
+            } else if mode == .insert { Text("轻点现有边线附近即可插入顶点。").foregroundStyle(.secondary) }
             if complex {
                 Text("此范围包含多个片区或内孔。可以移动展示中心，原边界会完整保留。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -125,7 +158,6 @@ struct HikingBoundaryEditor: View {
                         Text("约 \(areaSquareMeters / 1_000_000, specifier: "%.2f") km²")
                     } else if !vertices.isEmpty { Text("至少添加三个顶点") }
                     Spacer()
-                    Button("查看全范围") { fit = UUID() }
                 }
                 HStack {
                     Button("撤销") { if let value = snapshot.popLast() { redo.append(vertices); vertices = value; selected = nil } }
@@ -241,6 +273,7 @@ struct HikingBoundaryEditor: View {
     private func search() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
+        searchFocused = false
         warning = nil
         Task {
             do {

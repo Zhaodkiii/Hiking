@@ -1,2 +1,3 @@
 allowBuilds:
-  core-js: set this to true or false
+  # core-js ships its runtime files. Its postinstall script handles the funding banner.
+  core-js: false

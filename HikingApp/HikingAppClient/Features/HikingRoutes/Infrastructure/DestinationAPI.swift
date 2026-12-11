@@ -51,6 +51,10 @@ struct DestinationAPI {
         try await get("route-versions/\(id)/", onCache: onCache)
     }
 
+    func routeVersion(routeID: String, number: Int) async throws -> HikingPublishedRoute {
+        try await get("routes/\(routeID)/versions/\(number)/")
+    }
+
     func candidates(segments: [[CLLocationCoordinate2D]]) async throws -> HikingDestinationCandidates {
         let coordinates = segments.map { $0.map { [$0.longitude, $0.latitude] } }
         return try await send("destination-candidates/", method: "POST", body: Candidates(segments: coordinates),
@@ -64,6 +68,10 @@ struct DestinationAPI {
     func capabilities() async throws -> [String] {
         let value: Capabilities = try await get("hiking-capabilities/", admin: true)
         return value.allowedActions
+    }
+
+    func managementRegions(cursor: String? = nil) async throws -> HikingPage<HikingRegion> {
+        try await get("hiking-regions/", query: ["cursor": cursor], admin: true)
     }
 
     func manageDestinations(query: String = "", region: String = "", status: String = "", hasBoundary: Bool? = nil,
@@ -166,8 +174,9 @@ struct DestinationAPI {
         try await send(path, method: "GET", query: query, body: nil as Empty?, admin: admin, onCache: onCache)
     }
 
-    private func send<Body: Encodable, Value: Decodable>(_ path: String, method: String, query: [String: String?] = [:],
+    func send<Body: Encodable, Value: Decodable>(_ path: String, method: String, query: [String: String?] = [:],
         body: Body?, admin: Bool = false, authenticated: Bool = false, key: String = UUID().uuidString,
+        noContent: Value? = nil, timeout: TimeInterval = 15,
         onCache: ((Date?) -> Void)? = nil) async throws -> Value {
         let prefix = admin ? "api/admin/v1/" : "api/v1/hiking/"
         let cleanURL = baseURL.appending(path: prefix + path)
@@ -179,7 +188,7 @@ struct DestinationAPI {
         }
         if !items.isEmpty { components.queryItems = items.sorted { $0.name < $1.name } }
         guard let url = components.url else { throw DestinationAPIError.response }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
@@ -211,6 +220,12 @@ struct DestinationAPI {
         }
         if needsToken { _ = try await authorization() }
         guard let response = raw as? HTTPURLResponse else { throw DestinationAPIError.response }
+        if cacheable, (500...599).contains(response.statusCode), !Task.isCancelled,
+           let entry = HikingDiscoveryCache.load(url) {
+            let value: Value = try decode(entry.data)
+            onCache?(entry.modifiedAt)
+            return value
+        }
         guard (200..<300).contains(response.statusCode) else {
             if cacheable && (response.statusCode == 404 || response.statusCode == 403) { HikingDiscoveryCache.remove(url) }
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -232,6 +247,7 @@ struct DestinationAPI {
             }
             throw DestinationAPIError.http(response.statusCode, text)
         }
+        if response.statusCode == 204, let noContent { return noContent }
         let value: Value = try decode(data)
         if cacheable { HikingDiscoveryCache.store(data, for: url); onCache?(nil) }
         return value
@@ -254,6 +270,43 @@ struct DestinationAPI {
         }
         return header
     }
+}
+
+extension DestinationAPI {
+    func currentRoute(_ routeID: String) async throws -> HikingPublishedRoute {
+        try await get("routes/\(routeID)/")
+    }
+
+    func favorites(cursor: String? = nil) async throws -> HikingPage<HikingRouteFavorite> {
+        try await send("me/favorites/", method: "GET", query: ["cursor": cursor],
+                       body: nil as Empty?, authenticated: true)
+    }
+
+    func isFavorite(_ routeID: String) async throws -> Bool {
+        struct Status: Decodable { let isFavorite: Bool }
+        let status: Status = try await send("me/favorites/\(routeID)/", method: "GET",
+                                            body: nil as Empty?, authenticated: true)
+        return status.isFavorite
+    }
+
+    func setFavorite(_ favorite: Bool, routeID: String) async throws {
+        let _: EmptyResult = try await send("me/favorites/\(routeID)/", method: favorite ? "PUT" : "DELETE",
+                                            body: Empty(), authenticated: true, noContent: EmptyResult())
+    }
+
+    func offlineManifest(routeID: String, version: Int) async throws -> HikingOfflineManifestLink {
+        try await get("routes/\(routeID)/versions/\(version)/offline-manifest/")
+    }
+
+    func offlineFileLinks(routeID: String, version: Int, fileIDs: [UUID]) async throws -> [HikingOfflineFileLink] {
+        struct Body: Encodable { let routeId: String; let versionNo: Int; let fileIds: [UUID] }
+        struct Result: Decodable { let files: [HikingOfflineFileLink] }
+        let result: Result = try await send("file-links/", method: "POST",
+                                            body: Body(routeId: routeID, versionNo: version, fileIds: fileIDs))
+        return result.files
+    }
+
+    private struct EmptyResult: Decodable {}
 }
 
 enum DestinationAPIError: LocalizedError {

@@ -1,0 +1,169 @@
+import CoreLocation
+import Foundation
+
+struct HikingPlan: Codable, Identifiable {
+    let id: String
+    let clientUuid: String?
+    let title: String
+    let intro: String?
+    let destinationId: String?
+    let destinationName: String?
+    let routeVersionId: String?
+    let routeId: String?
+    let routeTitle: String?
+    let routePreviewLines: [[[Double]]]?
+    let route: HikingPublishedRoute?
+    let difficulty: String?
+    let visibility: String
+    let lifecycle: String
+    let joinState: String
+    let revision: Int
+    let itineraryRevision: Int
+    @HikingPlanDate var startsAt: Date?
+    @HikingPlanDate var meetAt: Date?
+    @HikingPlanDate var endsEta: Date?
+    @HikingPlanDate var signupEndsAt: Date?
+    let timezone: String?
+    let publicMeetArea: String?
+    let requirements: String?
+    let equipment: String?
+    let transportNote: String?
+    let cancellationNote: String?
+    let cancelReason: String?
+    let costLowMinor: Int?
+    let costHighMinor: Int?
+    let currency: String?
+    let minPeople: Int?
+    let maxPeople: Int?
+    let seatsRemaining: Int?
+    let affectedCount: Int?
+    @HikingPlanDate var reconfirmDueAt: Date?
+    let organizer: Organizer?
+    let role: String?
+    let applicationStatus: String?
+    let needsAttention: Bool?
+    let homeAttention: String?
+    let homeNoticeId: String?
+    @HikingPlanDate var actionDueAt: Date?
+    let allowedActions: [String]
+    @HikingPlanDate var createdAt: Date?
+    @HikingPlanDate var updatedAt: Date?
+    @HikingPlanDate var serverTime: Date?
+    let routeAvailable: Bool?
+    let meeting: HikingPlanMeeting?
+
+    struct Organizer: Codable {
+        let id: Int64
+        let displayName: String
+    }
+
+    var timeZone: TimeZone { timezone.flatMap(TimeZone.init(identifier:)) ?? HikingPlanTimeZone.defaultZone }
+    var displayTitle: String { title.isEmpty ? "未命名计划" : title }
+    var displayRouteTitle: String? { routeTitle ?? route?.title }
+
+    var statusLabel: String {
+        switch lifecycle {
+        case "draft": "草稿"
+        case "cancelled": "已取消"
+        case "completed": "已结束"
+        case "expired": "未成行"
+        case "scheduled" where routeVersionId != nil && routeAvailable == false,
+             "confirmed" where routeVersionId != nil && routeAvailable == false: "线路待更新"
+        case "confirmed" where joinState == "open" && (seatsRemaining ?? 0) > 0: "已成行 · 可报名"
+        case "confirmed": "已成行"
+        case "scheduled" where visibility == "private": "私人计划"
+        case "scheduled" where joinState != "open": "报名已关闭"
+        case "scheduled" where seatsRemaining == 0: "已满员"
+        default: "招募中"
+        }
+    }
+}
+
+struct HikingPlanMeeting: Codable, Equatable {
+    var lon: Double?
+    var lat: Double?
+    var address: String?
+    var instructions: String?
+    var emergencyGuidance: String?
+
+    var coordinate: CLLocationCoordinate2D? {
+        guard let lon, let lat else { return nil }
+        return HikingGeometry.coordinate([lon, lat])
+    }
+
+    var isEmpty: Bool {
+        coordinate == nil && [address, instructions, emergencyGuidance].allSatisfy { $0?.isEmpty != false }
+    }
+}
+
+enum HikingPlanTimeZone {
+    static var defaultZone: TimeZone { TimeZone(identifier: "Asia/Shanghai") ?? .gmt }
+
+    static func dateLabel(_ date: Date, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "M月d日 EEE HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+// S5 uses RFC 3339 timestamps. The route transport also decodes older non-date fields.
+@propertyWrapper
+struct HikingPlanDate: Codable {
+    var wrappedValue: Date? = nil
+
+    init(wrappedValue: Date? = nil) { self.wrappedValue = wrappedValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { return }
+        let wire = try container.decode(String.self)
+        guard let date = Self.parse(wire) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid RFC 3339 timestamp")
+        }
+        wrappedValue = date
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if let wrappedValue { try container.encode(Self.string(wrappedValue)) }
+        else { try container.encodeNil() }
+    }
+
+    static func parse(_ value: String) -> Date? {
+        fractional.date(from: value) ?? standard.date(from: value)
+    }
+
+    static func string(_ value: Date) -> String { standard.string(from: value) }
+
+    static func string(_ value: Date, timeZone: TimeZone) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = .withInternetDateTime
+        formatter.timeZone = timeZone
+        return formatter.string(from: value)
+    }
+
+    private static let standard = ISO8601DateFormatter()
+    private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+}
+
+extension KeyedDecodingContainer {
+    func decode(_ type: HikingPlanDate.Type, forKey key: Key) throws -> HikingPlanDate {
+        try decodeIfPresent(type, forKey: key) ?? HikingPlanDate()
+    }
+}
+
+struct HikingPlanFilters: Equatable {
+    var destinationId: String?
+    var routeId: String?
+    var region: String?
+    var from: Date?
+    var until: Date?
+    var difficulty = ""
+    var seatsAvailable = false
+}

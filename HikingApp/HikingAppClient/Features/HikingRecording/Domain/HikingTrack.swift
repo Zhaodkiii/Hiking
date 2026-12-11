@@ -21,6 +21,7 @@ struct HikingTrackHeader {
     var activity: String
     var referenceID: String?
     var publishedReference: HikingPublishedReference? = nil
+    var plan: HikingPlanRecordingContext? = nil
     var startedAt = Date()
     var endedAt: Date?
     var seconds = 0.0
@@ -29,4 +30,9 @@ struct HikingTrackHeader {
     var descent = 0.0
     var movingSeconds: Double? = 0
     var segment = 0
+}
+
+struct HikingPlanRecordingContext: Codable, Equatable {
+    let planID: UUID
+    let versionID: UUID?
 }

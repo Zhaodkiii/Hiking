@@ -4,7 +4,14 @@ struct HikingManagedRoutesView: View {
     let api: DestinationAPI
     let destination: HikingDestination
     let canReassign: Bool
-    @State private var group = Group.assigned
+    init(api: DestinationAPI, destination: HikingDestination, canReassign: Bool, opensReview: Bool = false) {
+        self.api = api
+        self.destination = destination
+        self.canReassign = canReassign
+        _group = State(initialValue: opensReview ? .review : .assigned)
+    }
+
+    @State private var group: Group
     @State private var status = ""
     @State private var items: [HikingPublishedRoute] = []
     @State private var nextCursor: String?
@@ -36,24 +43,43 @@ struct HikingManagedRoutesView: View {
                     Text("已撤下").tag("withdrawn")
                 }
             }
-            if let error { Text(error).foregroundStyle(.red) }
-            ForEach(items) { route in
-                VStack(alignment: .leading, spacing: 8) {
-                    Button { selected = route } label: { HikingPublicRouteRow(route: route) }
-                    if let origin = route.assignmentOrigin {
-                        Text("归属来源：\(origin == "manual" ? "人工确认" : origin)")
-                            .foregroundStyle(.secondary).font(.footnote)
-                    }
-                    if let evidence = route.evidence {
-                        Text("范围内 \(evidence.insideM, specifier: "%.0f") 米 · \(evidence.coverageRatio.map { String(format: "%.0f%%", $0 * 100) } ?? "—")")
-                        Text("起点\(evidence.startHit ? "在" : "不在")范围内 · 终点\(evidence.endHit ? "在" : "不在")范围内")
-                    }
+            if let error {
+                Section {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("重试") { Task { await load() } }
                 }
-                .font(.subheadline)
             }
-            if let nextCursor { Button("加载更多") { Task { await load(nextCursor) } }.disabled(loading) }
-            if loading { ProgressView() }
-            if !loading && items.isEmpty && error == nil { Text("暂无\(group.title)的线路。").foregroundStyle(.secondary) }
+            Section {
+                ForEach(items) { route in
+                    Button { selected = route } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HikingPublicRouteRow(route: route)
+                                if group == .review {
+                                    Label(reviewReason(route.evidence), systemImage: "map")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let nextCursor { Button("加载更多") { Task { await load(nextCursor) } }.disabled(loading) }
+                if loading { ProgressView() }
+                if !loading && items.isEmpty && error == nil {
+                    ContentUnavailableView(group == .review ? "没有待复核线路" : "暂无线路",
+                                           systemImage: group == .review ? "checkmark.circle" : "map")
+                }
+            } header: {
+                Text(destination.name)
+            } footer: {
+                if group == .review && !items.isEmpty {
+                    Text("点开线路可对照当前范围。范围变更后，线路仍保留原归属。")
+                }
+            }
         }
         .navigationTitle("关联线路")
         .task(id: [group.rawValue, status]) { await load() }
@@ -65,6 +91,18 @@ struct HikingManagedRoutesView: View {
                     Task { await load() }
                 }
             }
+        }
+    }
+
+    private func reviewReason(_ evidence: HikingPublishedRoute.Evidence?) -> String {
+        guard let evidence else { return "缺少可比对的范围或轨迹" }
+        switch (evidence.startHit, evidence.endHit) {
+        case (false, false): return "起点和终点都在范围外"
+        case (false, true): return "起点在范围外"
+        case (true, false): return "终点在范围外"
+        case (true, true):
+            let outside = max(0, Int((evidence.validTrackM - evidence.insideM).rounded()))
+            return outside > 0 ? "约 \(outside) 米轨迹在范围外" : "部分轨迹超出范围"
         }
     }
 
@@ -101,7 +139,7 @@ private struct HikingManagedRouteDetail: View {
     @State private var suggestions: [HikingDestination] = []
     @State private var loading = false
     @State private var error: String?
-    @State private var currentName: String?
+    @State private var choosingDestination = false
 
     var body: some View {
         List {
@@ -110,39 +148,44 @@ private struct HikingManagedRouteDetail: View {
                 if destination.geometry != nil || route.geometry != nil {
                     HikingDestinationMapPreview(geometry: destination.geometry, line: route.geometry)
                 }
-                LabeledContent("当前主目的地", value: currentName ?? (route.destinationId == destination.id ? destination.name : "—"))
+                LabeledContent("当前主目的地", value: route.destinationName ?? (route.destinationId == destination.id ? destination.name : "—"))
                 if let evidence = route.evidence {
                     LabeledContent("范围内线路长度", value: "\(Int(evidence.insideM.rounded())) 米")
+                    if let ratio = evidence.coverageRatio {
+                        LabeledContent("线路覆盖", value: ratio.formatted(.percent.precision(.fractionLength(0))))
+                    }
+                    LabeledContent("起点", value: evidence.startHit ? "范围内" : "范围外")
+                    LabeledContent("终点", value: evidence.endHit ? "范围内" : "范围外")
                     if let revision = destination.boundaryRevision {
                         LabeledContent("当前范围版本", value: String(revision))
                     }
                 }
             }
             if canReassign {
-                Section("变更主目的地") {
-                    if route.destinationId != destination.id {
-                        Button("归入\(destination.name)") { target = destination }
+                Section {
+                    DisclosureGroup("更改线路归属", isExpanded: $choosingDestination) {
+                        if route.destinationId != destination.id {
+                            Button("归入\(destination.name)") { target = destination }
+                        }
+                        TextField("搜索其他公开目的地", text: $query)
+                        ForEach(suggestions.filter { $0.id != route.destinationId }) { item in
+                            Button(item.name + " · " + item.regionCode) { target = item }
+                        }
+                        if let target {
+                            LabeledContent("目标", value: target.name)
+                            TextField("填写归属变更原因", text: $reason, axis: .vertical)
+                            Text("确认后会发布一个线路新版本，现有历史引用继续使用原版本。").font(.footnote)
+                            Button("确认归属并发布新版") { Task { await reassign(target) } }
+                                .disabled(loading || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        if let error { Text(error).foregroundStyle(.red) }
                     }
-                    TextField("搜索其他公开目的地", text: $query)
-                    ForEach(suggestions.filter { $0.id != route.destinationId }) { item in
-                        Button(item.name + " · " + item.regionCode) { target = item }
-                    }
-                    if let target {
-                        LabeledContent("目标", value: target.name)
-                        TextField("填写归属变更原因", text: $reason, axis: .vertical)
-                        Text("确认后会发布一个线路新版本，现有历史引用继续使用原版本。").font(.footnote)
-                        Button("确认归属并发布新版") { Task { await reassign(target) } }
-                            .disabled(loading || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    if let error { Text(error).foregroundStyle(.red) }
                 }
             }
         }
         .navigationTitle(route.title)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() }.disabled(loading) } }
-        .task {
-            if let id = route.destinationId { currentName = try? await api.destination(id).name }
-        }
+        .scrollDismissesKeyboard(.interactively)
         .task(id: query) {
             guard !query.isEmpty else { suggestions = []; return }
             do {

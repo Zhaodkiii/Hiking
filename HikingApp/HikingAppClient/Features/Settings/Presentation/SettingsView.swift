@@ -4,20 +4,10 @@ struct SettingsView: View {
     @ObservedObject var accountManagementViewModel: AccountManagementViewModel
     let session: UserSession?
     let onAccountEntryTap: () -> Void
-    var destinationAPI: DestinationAPI? = nil
-    var adminCapabilities: [String] = []
+    let retryManagementPermissions: (() -> Void)?
 
     var body: some View {
         List {
-            if let destinationAPI {
-                Section("管理") {
-                    NavigationLink {
-                        HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities)
-                    } label: {
-                        Label("目的地管理", systemImage: "mappin.and.ellipse")
-                    }
-                }
-            }
             Section(L10n.text("settings.section.account", fallback: "账户")) {
                 Button(action: onAccountEntryTap) {
                     HStack {
@@ -43,6 +33,13 @@ struct SettingsView: View {
                         )
                         : L10n.text("settings.account_management", fallback: "账户管理")
                 )
+                if let retryManagementPermissions {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("地点管理权限加载失败")
+                        Button("重新检查权限", action: retryManagementPermissions)
+                            .buttonStyle(.borderless)
+                    }
+                }
             }
 
         }

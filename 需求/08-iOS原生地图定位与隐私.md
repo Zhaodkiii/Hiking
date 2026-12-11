@@ -2,7 +2,7 @@
 
 ## 用户可以预期什么
 
-从「徒步记录」标签进入全屏地图。打开标签即可先阅读「定位与隐私」。获准后，地图可显示系统实时位置；手动回中会向会话请求当前位置，开始或继续记录后持续采样，系统负责展示授权框并记住选择。记录中收起地图、拖动底部面板、打开图层、返回其他标签均保留同一活动。暂停、结束和收起是三个不同的操作。关闭全屏仅改变页面；暂停停止采样；结束把活动归入本地历史。
+从「徒步记录」标签进入全屏地图。打开标签即可先阅读「定位与隐私」。获准后，地图可显示系统实时位置；手动回中会向会话请求当前位置，开始或继续记录后持续采样，系统负责展示授权框并记住选择。记录中收起地图、拖动底部面板、打开图层、返回其他标签均保留同一活动。暂停、结束和收起是三个不同的操作。关闭全屏后，进行中的活动继续记录。暂停停止写入轨迹，记录地图在前台仍可更新位置。结束把活动归入本地历史。
 
 Apple MapKit 加载底图，Core Location 提供设备位置。底图平移、捏合、缩放和两指旋转由原生地图处理，底部卡片使用系统 sheet 的高度档位和可见把手。相机可以自由浏览，回中才回到设备位置。用户选了卫星图也能看原来的活动轨迹。绘制折线使用收到的坐标，暂停和数据中断按分段显示，不能用两个相距很远的端点推算中间的山路。
 
@@ -12,7 +12,7 @@ Apple MapKit 加载底图，Core Location 提供设备位置。底图平移、�
 |---|---|
 | 首次请求 | 从前台发起 requestWhenInUseAuthorization()。定位管理器的授权代理回调决定是否能启动；系统框可能被延后，等待期间多点“开始”仍应只有一个待处理动作。 |
 | 用途文字 | 打包后的 Info.plist 包含 NSLocationWhenInUseUsageDescription。en.lproj 与 zh-Hans.lproj 的 InfoPlist.strings 提供具体文案，解释徒步、轨迹和活动期间锁屏记录。安装新版本验证实际弹窗，模拟器可重置本 App 的授权。 |
-| 后台能力 | target 的 Background Modes 包含 Location updates，构建产物的 UIBackgroundModes 包含 location。活动开始于前台后，CLLocationManager 开启 allowsBackgroundLocationUpdates 并显示系统后台定位指示；暂停或结束停止更新。 |
+| 后台能力 | target 的 Background Modes 包含 Location updates，构建产物的 UIBackgroundModes 包含 location。活动开始于前台后，CLLocationManager 开启 allowsBackgroundLocationUpdates 并显示系统后台定位指示。暂停或结束退出后台采样，地图仍在前台时继续更新蓝点。 |
 | 权限粒度 | 区分 notDetermined、denied、restricted、authorizedWhenInUse、authorizedAlways。已有“始终允许”的设备可正常工作；此流程申请“使用 App 期间”。同时读取 accuracyAuthorization，提示大致位置对距离和路径精度的影响。 |
 | 设置与撤回 | “打开系统设置”使用 UIApplication.openSettingsURLString。用户可在 iOS「设置 → 隐私与安全性 → 定位服务 → Hiking」更改选择。返回前台重新检查；拒绝或受限制时仍能看已保存记录。系统总定位关闭与暂时收不到 GPS 点使用各自的状态提示。 |
 | 允许一次 | 对本次获准状态照常工作，下一次重新检查授权。无需从存储的布尔值推断系统当前授权。 |

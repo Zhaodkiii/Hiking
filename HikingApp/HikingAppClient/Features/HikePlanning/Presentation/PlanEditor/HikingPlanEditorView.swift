@@ -1,0 +1,758 @@
+import CoreLocation
+import SwiftUI
+
+struct HikingPlanEditorView: View {
+    let api: DestinationAPI
+    var editing: HikingPlan?
+    var initialRoute: HikingPublishedRoute?
+    var initialDestination: HikingDestination?
+    var importGuestDraft = false
+
+    @Environment(\.hikingPlanningActions) private var actions
+
+    var body: some View {
+        let current = actions.api ?? api
+        if editing != nil, current.accountID != api.accountID {
+            ContentUnavailableView("请重新打开计划", systemImage: "person.crop.circle")
+        } else {
+            HikingPlanEditor(api: current, editing: editing, initialRoute: initialRoute,
+                             initialDestination: initialDestination,
+                             importGuestDraft: importGuestDraft)
+                .id(current.accountID)
+        }
+    }
+}
+
+private struct HikingPlanEditor: View {
+    let api: DestinationAPI
+    var editing: HikingPlan?
+    var initialRoute: HikingPublishedRoute?
+    var initialDestination: HikingDestination?
+    let importGuestDraft: Bool
+
+    private enum Step: Int, CaseIterable {
+        case itinerary, recruitment, preview
+
+        var title: String {
+            switch self {
+            case .itinerary: "行程安排"
+            case .recruitment: "计划详情"
+            case .preview: "发布预览"
+            }
+        }
+    }
+
+    private enum Sheet: String, Identifiable {
+        case destinations, routes, meeting
+        var id: String { rawValue }
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.hikingPlanningActions) private var actions
+    @State private var draft = HikingPlanDraft()
+    @State private var basePlan: HikingPlan?
+    @State private var chosenRoute: HikingPublishedRoute?
+    @State private var place: HikingDestination?
+    @State private var step = Step.itinerary
+    @State private var showingSheet: Sheet?
+    @State private var loaded = false
+    @State private var restored = false
+    @State private var membershipPreview = false
+    @State private var issues: [String] = []
+    @State private var busy = false
+    @State private var status: String?
+    @State private var problem: String?
+    @State private var saveProblem: String?
+    @State private var result: HikingPlan?
+    @State private var conflict = false
+    @State private var confirmReplaceDestination = false
+    @State private var nextDestination: HikingDestination?
+
+    var body: some View {
+        Group {
+            if !loaded {
+                ProgressView("正在读取计划草稿…")
+            } else if let result {
+                finished(result)
+            } else {
+                form
+            }
+        }
+        .tint(HikingHomeColor.ink)
+        .navigationTitle(editing == nil ? "发起计划" : "编辑计划")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .task(id: api.accountID) { load() }
+        .onChange(of: draft.fields) { _, _ in
+            if loaded && result == nil { persist() }
+        }
+        .sheet(item: $showingSheet, content: sheet)
+        .confirmationDialog("更换目的地并清除所选线路？", isPresented: $confirmReplaceDestination, titleVisibility: .visible) {
+            Button("更换目的地") {
+                if let nextDestination { use(nextDestination) }
+                nextDestination = nil
+            }
+            Button("取消", role: .cancel) { nextDestination = nil }
+        } message: {
+            Text("请重新选择该目的地下的线路，并核对成员集合点。")
+        }
+    }
+
+    private var form: some View {
+        ScrollViewReader { scroll in
+            editorList
+                .onChange(of: issues) { _, value in
+                    if !value.isEmpty { scroll.scrollTo("issues", anchor: .center) }
+                }
+                .onChange(of: problem) { _, value in
+                    if value != nil { scroll.scrollTo("issues", anchor: .center) }
+                }
+        }
+    }
+
+    private var editorList: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 5) {
+                        ForEach(Step.allCases, id: \.rawValue) { item in
+                            Capsule()
+                                .fill(item.rawValue <= step.rawValue ? HikingHomeColor.ink : HikingHomeColor.moss)
+                                .frame(height: 4)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(step.title).font(.title.bold())
+                        Spacer()
+                        Text("\(step.rawValue + 1) / 3")
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(HikingHomeColor.ink)
+                            .accessibilityLabel("第 \(step.rawValue + 1) 步，共 3 步")
+                    }
+                    if restored {
+                        Label("已恢复本机草稿", systemImage: "clock.arrow.circlepath")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+                .listRowBackground(Color.clear)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            if draft.pending != nil {
+                Section {
+                    Label("提交结果待核对", systemImage: "clock.arrow.circlepath")
+                    Text("恢复网络后可重试同一次提交。")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                switch step {
+                case .itinerary: itinerary
+                case .recruitment: recruitment
+                case .preview: preview
+                }
+            }
+            if !issues.isEmpty || problem != nil || saveProblem != nil {
+                Section("待处理") {
+                    ForEach(issues, id: \.self) { Text($0).foregroundStyle(.red) }
+                    if let problem { Text(problem).foregroundStyle(.red) }
+                    if let saveProblem { Text(saveProblem).foregroundStyle(.red) }
+                    if conflict {
+                        Button("获取最新版本并保留本机编辑") { Task { await fetchLatest() } }
+                    }
+                }
+                .id("issues")
+            }
+            if draft.pending == nil {
+                Section {
+                    Button("保存到本机") {
+                        if persist() { dismiss() }
+                    }
+                    if api.accountID == nil {
+                        Button("登录后继续") { signInToContinue() }
+                    } else if isDraft {
+                        Button("保存到我的草稿") { Task { await submit(publish: false) } }
+                    }
+                } footer: {
+                    Text("本机草稿可离线编辑。登录并联网后可保存到「我的计划」。")
+                }
+                .disabled(busy)
+            }
+        }
+        .id(step)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(HikingHomeColor.paper)
+        .scrollDismissesKeyboard(.interactively)
+        .environment(\.timeZone, draft.fields.timeZone)
+        .safeAreaInset(edge: .bottom) { progressActions }
+    }
+
+    private var itinerary: some View {
+        Group {
+            Section("去哪里") {
+                Button { showingSheet = .destinations } label: {
+                    selectionRow("目的地", value: draft.fields.destinationName ?? "选择目的地",
+                                 symbol: "mountain.2.fill")
+                }
+                Button { showingSheet = .routes } label: {
+                    let version = draft.fields.routeVersionNo.map { " · 第 \($0) 版" } ?? ""
+                    selectionRow("徒步线路", value: draft.fields.routeTitle.map { $0 + version }
+                                 ?? (draft.fields.destinationID == nil ? "先选择目的地" : "选择线路"),
+                                 symbol: "point.topleft.down.to.point.bottomright.curvepath")
+                }
+                .disabled(draft.fields.destinationID == nil)
+                if let route = chosenRoute, let geometry = route.geometry {
+                    HikingDestinationMapPreview(geometry: nil, line: geometry)
+                        .accessibilityLabel("所选线路的起点与终点")
+                }
+            }
+            Section("谁可以参加") {
+                Picker("计划范围", selection: $draft.fields.visibility) {
+                    ForEach(HikingPlanVisibility.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!isDraft)
+            }
+            Section("出发时间") {
+                Toggle("设置出发日期", isOn: hasSchedule)
+                if let startsAt = draft.fields.startsAt {
+                    datePicker("集合", field: $draft.fields.meetAt, fallback: startsAt)
+                    datePicker("出发", field: $draft.fields.startsAt, fallback: startsAt)
+                    datePicker("预计结束", field: $draft.fields.endsEta, fallback: startsAt)
+                    if draft.fields.visibility != .privatePlan {
+                        datePicker("报名截止", field: $draft.fields.signupEndsAt, fallback: startsAt)
+                    }
+                }
+                NavigationLink {
+                    HikingPlanTimeZonePicker(selection: $draft.fields.timezone)
+                } label: {
+                    LabeledContent("当地时区", value: draft.fields.timezone)
+                }
+                .disabled(!isDraft && pastStart)
+            }
+            Section {
+                TextField("公开集合区域", text: $draft.fields.publicMeetArea, axis: .vertical)
+                    .accessibilityIdentifier("hiking.plan.publicMeetArea")
+                Button { showingSheet = .meeting } label: {
+                    LabeledContent("在地图设置集合点", value: draft.fields.meeting.coordinate == nil ? "待设置" : "已设置")
+                }
+                if draft.fields.meeting.coordinate != nil {
+                    Button("清除集合点", role: .destructive) {
+                        draft.fields.meeting.lon = nil
+                        draft.fields.meeting.lat = nil
+                    }
+                }
+                TextField("成员集合地址", text: meetingField(\.address), axis: .vertical)
+                TextField("如何到达集合点", text: meetingField(\.instructions), axis: .vertical)
+                TextField("应急联络指引", text: meetingField(\.emergencyGuidance), axis: .vertical)
+                TextField(draft.fields.routeType == "point_to_point" ? "终点接驳与交通" : "往返交通", text: $draft.fields.transportNote, axis: .vertical)
+            } header: {
+                Text("集合与交通")
+            } footer: {
+                Text("公开集合区域可出现在招募页。精确坐标、成员地址和集合指引通过报名审核后可见。")
+            }
+        }
+        .listRowBackground(HikingHomeColor.surface)
+        .disabled(busy)
+    }
+
+    private func selectionRow(_ title: String, value: String, symbol: String) -> some View {
+        HStack(spacing: 13) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.medium))
+                .frame(width: 42, height: 42)
+                .background(HikingHomeColor.moss, in: .rect(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(value).font(.headline).foregroundStyle(.primary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary).accessibilityHidden(true)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var recruitment: some View {
+        Group {
+            Section("计划说明") {
+                TextField("标题", text: $draft.fields.title)
+                    .accessibilityIdentifier("hiking.plan.title")
+                TextField("行程简介", text: $draft.fields.intro, axis: .vertical).lineLimit(3...6)
+                TextField("报名要求与体能条件", text: $draft.fields.requirements, axis: .vertical)
+                TextField("装备与补给", text: $draft.fields.equipment, axis: .vertical)
+                TextField("取消、撤退或折返安排", text: $draft.fields.cancellationNote, axis: .vertical)
+            }
+            if draft.fields.visibility != .privatePlan {
+                Section {
+                    Stepper("最少 \(draft.fields.minPeople) 人", value: $draft.fields.minPeople, in: 2...12)
+                    Stepper("最多 \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...12)
+                } header: {
+                    Text("同行人数")
+                } footer: {
+                    Text("人数包含发起人。收到报名后由发起人审批。")
+                }
+            }
+            Section {
+                TextField("最低预估（选填）", text: $draft.fields.costLow).keyboardType(.decimalPad)
+                TextField("最高预估（选填）", text: $draft.fields.costHigh).keyboardType(.decimalPad)
+            } header: {
+                Text("人均费用 · 人民币")
+            } footer: {
+                Text("留空表示未提供预算。费用只用于行前参考。")
+            }
+            if !isDraft {
+                Section("变更说明") {
+                    TextField("告诉成员变更原因", text: $draft.fields.changeReason, axis: .vertical)
+                }
+            }
+        }
+        .listRowBackground(HikingHomeColor.surface)
+        .disabled(busy)
+    }
+
+    private var preview: some View {
+        Group {
+            if draft.fields.visibility != .privatePlan {
+                Section {
+                    if typeSize.isAccessibilitySize { audiencePicker.pickerStyle(.menu) }
+                    else { audiencePicker.pickerStyle(.segmented) }
+                }
+            }
+            Section(draft.fields.visibility.title) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(draft.fields.title).font(.title2.bold())
+                    Label(draft.fields.destinationName ?? "目的地待选", systemImage: "mappin")
+                        .font(.subheadline).foregroundStyle(HikingHomeColor.muted)
+                    if let routeTitle = draft.fields.routeTitle {
+                        Label(routeTitle, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .font(.subheadline).foregroundStyle(HikingHomeColor.ink)
+                    }
+                }
+                .padding(.vertical, 6)
+                LabeledContent("当地时区", value: draft.fields.timezone)
+                if let startsAt = draft.fields.startsAt {
+                    LabeledContent("出发", value: HikingPlanTimeZone.dateLabel(startsAt, timeZone: draft.fields.timeZone))
+                }
+                if let meetAt = draft.fields.meetAt {
+                    LabeledContent("集合", value: HikingPlanTimeZone.dateLabel(meetAt, timeZone: draft.fields.timeZone))
+                }
+                if let endsEta = draft.fields.endsEta {
+                    LabeledContent("预计结束", value: HikingPlanTimeZone.dateLabel(endsEta, timeZone: draft.fields.timeZone))
+                }
+                if draft.fields.visibility != .privatePlan {
+                    LabeledContent("集合区域", value: draft.fields.publicMeetArea)
+                    LabeledContent("人数", value: "\(draft.fields.minPeople)–\(draft.fields.maxPeople) 人")
+                    if let closes = draft.fields.signupEndsAt {
+                        LabeledContent("报名截止", value: HikingPlanTimeZone.dateLabel(closes, timeZone: draft.fields.timeZone))
+                    }
+                }
+                if draft.fields.hasCost {
+                    LabeledContent("人均预估", value: costLabel)
+                }
+                if !draft.fields.intro.isEmpty { Text(draft.fields.intro) }
+                if !draft.fields.requirements.isEmpty { LabeledContent("报名要求", value: draft.fields.requirements) }
+                if !draft.fields.equipment.isEmpty { LabeledContent("装备与补给", value: draft.fields.equipment) }
+            }
+            if membershipPreview || draft.fields.visibility == .privatePlan {
+                Section("集合点") {
+                    if let coordinate = draft.fields.meeting.coordinate {
+                        Text("\(coordinate.latitude, format: .number.precision(.fractionLength(5))), \(coordinate.longitude, format: .number.precision(.fractionLength(5)))")
+                    } else { Text("待设置").foregroundStyle(.secondary) }
+                    if let address = draft.fields.meeting.address { Text(address) }
+                    if let guide = draft.fields.meeting.instructions { Text(guide) }
+                    if let emergency = draft.fields.meeting.emergencyGuidance { Text(emergency) }
+                }
+            }
+            if !isDraft, let basePlan, basePlan.startsAt != draft.fields.startsAt || basePlan.routeVersionId != draft.fields.routeVersionID {
+                Section("关键安排变更") {
+                    if let old = basePlan.startsAt {
+                        LabeledContent("原出发时间", value: HikingPlanTimeZone.dateLabel(old, timeZone: basePlan.timeZone))
+                    }
+                    if let route = basePlan.displayRouteTitle { LabeledContent("原线路", value: route) }
+                    Text("成员将在「我的计划」收到重新确认安排的提示。")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .listRowBackground(HikingHomeColor.surface)
+    }
+
+    private var audiencePicker: some View {
+        Picker("预览范围", selection: $membershipPreview) {
+            Text("访客").tag(false)
+            Text("通过后成员").tag(true)
+        }
+    }
+
+    private var costLabel: String {
+        switch (draft.fields.costLowMinor, draft.fields.costHighMinor) {
+        case (.some(let low), .some(let high)):
+            return "¥\((Double(low) / 100).formatted(.number))–¥\((Double(high) / 100).formatted(.number))"
+        case (.some(let low), nil): return "¥\((Double(low) / 100).formatted(.number)) 起"
+        case (nil, .some(let high)): return "最多 ¥\((Double(high) / 100).formatted(.number))"
+        default: return "未提供"
+        }
+    }
+
+    private var progressActions: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            if draft.pending == nil, let previous = Step(rawValue: step.rawValue - 1) {
+                Button("上一步") { step = previous; issues = [] }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+            }
+            Button(action: proceed) {
+                Group {
+                    if busy { ProgressView().tint(HikingHomeColor.surface) }
+                    else { Text(primaryTitle) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .font(.headline)
+            .foregroundStyle(HikingHomeColor.surface)
+            .background(HikingHomeColor.ink, in: Capsule())
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityIdentifier("hiking.plan.editorPrimary")
+        }
+        .disabled(busy)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(HikingHomeColor.surface)
+    }
+
+    private var primaryTitle: String {
+        if draft.pending != nil { return "核对提交结果" }
+        switch step {
+        case .itinerary: return "下一步"
+        case .recruitment: return "预览计划"
+        case .preview:
+            if api.accountID == nil { return "登录后继续" }
+            if !isDraft { return "确认保存变更" }
+            return draft.fields.visibility == .privatePlan ? "保存私人计划" : "确认发布招募"
+        }
+    }
+
+    private func proceed() {
+        if draft.pending != nil {
+            Task { await submit(publish: false) }
+            return
+        }
+        problem = nil
+        switch step {
+        case .itinerary:
+            issues = draft.fields.itineraryErrors
+            if issues.isEmpty { step = .recruitment }
+        case .recruitment:
+            issues = draft.fields.recruitmentErrors
+            if issues.isEmpty { step = .preview }
+        case .preview:
+            if api.accountID == nil {
+                signInToContinue()
+            } else {
+                Task { await submit(publish: true) }
+            }
+        }
+    }
+
+    private func signInToContinue() {
+        guard persist() else { return }
+        actions.signInForDraft()
+    }
+
+    private func finished(_ plan: HikingPlan) -> some View {
+        let heading: String
+        if plan.lifecycle == "draft" {
+            heading = "草稿已保存"
+        } else if editing?.lifecycle == "scheduled" || editing?.lifecycle == "confirmed" {
+            heading = "计划变更已保存"
+        } else {
+            heading = plan.visibility == "private" ? "私人计划已保存" : "招募已发布"
+        }
+        return ContentUnavailableView {
+            Label(heading, systemImage: "checkmark.circle")
+        } description: {
+            VStack(spacing: 6) {
+                Text(plan.displayTitle)
+                if let saveProblem { Text(saveProblem) }
+                if let count = plan.affectedCount, count > 0, let deadline = plan.reconfirmDueAt {
+                    Text("\(count) 位成员需在 \(HikingPlanTimeZone.dateLabel(deadline, timeZone: plan.timeZone)) 前重新确认。")
+                }
+            }
+        } actions: {
+            NavigationLink {
+                HikingPlanDetailView(api: api, planID: plan.id, onStart: actions.start, onSignIn: actions.signIn)
+            } label: { Text("查看计划") }.buttonStyle(.borderedProminent)
+            if plan.lifecycle != "draft", plan.visibility == "public",
+               let url = URL(string: "hiking://plan/\(plan.id)") {
+                ShareLink(item: url) { Label("分享计划链接", systemImage: "square.and.arrow.up") }
+                    .buttonStyle(.bordered)
+            }
+            Button("返回", action: { dismiss() }).buttonStyle(.bordered)
+        }
+    }
+
+    private func sheet(_ item: Sheet) -> some View {
+        Group {
+            switch item {
+            case .destinations:
+                HikingPlanDestinationPicker(api: api, selectedID: draft.fields.destinationID) { selection in
+                    if draft.fields.destinationID != selection.id &&
+                        (draft.fields.routeVersionID != nil || !draft.fields.meeting.isEmpty) {
+                        nextDestination = selection
+                        confirmReplaceDestination = true
+                    } else { use(selection) }
+                }
+            case .routes:
+                if let id = draft.fields.destinationID {
+                    HikingPlanRoutePicker(api: api, destinationID: id, selectedVersionID: draft.fields.routeVersionID) {
+                        chosenRoute = $0
+                        draft.fields.selectRoute($0)
+                    }
+                }
+            case .meeting:
+                HikingPlanMeetingPicker(initial: draft.fields.meeting.coordinate, hint: place?.center,
+                                        route: chosenRoute?.geometry) { coordinate in
+                    draft.fields.meeting.lon = coordinate?.longitude
+                    draft.fields.meeting.lat = coordinate?.latitude
+                }
+            }
+        }
+    }
+
+    private func use(_ destination: HikingDestination) {
+        if draft.fields.destinationID != destination.id {
+            chosenRoute = nil
+            draft.fields.meeting = HikingPlanMeeting()
+        }
+        draft.fields.selectDestination(destination)
+        place = destination
+    }
+
+    private var hasSchedule: Binding<Bool> {
+        Binding(get: { draft.fields.startsAt != nil }, set: { draft.fields.setSchedule($0) })
+    }
+
+    private func datePicker(_ title: String, field: Binding<Date?>, fallback: Date) -> some View {
+        DatePicker(title, selection: Binding(get: { field.wrappedValue ?? fallback }, set: { field.wrappedValue = $0 }),
+                   displayedComponents: [.date, .hourAndMinute])
+    }
+
+    private func meetingField(_ path: WritableKeyPath<HikingPlanMeeting, String?>) -> Binding<String> {
+        Binding(get: { draft.fields.meeting[keyPath: path] ?? "" }, set: {
+            draft.fields.meeting[keyPath: path] = $0.isEmpty ? nil : $0
+        })
+    }
+
+    private var isDraft: Bool { basePlan == nil || basePlan?.lifecycle == "draft" }
+    private var pastStart: Bool { (basePlan?.startsAt ?? .distantFuture) < .now }
+    private var store: HikingPlanDraftStore {
+        HikingPlanDraftStore(baseURL: api.baseURL, accountID: api.accountID, planID: editing?.id)
+    }
+
+    private func load() {
+        loaded = false
+        basePlan = editing
+        restored = false
+        draft = editing.map(HikingPlanDraft.init(plan:)) ?? HikingPlanDraft()
+        chosenRoute = editing?.route
+        place = nil
+        if editing == nil {
+            if let initialDestination { use(initialDestination) }
+            if let initialRoute, initialRoute.coverage == "complete", initialRoute.demo != true {
+                if draft.fields.destinationID == nil {
+                    draft.fields.destinationID = initialRoute.destinationId
+                    draft.fields.destinationName = initialRoute.destinationName
+                }
+                if draft.fields.destinationID == initialRoute.destinationId {
+                    draft.fields.selectRoute(initialRoute)
+                    chosenRoute = initialRoute
+                }
+            }
+        }
+        do {
+            var saved = try store.load()
+            if importGuestDraft, api.accountID != nil, editing == nil {
+                let guest = HikingPlanDraftStore(baseURL: api.baseURL, accountID: nil, planID: nil)
+                if let local = try guest.load() {
+                    if saved == nil {
+                        try store.save(local)
+                        saved = local
+                        try? guest.remove()
+                    } else {
+                        status = "已打开此账号的草稿。游客草稿仍保存在本机，退出登录后可继续编辑。"
+                    }
+                }
+            }
+            if let saved {
+                draft = saved
+                if chosenRoute?.versionId != draft.fields.routeVersionID { chosenRoute = nil }
+                if place?.id != draft.fields.destinationID { place = nil }
+                restored = true
+            }
+        } catch {
+            saveProblem = "本机草稿读取失败。\(error.localizedDescription)"
+        }
+        loaded = true
+        if let id = draft.fields.routeVersionID, chosenRoute == nil {
+            Task {
+                let latest = try? await api.routeVersion(id)
+                if draft.fields.routeVersionID == id { chosenRoute = latest }
+            }
+        }
+    }
+
+    @discardableResult private func persist() -> Bool {
+        do {
+            try store.save(draft)
+            saveProblem = nil
+            return true
+        } catch {
+            saveProblem = "本机草稿保存失败。\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func fetchLatest() async {
+        guard let id = draft.planID else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let latest = try await api.plan(id)
+            basePlan = latest
+            draft.revision = latest.revision
+            conflict = false
+            problem = nil
+            step = .itinerary
+            status = "已读取最新安排并保留本机字段，请核对变更再提交。"
+            persist()
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func submit(publish requestedPublish: Bool) async {
+        guard api.accountID != nil, !busy else { return }
+        if draft.pending == nil && requestedPublish {
+            issues = draft.fields.itineraryErrors + draft.fields.recruitmentErrors
+            if isDraft {
+                let now = Date.now
+                if let meeting = draft.fields.meetAt, meeting <= now {
+                    issues.append("请选择未来的集合时间。")
+                }
+                if draft.fields.visibility != .privatePlan, let cutoff = draft.fields.signupEndsAt, cutoff <= now {
+                    issues.append("报名截止须晚于当前时间。")
+                }
+            }
+            guard issues.isEmpty else { return }
+        }
+        busy = true
+        problem = nil
+        conflict = false
+        defer { busy = false }
+        do {
+            let previous = draft.pending
+            let shouldPublish = previous?.continuesToPublish ?? requestedPublish
+            var response: HikingPlan
+            if previous?.kind == .publish {
+                response = try await sendMutation(.publish, continuesToPublish: true)
+            } else {
+                response = try await sendMutation(draft.planID == nil ? .create : .update, continuesToPublish: shouldPublish)
+                basePlan = response
+                if shouldPublish && response.lifecycle == "draft" {
+                    response = try await sendMutation(.publish, continuesToPublish: true)
+                }
+            }
+            result = response
+            do { try store.remove() }
+            catch { saveProblem = "计划已保存，本机草稿清理失败。下次打开可核对提交结果。" }
+        } catch {
+            if case DestinationAPIError.http(let code, let reason) = error,
+               (400..<500).contains(code), ![408, 429].contains(code) {
+                draft.pending = nil
+                persist()
+                conflict = code == 409 && reason == "REVISION_CONFLICT" && draft.planID != nil
+            }
+            problem = HikingPlanMemberLabels.message(error)
+        }
+    }
+
+    private func sendMutation(_ kind: HikingPlanDraft.Mutation.Kind, continuesToPublish: Bool) async throws -> HikingPlan {
+        let operation = draft.pending ?? .init(kind: kind, key: UUID(), continuesToPublish: continuesToPublish)
+        draft.pending = operation
+        guard persist() else { throw DraftError.persistence }
+        let response: HikingPlan
+        switch kind {
+        case .create:
+            response = try await api.createPlan(.init(draft: draft, isCreate: true), key: operation.key)
+        case .update:
+            guard let id = draft.planID, draft.revision != nil else { throw DraftError.missingPlan }
+            response = try await api.updatePlan(id, request: .init(draft: draft, isCreate: false), key: operation.key)
+        case .publish:
+            guard let id = draft.planID, let revision = draft.revision else { throw DraftError.missingPlan }
+            response = try await api.publishPlan(id, revision: revision, visibility: draft.fields.visibility.rawValue, key: operation.key)
+        }
+        // Keep the original receipt on disk until the final result is consumed. A relaunch
+        // after a lost response or failed cleanup can replay the identical request.
+        guard kind != .publish, continuesToPublish, response.lifecycle == "draft" else { return response }
+        let snapshot = draft
+        draft.planID = response.id
+        draft.revision = response.revision
+        draft.pending = .init(kind: .publish, key: UUID(), continuesToPublish: true)
+        guard persist() else {
+            draft = snapshot
+            throw DraftError.persistence
+        }
+        return response
+    }
+
+    private enum DraftError: LocalizedError {
+        case persistence, missingPlan
+
+        var errorDescription: String? {
+            switch self {
+            case .persistence: "无法记录本次提交。请先恢复本机存储再重试。"
+            case .missingPlan: "计划草稿未完成，重新打开后再试。"
+            }
+        }
+    }
+}
+
+private struct HikingPlanTimeZonePicker: View {
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        List {
+            ForEach(TimeZone.knownTimeZoneIdentifiers.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },
+                    id: \.self) { id in
+                Button {
+                    selection = id
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(id)
+                        Spacer()
+                        if id == selection { Image(systemName: "checkmark") }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(id == selection ? .isSelected : [])
+            }
+        }
+        .searchable(text: $query, prompt: "搜索时区名称")
+        .navigationTitle("选择时区")
+    }
+}

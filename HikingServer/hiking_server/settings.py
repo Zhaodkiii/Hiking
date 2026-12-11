@@ -216,6 +216,7 @@ INSTALLED_APPS = [
     'file_manager',
     'hiking_records',
     'hiking_routes',
+    'hiking_plans',
 
     'notification_center',
     'backoffice',
@@ -400,6 +401,10 @@ CELERY_TASK_ROUTES = {
 }
 
 CELERY_BEAT_SCHEDULE = {
+    "hiking-plan-reminders": {
+        "task": "hiking_plans.tasks.scan_plan_reminders",
+        "schedule": crontab(minute="*/15"),
+    },
     "process-due-account-deactivations": {
         "task": "accounts.deactivation.tasks.schedule_deactivation_processing_task",
         "schedule": crontab(minute="*/15"),

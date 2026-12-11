@@ -147,7 +147,7 @@ struct HikingDestinationFields: Codable, Equatable {
     }
 }
 
-struct HikingPublishedRoute: Decodable, Identifiable {
+struct HikingPublishedRoute: Codable, Identifiable {
     let id: String
     let versionId: String
     let versionNo: Int
@@ -165,8 +165,10 @@ struct HikingPublishedRoute: Decodable, Identifiable {
     let geometry: HikingGeometry?
     let demo: Bool?
     let evidence: Evidence?
+    var waypoints: [HikingOfflineWaypoints.Waypoint]? = nil
+    var photos: [HikingOfflineWaypoints.Waypoint.Photo]? = nil
 
-    struct Evidence: Decodable {
+    struct Evidence: Codable {
         let startHit: Bool
         let endHit: Bool
         let insideM: Double
@@ -178,6 +180,14 @@ struct HikingPublishedRoute: Decodable, Identifiable {
     let assignmentOrigin: String?
 
     var difficultyTitle: String { HikingRouteDifficulty(rawValue: difficulty)?.title ?? difficulty }
+
+    func replacingGeometry(_ geometry: HikingGeometry) -> Self {
+        Self(id: id, versionId: versionId, versionNo: versionNo, title: title, description: description,
+             difficulty: difficulty, distanceM: distanceM, ascentM: ascentM, estimatedDurationS: estimatedDurationS,
+             coverage: coverage, destinationId: destinationId, destinationName: destinationName,
+             startDistanceM: startDistanceM, routeType: routeType, geometry: geometry, demo: demo, evidence: evidence,
+             waypoints: waypoints, photos: photos, assignmentOrigin: assignmentOrigin)
+    }
 }
 
 enum HikingRouteDifficulty: String, CaseIterable, Identifiable {

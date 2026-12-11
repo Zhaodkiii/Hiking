@@ -110,6 +110,17 @@ def put_activity(owner, A, payload, key=None):
         if name in payload:
             supplied[name] = payload[name]
     initialized = activity.started_at is not None
+    if supplied.get("plan_uuid"):
+        from hiking_plans.recording_context import valid_plan_context
+
+        if initialized and activity.plan_uuid is None:
+            supplied["plan_uuid"] = None
+        elif not initialized and not valid_plan_context(
+            owner, supplied["plan_uuid"], supplied.get("reference_version_id"), supplied["started_at"],
+        ):
+            # A phone may have started from a briefing cached before a change
+            # or removal. Its private track can still be backed up independently.
+            supplied["plan_uuid"] = None
     if initialized:
         if any(getattr(activity, name) != value for name, value in supplied.items()):
             raise APIError("ACTIVITY_IDENTITY_CONFLICT", status_code=409)

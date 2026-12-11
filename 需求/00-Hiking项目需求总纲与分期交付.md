@@ -69,7 +69,7 @@ iOS 持有正在采样的会话、SQLite 事务和未传原件。Django 模块�
 
 | 根目录 | 目录归属与新增时机 |
 |---|---|
-| HikingApp/HikingAppClient/App | 现有导航、依赖、会话生命周期及深链。全屏打开同一记录会话。现有五项 Tab；S3 默认管理员从「设置 → 目的地管理」进入；若调整主导航腾出席位，再接同一个管理页到专属 Tab |
+| HikingApp/HikingAppClient/App | 现有导航、依赖、会话生命周期及深链。全屏打开同一记录会话。底部保留首页、徒步记录、设置。有地点查看权限的账号额外显示「地点管理」Tab，切换账号时重新核对权限 |
 | HikingApp/HikingAppClient/Features/HikingRecording | 现有 Domain 管轨迹、标记、评价；Application 管采样、保存和恢复；Infrastructure 管 SQLite/文件，S2 增同步仓储及队列；Presentation/Recording、Review、History 分别归属记录、评价、回看 |
 | HikingApp/HikingAppClient/Features/ | 拟建 DestinationManagement 管范围编辑；HikingRoutes 管发现、详情、收藏、发布和版本下载；HikePlanning 管 Discovery、PlanEditor、GroupDetail、MyPlans；HikingHome 只组合摘要和导航。各自沿用 Domain/Application/Infrastructure/Presentation |
 | HikingApp/HikingAppClient/Core、Foundation | 复用账户、网络和通用工具；跨功能调用传稳定 ID 和版本，定位/绘图逻辑在适配层。ActivityKit 共享模型放已有 SharedLiveActivity，扩展放 HikingLiveWidget（均在 HikingApp 下） |
@@ -284,6 +284,22 @@ MySQL 用 `file_uuid → bucket + object_key` 定位对象，保存用途、大�
 实现见[活动 API](../HikingServer/hiking_records/activity_views.py)、[修订事务](../HikingServer/hiking_records/activity_services.py)、[数据模型](../HikingServer/hiking_records/models.py)、[OSS 内容处理](../HikingServer/hiking_records/content.py)。
 
 **双模拟器验收已通过。** 2026-12-10 在两个 iPhone 18 Pro（iOS 27.2）实例运行同账号测试。发送端正常结束两段轨迹并保存两张照片。OSS 传输注入无网络错误后，重开本机记录库会自动补传。随后只修改评价，MySQL 保留一条活动和两个修订，复用三条文件登记。OSS 只有一份轨迹和两张图片，SHA-256 校验一致，暂存对象已清理。截图对应的 iPhone 18 Pro 从空的本地记录库恢复两段轨迹、标记、两张图片和新版评价，重复恢复仅有一条本地活动。已修复五个旧 Swift 6 测试文件并重新纳入构建。iPhone 18 Pro（iOS 27.2）的完整测试目标中，44 个常规用例通过，云同步用例使用测试账号在两台同型号实例分别执行并通过。重新联调后，MySQL 仍是一条活动、两个修订和三条文件登记，OSS 正式目录只有三个原件。 [验收用例](../HikingApp/HikingAppTests/Features/HikingCloudSyncEndToEndTests.swift)
+
+### 5.11 S4 实现与联调
+
+2026-12-10 接通从本人已确认活动修订或 GPX 创建公开线路的流程。活动详情有「从活动创建公开线路」，首页有「导入 GPX 并发布线路」以及「收藏与离线线路」。用户从地图和清单核对裁剪后的轨迹、标记及照片，再确认发布。「我的发布与预览」支持恢复有效预览和下架本人线路。发布新的版本时，已下载的旧版本保留独立文件。
+
+| 交付项 | 实际实现 |
+| --- | --- |
+| 草稿及发布 | GPX 文本随预览请求提交，限制 2 MiB、12,000 个轨迹点及 100 个公开航点。保留航点的经纬度、名称和说明，作者可关闭公开航点。裁剪首尾时，最近轨迹已被裁掉的航点会从公开预览中移除并列明原因。活动源使用本人最新确认的已结束修订，可选最多 12 张照片。预览有效期 24 小时。发布以预览与幂等键确认，衍生文件全部写入后切换公开指针 |
+| 公开文件与附件 | 版本独立保存轨迹、标记、展示图、缩略图及清单；重新编码公开照片以移除 EXIF 等元数据。签发时重查版本可见性和文件归属，下架后停止签发新链接 |
+| 离线包 | 设备校验清单、文件大小和 SHA-256，全部必需文件通过后标记该版可用。离线可打开分段线路、点位和缩略图，并选为徒步参考。离线底图按独立供应方案交付 |
+| 版本对比 | 线路详情按同一线路读取上一公开版本，离线详情可对比本机版本和当前公开新版，或对比两份已下载且通过校验的线路包。轨迹按统一比例叠加，支持只看任一版本，并并列显示里程、爬升、预计耗时、难度及点位数量 |
+| 偏航提示 | 记录中基于已固定版本的各段轨迹在设备上计算最近距离。使用精确定位且水平误差不超过 30 米，扣除误差后持续至少 8 秒超出 50 米、且有至少 3 个有效定位才提示。连续至少 4 秒且有至少 2 个有效定位回到 35 米内后解除。定位质量不足或超过 12 秒未获新定位时显示定位状态 |
+| Django 迁移 | `hiking_routes` 的 0004、0005 增加线路归属、预览、版本文件、收藏和下架状态 |
+| 验收 | 用本地隔离服务、真实开发 OSS 和 iPhone 模拟器验证两段轨迹、照片选择、重复发布、固定版本下载与旧版恢复。另验证第二账号没有私密原件读取权限，以及路线上架后再下架的详情和签发行为 |
+
+公开文件生成当前在确认请求内完成。过期预览与失败发布遗留对象的自动回收、离线底图供应商和授权属于后续交付条件。实现与验收入口见 [Django 线路 API](../HikingServer/hiking_routes/urls.py)、[iOS 发布联调](../HikingApp/HikingAppTests/Features/HikingRoutePublicationEndToEndTests.swift)、[iOS 离线包联调](../HikingApp/HikingAppTests/Features/HikingOfflineRouteEndToEndTests.swift)。
 
 <a id="api"></a>
 

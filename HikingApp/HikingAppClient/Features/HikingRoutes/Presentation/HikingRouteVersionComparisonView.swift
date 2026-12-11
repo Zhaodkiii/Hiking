@@ -1,0 +1,106 @@
+import SwiftUI
+
+struct HikingRouteVersionComparisonView: View {
+    let api: DestinationAPI
+    let route: HikingPublishedRoute
+    var other: HikingPublishedRoute?
+    var downloaded: HikingDownloadedRoute?
+
+    @State private var loaded: HikingPublishedRoute?
+    @State private var errorMessage: String?
+    @State private var visible: Visible = .both
+
+    private enum Visible: String, CaseIterable, Identifiable {
+        case both = "两版轨迹", earlier = "仅旧版", later = "仅新版"
+        var id: Self { self }
+    }
+
+    var body: some View {
+        List {
+            if let other = other ?? loaded {
+                let versions = [route, other].sorted { $0.versionNo < $1.versionNo }
+                if versions[0].id == versions[1].id, versions[0].versionId != versions[1].versionId {
+                    comparison(earlier: versions[0], later: versions[1])
+                } else {
+                    Label("没有可对比的线路版本。", systemImage: "info.circle")
+                }
+            } else if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.circle")
+                Button("重新加载版本") { Task { await load() } }
+            } else {
+                ProgressView("正在读取线路版本…")
+            }
+        }
+        .navigationTitle("版本对比")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: downloaded?.id.versionID.uuidString ?? route.versionId) { await load() }
+    }
+
+    private func comparison(earlier: HikingPublishedRoute, later: HikingPublishedRoute) -> some View {
+        Group {
+            Section("轨迹变化") {
+                Picker("显示轨迹", selection: $visible) {
+                    ForEach(Visible.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if let oldLines = earlier.geometry?.lines, let newLines = later.geometry?.lines,
+                   !oldLines.isEmpty, !newLines.isEmpty {
+                    HikingRouteTrackDiagram(lines: newLines, comparisonLines: oldLines,
+                                            showsPrimary: visible != .earlier, showsComparison: visible != .later)
+                        .frame(height: 224)
+                        .accessibilityLabel("线路版本轨迹，旧版橙色虚线，新版蓝色实线")
+                } else {
+                    Text("有版本缺少轨迹，仍可查看下方资料。").foregroundStyle(.secondary)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { legend(earlier: earlier, later: later) }
+                    VStack(alignment: .leading, spacing: 6) { legend(earlier: earlier, later: later) }
+                }
+                .font(.caption)
+            }
+            Section("线路资料") {
+                metrics(earlier, title: "旧版")
+                metrics(later, title: "新版")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func legend(earlier: HikingPublishedRoute, later: HikingPublishedRoute) -> some View {
+        Label("第 \(earlier.versionNo) 版 · 虚线", systemImage: "line.3.horizontal.decrease")
+            .foregroundStyle(.orange)
+        Label("第 \(later.versionNo) 版 · 实线", systemImage: "minus")
+            .foregroundStyle(Color.accentColor)
+    }
+
+    private func metrics(_ route: HikingPublishedRoute, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("\(title) · 第 \(route.versionNo) 版").font(.headline)
+            Text(route.title).foregroundStyle(.secondary)
+            LabeledContent("里程", value: (route.distanceM / 1_000).formatted(.number.precision(.fractionLength(2))) + " km")
+            LabeledContent("累计爬升", value: route.ascentM.map { $0.formatted(.number.precision(.fractionLength(0))) + " m" } ?? "未提供")
+            LabeledContent("预计耗时", value: route.estimatedDurationS.map { "\($0 / 60) 分钟" } ?? "未提供")
+            LabeledContent("难度", value: route.difficultyTitle)
+            if let waypoints = route.waypoints { LabeledContent("点位", value: "\(waypoints.count) 个") }
+        }
+        .font(.subheadline)
+        .padding(.vertical, 6)
+    }
+
+    private func load() async {
+        guard other == nil else { return }
+        errorMessage = nil
+        do {
+            if let downloaded {
+                let content = try await HikingOfflineRouteStore.shared.open(downloaded)
+                loaded = content.route
+            } else {
+                loaded = try await api.routeVersion(routeID: route.id, number: route.versionNo - 1)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled { errorMessage = error.localizedDescription }
+        }
+    }
+}

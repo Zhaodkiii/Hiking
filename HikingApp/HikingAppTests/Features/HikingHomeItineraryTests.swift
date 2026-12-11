@@ -1,0 +1,69 @@
+import Foundation
+import XCTest
+@testable import HikingApp
+
+nonisolated final class HikingHomeItineraryTests: XCTestCase {
+    @MainActor func testHomePriorityKeepsUrgentChangesBeforeMeetupAndDraft() throws {
+        let summary = try sample([
+            row("报名", status: "scheduled", application: "pending"),
+            row("草稿", status: "draft"),
+            row("集合", status: "confirmed", application: "accepted", actions: ["briefing"]),
+            row("变更", status: "confirmed", application: "reconfirm", attention: "itinerary_changed"),
+            row("取消", status: "cancelled", attention: "plan_cancelled"),
+        ])
+        let cards = HikingHomeItinerary.plans(in: summary, draft: nil, now: try XCTUnwrap(summary.serverTime), isCached: false)
+
+        XCTAssertEqual(cards.map(\.id), ["变更", "取消", "集合", "报名", "草稿"])
+        XCTAssertEqual(cards.map(\.status), ["行程待重新确认", "行程已取消", "即将集合", "报名待审核", "计划草稿"])
+        XCTAssertEqual(cards.map(\.action), [.detail, .detail, .briefing, .detail, .edit])
+    }
+
+    @MainActor func testOfflineSummaryOmitsLiveClaimsAndExpiredAction() throws {
+        let summary = try sample([
+            row("待确认", status: "confirmed", application: "reconfirm", attention: "itinerary_changed"),
+            row("集合", status: "confirmed", application: "accepted", actions: ["briefing"]),
+            row("等待", status: "scheduled", application: "accepted"),
+            row("报名", status: "scheduled", application: "pending"),
+        ])
+        let now = try XCTUnwrap(summary.serverTime).addingTimeInterval(7_200)
+        let cards = HikingHomeItinerary.plans(in: summary, draft: nil, now: now, isCached: true)
+
+        XCTAssertEqual(cards.map(\.status), ["我的行程", "成行状态待更新", "报名状态待更新"])
+        XCTAssertFalse(cards.contains(where: \.isUrgent))
+    }
+
+    @MainActor func testHomeDeduplicatesServerAndLocalDraft() throws {
+        let local = HikingPlanDraft()
+        var remote = row("保存的草稿", status: "draft")
+        remote["client_uuid"] = local.clientUUID.uuidString.lowercased()
+        let summary = try sample([remote])
+        let cards = HikingHomeItinerary.plans(in: summary, draft: local,
+                                              now: try XCTUnwrap(summary.serverTime), isCached: false)
+
+        XCTAssertEqual(cards.map(\.id), ["保存的草稿"])
+    }
+
+    @MainActor private func sample(_ items: [[String: Any]]) throws -> HikingHomePlanSummary {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(HikingHomePlanSummary.self, from: JSONSerialization.data(withJSONObject: [
+            "server_time": "2026-12-11T03:00:00Z", "items": items,
+        ]))
+    }
+
+    @MainActor private func row(_ id: String, status: String, application: String? = nil,
+                                attention: String? = nil, actions: [String] = []) -> [String: Any] {
+        var data: [String: Any] = [
+            "id": id, "title": id, "visibility": "public", "lifecycle": status, "join_state": "open",
+            "revision": 1, "itinerary_revision": 1, "allowed_actions": actions,
+            "action_due_at": "2026-12-11T04:30:00Z",
+        ]
+        if status != "draft" {
+            data["meet_at"] = "2026-12-11T07:00:00Z"
+            data["starts_at"] = "2026-12-11T08:00:00Z"
+        }
+        data["application_status"] = application
+        data["home_attention"] = attention
+        return data
+    }
+}

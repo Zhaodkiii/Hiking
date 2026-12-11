@@ -315,7 +315,7 @@ private struct LoginInitialLegalPromptContent: View {
 
                     legalIntro
 
-                    Text(L10n.text("auth.login.initial_prompt.medical_disclaimer"))
+                    Text(L10n.text("auth.login.initial_prompt.route_note"))
                         .font(.body.weight(.semibold))
                         .lineSpacing(6)
                         .foregroundStyle(.primary)

@@ -1,9 +1,11 @@
 from django.urls import path
 
 from . import views as v
+from .publication_views import AdminWithdrawRoute
 
 urlpatterns = [
     path("hiking-capabilities/", v.Capabilities.as_view()),
+    path("hiking-regions/", v.AdminRegions.as_view()),
     path("destinations/", v.AdminDestinations.as_view()),
     path("destinations/<uuid:destination_id>/", v.AdminDestinationDetail.as_view()),
     path("destinations/<uuid:destination_id>/draft/", v.AdminDraft.as_view()),
@@ -18,4 +20,5 @@ urlpatterns = [
     path("routes/", v.AdminPublishRoute.as_view()),
     path("routes/<uuid:route_id>/versions/", v.AdminPublishRoute.as_view()),
     path("routes/<uuid:route_id>/reassign/", v.AdminReassign.as_view()),
+    path("routes/<uuid:route_id>/withdraw/", AdminWithdrawRoute.as_view()),
 ]

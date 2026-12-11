@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views as v
+from . import publication_views as s4
 
 urlpatterns = [
     path("regions/", v.Regions.as_view()),
@@ -10,6 +11,14 @@ urlpatterns = [
     path("routes/", v.RouteList.as_view()),
     path("routes/nearby/", v.NearbyRoutes.as_view()),
     path("routes/<uuid:route_id>/", v.RouteDetail.as_view()),
+    path("route-previews/", s4.RoutePreviews.as_view()),
+    path("route-previews/<uuid:preview_id>/", s4.RoutePreviews.as_view()),
+    path("route-publications/", s4.RoutePublications.as_view()),
+    path("me/routes/", s4.OwnedRoutes.as_view()),
+    path("me/favorites/", s4.Favorites.as_view()),
+    path("me/favorites/<uuid:route_id>/", s4.Favorites.as_view()),
+    path("routes/<uuid:route_id>/withdraw/", s4.RouteWithdraw.as_view()),
+    path("routes/<uuid:route_id>/versions/<int:version_no>/offline-manifest/", s4.OfflineManifest.as_view()),
     path("routes/<uuid:route_id>/versions/<int:version_no>/", v.RouteDetail.as_view()),
     path("route-versions/<uuid:version_id>/", v.RouteDetail.as_view()),
     path("destination-candidates/", v.CandidateList.as_view()),

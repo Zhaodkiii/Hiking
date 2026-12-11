@@ -19,9 +19,11 @@ extension HikingTrackStore {
             localReference = UUID(uuidString: Self.text(row, 0))
         }
         let published = try readPublishedReference(for: id)
+        let plan = try readPlanContext(for: id)
         let shell = HikingActivityShellUpload(
             started_at: started, activity_type: record.activity, reference_activity_uuid: localReference,
-            reference_version_id: published.flatMap { UUID(uuidString: $0.versionId) }
+            reference_version_id: cloud?.referenceVersionID ?? plan?.versionID ?? published.flatMap { UUID(uuidString: $0.versionId) },
+            plan_uuid: cloud?.planUUID ?? plan?.planID
         )
         let review = try review(for: id, draft: false)
         let album = try album(for: id)

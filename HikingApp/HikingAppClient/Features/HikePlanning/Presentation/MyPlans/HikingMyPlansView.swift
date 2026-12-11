@@ -1,0 +1,288 @@
+import SwiftUI
+
+struct HikingMyPlansView: View {
+    let api: DestinationAPI
+    let onStart: (String, String?, HikingPublishedRoute?) -> Void
+    let onSignIn: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var selection = Scope.organized
+    @State private var items: [HikingPlan] = []
+    @State private var cachedBriefings: [HikingPlanBriefingCache.Entry] = []
+    @State private var cursor: String?
+    @State private var loading = false
+    @State private var error: String?
+    @State private var localDraft: HikingPlanDraft?
+    @State private var draftReadError: String?
+    @State private var generation = UUID()
+
+    var body: some View {
+        Group {
+            if api.accountID == nil {
+                ContentUnavailableView {
+                    Label("登录后查看我的计划", systemImage: "person.crop.circle")
+                } description: {
+                    Text("查看发起、参加和报名中的计划。")
+                } actions: {
+                    Button("登录", action: onSignIn)
+                }
+            } else {
+                content
+            }
+        }
+        .tint(HikingHomeColor.ink)
+        .navigationTitle("我的计划")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .task(id: Query(accountID: api.accountID, scope: selection)) {
+            readLocalDraft()
+            await load()
+        }
+        .onAppear { readLocalDraft() }
+    }
+
+    private var content: some View {
+        List {
+            if selection == .drafts {
+                if let localDraft {
+                    Section("此设备上的草稿") {
+                        NavigationLink {
+                            HikingPlanEditorView(api: api)
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(localDraft.fields.title.isEmpty ? "未命名计划" : localDraft.fields.title)
+                                        .font(.headline)
+                                    Text(localDraft.pending == nil ? "继续编辑" : "提交结果待核对")
+                                        .font(.subheadline).foregroundStyle(HikingHomeColor.muted)
+                                }
+                            } icon: {
+                                Image(systemName: "square.and.pencil")
+                            }
+                        }
+                        .listRowBackground(HikingHomeColor.surface)
+                    }
+                } else if let draftReadError {
+                    Section("此设备上的草稿") { Text(draftReadError).foregroundStyle(.secondary) }
+                }
+            }
+            if !cachedBriefings.isEmpty {
+                Section("已保存的离线行前卡") {
+                    ForEach(cachedBriefings) { entry in
+                        NavigationLink {
+                            HikingPlanBriefingView(api: api, planID: entry.id, title: entry.title, route: nil,
+                                                  startAllowed: false, onStart: onStart)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.title).font(.headline)
+                                Label("保存于 " + entry.savedAt.formatted(date: .abbreviated, time: .shortened),
+                                      systemImage: "wifi.slash")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            Section(selection.title) {
+                if items.isEmpty {
+                    if loading {
+                        ProgressView("正在读取")
+                    } else if let error {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("重新加载") { Task { await load() } }
+                    } else {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Image(systemName: selection.symbol)
+                                .font(.system(size: 30, weight: .light))
+                                .foregroundStyle(HikingHomeColor.ink)
+                            Text(selection.empty).font(.subheadline).foregroundStyle(HikingHomeColor.muted)
+                            if selection == .organized || (selection == .drafts && localDraft == nil) {
+                                NavigationLink("发起计划") { HikingPlanEditorView(api: api) }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                } else {
+                    ForEach(items) { plan in
+                        NavigationLink {
+                            HikingPlanDetailView(api: api, planID: plan.id, onStart: onStart, onSignIn: onSignIn)
+                        } label: {
+                            planRow(plan)
+                        }
+                    }
+                    if let error { Text(error).foregroundStyle(.secondary) }
+                    if cursor != nil {
+                        Button(loading ? "正在读取…" : "加载更多") { Task { await load(more: true) } }
+                            .disabled(loading)
+                    }
+                }
+            }
+            .listRowBackground(HikingHomeColor.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(HikingHomeColor.paper)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Group {
+                if typeSize.isAccessibilitySize { scopePicker.pickerStyle(.menu) }
+                else { scopePicker.pickerStyle(.segmented) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HikingHomeColor.paper)
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    HikingPlanNoticesView(api: api, onStart: onStart, onSignIn: onSignIn)
+                } label: {
+                    Label("行程通知", systemImage: "bell")
+                }
+            }
+        }
+        .refreshable { await load() }
+    }
+
+    private func planRow(_ plan: HikingPlan) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+                VStack(spacing: 1) {
+                    if let date = plan.startsAt {
+                        Text(date, format: Date.FormatStyle(timeZone: plan.timeZone).month(.abbreviated))
+                            .font(.caption.weight(.medium))
+                        Text(date, format: Date.FormatStyle(timeZone: plan.timeZone).day())
+                            .font(.title2.weight(.bold).monospacedDigit())
+                    } else {
+                        Image(systemName: "calendar")
+                    }
+                }
+                .foregroundStyle(HikingHomeColor.ink)
+                .frame(minWidth: 48, minHeight: 54)
+                .background(HikingHomeColor.moss, in: .rect(cornerRadius: 9))
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(plan.displayTitle).font(.headline).foregroundStyle(.primary)
+                if let route = plan.displayRouteTitle ?? plan.destinationName {
+                    Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        .font(.subheadline).foregroundStyle(HikingHomeColor.muted)
+                }
+                if let startsAt = plan.startsAt {
+                    Text(HikingPlanMemberLabels.schedule(startsAt, in: plan.timezone))
+                        .font(.footnote).foregroundStyle(HikingHomeColor.muted)
+                }
+                Text(plan.applicationStatus.map(HikingPlanMemberLabels.participation) ?? plan.statusLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(plan.needsAttention == true ? HikingHomeColor.ochre : HikingHomeColor.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(plan.needsAttention == true ? HikingHomeColor.sand : HikingHomeColor.moss, in: Capsule())
+                if plan.needsAttention == true, let due = plan.actionDueAt {
+                    Text("确认截止 " + HikingPlanMemberLabels.schedule(due, in: plan.timezone))
+                        .font(.footnote).foregroundStyle(HikingHomeColor.ochre)
+                }
+            }
+        }
+        .padding(.vertical, 7)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func readLocalDraft() {
+        localDraft = nil
+        draftReadError = nil
+        guard let id = api.accountID else { return }
+        do {
+            localDraft = try HikingPlanDraftStore(baseURL: api.baseURL, accountID: id, planID: nil).load()
+        } catch {
+            draftReadError = "读取本机草稿失败。\(error.localizedDescription)"
+        }
+    }
+
+    private var scopePicker: some View {
+        Picker("计划分类", selection: $selection) {
+            ForEach(Scope.allCases, id: \.self) { scope in
+                Text(scope.shortTitle).tag(scope)
+            }
+        }
+    }
+
+    private func load(more: Bool = false) async {
+        let nextCursor = more ? cursor : nil
+        if more && (loading || nextCursor == nil) { return }
+        generation = UUID()
+        let key = generation
+        let selected = selection
+        if !more {
+            cursor = nil
+            items = []
+            cachedBriefings = []
+        }
+        loading = true
+        error = nil
+        defer { if generation == key { loading = false } }
+        guard let accountID = api.accountID else { return }
+        do {
+            let page = try await api.myPlans(scope: selected.rawValue, cursor: nextCursor)
+            try Task.checkCancellation()
+            guard generation == key, selection == selected else { return }
+            let existing = Set(items.map(\.id))
+            items += page.items.filter { !existing.contains($0.id) }
+            cursor = page.nextCursor
+        } catch {
+            guard !Task.isCancelled, generation == key else { return }
+            self.error = HikingPlanMemberLabels.message(error)
+            let cache = HikingPlanBriefingCache(server: api.baseURL, accountID: accountID)
+            if HikingPlanMemberLabels.canUseOfflineAfter(error) {
+                cachedBriefings = cache.entries()
+            } else if case let DestinationAPIError.http(status, _) = error, [401, 403].contains(status) {
+                cache.clear()
+            }
+        }
+    }
+
+    private struct Query: Equatable {
+        let accountID: Int64?
+        let scope: Scope
+    }
+
+    private enum Scope: String, CaseIterable {
+        case organized, joined, applications, drafts
+
+        var symbol: String {
+            switch self {
+            case .organized: "calendar.badge.plus"
+            case .joined: "person.2"
+            case .applications: "person.crop.circle.badge.clock"
+            case .drafts: "square.and.pencil"
+            }
+        }
+
+        var shortTitle: String {
+            switch self {
+            case .organized: "发起"
+            case .joined: "参加"
+            case .applications: "报名"
+            case .drafts: "草稿"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .organized: "我发起的计划"
+            case .joined: "我参加的计划"
+            case .applications: "我的报名"
+            case .drafts: "未发布草稿"
+            }
+        }
+
+        var empty: String {
+            switch self {
+            case .organized: "还没有发起的计划。"
+            case .joined: "还没有加入的行程。"
+            case .applications: "还没有提交报名。"
+            case .drafts: "还没有保存到账号的草稿。"
+            }
+        }
+    }
+}

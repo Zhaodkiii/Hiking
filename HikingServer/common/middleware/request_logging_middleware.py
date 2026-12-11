@@ -168,7 +168,7 @@ class RequestLoggingMiddleware:
         is_chat_ai_path = request.path.startswith("/api/v1/ai/chat/")
         is_sensitive_auth_path = _is_sensitive_auth_path(request.path)
         private_hiking_path = request.path_info.startswith((
-            "/api/v1/hiking/", "/api/v1/oss/", "/api/admin/v1/destinations/",
+            "/api/v1/hiking/", "/api/v1/oss/", "/api/admin/v1/destinations/", "/api/admin/v1/hiking-plan-reports/",
             "/api/admin/v1/routes/", "/api/admin/v1/hiking-capabilities/",
         ))
         request_headers = {} if private_hiking_path else _headers_for_log(

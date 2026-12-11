@@ -11,25 +11,12 @@ struct HikingDestinationManagementView: View {
     @State private var cursor: String?
     @State private var loading = false
     @State private var error: String?
-    @State private var adding = false
+    @State private var showFilters = false
+    private var activeFilters: Int { [region, status, boundary].filter { !$0.isEmpty }.count }
     private var filter: [String] { [query, region, status, boundary] }
 
     var body: some View {
         List {
-            Section("筛选") {
-                TextField("地区代码", text: $region).autocorrectionDisabled()
-                Picker("公开状态", selection: $status) {
-                    Text("全部").tag("")
-                    Text("草稿").tag("draft")
-                    Text("公开").tag("published")
-                    Text("隐藏").tag("hidden")
-                }
-                Picker("地图范围", selection: $boundary) {
-                    Text("全部").tag("")
-                    Text("有范围").tag("yes")
-                    Text("无范围").tag("no")
-                }
-            }
             if let error { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary) }
             ForEach(items) { destination in
                 NavigationLink {
@@ -47,22 +34,63 @@ struct HikingDestinationManagementView: View {
             }
             if let cursor { Button("加载更多") { Task { await load(cursor) } }.disabled(loading) }
             if loading { ProgressView().frame(maxWidth: .infinity) }
-            if !loading && items.isEmpty && error == nil { Text("没有符合条件的目的地。").foregroundStyle(.secondary) }
-        }
-        .navigationTitle("目的地管理")
-        .searchable(text: $query, prompt: "目的地或别名")
-        .toolbar {
-            if capabilities.contains("edit") {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("新增目的地", systemImage: "plus") { adding = true }
+            if !loading && items.isEmpty && error == nil {
+                if query.isEmpty && activeFilters == 0 {
+                    ContentUnavailableView {
+                        Label("还没有目的地", systemImage: "mountain.2")
+                    } actions: {
+                        if capabilities.contains("edit") {
+                            NavigationLink("创建第一个地点") {
+                                HikingDestinationManageDetail(api: api, initial: nil, capabilities: capabilities)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView("没有匹配的目的地", systemImage: "magnifyingglass",
+                                           description: Text("试试其他名称或筛选条件。"))
                 }
             }
         }
-        .sheet(isPresented: $adding, onDismiss: { Task { await load(nil) } }) {
-            NavigationStack {
-                HikingDestinationManageDetail(api: api, initial: nil, capabilities: capabilities)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { adding = false } } }
+        .navigationTitle("目的地管理")
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .searchable(text: $query, prompt: "目的地或别名")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showFilters = true
+                } label: {
+                    Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }.accessibilityLabel("筛选目的地").accessibilityValue("已选 \(activeFilters) 项")
+                if capabilities.contains("edit") {
+                    NavigationLink {
+                        HikingDestinationManageDetail(api: api, initial: nil, capabilities: capabilities)
+                    } label: { Label("新增目的地", systemImage: "plus") }
+                }
             }
+        }
+        .sheet(isPresented: $showFilters) {
+            NavigationStack {
+                Form {
+                    Section("筛选条件") {
+                        TextField("地区代码", text: $region).autocorrectionDisabled()
+                        Picker("公开状态", selection: $status) {
+                            Text("全部").tag("")
+                            Text("草稿").tag("draft")
+                            Text("公开").tag("published")
+                            Text("隐藏").tag("hidden")
+                        }
+                        Picker("地图范围", selection: $boundary) {
+                            Text("全部").tag("")
+                            Text("有范围").tag("yes")
+                            Text("无范围").tag("no")
+                        }
+                    }
+                    Button("重置筛选") { region = ""; status = ""; boundary = "" }.disabled(activeFilters == 0)
+                }
+                .navigationTitle("筛选目的地")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showFilters = false } } }
+            }.presentationDetents([.medium, .large])
         }
         .task(id: filter) {
             do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
@@ -111,34 +139,90 @@ private struct HikingDestinationManageDetail: View {
     @State private var draftsDiffer = false
     @State private var changingVisibility = false
     @State private var duplicates: [HikingDestination] = []
+    @State private var editingInfo = false
+    @State private var regions: [HikingRegion] = []
+    @State private var regionListLoaded = false
+    @State private var enteringRegion = false
+
+    private var selectedRegion: HikingRegion? { regions.first { $0.regionCode == fields.regionCode } }
+
+    private var workspace: Bool { record?.status == "published" && !editingInfo && !changes && record?.draft == nil }
+    private var regionValid: Bool {
+        fields.regionCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            .range(of: #"^[A-Za-z0-9_-]{1,32}$"#, options: .regularExpression) != nil
+    }
 
     private var canEdit: Bool { (record?.allowedActions ?? capabilities).contains("edit") }
     private var canPublish: Bool { (record?.allowedActions ?? capabilities).contains("publish") }
     private var changes: Bool { fields != baseline }
     private var valid: Bool {
         !fields.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !fields.regionCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        regionValid
     }
 
     var body: some View {
         Form {
-            if let record {
-                Section("公开状态") {
-                    LabeledContent("目的地", value: record.stateTitle)
-                    if let version = record.boundaryRevision { LabeledContent("范围版本", value: String(version)) }
-                    if let revision = record.draftRevision { LabeledContent("草稿修订", value: String(revision)) }
+            if workspace, let record {
+                Section {
+                    if fields.geometry != nil || fields.center != nil {
+                        HikingDestinationMapPreview(geometry: fields.geometry, center: fields.center)
+                    }
+                    Label("\(record.stateTitle) · \(record.publishedRouteCount) 条公开线路", systemImage: "mountain.2")
+                        .font(.subheadline)
+                    if let summary = record.summary, !summary.isEmpty { Text(summary).foregroundStyle(.secondary) }
                 }
+                if let count = record.reviewCount, count > 0 {
+                    Section {
+                        NavigationLink {
+                            HikingManagedRoutesView(api: api, destination: record, canReassign: (record.allowedActions ?? capabilities).contains("reassign"), opensReview: true)
+                        } label: { Label("查看待复核线路 · \(count) 条", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange) }
+                    }
+                }
+            } else {
+                Section("地点资料") {
+                    TextField("地点名称", text: $fields.name)
+                    if !regions.isEmpty {
+                        Menu {
+                            ForEach(regions) { region in
+                                Button(region.name) {
+                                    fields.regionCode = region.regionCode
+                                    enteringRegion = false
+                                }
+                            }
+                            Divider()
+                            Button("手动填写地区代码") {
+                                if selectedRegion != nil { fields.regionCode = "" }
+                                enteringRegion = true
+                            }
+                        } label: {
+                            LabeledContent("所属地区") {
+                                Text(selectedRegion?.name ?? (enteringRegion ? "自定义地区" : "选择地区"))
+                                Image(systemName: "chevron.up.chevron.down").font(.caption)
+                            }
+                        }
+                        .accessibilityLabel("选择地区")
+                        .accessibilityValue(selectedRegion?.name ?? "尚未选择")
+                    }
+                    if !regionListLoaded && regions.isEmpty {
+                        ProgressView("正在读取地区")
+                    } else if regions.isEmpty || enteringRegion || (!fields.regionCode.isEmpty && selectedRegion == nil) {
+                        TextField("地区代码", text: $fields.regionCode)
+                            .autocorrectionDisabled().textInputAutocapitalization(.characters)
+                        Text("例如 CN-JX-PX（江西省萍乡市）。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if !fields.regionCode.isEmpty && !regionValid {
+                        Text("地区代码最多 32 位，可使用英文字母、数字、下划线或短横线。").font(.footnote).foregroundStyle(.red)
+                    }
+                    DisclosureGroup("别名与简介") {
+                        TextField("别名，用逗号分隔", text: $aliases).onChange(of: aliases) { _, value in
+                            fields.aliases = value.split(whereSeparator: { "，,、\n".contains($0) })
+                                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                        }
+                        TextField("简介", text: Binding(get: { fields.summary ?? "" }, set: { fields.summary = $0.isEmpty ? nil : $0 }),
+                                  axis: .vertical)
+                    }
+                }.disabled(!canEdit || busy)
             }
-            Section("基本信息") {
-                TextField("地点名称", text: $fields.name)
-                TextField("地区代码", text: $fields.regionCode).autocorrectionDisabled()
-                TextField("别名，用逗号分隔", text: $aliases).onChange(of: aliases) { _, value in
-                    fields.aliases = value.split(whereSeparator: { "，,、\n".contains($0) })
-                        .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                }
-                TextField("简介", text: Binding(get: { fields.summary ?? "" }, set: { fields.summary = $0.isEmpty ? nil : $0 }),
-                          axis: .vertical)
-            }.disabled(!canEdit || busy)
             if !duplicates.isEmpty {
                 Section("可能相同的目的地") {
                     ForEach(duplicates) { duplicate in
@@ -150,30 +234,46 @@ private struct HikingDestinationManageDetail: View {
                     }
                 }
             }
-            Section("地图范围") {
-                if fields.geometry != nil || fields.center != nil {
-                    HikingDestinationMapPreview(geometry: fields.geometry, center: fields.center)
-                } else { Text("范围待补充").foregroundStyle(.secondary) }
-                if canEdit { Button("设置展示中心与范围") { managingMap = true }.disabled(busy) }
-                if fields.geometry != nil && canEdit {
-                    Picker("范围质量", selection: Binding(get: { fields.quality ?? "approximate" }, set: { fields.quality = $0 })) {
-                        Text("估算").tag("approximate")
-                        Text("已核实").tag("verified")
+            if !workspace {
+                Section("地图范围") {
+                    if fields.geometry != nil || fields.center != nil {
+                        HikingDestinationMapPreview(geometry: fields.geometry, center: fields.center)
                     }
-                    TextField("边界来源说明（选填）",
-                              text: Binding(get: { fields.sourceRef ?? "" }, set: { fields.sourceRef = $0.isEmpty ? nil : $0 }))
+                    if canEdit {
+                        Button(fields.geometry == nil ? "在地图上绘制范围" : "调整地图范围", systemImage: "map") { managingMap = true }.disabled(busy)
+                    }
+                    if fields.geometry != nil && canEdit {
+                        DisclosureGroup("范围来源") {
+                            Picker("范围质量", selection: Binding(get: { fields.quality ?? "approximate" }, set: { fields.quality = $0 })) {
+                                Text("估算").tag("approximate")
+                                Text("已核实").tag("verified")
+                            }
+                            TextField("边界来源说明（选填）",
+                                      text: Binding(get: { fields.sourceRef ?? "" }, set: { fields.sourceRef = $0.isEmpty ? nil : $0 }))
+                        }
+                    }
+                }
+            }
+            if workspace, let record {
+                Section("线路") {
+                    if (record.allowedActions ?? capabilities).contains("publish_routes") {
+                        NavigationLink {
+                            HikingManagedRouteImporter(api: api, destination: record)
+                        } label: { Label("导入并发布线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
+                    }
+                    NavigationLink {
+                        HikingManagedRoutesView(api: api, destination: record, canReassign: (record.allowedActions ?? capabilities).contains("reassign"))
+                    } label: { Label("查看关联线路", systemImage: "list.bullet") }
+                }
+                if canEdit {
+                    Section("维护地点") {
+                        Button("调整地图范围", systemImage: "map") { managingMap = true }
+                        Button("编辑地点资料", systemImage: "pencil") { editingInfo = true }
+                    }
                 }
             }
             if let record {
-                Section {
-                    NavigationLink("查看关联线路") {
-                        HikingManagedRoutesView(api: api, destination: record, canReassign: (record.allowedActions ?? capabilities).contains("reassign"))
-                    }
-                    if record.status == "published", (record.allowedActions ?? capabilities).contains("publish_routes") {
-                        NavigationLink("导入并发布线路") {
-                            HikingManagedRouteImporter(api: api, destination: record)
-                        }
-                    }
+                DisclosureGroup("更多管理") {
                     if record.status == "published" && canPublish {
                         Button("隐藏或合并目的地", role: .destructive) { changingVisibility = true }
                     }
@@ -183,16 +283,23 @@ private struct HikingDestinationManageDetail: View {
                             message = "已恢复为草稿。预览并发布后生效。"
                         }
                     }
+                    if let version = record.boundaryRevision { LabeledContent("范围版本", value: String(version)) }
+                    if let revision = record.draftRevision { LabeledContent("草稿修订", value: String(revision)) }
+                    if !workspace && record.status == "published" {
+                        if (record.allowedActions ?? capabilities).contains("publish_routes") {
+                            NavigationLink("导入并发布线路") { HikingManagedRouteImporter(api: api, destination: record) }
+                        }
+                        NavigationLink("查看关联线路") {
+                            HikingManagedRoutesView(api: api, destination: record, canReassign: (record.allowedActions ?? capabilities).contains("reassign"))
+                        }
+                    }
                 }
             }
             Section {
-                if canEdit {
+                if canEdit && !workspace {
                     Button("保存草稿") { Task { await save(andPreview: false) } }.disabled(busy || !loaded || !valid || draftsDiffer)
                 }
-                if canPublish {
-                    Button("预览发布") { Task { await save(andPreview: true) } }
-                        .disabled(busy || !loaded || !valid || draftsDiffer || (!changes && record?.draft == nil))
-                }
+
                 if busy { ProgressView() }
                 if let message { Text(message).foregroundStyle(.secondary) }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -203,6 +310,20 @@ private struct HikingDestinationManageDetail: View {
                 } else if !loaded && !busy {
                     Button("重新读取") { Task { await load() } }
                 }
+            }
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge: .bottom) {
+            if !workspace && canPublish {
+                Button {
+                    Task { await save(andPreview: true) }
+                } label: {
+                    Label("预览发布", systemImage: "arrow.right.circle.fill")
+                        .frame(maxWidth: .infinity).padding(.vertical, 5)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(busy || !loaded || !valid || draftsDiffer || (!changes && record?.draft == nil))
+                .padding(.horizontal).padding(.vertical, 8).background(.bar)
             }
         }
         .navigationTitle(record?.name ?? initial?.name ?? "新增目的地")
@@ -218,7 +339,9 @@ private struct HikingDestinationManageDetail: View {
                 HikingDestinationPublishView(api: api, record: record, preview: preview) {
                     update($0)
                     self.preview = nil
-                    message = "目的地已公开。线路归属可在关联线路中查阅。"
+                    editingInfo = false
+                    message = "目的地已公开。"
+
                 }
             }
         }
@@ -231,12 +354,32 @@ private struct HikingDestinationManageDetail: View {
                 }
             }
         }
-        .task(id: initial?.id) { if !loaded { await load() } }
+        .task {
+            if !loaded { await load() } else if workspace { await refreshWorkspace() }
+            if !regionListLoaded {
+                var cursor: String?
+                do {
+                    repeat {
+                        let page = try await api.managementRegions(cursor: cursor)
+                        try Task.checkCancellation()
+                        regions = cursor == nil ? page.items : regions + page.items
+                        cursor = page.nextCursor
+                    } while cursor != nil
+                } catch { if Task.isCancelled { return } }
+                regionListLoaded = true
+            }
+        }
         .onChange(of: fields) { _, value in
             guard loaded else { return }
             if changes { persist(value, revision: record?.draftRevision ?? record?.revision) }
             else { UserDefaults.standard.removeObject(forKey: draftKey) }
         }
+    }
+
+    private func refreshWorkspace() async {
+        guard let id = record?.id, workspace else { return }
+        guard let latest = try? await api.manageDestination(id), !Task.isCancelled, workspace, record?.id == id else { return }
+        update(latest)
     }
 
     private var draftKey: String {
@@ -360,16 +503,21 @@ private struct HikingDestinationPublishView: View {
                     } else { Text("本次发布基础资料，地图范围待补充。") }
                     ForEach(Array(preview.warnings.enumerated()), id: \.offset) { Text($0.element).foregroundStyle(.orange) }
                 }
-                impact("新增覆盖", preview.added)
-                impact("失去覆盖", preview.lost)
-                impact("仍在覆盖", preview.unchanged)
-                impact("需补充证据", preview.pending)
+                if !preview.lost.isEmpty { impact("失去覆盖", preview.lost) }
+                if !preview.pending.isEmpty { impact("需补充证据", preview.pending) }
+                if !preview.added.isEmpty { impact("新增覆盖", preview.added) }
+                if !preview.unchanged.isEmpty { impact("仍在覆盖", preview.unchanged) }
                 Section("变更说明") {
+                    if reason.isEmpty {
+                        let suggestion = record.status == "draft" ? "首次公开地点" : (preview.newGeometry != preview.oldGeometry ? "更新地点范围" : "更新地点资料")
+                        Button(suggestion, systemImage: "text.badge.plus") { reason = suggestion }
+                    }
                     TextField("填写发布原因", text: $reason, axis: .vertical)
                         .onChange(of: reason) { _, _ in key = UUID().uuidString }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("发布预览")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("返回草稿") { dismiss() }.disabled(busy) }

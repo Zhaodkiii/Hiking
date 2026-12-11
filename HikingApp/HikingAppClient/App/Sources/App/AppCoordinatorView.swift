@@ -54,12 +54,6 @@ private struct AccountAccessView: View {
         switch lifecycle.sessionState {
         case .loading:
             AppLaunchScreenView()
-                .task(id: "\(networkMonitor.hasEvaluatedPath)-\(networkMonitor.isSatisfied)") {
-                    await lifecycle.bootstrapLaunchAfterNetworkEvaluation(
-                        networkHasEvaluated: networkMonitor.hasEvaluatedPath,
-                        networkSatisfied: networkMonitor.isSatisfied
-                    )
-                }
         case .signedOut:
             SignedOutAuthCoordinatorView(dependencies: dependencies)
         case .signedIn(let session):
@@ -108,7 +102,20 @@ struct SupportMainCoordinatorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var adminAccountID: Int64?
     @State private var adminCapabilities: [String] = []
+    @State private var failedPermissionAccountID: Int64?
+    @State private var permissionRetry = 0
     private var destinationAPI: DestinationAPI { dependencies.makeDestinationAPI(session?.accountID) }
+    private var planningActions: HikingPlanningActions {
+        HikingPlanningActions(
+            api: dependencies.makeDestinationAPI(session?.isDeviceAccount == false ? session?.accountID : nil),
+            start: openPlanRecording,
+            signIn: signInForPlanning,
+            signInForPlan: { id in
+                signInForPlanning(from: UUID(uuidString: id).map(HikingPlanLink.plan))
+            },
+            signInForDraft: { signInForPlanning(from: .savedGuestDraft) }
+        )
+    }
     private var allowedToManage: Bool { adminAccountID == session?.accountID && adminCapabilities.contains("view") }
 
     @StateObject private var hikingCloud = HikingActivityCloudSync()
@@ -118,8 +125,16 @@ struct SupportMainCoordinatorView: View {
     @StateObject private var recordingSession = HikingRecordingSession()
     @State private var pendingRecordingLink = false
     @State private var showsRecording = false
+    @State private var routeToApply: HikingPublishedRoute?
+    @State private var routeSelectionError = false
+    @State private var planRecordingError = false
+    @State private var planningSignInLink: HikingPlanLink?
     @State private var showsAccountAccess = false
-    @State private var path = NavigationPath()
+    @State private var paths: [SupportRootTab: NavigationPath] = [:]
+
+    private func navigationPath(for tab: SupportRootTab) -> Binding<NavigationPath> {
+        Binding(get: { paths[tab] ?? NavigationPath() }, set: { paths[tab] = $0 })
+    }
 
     init(session: UserSession?, dependencies: AppCoordinatorDependencies) {
         self.session = session
@@ -129,62 +144,63 @@ struct SupportMainCoordinatorView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            TabView(selection: $selectedTab) {
+        TabView(selection: $selectedTab) {
+            tabStack(.healthHome) {
                 HikingHomeView(
                     recording: recordingSession,
                     destinationAPI: destinationAPI,
-                    selectPublishedRoute: { route in
-                        if recordingSession.selectPublishedReference(route) { showsRecording = true }
-                    },
-                    adminCapabilities: allowedToManage ? adminCapabilities : [],
+                    selectPublishedRoute: chooseRoute,
                     openRecording: { showsRecording = true },
                     session: session,
                     onAccountEntryTap: handleAccountEntryTap
                 )
-                .tabItem {
-                    Label(L10n.tr("home.title", fallback: "首页"), systemImage: "house")
-                }
-                .tag(SupportRootTab.healthHome)
-                // 隐藏
-//                PhotoEditorHomeView()
-//                    .tabItem {
-//                        Label("照片编辑", systemImage: "photo.badge.pencil")
-//                    }
-//                    .tag(SupportRootTab.photoEditor)
-//
-//                SecondCameraHomeView()
-//                    .tabItem {
-//                        Label(SecondCameraEditorL10n.Home.tabTitle, systemImage: "camera.fill")
-//                    }
-//                    .tag(SupportRootTab.secondCamera)
+            }
+            .tabItem { Label(L10n.tr("home.title", fallback: "首页"), systemImage: "house") }
+            .tag(SupportRootTab.healthHome)
 
+            tabStack(.recording) {
                 HikingRecordingEntry(session: recordingSession) { showsRecording = true }
-                    .tabItem { Label("徒步记录", systemImage: "figure.hiking") }
-                    .tag(SupportRootTab.recording)
+                    .navigationTitle("徒步记录")
+            }
+            .tabItem { Label("徒步记录", systemImage: "figure.hiking") }
+            .tag(SupportRootTab.recording)
 
-                SettingsView(
-                    accountManagementViewModel: accountViewModel,
-                    session: session,
-                    onAccountEntryTap: handleAccountEntryTap,
-                    destinationAPI: allowedToManage ? destinationAPI : nil,
-                    adminCapabilities: adminCapabilities
-                )
-                .tabItem {
-                    Label(L10n.tr("tab.settings", fallback: "设置"), systemImage: "gearshape.fill")
+            if allowedToManage {
+                tabStack(.management) {
+                    HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities)
                 }
-                .tag(SupportRootTab.settings)
+                .tabItem { Label("地点管理", systemImage: "map") }
+                .tag(SupportRootTab.management)
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { tabToolbar }
-            .navigationDestination(for: AccountRoute.self) { _ in
-                if let session {
-                    AccountManagementView(viewModel: accountViewModel, session: session)
-                        .toolbarVisibility(.visible, for: .navigationBar)
-                }
+
+            tabStack(.settings) {
+                SettingsView(accountManagementViewModel: accountViewModel, session: session,
+                             onAccountEntryTap: handleAccountEntryTap,
+                             retryManagementPermissions: failedPermissionAccountID != nil && failedPermissionAccountID == session?.accountID
+                                 ? { permissionRetry += 1 } : nil)
             }
+            .tabItem { Label(L10n.tr("tab.settings", fallback: "设置"), systemImage: "gearshape.fill") }
+            .tag(SupportRootTab.settings)
         }
-        .fullScreenCover(isPresented: $showsRecording) {
+        .alert("暂时无法从计划开始记录", isPresented: $planRecordingError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请先结束当前活动，或检查本机记录库是否可用。")
+        }
+        .alert("将线路用于当前徒步？", isPresented: Binding(
+            get: { routeToApply != nil }, set: { if !$0 { routeToApply = nil } }
+        ), presenting: routeToApply) { route in
+            Button("使用这条线路") { applyRoute(route) }
+            Button("取消", role: .cancel) {}
+        } message: { route in
+            Text("当前徒步将参考「\(route.title)」。已经记录的轨迹会保留。")
+        }
+        .alert("无法使用这条线路", isPresented: $routeSelectionError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请重新打开线路详情后重试。")
+        }
+        .fullScreenCover(isPresented: $showsRecording, onDismiss: recordingSession.clearPreparedPlan) {
             if recordingSession.canShowActiveActivity {
                 HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
             } else {
@@ -199,7 +215,7 @@ struct SupportMainCoordinatorView: View {
                 }
             }
         }
-        .sheet(isPresented: $showsAccountAccess, onDismiss: openPendingRecording) {
+        .sheet(isPresented: $showsAccountAccess, onDismiss: finishAccountAccess) {
             NavigationStack {
                 AccountAccessView(dependencies: dependencies)
                     .toolbar {
@@ -209,7 +225,7 @@ struct SupportMainCoordinatorView: View {
                     }
             }
         }
-        .sheet(isPresented: $showsDeviceAccountUpgradeSheet, onDismiss: openPendingRecording) {
+        .sheet(isPresented: $showsDeviceAccountUpgradeSheet, onDismiss: finishAccountAccess) {
             NavigationStack {
                 LoginView(viewModel: upgradeLoginViewModel)
                     .toolbar {
@@ -223,24 +239,48 @@ struct SupportMainCoordinatorView: View {
         }
         .environment(\.hikingActivityCloudSync, hikingCloud)
         .environment(\.destinationAPI, destinationAPI)
-        .task(id: AdminAccessCheck(accountID: session?.accountID, active: scenePhase == .active)) {
+        .environment(\.hikingPlanningActions, planningActions)
+        .task(id: AdminAccessCheck(accountID: session?.accountID, active: scenePhase == .active, retry: permissionRetry)) {
             guard scenePhase == .active else { return }
             if adminAccountID != session?.accountID {
                 adminAccountID = nil
                 adminCapabilities = []
             }
             guard let account = session?.accountID else { return }
-            let allowed = (try? await destinationAPI.capabilities()) ?? []
+            let allowed: [String]
+            do {
+                allowed = try await destinationAPI.capabilities()
+            } catch {
+                guard !Task.isCancelled else { return }
+                adminAccountID = account
+                adminCapabilities = []
+                failedPermissionAccountID = account
+                paths[.management] = nil
+                if selectedTab == .management { selectedTab = .settings }
+                return
+            }
             guard !Task.isCancelled else { return }
-            if allowedToManage && !allowed.contains("view") { path = NavigationPath() }
+            failedPermissionAccountID = nil
+            if allowedToManage && !allowed.contains("view") {
+                paths[.management] = nil
+                if selectedTab == .management { selectedTab = .healthHome }
+            }
             adminAccountID = account
             adminCapabilities = allowed
         }
         .onChange(of: session?.accountID) { old, new in
             if old != new && old != nil {
-                path = NavigationPath()
+                if let old, let api = planningActions.api {
+                    HikingPlanBriefingCache(server: api.baseURL, accountID: old).clear()
+                    HikingHomePlanCache(server: api.baseURL, accountID: old).clear()
+                }
+                paths = [:]
                 showsRecording = false
+                routeToApply = nil
+                recordingSession.clearPreparedPlan()
+                if selectedTab == .management { selectedTab = .healthHome }
             }
+            openPlanAfterSigningIn()
         }
         .task(id: session?.accountID) {
             let context = session.flatMap { dependencies.makeHikingOSSContext($0.accountID) }
@@ -248,6 +288,14 @@ struct SupportMainCoordinatorView: View {
         }
         .task {
             hikingNetwork.start()
+        }
+        .task(id: hikingNetwork.hasEvaluatedPath && hikingNetwork.isSatisfied) {
+            guard hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied,
+                  case .loading = dependencies.lifecycle.sessionState else { return }
+            await dependencies.lifecycle.bootstrapLaunchAfterNetworkEvaluation(
+                networkHasEvaluated: hikingNetwork.hasEvaluatedPath,
+                networkSatisfied: hikingNetwork.isSatisfied
+            )
         }
         .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
                                   accountID: session?.accountID)) {
@@ -259,9 +307,15 @@ struct SupportMainCoordinatorView: View {
             }
         }
         .onOpenURL { url in
+            if let link = HikingPlanLink(url: url) {
+                selectedTab = .healthHome
+                paths[.healthHome] = nil
+                paths[.healthHome, default: NavigationPath()].append(link)
+                return
+            }
             guard RecordingActivityLink.matches(url) else { return }
             selectedTab = .recording
-            path = NavigationPath()
+            paths[.recording] = nil
             pendingRecordingLink = true
             if showsAccountAccess || showsDeviceAccountUpgradeSheet {
                 showsAccountAccess = false
@@ -273,6 +327,7 @@ struct SupportMainCoordinatorView: View {
         .onChange(of: session?.isDeviceAccount) { isDeviceAccount in
             if isDeviceAccount == false {
                 showsDeviceAccountUpgradeSheet = false
+                openPlanAfterSigningIn()
             }
         }
     }
@@ -280,6 +335,7 @@ struct SupportMainCoordinatorView: View {
     private struct AdminAccessCheck: Equatable {
         let accountID: Int64?
         let active: Bool
+        let retry: Int
     }
 
     private struct HikingSyncWake: Equatable {
@@ -288,27 +344,50 @@ struct SupportMainCoordinatorView: View {
         let accountID: Int64?
     }
 
-    @ToolbarContentBuilder
-    private var tabToolbar: some ToolbarContent {
-        switch selectedTab {
-        case .recording:
-            ToolbarItem(placement: .principal) { tabTitle("徒步记录") }
-        case .healthHome:
-            ToolbarItem(placement: .automatic) { EmptyView() }
-        case .photoEditor:
-            ToolbarItem(placement: .principal) {
-                tabTitle("照片编辑")
-            }
-        case .secondCamera:
-            // The camera deliberately presents an immersive, navigation-bar-free surface.
-            ToolbarItem(placement: .automatic) {
-                EmptyView()
-            }
-        case .settings:
-            ToolbarItem(placement: .principal) {
-                tabTitle(L10n.text("settings.title", fallback: "设置"))
-            }
+    private func tabStack<Content: View>(_ tab: SupportRootTab, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack(path: navigationPath(for: tab)) {
+            content()
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: AccountRoute.self) { _ in
+                    if let session {
+                        AccountManagementView(viewModel: accountViewModel, session: session)
+                            .toolbarVisibility(.visible, for: .navigationBar)
+                    }
+                }
+                .navigationDestination(for: HikingPlanLink.self) { link in
+                    if let api = planningActions.api {
+                        switch link {
+                        case .plan(let id):
+                            HikingPlanDetailView(api: api, planID: id.uuidString.lowercased(),
+                                                 onStart: openPlanRecording,
+                                                 onSignIn: { signInForPlanning(from: link) })
+                        case .invite(let token):
+                            HikingPlanInviteView(token: token, actions: HikingPlanningActions(
+                                api: api, start: openPlanRecording, signIn: { signInForPlanning(from: link) }
+                            ))
+                        case .savedGuestDraft:
+                            HikingPlanEditorView(api: api, importGuestDraft: true)
+                        }
+                    }
+                }
         }
+    }
+
+    private func chooseRoute(_ route: HikingPublishedRoute) {
+        guard recordingSession.canShowActiveActivity else {
+            showsRecording = true
+            return
+        }
+        if recordingSession.canResume && recordingSession.publishedReference?.versionId != route.versionId {
+            routeToApply = route
+        } else {
+            applyRoute(route)
+        }
+    }
+
+    private func applyRoute(_ route: HikingPublishedRoute) {
+        if recordingSession.selectPublishedReference(route) { showsRecording = true }
+        else { routeSelectionError = true }
     }
 
     private func openPendingRecording() {
@@ -317,10 +396,37 @@ struct SupportMainCoordinatorView: View {
         showsRecording = true
     }
 
-    private func tabTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.headline.weight(.semibold))
-            .foregroundStyle(.primary)
+    private func finishAccountAccess() {
+        if session?.isDeviceAccount != false { planningSignInLink = nil }
+        openPendingRecording()
+    }
+
+    private func openPlanRecording(planID: String, versionID: String?, route: HikingPublishedRoute?) {
+        guard let id = UUID(uuidString: planID) else { return }
+        let version = versionID.flatMap(UUID.init(uuidString:))
+        guard versionID == nil || version != nil,
+              recordingSession.prepareForPlan(.init(planID: id, versionID: version), route: route) else {
+            planRecordingError = true
+            return
+        }
+        showsRecording = true
+    }
+
+    private func signInForPlanning() {
+        signInForPlanning(from: nil)
+    }
+
+    private func signInForPlanning(from link: HikingPlanLink?) {
+        planningSignInLink = link
+        handleAccountEntryTap()
+    }
+
+    private func openPlanAfterSigningIn() {
+        guard session?.isDeviceAccount == false, let link = planningSignInLink else { return }
+        planningSignInLink = nil
+        selectedTab = .healthHome
+        paths[.healthHome] = NavigationPath()
+        paths[.healthHome, default: NavigationPath()].append(link)
     }
 
     private func handleAccountEntryTap() {
@@ -331,7 +437,7 @@ struct SupportMainCoordinatorView: View {
         if session.isDeviceAccount {
             showsDeviceAccountUpgradeSheet = true
         } else {
-            path.append(AccountRoute.management)
+            paths[selectedTab, default: NavigationPath()].append(AccountRoute.management)
         }
     }
 }
@@ -339,8 +445,7 @@ struct SupportMainCoordinatorView: View {
 private enum SupportRootTab: Hashable {
     case recording
     case healthHome
-    case photoEditor
-    case secondCamera
+    case management
     case settings
 }
 

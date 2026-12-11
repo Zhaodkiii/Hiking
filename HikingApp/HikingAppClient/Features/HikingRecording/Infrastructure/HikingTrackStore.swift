@@ -47,6 +47,7 @@ final class HikingTrackStore {
             try execute("ALTER TABLE hike ADD COLUMN reference_id TEXT REFERENCES hike(id) ON DELETE SET NULL")
         }
         if !columns.contains("published_reference") { try execute("ALTER TABLE hike ADD COLUMN published_reference TEXT") }
+        if !columns.contains("plan_context") { try execute("ALTER TABLE hike ADD COLUMN plan_context TEXT") }
         try execute("CREATE UNIQUE INDEX IF NOT EXISTS one_open_hike ON hike ((1)) WHERE ended IS NULL")
         try execute("""
             CREATE TABLE IF NOT EXISTS fix (
@@ -109,6 +110,7 @@ final class HikingTrackStore {
                 let payload = try h.publishedReference.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
                 try execute("UPDATE hike SET published_reference=? WHERE id=?", [payload.map(Value.text) ?? .null, .text(h.id)])
             }
+            if updateReference, let plan = h.plan { try savePlanContext(plan, activityID: h.id) }
             for (segment, p) in fixes {
                 try execute("INSERT INTO fix VALUES (?,?,?,?,?,?,?,?)",
                     [.text(h.id), .number(Double(segment)), .number(p.timestamp.timeIntervalSince1970),
@@ -126,11 +128,14 @@ final class HikingTrackStore {
 
     func unfinished() throws -> HikingTrackHeader? {
         var header: HikingTrackHeader?
-        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference FROM hike WHERE ended IS NULL") { s in
+        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context FROM hike WHERE ended IS NULL") { s in
             let raw = sqlite3_column_type(s,10) == SQLITE_NULL ? nil : Self.text(s,10)
             let reference = raw.flatMap { try? JSONDecoder().decode(HikingPublishedReference.self, from: Data($0.utf8)) }
+            let plan = sqlite3_column_type(s,11) == SQLITE_NULL ? nil :
+                try? JSONDecoder().decode(HikingPlanRecordingContext.self, from: Data(Self.text(s,11).utf8))
             header = HikingTrackHeader(id: Self.text(s,0), activity: Self.text(s,1),
-                referenceID: sqlite3_column_type(s,2) == SQLITE_NULL ? nil : Self.text(s,2), publishedReference: reference, startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
+                referenceID: sqlite3_column_type(s,2) == SQLITE_NULL ? nil : Self.text(s,2),
+                publishedReference: reference, plan: plan, startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: sqlite3_column_double(s,4), distance: sqlite3_column_double(s,5), ascent: sqlite3_column_double(s,6),
                 descent: sqlite3_column_double(s,7), movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL ? nil : sqlite3_column_double(s,9), segment: Int(sqlite3_column_int(s,8)))
         }
@@ -144,6 +149,22 @@ final class HikingTrackStore {
         }
         guard let data else { return nil }
         return try JSONDecoder().decode(HikingPublishedReference.self, from: data)
+    }
+
+    func readPlanContext(for id: String) throws -> HikingPlanRecordingContext? {
+        var data: Data?
+        try query("SELECT plan_context FROM hike WHERE id=? AND plan_context IS NOT NULL", [.text(id)]) {
+            data = Data(Self.text($0, 0).utf8)
+        }
+        guard let data else { return nil }
+        return try JSONDecoder().decode(HikingPlanRecordingContext.self, from: data)
+    }
+
+    func savePlanContext(_ plan: HikingPlanRecordingContext?, activityID: String) throws {
+        let payload = try plan.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        try execute("UPDATE hike SET plan_context=? WHERE id=? AND plan_context IS NOT ?", [
+            payload.map(Value.text) ?? .null, .text(activityID), payload.map(Value.text) ?? .null
+        ])
     }
 
     func lastCheckpoint(for id: String) throws -> Date? {

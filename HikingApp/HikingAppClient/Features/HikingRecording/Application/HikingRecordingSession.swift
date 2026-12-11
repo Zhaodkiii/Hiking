@@ -11,7 +11,13 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     @Published private(set) var publishedReference: HikingPublishedReference?
     var mapReferenceID: String? { publishedReference?.versionId ?? referenceRecordID }
     @Published private(set) var referenceRecordID: String?
-    @Published private(set) var referenceSegments: [[CLLocationCoordinate2D]] = []
+    @Published private(set) var referenceSegments: [[CLLocationCoordinate2D]] = [] {
+        didSet {
+            referenceDeviation = HikingReferenceDeviation(segments: referenceSegments)
+            deviationStatus = referenceDeviation.hasReference ? .waiting : nil
+        }
+    }
+    @Published private(set) var deviationStatus: HikingReferenceDeviation.Status?
     @Published private(set) var waypoints: [HikingWaypoint] = []
     @Published private(set) var records: [HikingSavedRecord] = []
     @Published private(set) var location: CLLocation?
@@ -53,11 +59,13 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private(set) var store: HikingTrackStore?
     var activitySyncDidChange: (() -> Void)?
     private var header: HikingTrackHeader?
+    private var preparedPlan: HikingPlanRecordingContext?
     private var runStart: ContinuousClock.Instant?
     private var baselineSeconds = 0.0
     private var acceptFrom = Date.distantFuture
     @Published private(set) var recoveredCheckpoint: Date?
     var needsLocationSettings: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
+    private var referenceDeviation = HikingReferenceDeviation()
     private var lastReliableFix: CLLocation?
     private var previous: CLLocation?
     private var altitudeAnchor: Double?
@@ -183,11 +191,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             return
         }
         guard let store else { return }
-        var h = header ?? HikingTrackHeader(activity: activity, referenceID: referenceRecordID, publishedReference: publishedReference)
+        var h = header ?? HikingTrackHeader(activity: activity, referenceID: referenceRecordID,
+                                            publishedReference: publishedReference, plan: preparedPlan)
         if action == .resume { h.segment += 1 }
         do {
             try store.save(h, updateReference: action == .start)
-            if action == .start { segments = []; baselineSeconds = 0; updateMetrics(h) }
+            if action == .start { preparedPlan = nil; segments = []; baselineSeconds = 0; updateMetrics(h) }
             recoveredCheckpoint = nil
             header = h
             lastReliableFix = nil
@@ -195,6 +204,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             altitudeAnchor = nil
             runStart = .now
             acceptFrom = Date()
+            referenceDeviation.resetObservations()
+            deviationStatus = referenceDeviation.hasReference ? .waiting : nil
             phase = .recording
             liveActivity.update(h, running: true, elapsed: elapsed, transition: true)
             #if !targetEnvironment(macCatalyst)
@@ -262,6 +273,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     private func clearSession() {
         pending = nil
+        preparedPlan = nil
         recoveredCheckpoint = nil
         lastReliableFix = nil
         header = nil
@@ -299,11 +311,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             referenceSegments = path
             referenceRecordID = record?.id
             publishedReference = nil
+            if phase == .ready { preparedPlan = nil }
         } catch { storageError(error) }
     }
 
     func selectPublishedReference(_ route: HikingPublishedRoute) -> Bool {
-        guard let store, route.demo != true, let geometry = route.geometry,
+        guard canShowActiveActivity, let store, route.demo != true, let geometry = route.geometry,
               geometry.lines.contains(where: { $0.count >= 2 }) else { return false }
         let selected = HikingPublishedReference(id: route.id, versionId: route.versionId,
                                                 versionNo: route.versionNo, title: route.title, geometry: geometry)
@@ -318,11 +331,31 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             referenceRecordID = nil
             publishedReference = selected
             referenceSegments = geometry.lines
+            if phase == .ready { preparedPlan = nil }
             return true
         } catch {
             storageError(error)
             return false
         }
+    }
+
+    func prepareForPlan(_ plan: HikingPlanRecordingContext, route: HikingPublishedRoute?) -> Bool {
+        guard phase == .ready, store != nil else { return false }
+        if let route, UUID(uuidString: route.versionId) == plan.versionID,
+           selectPublishedReference(route) {
+            preparedPlan = plan
+            return true
+        }
+        referenceRecordID = nil
+        publishedReference = nil
+        referenceSegments = []
+        preparedPlan = plan
+        return true
+    }
+
+    func clearPreparedPlan() {
+        guard phase == .ready, preparedPlan != nil else { return }
+        selectReference(nil)
     }
 
     func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?) throws {
@@ -392,6 +425,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             locationMessage = latest.horizontalAccuracy > 50 ? "定位精度较低，暂不写入轨迹。" : nil
         }
         guard phase == .recording, var h = header, let store else { return }
+        if referenceDeviation.hasReference {
+            for fix in usable where fix.timestamp >= acceptFrom {
+                referenceDeviation.observe(fix, now: now, precise: manager.accuracyAuthorization == .fullAccuracy)
+            }
+            if deviationStatus != referenceDeviation.status { deviationStatus = referenceDeviation.status }
+        }
         var observation = lastReliableFix
         var last = previous
         var anchor = altitudeAnchor

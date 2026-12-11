@@ -6,8 +6,9 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     port: 6018,
+    strictPort: true,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:2026', changeOrigin: true },
+      '/api': { target: 'http://127.0.0.1:18286', changeOrigin: true },
     },
   },
 })

@@ -1,0 +1,135 @@
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.response import Response
+
+from backoffice.audit import write_audit_log
+from common.exceptions import APIError
+from common.response import success_response
+from hiking_records.views import PrivateJSONView
+
+from . import publication, publication_files
+from .models import Route, RouteFavorite, UserRoutePreview
+from .publication_inputs import RouteWithdrawalInput, UserRoutePreviewInput, UserRoutePublicationInput
+from .serializers import ListInput
+from .services import published_routes, route_data
+from .views import ManagementJSONView, PublicJSONView, page, validated
+
+
+def _key(request):
+    key = request.headers.get("Idempotency-Key", "").strip()
+    if not key:
+        raise APIError("IDEMPOTENCY_KEY_REQUIRED", status_code=400)
+    if len(key) > 128:
+        raise APIError("INVALID_IDEMPOTENCY_KEY", status_code=400)
+    return key
+
+
+class RoutePreviews(PrivateJSONView):
+    def get(self, request, preview_id=None):
+        rows = UserRoutePreview.objects.filter(
+            owner=request.user, published_version__isnull=True, expires_at__gt=timezone.now(),
+        ).filter(
+            Q(source_revision__isnull=True) | Q(source_revision__activity__deleted_at__isnull=True),
+        ).select_related("destination", "source_revision__activity").order_by("-id")
+        if preview_id:
+            return success_response(publication.preview_data(get_object_or_404(rows, uuid=preview_id)))
+        filters = validated(ListInput, request.query_params)
+        items, cursor = page(request, rows, {**filters, "owner": str(request.user.pk)})
+        return success_response({
+            "items": [publication.preview_data(item) for item in items], "next_cursor": cursor,
+        })
+
+    def post(self, request, preview_id=None):
+        if preview_id is not None:
+            raise APIError("METHOD_NOT_ALLOWED", status_code=405)
+        preview = publication.make_preview(request.user, validated(UserRoutePreviewInput, request.data))
+        return success_response(publication.preview_data(preview), status_code=201)
+
+
+class RoutePublications(PrivateJSONView):
+    def post(self, request):
+        values = validated(UserRoutePublicationInput, request.data)
+        data = publication.publish_preview(request.user, values["preview_id"], _key(request))
+        return success_response(data, status_code=201)
+
+
+class RouteWithdraw(PrivateJSONView):
+    def post(self, request, route_id):
+        values = validated(RouteWithdrawalInput, request.data)
+        publication.withdraw(request.user, route_id, values.get("expected_version_id"), values.get("reason"))
+        return Response(status=204)
+
+
+class AdminWithdrawRoute(ManagementJSONView):
+    def post(self, request, route_id):
+        self.require(request, "publish_routes")
+        values = validated(RouteWithdrawalInput, request.data)
+        if not values.get("reason") or not values.get("expected_version_id"):
+            raise APIError("WITHDRAWAL_DETAILS_REQUIRED", status_code=400)
+        publication.withdraw(
+            request.user, route_id, values["expected_version_id"], values["reason"], operator=True,
+        )
+        write_audit_log(request, action="hiking.route.withdraw", resource_type="hiking_route",
+                        resource_id=str(route_id), status_code=204)
+        return Response(status=204)
+
+
+class OwnedRoutes(PrivateJSONView):
+    def get(self, request):
+        routes = Route.objects.filter(owner=request.user, published_version__isnull=False).select_related(
+            "published_version__route", "published_version__primary_destination",
+        ).order_by("-id")
+        rows, cursor = page(request, routes, {**validated(ListInput, request.query_params), "owner": str(request.user.pk)})
+        return success_response({
+            "items": [{**route_data(row.published_version), "status": row.status} for row in rows], "next_cursor": cursor,
+        })
+
+
+class Favorites(PrivateJSONView):
+    def get(self, request, route_id=None):
+        favorites = RouteFavorite.objects.filter(owner=request.user)
+        if route_id:
+            return success_response({"is_favorite": favorites.filter(route__uuid=route_id).exists()})
+        scope = {**validated(ListInput, request.query_params), "owner": str(request.user.pk)}
+        rows, cursor = page(request, favorites.select_related("route").order_by("-id"), scope)
+        public = {row.pk: row.published_version for row in published_routes().filter(
+            pk__in=[favorite.route_id for favorite in rows],
+        ).select_related("published_version__route", "published_version__primary_destination")}
+        return success_response({"items": [
+            {
+                "route_id": str(row.route.uuid), "available": row.route_id in public,
+                "route": route_data(public[row.route_id]) if row.route_id in public else None,
+            }
+            for row in rows
+        ], "next_cursor": cursor})
+
+    def put(self, request, route_id=None):
+        if route_id is None:
+            raise APIError("METHOD_NOT_ALLOWED", status_code=405)
+        route = get_object_or_404(published_routes(), uuid=route_id)
+        RouteFavorite.objects.get_or_create(owner=request.user, route=route)
+        return Response(status=204)
+
+    def delete(self, request, route_id=None):
+        if route_id is None:
+            raise APIError("METHOD_NOT_ALLOWED", status_code=405)
+        RouteFavorite.objects.filter(owner=request.user, route__uuid=route_id).delete()
+        return Response(status=204)
+
+
+class OfflineManifest(PublicJSONView):
+    def get(self, request, route_id, version_no):
+        version = publication_files.version_for_download(route_id, version_no)
+        asset = publication_files.get_manifest_file(version)
+        # Legacy bundle generation may take time, so check that operators have
+        # not changed visibility during that work before signing anything.
+        publication_files.version_for_download(route_id, version_no)
+        signed = publication_files.sign_file(asset)
+        signed["manifest_file_id"] = signed.pop("file_id")
+        return success_response({**signed, "version_id": str(version.uuid)})
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        return response

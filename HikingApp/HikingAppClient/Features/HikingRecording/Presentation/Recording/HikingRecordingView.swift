@@ -39,7 +39,10 @@ struct HikingRecordingView: View {
         return session.records.first { $0.id == id }
     }
 
-    private var compactDetent: PresentationDetent { previewRecord == nil ? Self.low : Self.preview }
+    private var compactDetent: PresentationDetent {
+        if !session.canResume, session.publishedReference != nil || previewRecord != nil { return Self.preview }
+        return Self.low
+    }
 
     var body: some View {
         recordingMap
@@ -81,7 +84,7 @@ struct HikingRecordingView: View {
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, location: session.location, segments: session.segments,
                              reference: session.referenceSegments, referenceID: session.mapReferenceID,
-                             waypoints: session.waypoints,
+                             waypoints: session.waypoints, deviationStatus: session.deviationStatus,
                              onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
                              onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
                              onWaypointSelect: { waypoint in
@@ -99,6 +102,21 @@ struct HikingRecordingView: View {
         VStack(spacing: 0) {
             if detent == Self.preview, let record = previewRecord {
                 referenceCard(record)
+            } else if detent == Self.preview, let reference = session.publishedReference {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("参考线路 · 第 \(reference.versionNo) 版", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(reference.title).font(.headline).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Button { session.selectReference(nil) } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }.accessibilityLabel("取消参考线路")
+                    }
+                    pill("开始记录", color: lime, labelColor: ink, id: "recording.start", action: start)
+                }.padding(.horizontal, 20)
             } else if detent == Self.low {
                 compactCard
             } else {

@@ -1,0 +1,80 @@
+import MapKit
+import SwiftUI
+
+struct HikingPlanMeetingPicker: View {
+    let initial: CLLocationCoordinate2D?
+    let hint: CLLocationCoordinate2D?
+    let route: HikingGeometry?
+    let onApply: (CLLocationCoordinate2D?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var position: MapCameraPosition = .automatic
+    @State private var selection: CLLocationCoordinate2D?
+    @State private var center: CLLocationCoordinate2D?
+
+    var body: some View {
+        NavigationStack {
+            MapReader { proxy in
+                Map(position: $position) {
+                    if let selection {
+                        Marker("成员集合点", coordinate: selection)
+                            .tint(HikingHomeColor.pine)
+                    }
+                    if let route {
+                        ForEach(Array(route.lines.enumerated()), id: \.offset) { _, points in
+                            MapPolyline(coordinates: points).stroke(HikingHomeColor.ink, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                        }
+                    }
+                }
+                .onMapCameraChange(frequency: .onEnd) { center = $0.region.center }
+                .onTapGesture { location in
+                    if let point = proxy.convert(location, from: .local) { selection = point }
+                }
+                .mapControls {
+                    MapCompass()
+                    MapScaleView()
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 10) {
+                    if let selection {
+                        Text("\(selection.latitude, format: .number.precision(.fractionLength(5))), \(selection.longitude, format: .number.precision(.fractionLength(5)))")
+                            .font(.footnote.monospacedDigit())
+                            .accessibilityLabel("已选坐标")
+                            .accessibilityValue("\(selection.latitude)，\(selection.longitude)")
+                    } else {
+                        Text("轻点地图或使用当前地图中心。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("使用地图中心") {
+                        if let center { selection = center }
+                    }
+                    .disabled(center == nil)
+                    .buttonStyle(.bordered)
+                }
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(HikingHomeColor.surface)
+            }
+            .navigationTitle("设置成员集合点")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") {
+                        onApply(selection)
+                        dismiss()
+                    }
+                    .disabled(selection == nil)
+                }
+            }
+            .onAppear {
+                selection = initial
+                if let focus = initial ?? hint ?? route?.lines.first?.first {
+                    center = focus
+                    position = .region(MKCoordinateRegion(center: focus, latitudinalMeters: 3_000, longitudinalMeters: 3_000))
+                }
+            }
+        }
+    }
+}

@@ -14,8 +14,10 @@ enum HikingHomeColor {
     static let cream = Color(hex: 0xf4e5cd)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(uiColor: UIColor { trait in
-            UIColor(hikingHex: trait.userInterfaceStyle == .dark ? dark : light)
+        let lightColor = UIColor(hikingHex: light)
+        let darkColor = UIColor(hikingHex: dark)
+        return Color(uiColor: UIColor { @Sendable trait in
+            trait.userInterfaceStyle == .dark ? darkColor : lightColor
         })
     }
 }

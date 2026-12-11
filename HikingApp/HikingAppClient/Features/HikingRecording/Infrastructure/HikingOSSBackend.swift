@@ -174,6 +174,10 @@ extension HikingOSSBackend: HikingActivityWriteAPI, HikingCloudRestoreAPI {
                        query: [URLQueryItem(name: "cursor", value: String(cursor))], activitySync: true)
     }
 
+    func currentActivityRevision(activityID: UUID) async throws -> HikingCloudActivityRevision {
+        try await send(activityPath(activityID), method: "GET", body: nil as Empty?, activitySync: true)
+    }
+
     func activityRevision(activityID: UUID, revision: Int64) async throws -> HikingCloudActivityRevision {
         try await send(activityPath(activityID) + "revisions/\(revision)/", method: "GET", body: nil as Empty?, activitySync: true)
     }

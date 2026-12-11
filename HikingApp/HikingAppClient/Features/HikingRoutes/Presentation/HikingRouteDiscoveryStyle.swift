@@ -2,23 +2,23 @@ import SwiftUI
 import UIKit
 
 enum HikingDiscoveryStyle {
-    static let paper = Color(uiColor: UIColor { traits in
+    static let paper = Color(uiColor: UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.075, green: 0.105, blue: 0.086, alpha: 1)
             : UIColor(red: 0.972, green: 0.958, blue: 0.923, alpha: 1)
     })
-    static let card = Color(uiColor: UIColor { traits in
+    static let card = Color(uiColor: UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.122, green: 0.165, blue: 0.136, alpha: 1)
             : UIColor(red: 1.0, green: 0.992, blue: 0.966, alpha: 1)
     })
-    static let forest = Color(uiColor: UIColor { traits in
+    static let forest = Color(uiColor: UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.74, green: 0.86, blue: 0.76, alpha: 1)
             : UIColor(red: 0.12, green: 0.28, blue: 0.19, alpha: 1)
     })
     static let action = Color(red: 0.12, green: 0.28, blue: 0.19)
-    static let muted = Color(uiColor: UIColor { traits in
+    static let muted = Color(uiColor: UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.19, green: 0.26, blue: 0.21, alpha: 1)
             : UIColor(red: 0.902, green: 0.932, blue: 0.884, alpha: 1)

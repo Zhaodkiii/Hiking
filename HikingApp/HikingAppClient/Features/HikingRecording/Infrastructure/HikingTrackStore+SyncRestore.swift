@@ -252,6 +252,9 @@ extension HikingTrackStore {
                       .number(revision.activeSeconds), .number(revision.distance), .number(revision.ascent ?? 0),
                       .number(revision.descent ?? 0), .number(Double(max(0, (track?.segments.count ?? 1) - 1))),
                       referenceID.map(Value.text) ?? .null, revision.movingSeconds.map(Value.number) ?? .null])
+            try savePlanContext(revision.planUUID.map {
+                HikingPlanRecordingContext(planID: $0, versionID: revision.referenceVersionID)
+            }, activityID: recordID)
             try restoreCloudFixes(track, recordID: recordID, started: started)
             if revision.destinationAssignment == "skipped" {
                 try execute("""

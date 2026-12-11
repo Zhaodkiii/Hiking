@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 
 from backoffice.models import AdminPermission, AdminRole, AdminRolePermission, AdminUserRole
 from .geometry import Track, normalize_geometry
-from .models import DestinationRegionGrant
+from .models import Destination, DestinationAlias, DestinationRegionGrant
 
 
 PUBLIC = "/api/v1/hiking/"
@@ -57,6 +57,13 @@ class HikingS3AcceptanceTests(TestCase):
         self.assertEqual(no_boundary, {blank["id"]})
         self.assertGreaterEqual(len(has_boundary), 2)
         self.assertEqual(ids(), no_boundary | has_boundary)
+
+    def test_management_region_picker_works_before_first_publication(self):
+        url = "/api/admin/v1/hiking-regions/"
+        self.assertEqual(self.reader_api.get(url).status_code, 403)
+        options = self.payload(self.operator_api.get(url, {"q": "萍乡"}))["items"]
+        self.assertEqual([(item["region_code"], item["name"]) for item in options], [("CN-JX-PX", "江西省 · 萍乡市")])
+        self.assertEqual(self.payload(self.public_api.get(f"{PUBLIC}regions/"))["items"], [])
 
     def detail(self, destination_id):
         return self.payload(self.operator_api.get(f"{ADMIN}{destination_id}/"))
@@ -184,6 +191,15 @@ class HikingS3AcceptanceTests(TestCase):
         route_path = f"{PUBLIC}destinations/{destination_id}/routes/"
         routes = self.payload(self.public_api.get(route_path))["items"]
         self.assertEqual(len(routes), 3)
+        by_place = self.payload(self.public_api.get(f"{PUBLIC}routes/", {"q": "武功山"}))["items"]
+        self.assertEqual({route["id"] for route in by_place}, {route["id"] for route in routes})
+        by_title = self.payload(self.public_api.get(f"{PUBLIC}routes/", {"q": "金顶"}))["items"]
+        self.assertEqual([route["title"] for route in by_title], ["金顶往返（演示）"])
+        place = Destination.objects.get(uuid=destination_id)
+        for alias in ("武功别名甲", "武功别名乙"):
+            DestinationAlias.objects.create(destination=place, alias=alias, normalized_alias=alias)
+        by_alias = self.payload(self.public_api.get(f"{PUBLIC}routes/", {"q": "武功别名"}))["items"]
+        self.assertCountEqual([route["id"] for route in by_alias], [route["id"] for route in routes])
         self.assertTrue(all(route["demo"] for route in routes))
         plan_options = self.payload(self.public_api.get(route_path, {"purpose": "planning"}))["items"]
         self.assertEqual(plan_options, [])
@@ -211,7 +227,9 @@ class HikingS3AcceptanceTests(TestCase):
         self.assertEqual({row["id"] for row in self.groups(destination_id, "assigned")}, {row["id"] for row in routes})
         for row in self.groups(destination_id, "review"):
             self.assertIsNotNone(row["evidence"]["boundary_revision_id"])
-        self.assertIn(original["id"], {row["id"] for row in self.groups(destination_id, "review")})
+        review_ids = {row["id"] for row in self.groups(destination_id, "review")}
+        self.assertIn(original["id"], review_ids)
+        self.assertEqual(self.detail(destination_id)["review_count"], len(review_ids))
         self.assertEqual(self.payload(self.public_api.get(version_path))["geometry"], original["geometry"])
 
         active = self.detail(destination_id)

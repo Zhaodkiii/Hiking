@@ -126,14 +126,37 @@ class DestinationDetail(PublicJSONView):
         return success_response(data)
 
 
+REGION_NAMES = {"CN-JX": "江西省", "CN-JX-PX": "江西省 · 萍乡市"}
+
+
+def region_page(request, codes, filters):
+    rows, cursor = page(request, codes, filters)
+    return success_response({"items": [
+        {"region_code": code, "name": REGION_NAMES.get(code, code), "parent_code": None} for code in rows
+    ], "next_cursor": cursor})
+
+
 class Regions(PublicJSONView):
     def get(self, request):
         filters = validated(inputs.ListInput, request.query_params)
         query = s.visible_destinations().values_list("region_code", flat=True).distinct().order_by("region_code")
         if filters["q"]:
-            query = query.filter(region_code__icontains=filters["q"])
-        rows, cursor = page(request, query, filters)
-        return success_response({"items": [{"region_code": row, "name": row, "parent_code": None} for row in rows], "next_cursor": cursor})
+            matching_codes = [code for code, name in REGION_NAMES.items() if filters["q"] in name]
+            query = query.filter(Q(region_code__icontains=filters["q"]) | Q(region_code__in=matching_codes))
+        return region_page(request, query, filters)
+
+
+class AdminRegions(ManagementJSONView):
+    def get(self, request):
+        self.require(request, "view")
+        filters = validated(inputs.ListInput, request.query_params)
+        codes = s.operator_regions(request.user)
+        if not codes:
+            existing = Destination.objects.order_by().values_list("region_code", flat=True).distinct()
+            codes = set(REGION_NAMES).union(existing)
+        term = filters["q"].casefold()
+        matches = sorted(code for code in codes if term in code.casefold() or term in REGION_NAMES.get(code, "").casefold())
+        return region_page(request, matches, filters)
 
 
 class RouteList(PublicJSONView):
@@ -202,7 +225,10 @@ class AdminDestinations(ManagementJSONView):
         if filters["has_boundary"] is not None:
             query = query.filter(active_boundary__isnull=not filters["has_boundary"])
         rows, cursor = page(request, query, filters)
-        return success_response({"items": [s.destination_data(row, admin_actions=actions) for row in rows], "next_cursor": cursor})
+        counts = s.destination_review_counts(rows)
+        return success_response({"items": [
+            s.destination_data(row, admin_actions=actions, review_count=counts[row.pk]) for row in rows
+        ], "next_cursor": cursor})
 
     def post(self, request):
         actions = self.require(request, "edit")

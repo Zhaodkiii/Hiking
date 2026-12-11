@@ -20,12 +20,6 @@ enum SupportAppEnvironment: String, CaseIterable, Sendable {
     var apiBaseURL: URL {
         switch self {
         case .debug:
-            #if DEBUG
-            if let raw = ProcessInfo.processInfo.environment["HIKING_API_BASE_URL"],
-               let url = URL(string: raw), url.host != nil, ["http", "https"].contains(url.scheme ?? "") {
-                return url
-            }
-            #endif
             return URL(string: "https://diary-dev.dreamwhale.top/hiking")!
         case .staging, .production:
             return URL(string: "https://api.dreamwhale.top")!
