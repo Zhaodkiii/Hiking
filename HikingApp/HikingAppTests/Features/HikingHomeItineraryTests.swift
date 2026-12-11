@@ -43,6 +43,23 @@ nonisolated final class HikingHomeItineraryTests: XCTestCase {
         XCTAssertEqual(cards.map(\.id), ["保存的草稿"])
     }
 
+    @MainActor func testOfflineRecordVisibilityDoesNotEnableSync() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recording = HikingRecordingSession(storeDirectory: directory)
+        let store = try XCTUnwrap(recording.store)
+        let sync = HikingActivityCloudSync()
+
+        sync.bind(nil, recording: recording, offlineOwner: 55)
+        XCTAssertTrue(store.isCloudVisible(to: 55))
+        XCTAssertFalse(store.isCloudVisible(to: 56))
+        XCTAssertFalse(sync.isEnabled)
+        XCTAssertNil(sync.accountID)
+
+        sync.bind(nil, recording: recording)
+        XCTAssertFalse(store.isCloudVisible(to: 55))
+    }
+
     @MainActor private func sample(_ items: [[String: Any]]) throws -> HikingHomePlanSummary {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

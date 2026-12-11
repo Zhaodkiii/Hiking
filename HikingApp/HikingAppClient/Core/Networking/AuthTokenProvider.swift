@@ -91,6 +91,15 @@ actor AuthTokenProvider {
         return "\(tokens.tokenType) \(tokens.accessToken)"
     }
 
+    func hasStoredCredential(for accountID: Int64, now: Date = .now) -> Bool {
+        guard let tokens = cachedTokens ?? loadFromKeychain(),
+              let access = try? JWTExpParser.parseClaims(tokens.accessToken), access.accountID == accountID,
+              let refresh = try? JWTExpParser.parseClaims(tokens.refreshToken), refresh.accountID == accountID else {
+            return false
+        }
+        return access.expDate > now || refresh.expDate > now
+    }
+
     /// Forces a refresh even if current access token is not yet near `expiresAt`.
     /// Used when the server rejects the token (e.g. 401).
     func forceRefreshTokens() async throws -> AuthTokens {

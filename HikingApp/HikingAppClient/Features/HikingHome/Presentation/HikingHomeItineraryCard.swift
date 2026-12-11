@@ -3,6 +3,7 @@ import SwiftUI
 struct HikingHomeItineraryCard: View {
     let item: HikingHomeItinerary
     let prominent: Bool
+    var showsAction = true
 
     var body: some View {
         let ink = prominent && !item.isUrgent ? Color.white : HikingHomeColor.ink
@@ -25,9 +26,11 @@ struct HikingHomeItineraryCard: View {
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(muted)
             }
-            Label(item.actionTitle, systemImage: "arrow.right")
-                .font(.footnote.bold())
-                .padding(.top, 3)
+            if showsAction {
+                Label(item.actionTitle, systemImage: "arrow.right")
+                    .font(.footnote.bold())
+                    .padding(.top, 3)
+            }
         }
         .foregroundStyle(ink)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

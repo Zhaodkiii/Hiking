@@ -5,6 +5,7 @@ import Foundation
 final class AppLifecycleCoordinator: ObservableObject {
     @Published private(set) var sessionState: AppSessionState = .loading
     @Published private(set) var preparedAccountID: Int64?
+    @Published private(set) var offlineAccountID: Int64?
 
     private let sessionStore: AppSessionStore
     private let appBootstrapper: AppBootstrapper
@@ -52,9 +53,12 @@ final class AppLifecycleCoordinator: ObservableObject {
     func bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: Bool, networkSatisfied: Bool) async {
         guard networkHasEvaluated else { return }
         guard networkSatisfied else {
-            logger.info("启动流程：网络路径已评估但当前不可用，等待网络恢复后再执行引导与会话恢复", module: .lifecycle)
+            let identity = await sessionStore.offlineAccountID()
+            guard !Task.isCancelled, case .loading = sessionStore.state else { return }
+            offlineAccountID = identity
             return
         }
+        offlineAccountID = nil
         logger.info("启动流程：网络路径已评估且可用，开始会话恢复与应用级引导", module: .lifecycle)
 
         isColdLaunchBootstrapInProgress = true
@@ -82,6 +86,7 @@ final class AppLifecycleCoordinator: ObservableObject {
         logger.info("会话流程：进入未登录态，清理账号运行时", module: .auth)
         signedInPreparationRegistry.reset()
         preparedAccountID = nil
+        offlineAccountID = nil
         deviceRegistration.reset()
         await appBootstrapper.resetLaunchBootstrap()
         await accountSessionRuntime.activateGuest()
@@ -107,6 +112,7 @@ final class AppLifecycleCoordinator: ObservableObject {
         deviceRegistration.suspendPendingSubmissions()
         signedInPreparationRegistry.reset()
         preparedAccountID = nil
+        offlineAccountID = nil
         defer { isHandlingServerAuthInvalidation = false }
 
         await sessionStore.signOut()

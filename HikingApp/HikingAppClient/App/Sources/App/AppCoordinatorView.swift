@@ -16,7 +16,7 @@ struct AppCoordinatorView: View {
     }
 
     var body: some View {
-        SupportMainCoordinatorView(session: preparedSession, dependencies: dependencies)
+        SupportMainCoordinatorView(session: preparedSession, offlineAccountID: lifecycle.offlineAccountID, dependencies: dependencies)
     }
 
     private var preparedSession: UserSession? {
@@ -95,6 +95,7 @@ struct AppLaunchScreenView: View {
 
 struct SupportMainCoordinatorView: View {
     let session: UserSession?
+    let offlineAccountID: Int64?
     let dependencies: AppCoordinatorDependencies
 
     @StateObject private var accountViewModel: AccountManagementViewModel
@@ -117,6 +118,7 @@ struct SupportMainCoordinatorView: View {
         )
     }
     private var allowedToManage: Bool { adminAccountID == session?.accountID && adminCapabilities.contains("view") }
+    private var localOfflineOwner: Int64? { hikingNetwork.isSatisfied ? nil : offlineAccountID }
 
     @StateObject private var hikingCloud = HikingActivityCloudSync()
     @StateObject private var hikingNetwork = NetworkPathMonitor()
@@ -136,8 +138,9 @@ struct SupportMainCoordinatorView: View {
         Binding(get: { paths[tab] ?? NavigationPath() }, set: { paths[tab] = $0 })
     }
 
-    init(session: UserSession?, dependencies: AppCoordinatorDependencies) {
+    init(session: UserSession?, offlineAccountID: Int64? = nil, dependencies: AppCoordinatorDependencies) {
         self.session = session
+        self.offlineAccountID = offlineAccountID
         self.dependencies = dependencies
         _accountViewModel = StateObject(wrappedValue: dependencies.makeAccountManagementViewModel())
         _upgradeLoginViewModel = StateObject(wrappedValue: dependencies.makeLoginViewModel())
@@ -152,6 +155,7 @@ struct SupportMainCoordinatorView: View {
                     selectPublishedRoute: chooseRoute,
                     openRecording: { showsRecording = true },
                     session: session,
+                    offlineAccountID: localOfflineOwner,
                     onAccountEntryTap: handleAccountEntryTap
                 )
             }
@@ -282,15 +286,15 @@ struct SupportMainCoordinatorView: View {
             }
             openPlanAfterSigningIn()
         }
-        .task(id: session?.accountID) {
+        .task(id: HikingActivityOwner(accountID: session?.accountID, offlineOwner: localOfflineOwner)) {
             let context = session.flatMap { dependencies.makeHikingOSSContext($0.accountID) }
-            hikingCloud.bind(context, recording: recordingSession)
+            hikingCloud.bind(context, recording: recordingSession, offlineOwner: localOfflineOwner)
         }
         .task {
             hikingNetwork.start()
         }
-        .task(id: hikingNetwork.hasEvaluatedPath && hikingNetwork.isSatisfied) {
-            guard hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied,
+        .task(id: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil) {
+            guard hikingNetwork.hasEvaluatedPath,
                   case .loading = dependencies.lifecycle.sessionState else { return }
             await dependencies.lifecycle.bootstrapLaunchAfterNetworkEvaluation(
                 networkHasEvaluated: hikingNetwork.hasEvaluatedPath,
@@ -342,6 +346,11 @@ struct SupportMainCoordinatorView: View {
         let active: Bool
         let reachable: Bool
         let accountID: Int64?
+    }
+
+    private struct HikingActivityOwner: Equatable {
+        let accountID: Int64?
+        let offlineOwner: Int64?
     }
 
     private func tabStack<Content: View>(_ tab: SupportRootTab, @ViewBuilder content: () -> Content) -> some View {

@@ -21,7 +21,7 @@ final class HikingActivityCloudSync: ObservableObject {
         self.preferences = preferences
     }
 
-    func bind(_ context: HikingOSSContext?, recording: HikingRecordingSession) {
+    func bind(_ context: HikingOSSContext?, recording: HikingRecordingSession, offlineOwner: Int64? = nil) {
         message = nil
         if let uploader {
             do { try uploader.clearActiveConsent() } catch { message = error.localizedDescription }
@@ -37,7 +37,7 @@ final class HikingActivityCloudSync: ObservableObject {
             if context != nil { message = "无法打开本机徒步记录。" }
             return
         }
-        store.setCloudVisibility(owner: context?.accountID)
+        store.setCloudVisibility(owner: context?.accountID ?? offlineOwner)
         recording.reloadVisibleRecords()
         guard let context else { return }
         let accountID = context.accountID

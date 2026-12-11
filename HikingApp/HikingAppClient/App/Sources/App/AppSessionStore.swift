@@ -34,6 +34,13 @@ final class AppSessionStore: ObservableObject {
         restoreSessionUseCase = useCase
     }
 
+    func offlineAccountID() async -> Int64? {
+        guard case .loading = state, let snapshot = await snapshotStore.load(), !snapshot.isDeviceAccount,
+              await tokenProvider.hasStoredCredential(for: snapshot.accountID),
+              case .loading = state else { return nil }
+        return snapshot.accountID
+    }
+
     /// App 冷启动仅恢复一次；恢复逻辑由仓储负责校验 token 与合并远端 session。
     func restoreIfNeeded() async {
         guard !didRestore else { return }

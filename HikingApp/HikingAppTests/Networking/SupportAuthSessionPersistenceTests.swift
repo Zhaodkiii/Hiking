@@ -346,6 +346,36 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
 
     // MARK: - Helpers
 
+    @MainActor
+    func testOfflineAccountMatchesProtectedCredentialsWithoutSigningIn() async throws {
+        let provider = makeEngine().tokenStore()
+        let snapshot = try makeSnapshotStore()
+        let current = Date()
+        let expired = current.addingTimeInterval(-3_600)
+        let currentRefresh = current.addingTimeInterval(3_600)
+        try await snapshot.save(UserSession(accountID: 55, email: "", displayName: "", signedInAt: current))
+        let store = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
+
+        await provider.setTokens(AuthTokens(
+            accessToken: makeFakeJWT(expDate: expired, accountID: 55),
+            refreshToken: makeFakeJWT(expDate: currentRefresh, sub: "refresh", accountID: 56),
+            expiresAt: expired, tokenType: "Bearer"
+        ))
+        let mismatched = await store.offlineAccountID()
+        XCTAssertNil(mismatched)
+
+        await provider.setTokens(AuthTokens(
+            accessToken: makeFakeJWT(expDate: expired, accountID: 55),
+            refreshToken: makeFakeJWT(expDate: currentRefresh, sub: "refresh", accountID: 55),
+            expiresAt: expired, tokenType: "Bearer"
+        ))
+        let matching = await store.offlineAccountID()
+        XCTAssertEqual(matching, 55)
+        XCTAssertEqual(store.state, .loading)
+        XCTAssertEqual(URLProtocolStub.refreshCount, 0)
+        XCTAssertEqual(URLProtocolStub.sessionCount, 0)
+    }
+
     private func makeSnapshotStore() throws -> SessionSnapshotStore {
         try XCTUnwrap(SessionSnapshotStore(suiteName: suiteName))
     }
@@ -365,7 +395,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
         return SupportNetworkEngine(baseURL: baseURL, transport: transport, authProvider: provider)
     }
 
-    private func makeFakeJWT(expDate: Date, sub: String = "user") -> String {
+    private func makeFakeJWT(expDate: Date, sub: String = "user", accountID: Int64? = nil) -> String {
         func base64URLEncode(_ data: Data) -> String {
             var str = data.base64EncodedString()
             str = str.replacingOccurrences(of: "+", with: "-")
@@ -375,10 +405,11 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
         }
 
         let header: [String: String] = ["alg": "none", "typ": "JWT"]
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "exp": Int(expDate.timeIntervalSince1970),
             "sub": sub
         ]
+        payload["user_id"] = accountID
         let headerData = try! JSONSerialization.data(withJSONObject: header, options: [])
         let payloadData = try! JSONSerialization.data(withJSONObject: payload, options: [])
         return "\(base64URLEncode(headerData)).\(base64URLEncode(payloadData)).sig"

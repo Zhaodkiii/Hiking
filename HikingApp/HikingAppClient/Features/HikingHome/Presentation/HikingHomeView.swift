@@ -6,6 +6,7 @@ struct HikingHomeView: View {
     let selectPublishedRoute: (HikingPublishedRoute) -> Void
     let openRecording: () -> Void
     let session: UserSession?
+    var offlineAccountID: Int64?
     let onAccountEntryTap: () -> Void
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.scenePhase) private var scenePhase
@@ -59,7 +60,8 @@ struct HikingHomeView: View {
         .toolbarVisibility(.hidden, for: .navigationBar)
         .refreshable { await refresh() }
         .onAppear { appearance += 1 }
-        .task(id: HomeRefresh(region: region, accountID: planning.api?.accountID, active: scenePhase == .active,
+        .task(id: HomeRefresh(region: region, accountID: personalReadAccount,
+                              signedIn: planning.api?.accountID != nil, active: scenePhase == .active,
                               appearance: appearance, personalRetry: personalRetry)) {
             if scenePhase == .active { await refresh() }
         }
@@ -448,7 +450,7 @@ struct HikingHomeView: View {
         async let places: Void = loadDestinations(current)
         async let listedRoutes: Void = loadRoutes(current)
         async let companionPlans: Void = loadPublicPlans(current)
-        async let myItinerary: Void = loadPersonalPlans(api)
+        async let myItinerary: Void = loadPersonalPlans(api, offlineAccount: offlineAccountID)
         _ = await (places, listedRoutes, companionPlans, myItinerary)
     }
 
@@ -501,6 +503,7 @@ struct HikingHomeView: View {
     private struct HomeRefresh: Equatable {
         let region: String
         let accountID: Int64?
+        let signedIn: Bool
         let active: Bool
         let appearance: Int
         let personalRetry: Int
@@ -508,8 +511,12 @@ struct HikingHomeView: View {
 }
 
 private extension HikingHomeView {
+    var personalReadAccount: Int64? {
+        planning.api?.accountID ?? offlineAccountID
+    }
+
     var personalPlanScopeMatches: Bool {
-        personalScope != nil && personalScope == planning.api?.accountID
+        personalScope != nil && personalScope == personalReadAccount
     }
 
     var itinerary: some View {
@@ -532,9 +539,11 @@ private extension HikingHomeView {
                     }
                     if stale {
                         if let personal { cacheLabel(personal.savedAt) }
-                        statusRow("行程状态暂未更新", symbol: "wifi.exclamationmark") {
-                            Button("重试") { personalRetry += 1 }
-                                .accessibilityIdentifier("hiking.home.retryMyPlans")
+                        if planning.api?.accountID != nil {
+                            statusRow("行程状态暂未更新", symbol: "wifi.exclamationmark") {
+                                Button("重试") { personalRetry += 1 }
+                                    .accessibilityIdentifier("hiking.home.retryMyPlans")
+                            }
                         }
                     }
                     if hasActiveRecording {
@@ -565,13 +574,19 @@ private extension HikingHomeView {
     }
 
     func itineraryLink(_ item: HikingHomeItinerary, api: DestinationAPI, prominent: Bool) -> some View {
-        NavigationLink {
-            itineraryDestination(item, api: api)
-                .toolbarVisibility(.visible, for: .navigationBar)
-        } label: {
-            HikingHomeItineraryCard(item: item, prominent: prominent)
+        Group {
+            if api.accountID == nil, item.plan != nil {
+                HikingHomeItineraryCard(item: item, prominent: prominent, showsAction: false)
+            } else {
+                NavigationLink {
+                    itineraryDestination(item, api: api)
+                        .toolbarVisibility(.visible, for: .navigationBar)
+                } label: {
+                    HikingHomeItineraryCard(item: item, prominent: prominent)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier(prominent ? "hiking.home.itinerary.\(item.id)" : "hiking.home.reminder.\(item.id)")
     }
 
@@ -722,12 +737,14 @@ private extension HikingHomeView {
         }
     }
 
-    func loadPersonalPlans(_ api: DestinationAPI?) async {
+    func loadPersonalPlans(_ api: DestinationAPI?, offlineAccount: Int64?) async {
         guard let api, let account = api.accountID else {
-            personalScope = nil
+            personalScope = offlineAccount
             personalRequest = nil
-            personalPlans = nil
-            personalError = false
+            personalPlans = offlineAccount.flatMap {
+                HikingHomePlanCache(server: destinationAPI.baseURL, accountID: $0).load()
+            }
+            personalError = personalPlans != nil
             return
         }
         let request = UUID()
