@@ -190,6 +190,13 @@ struct SupportMainCoordinatorView: View {
             .tabItem { Label("徒步记录", systemImage: "figure.hiking") }
             .tag(SupportRootTab.recording)
 
+            tabStack(.messages) {
+                HikingMessagesView(planning: planningActions, signIn: handleAccountEntryTap)
+                    .id(session?.accountID)
+            }
+            .tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right") }
+            .tag(SupportRootTab.messages)
+
             if allowedToManage {
                 tabStack(.management) {
                     HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities)
@@ -497,6 +504,7 @@ struct SupportMainCoordinatorView: View {
 private enum SupportRootTab: Hashable {
     case recording
     case healthHome
+    case messages
     case management
     case settings
 }

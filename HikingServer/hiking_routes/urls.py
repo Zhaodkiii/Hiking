@@ -2,11 +2,13 @@ from django.urls import path
 
 from . import views as v
 from . import publication_views as s4
+from .weather import DestinationForecast
 
 urlpatterns = [
     path("regions/", v.Regions.as_view()),
     path("destinations/", v.DestinationList.as_view()),
     path("destinations/<uuid:destination_id>/", v.DestinationDetail.as_view()),
+    path("destinations/<uuid:destination_id>/forecast/", DestinationForecast.as_view()),
     path("destinations/<uuid:destination_id>/routes/", v.RouteList.as_view()),
     path("routes/", v.RouteList.as_view()),
     path("routes/nearby/", v.NearbyRoutes.as_view()),

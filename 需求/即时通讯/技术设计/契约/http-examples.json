@@ -1,0 +1,633 @@
+[
+  {
+    "operation": "getRoom",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/",
+    "params": {},
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "room_id": "10000000-0000-4000-8000-000000000001",
+        "title": "武功山",
+        "type": "destination",
+        "state": "open",
+        "revision": 9,
+        "timezone": "Asia/Shanghai",
+        "capabilities": [
+          "read",
+          "send_text",
+          "send_image",
+          "avatar_share"
+        ],
+        "visibility_revision": 4,
+        "server_time": "2026-12-13T02:00:00Z",
+        "destination_id": "10000000-0000-4000-8000-000000000006",
+        "boundary_revision": 7,
+        "places": []
+      }
+    }
+  },
+  {
+    "operation": "history",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/",
+    "params": {},
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "items": [],
+        "next_cursor": null,
+        "watermark": "405",
+        "visibility_revision": 4,
+        "server_time": "2026-12-13T02:00:00Z"
+      }
+    }
+  },
+  {
+    "operation": "ticket",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/realtime-tickets/",
+    "params": {},
+    "body": {
+      "room_id": "10000000-0000-4000-8000-000000000001"
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "ticket": "demo-once-not-a-real-ticket",
+        "expires_at": "2026-12-13T02:00:30Z",
+        "socket_path": "/ws/v1/hiking/map-chat/"
+      }
+    }
+  },
+  {
+    "operation": "send",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000003"
+    },
+    "body": {
+      "client_message_id": "10000000-0000-4000-8000-000000000003",
+      "kind": "text",
+      "body": "金顶附近雾大吗？",
+      "presence_snapshot": {
+        "identity": "unknown"
+      },
+      "location": {
+        "state": "omitted"
+      }
+    },
+    "status": 201,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "client_message_id": "10000000-0000-4000-8000-000000000003",
+        "message_id": "10000000-0000-4000-8000-000000000004",
+        "state": "published",
+        "version": 2,
+        "submitted_at": "2026-12-13T02:00:00Z",
+        "publish_seq": "406",
+        "published_at": "2026-12-13T02:00:00Z",
+        "message": {
+          "id": "10000000-0000-4000-8000-000000000004",
+          "room_id": "10000000-0000-4000-8000-000000000001",
+          "version": 2,
+          "publish_seq": "406",
+          "author": {
+            "id": "10000000-0000-4000-8000-000000000002",
+            "name": "阿远"
+          },
+          "mine": true,
+          "client_message_id": "10000000-0000-4000-8000-000000000003",
+          "kind": "text",
+          "schema_version": 1,
+          "body": "金顶附近雾大吗？",
+          "identity": "unknown",
+          "location": null,
+          "submitted_at": "2026-12-13T02:00:00Z",
+          "published_at": "2026-12-13T02:00:00Z",
+          "expires_at": "2027-01-12T02:00:00Z"
+        }
+      }
+    }
+  },
+  {
+    "operation": "send",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000003"
+    },
+    "body": {
+      "client_message_id": "10000000-0000-4000-8000-000000000003",
+      "kind": "text",
+      "body": "金顶附近雾大吗？",
+      "presence_snapshot": {
+        "identity": "unknown"
+      },
+      "location": {
+        "state": "omitted"
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "client_message_id": "10000000-0000-4000-8000-000000000003",
+        "message_id": "10000000-0000-4000-8000-000000000004",
+        "state": "published",
+        "version": 2,
+        "submitted_at": "2026-12-13T02:00:00Z",
+        "publish_seq": "406",
+        "published_at": "2026-12-13T02:00:00Z",
+        "message": {
+          "id": "10000000-0000-4000-8000-000000000004",
+          "room_id": "10000000-0000-4000-8000-000000000001",
+          "version": 2,
+          "publish_seq": "406",
+          "author": {
+            "id": "10000000-0000-4000-8000-000000000002",
+            "name": "阿远"
+          },
+          "mine": true,
+          "client_message_id": "10000000-0000-4000-8000-000000000003",
+          "kind": "text",
+          "schema_version": 1,
+          "body": "金顶附近雾大吗？",
+          "identity": "unknown",
+          "location": null,
+          "submitted_at": "2026-12-13T02:00:00Z",
+          "published_at": "2026-12-13T02:00:00Z",
+          "expires_at": "2027-01-12T02:00:00Z"
+        }
+      }
+    }
+  },
+  {
+    "operation": "send",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000003"
+    },
+    "body": {
+      "client_message_id": "10000000-0000-4000-8000-000000000003",
+      "kind": "text",
+      "body": "同键改了文字",
+      "presence_snapshot": {
+        "identity": "unknown"
+      },
+      "location": {
+        "state": "omitted"
+      }
+    },
+    "status": 409,
+    "response": {
+      "code": -1,
+      "msg": "CLIENT_ID_CONFLICT",
+      "data": {
+        "request_id": "req-0001"
+      }
+    }
+  },
+  {
+    "operation": "lookupReceipt",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/receipts/10000000-0000-4000-8000-000000000003/",
+    "params": {},
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "client_message_id": "10000000-0000-4000-8000-000000000003",
+        "message_id": "10000000-0000-4000-8000-000000000004",
+        "state": "published",
+        "version": 2,
+        "submitted_at": "2026-12-13T02:00:00Z",
+        "publish_seq": "406",
+        "published_at": "2026-12-13T02:00:00Z",
+        "message": {
+          "id": "10000000-0000-4000-8000-000000000004",
+          "room_id": "10000000-0000-4000-8000-000000000001",
+          "version": 2,
+          "publish_seq": "406",
+          "author": {
+            "id": "10000000-0000-4000-8000-000000000002",
+            "name": "阿远"
+          },
+          "mine": true,
+          "client_message_id": "10000000-0000-4000-8000-000000000003",
+          "kind": "text",
+          "schema_version": 1,
+          "body": "金顶附近雾大吗？",
+          "identity": "unknown",
+          "location": null,
+          "submitted_at": "2026-12-13T02:00:00Z",
+          "published_at": "2026-12-13T02:00:00Z",
+          "expires_at": "2027-01-12T02:00:00Z"
+        }
+      }
+    }
+  },
+  {
+    "operation": "events",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/events/",
+    "params": {
+      "after": "405",
+      "through": "406",
+      "visibility_revision": 4
+    },
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "events": [
+          {
+            "seq": "406",
+            "kind": "message.published",
+            "subject_id": "10000000-0000-4000-8000-000000000004",
+            "version": 2,
+            "message": {
+              "id": "10000000-0000-4000-8000-000000000004",
+              "room_id": "10000000-0000-4000-8000-000000000001",
+              "version": 2,
+              "publish_seq": "406",
+              "author": {
+                "id": "10000000-0000-4000-8000-000000000002",
+                "name": "阿远"
+              },
+              "mine": true,
+              "client_message_id": "10000000-0000-4000-8000-000000000003",
+              "kind": "text",
+              "schema_version": 1,
+              "body": "金顶附近雾大吗？",
+              "identity": "unknown",
+              "location": null,
+              "submitted_at": "2026-12-13T02:00:00Z",
+              "published_at": "2026-12-13T02:00:00Z",
+              "expires_at": "2027-01-12T02:00:00Z"
+            }
+          }
+        ],
+        "scanned_through": "406",
+        "watermark": "406",
+        "has_more": false,
+        "visibility_revision": 4
+      }
+    }
+  },
+  {
+    "operation": "setThread",
+    "method": "PATCH",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/me/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000108"
+    },
+    "body": {
+      "read_through": "406"
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "room_id": "10000000-0000-4000-8000-000000000001",
+        "type": "destination",
+        "title": "武功山",
+        "folder": "main",
+        "preview": "金顶附近雾大吗？",
+        "latest_at": "2026-12-13T02:00:00Z",
+        "unread": 0,
+        "pinned": false,
+        "muted": true,
+        "followed": false,
+        "last_read_seq": "406",
+        "visibility_revision": 4,
+        "revision": 3
+      }
+    }
+  },
+  {
+    "operation": "withdraw",
+    "method": "DELETE",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/10000000-0000-4000-8000-000000000004/",
+    "params": {},
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "client_message_id": "10000000-0000-4000-8000-000000000003",
+        "message_id": "10000000-0000-4000-8000-000000000004",
+        "state": "withdrawn",
+        "version": 3,
+        "submitted_at": "2026-12-13T02:00:00Z",
+        "publish_seq": "406"
+      }
+    }
+  },
+  {
+    "operation": "events",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/events/",
+    "params": {
+      "after": "406",
+      "through": "408",
+      "visibility_revision": 4
+    },
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "events": [
+          {
+            "seq": "408",
+            "kind": "message.removed",
+            "subject_id": "10000000-0000-4000-8000-000000000004",
+            "version": 3
+          }
+        ],
+        "scanned_through": "408",
+        "watermark": "408",
+        "has_more": false,
+        "visibility_revision": 4
+      }
+    }
+  },
+  {
+    "operation": "events",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/events/",
+    "params": {
+      "after": "1",
+      "visibility_revision": 4
+    },
+    "body": null,
+    "status": 410,
+    "response": {
+      "code": -1,
+      "msg": "CURSOR_EXPIRED",
+      "data": {
+        "request_id": "req-0001"
+      }
+    }
+  },
+  {
+    "operation": "allocateMedia",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/media/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000011"
+    },
+    "body": {
+      "client_media_id": "10000000-0000-4000-8000-000000000011",
+      "mime": "image/jpeg",
+      "bytes": 372784,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source": "album"
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "media_id": "10000000-0000-4000-8000-000000000005",
+        "state": "allocated",
+        "phase": "awaiting_upload",
+        "retryable": true,
+        "upload": {
+          "method": "PUT",
+          "url": "https://example.invalid/im/object",
+          "headers": {
+            "Content-Type": "image/jpeg",
+            "x-oss-object-acl": "private"
+          },
+          "expires_at": "2026-12-13T02:05:00Z",
+          "max_bytes": 8388608
+        }
+      }
+    }
+  },
+  {
+    "operation": "send",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000012"
+    },
+    "body": {
+      "client_message_id": "10000000-0000-4000-8000-000000000012",
+      "kind": "image_text",
+      "body": "刚拍的金顶",
+      "presence_snapshot": {
+        "identity": "unknown"
+      },
+      "location": {
+        "state": "omitted"
+      },
+      "media_id": "10000000-0000-4000-8000-000000000005"
+    },
+    "status": 202,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "client_message_id": "10000000-0000-4000-8000-000000000012",
+        "message_id": "10000000-0000-4000-8000-000000000013",
+        "state": "pending",
+        "version": 1,
+        "submitted_at": "2026-12-13T02:00:00Z",
+        "phase": "awaiting_upload"
+      }
+    }
+  },
+  {
+    "operation": "completeMedia",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/media/10000000-0000-4000-8000-000000000005/complete/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000114"
+    },
+    "body": {
+      "checksum": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "status": 202,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "media_id": "10000000-0000-4000-8000-000000000005",
+        "state": "processing",
+        "phase": "verify",
+        "retryable": true,
+        "message_id": "10000000-0000-4000-8000-000000000013"
+      }
+    }
+  },
+  {
+    "operation": "getLink",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/media/10000000-0000-4000-8000-000000000005/access/",
+    "params": {},
+    "body": {
+      "variant": "thumb"
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "media_id": "10000000-0000-4000-8000-000000000005",
+        "variant": "thumb",
+        "available": true,
+        "url": "https://example.invalid/im/thumb",
+        "expires_at": "2026-12-13T02:01:00Z"
+      }
+    }
+  },
+  {
+    "operation": "avatars",
+    "method": "GET",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/avatar-shares/",
+    "params": {},
+    "body": null,
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "items": [
+          {
+            "session_id": "10000000-0000-4000-8000-000000000016",
+            "author": {
+              "id": "10000000-0000-4000-8000-000000000002",
+              "name": "阿远"
+            },
+            "area_key": "grid-1",
+            "label": "金顶附近",
+            "center": {
+              "lat": 27.4,
+              "lon": 114.2
+            },
+            "sampled_at": "2026-12-13T02:00:00Z",
+            "expires_at": "2026-12-13T02:01:30Z"
+          }
+        ],
+        "revision": 7,
+        "server_time": "2026-12-13T02:00:00Z"
+      }
+    }
+  },
+  {
+    "operation": "teamUpdate",
+    "method": "PUT",
+    "path": "/api/v1/hiking/map-chat/teams/10000000-0000-4000-8000-000000000008/live/10000000-0000-4000-8000-000000000018/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000117"
+    },
+    "body": {
+      "generation": 3,
+      "seq": "19",
+      "sampled_at": "2026-12-13T02:00:00Z",
+      "member_revision": 8,
+      "point": {
+        "lon": 114.2,
+        "lat": 27.4
+      },
+      "accuracy_m": 10,
+      "progress": 0.4
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "accepted": true,
+        "expires_at": "2026-12-13T02:02:00Z",
+        "lease_until": "2026-12-13T02:10:00Z"
+      }
+    }
+  },
+  {
+    "operation": "direct",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/direct/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000118"
+    },
+    "body": {
+      "contact_token": "demo-card"
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "room_id": "10000000-0000-4000-8000-000000000050",
+        "title": "小林",
+        "type": "direct",
+        "state": "open",
+        "revision": 3,
+        "timezone": "Asia/Shanghai",
+        "capabilities": [
+          "read",
+          "friend_request"
+        ],
+        "visibility_revision": 4,
+        "server_time": "2026-12-13T02:00:00Z",
+        "peer": {
+          "contact_id": "10000000-0000-4000-8000-000000000051",
+          "author": {
+            "id": "10000000-0000-4000-8000-000000000052",
+            "name": "小林"
+          },
+          "relationship": "stranger",
+          "remaining": 0,
+          "reserved": 0,
+          "can_send": false,
+          "reason": "STRANGER_LIMIT_REACHED"
+        }
+      }
+    }
+  },
+  {
+    "operation": "send",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000050/messages/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000053"
+    },
+    "body": {
+      "client_message_id": "10000000-0000-4000-8000-000000000053",
+      "kind": "text",
+      "body": "第四条"
+    },
+    "status": 403,
+    "response": {
+      "code": -1,
+      "msg": "STRANGER_LIMIT_REACHED",
+      "data": {
+        "request_id": "req-0001"
+      }
+    }
+  }
+]

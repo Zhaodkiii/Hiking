@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from .guide import GuideInput
 from .geometry import normalize_geometry, normalize_segments
 
 
@@ -21,7 +22,11 @@ class DestinationProposalInput(DestinationInput):
         return normalize_geometry(value)
 
 
-class DraftInput(DestinationInput):
+class AdminDestinationInput(DestinationInput):
+    guide = GuideInput(required=False)
+
+
+class DraftInput(AdminDestinationInput):
     expected_revision = serializers.IntegerField(min_value=0, required=True)
     name = serializers.CharField(max_length=120, required=False)
     region_code = serializers.RegexField(r"^[A-Za-z0-9_-]+$", max_length=32, required=False)

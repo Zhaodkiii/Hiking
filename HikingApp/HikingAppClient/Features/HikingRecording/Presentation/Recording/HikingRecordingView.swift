@@ -26,6 +26,22 @@ enum HikingDrawer {
     }
 }
 
+// SwiftUI onAppear can run before the presenting full-screen cover has its final safe area.
+private struct RecordingPresentationReady: UIViewControllerRepresentable {
+    let ready: () -> Void
+
+    final class Observer: UIViewController {
+        var ready: (() -> Void)?
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            ready?()
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Observer { Observer() }
+    func updateUIViewController(_ controller: Observer, context: Context) { controller.ready = ready }
+}
+
 struct HikingRecordingView: View {
     @ObservedObject var session: HikingRecordingSession
     let onClose: () -> Void
@@ -34,6 +50,7 @@ struct HikingRecordingView: View {
     private static let middle = HikingDrawer.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawerHeight: CGFloat = 0
+    @State private var windowBottomInset: CGFloat = 0
     @State private var requestedRecoveryLocation = false
     private var previewingRecovery: Bool {
         session.restoredOnLaunch && session.phase == .paused && !requestedRecoveryLocation
@@ -66,11 +83,17 @@ struct HikingRecordingView: View {
     var body: some View {
         recordingMap
         .preferredColorScheme(.light)
+        .background {
+            RecordingPresentationReady {
+                guard !closing, !drawerOpen else { return }
+                detent = HikingDrawer.preferred(for: session.phase)
+                drawerOpen = true
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { windowBottomInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
         .onAppear {
-            closing = false
             updateMapMonitoring()
-            if !drawerOpen { detent = HikingDrawer.preferred(for: session.phase) }
-            drawerOpen = true
             updateScreen()
         }
         .sheet(isPresented: $drawerOpen, onDismiss: {
@@ -123,40 +146,61 @@ struct HikingRecordingView: View {
         }
     }
 
-    private var recordingDrawer: some View {
-        VStack(spacing: 0) {
-            if detent == Self.middle, let record = previewRecord {
-                referenceCard(record)
-            } else if detent == Self.middle, !session.canResume, let reference = session.publishedReference {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("参考线路 · 第 \(reference.versionNo) 版", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text(reference.title).font(.headline).lineLimit(2)
-                        }
-                        Spacer(minLength: 8)
-                        Button { session.selectReference(nil) } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                        }.accessibilityLabel("取消参考线路")
-                    }
-                    pill("开始记录", color: lime, labelColor: ink, id: "recording.start", action: start)
-                }.padding(.horizontal, 20)
-            } else if detent == Self.low {
-                compactCard
-            } else {
-                ScrollView {
-                    expandedContent.padding(.horizontal, 22).padding(.top, 4)
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var containerHeight: CGFloat = 0
+    private var miniHeight: CGFloat { max(dynamicType.isAccessibilitySize ? 104 : 72, containerHeight * 0.12) }
+    private var standardHeight: CGFloat { containerHeight * 0.30 }
+
+    private func publishedCard(_ reference: HikingPublishedReference) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("参考线路 · 第 \(reference.versionNo) 版", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(reference.title).font(.headline).lineLimit(2)
                 }
-                if session.canResume { Divider() }
-                footer
+                Spacer(minLength: 8)
+                Button { session.selectReference(nil) } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }.accessibilityLabel("取消参考线路")
             }
+            pill("开始记录", color: lime, labelColor: ink, id: "recording.start", action: start)
+        }.padding(.horizontal, 20)
+    }
+
+    private var recordingDrawer: some View {
+        GeometryReader { proxy in
+            let height = proxy.size.height
+            let compact = height < (miniHeight + 36)
+            let expanded = height > max(320, standardHeight + 50)
+            // A floating sheet may already sit above the home indicator. Apply only
+            // missing bottom clearance on the full-height sheet.
+            let missingInset = expanded ? max(0, windowBottomInset - proxy.safeAreaInsets.bottom) : 0
+            Group {
+                if compact {
+                    compactCard
+                } else if !expanded, let record = previewRecord {
+                    referenceCard(record)
+                } else if !expanded, !session.canResume, let reference = session.publishedReference {
+                    publishedCard(reference)
+                } else {
+                    ScrollView {
+                        expandedContent(expanded: expanded).padding(.horizontal, 22).padding(.top, 4)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        VStack(spacing: 0) {
+                            if session.canResume { Divider() }
+                            footer
+                        }
+                        .padding(.bottom, missingInset)
+                        .background(.white)
+                    }
+                }
+            }
+            .padding(.top, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .padding(.top, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { height in
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             if height > 0 { drawerHeight = height }
         }
         .presentationDetents([Self.low, Self.middle, .large], selection: $detent)
@@ -294,7 +338,7 @@ struct HikingRecordingView: View {
         }.padding(.horizontal, 18)
     }
 
-    private var expandedContent: some View {
+    private func expandedContent(expanded: Bool) -> some View {
         VStack(spacing: 16) {
             if session.canResume {
                 if session.phase == .paused {
@@ -310,7 +354,7 @@ struct HikingRecordingView: View {
                         }
                     }.font(.footnote).multilineTextAlignment(.center)
                 }
-                if detent == .large {
+                if expanded {
                     clock.font(.title2.weight(.semibold))
                     HStack {
                         stat(distance, "距离 · km", size: 44)
@@ -333,7 +377,7 @@ struct HikingRecordingView: View {
                 if session.recordsDiagnostics {
                     Button("停止并清除本次定位诊断") { session.clearDiagnostics() }
                 }
-                if detent == .large {
+                if expanded {
                     let speed = session.speedMetersPerSecond
                     let pace = speed.flatMap { $0 >= 0.05 ? duration(Int(1000 / $0)) : nil }
                     let sunset = session.location.flatMap { HikingDaylight.sunset(near: $0.coordinate, on: Date()) }
@@ -360,7 +404,7 @@ struct HikingRecordingView: View {
                 VStack(spacing: 2) {
                     row("figure.hiking", "活动类型", session.activity) { sheet = .activity }
                     row("map", "参考线路", session.publishedReference?.title ?? previewRecord?.activity ?? "选择") { sheet = .routes }
-                    if detent == .large {
+                    if expanded {
                         row("clock.arrow.circlepath", "本地徒步记录", "\(session.records.count)") { sheet = .history }
                         Toggle("记录时保持亮屏", isOn: $screenOn).padding(.vertical, 6)
                         Toggle("本次定位诊断", isOn: $session.recordsDiagnostics)

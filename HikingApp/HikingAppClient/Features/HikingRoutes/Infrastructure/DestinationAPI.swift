@@ -25,6 +25,10 @@ struct DestinationAPI {
         try await get("destinations/\(id)/", onCache: onCache)
     }
 
+    func forecast(_ id: String) async throws -> [HikingForecastDay] {
+        try await get("destinations/\(id)/forecast/")
+    }
+
     func routes(destination id: String, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
                 cursor: String? = nil, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
         try await get("destinations/\(id)/routes/", query: [

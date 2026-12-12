@@ -43,9 +43,13 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         let raw = CLLocation(latitude: 32.39, longitude: 119.374)
         let canvas = TrailMapCanvas()
         var following = false
+        let points = (0..<4).map { index in
+            HikingWaypoint(id: String(index), coordinate: raw.coordinate, title: "标记", note: "",
+                           createdAt: Date(timeIntervalSince1970: Double(index)), photoURL: nil, symbol: "leaf")
+        }
         let surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 220, location: raw,
                                       segments: [[raw.coordinate, .init(latitude: 32.391, longitude: 119.374)]],
-                                      reference: [], authorization: manager.authorizationStatus,
+                                      reference: [], waypoints: points, authorization: manager.authorizationStatus,
                                       makeCanvas: { canvas }, heading: 90, onHeadingFollow: { following = $0 },
                                       onRequestLocation: {}, onClose: {})
         let host = UIHostingController(rootView: surface)
@@ -66,6 +70,13 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         let marker = pin.convert(CGPoint(x: pin.bounds.midX, y: pin.bounds.midY), to: canvas)
         XCTAssertLessThan(hypot(track.x - marker.x, track.y - marker.y), 6)
         XCTAssertTrue(canvas.bounds.contains(marker))
+        let nearby = try XCTUnwrap(canvas.annotations.first { ($0.title ?? nil) == "附近 4 个沿途标记" })
+        let badge = try XCTUnwrap(canvas.view(for: nearby) as? MKMarkerAnnotationView)
+        XCTAssertEqual(badge.glyphText, "4")
+        XCTAssertFalse(badge.isHidden)
+        XCTAssertGreaterThan(badge.alpha, 0.5)
+        let badgeCenter = badge.convert(CGPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: canvas)
+        XCTAssertLessThan(badgeCenter.y, marker.y - 25)
         canvas.setUserTrackingMode(.none, animated: false)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertFalse(following)
@@ -157,6 +168,62 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
     }
 
     @MainActor private final class TestDelegate: NSObject, MKMapViewDelegate {}
+
+    @MainActor func testNearbyWaypointsStaySelectableAcrossZoomAndReturnToMap() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 402, height: 850))
+        let center = CLLocationCoordinate2D(latitude: 32.39, longitude: 119.374)
+        let layer = HikingMapWaypoints()
+        var selected: [String] = []
+        layer.onCluster = { selected = $0.map(\.id) }
+        layer.onSelect = { selected = [$0.id] }
+        let points = (0..<4).map { index in
+            HikingWaypoint(id: String(index), coordinate: center, title: "标记", note: "",
+                           createdAt: Date(timeIntervalSince1970: Double(index)), photoURL: nil, symbol: "leaf")
+        }
+        layer.draw(points, on: map, useWGS84: true)
+        for meters in [180.0, 1800, 180] {
+            map.setRegion(.init(center: center, latitudinalMeters: meters, longitudinalMeters: meters), animated: false)
+            layer.separateFromLocation(center, on: map)
+            layer.draw(points, on: map, useWGS84: true)
+            let group = try XCTUnwrap(map.annotations.first { ($0.title ?? nil) == "附近 4 个沿途标记" })
+            let marker = try XCTUnwrap(layer.view(for: group, on: map) as? MKMarkerAnnotationView)
+            XCTAssertEqual(marker.displayPriority, .required)
+            XCTAssertEqual(marker.glyphText, "4")
+            XCTAssertLessThan(marker.centerOffset.y, -40)
+            selected = []
+            layer.selectCluster(group, on: map)
+            XCTAssertEqual(selected, ["0", "1", "2", "3"])
+        }
+        layer.separateFromLocation(nil, on: map)
+        XCTAssertEqual(map.annotations.compactMap { $0 as? HikingWaypointAnnotation }.count, 4)
+        layer.draw([points[0]], on: map, useWGS84: true)
+        layer.separateFromLocation(center, on: map)
+        let single = try XCTUnwrap(map.annotations.first { ($0.title ?? nil) == "标记" })
+        layer.selectCluster(single, on: map)
+        XCTAssertEqual(selected, ["0"])
+        layer.draw([], on: map, useWGS84: true)
+        layer.separateFromLocation(nil, on: map)
+        XCTAssertFalse(map.annotations.contains { ($0.title ?? nil) == "标记" })
+    }
+
+    @MainActor func testResumeDoesNotRequestTwoTrackingAnimations() async throws {
+        let map = TrackingMap()
+        let delegate = TestDelegate()
+        map.delegate = delegate
+        let tracking = HikingMapTracking()
+        tracking.configure(map, authorization: .authorizedWhenInUse, animated: true, paused: true)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(map.requests.map { $0.0 }, [.follow])
+        tracking.configure(map, authorization: .authorizedWhenInUse, animated: true, paused: false)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(map.requests.map { $0.0 }, [.follow])
+        tracking.configure(map, authorization: .authorizedWhenInUse, animated: true, paused: true, preview: true)
+        try await Task.sleep(for: .milliseconds(100))
+        tracking.configure(map, authorization: .authorizedWhenInUse, animated: true, paused: false)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(map.showsUserLocation)
+        XCTAssertEqual(map.requests.map { $0.0 }, [.follow, .none])
+    }
 
     @MainActor func testNativeAnnotationAndTrackDatumCompatibility() {
         let raw = CLLocationCoordinate2D(latitude: 32.39, longitude: 119.374)

@@ -4,12 +4,12 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from backoffice.models import AdminPermission, AdminRole, AdminRolePermission, AdminUserRole
 from .geometry import Track, normalize_geometry
-from .models import Destination, DestinationAlias, DestinationRegionGrant
+from .models import Destination, DestinationAlias, DestinationRegionGrant, Route
 
 
 PUBLIC = "/api/v1/hiking/"
@@ -43,6 +43,74 @@ class HikingS3AcceptanceTests(TestCase):
         self.assertEqual(result.status_code, expected, result.content)
         self.assertEqual(result.json()["code"], 0, result.content)
         return result.json()["data"]
+
+    @override_settings(HIKING_GUIDE_IMAGE_HOSTS={"upload.wikimedia.org"})
+    def test_guide_publication_and_live_route_visibility(self):
+        call_command("seed_hiking_routes", "--demo", "--with-guide")
+        primary = Destination.objects.get(seed_key="demo-wugongshan")
+        path = f"{PUBLIC}destinations/{primary.uuid}/"
+        draft_url = f"{ADMIN}{primary.uuid}/draft/"
+
+        def current():
+            return self.payload(self.public_api.get(path))["guide"]
+
+        original = current()
+        self.assertEqual(len(original["photos"]), 3)
+        self.assertNotIn("guide", self.payload(self.public_api.get(f"{PUBLIC}destinations/"))["items"][0])
+        self.assertEqual(original["updates"][0]["date"], "2026-12-12")
+        summit = Route.objects.get(seed_key="demo-summit")
+        other = Route.objects.get(seed_key="demo-crossing")
+        guide = {"sights": [{"name": "山峰", "route_ids": [str(summit.uuid), str(other.uuid), str(uuid4())]}],
+                 "best_months": [10, 5, 5]}
+        payload = {"expected_revision": primary.draft_revision, "guide": guide}
+        self.assertEqual(self.reader_api.patch(draft_url, payload, format="json").status_code, 403)
+        saved = self.payload(self.operator_api.patch(draft_url, payload, format="json"))
+        self.assertEqual(saved["draft"]["guide"]["best_months"], [5, 10])
+        self.assertEqual(current(), original)
+
+        def publish_saved(saved):
+            token = self.preview(primary.uuid, saved["draft_revision"])
+            return self.publish(primary.uuid, self.publish_body(token, "更新地点导览"))
+
+        published = publish_saved(saved)
+        self.assertEqual(current()["sights"][0]["route_ids"], [str(summit.uuid)])
+        # A client that edits only the summary must not clear the published guide.
+        saved = self.payload(self.operator_api.patch(draft_url, {
+            "expected_revision": published["draft_revision"], "summary": "调整简介",
+        }, format="json"))
+        published = publish_saved(saved)
+        self.assertEqual(current()["best_months"], [5, 10])
+        Route.objects.filter(pk=summit.pk).update(status=Route.Status.WITHDRAWN)
+        self.assertEqual(current()["sights"][0]["route_ids"], [])
+        saved = self.payload(self.operator_api.patch(draft_url, {
+            "expected_revision": published["draft_revision"], "guide": {},
+        }, format="json"))
+        publish_saved(saved)
+        self.assertEqual(current(), {})
+
+    @override_settings(HIKING_GUIDE_IMAGE_HOSTS={"upload.wikimedia.org"})
+    def test_invalid_guide_does_not_create_draft(self):
+        call_command("seed_hiking_routes", "--demo")
+        row = Destination.objects.get(seed_key="demo-wugongshan")
+        for guide in [
+            {"photos": ["https://upload.wikimedia.org.evil.example/image.jpg"]},
+            {"photos": ["https://upload.wikimedia.org/image.jpg?signature=secret"]},
+            {"photos": ["http://upload.wikimedia.org/image.jpg"]},
+            {"sights": [{"name": "景观", "photo_url": "https://user@upload.wikimedia.org/private.jpg"}]},
+            {"sights": [{"name": "景观", "route_ids": ["bad"]}]},
+            {"services": [{"name": "停车场", "lon": 110}]},
+            {"services": [{"name": "停车场", "lon": 110, "lat": "NaN"}]},
+            {"best_months": [1, 13]},
+            {"bestMonths": [1]},
+            {"sights": [{"name": "重复"}, {"name": "重复"}]},
+            {"updates": [{"title": "公告", "date": "2026-02-29"}]},
+        ]:
+            with self.subTest(guide=guide):
+                response = self.operator_api.patch(f"{ADMIN}{row.uuid}/draft/", {
+                    "expected_revision": row.draft_revision, "guide": guide,
+                }, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+        self.assertIsNone(self.detail(row.uuid)["draft"])
 
     def test_admin_boundary_filter_is_optional(self):
         call_command("seed_hiking_routes", "--demo")

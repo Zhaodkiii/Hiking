@@ -68,6 +68,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
             .max { colors[$0, default: []].count < colors[$1, default: []].count }
         cluster.title = "\(members.count) 个沿途标记"
         marker.accessibilityLabel = cluster.title
+        marker.displayPriority = .required
         marker.glyphText = String(members.count)
         marker.canShowCallout = false
         return marker
@@ -128,11 +129,56 @@ private final class WaypointPhotoPin: MKAnnotationView {
     }
 }
 
+// Keep the original waypoint coordinates intact. A nearby group is displayed
+// separately from MapKit clustering so it cannot be suppressed by MKUserLocation.
+nonisolated private final class NearbyWaypointPin: MKPointAnnotation {
+    let members: [HikingWaypointAnnotation]
+
+    @MainActor init(_ members: [HikingWaypointAnnotation]) {
+        self.members = members
+        super.init()
+        coordinate = members[0].coordinate
+        title = members.count == 1 ? members[0].title : "附近 \(members.count) 个沿途标记"
+    }
+}
+
 @MainActor
 final class HikingMapWaypoints {
     var onSelect: ((HikingWaypoint) -> Void)?
     var onCluster: (([HikingWaypoint]) -> Void)?
     private var pins: [String: HikingWaypointAnnotation] = [:]
+    private var nearby: NearbyWaypointPin?
+
+    func separateFromLocation(_ coordinate: CLLocationCoordinate2D?, on map: MKMapView) {
+        guard !pins.isEmpty || nearby != nil else { return }
+        let previous = nearby?.members ?? []
+        let oldIDs = Set(previous.map { $0.waypoint.id })
+        var close: [HikingWaypointAnnotation] = []
+        if let coordinate, !map.bounds.isEmpty {
+            let center = map.convert(coordinate, toPointTo: map)
+            if map.bounds.contains(center) {
+                let area = map.convert(CGRect(x: center.x - 40, y: center.y - 40, width: 80, height: 80),
+                                       toRegionFrom: map)
+                close = pins.values.filter { pin in
+                    guard abs(pin.coordinate.latitude - area.center.latitude) <= area.span.latitudeDelta / 2 else { return false }
+                    let point = map.convert(pin.coordinate, toPointTo: map)
+                    let radius: CGFloat = oldIDs.contains(pin.waypoint.id) ? 40 : 32
+                    return hypot(point.x - center.x, point.y - center.y) <= radius
+                }.sorted { ($0.waypoint.createdAt, $0.waypoint.id) < ($1.waypoint.createdAt, $1.waypoint.id) }
+            }
+        }
+        guard !previous.elementsEqual(close, by: { $0 === $1 }) else { return }
+        let nextIDs = Set(close.map { $0.waypoint.id })
+        if let nearby { map.removeAnnotation(nearby) }
+        nearby = nil
+        map.addAnnotations(oldIDs.subtracting(nextIDs).compactMap { pins[$0] })
+        map.removeAnnotations(close.filter { !oldIDs.contains($0.waypoint.id) })
+        if !close.isEmpty {
+            let pin = NearbyWaypointPin(close)
+            nearby = pin
+            map.addAnnotation(pin)
+        }
+    }
 
     func draw(_ points: [HikingWaypoint], on map: MKMapView, useWGS84: Bool = false) {
         let ids = Set(points.map(\.id))
@@ -150,11 +196,27 @@ final class HikingMapWaypoints {
             }
             let pin = HikingWaypointAnnotation(point, useWGS84: useWGS84)
             pins[point.id] = pin
-            map.addAnnotation(pin)
+            if nearby?.members.contains(where: { $0.waypoint.id == point.id }) != true {
+                map.addAnnotation(pin)
+            }
         }
     }
 
     func view(for annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView? {
+        if let group = annotation as? NearbyWaypointPin {
+            let marker = map.dequeueReusableAnnotationView(withIdentifier: "nearby-waypoints") as? MKMarkerAnnotationView
+                ?? MKMarkerAnnotationView(annotation: group, reuseIdentifier: "nearby-waypoints")
+            marker.annotation = group
+            marker.displayPriority = .required
+            marker.centerOffset = CGPoint(x: 0, y: -55)
+            marker.titleVisibility = .hidden
+            marker.accessibilityLabel = group.title
+            let first = group.members[0].waypoint
+            marker.markerTintColor = HikingWaypointAnnotation.tint(for: first.symbol)
+            marker.glyphImage = group.members.count == 1 ? UIImage(systemName: first.symbol) : nil
+            marker.glyphText = group.members.count > 1 ? String(group.members.count) : nil
+            return marker
+        }
         if let pin = annotation as? HikingWaypointAnnotation { return pin.view(in: map) }
         if let cluster = annotation as? MKClusterAnnotation {
             return HikingWaypointAnnotation.clusterView(cluster, in: map)
@@ -163,6 +225,12 @@ final class HikingMapWaypoints {
     }
 
     func selectCluster(_ annotation: MKAnnotation?, on map: MKMapView) {
+        if let pin = annotation as? NearbyWaypointPin {
+            map.deselectAnnotation(pin, animated: false)
+            if pin.members.count == 1 { onSelect?(pin.members[0].waypoint) }
+            else { onCluster?(pin.members.map(\.waypoint)) }
+            return
+        }
         guard let cluster = annotation as? MKClusterAnnotation, let onCluster else { return }
         let members = HikingWaypointAnnotation.members(of: cluster)
         guard !members.isEmpty else { return }
