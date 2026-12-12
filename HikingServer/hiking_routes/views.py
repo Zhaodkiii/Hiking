@@ -200,7 +200,7 @@ class RouteDetail(PublicJSONView):
             version = get_object_or_404(versions, **lookup)
         else:
             version = get_object_or_404(s.route_queryset(), uuid=route_id).published_version
-        return success_response(s.route_data(version))
+        return success_response(s.route_data(version, include_elevation=True))
 
 
 class CandidateList(JSONView):

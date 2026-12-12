@@ -14,6 +14,22 @@ struct HikingSavedRecord: Identifiable {
     var ascentText: String { hasElevation ? "\(Int(ascentMeters.rounded())) m" : "—" }
     var descentText: String { hasElevation ? "\(Int(descentMeters.rounded())) m" : "—" }
     var movingSeconds: Int? = nil
+    var statsVersion = "1"
+}
+
+enum HikingPauseReason: String {
+    case user, permissionDenied, storageError, interrupted, imported, unknown
+
+    var title: String {
+        switch self {
+        case .user: "徒步已暂停"
+        case .permissionDenied: "定位权限不可用，已暂停"
+        case .storageError: "本地写入失败，已暂停"
+        case .interrupted: "上次录制中断，已恢复进度"
+        case .imported: "已载入 GPX 轨迹"
+        case .unknown: "已恢复未完成活动"
+        }
+    }
 }
 
 struct HikingTrackHeader {
@@ -30,6 +46,9 @@ struct HikingTrackHeader {
     var descent = 0.0
     var movingSeconds: Double? = 0
     var segment = 0
+    var statsVersion = "2"
+    // ended marks completion. For open activities nil means recording.
+    var pauseReason: HikingPauseReason?
 }
 
 struct HikingPlanRecordingContext: Codable, Equatable {

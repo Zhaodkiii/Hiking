@@ -179,7 +179,9 @@ def get_manifest_file(version):
     # Existing operator versions have geometry before the S4 migration. Build
     # their package on first request, then commit just one file index.
     points, photos = _copy_content(version)
-    assets, public_waypoints, public_photos = create_package(route_data(version), version.uuid, version.route.uuid, version.version_no, points, photos)
+    assets, public_waypoints, public_photos = create_package(
+        route_data(version, include_elevation=True), version.uuid, version.route.uuid, version.version_no, points, photos,
+    )
     with transaction.atomic():
         locked = RouteVersion.objects.select_for_update().get(pk=version.pk)
         manifest = locked.offline_files.filter(role="manifest").first()

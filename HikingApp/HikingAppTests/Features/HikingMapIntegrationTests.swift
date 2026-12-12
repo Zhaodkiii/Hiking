@@ -1,0 +1,256 @@
+import CoreLocation
+import MapKit
+import SwiftUI
+import SQLite3
+import UIKit
+import XCTest
+@testable import HikingApp
+
+nonisolated final class HikingMapIntegrationTests: XCTestCase {
+    // Simulate only the permission-dependent MapKit location service. Exercise the real
+    // SwiftUI view, delegate and annotation without changing system location permission.
+    @MainActor private final class TrackingMap: TrailMapCanvas {
+        var requests: [(MKUserTrackingMode, Bool)] = []
+        private var tracking = MKUserTrackingMode.none
+        private var visible = false
+        override var showsUserLocation: Bool {
+            get { visible }
+            set { visible = newValue }
+        }
+        override var userTrackingMode: MKUserTrackingMode {
+            get { tracking }
+            set { report(newValue) }
+        }
+        override func setUserTrackingMode(_ mode: MKUserTrackingMode, animated: Bool) {
+            requests.append((mode, animated))
+            report(mode)
+        }
+        func report(_ mode: MKUserTrackingMode) {
+            tracking = mode
+            delegate?.mapView?(self, didChange: mode, animated: true)
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    // Run on a simulator pre-authorized for Hiking with simctl location set 32.39,119.374.
+    @MainActor func testNativeMapKitWithSimulatedYangzhouFix() async throws {
+        let manager = CLLocationManager()
+        try XCTSkipUnless(HikingMapTracking.allowed(manager.authorizationStatus),
+                          "Requires a pre-authorized simulator with a Yangzhou fixture")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let raw = CLLocation(latitude: 32.39, longitude: 119.374)
+        let canvas = TrailMapCanvas()
+        var following = false
+        let surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 220, location: raw,
+                                      segments: [[raw.coordinate, .init(latitude: 32.391, longitude: 119.374)]],
+                                      reference: [], authorization: manager.authorizationStatus,
+                                      makeCanvas: { canvas }, heading: 90, onHeadingFollow: { following = $0 },
+                                      onRequestLocation: {}, onClose: {})
+        let host = UIHostingController(rootView: surface)
+        window.rootViewController = host
+        window.isHidden = false
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(100))
+            if canvas.userLocation.location != nil && canvas.camera.centerCoordinateDistance < 10_000 { break }
+        }
+        let native = try XCTUnwrap(canvas.userLocation.location)
+        try XCTSkipUnless(native.distance(from: raw) < 1000, "Set the simulator location to the Yangzhou fixture")
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(canvas.userTrackingMode, .follow)
+        XCTAssertTrue(following)
+        let pin = try XCTUnwrap(canvas.view(for: canvas.userLocation))
+        let line = try XCTUnwrap(canvas.overlays.compactMap { $0 as? MKPolyline }.first)
+        let track = canvas.convert(line.points()[0].coordinate, toPointTo: canvas)
+        let marker = pin.convert(CGPoint(x: pin.bounds.midX, y: pin.bounds.midY), to: canvas)
+        XCTAssertLessThan(hypot(track.x - marker.x, track.y - marker.y), 6)
+        XCTAssertTrue(canvas.bounds.contains(marker))
+        canvas.setUserTrackingMode(.none, animated: false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(following)
+        XCTAssertEqual(canvas.userTrackingMode, .none)
+    }
+    #endif
+
+    @MainActor func testFirstEntryFollowsNorthWithDirectionalBeam() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let fix = CLLocation(latitude: 32.39, longitude: 119.374)
+        let canvas = TrackingMap()
+        var compassActive = false
+        let surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 220,
+                                      location: fix, segments: [], reference: [], authorization: .authorizedWhenInUse,
+                                      makeCanvas: { canvas }, heading: 90,
+                                      onHeadingFollow: { compassActive = $0 },
+                                      onRequestLocation: { XCTFail("Already authorized") }, onClose: {})
+        let host = UIHostingController(rootView: surface)
+        window.rootViewController = host
+        window.isHidden = false
+        func findMap(_ view: UIView) -> MKMapView? {
+            if let map = view as? MKMapView { return map }
+            for child in view.subviews {
+                if let map = findMap(child) { return map }
+            }
+            return nil
+        }
+        for _ in 0..<50 where !compassActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let map = try XCTUnwrap(findMap(host.view))
+        XCTAssertTrue(map === canvas)
+        XCTAssertEqual(canvas.requests.map { $0.0 }, [.follow])
+        XCTAssertTrue(canvas.showsUserLocation)
+        XCTAssertTrue(compassActive)
+        let view = try XCTUnwrap(map.delegate?.mapView?(map, viewFor: map.userLocation) ?? nil)
+        let beam = try XCTUnwrap(view.layer.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
+        XCTAssertFalse(beam.isHidden)
+        XCTAssertEqual(beam.affineTransform().b, 1, accuracy: 0.01)
+        canvas.report(.none)
+        for _ in 0..<50 where compassActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(compassActive)
+        var refreshed = surface
+        refreshed.heading = 140
+        host.rootView = refreshed
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(canvas.requests.map { $0.0 }, [.follow])
+        XCTAssertEqual(canvas.userTrackingMode, .none)
+    }
+
+    @MainActor func testTrackingButtonCycleAndPermission() async throws {
+        let map = TrackingMap()
+        let tracking = HikingMapTracking()
+        let delegate = TestDelegate()
+        map.delegate = delegate
+        tracking.configure(map, authorization: .denied, animated: true)
+        await Task.yield()
+        tracking.select(.follow, animated: true)
+        XCTAssertFalse(map.showsUserLocation)
+        XCTAssertEqual(map.userTrackingMode, .none)
+        for status in [CLAuthorizationStatus.denied, .notDetermined, .restricted] {
+            XCTAssertEqual(HikingMapTracking.symbol(for: .follow, authorization: status), "location.slash")
+        }
+        tracking.configure(map, authorization: .authorizedAlways, animated: true)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(tracking.mode, .follow)
+        XCTAssertEqual(map.requests.last?.1, true)
+        for _ in 0..<2 {
+            for (expected, symbol) in [(MKUserTrackingMode.followWithHeading, "location.north.line.fill"),
+                                        (.none, "location"), (.follow, "location.fill")] {
+                tracking.select(tracking.mode.hikingButton.next, animated: true)
+                tracking.synchronize(map)
+                XCTAssertEqual(map.userTrackingMode, expected)
+                XCTAssertEqual(tracking.mode.hikingButton.symbol, symbol)
+                XCTAssertNotNil(UIImage(systemName: symbol))
+            }
+        }
+        map.report(.none)
+        tracking.synchronize(map)
+        XCTAssertEqual(tracking.mode.hikingButton.symbol, "location")
+        XCTAssertEqual(tracking.mode.hikingButton.next, .follow)
+        tracking.configure(map, authorization: .denied, animated: false)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(map.showsUserLocation)
+    }
+
+    @MainActor private final class TestDelegate: NSObject, MKMapViewDelegate {}
+
+    @MainActor func testNativeAnnotationAndTrackDatumCompatibility() {
+        let raw = CLLocationCoordinate2D(latitude: 32.39, longitude: 119.374)
+        let projected = HikingCoordinates.mapPoint(raw)
+        for native in [raw, projected] {
+            for offline in [true, false] {
+                let marker = HikingMapTracking.markerCoordinate(raw: raw, native: native, offline: offline)
+                let track = offline ? raw : projected
+                XCTAssertEqual(marker.latitude, track.latitude, accuracy: 1e-9)
+                XCTAssertEqual(marker.longitude, track.longitude, accuracy: 1e-9)
+            }
+        }
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.76)
+        XCTAssertEqual(HikingMapTracking.markerCoordinate(raw: tokyo, native: tokyo, offline: false).longitude,
+                       tokyo.longitude)
+    }
+
+    func testDreamHuaBoundaryAndCoordinateRoundTrip() {
+        let yangzhou = CLLocationCoordinate2D(latitude: 32.39, longitude: 119.374)
+        let display = HikingCoordinates.display(yangzhou)
+        XCTAssertEqual(display.latitude, 32.3881059503221, accuracy: 1e-9)
+        XCTAssertEqual(display.longitude, 119.379474190182, accuracy: 1e-9)
+        let raw = HikingCoordinates.wgs84(display, from: .gcj02)
+        XCTAssertEqual(raw.latitude, yangzhou.latitude, accuracy: 1e-8)
+        XCTAssertEqual(raw.longitude, yangzhou.longitude, accuracy: 1e-8)
+        XCTAssertEqual(HikingCoordinates.display(yangzhou, mapInput: .wgs84).longitude, yangzhou.longitude)
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.76)
+        XCTAssertEqual(HikingCoordinates.mapPoint(tokyo).longitude, tokyo.longitude)
+        XCTAssertEqual(HikingCoordinates.project([[yangzhou, tokyo, yangzhou]]).map(\.count), [1, 1, 1])
+    }
+
+    @MainActor func testMapCacheReplacesEditedMiddleAndDatum() throws {
+        let a = CLLocationCoordinate2D(latitude: 32.39, longitude: 119.374)
+        var b = a
+        b.longitude += 0.01
+        var cache = HikingProjectedLines()
+        XCTAssertTrue(cache.update([[a, b, a]]))
+        XCTAssertFalse(cache.update([[a, b, a]]))
+        b.longitude += 0.02
+        XCTAssertTrue(cache.update([[a, b, a]]))
+        XCTAssertEqual(cache.lines[0][1].longitude, HikingCoordinates.mapPoint(b).longitude)
+        XCTAssertTrue(cache.update([[a, b, a]], useWGS84: true))
+        XCTAssertEqual(cache.lines[0][1].longitude, b.longitude)
+        XCTAssertTrue(cache.update([]))
+        XCTAssertTrue(cache.lines.isEmpty)
+    }
+
+    @MainActor func testUnknownTimeDoesNotCreateExtremeSpeed() throws {
+        let start = HikingMapSample(timestamp: 1, altitude: 100)
+        XCTAssertEqual(try XCTUnwrap(start.speed(to: .init(timestamp: 11, altitude: 0), meters: 20)), 7.2, accuracy: 1e-8)
+        for time in [nil, 0, 1, 1.0.nextUp, 113] {
+            XCTAssertNil(start.speed(to: .init(timestamp: time, altitude: nil), meters: 10))
+        }
+        XCTAssertEqual(HikingMapMode.speed.band(nil), -1)
+        XCTAssertEqual(HikingMapMode.speed.band(7.2), 2)
+    }
+
+    @MainActor func testRasterImportAndFailedReplacementPreservePreviousFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("input.mbtiles")
+        let target = directory.appendingPathComponent("basemap.mbtiles")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let bytes = UIGraphicsImageRenderer(size: .init(width: 256, height: 256), format: format).pngData { _ in }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(source.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE tiles(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)", nil, nil, nil), SQLITE_OK)
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO tiles VALUES (2,0,3,?)", -1, &stmt, nil), SQLITE_OK)
+        bytes.withUnsafeBytes { buffer in
+            XCTAssertEqual(sqlite3_bind_blob(stmt, 1, buffer.baseAddress, Int32(buffer.count), nil), SQLITE_OK)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+            sqlite3_finalize(stmt)
+        }
+        sqlite3_close(db)
+        let tiles = try await HikingRasterTiles.install(from: source, destination: target)
+        XCTAssertEqual(tiles.minZoom, 2)
+        XCTAssertEqual(tiles.tileSize, 256)
+        let overlay = try HikingRasterOverlay(tiles: tiles)
+        let tile: Data? = await withCheckedContinuation { continuation in
+            overlay.loadTile(at: MKTileOverlayPath(x: 0, y: 0, z: 2, contentScaleFactor: 1)) { data, _ in
+                continuation.resume(returning: data)
+            }
+        }
+        XCTAssertEqual(tile, bytes)
+        let saved = try Data(contentsOf: target)
+        try Data("invalid".utf8).write(to: source)
+        do {
+            _ = try await HikingRasterTiles.install(from: source, destination: target)
+            XCTFail("Invalid MBTiles replaced the working archive")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: target), saved)
+        }
+    }
+}

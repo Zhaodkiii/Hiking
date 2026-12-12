@@ -1,0 +1,212 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Hiking track archive">
+  <metadata>
+    <name>喀拉峻－鲜花台至猎鹰台步道</name>
+    <desc>OSM 路网重建。鲜花台景交车站旁步道口 → 猎鹰台服务区。单程步道，景交车段未计入。</desc>
+    <link href="https://www.openstreetmap.org/way/1299428900">
+      <text>OSM 鲜花台步道</text>
+    </link>
+    <link href="https://www.openstreetmap.org/way/1299428902">
+      <text>OSM 猎鹰台步道</text>
+    </link>
+    <link href="https://travelnews.qunar.com/qa_strategy/yili-kalajun-travel-guide">
+      <text>景区步道说明</text>
+    </link>
+    <link href="https://www.openstreetmap.org/copyright">
+      <text>OpenStreetMap contributors · ODbL</text>
+    </link>
+    <link href="https://registry.opendata.aws/terrain-tiles/">
+      <text>Terrain Tiles 高程</text>
+    </link>
+  </metadata>
+  <trk>
+    <name>喀拉峻－鲜花台至猎鹰台步道</name>
+    <desc>OSM 路网重建。鲜花台景交车站旁步道口 → 猎鹰台服务区。单程步道，景交车段未计入。</desc>
+    <src>OSM 鲜花台步道</src>
+    <trkseg>
+      <trkpt lat="43.0359254" lon="82.1908998">
+        <ele>2535.1</ele>
+      </trkpt>
+      <trkpt lat="43.0358211" lon="82.1910816">
+        <ele>2534.2</ele>
+      </trkpt>
+      <trkpt lat="43.0356923" lon="82.1909110">
+        <ele>2536.1</ele>
+      </trkpt>
+      <trkpt lat="43.0349084" lon="82.1917135">
+        <ele>2534.6</ele>
+      </trkpt>
+      <trkpt lat="43.0346746" lon="82.1914020">
+        <ele>2537.7</ele>
+      </trkpt>
+      <trkpt lat="43.0341062" lon="82.1908006">
+        <ele>2550.9</ele>
+      </trkpt>
+      <trkpt lat="43.0325064" lon="82.1897756">
+        <ele>2573.1</ele>
+      </trkpt>
+      <trkpt lat="43.0319414" lon="82.1898747">
+        <ele>2576.3</ele>
+      </trkpt>
+      <trkpt lat="43.0312833" lon="82.1899002">
+        <ele>2574.2</ele>
+      </trkpt>
+      <trkpt lat="43.0305530" lon="82.1896144">
+        <ele>2566.4</ele>
+      </trkpt>
+      <trkpt lat="43.0304060" lon="82.1896767">
+        <ele>2565.0</ele>
+      </trkpt>
+      <trkpt lat="43.0293629" lon="82.1913358">
+        <ele>2562.3</ele>
+      </trkpt>
+      <trkpt lat="43.0292278" lon="82.1915549">
+        <ele>2563.1</ele>
+      </trkpt>
+      <trkpt lat="43.0291805" lon="82.1915853">
+        <ele>2563.0</ele>
+      </trkpt>
+      <trkpt lat="43.0289034" lon="82.1916501">
+        <ele>2562.2</ele>
+      </trkpt>
+      <trkpt lat="43.0276326" lon="82.1915199">
+        <ele>2556.5</ele>
+      </trkpt>
+      <trkpt lat="43.0267301" lon="82.1916161">
+        <ele>2549.8</ele>
+      </trkpt>
+      <trkpt lat="43.0260698" lon="82.1919248">
+        <ele>2546.5</ele>
+      </trkpt>
+      <trkpt lat="43.0257766" lon="82.1923417">
+        <ele>2538.5</ele>
+      </trkpt>
+      <trkpt lat="43.0256890" lon="82.1924995">
+        <ele>2533.7</ele>
+      </trkpt>
+      <trkpt lat="43.0255834" lon="82.1930516">
+        <ele>2521.5</ele>
+      </trkpt>
+      <trkpt lat="43.0258691" lon="82.1933235">
+        <ele>2523.1</ele>
+      </trkpt>
+      <trkpt lat="43.0264244" lon="82.1942981">
+        <ele>2508.9</ele>
+      </trkpt>
+      <trkpt lat="43.0265267" lon="82.1945870">
+        <ele>2506.7</ele>
+      </trkpt>
+      <trkpt lat="43.0262066" lon="82.1951101">
+        <ele>2505.2</ele>
+      </trkpt>
+      <trkpt lat="43.0256530" lon="82.1949428">
+        <ele>2508.4</ele>
+      </trkpt>
+      <trkpt lat="43.0254996" lon="82.1949641">
+        <ele>2509.7</ele>
+      </trkpt>
+      <trkpt lat="43.0252262" lon="82.1951709">
+        <ele>2516.0</ele>
+      </trkpt>
+      <trkpt lat="43.0246682" lon="82.1951922">
+        <ele>2524.8</ele>
+      </trkpt>
+      <trkpt lat="43.0244970" lon="82.1951009">
+        <ele>2525.3</ele>
+      </trkpt>
+      <trkpt lat="43.0235056" lon="82.1955633">
+        <ele>2540.4</ele>
+      </trkpt>
+      <trkpt lat="43.0220648" lon="82.1962352">
+        <ele>2559.3</ele>
+      </trkpt>
+      <trkpt lat="43.0220045" lon="82.1973173">
+        <ele>2557.3</ele>
+      </trkpt>
+      <trkpt lat="43.0221401" lon="82.1991267">
+        <ele>2550.4</ele>
+      </trkpt>
+      <trkpt lat="43.0220067" lon="82.1994490">
+        <ele>2546.0</ele>
+      </trkpt>
+      <trkpt lat="43.0214087" lon="82.2000299">
+        <ele>2527.4</ele>
+      </trkpt>
+      <trkpt lat="43.0213331" lon="82.2001941">
+        <ele>2523.2</ele>
+      </trkpt>
+      <trkpt lat="43.0213353" lon="82.2007992">
+        <ele>2518.5</ele>
+      </trkpt>
+      <trkpt lat="43.0212175" lon="82.2010182">
+        <ele>2514.9</ele>
+      </trkpt>
+      <trkpt lat="43.0201035" lon="82.2006787">
+        <ele>2496.6</ele>
+      </trkpt>
+      <trkpt lat="43.0199302" lon="82.2006259">
+        <ele>2494.0</ele>
+      </trkpt>
+      <trkpt lat="43.0196478" lon="82.2010030">
+        <ele>2485.4</ele>
+      </trkpt>
+      <trkpt lat="43.0195722" lon="82.2012615">
+        <ele>2483.9</ele>
+      </trkpt>
+      <trkpt lat="43.0185803" lon="82.2023539">
+        <ele>2469.8</ele>
+      </trkpt>
+      <trkpt lat="43.0168640" lon="82.2038056">
+        <ele>2459.8</ele>
+      </trkpt>
+      <trkpt lat="43.0159632" lon="82.2046921">
+        <ele>2463.8</ele>
+      </trkpt>
+      <trkpt lat="43.0143856" lon="82.2056178">
+        <ele>2475.3</ele>
+      </trkpt>
+      <trkpt lat="43.0127937" lon="82.2079579">
+        <ele>2481.5</ele>
+      </trkpt>
+      <trkpt lat="43.0117880" lon="82.2108391">
+        <ele>2494.7</ele>
+      </trkpt>
+      <trkpt lat="43.0107059" lon="82.2126903">
+        <ele>2503.3</ele>
+      </trkpt>
+      <trkpt lat="43.0103588" lon="82.2126903">
+        <ele>2504.1</ele>
+      </trkpt>
+      <trkpt lat="43.0102234" lon="82.2126901">
+        <ele>2504.4</ele>
+      </trkpt>
+      <trkpt lat="43.0087352" lon="82.2126874">
+        <ele>2511.1</ele>
+      </trkpt>
+      <trkpt lat="43.0076594" lon="82.2128895">
+        <ele>2502.9</ele>
+      </trkpt>
+      <trkpt lat="43.0076175" lon="82.2129512">
+        <ele>2502.3</ele>
+      </trkpt>
+      <trkpt lat="43.0070564" lon="82.2137780">
+        <ele>2496.6</ele>
+      </trkpt>
+      <trkpt lat="43.0066282" lon="82.2143358">
+        <ele>2499.4</ele>
+      </trkpt>
+      <trkpt lat="43.0065486" lon="82.2146431">
+        <ele>2501.4</ele>
+      </trkpt>
+      <trkpt lat="43.0072657" lon="82.2167217">
+        <ele>2509.0</ele>
+      </trkpt>
+      <trkpt lat="43.0072963" lon="82.2175674">
+        <ele>2513.1</ele>
+      </trkpt>
+      <trkpt lat="43.0070087" lon="82.2192657">
+        <ele>2515.8</ele>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>

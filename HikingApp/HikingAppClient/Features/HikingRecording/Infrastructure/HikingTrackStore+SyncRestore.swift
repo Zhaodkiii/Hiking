@@ -146,7 +146,7 @@ extension HikingTrackStore {
         cloudActivityFolder(owner: owner, activity: activity).appendingPathComponent(String(revision), isDirectory: true)
     }
 
-    private func cloudActivityFolder(owner: Int64, activity: UUID) -> URL {
+    func cloudActivityFolder(owner: Int64, activity: UUID) -> URL {
         directory.appendingPathComponent("CloudRestore", isDirectory: true)
             .appendingPathComponent(String(owner), isDirectory: true)
             .appendingPathComponent(activity.uuidString, isDirectory: true)
@@ -252,6 +252,7 @@ extension HikingTrackStore {
                       .number(revision.activeSeconds), .number(revision.distance), .number(revision.ascent ?? 0),
                       .number(revision.descent ?? 0), .number(Double(max(0, (track?.segments.count ?? 1) - 1))),
                       referenceID.map(Value.text) ?? .null, revision.movingSeconds.map(Value.number) ?? .null])
+            try execute("UPDATE hike SET stats_version=? WHERE id=?", [.text(revision.statsAlgorithmVersion), .text(recordID)])
             try savePlanContext(revision.planUUID.map {
                 HikingPlanRecordingContext(planID: $0, versionID: revision.referenceVersionID)
             }, activityID: recordID)
@@ -343,8 +344,6 @@ extension HikingTrackStore {
 
     func removeCloudActivity(_ id: UUID, revision: Int64, owner: Int64) throws -> HikingCloudImportResult {
         var removed = false
-        var markerFiles: [URL] = []
-        var folder: URL?
         try execute("BEGIN IMMEDIATE")
         do {
             let binding = try cloudBinding(id)
@@ -360,8 +359,6 @@ extension HikingTrackStore {
                     try execute("COMMIT")
                     return .conflict
                 }
-                markerFiles = try waypoints(for: local).compactMap(\.photoURL)
-                folder = photoFolder(for: local)
             }
             try setRemoteSyncWritesSuspended(true)
             if let local {
@@ -382,9 +379,8 @@ extension HikingTrackStore {
             try? execute("ROLLBACK")
             throw error
         }
-        for marker in markerFiles { try? FileManager.default.removeItem(at: marker) }
-        if let folder { try? FileManager.default.removeItem(at: folder) }
-        try? FileManager.default.removeItem(at: cloudActivityFolder(owner: owner, activity: id))
+        try? runPendingCleanup()
+        if !removed { try? FileManager.default.removeItem(at: cloudActivityFolder(owner: owner, activity: id)) }
         return removed ? .imported : .skipped
     }
 
@@ -398,18 +394,30 @@ extension HikingTrackStore {
 
     private func restoreCloudFixes(_ track: HikingRestoredTrack?, recordID: String, started: Date) throws {
         try execute("DELETE FROM fix WHERE hike=?", [.text(recordID)])
+        try execute("DELETE FROM hike_segment WHERE hike=?", [.text(recordID)])
+        try execute("DELETE FROM fix_measurement WHERE hike=?", [.text(recordID)])
         var last = -Double.infinity
         for (index, segment) in (track?.segments ?? []).enumerated() {
+            try execute("INSERT INTO hike_segment(hike,segment,file_id,start_reason) VALUES(?,?,?,?)",
+                        [.text(recordID), .number(Double(index)), .text(segment.id ?? "segment-\(index)"),
+                         .text(segment.start_reason ?? "legacy_unknown")])
             for point in segment.points {
-                let raw = cloudDate(point.time)?.timeIntervalSince1970 ?? started.timeIntervalSince1970
+                let sourceTime = cloudDate(point.time)?.timeIntervalSince1970
+                let raw = sourceTime ?? started.timeIntervalSince1970
                 // The legacy index has a timestamp primary key. Keep all verified
                 // points and file order even when measurements have equal timestamps.
                 let stamp = raw > last ? raw : last.nextUp
                 last = stamp
-                try execute("INSERT INTO fix VALUES (?,?,?,?,?,?,?,?)",
+                try execute("INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc) VALUES (?,?,?,?,?,?,?,?)",
                             [.text(recordID), .number(Double(index)), .number(stamp), .number(point.latitude),
                              .number(point.longitude), .number(point.altitude ?? 0),
                              .number(point.horizontalAccuracy ?? -1), .number(point.verticalAccuracy ?? -1)])
+                try execute("""
+                    INSERT INTO fix_measurement(hike,stamp,raw_stamp,speed,speed_accuracy,course,course_accuracy)
+                    VALUES(?,?,?,?,?,?,?)
+                    """, [.text(recordID), .number(stamp), sourceTime.map(Value.number) ?? .null,
+                          point.speed_mps.map(Value.number) ?? .null, point.speed_accuracy_mps.map(Value.number) ?? .null,
+                          point.course_deg.map(Value.number) ?? .null, point.course_accuracy_deg.map(Value.number) ?? .null])
             }
         }
     }
@@ -461,18 +469,24 @@ nonisolated private struct HikingRestoredTrack: Decodable, Sendable {
     }
 
     struct Segment: Decodable, Sendable {
+        let id: String?
+        let start_reason: String?
         let points: [Point]
     }
 
     struct Point: Decodable, Sendable {
         let time: String?
+        let speed_mps: Double?
+        let speed_accuracy_mps: Double?
+        let course_deg: Double?
+        let course_accuracy_deg: Double?
         let longitude: Double
         let latitude: Double
         let altitude: Double?
         let horizontalAccuracy: Double?
         let verticalAccuracy: Double?
         enum CodingKeys: String, CodingKey {
-            case time
+            case time, speed_mps, speed_accuracy_mps, course_deg, course_accuracy_deg
             case longitude = "lon"
             case latitude = "lat"
             case altitude = "altitude_m"

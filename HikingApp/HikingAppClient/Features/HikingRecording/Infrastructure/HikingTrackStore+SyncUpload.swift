@@ -81,7 +81,7 @@ extension HikingTrackStore {
             distance_m: cloud?.distance ?? record.distanceMeters,
             ascent_m: cloud == nil && record.hasElevation ? record.ascentMeters : cloud?.ascent,
             descent_m: cloud == nil && record.hasElevation ? record.descentMeters : cloud?.descent,
-            stats_algorithm_version: cloud?.statsAlgorithmVersion ?? "1", track_file_id: state.trackFileID,
+            stats_algorithm_version: cloud?.statsAlgorithmVersion ?? record.statsVersion, track_file_id: state.trackFileID,
             events_complete: cloud?.eventsComplete ?? false, events: cloud?.events,
             waypoint_ids: waypoints.map(\.id), attachment_ids: attachments.map(\.id) + retainedMarkerPhotos.map(\.id),
             review: rating

@@ -148,74 +148,41 @@ struct HikingRouteSaveActions: View {
     let api: DestinationAPI
     var selectRoute: ((HikingPublishedRoute) -> Void)?
     var repair = false
+    var inline = false
 
     @ObservedObject private var offline = HikingOfflineRouteStore.shared
-    @State private var favorite: Bool?
-    @State private var updatingFavorite = false
     @State private var preparing = false
     @State private var prepared: HikingOfflineRouteStore.Prepared?
     @State private var showsConfirmation = false
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !repair {
-                if api.accountID != nil {
-                    Button {
-                        Task { await toggleFavorite() }
-                    } label: {
-                        Label(favorite == true ? "取消收藏" : "收藏线路",
-                              systemImage: favorite == true ? "bookmark.fill" : "bookmark")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        VStack(alignment: .leading, spacing: 8) {
+            if inline {
+                HStack(spacing: 12) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("线路包")
+                            Text("第 \(route.versionNo) 版 · 轨迹、点位和缩略图")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "arrow.down.circle").frame(width: 24)
                     }
-                    .disabled(updatingFavorite)
-                } else {
-                    Label("登录后可收藏线路", systemImage: "bookmark")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    packageAction.buttonStyle(.plain)
                 }
-            }
-
-            if let progress = offline.progress(for: route, server: api.baseURL) {
-                ProgressView(value: progress.fraction) {
-                    Text("正在下载第 \(route.versionNo) 版")
-                } currentValueLabel: {
-                    Text(progress.fraction, format: .percent.precision(.fractionLength(0)))
-                }
-            } else if !repair, let package = offline.downloaded(route, server: api.baseURL) {
-                NavigationLink {
-                    HikingOfflineRouteView(api: api, package: package, selectRoute: selectRoute)
-                } label: {
-                    Label("打开已下载线路", systemImage: "checkmark.circle")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                .accessibilityIdentifier("hikingRoute.openDownloaded")
-            } else if preparing {
-                ProgressView("正在读取线路包…")
             } else {
-                Button {
-                    Task { await prepare() }
-                } label: {
-                    Label(repair ? "重新下载线路包" : "下载第 \(route.versionNo) 版",
-                          systemImage: "arrow.down.circle")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                .accessibilityIdentifier("hikingRoute.download")
+                packageAction.buttonStyle(.bordered)
+                Text("线路包保存轨迹、点位和附带的缩略图。下载后可单独导入本机栅格底图。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            Text("线路包保存轨迹、点位和附带的缩略图。离线底图未提供。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             if let error {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-        }
-        .buttonStyle(.bordered)
-        .task(id: FavoriteScope(account: api.accountID, route: route.id)) {
-            favorite = nil
-            if !repair, api.accountID != nil {
-                favorite = try? await api.isFavorite(route.id)
             }
         }
         .confirmationDialog("下载第 \(route.versionNo) 版", isPresented: $showsConfirmation, titleVisibility: .visible) {
@@ -230,23 +197,52 @@ struct HikingRouteSaveActions: View {
         }
     }
 
-    private struct FavoriteScope: Equatable {
-        let account: Int64?
-        let route: String
+    @ViewBuilder
+    private var packageAction: some View {
+        if let progress = offline.progress(for: route, server: api.baseURL) {
+            ProgressView(value: progress.fraction) {
+                Text(inline ? "正在下载" : "正在下载第 \(route.versionNo) 版")
+            } currentValueLabel: {
+                Text(progress.fraction, format: .percent.precision(.fractionLength(0)))
+            }
+            .font(.footnote)
+            .frame(maxWidth: inline ? 120 : .infinity)
+        } else if !repair, let package = offline.downloaded(route, server: api.baseURL) {
+            NavigationLink {
+                HikingOfflineRouteView(api: api, package: package, selectRoute: selectRoute)
+            } label: {
+                packageLabel("打开已下载线路", shortTitle: "打开", symbol: "checkmark.circle")
+            }
+            .accessibilityIdentifier("hikingRoute.openDownloaded")
+        } else if preparing {
+            if inline {
+                ProgressView().accessibilityLabel("正在读取线路包")
+            } else {
+                ProgressView("正在读取线路包…")
+            }
+        } else {
+            Button {
+                Task { await prepare() }
+            } label: {
+                packageLabel(repair ? "重新下载线路包" : "下载第 \(route.versionNo) 版",
+                             shortTitle: "下载", symbol: "arrow.down.circle")
+            }
+            .accessibilityIdentifier("hikingRoute.download")
+        }
     }
 
-    private func toggleFavorite() async {
-        guard !updatingFavorite else { return }
-        updatingFavorite = true
-        defer { updatingFavorite = false }
-        do {
-            let current: Bool
-            if let favorite { current = favorite } else { current = try await api.isFavorite(route.id) }
-            try await api.setFavorite(!current, routeID: route.id)
-            favorite = !current
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+    @ViewBuilder
+    private func packageLabel(_ title: String, shortTitle: String, symbol: String) -> some View {
+        if inline {
+            Text(shortTitle)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                .contentShape(Rectangle())
+                .accessibilityLabel(title)
+        } else {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
     }
 

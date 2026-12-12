@@ -19,6 +19,7 @@ struct HikingRoutePublicationView: View {
     @State private var loadedAccount: Int64?
     @State private var activity: HikingCloudActivityRevision?
     @State private var sourceLines: [[CLLocationCoordinate2D]] = []
+    @State private var sourceMarkers: [HikingWaypoint] = []
     @State private var mapID = UUID()
     @State private var isLoadingSource = false
     @State private var importing = false
@@ -177,10 +178,18 @@ struct HikingRoutePublicationView: View {
                     .disabled(sending)
                 }
             }
+            if case .gpx = initialSource, !sourceMarkers.isEmpty {
+                HikingGPXMarkerList(markers: sourceMarkers)
+                let count = (draft.input.includeGPXWaypoints ?? true) ? sourceMarkers.count : 0
+                LabeledContent("裁剪前拟公开航点", value: "\(count)")
+                if count > 100 {
+                    Text("超过 100 个公开航点，请关闭公开航点或精简文件。").foregroundStyle(.red)
+                }
+            }
             if isLoadingSource { ProgressView("正在读取轨迹…") }
             if let sourceError { Text(sourceError).foregroundStyle(.secondary) }
             if sourceLines.contains(where: { $0.count > 1 }) {
-                HikingSavedRouteMap(segments: sourceLines, waypoints: [], interactive: false,
+                HikingSavedRouteMap(segments: sourceLines, waypoints: sourceMarkers, interactive: false,
                                     onSelect: { _ in }, onCluster: { _ in })
                     .id(mapID)
                     .frame(height: 175)
@@ -273,7 +282,9 @@ struct HikingRoutePublicationView: View {
         else { return false }
         switch initialSource {
         case .activity: return activity != nil
-        case .gpx: return input.gpx != nil && sourceLines.contains { $0.count >= 2 }
+        case .gpx:
+            return input.gpx != nil && sourceLines.contains { $0.count >= 2 } &&
+                (input.includeGPXWaypoints == false || sourceMarkers.count <= 100)
         }
     }
 
@@ -283,6 +294,7 @@ struct HikingRoutePublicationView: View {
             draft = .init()
             activity = nil
             sourceLines = []
+            sourceMarkers = []
             preview = nil
             reviewing = false
             return
@@ -292,6 +304,7 @@ struct HikingRoutePublicationView: View {
         draft = .init()
         activity = nil
         sourceLines = []
+        sourceMarkers = []
         preview = nil
         publishedDetails = nil
         sourceError = nil
@@ -379,6 +392,7 @@ struct HikingRoutePublicationView: View {
     }
 
     private func showSource(_ source: HikingPublicationGPX) {
+        sourceMarkers = source.markers.enumerated().map { $0.element.waypoint(index: $0.offset) }
         sourceLines = source.segments.map { $0.compactMap(HikingGeometry.coordinate) }
         mapID = UUID()
     }
@@ -501,6 +515,7 @@ struct HikingRoutePublicationView: View {
             preview = nil
             publishedDetails = nil
             sourceLines = []
+            sourceMarkers = []
             routeWithdrawalKey = UUID()
             actionError = nil
             sourceError = nil

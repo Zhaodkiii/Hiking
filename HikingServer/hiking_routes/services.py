@@ -152,9 +152,9 @@ def published_routes():
     ).select_related("published_version", "destination").order_by("id")
 
 
-def route_data(version):
+def route_data(version, *, include_elevation=False):
     segments = version.geometry["coordinates"]
-    return {
+    data = {
         "id": str(version.route.uuid), "version_id": str(version.uuid), "version_no": version.version_no,
         "title": version.title, "description": version.description, "difficulty": version.difficulty,
         "distance_m": version.distance_m, "ascent_m": version.ascent_m,
@@ -166,6 +166,9 @@ def route_data(version):
         "assignment_origin": version.assignment_origin,
         "assignment_confirmed_at": version.assignment_confirmed_at.isoformat(),
     }
+    if include_elevation and version.elevation_profile:
+        data["elevation_profile"] = version.elevation_profile
+    return data
 
 
 def route_queryset(destination=None):
@@ -463,7 +466,7 @@ def reassign(route_uuid, user, values):
     if current.primary_destination_id == target.pk:
         return route_data(current)
     fields = ("title", "description", "difficulty", "route_type", "distance_m", "ascent_m", "estimated_duration_s",
-              "coverage", "geometry", "demo")
+              "coverage", "geometry", "elevation_profile", "demo")
     version = RouteVersion.objects.create(
         route=route, version_no=current.version_no + 1, primary_destination=target,
         assignment_boundary=target.active_boundary, assignment_note=values["reason"], assignment_confirmed_by=user,

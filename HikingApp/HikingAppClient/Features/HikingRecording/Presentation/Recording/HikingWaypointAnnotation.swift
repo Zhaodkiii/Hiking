@@ -3,10 +3,10 @@ import MapKit
 nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
     let waypoint: HikingWaypoint
 
-    @MainActor init(_ waypoint: HikingWaypoint) {
+    @MainActor init(_ waypoint: HikingWaypoint, useWGS84: Bool = false) {
         self.waypoint = waypoint
         super.init()
-        coordinate = waypoint.coordinate
+        coordinate = useWGS84 ? waypoint.coordinate : HikingCoordinates.mapPoint(waypoint.coordinate)
         title = waypoint.title
         subtitle = waypoint.note.isEmpty
             ? waypoint.createdAt.formatted(date: .omitted, time: .shortened)
@@ -134,13 +134,21 @@ final class HikingMapWaypoints {
     var onCluster: (([HikingWaypoint]) -> Void)?
     private var pins: [String: HikingWaypointAnnotation] = [:]
 
-    func draw(_ points: [HikingWaypoint], on map: MKMapView) {
+    func draw(_ points: [HikingWaypoint], on map: MKMapView, useWGS84: Bool = false) {
         let ids = Set(points.map(\.id))
         for id in Set(pins.keys).subtracting(ids) {
             if let pin = pins.removeValue(forKey: id) { map.removeAnnotation(pin) }
         }
-        for point in points where pins[point.id] == nil {
-            let pin = HikingWaypointAnnotation(point)
+        for point in points {
+            if let old = pins[point.id] {
+                let previous = old.waypoint
+                if previous.coordinate.latitude == point.coordinate.latitude,
+                   previous.coordinate.longitude == point.coordinate.longitude,
+                   previous.title == point.title, previous.note == point.note, previous.createdAt == point.createdAt,
+                   previous.symbol == point.symbol, previous.photoURL == point.photoURL { continue }
+                map.removeAnnotation(old)
+            }
+            let pin = HikingWaypointAnnotation(point, useWGS84: useWGS84)
             pins[point.id] = pin
             map.addAnnotation(pin)
         }

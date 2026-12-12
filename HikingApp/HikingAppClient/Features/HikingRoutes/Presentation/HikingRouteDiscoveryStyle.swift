@@ -115,33 +115,3 @@ struct HikingDiscoveryFilterSheet: View {
         .presentationDragIndicator(.visible)
     }
 }
-
-struct HikingDiscoveryMetricGrid: View {
-    let route: HikingPublishedRoute
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], spacing: 8) {
-            metric("距离", String(format: "%.1f km", route.distanceM / 1000), icon: "point.topleft.down.to.point.bottomright.curvepath")
-            metric("累计爬升", route.ascentM.map { "\(Int($0.rounded())) m" } ?? "—", icon: "arrow.up.right")
-            metric("预计用时", duration, icon: "clock")
-        }
-    }
-
-    private var duration: String {
-        guard let seconds = route.estimatedDurationS else { return "—" }
-        return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
-    }
-
-    private func metric(_ label: String, _ value: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Image(systemName: icon).font(.subheadline).foregroundStyle(HikingDiscoveryStyle.forest)
-                .accessibilityHidden(true)
-            Text(value).font(.headline.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
-        .padding(.horizontal, 12)
-        .background(HikingDiscoveryStyle.muted, in: .rect(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
-    }
-}

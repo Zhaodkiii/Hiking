@@ -3,6 +3,7 @@
 import bisect
 import gzip
 import json
+import math
 import re
 from io import BytesIO
 from uuid import NAMESPACE_URL, uuid5
@@ -17,6 +18,15 @@ from .geometry import coordinate, distance, MAX_TRACK_POINTS, normalize_segments
 
 _GPX_MAX_BYTES = 2 * 1024 * 1024
 _GPX_MAX_WAYPOINTS = 100
+_MAX_ELEVATION_SAMPLES = 512
+
+
+def _altitude(value):
+    try:
+        meters = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return meters if math.isfinite(meters) else None
 
 
 def activity_segments(content):
@@ -26,7 +36,8 @@ def activity_segments(content):
         if len(payload) > TRACK_EXPANDED_LIMIT:
             raise ValueError
         return [
-            (segment["id"], [(point["lon"], point["lat"]) for point in segment["points"]])
+            (segment["id"], [(point["lon"], point["lat"], _altitude(point.get("altitude_m")))
+                             for point in segment["points"]])
             for segment in json.loads(payload)["segments"]
         ]
     except (ValueError, OSError, EOFError, KeyError, TypeError, RecursionError) as exc:
@@ -55,7 +66,8 @@ def parse_publication_gpx(content, *, include_waypoints=True):
                 total_points += 1
                 if total_points > MAX_TRACK_POINTS:
                     raise APIError("ROUTE_TOO_MANY_POINTS", status_code=422)
-                points.append(coordinate((float(point.attrib["lon"]), float(point.attrib["lat"]))))
+                position = coordinate((float(point.attrib["lon"]), float(point.attrib["lat"])))
+                points.append((*position, _altitude(point.findtext(f"{namespace}ele"))))
             if points:
                 segments.append((str(len(segments) + 1), points))
         waypoints = []
@@ -88,30 +100,29 @@ def _point_at(segment, offsets, along):
 
 def crop_track(source, trim_start, trim_end):
     """Clip along traveled meters without creating edges across breaks."""
-    raw = [segment for _, segment in source]
-    # Retain source IDs across normalization and its date-line splits.
-    normalized_segments = normalize_segments(raw)
-    source_ids = []
-    for segment_id, points in source:
-        part_count = 1 + sum(abs(a[0] - b[0]) > 180 for a, b in zip(points, points[1:]))
-        source_ids.extend([segment_id] * part_count)
+    normalized = iter(normalize_segments([[point[:2] for point in points] for _, points in source]))
     prepared = []
     total = 0.0
-    segment_offsets = {}
-    for segment_id, segment in zip(source_ids, normalized_segments):
-        offsets = [0.0]
-        for first, second in zip(segment, segment[1:]):
-            offsets.append(offsets[-1] + distance(first, second))
-        if offsets[-1] > 0:
-            segment_offset = segment_offsets.get(segment_id, 0)
-            prepared.append((segment_id, segment, offsets, total, segment_offset))
-            segment_offsets[segment_id] = segment_offset + offsets[-1]
-            total += offsets[-1]
+    for segment_id, samples in source:
+        offset_in_source = 0.0
+        start_index = 0
+        # Normalization can split at the date line without inserting vertices.
+        while start_index < len(samples):
+            segment = next(normalized)
+            end_index = start_index + len(segment)
+            offsets = [0.0]
+            for first, second in zip(segment, segment[1:]):
+                offsets.append(offsets[-1] + distance(first, second))
+            if offsets[-1] > 0:
+                prepared.append((segment_id, segment, offsets, total, offset_in_source, samples[start_index:end_index]))
+                total += offsets[-1]
+                offset_in_source += offsets[-1]
+            start_index = end_index
     end = total - trim_end
     kept = []
     if end <= trim_start:
         raise APIError("TRIM_REMOVES_ROUTE", status_code=422)
-    for segment_id, segment, offsets, start, segment_offset in prepared:
+    for segment_id, segment, offsets, start, segment_offset, samples in prepared:
         segment_start = max(trim_start - start, 0)
         segment_end = min(end - start, offsets[-1])
         if segment_end <= segment_start:
@@ -122,8 +133,61 @@ def crop_track(source, trim_start, trim_end):
             "source_segment_id": segment_id, "source_start_m": segment_start + segment_offset,
             "source_end_m": segment_end + segment_offset,
             "points": points,
+            "elevation_profile": _retained_elevation(samples, offsets, segment_start, segment_end, start - trim_start),
         })
     return kept
+
+
+def _retained_elevation(samples, offsets, start, end, route_offset):
+    # Interpolated crop endpoints have no disclosed elevation. Publish only
+    # heights from source samples actually inside the retained interval.
+    runs = []
+    run = []
+    for sample, offset in zip(samples, offsets):
+        if offset < start or offset > end:
+            continue
+        altitude = sample[2] if len(sample) > 2 else None
+        if altitude is None:
+            if run:
+                runs.append(run)
+                run = []
+            continue
+        along = round(max(0.0, route_offset + offset), 3)
+        if not run or along > run[-1]["distance_m"]:
+            run.append({"distance_m": along, "altitude_m": altitude})
+    if run:
+        runs.append(run)
+    return runs
+
+
+def published_elevation_profile(retained):
+    """Return a bounded profile with distance, extrema and gaps retained."""
+    runs = [run for part in retained for run in part["elevation_profile"]]
+    sample_count = sum(map(len, runs))
+    if sample_count <= _MAX_ELEVATION_SAMPLES:
+        return runs
+
+    extremes = [(min(range(len(run)), key=lambda i: run[i]["altitude_m"]),
+                 max(range(len(run)), key=lambda i: run[i]["altitude_m"])) for run in runs]
+    lowest = min(range(len(runs)), key=lambda i: runs[i][extremes[i][0]]["altitude_m"])
+    highest = max(range(len(runs)), key=lambda i: runs[i][extremes[i][1]]["altitude_m"])
+    # Reserve endpoints and extrema, keeping the longest covered distances
+    # if the source is too fragmented to represent every segment.
+    candidates = sorted(range(len(runs)), key=lambda i: (i in (lowest, highest),
+                        runs[i][-1]["distance_m"] - runs[i][0]["distance_m"]), reverse=True)
+    selected = sorted(candidates[:_MAX_ELEVATION_SAMPLES // 4])
+    fixed = {i: {0, len(runs[i]) - 1, *extremes[i]} for i in selected}
+    remainder = _MAX_ELEVATION_SAMPLES - sum(map(len, fixed.values()))
+    variable = sum(len(runs[i]) - len(fixed[i]) for i in selected)
+    profile = []
+    for i in selected:
+        indexes = fixed[i]
+        optional = [j for j in range(len(runs[i])) if j not in indexes]
+        limit = min(len(optional), remainder * len(optional) // variable) if variable else 0
+        for rank in range(limit):
+            indexes.add(optional[(2 * rank + 1) * len(optional) // (2 * limit)])
+        profile.append([runs[i][j] for j in sorted(indexes)])
+    return profile
 
 
 def public_waypoint(item, retained, original):

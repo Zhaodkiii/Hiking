@@ -236,9 +236,17 @@ final class HikingCloudRestore {
     }
 
     @discardableResult
-    func restore() async throws -> Result {
+    func restore(retrying selected: UUID? = nil) async throws -> Result {
         try requireCurrentAccount()
         var result = Result()
+        // Snapshot the backlog before pulling. A newer revision or tombstone takes precedence.
+        let backlog = try store.restoreFailures(owner: owner)
+        if let selected {
+            if let item = backlog.first(where: { $0.id == selected }) {
+                try await restoreItem(item.id, revision: item.revision, into: &result)
+            }
+            return result
+        }
         do {
             try await pull(into: &result)
         } catch let error as HikingActivitySyncAPIError where error.status == 410 {
@@ -248,7 +256,37 @@ final class HikingCloudRestore {
             try store.resetCloudRestoreCursor(owner: owner)
             try await pull(into: &result)
         }
+        let remaining = try store.restoreFailures(owner: owner)
+        let previous = Dictionary(uniqueKeysWithValues: backlog.map { ($0.id, $0) })
+        for item in remaining where previous[item.id]?.revision == item.revision &&
+            previous[item.id]?.attempts == item.attempts {
+            try await restoreItem(item.id, revision: item.revision, into: &result)
+        }
         return result
+    }
+
+    private func restoreItem(_ id: UUID, revision: Int64, into result: inout Result) async throws {
+        do {
+            let outcome = try await restore(id, revision: revision)
+            try requireCurrentAccount()
+            record(outcome, into: &result)
+        } catch {
+            try requireCurrentAccount()
+            switch error {
+            case is CancellationError, is TrackStoreError, HikingOSSFileError.accountChanged,
+                 HikingOSSFileError.apiStatus(401), HikingOSSFileError.apiStatus(403):
+                throw error
+            case let apiError as HikingActivitySyncAPIError where [401, 403, 410].contains(apiError.status):
+                throw error
+            default:
+                break
+            }
+            let reason = (error as? HikingActivitySyncAPIError)?.status == 404
+                ? "活动版本或附件暂时不可用" : error.localizedDescription
+            try store.deferRestore(owner: owner, id: id, revision: revision, reason: reason)
+            return
+        }
+        try store.resolveRestore(owner: owner, id: id, through: revision)
     }
 
     private func pull(into result: inout Result) async throws {
@@ -263,7 +301,7 @@ final class HikingCloudRestore {
                     throw HikingOSSFileError.badResponse
                 }
                 for item in page.items {
-                    record(try await restore(item.activityID, revision: item.serverRevision), into: &result)
+                    try await restoreItem(item.activityID, revision: item.serverRevision, into: &result)
                 }
                 try requireCurrentAccount()
                 try store.saveCloudRestoreCursor(owner: owner, .init(
@@ -282,7 +320,7 @@ final class HikingCloudRestore {
             for item in page.changes {
                 switch item.kind {
                 case .upsert:
-                    record(try await restore(item.activityID, revision: item.revision), into: &result)
+                    try await restoreItem(item.activityID, revision: item.revision, into: &result)
                 case .delete:
                     if let attempted = try store.frozenActivityUpload(ownerID: owner, activityID: item.activityID),
                        attempted.deleteKey != nil, Int64(attempted.baseRevision) + 1 == item.revision {
@@ -293,6 +331,7 @@ final class HikingCloudRestore {
                         if outcome == .imported { result.removed += 1 }
                         if outcome == .conflict { result.conflicts += 1 }
                     }
+                    try store.resolveRestore(owner: owner, id: item.activityID, through: item.revision)
                 }
             }
             try requireCurrentAccount()
@@ -319,14 +358,7 @@ final class HikingCloudRestore {
             return .conflict
         }
 
-        let revision: HikingCloudActivityRevision
-        do {
-            revision = try await api.activityRevision(activityID: id, revision: serverRevision)
-        } catch let error as HikingActivitySyncAPIError where error.status == 404 {
-            // A tombstone may have landed after the fixed-watermark page was issued.
-            // The change feed will apply the exact deletion revision.
-            return .skipped
-        }
+        let revision = try await api.activityRevision(activityID: id, revision: serverRevision)
         try requireCurrentAccount()
         guard revision.activityID == id, revision.serverRevision == serverRevision else {
             throw HikingOSSFileError.badResponse
@@ -344,14 +376,10 @@ final class HikingCloudRestore {
         }
         guard revision.status == "finished" else { return .skipped }
         let downloadRoot = store.cloudRevisionFolder(owner: owner, activity: id, revision: serverRevision)
-        do {
-            let files = try await downloadFiles(revision, cache: downloadRoot)
-            let prepared = try await store.prepareCloudPhotos(revision, files: files, cache: downloadRoot)
-            try requireCurrentAccount()
-            return try await store.applyCloudRevision(revision, owner: owner, files: files, preparedPhotos: prepared)
-        } catch let error as HikingActivitySyncAPIError where error.status == 404 {
-            return .skipped
-        }
+        let files = try await downloadFiles(revision, cache: downloadRoot)
+        let prepared = try await store.prepareCloudPhotos(revision, files: files, cache: downloadRoot)
+        try requireCurrentAccount()
+        return try await store.applyCloudRevision(revision, owner: owner, files: files, preparedPhotos: prepared)
     }
 
     private func requireCurrentAccount() throws {

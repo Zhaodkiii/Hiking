@@ -17,18 +17,18 @@ struct HikingPlanMeetingPicker: View {
             MapReader { proxy in
                 Map(position: $position) {
                     if let selection {
-                        Marker("成员集合点", coordinate: selection)
+                        Marker("成员集合点", coordinate: HikingCoordinates.mapPoint(selection))
                             .tint(HikingHomeColor.pine)
                     }
                     if let route {
-                        ForEach(Array(route.lines.enumerated()), id: \.offset) { _, points in
+                        ForEach(Array(HikingCoordinates.project(route.lines).enumerated()), id: \.offset) { _, points in
                             MapPolyline(coordinates: points).stroke(HikingHomeColor.ink, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                         }
                     }
                 }
-                .onMapCameraChange(frequency: .onEnd) { center = $0.region.center }
+                .onMapCameraChange(frequency: .onEnd) { center = HikingCoordinates.fromMap($0.region.center) }
                 .onTapGesture { location in
-                    if let point = proxy.convert(location, from: .local) { selection = point }
+                    if let point = proxy.convert(location, from: .local) { selection = HikingCoordinates.fromMap(point) }
                 }
                 .mapControls {
                     MapCompass()
@@ -72,7 +72,7 @@ struct HikingPlanMeetingPicker: View {
                 selection = initial
                 if let focus = initial ?? hint ?? route?.lines.first?.first {
                     center = focus
-                    position = .region(MKCoordinateRegion(center: focus, latitudinalMeters: 3_000, longitudinalMeters: 3_000))
+                    position = .region(MKCoordinateRegion(center: HikingCoordinates.mapPoint(focus), latitudinalMeters: 3_000, longitudinalMeters: 3_000))
                 }
             }
         }

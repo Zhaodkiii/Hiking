@@ -24,7 +24,8 @@ struct HikingRouteBrowseMap: View {
                 Map(position: $camera) {
                     ForEach(mappedRoutes, id: \.versionId) { route in
                         let selected = route.versionId == selectedRoute?.versionId
-                        if let lines = route.geometry?.lines {
+                        if let source = route.geometry?.lines {
+                            let lines = HikingCoordinates.project(source)
                             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                                 if line.count >= 2 {
                                     MapPolyline(coordinates: line)

@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 import SQLite3
 
-private struct TrackStoreError: LocalizedError {
+nonisolated struct TrackStoreError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
@@ -12,8 +12,7 @@ final class HikingTrackStore {
     var cloudVisibilityOwner: Int64?
     var pendingPhotos: Set<UUID> = []
     private var db: OpaquePointer?
-    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    enum Value {
+    nonisolated enum Value: Sendable {
         case text(String), number(Double), null
     }
 
@@ -30,7 +29,7 @@ final class HikingTrackStore {
         try privateDirectory.setResourceValues(values)
         guard sqlite3_open(directory.appendingPathComponent("tracks.sqlite").path, &db) == SQLITE_OK
         else { throw error() }
-        sqlite3_busy_timeout(db, 2000)
+        sqlite3_busy_timeout(db, 100)
         try execute("PRAGMA foreign_keys = ON")
         try execute("PRAGMA journal_mode = WAL")
         try execute("""
@@ -41,8 +40,15 @@ final class HikingTrackStore {
             """)
         var columns = Set<String>()
         try query("PRAGMA table_info(hike)") { columns.insert(Self.text($0,1)) }
+        if !columns.contains("stats_version") {
+            try execute("ALTER TABLE hike ADD COLUMN stats_version TEXT NOT NULL DEFAULT '1'")
+        }
         if !columns.contains("moving_s") { try execute("ALTER TABLE hike ADD COLUMN moving_s REAL") }
         if !columns.contains("checkpoint_at") { try execute("ALTER TABLE hike ADD COLUMN checkpoint_at REAL") }
+        if !columns.contains("pause_reason") {
+            // Legacy rows have no reliable evidence of how recording stopped.
+            try execute("ALTER TABLE hike ADD COLUMN pause_reason TEXT DEFAULT 'unknown'")
+        }
         if !columns.contains("reference_id") {
             try execute("ALTER TABLE hike ADD COLUMN reference_id TEXT REFERENCES hike(id) ON DELETE SET NULL")
         }
@@ -55,11 +61,35 @@ final class HikingTrackStore {
             stamp REAL NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, altitude REAL NOT NULL,
             hacc REAL NOT NULL, vacc REAL NOT NULL, PRIMARY KEY(hike, stamp))
             """)
+        try execute("""
+            CREATE TABLE IF NOT EXISTS hike_segment (
+                hike TEXT NOT NULL REFERENCES hike(id) ON DELETE CASCADE,
+                segment INTEGER NOT NULL, file_id TEXT NOT NULL, start_reason TEXT NOT NULL,
+                PRIMARY KEY(hike, segment), UNIQUE(hike, file_id))
+            """)
+        try execute("""
+            CREATE TABLE IF NOT EXISTS fix_measurement (
+                hike TEXT NOT NULL, stamp REAL NOT NULL, raw_stamp REAL, speed REAL, speed_accuracy REAL,
+                course REAL, course_accuracy REAL, PRIMARY KEY(hike, stamp),
+                FOREIGN KEY (hike, stamp) REFERENCES fix(hike, stamp) ON DELETE CASCADE)
+            """)
+        try execute("""
+            CREATE TABLE IF NOT EXISTS hike_filter_summary (
+                hike TEXT NOT NULL REFERENCES hike(id) ON DELETE CASCADE, segment INTEGER NOT NULL,
+                reason TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(hike, segment, reason))
+            """)
+        try execute("""
+            CREATE TABLE IF NOT EXISTS hike_stats_history (
+                hike TEXT NOT NULL REFERENCES hike(id) ON DELETE CASCADE, updated_at REAL NOT NULL,
+                version TEXT NOT NULL, distance REAL NOT NULL, moving_s REAL, ascent REAL NOT NULL, descent REAL NOT NULL)
+            """)
         try installReviewStorage()
         try installDestinationStorage()
         try installWaypointStorage()
         try installActivityOutbox()
         try installCloudRestoreStorage()
+        try installCleanupQueue()
+        HikingFixJournal.prune(in: directory)
     }
 
     isolated deinit { sqlite3_close_v2(db) }
@@ -68,55 +98,36 @@ final class HikingTrackStore {
         TrackStoreError(message: String(cString: sqlite3_errmsg(db)))
     }
 
-    func query(_ sql: String, _ values: [Value] = [], row: (OpaquePointer) -> Void) throws {
-        var raw: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &raw, nil) == SQLITE_OK, let statement = raw else { throw error() }
-        defer { sqlite3_finalize(statement) }
-        for (offset, value) in values.enumerated() {
-            let index = Int32(offset + 1)
-            let code: Int32
-            switch value {
-            case let .text(text): code = sqlite3_bind_text(statement, index, text, -1, transient)
-            case let .number(number): code = sqlite3_bind_double(statement, index, number)
-            case .null: code = sqlite3_bind_null(statement, index)
-            }
-            guard code == SQLITE_OK else { throw error() }
-        }
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            row(statement)
-            status = sqlite3_step(statement)
-        }
-        guard status == SQLITE_DONE else { throw error() }
+    func query(_ sql: String, _ values: [Value] = [], row: (OpaquePointer) throws -> Void) throws {
+        try TrackSQL.query(db, sql, values, row: row)
     }
 
     func execute(_ sql: String, _ values: [Value] = []) throws { try query(sql, values) { _ in } }
 
-    func save(_ h: HikingTrackHeader, fixes: [(Int, CLLocation)] = [], updateCheckpoint: Bool = true, updateReference: Bool = false) throws {
+    func save(_ h: HikingTrackHeader, fixes: [(Int, CLLocation)] = [],
+              segmentReasons: [Int: String] = [:], counts: [Int: [String: Int]] = [:],
+              updateCheckpoint: Bool = true, updateReference: Bool = false) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             try execute("""
-                INSERT INTO hike (id,activity,route,started,ended,seconds,distance,ascent,descent,segment,reference_id,moving_s,checkpoint_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO hike (id,activity,route,started,ended,seconds,distance,ascent,descent,segment,reference_id,moving_s,checkpoint_at,stats_version,pause_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET activity=excluded.activity, route=excluded.route,
                 ended=excluded.ended, seconds=excluded.seconds, distance=excluded.distance,
                 ascent=excluded.ascent, descent=excluded.descent, segment=excluded.segment, reference_id=excluded.reference_id,
-                moving_s=excluded.moving_s, checkpoint_at=coalesce(excluded.checkpoint_at,hike.checkpoint_at)
+                pause_reason=excluded.pause_reason, stats_version=excluded.stats_version, moving_s=excluded.moving_s, checkpoint_at=coalesce(excluded.checkpoint_at,hike.checkpoint_at)
                 """, [.text(h.id), .text(h.activity), .number(h.referenceID == nil && h.publishedReference == nil ? 0 : 1),
                       .number(h.startedAt.timeIntervalSince1970), h.endedAt.map { .number($0.timeIntervalSince1970) } ?? .null,
                       .number(h.seconds), .number(h.distance), .number(h.ascent), .number(h.descent), .number(Double(h.segment)),
                       h.referenceID.map(Value.text) ?? .null, h.movingSeconds.map(Value.number) ?? .null,
-                      updateCheckpoint ? .number(Date().timeIntervalSince1970) : .null])
+                      updateCheckpoint ? .number(Date().timeIntervalSince1970) : .null, .text(h.statsVersion),
+                      h.endedAt == nil ? h.pauseReason.map { .text($0.rawValue) } ?? .null : .null])
             if updateReference {
                 let payload = try h.publishedReference.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
                 try execute("UPDATE hike SET published_reference=? WHERE id=?", [payload.map(Value.text) ?? .null, .text(h.id)])
             }
             if updateReference, let plan = h.plan { try savePlanContext(plan, activityID: h.id) }
-            for (segment, p) in fixes {
-                try execute("INSERT INTO fix VALUES (?,?,?,?,?,?,?,?)",
-                    [.text(h.id), .number(Double(segment)), .number(p.timestamp.timeIntervalSince1970),
-                     .number(p.coordinate.latitude), .number(p.coordinate.longitude),
-                     .number(p.altitude), .number(p.horizontalAccuracy), .number(p.verticalAccuracy)])
-            }
+            let samples = TrackSamples(id: h.id, fixes: fixes, segmentReasons: segmentReasons, counts: counts)
+            try samples.insert(into: db)
             try execute("COMMIT")
         } catch {
             try? execute("ROLLBACK")
@@ -128,7 +139,7 @@ final class HikingTrackStore {
 
     func unfinished() throws -> HikingTrackHeader? {
         var header: HikingTrackHeader?
-        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context FROM hike WHERE ended IS NULL") { s in
+        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context,stats_version,pause_reason FROM hike WHERE ended IS NULL") { s in
             let raw = sqlite3_column_type(s,10) == SQLITE_NULL ? nil : Self.text(s,10)
             let reference = raw.flatMap { try? JSONDecoder().decode(HikingPublishedReference.self, from: Data($0.utf8)) }
             let plan = sqlite3_column_type(s,11) == SQLITE_NULL ? nil :
@@ -137,9 +148,22 @@ final class HikingTrackStore {
                 referenceID: sqlite3_column_type(s,2) == SQLITE_NULL ? nil : Self.text(s,2),
                 publishedReference: reference, plan: plan, startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: sqlite3_column_double(s,4), distance: sqlite3_column_double(s,5), ascent: sqlite3_column_double(s,6),
-                descent: sqlite3_column_double(s,7), movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL ? nil : sqlite3_column_double(s,9), segment: Int(sqlite3_column_int(s,8)))
+                descent: sqlite3_column_double(s,7), movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL ? nil : sqlite3_column_double(s,9), segment: Int(sqlite3_column_int(s,8)), statsVersion: Self.text(s, 12),
+                pauseReason: sqlite3_column_type(s,13) == SQLITE_NULL ? nil : HikingPauseReason(rawValue: Self.text(s,13)) ?? .unknown)
         }
         return header
+    }
+
+    // Only a cold launch converts an open recording into an interrupted pause.
+    // Do not advance checkpoint_at or change the last durable elapsed time.
+    func recoverUnfinished() throws -> HikingTrackHeader? {
+        guard var open = try unfinished() else { return nil }
+        if open.pauseReason == nil {
+            try execute("UPDATE hike SET pause_reason='interrupted' WHERE id=? AND ended IS NULL AND pause_reason IS NULL",
+                        [.text(open.id)])
+            open.pauseReason = .interrupted
+        }
+        return open
     }
 
     func readPublishedReference(for id: String) throws -> HikingPublishedReference? {
@@ -207,7 +231,7 @@ final class HikingTrackStore {
         try query("""
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
             (SELECT count(*) FROM fix WHERE fix.hike=hike.id),
-            moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15)
+            moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15), stats_version
             FROM hike WHERE ended IS NOT NULL
             AND NOT EXISTS(SELECT 1 FROM hike_sync_activity sync WHERE sync.hike_id=hike.id COLLATE NOCASE
                 AND (sync.owner_id IS NOT ? OR sync.deleted=1))
@@ -218,24 +242,28 @@ final class HikingTrackStore {
                 seconds: Int(sqlite3_column_double(s,4)), distanceMeters: sqlite3_column_double(s,5),
                 ascentMeters: sqlite3_column_double(s,6), descentMeters: sqlite3_column_double(s,7), pointCount: Int(sqlite3_column_int64(s,8)),
                 hasElevation: sqlite3_column_int(s,10) != 0,
-                movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL || sqlite3_column_int64(s,8) < 2 ? nil : min(Int(sqlite3_column_double(s,4)), Int(sqlite3_column_double(s,9)))))
+                movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL || sqlite3_column_int64(s,8) < 2 ? nil : min(Int(sqlite3_column_double(s,4)), Int(sqlite3_column_double(s,9))),
+                statsVersion: Self.text(s,11)))
         }
         return result
     }
 
+    private static let noRecordedPoints = """
+        NOT EXISTS (SELECT 1 FROM fix f LEFT JOIN hike_segment s ON s.hike=f.hike AND s.segment=f.segment
+        WHERE f.hike=hike.id AND s.start_reason IS NOT 'imported')
+        """
+
+    func hasOnlyImportedPoints(_ id: String) throws -> Bool {
+        var result = false
+        try query("SELECT 1 FROM hike WHERE id=? AND ended IS NULL AND " + Self.noRecordedPoints, [.text(id)]) { _ in result = true }
+        return result
+    }
+
     func delete(_ id: String, discardUntracked: Bool = false) throws {
-        let markerPhotos = try waypoints(for: id).compactMap(\.photoURL)
-        let condition = discardUntracked ? "ended IS NULL AND NOT EXISTS (SELECT 1 FROM fix WHERE hike=?)" : "ended IS NOT NULL"
-        try execute("DELETE FROM hike WHERE id=? AND " + condition, discardUntracked ? [.text(id), .text(id)] : [.text(id)])
+        let condition = discardUntracked ? "ended IS NULL AND " + Self.noRecordedPoints : "ended IS NOT NULL"
+        try execute("DELETE FROM hike WHERE id=? AND " + condition, [.text(id)])
         guard sqlite3_changes(db) > 0 else { throw TrackStoreError(message: "活动状态已改变，请重新打开记录。") }
-        for url in markerPhotos { try? FileManager.default.removeItem(at: url) }
-        if let folder = photoFolder(for: id) {
-            try? FileManager.default.removeItem(at: folder)
-        }
-        if let activityID = UUID(uuidString: id) {
-            let files = directory.appendingPathComponent(HikingOSSFiles.directoryName, isDirectory: true)
-                .appendingPathComponent(activityID.uuidString, isDirectory: true)
-            try? FileManager.default.removeItem(at: files)
-        }
+        HikingFixJournal.clear(in: directory, activity: id)
+        try? runPendingCleanup()
     }
 }

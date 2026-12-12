@@ -178,6 +178,13 @@ struct HikingPublishedRoute: Codable, Identifiable {
         let boundaryRevisionId: String?
     }
     let assignmentOrigin: String?
+    var assignmentConfirmedAt: String? = nil
+    var elevationProfile: [[ElevationSample]]? = nil
+
+    struct ElevationSample: Codable {
+        let distanceM: Double
+        let altitudeM: Double
+    }
 
     var difficultyTitle: String { HikingRouteDifficulty(rawValue: difficulty)?.title ?? difficulty }
 
@@ -186,7 +193,8 @@ struct HikingPublishedRoute: Codable, Identifiable {
              difficulty: difficulty, distanceM: distanceM, ascentM: ascentM, estimatedDurationS: estimatedDurationS,
              coverage: coverage, destinationId: destinationId, destinationName: destinationName,
              startDistanceM: startDistanceM, routeType: routeType, geometry: geometry, demo: demo, evidence: evidence,
-             waypoints: waypoints, photos: photos, assignmentOrigin: assignmentOrigin)
+             waypoints: waypoints, photos: photos, assignmentOrigin: assignmentOrigin,
+             assignmentConfirmedAt: assignmentConfirmedAt, elevationProfile: elevationProfile)
     }
 }
 

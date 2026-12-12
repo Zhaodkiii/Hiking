@@ -1,5 +1,7 @@
 import CoreLocation
 import XCTest
+import SwiftUI
+import zlib
 @testable import HikingApp
 
 nonisolated final class HikingRecordingSessionTests: XCTestCase {
@@ -8,6 +10,114 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         override var authorizationStatus: CLAuthorizationStatus { permission }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
+    }
+
+    @MainActor func testDrawerFollowsSuccessfulPhaseTransitions() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        XCTAssertEqual(HikingDrawer.preferred(for: session.phase), .fraction(0.30))
+        manager.permission = .denied
+        session.start()
+        XCTAssertEqual(HikingDrawer.preferred(for: session.phase), HikingDrawer.standard)
+        manager.permission = .authorizedWhenInUse
+        session.start()
+        XCTAssertEqual(HikingDrawer.preferred(for: session.phase), HikingDrawer.mini)
+        session.pause()
+        XCTAssertEqual(HikingDrawer.preferred(for: session.phase), .large)
+        XCTAssertEqual(try session.store?.unfinished()?.pauseReason, .user)
+        session.resume()
+        XCTAssertNil(try session.store?.unfinished()?.pauseReason)
+        XCTAssertEqual(HikingDrawer.preferred(for: session.phase), HikingDrawer.mini)
+        manager.permission = .denied
+        session.locationManagerDidChangeAuthorization(manager)
+        XCTAssertEqual(try session.store?.unfinished()?.pauseReason, .permissionDenied)
+        XCTAssertNotNil(session.finish())
+        XCTAssertEqual(HikingDrawer.preferred(for: session.phase), HikingDrawer.standard)
+        XCTAssertFalse(HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory).consumeLaunchRecovery())
+    }
+
+    @MainActor func testInterruptedRecordingRestoresOnlyCommittedProgressAndResumesInNewSegment() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HikingTrackStore(directory: directory)
+        let old = Date().addingTimeInterval(-86400)
+        let header = HikingTrackHeader(activity: "徒步", startedAt: old, seconds: 90, distance: 123, ascent: 8)
+        let first = CLLocation(coordinate: .init(latitude: 32, longitude: 119), altitude: 2,
+                               horizontalAccuracy: 5, verticalAccuracy: 3, timestamp: old)
+        try store.save(header, fixes: [(0, first)], segmentReasons: [0: "start"])
+        try store.execute("UPDATE hike SET checkpoint_at=started+seconds")
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory, backgroundWrites: true)
+        XCTAssertEqual(session.phase, .paused)
+        XCTAssertEqual(session.pauseReason, .interrupted)
+        XCTAssertEqual(try store.unfinished()?.pauseReason, .interrupted)
+        XCTAssertEqual(session.recoveredCheckpoint?.timeIntervalSince1970 ?? 0, old.timeIntervalSince1970 + 90, accuracy: 0.001)
+        XCTAssertTrue(session.consumeLaunchRecovery())
+        XCTAssertFalse(session.consumeLaunchRecovery())
+        let point = CLLocation(latitude: 33, longitude: 120)
+        session.locationManager(manager, didUpdateLocations: [point])
+        XCTAssertEqual(session.segments.map(\.count), [1])
+        session.resume()
+        session.locationManager(manager, didUpdateLocations: [CLLocation(latitude: 33, longitude: 120)])
+        session.pause()
+        XCTAssertEqual(session.segments.map(\.count), [1, 1])
+        XCTAssertEqual(session.seconds, 90, accuracy: 1)
+        XCTAssertEqual(session.distanceMeters, 123)
+        XCTAssertEqual(session.ascentMeters, 8)
+        var reason = ""
+        try store.query("SELECT start_reason FROM hike_segment WHERE segment=1") {
+            reason = HikingTrackStore.text($0, 0)
+        }
+        XCTAssertEqual(reason, "app_recovered")
+        XCTAssertEqual(session.finish()?.id, header.id)
+        XCTAssertNil(try store.unfinished())
+    }
+
+    @MainActor func testRecoveryRespectsOwnerAndDoesNotReopenAfterManualDismissal() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let store = try XCTUnwrap(session.store)
+        store.setCloudVisibility(owner: 42)
+        try store.activateSyncOwner(42, includeExisting: false)
+        session.start()
+        session.pause()
+        let restored = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        XCTAssertEqual(restored.pauseReason, .user)
+        restored.store?.setCloudVisibility(owner: 43)
+        XCTAssertFalse(restored.consumeLaunchRecovery())
+        restored.resume()
+        XCTAssertEqual(restored.phase, .paused)
+        XCTAssertNil(restored.finish())
+        restored.store?.setCloudVisibility(owner: 42)
+        XCTAssertTrue(restored.consumeLaunchRecovery())
+        restored.dismissLaunchRecovery()
+        XCTAssertFalse(restored.consumeLaunchRecovery())
+        let checkpoint = try XCTUnwrap(restored.recoveredCheckpoint)
+        XCTAssertEqual(restored.finish()?.endedAt, checkpoint)
+    }
+
+    @MainActor func testPauseFlushesQueuedLocationsBeforeSaving() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory, backgroundWrites: true)
+        session.start()
+        let now = Date()
+        for index in 0..<2 {
+            let point = CLLocation(coordinate: .init(latitude: 32 + Double(index) * 0.00006, longitude: 119),
+                                   altitude: 10, horizontalAccuracy: 2, verticalAccuracy: 3,
+                                   timestamp: now.addingTimeInterval(Double(index)))
+            session.locationManager(manager, didUpdateLocations: [point])
+        }
+        session.pause()
+        session.finish()
+        let reopened = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let record = try XCTUnwrap(reopened.records.first)
+        XCTAssertEqual(record.pointCount, 2)
+        XCTAssertEqual(reopened.segments(for: record).first?.count, 2)
     }
 
     @MainActor func testFilteringPausingRecoveryAndDeletion() throws {
@@ -199,4 +309,100 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertNil(try reopened.destination(for: record.id))
     }
 
+}
+
+extension HikingRecordingSessionTests {
+    private func sample(_ seconds: Double, east: Double, altitude: Double = 10, precision: Double = 5) -> CLLocation {
+        CLLocation(coordinate: .init(latitude: 0, longitude: east / 111_319.490793),
+                   altitude: altitude, horizontalAccuracy: precision, verticalAccuracy: 2,
+                   timestamp: Date(timeIntervalSince1970: 1_800_000_000 + seconds))
+    }
+
+    @MainActor func testContinuousTravelAndMovingSecondsAreIndependentOfDeliveryBatches() {
+        for speed in [14.9, 15, 15.1, 20] {
+            let samples = (0...180).map { sample(Double($0), east: speed * Double($0)) }
+            for batchSize in [1, 10, samples.count] {
+                var filter = HikingFixFilter()
+                var header = HikingTrackHeader(activity: "徒步")
+                var accepted = 0
+                for index in stride(from: 0, to: samples.count, by: batchSize) {
+                    let batch = Array(samples[index..<min(index + batchSize, samples.count)])
+                    let output = filter.ingest(batch, from: .distantPast, now: .distantFuture, header: &header)
+                    accepted += output.fixes.count
+                }
+                XCTAssertEqual(accepted, 181)
+                XCTAssertEqual(header.segment, 0)
+                XCTAssertEqual(header.distance, speed * 180, accuracy: 0.1)
+                XCTAssertEqual(header.movingSeconds, 180)
+            }
+        }
+    }
+
+    @MainActor func testSpikeRejectionStaticFixesAndTrueLoss() {
+        var filter = HikingFixFilter()
+        var header = HikingTrackHeader(activity: "徒步")
+        let points = [sample(0, east: 0), sample(1, east: 500), sample(2, east: 0)] +
+            (3...180).map { sample(Double($0), east: Double($0 % 2)) } +
+            [sample(181, east: 5), sample(302, east: 400)]
+        let batch = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &header)
+        XCTAssertEqual(batch.fixes.map { $0.0 }, [0, 0, 1])
+        XCTAssertEqual(batch.reasons, [0: "start", 1: "signal_recovered"])
+        XCTAssertEqual(header.distance, 5, accuracy: 0.01)
+        XCTAssertEqual(header.movingSeconds, 0)
+        XCTAssertEqual(batch.counts[0]?["jump"], 1)
+    }
+
+    @MainActor func testHeightNoiseAndContinuousSlope() {
+        for heights in [[100, 100, 150, 100, 100], Array(100...130) + Array((100...129).reversed())] {
+            var header = HikingTrackHeader(activity: "徒步")
+            var filter = HikingFixFilter()
+            let points = heights.enumerated().map { index, altitude in
+                sample(Double(index), east: Double(index * 5), altitude: Double(altitude))
+            }
+            _ = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &header)
+            XCTAssertEqual(header.ascent, heights.count == 5 ? 0 : 30)
+            XCTAssertEqual(header.descent, heights.count == 5 ? 0 : 30)
+        }
+    }
+
+    @MainActor func testSamplingRetryCommitsExactlyOnceAndPreservesReasons() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        session.start()
+        let store = try XCTUnwrap(session.store)
+        try store.execute("CREATE TRIGGER fail_fix BEFORE INSERT ON fix BEGIN SELECT RAISE(ABORT,'busy'); END")
+        let first = CLLocation(latitude: 32.39, longitude: 119.37)
+        session.locationManager(manager, didUpdateLocations: [first])
+        XCTAssertEqual(session.phase, .paused)
+        XCTAssertTrue(session.segments.isEmpty)
+        XCTAssertEqual(try store.unfinished()?.pauseReason, .storageError)
+        try store.execute("DROP TRIGGER fail_fix")
+        session.resume()
+        session.locationManager(manager, didUpdateLocations: [CLLocation(latitude: 32.40, longitude: 119.37)])
+        session.pause()
+        let saved = try XCTUnwrap(session.finish())
+        XCTAssertEqual(saved.pointCount, 2)
+        XCTAssertEqual(saved.statsVersion, "2")
+        XCTAssertEqual(saved.distanceMeters, 0)
+        var reasons: [String] = []
+        try store.query("SELECT start_reason FROM hike_segment WHERE hike=? ORDER BY segment", [.text(saved.id)]) {
+            reasons.append(HikingTrackStore.text($0, 0))
+        }
+        XCTAssertEqual(reasons, ["start", "resume"])
+        let output = directory.appendingPathComponent("track.json.gz")
+        _ = try store.backupSources(recordID: saved.id, trackURL: output)
+        let stream = try XCTUnwrap(gzopen(output.path, "rb"))
+        defer { gzclose(stream) }
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        let count = bytes.withUnsafeMutableBytes { gzread(stream, $0.baseAddress, UInt32($0.count)) }
+        XCTAssertGreaterThan(count, 0)
+        let object = try JSONSerialization.jsonObject(with: Data(bytes.prefix(max(0, Int(count))))) as? [String: Any]
+        let segments = try XCTUnwrap(object?["segments"] as? [[String: Any]])
+        XCTAssertEqual(object?["coordinate_system"] as? String, "WGS84")
+        XCTAssertEqual(segments.compactMap { $0["start_reason"] as? String }, reasons)
+        XCTAssertEqual(Set(segments.compactMap { $0["id"] as? String }).count, 2)
+        XCTAssertTrue(segments.allSatisfy { ($0["points"] as? [[String: Any]])?.count == 1 })
+    }
 }

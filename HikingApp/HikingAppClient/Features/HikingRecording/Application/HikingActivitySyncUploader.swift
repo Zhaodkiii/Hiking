@@ -20,6 +20,8 @@ final class HikingActivitySyncUploader {
     private let files: HikingOSSFiles
     private let sourceAccount: () throws -> Int64
     private var active = Set<UUID>()
+    var activityChanged: ((Set<UUID>) -> Void)?
+    private struct SupersededByDeletion: Error {}
 
     init(
         store: HikingTrackStore, ownerID: Int64, api: any HikingActivityWriteAPI,
@@ -56,7 +58,7 @@ final class HikingActivitySyncUploader {
     func drain(ignoreBackoff: Bool = false) async {
         guard (try? requireAccount()) != nil,
               let ready = try? store.pendingActivitySync(ownerID: ownerID, dueOnly: !ignoreBackoff) else { return }
-        for state in ready {
+        for state in ready where state.deleted || !state.exceedsCapacity {
             if Task.isCancelled { return }
             guard let activityID = UUID(uuidString: state.recordID) else { continue }
             do {
@@ -71,7 +73,11 @@ final class HikingActivitySyncUploader {
     func flush(activityID: UUID) async throws {
         try requireAccount()
         guard active.insert(activityID).inserted else { throw HikingOSSFileError.busy }
-        defer { active.remove(activityID) }
+        activityChanged?(active)
+        defer {
+            active.remove(activityID)
+            activityChanged?(active)
+        }
         while let state = try store.pendingActivitySync(
             ownerID: ownerID, recordID: activityID.uuidString, dueOnly: false
         ).first {
@@ -79,13 +85,17 @@ final class HikingActivitySyncUploader {
             guard !state.hasConflict else { throw HikingActivitySyncError.conflict }
             do {
                 try await send(state, activityID: activityID)
+            } catch is SupersededByDeletion {
+                continue
             } catch {
                 if !Task.isCancelled, (try? sourceAccount()) == ownerID {
-                    let conflict = (error as? HikingActivitySyncAPIError)?.businessCode == "REVISION_CONFLICT"
+                    let conflict = (error as? HikingActivitySyncError) == .conflict
+                        || (error as? HikingActivitySyncAPIError)?.businessCode == "REVISION_CONFLICT"
                         || (error as? HikingActivitySyncAPIError)?.businessCode == "ACTIVITY_IDENTITY_CONFLICT"
                         || (error as? HikingActivitySyncAPIError)?.businessCode == "ACTIVITY_NOT_FOUND"
                     try? store.noteActivitySyncFailure(
                         state, message: conflict ? "cloud_revision_conflict" : error.localizedDescription,
+                        capacityExceeded: error is HikingTrackCapacityError,
                         retryAt: conflict ? nil : Date().addingTimeInterval(15)
                     )
                 }
@@ -103,10 +113,32 @@ final class HikingActivitySyncUploader {
         let directory = store.activityUploadJobFolder(ownerID: ownerID, activityID: activityID)
         let job: ActivityFrozenUpload
         if let existing = try store.frozenActivityUpload(ownerID: ownerID, activityID: activityID) {
-            job = existing
-            if job.localRevision <= state.ackedRevision {
+            if existing.localRevision <= state.ackedRevision {
                 try FileManager.default.removeItem(at: directory)
                 return
+            }
+            if state.deleted, existing.deleteKey == nil {
+                // Do not replay a frozen upload after the user has deleted the activity.
+                // A lost commit response can leave our own next revision on the server.
+                if let reader = api as? any HikingCloudRestoreAPI, let snapshot = existing.body?.snapshot_id {
+                    do {
+                        let next = Int64(existing.baseRevision) + 1
+                        let saved = try await reader.activityRevision(activityID: activityID, revision: next)
+                        try requireAccount()
+                        guard saved.activityID == activityID, saved.serverRevision == next,
+                              saved.snapshotID == snapshot else { throw HikingActivitySyncError.conflict }
+                        try store.acknowledgeActivitySync(
+                            state, revision: existing.localRevision, serverRevision: Int(next),
+                            objectRevisions: [:], trackFileID: saved.trackFileID
+                        )
+                        return
+                    } catch let error as HikingActivitySyncAPIError where error.status == 404 {
+                        try requireAccount()
+                    }
+                }
+                job = try freeze(state, activityID: activityID, directory: directory)
+            } else {
+                job = existing
             }
         } else {
             job = try freeze(state, activityID: activityID, directory: directory)
@@ -138,10 +170,17 @@ final class HikingActivitySyncUploader {
     private func submit(_ job: ActivityFrozenUpload, state: HikingActivitySyncState, directory: URL) async throws {
         guard let shell = job.shell, let body = job.body else { throw HikingActivitySyncError.invalidReceipt }
         let id = job.activityID
+        func validate() throws {
+            try requireAccount()
+            guard let current = try store.syncActivityState(recordID: state.recordID),
+                  current.ownerID == ownerID, current.isPending else { throw HikingActivitySyncError.conflict }
+            if current.deleted { throw SupersededByDeletion() }
+        }
+        try validate()
         if job.baseRevision == 0 {
             let key = try store.ensureActivityShellKey(state)
             let receipt = try await api.putShell(activityID: id, request: shell, key: key)
-            try requireAccount()
+            try validate()
             guard receipt.activity_id == id else { throw HikingActivitySyncError.invalidReceipt }
         }
 
@@ -149,7 +188,7 @@ final class HikingActivitySyncUploader {
             activityID: id, accountID: ownerID, sources: job.sources.map {
                 .init(fileID: $0.id, url: directory.appendingPathComponent($0.id.uuidString),
                       purpose: $0.purpose, mimeType: $0.mime, sizeBytes: $0.sizeBytes, sha256: $0.sha256)
-            }
+            }, validate: validate
         )
         let uploadedByID = Dictionary(uniqueKeysWithValues: uploaded.map { ($0.clientFileUUID, $0.fileID) })
         let trackFile = job.existingTrackFile ?? uploaded.first(where: { $0.purpose == "activity_track" })?.fileID
@@ -158,12 +197,12 @@ final class HikingActivitySyncUploader {
         var versions = state.objectRevisions.filter { retainedKeys.contains($0.key) }
 
         for waypoint in job.waypoints {
-            try requireAccount()
+            try validate()
             try await api.putWaypoint(activityID: id, waypointID: waypoint.id, request: waypoint.body, key: waypoint.key)
             versions[Self.objectKey("waypoint", waypoint.id)] = waypoint.body.object_revision + 1
         }
         for attachment in job.attachments {
-            try requireAccount()
+            try validate()
             guard let uploadedFile = attachment.existingFileID ?? uploadedByID[attachment.id] else {
                 throw HikingActivitySyncError.invalidReceipt
             }
@@ -176,7 +215,7 @@ final class HikingActivitySyncUploader {
             versions[Self.objectKey("attachment", attachment.id)] = attachment.objectRevision + 1
         }
 
-        try requireAccount()
+        try validate()
         var request = body
         request.track_file_id = trackFile
         let receipt = try await api.commit(activityID: id, request: request, key: job.commitKey)

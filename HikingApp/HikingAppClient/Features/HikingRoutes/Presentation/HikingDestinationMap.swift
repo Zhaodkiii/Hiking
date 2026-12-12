@@ -41,7 +41,7 @@ struct HikingDestinationMap: UIViewRepresentable {
             add(boundary, color: .systemTeal, on: map)
             add(comparison, color: .systemOrange, on: map)
             if let line {
-                for segment in line.lines where segment.count > 1 {
+                for segment in HikingCoordinates.project(line.lines) where segment.count > 1 {
                     let overlay = MKPolyline(coordinates: segment, count: segment.count)
                     map.addOverlay(overlay, level: .aboveRoads)
                 }
@@ -49,6 +49,7 @@ struct HikingDestinationMap: UIViewRepresentable {
                 if let end = line.lines.last?.last { addPin(end, title: "终点", on: map) }
             }
             if let center { addPin(center, title: "展示中心", on: map) }
+            let vertices = self.vertices.map(HikingCoordinates.mapPoint)
             if !vertices.isEmpty {
                 for index in issueEdges where vertices.indices.contains(index) {
                     let points = [vertices[index], vertices[(index + 1) % vertices.count]]
@@ -84,9 +85,9 @@ struct HikingDestinationMap: UIViewRepresentable {
 
     private func add(_ geometry: HikingGeometry?, color: UIColor, on map: MKMapView) {
         for rings in geometry?.polygons ?? [] {
-            guard let outer = rings.first?.compactMap(HikingGeometry.coordinate), outer.count >= 4 else { continue }
+            guard let outer = rings.first?.compactMap(HikingGeometry.coordinate).map(HikingCoordinates.mapPoint), outer.count >= 4 else { continue }
             let holes = rings.dropFirst().compactMap { ring -> MKPolygon? in
-                let points = ring.compactMap(HikingGeometry.coordinate)
+                let points = ring.compactMap(HikingGeometry.coordinate).map(HikingCoordinates.mapPoint)
                 return points.count >= 4 ? MKPolygon(coordinates: points, count: points.count) : nil
             }
             let polygon = MKPolygon(coordinates: outer, count: outer.count, interiorPolygons: holes)
@@ -97,7 +98,7 @@ struct HikingDestinationMap: UIViewRepresentable {
 
     private func addPin(_ coordinate: CLLocationCoordinate2D, title: String, on map: MKMapView) {
         let pin = MKPointAnnotation()
-        pin.coordinate = coordinate
+        pin.coordinate = HikingCoordinates.mapPoint(coordinate)
         pin.title = title
         map.addAnnotation(pin)
     }
@@ -130,7 +131,7 @@ struct HikingDestinationMap: UIViewRepresentable {
                 let anchor = map.convert($0.coordinate, toPointTo: map)
                 return hypot(anchor.x - position.x, anchor.y - position.y) < 18
             }
-            action(map.convert(position, toCoordinateFrom: map), hit?.index)
+            action(HikingCoordinates.fromMap(map.convert(position, toCoordinateFrom: map)), hit?.index)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -138,7 +139,7 @@ struct HikingDestinationMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            let value = mapView.centerCoordinate
+            let value = HikingCoordinates.fromMap(mapView.centerCoordinate)
             let update = configuration.onRegionCenter
             Task { @MainActor in update?(value) }
         }
@@ -159,7 +160,7 @@ struct HikingDestinationMap: UIViewRepresentable {
             guard let vertex = view.annotation as? VertexAnnotation else { return }
             if newState == .ending {
                 view.dragState = .none
-                configuration.onMove?(vertex.index, vertex.coordinate)
+                configuration.onMove?(vertex.index, HikingCoordinates.fromMap(vertex.coordinate))
             } else if newState == .canceling {
                 view.dragState = .none
             }

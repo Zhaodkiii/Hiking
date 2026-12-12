@@ -21,6 +21,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     @Published private(set) var waypoints: [HikingWaypoint] = []
     @Published private(set) var records: [HikingSavedRecord] = []
     @Published private(set) var location: CLLocation?
+    @Published private(set) var mapAuthorization: CLAuthorizationStatus
     @Published private(set) var heading: CLLocationDirection?
     @Published private(set) var locationMessage: String?
     @Published private(set) var segments: [[CLLocationCoordinate2D]] = []
@@ -64,11 +65,27 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private var baselineSeconds = 0.0
     private var acceptFrom = Date.distantFuture
     @Published private(set) var recoveredCheckpoint: Date?
+    private(set) var restoredOnLaunch = false
+    var pauseReason: HikingPauseReason? { header?.pauseReason }
+    private var pendingRecovery = false
+
+    func consumeLaunchRecovery() -> Bool {
+        guard pendingRecovery, phase == .paused, canShowActiveActivity else { return false }
+        pendingRecovery = false
+        return true
+    }
+
+    func dismissLaunchRecovery() { pendingRecovery = false }
     var needsLocationSettings: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
     private var referenceDeviation = HikingReferenceDeviation()
-    private var lastReliableFix: CLLocation?
-    private var previous: CLLocation?
-    private var altitudeAnchor: Double?
+    private var writer: HikingRecordingWriter?
+    private var pendingWrite: (id: UUID, complete: () -> Void)?
+    private var filter = HikingFixFilter()
+    private var failedBatch: (HikingTrackHeader, HikingFixFilter, HikingFixFilter.Batch)?
+    private var pointCount = 0
+    @Published var recordsDiagnostics = false
+    private var journal: HikingFixJournal?
+    @Published private(set) var capacityNotice: String?
     private var checkpointTask: Task<Void, Never>?
     private var pending: Request?
     private enum Request { case map, start, resume }
@@ -79,8 +96,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return baselineSeconds + Double(d.seconds) + Double(d.attoseconds) * 1e-18
     }
 
-    init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil) {
+    init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil, backgroundWrites: Bool = false) {
         manager = locationManager
+        mapAuthorization = locationManager.authorizationStatus
         liveActivity = HikingLiveActivityCoordinator(enabled: storeDirectory == nil)
         super.init()
         manager.delegate = self
@@ -91,22 +109,26 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         do {
             let database = try HikingTrackStore(directory: storeDirectory)
             store = database
+            if backgroundWrites { writer = HikingRecordingWriter(directory: database.directory) }
             records = try database.records()
-            if let open = try database.unfinished() {
+            if let open = try database.recoverUnfinished() {
                 activity = open.activity
                 publishedReference = open.publishedReference
                 referenceSegments = open.publishedReference?.geometry.lines ?? []
                 referenceRecordID = open.referenceID
                 if let ref = open.referenceID { referenceSegments = try database.segments(for: ref) }
                 segments = try database.segments(for: open.id)
+                pointCount = segments.reduce(0) { $0 + $1.count }
                 elevationProfile = try database.elevationProfile(for: open.id)
                 waypoints = try database.waypoints(for: open.id)
                 recoveredCheckpoint = try database.lastCheckpoint(for: open.id)
+                restoredOnLaunch = true
+                pendingRecovery = true
                 header = open
                 baselineSeconds = open.seconds
                 updateMetrics(open)
                 phase = .paused
-                locationMessage = "上次活动已恢复。继续记录将开启新轨迹段。"
+
             }
             liveActivity.restore(header)
         } catch { store = nil; storageError(error) }
@@ -148,7 +170,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func start() { guard phase == .ready else { return }; request(.start) }
-    func resume() { guard phase == .paused else { return }; request(.resume) }
+    func resume() { guard phase == .paused, canShowActiveActivity else { return }; request(.resume) }
 
     private func request(_ action: Request) {
         guard store != nil || action == .map else { locationMessage = "本地轨迹库无法打开，请检查可用空间并重新打开应用。"; return }
@@ -163,6 +185,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        mapAuthorization = manager.authorizationStatus
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse: activateRequest()
         case .denied, .restricted:
@@ -174,7 +197,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     private func permissionDenied() {
         pending = nil
-        if phase == .recording { pause() }
+        if phase == .recording { pause(reason: .permissionDenied) }
         location = nil
         updateLocationMonitoring()
         locationMessage = "定位权限不可用。请在系统设置中为 Hiking 开启使用期间定位。"
@@ -191,17 +214,26 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             return
         }
         guard let store else { return }
+        guard retryFailedBatch() else { return }
         var h = header ?? HikingTrackHeader(activity: activity, referenceID: referenceRecordID,
                                             publishedReference: publishedReference, plan: preparedPlan)
-        if action == .resume { h.segment += 1 }
+        if action == .resume {
+            guard canShowActiveActivity else { return }
+            h.segment += 1
+        }
+        h.pauseReason = nil
         do {
             try store.save(h, updateReference: action == .start)
             if action == .start { preparedPlan = nil; segments = []; baselineSeconds = 0; updateMetrics(h) }
+            let reason = action == .start ? "start" : restoredOnLaunch && pauseReason == .interrupted ? "app_recovered" : "resume"
+            filter = HikingFixFilter(firstReason: reason)
+            if action == .start, recordsDiagnostics {
+                journal = HikingFixJournal(directory: store.directory, activity: h.id)
+            }
             recoveredCheckpoint = nil
+            pendingRecovery = false
+            restoredOnLaunch = false
             header = h
-            lastReliableFix = nil
-            previous = nil
-            altitudeAnchor = nil
             runStart = .now
             acceptFrom = Date()
             referenceDeviation.resetObservations()
@@ -223,7 +255,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         } catch { storageError(error) }
     }
 
-    func pause() {
+    func pause() { pause(reason: .user) }
+
+    private func pause(reason: HikingPauseReason) {
+        finishPendingWrite()
         pending = nil
         guard phase == .recording, var h = header else { return }
         baselineSeconds = elapsed
@@ -233,21 +268,34 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         #if !targetEnvironment(macCatalyst)
         manager.allowsBackgroundLocationUpdates = false
         #endif
+        h.pauseReason = reason
+        h.seconds = baselineSeconds
+        header = h
         phase = .paused
         updateLocationMonitoring()
-        h.seconds = baselineSeconds
         liveActivity.update(h, running: false, elapsed: baselineSeconds, transition: true)
-        header = h
-        do { try store?.save(h) } catch { storageError(error) }
+        if failedBatch != nil {
+            // The failed samples remain in memory. Persist the last committed metrics only.
+            do { try store?.save(h) } catch { storageError(error) }
+            return
+        }
+        filter.stop(segment: h.segment)
+        do {
+            try store?.save(h, counts: filter.pendingCounts)
+            filter.acknowledgeCounts()
+        } catch {
+            header?.pauseReason = .storageError
+            storageError(error)
+        }
     }
 
-    @discardableResult func finish(atLastCheckpoint: Bool = false) -> HikingSavedRecord? {
-        guard phase == .paused, canShowActiveActivity, var h = header, let store else { return nil }
+    @discardableResult func finish(atLastCheckpoint: Bool = true) -> HikingSavedRecord? {
+        guard phase == .paused, canShowActiveActivity, retryFailedBatch(), var h = header, let store else { return nil }
         h.seconds = baselineSeconds
         h.activity = activity
         h.endedAt = atLastCheckpoint ? recoveredCheckpoint ?? Date() : Date()
         do {
-            try store.save(h)
+            try store.save(h, counts: filter.pendingCounts)
             liveActivity.finish(h)
             let saved = (try? store.records(matching: h.id).first) ?? HikingSavedRecord(id: h.id, activity: h.activity, startedAt: h.startedAt,
                 endedAt: h.endedAt ?? Date(), seconds: Int(h.seconds), distanceMeters: h.distance,
@@ -261,8 +309,13 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         } catch { storageError(error); return nil }
     }
 
+    var canDiscardUntrackedActivity: Bool {
+        guard phase == .paused, canShowActiveActivity, failedBatch == nil, let header, let store else { return false }
+        return segments.isEmpty || (try? store.hasOnlyImportedPoints(header.id)) == true
+    }
+
     func discardUntrackedActivity() -> Bool {
-        guard phase == .paused, segments.isEmpty, let header, let store else { return false }
+        guard canDiscardUntrackedActivity, let header, let store else { return false }
         do {
             try store.delete(header.id, discardUntracked: true)
             liveActivity.finish(header)
@@ -275,12 +328,17 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         pending = nil
         preparedPlan = nil
         recoveredCheckpoint = nil
-        lastReliableFix = nil
+        pendingRecovery = false
+        restoredOnLaunch = false
+        filter = HikingFixFilter()
+        failedBatch = nil
+        pointCount = 0
+        capacityNotice = nil
+        journal = nil
+        recordsDiagnostics = false
         header = nil
         baselineSeconds = 0
         phase = .ready
-        previous = nil
-        altitudeAnchor = nil
         segments = []
         waypoints = []
         elevationProfile = HikingElevationProfile()
@@ -294,6 +352,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func selectReference(_ record: HikingSavedRecord?) {
+        finishPendingWrite()
         guard let store else { return }
         do {
             let path = try record.map { try store.segments(for: $0.id) } ?? []
@@ -316,27 +375,54 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func selectPublishedReference(_ route: HikingPublishedRoute) -> Bool {
-        guard canShowActiveActivity, let store, route.demo != true, let geometry = route.geometry,
+        guard canShowActiveActivity, route.demo != true, let geometry = route.geometry,
               geometry.lines.contains(where: { $0.count >= 2 }) else { return false }
         let selected = HikingPublishedReference(id: route.id, versionId: route.versionId,
                                                 versionNo: route.versionNo, title: route.title, geometry: geometry)
         do {
-            if var h = header {
-                h.referenceID = nil
-                h.publishedReference = selected
-                h.seconds = elapsed
-                try store.save(h, updateCheckpoint: phase == .recording, updateReference: true)
-                header = h
-            }
-            referenceRecordID = nil
-            publishedReference = selected
-            referenceSegments = geometry.lines
-            if phase == .ready { preparedPlan = nil }
+            try selectGPXReference(selected)
             return true
         } catch {
             storageError(error)
             return false
         }
+    }
+
+    func selectGPXReference(_ reference: HikingPublishedReference) throws {
+        finishPendingWrite()
+        guard canShowActiveActivity, let store, reference.geometry.lines.contains(where: { $0.count >= 2 })
+        else { throw TrackStoreError(message: "无法设置这条参考线路。") }
+        if var h = header {
+            h.referenceID = nil
+            h.publishedReference = reference
+            h.seconds = elapsed
+            try store.save(h, updateCheckpoint: phase == .recording, updateReference: true)
+            header = h
+        }
+        referenceRecordID = nil
+        publishedReference = reference
+        referenceSegments = reference.geometry.lines
+        if phase == .ready { preparedPlan = nil }
+    }
+
+    func continueFromGPX(_ imported: HikingTrackHeader) throws {
+        guard phase == .ready, let store, let open = try store.unfinished(), open.id == imported.id else {
+            throw TrackStoreError(message: "请先结束当前活动。")
+        }
+        let path = try store.segments(for: open.id)
+        let profile = try store.elevationProfile(for: open.id)
+        let markers = try store.waypoints(for: open.id)
+        clearSession()
+        activity = open.activity
+        header = open
+        baselineSeconds = open.seconds
+        segments = path
+        pointCount = path.reduce(0) { $0 + $1.count }
+        elevationProfile = profile
+        waypoints = markers
+        updateMetrics(open)
+        phase = .paused
+        locationMessage = "已保留导入的线路，继续记录将开启新轨迹段。"
     }
 
     func prepareForPlan(_ plan: HikingPlanRecordingContext, route: HikingPublishedRoute?) -> Bool {
@@ -393,14 +479,16 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func checkpoint() {
-        guard var h = header else { return }
+        finishPendingWrite()
+        guard phase == .recording, var h = header else { return }
         liveActivity.update(h, running: true, elapsed: elapsed, transition: false)
         guard elapsed - h.seconds >= 14 else { return }
         h.seconds = elapsed
-        do { try store?.save(h); header = h } catch { pause(); storageError(error) }
+        do { try store?.save(h); header = h } catch { pause(reason: .storageError); storageError(error) }
     }
 
     private func savePreferences() {
+        finishPendingWrite()
         guard var h = header else { return }
         h.activity = activity
         h.referenceID = referenceRecordID
@@ -414,6 +502,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        finishPendingWrite()
         let now = Date()
         let usable = locations.filter {
             CLLocationCoordinate2DIsValid($0.coordinate) && $0.horizontalAccuracy >= 0 &&
@@ -431,65 +520,103 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             }
             if deviationStatus != referenceDeviation.status { deviationStatus = referenceDeviation.status }
         }
-        var observation = lastReliableFix
-        var last = previous
-        var anchor = altitudeAnchor
-        var accepted: [(Int, CLLocation)] = []
-        for point in usable where point.timestamp >= acceptFrom && point.horizontalAccuracy <= 50 {
-            if let observation, point.timestamp <= observation.timestamp { continue }
-            let observedInterval = observation.map { point.timestamp.timeIntervalSince($0.timestamp) }
-            observation = point
-            if let last {
-                let dt = point.timestamp.timeIntervalSince(last.timestamp)
-                guard dt > 0 else { continue }
-                let delta = point.distance(from: last)
-                if dt > 120 {
-                    h.segment += 1
-                    anchor = nil
-                } else {
-                    // Small jitter from stationary fixes must not accumulate into walking distance.
-                    let noise = max(3, min(12, min(last.horizontalAccuracy, point.horizontalAccuracy) * 0.5))
-                    guard delta >= noise, delta / dt < 15 else { continue }
-                    h.distance += delta
-                    if let observedInterval, observedInterval <= 30, delta / dt >= 0.3, h.movingSeconds != nil {
-                        h.movingSeconds? += observedInterval
-                    }
-                }
-            }
-            if point.verticalAccuracy >= 0, point.verticalAccuracy <= 15 {
-                if let base = anchor {
-                    let change = point.altitude - base
-                    if abs(change) >= 3 {
-                        h.ascent += max(change, 0)
-                        h.descent += max(-change, 0)
-                        anchor = point.altitude
-                    }
-                } else { anchor = point.altitude }
-            }
-            accepted.append((h.segment, point))
-            last = point
+        var candidate = filter
+        let batch = candidate.ingest(locations, from: acceptFrom, now: now, header: &h)
+        guard !batch.fixes.isEmpty || elapsed - h.seconds >= 15 else {
+            filter = candidate
+            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "observed", at: now)
+            return
         }
-        // Keep a bounded recovery checkpoint even during periods with stationary or rejected fixes.
-        lastReliableFix = observation
-        guard !accepted.isEmpty || elapsed - h.seconds >= 15 else { return }
         h.seconds = elapsed
-        do {
-            try store.save(h, fixes: accepted)
-            var existingSegment: Int? = previous == nil ? nil : header?.segment
-            for (segment, point) in accepted {
-                if segment != existingSegment || segments.isEmpty { segments.append([]); existingSegment = segment }
-                segments[segments.count - 1].append(point.coordinate)
-                elevationProfile.append(point, segment: segment)
+        if let writer {
+            let token = UUID()
+            let samples = TrackSamples(id: h.id, fixes: batch.fixes, segmentReasons: batch.reasons,
+                                       counts: candidate.pendingCounts)
+            let update = HikingRecordingWriter.Update(samples: samples, meters: h.distance,
+                ascent: h.ascent, descent: h.descent, seconds: h.seconds, moving: h.movingSeconds,
+                segment: h.segment, checkpoint: now.timeIntervalSince1970)
+            pendingWrite = (token, { [weak self] in
+                self?.commitResult(h, candidate, batch, locations: locations, at: now) {
+                    try writer.waitForCommit()
+                }
+            })
+            writer.submit(update) { [weak self] in
+                guard self?.pendingWrite?.id == token else { return }
+                self?.finishPendingWrite()
             }
-            header = h
-            previous = last
-            altitudeAnchor = anchor
-            updateMetrics(h)
-            liveActivity.update(h, running: true, elapsed: elapsed, transition: false)
+        } else {
+            commitResult(h, candidate, batch, locations: locations, at: now) {
+                try store.save(h, fixes: batch.fixes, segmentReasons: batch.reasons, counts: candidate.pendingCounts)
+            }
+        }
+    }
+
+    private func finishPendingWrite() {
+        let write = pendingWrite
+        pendingWrite = nil
+        write?.complete()
+    }
+
+    private func commitResult(_ h: HikingTrackHeader, _ candidate: HikingFixFilter,
+                              _ batch: HikingFixFilter.Batch, locations: [CLLocation], at now: Date,
+                              persist: () throws -> Void) {
+        do {
+            try persist()
+            publish(h, candidate, batch)
+            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "committed", at: now)
         } catch {
-            pause()
+            failedBatch = (h, candidate, batch)
+            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "failed", at: now)
+            pause(reason: .storageError)
             storageError(error)
         }
+    }
+
+    private func publish(_ h: HikingTrackHeader, _ candidate: HikingFixFilter, _ batch: HikingFixFilter.Batch) {
+        var existingSegment = filter.previous == nil ? nil : header?.segment
+        for (segment, point) in batch.fixes {
+            if segment != existingSegment || segments.isEmpty {
+                segments.append([])
+                existingSegment = segment
+            }
+            segments[segments.count - 1].append(point.coordinate)
+            elevationProfile.append(point, segment: segment)
+        }
+        pointCount += batch.fixes.count
+        if pointCount >= 140_000 || segments.count >= 3_600 {
+            capacityNotice = "轨迹接近单文件同步上限，请适时结束保存并分次记录。"
+        }
+        header = h
+        filter = candidate
+        filter.acknowledgeCounts()
+        updateMetrics(h)
+        liveActivity.update(h, running: phase == .recording, elapsed: elapsed, transition: false)
+    }
+
+    private func retryFailedBatch() -> Bool {
+        guard let (snapshot, candidate, batch) = failedBatch else { return true }
+        guard let store, var h = header else { return false }
+        h.distance = snapshot.distance
+        h.ascent = snapshot.ascent
+        h.descent = snapshot.descent
+        h.movingSeconds = snapshot.movingSeconds
+        h.segment = snapshot.segment
+        do {
+            try store.save(h, fixes: batch.fixes, segmentReasons: batch.reasons, counts: candidate.pendingCounts)
+            publish(h, candidate, batch)
+            journal?.record([], decisions: batch.decisions, segment: h.segment, outcome: "retried", at: Date())
+            failedBatch = nil
+            return true
+        } catch {
+            storageError(error)
+            return false
+        }
+    }
+
+    func clearDiagnostics() {
+        recordsDiagnostics = false
+        journal = nil
+        if let id = header?.id, let store { HikingFixJournal.clear(in: store.directory, activity: id) }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

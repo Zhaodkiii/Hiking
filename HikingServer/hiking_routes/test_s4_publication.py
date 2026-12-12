@@ -133,7 +133,8 @@ class UserRoutePublicationTests(APITestCase):
         source_points = ((0, [114, 114.001, 114.002]), (1, [114.01, 114.011, 114.012]))
         segments = [{
             "id": str(index), "start_reason": "start" if index == 0 else "resume", "points": [
-                {"seq": i, "lon": lon, "lat": 27, "time": "2026-12-10T00:00:00Z"}
+                {"seq": i, "lon": lon, "lat": 27, "time": "2026-12-10T00:00:00Z",
+                 "altitude_m": 9999 if index == 0 and i == 0 else 200 + 10 * index + i}
                 for i, lon in enumerate(values)
             ],
         } for index, values in source_points]
@@ -178,6 +179,8 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(self.publish(preview, self.other).status_code, 404)
         key = str(uuid4())
         route = self.data(self.publish(preview, key=key), 201)
+        self.assertEqual([[sample["altitude_m"] for sample in run] for run in route["elevation_profile"]],
+                         [[201, 202], [210, 211, 212]])
         UserRoutePreview.objects.filter(uuid=preview["preview_id"]).update(expires_at=timezone.now())
         self.assertEqual(self.data(self.publish(preview, key=key), 201), route)
         manifest, files = self.assert_manifest(route)
@@ -228,6 +231,41 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(offline, route["waypoints"])
         self.assertEqual((offline[0]["lon"], offline[0]["lat"], offline[0]["description"]), (114.004, 27, "向北上山"))
         self.assertEqual(len(route["geometry"]["coordinates"]), 2)
+
+    def test_gpx_elevation_preserves_gaps_and_never_publishes_cropped_samples(self):
+        gpx = """
+            <gpx xmlns="http://www.topografix.com/GPX/1/1"><trk>
+              <trkseg>
+                <trkpt lon="114" lat="27"><ele>9988</ele></trkpt>
+                <trkpt lon="114.001" lat="27"><ele>101</ele></trkpt>
+                <trkpt lon="114.002" lat="27"><ele>102</ele></trkpt>
+                <trkpt lon="114.003" lat="27"><ele>NaN</ele></trkpt>
+                <trkpt lon="114.004" lat="27"><ele>104</ele></trkpt>
+                <trkpt lon="114.005" lat="27"><ele>105</ele></trkpt>
+              </trkseg><trkseg>
+                <trkpt lon="114.01" lat="27"><ele>201</ele></trkpt>
+                <trkpt lon="114.011" lat="27"><ele>202</ele></trkpt>
+                <trkpt lon="114.012" lat="27"><ele>9998</ele></trkpt>
+              </trkseg>
+            </trk></gpx>
+        """
+        preview = self.data(self.preview(gpx=gpx, trim_start_m=45, trim_end_m=45), 201)
+        profile = preview["elevation_profile"]
+        self.assertEqual([[sample["altitude_m"] for sample in run] for run in profile],
+                         [[101, 102], [104, 105], [201, 202]])
+        distances = [sample["distance_m"] for run in profile for sample in run]
+        self.assertEqual(sorted(distances), distances)
+        self.assertGreater(distances[0], 0)
+        self.assertLess(distances[-1], preview["distance_m"])
+        route = self.data(self.publish(preview), 201)
+        detail = self.data(self.anonymous.get(BASE + f"routes/{route['id']}/versions/1/"))
+        manifest, files = self.assert_manifest(route)
+        for payload in (route, detail, manifest["route"]):
+            self.assertEqual(payload["elevation_profile"], profile)
+        self.assertNotIn("elevation_profile", self.data(self.anonymous.get(BASE + "routes/"))["items"][0])
+        track = json.loads(files["track.geojson"])
+        self.assertTrue(all(len(point) == 2 for feature in track["features"]
+                            for point in feature["geometry"]["coordinates"]))
 
     def test_version_is_pinned_and_withdrawal_revokes_new_download_links(self):
         old = self.data(self.publish(self.data(self.preview(), 201)), 201)

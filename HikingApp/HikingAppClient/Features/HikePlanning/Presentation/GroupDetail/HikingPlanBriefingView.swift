@@ -207,9 +207,9 @@ struct HikingPlanBriefingView: View {
                     Label(emergency, systemImage: "phone")
                 }
                 if let lon = meeting.lon, let lat = meeting.lat, let coordinate = HikingGeometry.coordinate([lon, lat]) {
-                    Map(initialPosition: .region(.init(center: coordinate, latitudinalMeters: 1000, longitudinalMeters: 1000)),
+                    Map(initialPosition: .region(.init(center: HikingCoordinates.mapPoint(coordinate), latitudinalMeters: 1000, longitudinalMeters: 1000)),
                         interactionModes: [.pan, .zoom]) {
-                        Marker("集合点", coordinate: coordinate)
+                        Marker("集合点", coordinate: HikingCoordinates.mapPoint(coordinate))
                     }
                     .mapStyle(.standard(elevation: .realistic))
                     .frame(height: 200)

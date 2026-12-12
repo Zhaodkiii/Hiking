@@ -152,16 +152,19 @@ final class HikingOSSFiles {
     }
 
     /// The caller owns the immutable snapshot and its on-disk bytes.
-    func uploadSnapshot(activityID: UUID, accountID: Int64, sources: [Source]) async throws -> [HikingOSSFile] {
+    func uploadSnapshot(activityID: UUID, accountID: Int64, sources: [Source],
+                        validate: () throws -> Void = {}) async throws -> [HikingOSSFile] {
         guard active.insert(activityID).inserted else { throw HikingOSSFileError.busy }
         defer { active.remove(activityID) }
         try await requireAccount(accountID)
+        try validate()
         try checkOwner(activityID: activityID, accountID: accountID)
         guard !sources.isEmpty else { return [] }
         let existing = try await api.files(activityID: activityID)
         var receipts: [HikingOSSFile] = []
         for source in sources {
             try await requireAccount(accountID)
+            try validate()
             if let ready = existing.first(where: { $0.clientFileUUID == source.fileID }) {
                 guard ready.purpose == source.purpose, ready.mimeType == source.mimeType else {
                     throw HikingOSSFileError.corruptFile
@@ -184,15 +187,17 @@ final class HikingOSSFiles {
                 activityID: activityID, clientFileUUID: source.fileID, purpose: source.purpose,
                 mimeType: source.mimeType, sizeBytes: size, sha256: sha256
             )
-            receipts.append(try await uploadFile(request, from: source.url, owner: accountID))
+            receipts.append(try await uploadFile(request, from: source.url, owner: accountID, validate: validate))
         }
         return receipts
     }
 
-    private func uploadFile(_ request: HikingOSSUploadRequest, from local: URL, owner: Int64) async throws -> HikingOSSFile {
+    private func uploadFile(_ request: HikingOSSUploadRequest, from local: URL, owner: Int64, validate: () throws -> Void = {}) async throws -> HikingOSSFile {
         try await requireAccount(owner)
+        try validate()
         let upload = try await api.start(request)
         try await requireAccount(owner)
+        try validate()
         if upload.state != "ready" {
             guard upload.state == "pending" else { throw HikingOSSFileError.badResponse }
             let result: HikingOSSUpload
@@ -200,12 +205,15 @@ final class HikingOSSFiles {
                 result = try await api.complete(upload.uploadID)
             } catch HikingOSSFileError.objectNotUploaded, HikingOSSFileError.invalidStagingObject {
                 try await requireAccount(owner)
+                try validate()
                 try Self.verify(local, size: request.sizeBytes, sha256: request.sha256)
                 try await put(local, upload: upload)
                 try await requireAccount(owner)
+                try validate()
                 result = try await api.complete(upload.uploadID)
             }
             try await requireAccount(owner)
+            try validate()
             guard result.uploadID == upload.uploadID, result.fileID == upload.fileID,
                   result.state == "ready" else { throw HikingOSSFileError.badResponse }
         }

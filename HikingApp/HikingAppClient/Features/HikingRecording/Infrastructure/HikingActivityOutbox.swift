@@ -15,6 +15,12 @@ struct HikingActivitySyncState {
     let lastError: String?
     let nextAttempt: Date?
 
+    static let capacityPrefix = "track_capacity:"
+    var exceedsCapacity: Bool { lastError?.hasPrefix(Self.capacityPrefix) == true }
+    var failureDescription: String? {
+        guard let lastError, exceedsCapacity else { return lastError }
+        return String(lastError.dropFirst(Self.capacityPrefix.count))
+    }
     var isPending: Bool { localRevision > ackedRevision }
     var hasConflict: Bool {
         lastError == "cloud_deleted_conflict" || lastError == "cloud_revision_conflict"
@@ -179,6 +185,18 @@ extension HikingTrackStore {
         return result
     }
 
+    func historySyncStates(owner: Int64?) throws -> [String: HikingActivitySyncState] {
+        guard let owner else { return [:] }
+        var states: [String: HikingActivitySyncState] = [:]
+        var corrupt = false
+        try query(Self.syncStateColumns + " WHERE owner_id=? AND deleted=0", [.text(String(owner))]) { row in
+            guard let state = try? Self.decodeSyncState(row) else { corrupt = true; return }
+            states[state.recordID] = state
+        }
+        if corrupt { throw HikingOSSFileError.unavailable }
+        return states
+    }
+
     func pendingActivitySync(ownerID: Int64, recordID: String? = nil, dueOnly: Bool) throws -> [HikingActivitySyncState] {
         var conditions = ["owner_id=?", "local_revision>acked_revision"]
         var params: [Value] = [.text(String(ownerID))]
@@ -226,12 +244,12 @@ extension HikingTrackStore {
         }
     }
 
-    func noteActivitySyncFailure(_ state: HikingActivitySyncState, message: String, retryAt: Date?) throws {
+    func noteActivitySyncFailure(_ state: HikingActivitySyncState, message: String, capacityExceeded: Bool = false, retryAt: Date?) throws {
         try execute("""
             UPDATE hike_sync_activity SET last_error=?,next_attempt=?
             WHERE hike_id=? AND owner_id=? AND acked_revision=? AND server_revision=?
               AND (last_error IS NULL OR last_error NOT IN ('cloud_deleted_conflict','cloud_revision_conflict'))
-            """, [.text(message), retryAt.map { .number($0.timeIntervalSince1970) } ?? .null,
+            """, [.text(capacityExceeded ? HikingActivitySyncState.capacityPrefix + message : message), retryAt.map { .number($0.timeIntervalSince1970) } ?? .null,
                   .text(state.recordID), .text(String(state.ownerID)),
                   .number(Double(state.ackedRevision)), .number(Double(state.serverRevision))])
     }
@@ -257,5 +275,18 @@ extension HikingTrackStore {
             lastError: optional(10),
             nextAttempt: sqlite3_column_type(row, 11) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 11))
         )
+    }
+}
+
+extension HikingTrackStore {
+    func deletionPropagates(recordID: String) throws -> Bool {
+        var linked = false
+        try query("""
+            SELECT 1 FROM hike_sync_activity AS activity JOIN hike_sync_context AS context
+            ON activity.owner_id=context.account_id
+            WHERE context.id=1 AND context.suspended=0 AND activity.hike_id=? AND activity.deleted=0
+              AND COALESCE(activity.last_error,'')!='cloud_deleted_conflict'
+            """, [.text(recordID)]) { _ in linked = true }
+        return linked
     }
 }

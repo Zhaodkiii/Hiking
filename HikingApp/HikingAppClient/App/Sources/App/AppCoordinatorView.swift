@@ -16,7 +16,9 @@ struct AppCoordinatorView: View {
     }
 
     var body: some View {
-        SupportMainCoordinatorView(session: preparedSession, offlineAccountID: lifecycle.offlineAccountID, dependencies: dependencies)
+        SupportMainCoordinatorView(session: preparedSession, offlineAccountID: lifecycle.offlineAccountID,
+                                   identityReady: preparedSession != nil || lifecycle.sessionState == .signedOut,
+                                   dependencies: dependencies)
     }
 
     private var preparedSession: UserSession? {
@@ -96,6 +98,7 @@ struct AppLaunchScreenView: View {
 struct SupportMainCoordinatorView: View {
     let session: UserSession?
     let offlineAccountID: Int64?
+    let identityReady: Bool
     let dependencies: AppCoordinatorDependencies
 
     @StateObject private var accountViewModel: AccountManagementViewModel
@@ -124,7 +127,9 @@ struct SupportMainCoordinatorView: View {
     @StateObject private var hikingNetwork = NetworkPathMonitor()
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var selectedTab: SupportRootTab = .healthHome
-    @StateObject private var recordingSession = HikingRecordingSession()
+    @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
+    @State private var boundOwner: HikingActivityOwner?
+    @State private var offlineIdentityChecked = false
     @State private var pendingRecordingLink = false
     @State private var showsRecording = false
     @State private var routeToApply: HikingPublishedRoute?
@@ -138,9 +143,22 @@ struct SupportMainCoordinatorView: View {
         Binding(get: { paths[tab] ?? NavigationPath() }, set: { paths[tab] = $0 })
     }
 
-    init(session: UserSession?, offlineAccountID: Int64? = nil, dependencies: AppCoordinatorDependencies) {
+    private var activityOwner: HikingActivityOwner {
+        HikingActivityOwner(accountID: session?.accountID, offlineOwner: localOfflineOwner)
+    }
+
+    private var canPresentRecovery: Bool {
+        guard scenePhase == .active, hikingNetwork.hasEvaluatedPath, boundOwner == activityOwner,
+              identityReady || (!hikingNetwork.isSatisfied && offlineIdentityChecked) else { return false }
+        return !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
+            !pendingRecordingLink && !planRecordingError && !routeSelectionError &&
+            routeToApply == nil && selectedTab == .healthHome && paths[.healthHome, default: NavigationPath()].isEmpty
+    }
+
+    init(session: UserSession?, offlineAccountID: Int64? = nil, identityReady: Bool, dependencies: AppCoordinatorDependencies) {
         self.session = session
         self.offlineAccountID = offlineAccountID
+        self.identityReady = identityReady
         self.dependencies = dependencies
         _accountViewModel = StateObject(wrappedValue: dependencies.makeAccountManagementViewModel())
         _upgradeLoginViewModel = StateObject(wrappedValue: dependencies.makeLoginViewModel())
@@ -165,6 +183,9 @@ struct SupportMainCoordinatorView: View {
             tabStack(.recording) {
                 HikingRecordingEntry(session: recordingSession) { showsRecording = true }
                     .navigationTitle("徒步记录")
+                    .navigationDestination(for: HikingGPXOpenRequest.self) { request in
+                        HikingGPXLibraryView(session: recordingSession, onOpenRecording: { showsRecording = true }, initialURL: request.url)
+                    }
             }
             .tabItem { Label("徒步记录", systemImage: "figure.hiking") }
             .tag(SupportRootTab.recording)
@@ -286,9 +307,21 @@ struct SupportMainCoordinatorView: View {
             }
             openPlanAfterSigningIn()
         }
-        .task(id: HikingActivityOwner(accountID: session?.accountID, offlineOwner: localOfflineOwner)) {
+        .onChange(of: showsRecording) { _, opened in
+            if opened { recordingSession.dismissLaunchRecovery() }
+        }
+        .task(id: canPresentRecovery) {
+            guard canPresentRecovery else { return }
+            // Allow an incoming file or launch URL to claim navigation first.
+            await Task.yield()
+            guard !Task.isCancelled, canPresentRecovery, recordingSession.consumeLaunchRecovery() else { return }
+            showsRecording = true
+        }
+        .task(id: activityOwner) {
+            guard !Task.isCancelled else { return }
             let context = session.flatMap { dependencies.makeHikingOSSContext($0.accountID) }
             hikingCloud.bind(context, recording: recordingSession, offlineOwner: localOfflineOwner)
+            boundOwner = activityOwner
         }
         .task {
             hikingNetwork.start()
@@ -296,10 +329,12 @@ struct SupportMainCoordinatorView: View {
         .task(id: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil) {
             guard hikingNetwork.hasEvaluatedPath,
                   case .loading = dependencies.lifecycle.sessionState else { return }
+            offlineIdentityChecked = false
             await dependencies.lifecycle.bootstrapLaunchAfterNetworkEvaluation(
                 networkHasEvaluated: hikingNetwork.hasEvaluatedPath,
                 networkSatisfied: hikingNetwork.isSatisfied
             )
+            if !Task.isCancelled && !hikingNetwork.isSatisfied { offlineIdentityChecked = true }
         }
         .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
                                   accountID: session?.accountID)) {
@@ -311,7 +346,15 @@ struct SupportMainCoordinatorView: View {
             }
         }
         .onOpenURL { url in
+            if url.isFileURL, url.pathExtension.lowercased() == "gpx" {
+                recordingSession.dismissLaunchRecovery()
+                selectedTab = .recording
+                paths[.recording] = NavigationPath()
+                paths[.recording, default: NavigationPath()].append(HikingGPXOpenRequest(url: url))
+                return
+            }
             if let link = HikingPlanLink(url: url) {
+                recordingSession.dismissLaunchRecovery()
                 selectedTab = .healthHome
                 paths[.healthHome] = nil
                 paths[.healthHome, default: NavigationPath()].append(link)

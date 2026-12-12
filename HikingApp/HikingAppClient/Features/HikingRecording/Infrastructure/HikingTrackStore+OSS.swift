@@ -37,98 +37,121 @@ extension HikingTrackStore {
     }
 
     private func exportTrack(activityID: UUID, recordID: String, to url: URL) throws {
-        var segments: [HikingTrackExport.Segment] = []
-        var previous: Int?
-        let timestamp = ISO8601DateFormatter()
-        timestamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        try query("""
-            SELECT segment, stamp, lon, lat, altitude, hacc, vacc
-            FROM fix WHERE hike=? ORDER BY stamp
-            """, [.text(recordID)]) { row in
-            let id = Int(sqlite3_column_int(row, 0))
-            if previous != id {
-                segments.append(.init(id: "segment-\(id)"))
-                previous = id
-            }
-            let verticalAccuracy = sqlite3_column_double(row, 6)
-            let horizontalAccuracy = sqlite3_column_double(row, 5)
-            let index = segments.count - 1
-            segments[index].points.append(.init(
-                seq: segments[index].points.count,
-                time: timestamp.string(from: Date(timeIntervalSince1970: sqlite3_column_double(row, 1))),
-                lon: sqlite3_column_double(row, 2), lat: sqlite3_column_double(row, 3),
-                altitudeM: verticalAccuracy >= 0 ? sqlite3_column_double(row, 4) : nil,
-                horizontalAccuracyM: horizontalAccuracy >= 0 ? horizontalAccuracy : nil,
-                verticalAccuracyM: verticalAccuracy >= 0 ? verticalAccuracy : nil
-            ))
+        var imported = false
+        try query("SELECT 1 FROM hike_segment WHERE hike=? AND start_reason='imported' LIMIT 1", [.text(recordID)]) { _ in
+            imported = true
         }
+        let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".part")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let writer = try HikingGzipTrackWriter(url: temp)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(HikingTrackExport(activityID: activityID, segments: segments))
-        try Self.gzipTrack(data).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
-
-    private static func gzipTrack(_ input: Data) throws -> Data {
-        guard input.count < Int(UInt32.max) else { throw HikingOSSFileError.unavailable }
-        var stream = z_stream()
-        guard deflateInit2_(
-            &stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION,
-            Int32(MemoryLayout<z_stream>.size)
-        ) == Z_OK else { throw HikingOSSFileError.unavailable }
-        defer { deflateEnd(&stream) }
-
-        var output = Data(count: Int(deflateBound(&stream, uLong(input.count))))
-        let status = output.withUnsafeMutableBytes { buffer in
-            input.withUnsafeBytes { source in
-                stream.next_in = UnsafeMutablePointer(mutating: source.bindMemory(to: Bytef.self).baseAddress)
-                stream.avail_in = uInt(source.count)
-                stream.next_out = buffer.bindMemory(to: Bytef.self).baseAddress
-                stream.avail_out = uInt(buffer.count)
-                return deflate(&stream, Z_FINISH)
+        let timestamp = ISO8601DateFormatter()
+        timestamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let source = imported ? "gpx_import" : "phone_gps"
+        try writer.append("""
+            {"schema_version":1,"activity_id":"\(activityID.uuidString)","revision":1,"source":"\(source)","coordinate_system":"WGS84","segments":[
+            """)
+        var previous: Int?
+        var segmentCount = 0
+        var total = 0
+        var seq = 0
+        try query("""
+            SELECT f.segment, CASE WHEN m.hike IS NULL THEN f.stamp ELSE m.raw_stamp END,
+                   f.lon, f.lat, f.altitude, f.hacc, f.vacc, s.file_id, s.start_reason,
+                   m.speed, m.speed_accuracy, m.course, m.course_accuracy
+            FROM fix f LEFT JOIN hike_segment s ON s.hike=f.hike AND s.segment=f.segment
+            LEFT JOIN fix_measurement m ON m.hike=f.hike AND m.stamp=f.stamp
+            WHERE f.hike=? ORDER BY f.stamp
+            """, [.text(recordID)]) { row in
+            total += 1
+            guard total <= 200_000 else { throw HikingTrackCapacityError(limit: "20 万个定位点") }
+            if total % 512 == 0 { try Task.checkCancellation() }
+            let id = Int(sqlite3_column_int(row, 0))
+            if previous != id {
+                segmentCount += 1
+                guard segmentCount <= 4096 else { throw HikingTrackCapacityError(limit: "4,096 个轨迹段") }
+                if previous != nil { try writer.append("]},") }
+                let fileID = sqlite3_column_type(row, 7) == SQLITE_NULL ? "segment-\(id)" : Self.text(row, 7)
+                let reason = sqlite3_column_type(row, 8) == SQLITE_NULL ? "legacy_unknown" : Self.text(row, 8)
+                try writer.append("{\"id\":")
+                try writer.append(encoder.encode(fileID))
+                try writer.append(",\"start_reason\":")
+                try writer.append(encoder.encode(reason))
+                try writer.append(",\"points\":[")
+                seq = 0
+                previous = id
             }
+            func optional(_ column: Int32) -> Double? {
+                sqlite3_column_type(row, column) == SQLITE_NULL ? nil : sqlite3_column_double(row, column)
+            }
+            let vacc = sqlite3_column_double(row, 6)
+            let hacc = sqlite3_column_double(row, 5)
+            let point = HikingExportPoint(
+                seq: seq, time: optional(1).map { timestamp.string(from: Date(timeIntervalSince1970: $0)) },
+                lon: sqlite3_column_double(row, 2), lat: sqlite3_column_double(row, 3),
+                altitude_m: vacc >= 0 ? sqlite3_column_double(row, 4) : nil,
+                horizontal_accuracy_m: hacc >= 0 ? hacc : nil, vertical_accuracy_m: vacc >= 0 ? vacc : nil,
+                speed_mps: optional(9), speed_accuracy_mps: optional(10),
+                course_deg: optional(11), course_accuracy_deg: optional(12)
+            )
+            if seq > 0 { try writer.append(",") }
+            try writer.append(encoder.encode(point))
+            seq += 1
         }
-        guard status == Z_STREAM_END else { throw HikingOSSFileError.unavailable }
-        output.removeSubrange(Int(stream.total_out)..<output.count)
-        return output
+        if previous != nil { try writer.append("]}") }
+        try writer.append("]}")
+        try writer.finish()
+        let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= 25 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "压缩后 25 MiB") }
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+        } else {
+            try FileManager.default.moveItem(at: temp, to: url)
+        }
     }
 }
 
-private struct HikingTrackExport: Encodable {
-    let schema_version = 1
-    let activityID: UUID
-    let revision = 1
-    let source = "phone_gps"
-    let coordinateSystem = "WGS84"
-    let segments: [Segment]
+nonisolated struct HikingTrackCapacityError: LocalizedError {
+    let limit: String
+    var errorDescription: String? { "轨迹超过云端单文件上限（\(limit)），完整记录已保留在本机，可导出 GPX。" }
+}
 
-    enum CodingKeys: String, CodingKey {
-        case schema_version
-        case activityID = "activity_id"
-        case coordinateSystem = "coordinate_system"
-        case revision, source, segments
+private struct HikingExportPoint: Encodable {
+    let seq: Int
+    let time: String?
+    let lon, lat: Double
+    let altitude_m, horizontal_accuracy_m, vertical_accuracy_m: Double?
+    let speed_mps, speed_accuracy_mps, course_deg, course_accuracy_deg: Double?
+}
+
+private final class HikingGzipTrackWriter {
+    private var stream: gzFile?
+    private var expanded = 0
+
+    init(url: URL) throws {
+        try Data().write(to: url, options: [.completeFileProtectionUntilFirstUserAuthentication])
+        guard let file = gzopen(url.path, "wb") else { throw HikingOSSFileError.unavailable }
+        stream = file
     }
 
-    struct Segment: Encodable {
-        let id: String
-        // Existing SQLite rows retain segment IDs, without the reason for each split.
-        let start_reason = "legacy_unknown"
-        var points: [Point] = []
+    isolated deinit { if let stream { gzclose(stream) } }
+
+    func append(_ text: String) throws {
+        try append(Data(text.utf8))
     }
 
-    struct Point: Encodable {
-        let seq: Int
-        let time: String
-        let lon: Double
-        let lat: Double
-        let altitudeM: Double?
-        let horizontalAccuracyM: Double?
-        let verticalAccuracyM: Double?
+    func append(_ data: Data) throws {
+        expanded += data.count
+        guard expanded <= 32 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "解压后 32 MiB") }
+        guard let stream else { throw HikingOSSFileError.unavailable }
+        let written = data.withUnsafeBytes { gzwrite(stream, $0.baseAddress, UInt32($0.count)) }
+        guard written == data.count else { throw HikingOSSFileError.unavailable }
+    }
 
-        enum CodingKeys: String, CodingKey {
-            case seq, time, lon, lat
-            case altitudeM = "altitude_m"
-            case horizontalAccuracyM = "horizontal_accuracy_m"
-            case verticalAccuracyM = "vertical_accuracy_m"
-        }
+    func finish() throws {
+        guard let stream else { throw HikingOSSFileError.unavailable }
+        self.stream = nil
+        guard gzclose(stream) == Z_OK else { throw HikingOSSFileError.unavailable }
     }
 }

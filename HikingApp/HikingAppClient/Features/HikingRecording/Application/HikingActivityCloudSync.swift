@@ -8,6 +8,10 @@ final class HikingActivityCloudSync: ObservableObject {
     @Published private(set) var isWorking = false
     @Published private(set) var message: String?
 
+    @Published private(set) var uploading: Set<UUID> = []
+    @Published private(set) var restoreFailures: [HikingRestoreFailure] = []
+    private var selectedRetry: UUID?
+
     private let preferences: UserDefaults
     private weak var recording: HikingRecordingSession?
     private var uploader: HikingActivitySyncUploader?
@@ -46,6 +50,11 @@ final class HikingActivityCloudSync: ObservableObject {
             sourceAccount: context.sourceAccount
         )
         self.uploader = uploader
+        uploader.activityChanged = { [weak self, weak uploader] active in
+            guard let self, self.uploader === uploader else { return }
+            self.uploading = active
+        }
+        restoreFailures = (try? store.restoreFailures(owner: accountID)) ?? []
         restorer = HikingCloudRestore(store: store, owner: accountID, api: context.api, shouldContinue: { [weak self] in
             self?.isEnabled == true && (try? context.sourceAccount()) == accountID
         })
@@ -93,6 +102,12 @@ final class HikingActivityCloudSync: ObservableObject {
         requestSync(ignoreBackoff: true)
     }
 
+    func retryRestore(_ id: UUID) {
+        guard isEnabled, !isWorking else { return }
+        selectedRetry = id
+        requestSync(ignoreBackoff: false)
+    }
+
     private func requestSync(ignoreBackoff: Bool) {
         objectWillChange.send()
         guard isEnabled, let host = accountID, let uploader, let restorer else { return }
@@ -109,10 +124,12 @@ final class HikingActivityCloudSync: ObservableObject {
                 let shouldIgnoreBackoff = ignoreBackoffOnNextPass
                 ignoreBackoffOnNextPass = false
                 needsAnotherPass = false
-                await uploader.drain(ignoreBackoff: shouldIgnoreBackoff)
+                let retryID = selectedRetry
+                selectedRetry = nil
+                if retryID == nil { await uploader.drain(ignoreBackoff: shouldIgnoreBackoff) }
                 guard !Task.isCancelled, run == generation, accountID == host else { return }
                 do {
-                    let restored = try await restorer.restore()
+                    let restored = try await restorer.restore(retrying: retryID)
                     guard !Task.isCancelled, run == generation else { return }
                     recording?.reloadVisibleRecords()
                     if restored.pendingAcknowledgments > 0 { needsAnotherPass = true }
@@ -122,6 +139,7 @@ final class HikingActivityCloudSync: ObservableObject {
                     guard !Task.isCancelled, run == generation else { return }
                     message = error.localizedDescription
                 }
+                restoreFailures = (try? recording?.store?.restoreFailures(owner: host)) ?? restoreFailures
                 objectWillChange.send()
             } while needsAnotherPass
             task = nil
@@ -144,6 +162,9 @@ final class HikingActivityCloudSync: ObservableObject {
     }
 
     private func cancelWork() {
+        restoreFailures = []
+        selectedRetry = nil
+        uploading = []
         generation = UUID()
         task?.cancel()
         task = nil

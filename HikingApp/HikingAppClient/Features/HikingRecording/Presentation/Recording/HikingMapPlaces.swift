@@ -59,7 +59,7 @@ struct HikingMapPlaceSearch: View {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = term
         if let center {
-            request.region = MKCoordinateRegion(center: center, latitudinalMeters: 30_000, longitudinalMeters: 30_000)
+            request.region = MKCoordinateRegion(center: HikingCoordinates.mapPoint(center), latitudinalMeters: 30_000, longitudinalMeters: 30_000)
         }
         let lookup = MKLocalSearch(request: request)
         search = lookup
@@ -109,7 +109,7 @@ struct HikingMapLayerTile: View {
             thumbnail = nil
             guard let center else { return }
             let options = MKMapSnapshotter.Options()
-            options.region = MKCoordinateRegion(center: center, latitudinalMeters: 1800, longitudinalMeters: 1800)
+            options.region = MKCoordinateRegion(center: HikingCoordinates.mapPoint(center), latitudinalMeters: 1800, longitudinalMeters: 1800)
             switch mapType {
             case .hybrid: options.preferredConfiguration = MKHybridMapConfiguration()
             case .satellite: options.preferredConfiguration = MKImageryMapConfiguration()

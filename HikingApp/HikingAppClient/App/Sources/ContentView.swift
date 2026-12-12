@@ -12,7 +12,7 @@ struct ContentView: View {
             await dependencies.notificationDeliveryCoordinator.refreshDashboard()
         }
         .onOpenURL { url in
-            guard !RecordingActivityLink.matches(url) else { return }
+            guard !url.isFileURL, !RecordingActivityLink.matches(url) else { return }
             dependencies.notificationClient.info(url.absoluteString, source: "deeplink")
         }
     }

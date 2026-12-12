@@ -1,0 +1,155 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Hiking track archive">
+  <metadata>
+    <name>虎跳峡－上虎跳景区栈道环线</name>
+    <desc>OSM 路网重建。香格里拉侧上虎跳入口 → 金沙江边观景栈道 → 上层栈道返回。范围为景区上虎跳栈道。峡谷陡壁及栈道的地形模型高程误差可能较大。</desc>
+    <link href="https://www.openstreetmap.org/way/708347461">
+      <text>OSM 上虎跳栈道</text>
+    </link>
+    <link href="https://www.xgllhtx.cn/news/16/">
+      <text>景区公告</text>
+    </link>
+    <link href="https://www.diqing.gov.cn/artview/312/16687.html">
+      <text>迪庆州禁入通告</text>
+    </link>
+    <link href="https://www.openstreetmap.org/copyright">
+      <text>OpenStreetMap contributors · ODbL</text>
+    </link>
+    <link href="https://registry.opendata.aws/terrain-tiles/">
+      <text>Terrain Tiles 高程</text>
+    </link>
+  </metadata>
+  <trk>
+    <name>虎跳峡－上虎跳景区栈道环线</name>
+    <desc>OSM 路网重建。香格里拉侧上虎跳入口 → 金沙江边观景栈道 → 上层栈道返回。范围为景区上虎跳栈道。峡谷陡壁及栈道的地形模型高程误差可能较大。</desc>
+    <src>OSM 上虎跳栈道</src>
+    <trkseg>
+      <trkpt lat="27.1926897" lon="100.1140238">
+        <ele>1811.6</ele>
+      </trkpt>
+      <trkpt lat="27.1923618" lon="100.1136902">
+        <ele>1818.6</ele>
+      </trkpt>
+      <trkpt lat="27.1921638" lon="100.1136111">
+        <ele>1813.3</ele>
+      </trkpt>
+      <trkpt lat="27.1919241" lon="100.1134019">
+        <ele>1809.0</ele>
+      </trkpt>
+      <trkpt lat="27.1918133" lon="100.1133798">
+        <ele>1809.0</ele>
+      </trkpt>
+      <trkpt lat="27.1917814" lon="100.1132000">
+        <ele>1811.6</ele>
+      </trkpt>
+      <trkpt lat="27.1915594" lon="100.1129585">
+        <ele>1813.5</ele>
+      </trkpt>
+      <trkpt lat="27.1914940" lon="100.1128050">
+        <ele>1815.9</ele>
+      </trkpt>
+      <trkpt lat="27.1914236" lon="100.1127325">
+        <ele>1816.8</ele>
+      </trkpt>
+      <trkpt lat="27.1913341" lon="100.1127017">
+        <ele>1817.4</ele>
+      </trkpt>
+      <trkpt lat="27.1914242" lon="100.1126883">
+        <ele>1817.7</ele>
+      </trkpt>
+      <trkpt lat="27.1914510" lon="100.1124576">
+        <ele>1823.1</ele>
+      </trkpt>
+      <trkpt lat="27.1916342" lon="100.1123075">
+        <ele>1835.1</ele>
+      </trkpt>
+      <trkpt lat="27.1918215" lon="100.1123317">
+        <ele>1844.4</ele>
+      </trkpt>
+      <trkpt lat="27.1919026" lon="100.1122592">
+        <ele>1853.9</ele>
+      </trkpt>
+      <trkpt lat="27.1921053" lon="100.1123599">
+        <ele>1864.0</ele>
+      </trkpt>
+      <trkpt lat="27.1922640" lon="100.1123357">
+        <ele>1878.6</ele>
+      </trkpt>
+      <trkpt lat="27.1921704" lon="100.1122401">
+        <ele>1877.1</ele>
+      </trkpt>
+      <trkpt lat="27.1921078" lon="100.1121761">
+        <ele>1876.0</ele>
+      </trkpt>
+      <trkpt lat="27.1921151" lon="100.1121607">
+        <ele>1877.6</ele>
+      </trkpt>
+      <trkpt lat="27.1921383" lon="100.1121118">
+        <ele>1882.6</ele>
+      </trkpt>
+      <trkpt lat="27.1923086" lon="100.1122974">
+        <ele>1884.4</ele>
+      </trkpt>
+      <trkpt lat="27.1924890" lon="100.1126453">
+        <ele>1880.2</ele>
+      </trkpt>
+      <trkpt lat="27.1925141" lon="100.1128273">
+        <ele>1872.0</ele>
+      </trkpt>
+      <trkpt lat="27.1926750" lon="100.1127927">
+        <ele>1886.3</ele>
+      </trkpt>
+      <trkpt lat="27.1927385" lon="100.1128988">
+        <ele>1883.7</ele>
+      </trkpt>
+      <trkpt lat="27.1926717" lon="100.1129555">
+        <ele>1875.2</ele>
+      </trkpt>
+      <trkpt lat="27.1925273" lon="100.1129327">
+        <ele>1866.7</ele>
+      </trkpt>
+      <trkpt lat="27.1925577" lon="100.1130136">
+        <ele>1863.9</ele>
+      </trkpt>
+      <trkpt lat="27.1924073" lon="100.1130155">
+        <ele>1852.7</ele>
+      </trkpt>
+      <trkpt lat="27.1925217" lon="100.1131511">
+        <ele>1854.0</ele>
+      </trkpt>
+      <trkpt lat="27.1927054" lon="100.1132664">
+        <ele>1858.7</ele>
+      </trkpt>
+      <trkpt lat="27.1928628" lon="100.1134756">
+        <ele>1854.3</ele>
+      </trkpt>
+      <trkpt lat="27.1927626" lon="100.1135695">
+        <ele>1843.2</ele>
+      </trkpt>
+      <trkpt lat="27.1928271" lon="100.1136473">
+        <ele>1840.6</ele>
+      </trkpt>
+      <trkpt lat="27.1927889" lon="100.1137076">
+        <ele>1834.8</ele>
+      </trkpt>
+      <trkpt lat="27.1928652" lon="100.1137935">
+        <ele>1831.5</ele>
+      </trkpt>
+      <trkpt lat="27.1927304" lon="100.1137774">
+        <ele>1827.9</ele>
+      </trkpt>
+      <trkpt lat="27.1926970" lon="100.1139142">
+        <ele>1818.4</ele>
+      </trkpt>
+      <trkpt lat="27.1926589" lon="100.1139316">
+        <ele>1816.6</ele>
+      </trkpt>
+      <trkpt lat="27.1927137" lon="100.1139960">
+        <ele>1813.6</ele>
+      </trkpt>
+      <trkpt lat="27.1926897" lon="100.1140238">
+        <ele>1811.6</ele>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>

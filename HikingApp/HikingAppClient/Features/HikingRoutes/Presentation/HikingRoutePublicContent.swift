@@ -3,25 +3,49 @@ import SwiftUI
 struct HikingRoutePublicContent: View {
     let route: HikingPublishedRoute
     let api: DestinationAPI
+    var showsEmptyWaypoints = false
 
     var body: some View {
-        if let waypoints = route.waypoints, !waypoints.isEmpty {
-            Divider()
-            Text("线路点位").font(.headline)
-            ForEach(waypoints) { point in
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(point.name, systemImage: "mappin")
-                        .font(.subheadline.weight(.medium))
-                    if let note = point.description, !note.isEmpty {
-                        Text(note).font(.subheadline).foregroundStyle(.secondary)
+        let waypoints = route.waypoints ?? []
+        if showsEmptyWaypoints || !waypoints.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("沿途点位")
+                    .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 7)
+                if waypoints.isEmpty {
+                    Text("暂无公开点位")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(waypoints) { point in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 11) {
+                            Image(systemName: "mappin")
+                                .font(.body)
+                                .frame(width: 24)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(point.name).font(.body)
+                                if let note = point.description, !note.isEmpty {
+                                    Text(note).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                        thumbnails(point.photos).padding(.leading, 35)
                     }
-                    thumbnails(point.photos)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 44, alignment: .leading)
+                    if point.id != waypoints.last?.id {
+                        Divider().padding(.leading, 35)
+                    }
                 }
             }
         }
         if let photos = route.photos, !photos.isEmpty {
             Divider()
-            Text("线路照片").font(.headline)
+            Text("线路照片").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             thumbnails(photos)
         }
     }
@@ -40,10 +64,13 @@ struct HikingRoutePublicContent: View {
     }
 }
 
-private struct HikingRoutePublicThumbnail: View {
+struct HikingRoutePublicThumbnail: View {
     let api: DestinationAPI
     let route: HikingPublishedRoute
     let fileID: UUID
+    var width: CGFloat = 116
+    var height: CGFloat = 88
+    var showsLoadingStatus = true
 
     @State private var image: UIImage?
     @State private var failed = false
@@ -58,20 +85,22 @@ private struct HikingRoutePublicThumbnail: View {
                     .resizable()
                     .scaledToFill()
                     .accessibilityLabel("线路照片缩略图")
-            } else if failed {
+            } else if failed && showsLoadingStatus {
                 Button {
                     retry += 1
                 } label: {
                     Label("重载照片", systemImage: "arrow.clockwise")
                         .font(.caption)
                 }
-            } else {
+            } else if showsLoadingStatus {
                 ProgressView().accessibilityLabel("正在加载线路照片")
             }
         }
-        .frame(width: 116, height: 88)
-        .background(.quaternary)
-        .clipShape(.rect(cornerRadius: 8))
+        .frame(width: width, height: height)
+        .background {
+            if showsLoadingStatus { Rectangle().fill(.quaternary) }
+        }
+        .clipShape(.rect(cornerRadius: showsLoadingStatus ? 8 : 0))
         .task(id: TaskIdentity(version: route.versionId, file: fileID, retry: retry)) { await load() }
     }
 

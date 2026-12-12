@@ -19,9 +19,6 @@ struct HikingOfflineRouteView: View {
             Section {
                 HikingPublicRouteRow(route: content?.route ?? package.route)
                 Label("已保存到本机 · 第 \(package.route.versionNo) 版", systemImage: "checkmark.circle")
-                Label("离线底图未提供，下面显示已保存的轨迹和点位。", systemImage: "map")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 if let update {
                     NavigationLink {
                         HikingPublishedRouteView(api: api, initial: update, selectRoute: selectRoute)
@@ -47,6 +44,7 @@ struct HikingOfflineRouteView: View {
                 }
             }
             if let content {
+                HikingOfflineBaseMap(package: package, content: content)
                 Section("轨迹") {
                     HikingRouteTrackDiagram(lines: content.route.geometry?.lines ?? [],
                                             sites: content.waypoints.compactMap(\.location))

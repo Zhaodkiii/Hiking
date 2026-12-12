@@ -13,7 +13,10 @@ from hiking_records.models import HikingActivity, HikingActivityRevision, Hiking
 from .geometry import Track
 from .models import Route, RouteVersion, RouteVersionFile, UserRoutePreview
 from .publication_files import create_package, image_derivatives, read_original
-from .publication_geometry import activity_segments, crop_track, gpx_waypoints_after_trim, parse_publication_gpx, public_waypoint
+from .publication_geometry import (
+    activity_segments, crop_track, gpx_waypoints_after_trim, parse_publication_gpx, public_waypoint,
+    published_elevation_profile,
+)
 from .services import fingerprint, lock_catalog, require_region, route_data, visible_destinations
 
 PREVIEW_LIFETIME = timedelta(hours=24)
@@ -119,7 +122,8 @@ def make_preview(owner, values):
             **{field: values[field] for field in _FIELDS},
             "ascent_m": values["ascent_m"], "expected_status": expected_status,
             "distance_m": round(Track(geometry["coordinates"]).total_m),
-            "geometry": geometry, "waypoints": waypoints, "photos": photos, "warnings": warnings,
+            "geometry": geometry, "elevation_profile": published_elevation_profile(retained),
+            "waypoints": waypoints, "photos": photos, "warnings": warnings,
         },
         expires_at=timezone.now() + PREVIEW_LIFETIME,
     )
@@ -151,7 +155,7 @@ def _receipt(owner, digest, request_hash):
 
 
 def _result(version):
-    return {**route_data(version), "route_id": str(version.route.uuid)}
+    return {**route_data(version, include_elevation=True), "route_id": str(version.route.uuid)}
 
 
 def _private_photos(preview, points_by_source):
@@ -193,11 +197,11 @@ def _prepare_assets(preview, version_no):
     route = Route(uuid=preview.route_uuid)
     version = RouteVersion(
         uuid=preview.version_uuid, route=route, version_no=version_no, primary_destination=preview.destination,
-        assignment_confirmed_at=preview.created_at,
+        assignment_confirmed_at=preview.created_at, elevation_profile=payload.get("elevation_profile", []),
         **{field: payload[field] for field in (*_FIELDS, "ascent_m", "distance_m", "geometry")},
     )
     return create_package(
-        route_data(version), preview.version_uuid, preview.route_uuid, version_no, points,
+        route_data(version, include_elevation=True), preview.version_uuid, preview.route_uuid, version_no, points,
         _private_photos(preview, points_by_source),
     )
 
@@ -251,7 +255,7 @@ def _store_publication(owner, preview_uuid, digest, request_hash, package):
         version = RouteVersion.objects.create(
             uuid=preview.version_uuid, route=route, version_no=version_no, primary_destination=destination,
             assignment_boundary=destination.active_boundary, assignment_confirmed_by=owner,
-            public_waypoints=points, public_photos=gallery,
+            public_waypoints=points, public_photos=gallery, elevation_profile=preview.payload.get("elevation_profile", []),
             **{field: preview.payload[field] for field in (*_FIELDS, "ascent_m", "distance_m", "geometry")},
         )
         RouteVersionFile.objects.bulk_create(RouteVersionFile(version=version, **asset) for asset in assets)

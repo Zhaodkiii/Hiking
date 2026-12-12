@@ -145,28 +145,30 @@ struct HikingHomeView: View {
     }
 
     private var currentActivity: some View {
-        Button(action: openRecording) {
-            VStack(alignment: .leading, spacing: 12) {
-                Label(recording.phase == .paused ? "徒步已暂停" : "正在记录徒步",
-                      systemImage: recording.phase == .paused ? "pause.circle.fill" : "record.circle")
-                    .font(.title2.bold())
-                TimelineView(.periodic(from: .now, by: 15)) { _ in
-                    Text("\(recording.distanceMeters / 1_000, format: .number.precision(.fractionLength(2))) km · \(duration(recording.seconds))")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(HikingHomeColor.cream)
-                }
-                Label("继续记录", systemImage: "arrow.right")
-                    .font(.subheadline.weight(.bold))
-                    .padding(.top, 4)
+        VStack(alignment: .leading, spacing: 12) {
+            Label(recording.phase == .paused ? recording.pauseReason?.title ?? "徒步已暂停" : "正在记录徒步",
+                  systemImage: recording.phase == .paused ? "pause.circle.fill" : "record.circle")
+                .font(.title2.bold())
+            TimelineView(.periodic(from: .now, by: 15)) { _ in
+                Text("\(duration(recording.seconds)) · \(recording.distanceMeters / 1_000, format: .number.precision(.fractionLength(2))) km · ↑ \(Int(recording.ascentMeters)) m")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(HikingHomeColor.cream)
             }
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-            .padding(20)
-            .foregroundStyle(.white)
-            .background(HikingHomeColor.pine, in: RoundedRectangle(cornerRadius: 22))
+            HStack(spacing: 18) {
+                if recording.phase == .paused {
+                    Button("继续记录") {
+                        recording.resume()
+                        openRecording()
+                    }.accessibilityIdentifier("hiking.home.resume")
+                }
+                Button(action: openRecording) {
+                    Label(recording.phase == .paused ? "查看活动" : "返回录制地图", systemImage: "arrow.right")
+                }.accessibilityIdentifier("hiking.home.continue")
+            }.font(.subheadline.bold()).buttonStyle(.bordered)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("hiking.home.continue")
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
+        .padding(20)
+        .foregroundStyle(.white)
+        .background(HikingHomeColor.pine, in: RoundedRectangle(cornerRadius: 22))
     }
 
     private var shortcuts: some View {
@@ -291,7 +293,6 @@ struct HikingHomeView: View {
                             }
                             NavigationLink {
                                 HikingPublishedRouteView(api: destinationAPI, initial: route, selectRoute: selectPublishedRoute)
-                                    .toolbarVisibility(.visible, for: .navigationBar)
                             } label: {
                                 HikingHomeRouteRow(route: route)
                             }

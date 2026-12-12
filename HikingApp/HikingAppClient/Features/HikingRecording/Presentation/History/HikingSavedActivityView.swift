@@ -8,6 +8,7 @@ struct HikingSavedActivityView: View {
     let onOpenRecording: () -> Void
     var onDeleted: (() -> Void)?
     var showInitialSaveFeedback = false
+    @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
     @State private var assignedDestination: HikingActivityDestination?
@@ -15,6 +16,8 @@ struct HikingSavedActivityView: View {
     @State private var showDestinationPicker = false
     @State private var review: HikingReview?
     @State private var segments: [[CLLocationCoordinate2D]] = []
+    @State private var mapSamples: [[HikingMapSample]] = []
+    @State private var mapMode: HikingMapMode = .normal
     @State private var waypoints: [HikingWaypoint] = []
     @State private var selectedWaypoint: HikingWaypoint?
     @State private var selectedMapWaypoint: HikingWaypoint?
@@ -36,9 +39,7 @@ struct HikingSavedActivityView: View {
     @State private var showPhotos = false
     @State private var headerPage = 0
     @State private var photoPage = 0
-    @State private var confirmDelete = false
     @State private var readError: String?
-    @State private var deleteError = false
 
     private var photos: [UUID] {
         guard let cover = albumValue.effectiveCoverID else { return [] }
@@ -72,6 +73,16 @@ struct HikingSavedActivityView: View {
                     if !waypoints.isEmpty { waypointList }
                     album
                     HikingActivityFileBackup(record: record)
+                    if record.pointCount > 0 || !waypoints.isEmpty {
+                        NavigationLink {
+                            HikingActivityGPXExport(session: session, record: record)
+                        } label: {
+                            Label("导出 GPX", systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        Text("这次活动仅保存了用时，没有可导出的轨迹点或航点。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if record.pointCount >= 2 {
                         NavigationLink {
                             HikingRoutePublicationView(initialSource: .activity(record, session, assignedDestination))
@@ -88,13 +99,17 @@ struct HikingSavedActivityView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("删除这次活动", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    Button("删除这次活动", systemImage: "trash", role: .destructive) { proposedDeletion = record }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("活动操作")
             }
         }
+        .modifier(HikingActivityDeletion(session: session, proposed: $proposedDeletion) {
+            if let onDeleted { onDeleted() } else { dismiss() }
+        })
         .task(id: record.id) {
             segments = session.segments(for: record)
             waypoints = session.waypoints(for: record)
+            mapSamples = (try? session.store?.mapSamples(for: record.id)) ?? []
             loadReview()
             assignedDestination = try? session.store?.destination(for: record.id)
             publishedReference = try? session.store?.readPublishedReference(for: record.id)
@@ -165,6 +180,12 @@ struct HikingSavedActivityView: View {
         }) { preview in
             NavigationStack {
                 routeMap(interactive: true)
+                    .overlay(alignment: .topLeading) {
+                        HikingMapLegend(mode: $mapMode,
+                                        hasSpeed: mapSamples.contains { $0.compactMap(\.timestamp).count > 1 },
+                                        hasAltitude: mapSamples.contains { $0.contains { $0.altitude != nil } })
+                            .padding(12)
+                    }
                     .navigationTitle("活动轨迹").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { mapPreview = nil } } }
             }
@@ -211,17 +232,7 @@ struct HikingSavedActivityView: View {
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { showPhotos = false } } }
             }
         }
-        .confirmationDialog("删除这次活动？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除活动", role: .destructive) {
-                if session.delete(record) {
-                    if let onDeleted { onDeleted() } else { dismiss() }
-                } else { deleteError = true }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("本机的轨迹、评价、草稿和照片将删除。已绑定当前账号且自动同步开启时，删除也会同步到其他设备。") }
-        .alert("删除失败", isPresented: $deleteError) { Button("好") {} } message: {
-            Text(session.locationMessage ?? "请稍后重试。")
-        }
+
     }
 
     @State private var replayError: String?
@@ -306,7 +317,7 @@ struct HikingSavedActivityView: View {
                             onSelect: { selectedMapWaypoint = $0 },
                             onCluster: { points in
                                 selectedCluster = HikingWaypointGroup(members: points)
-                            })
+                            }, samples: mapSamples, mode: interactive ? mapMode : .normal, bottomInset: interactive ? 160 : 0)
             .id(record.id)
             .allowsHitTesting(interactive)
     }

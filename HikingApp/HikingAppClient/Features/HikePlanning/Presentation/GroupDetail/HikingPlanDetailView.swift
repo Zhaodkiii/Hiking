@@ -439,7 +439,7 @@ private struct HikingPlanRouteMap: View {
     let waypoints: [HikingOfflineWaypoints.Waypoint]
 
     var body: some View {
-        let segments = geometry.lines.filter { $0.count >= 2 }
+        let segments = HikingCoordinates.project(geometry.lines).filter { $0.count >= 2 }
         let points = waypoints.filter { $0.location != nil }
         Map(interactionModes: []) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
@@ -448,7 +448,7 @@ private struct HikingPlanRouteMap: View {
             }
             ForEach(Array(points.enumerated()), id: \.element.id) { index, waypoint in
                 if let location = waypoint.location {
-                    Annotation(waypoint.name, coordinate: location) {
+                    Annotation(waypoint.name, coordinate: HikingCoordinates.mapPoint(location)) {
                         Text(String(index + 1))
                             .font(.caption2.monospacedDigit().bold())
                             .foregroundStyle(HikingHomeColor.cream)

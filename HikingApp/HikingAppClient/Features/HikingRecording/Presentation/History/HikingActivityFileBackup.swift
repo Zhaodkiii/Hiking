@@ -43,12 +43,16 @@ private struct HikingActivitySyncControls: View {
                 if status.hasConflict {
                     Text("另一台设备更新了此活动。本机改动已保留。")
                         .foregroundStyle(.secondary)
+                } else if let id = UUID(uuidString: record.id), cloud.uploading.contains(id) {
+                    ProgressView("正在同步这次活动…")
+                } else if !cloud.isEnabled {
+                    Text("自动同步已暂停")
                 } else if status.isPending {
                     Text("已保存到本机，等待同步。")
                 } else if status.serverRevision > 0 {
                     Text("已同步 · 第 \(status.serverRevision) 版")
                 }
-                if let failure = status.lastError, !status.hasConflict {
+                if let failure = status.failureDescription, !status.hasConflict {
                     Text(failure).foregroundStyle(.secondary)
                 }
                 if cloud.isEnabled {
@@ -98,6 +102,19 @@ struct HikingCloudSyncSettings: View {
                     }
                     .accessibilityIdentifier("hiking.sync.enable")
                     if let message = cloud.message { Text(message).foregroundStyle(.secondary) }
+                }
+            }
+            if cloud.isEnabled && !cloud.restoreFailures.isEmpty {
+                Section("需要重新恢复的活动") {
+                    ForEach(cloud.restoreFailures) { failure in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("活动 \(failure.id.uuidString.prefix(8)) · 第 \(failure.revision) 版")
+                            Text("\(failure.reason) · 已尝试 \(failure.attempts) 次")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Button("重试这条活动") { cloud.retryRestore(failure.id) }
+                                .disabled(cloud.isWorking)
+                        }
+                    }
                 }
             }
             Section("同步范围") {

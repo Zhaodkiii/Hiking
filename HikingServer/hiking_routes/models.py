@@ -115,6 +115,7 @@ class RouteVersion(models.Model):
     estimated_duration_s = models.PositiveIntegerField(null=True)
     coverage = models.CharField(max_length=8, default="complete")
     geometry = models.JSONField()
+    elevation_profile = models.JSONField(default=list, blank=True)
     public_waypoints = models.JSONField(default=list, blank=True)
     public_photos = models.JSONField(default=list, blank=True)
     content_source = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
