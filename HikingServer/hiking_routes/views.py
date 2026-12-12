@@ -121,6 +121,9 @@ class DestinationDetail(PublicJSONView):
         if row.status != Destination.Status.PUBLISHED:
             raise APIError("DESTINATION_NOT_FOUND", status_code=404)
         data = s.destination_data(row)
+        from .weather import forecast_enabled
+        data["guide"] = s.public_guide(row)
+        data["forecast_available"] = forecast_enabled(row)
         if row.uuid != original_id:
             data["redirected_from_id"] = str(original_id)
         return success_response(data)
@@ -232,7 +235,7 @@ class AdminDestinations(ManagementJSONView):
 
     def post(self, request):
         actions = self.require(request, "edit")
-        values = validated(inputs.DestinationInput, request.data)
+        values = validated(inputs.AdminDestinationInput, request.data)
         s.require_region(request.user, values["region_code"])
         destination = s.new_destination(request.user, values)
         return success_response({

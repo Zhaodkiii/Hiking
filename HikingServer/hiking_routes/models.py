@@ -15,6 +15,7 @@ class Destination(models.Model):
     name = models.CharField(max_length=120)
     region_code = models.CharField(max_length=32)
     summary = models.TextField(blank=True, default="")
+    guide = models.JSONField(default=dict, blank=True)
     center_lon = models.FloatField(null=True)
     center_lat = models.FloatField(null=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)

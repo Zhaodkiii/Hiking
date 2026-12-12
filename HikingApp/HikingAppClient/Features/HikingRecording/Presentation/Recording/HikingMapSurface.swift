@@ -25,6 +25,10 @@ extension MKUserTrackingMode {
     @Published private(set) var mode: MKUserTrackingMode = .none
     private weak var map: MKMapView?
     private var authorized = false
+    private var wasPaused = false
+    private var wasPreview = false
+    private var awaitingFix = false
+    private var followAnimated = true
 
     static func allowed(_ status: CLAuthorizationStatus) -> Bool {
         status == .authorizedAlways || status == .authorizedWhenInUse
@@ -47,23 +51,43 @@ extension MKUserTrackingMode {
         return native
     }
 
-    func configure(_ view: MKMapView, authorization: CLAuthorizationStatus, animated: Bool) {
-        let allowed = Self.allowed(authorization)
-        guard view !== map || allowed != authorized else { return }
-        // A replacement tile layer creates a new map. Preserve free browsing across that change.
-        let initial: MKUserTrackingMode = authorized ? (map?.userTrackingMode ?? mode) : .follow
+    func configure(_ view: MKMapView, authorization: CLAuthorizationStatus, animated: Bool,
+                   paused: Bool = false, preview: Bool = false) {
+        let allowed = Self.allowed(authorization) && !preview
+        let resumed = wasPaused && !paused
+        let leavingPreview = wasPreview && !preview
+        wasPaused = paused
+        wasPreview = preview
+        guard view !== map || allowed != authorized || resumed else { return }
+        let initial: MKUserTrackingMode = authorized && !resumed
+            ? (map?.userTrackingMode ?? mode) : .follow
         map = view
         authorized = allowed
+        awaitingFix = allowed && leavingPreview
+        followAnimated = animated
         DispatchQueue.main.async { [weak self, weak view] in
             guard let self, let view, map === view, authorized == allowed, view.delegate != nil else { return }
             view.showsUserLocation = allowed
-            select(allowed ? initial : .none, animated: animated)
+            if awaitingFix {
+                locationReady(on: view)
+            } else {
+                select(allowed ? initial : .none, animated: animated)
+            }
             synchronize(view)
         }
     }
 
+    // Recovery initially shows the saved track. Starting follow before MapKit has a
+    // fresh fix can first zoom out to a coarse region and immediately zoom back in.
+    func locationReady(on view: MKMapView) {
+        guard map === view, awaitingFix, let fix = view.userLocation.location,
+              fix.horizontalAccuracy >= 0, abs(fix.timestamp.timeIntervalSinceNow) < 30 else { return }
+        select(.follow, animated: followAnimated)
+    }
+
     func select(_ request: MKUserTrackingMode, animated: Bool) {
-        guard let map, authorized || request == .none else { return }
+        awaitingFix = false
+        guard let map, authorized || request == .none, map.userTrackingMode != request else { return }
         map.setUserTrackingMode(request, animated: animated)
     }
 
@@ -107,6 +131,7 @@ struct HikingMapSurface: View {
     @State private var sheet: Inspector?
     @StateObject private var tracking = HikingMapTracking()
     private var authorized: Bool { HikingMapTracking.allowed(authorization) }
+    @State private var toolbarHeight: CGFloat = 54
     @State private var navigationFeedback: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -146,7 +171,7 @@ struct HikingMapSurface: View {
         GeometryReader { geo in
             let available = geo.size.height - bottomInset
             ZStack(alignment: .top) {
-                TrailMapView(makeCanvas: makeCanvas, previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
+                TrailMapView(makeCanvas: makeCanvas, paused: isPaused, isRecordingActivity: isActive, toolbarHeight: toolbarHeight, previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
                              tiles: showOffline ? offlineTiles : nil, style: style, showPlaces: showPlaces, showTrack: showTrack,
                              tracking: tracking, authorization: authorization, reduceMotion: reduceMotion,
                              searchTarget: searchTarget, bottomInset: bottomInset,
@@ -191,6 +216,9 @@ struct HikingMapSurface: View {
                             .allowsHitTesting(false)
                         }
                     }.padding(.top, 4)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        toolbarHeight = $0 + 8
+                    }
                 }
 
                 if available > 180 {
@@ -263,11 +291,6 @@ struct HikingMapSurface: View {
         .onAppear {
             onHeadingFollow?(authorized && tracking.mode != .none)
             if !previewingRecovery && authorization == .notDetermined { onRequestLocation() }
-        }
-        .onChange(of: isPaused) { wasPaused, paused in
-            if wasPaused && !paused && isActive && authorized {
-                tracking.select(.follow, animated: !reduceMotion)
-            }
         }
         .onChange(of: tracking.mode) {
             navigationFeedback = modeName
@@ -461,6 +484,9 @@ class TrailMapCanvas: MKMapView {
 
 private struct TrailMapView: UIViewRepresentable {
     let makeCanvas: () -> TrailMapCanvas
+    let paused: Bool
+    let isRecordingActivity: Bool
+    let toolbarHeight: CGFloat
     let previewingRecovery: Bool
     let location: CLLocation?
     let segments: [[CLLocationCoordinate2D]]
@@ -502,17 +528,20 @@ private struct TrailMapView: UIViewRepresentable {
         compass.translatesAutoresizingMaskIntoConstraints = false
         compass.accessibilityIdentifier = "recording.compass"
         map.addSubview(compass)
+        let scaleTop = scale.topAnchor.constraint(equalTo: map.safeAreaLayoutGuide.topAnchor, constant: toolbarHeight)
+        context.coordinator.scaleTop = scaleTop
         NSLayoutConstraint.activate([
             compass.leadingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.leadingAnchor, constant: 18),
             compass.topAnchor.constraint(equalTo: scale.bottomAnchor, constant: 8),
             scale.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 18),
-            scale.topAnchor.constraint(equalTo: map.safeAreaLayoutGuide.topAnchor, constant: 54)
+            scaleTop
         ])
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let state = context.coordinator
+        state.scaleTop?.constant = toolbarHeight
         (map as? TrailMapCanvas)?.afterLayout = { [weak state] view in
             state?.fitReferenceIfVisible(on: view, bottomInset: bottomInset, animated: false)
         }
@@ -538,13 +567,14 @@ private struct TrailMapView: UIViewRepresentable {
             state.showsPlaces = showPlaces
         }
 
-        tracking.configure(map, authorization: previewingRecovery ? .notDetermined : authorization, animated: !reduceMotion)
+        tracking.configure(map, authorization: authorization, animated: !reduceMotion,
+                           paused: paused && isRecordingActivity, preview: previewingRecovery)
         state.fix = location
         state.heading = heading
-        state.updatePosition(on: map, animated: !reduceMotion)
         state.waypointLayer.onSelect = onWaypointSelect
         state.waypointLayer.onCluster = onWaypointCluster
         state.waypointLayer.draw(waypoints, on: map, useWGS84: state.useWGS84)
+        state.updatePosition(on: map, animated: !reduceMotion)
         state.drawTracks(showTrack ? segments : [], on: map)
         state.drawReference(reference, id: referenceID, on: map)
         if previewingRecovery { state.previewRecoveredTrack(segments) }
@@ -567,6 +597,7 @@ private struct TrailMapView: UIViewRepresentable {
         var style: TrailMapStyle?
         var showsPlaces: Bool?
         weak var tracking: HikingMapTracking?
+        weak var scaleTop: NSLayoutConstraint?
         var fix: CLLocation?
         var heading: CLLocationDirection?
         private var accuracyCircle: MKCircle?
@@ -585,7 +616,24 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
+            tracking?.locationReady(on: mapView)
             updatePosition(on: mapView, animated: false)
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            updateWaypointLayout(on: mapView)
+        }
+
+        private func updateWaypointLayout(on map: MKMapView) {
+            var user: CLLocationCoordinate2D?
+            if map.showsUserLocation, let native = map.userLocation.location {
+                user = map.userLocation.coordinate
+                if let fix, abs(fix.timestamp.timeIntervalSince(native.timestamp)) < 5 {
+                    user = HikingMapTracking.markerCoordinate(raw: fix.coordinate, native: map.userLocation.coordinate,
+                                                             offline: useWGS84)
+                }
+            }
+            waypointLayer.separateFromLocation(user, on: map)
         }
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
@@ -594,6 +642,7 @@ private struct TrailMapView: UIViewRepresentable {
 
         func updatePosition(on map: MKMapView, animated: Bool) {
             orientPointer(on: map, animated: animated)
+            updateWaypointLayout(on: map)
             guard map.showsUserLocation, let fix, fix.horizontalAccuracy >= 0 else {
                 if let accuracyCircle { map.removeOverlay(accuracyCircle) }
                 accuracyCircle = nil

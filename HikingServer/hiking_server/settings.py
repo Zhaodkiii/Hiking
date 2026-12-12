@@ -152,6 +152,11 @@ ALIYUN_OSS_BUCKET = (os.getenv("ALIYUN_OSS_BUCKET") or "").strip() or "spark-oss
 ALIYUN_OSS_REGION = (os.getenv("ALIYUN_OSS_REGION") or "").strip() or "cn-hangzhou"
 ALIYUN_OSS_ENDPOINT = (os.getenv("ALIYUN_OSS_ENDPOINT") or "").strip()
 ALIYUN_STS_DURATION_SECONDS = int(os.getenv("ALIYUN_STS_DURATION_SECONDS", "3600"))
+# Public, durable image URLs for destination profiles, never private object storage.
+HIKING_GUIDE_IMAGE_HOSTS = {
+    host.strip().lower() for host in os.getenv("HIKING_GUIDE_IMAGE_HOSTS", "upload.wikimedia.org").split(",")
+    if host.strip()
+}
 HIKING_OSS_ENV = os.getenv("HIKING_OSS_ENV", "dev").strip()
 if HIKING_OSS_ENV not in {"dev", "staging", "prod"}:
     raise ValueError("HIKING_OSS_ENV must be dev, staging or prod")
@@ -587,3 +592,6 @@ LOGGING = {
         "file_manager.api_io": {"handlers": ["console", "file_manager_file"], "level": LOG_LEVEL, "propagate": False},
     },
 }
+
+# Set to "free" for permitted non-commercial use, or supply the customer API key.
+HIKING_OPEN_METEO = os.getenv("HIKING_OPEN_METEO", "").strip()

@@ -2,6 +2,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from hiking_routes.geometry import Track, normalize_geometry
+from hiking_routes.guide import GuideInput
 from hiking_routes.models import Destination, DestinationBoundary, Route, RouteVersion
 
 
@@ -10,6 +11,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--demo", action="store_true")
+        parser.add_argument("--with-guide", action="store_true", help="为未编辑的武功山演示地点补充示意导览")
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -30,7 +32,44 @@ class Command(BaseCommand):
                    [[114.095, 27.427], [114.12, 27.448], [114.17, 27.48], [114.22, 27.527]], "point_to_point")
         self.route(neighbor, "demo-crossing", "相邻区域途经线（演示）", "moderate", 14400, 420,
                    [[114.08, 27.46], [114.12, 27.46], [114.133, 27.465], [114.08, 27.47]], "loop")
+        if options["with_guide"] and primary.revision == 1 and not primary.guide and primary.draft is None:
+            self.add_guide(primary)
         self.stdout.write(self.style.SUCCESS("S3 示意目录已就绪：武功山 3 条线路，另有相邻地点及途经线路。"))
+
+    def add_guide(self, destination):
+        base = "https://upload.wikimedia.org/wikipedia/commons/"
+        photos = [
+            base + "7/7e/Wugong_Mountains%2C_17_June_2018%2C_Picture8.jpg",
+            base + "3/33/Wugong_Mountains%2C_17_June_2018%2C_Picture2.jpg",
+            base + "b/ba/Wugongshan.jpg",
+        ]
+        routes = {key: str(uuid) for key, uuid in Route.objects.filter(
+            destination=destination, seed_key__isnull=False
+        ).values_list("seed_key", "uuid")}
+        guide = GuideInput(data={
+            "highest_elevation_m": 1918,
+            "photos": photos,
+            "sights": [
+                {"name": "金顶", "description": "沿山脊登顶，远眺群峰。", "photo_url": photos[1],
+                 "lon": 114.18, "lat": 27.48, "route_ids": [routes["demo-summit"]]},
+                {"name": "高山草甸", "description": "连绵的草坡随季节变换颜色。", "photo_url": photos[0],
+                 "lon": 114.16, "lat": 27.465, "route_ids": [routes["demo-loop"], routes["demo-ridge"]]},
+                {"name": "观景台", "photo_url": photos[2], "lon": 114.17, "lat": 27.48,
+                 "route_ids": [routes["demo-ridge"]]},
+            ],
+            "services": [
+                {"name": "游客中心", "description": "入口咨询与寄存", "lon": 114.125, "lat": 27.435},
+                {"name": "补给点", "description": "饮用水与简餐", "lon": 114.15, "lat": 27.456},
+            ],
+            "transport": "萍乡北站换乘景区专线，班次以车站当日公告为准。",
+            "season": "初夏看绿草，深秋看金色草甸。",
+            "best_months": [5, 6, 9, 10, 11],
+            "updates": [{"date": "2026-12-12", "title": "演示地点说明",
+                         "body": "本页线路、点位和出行信息仅用于功能验收，不能用于实际导航。"}],
+        })
+        guide.is_valid(raise_exception=True)
+        destination.guide = guide.validated_data
+        destination.save(update_fields=["guide", "updated_at"])
 
     def destination(self, key, name, corner_a, corner_b):
         a_lon, a_lat = corner_a

@@ -139,7 +139,7 @@ def destination_data(destination, *, admin_actions=None, review_count=None):
     if admin_actions is not None:
         if review_count is None:
             review_count = destination_review_counts([destination])[destination.pk]
-        data.update(draft=destination.draft, draft_revision=destination.draft_revision,
+        data.update(guide=destination.guide, draft=destination.draft, draft_revision=destination.draft_revision,
                     allowed_actions=admin_actions, review_count=review_count)
     return data
 
@@ -174,6 +174,23 @@ def route_data(version, *, include_elevation=False):
 def route_queryset(destination=None):
     query = published_routes().select_related("published_version__primary_destination", "published_version__route")
     return query.filter(destination=destination) if destination else query
+
+
+def public_guide(destination):
+    guide = destination.guide
+    sights = guide.get("sights", [])
+    ids = {key for sight in sights for key in sight.get("route_ids", [])}
+    if not ids:
+        return guide
+    # Re-check at read time: a published route can move or be withdrawn independently.
+    visible = {
+        str(key) for key in published_routes().filter(destination=destination, uuid__in=ids)
+        .values_list("uuid", flat=True)
+    }
+    return {**guide, "sights": [
+        {**sight, "route_ids": [key for key in sight.get("route_ids", []) if key in visible]}
+        for sight in sights
+    ]}
 
 
 def route_filters(query, filters):
@@ -213,7 +230,7 @@ def _check_center(candidate):
 
 
 def draft_payload(destination):
-    return {**(destination.draft if destination.draft is not None else profile(destination))}
+    return {"guide": destination.guide, **(destination.draft if destination.draft is not None else profile(destination))}
 
 
 def new_destination(actor, values):
@@ -407,6 +424,7 @@ def publish(destination_uuid, user, payload):
     if reference != expected:
         raise APIError("PREVIEW_CHANGED", status_code=409)
     values = destination.draft
+    destination.guide = values.get("guide", destination.guide)
     old_name = destination.name if destination.revision else ""
     destination.revision += 1
     destination.draft_revision += 1

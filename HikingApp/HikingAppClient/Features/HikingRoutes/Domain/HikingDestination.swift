@@ -79,6 +79,8 @@ struct HikingDestination: Decodable, Identifiable {
     let sourceKind: String?
     let sourceRef: String?
     let updatedAt: String?
+    var guide: HikingDestinationGuide? = nil
+    var forecastAvailable: Bool? = nil
 
     var center: CLLocationCoordinate2D? {
         guard let centerLon, let centerLat else { return nil }

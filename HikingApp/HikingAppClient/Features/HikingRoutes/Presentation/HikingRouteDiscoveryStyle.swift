@@ -52,6 +52,9 @@ struct HikingDiscoveryDestinationRow: View {
 }
 
 struct HikingDiscoveryRouteFilters: Equatable {
+    static let distancesKM = [5, 10, 15, 25]
+    static let durationsHours = [2, 4, 6, 8]
+
     var difficulty = ""
     var distance = 0
     var duration = 0
@@ -59,6 +62,19 @@ struct HikingDiscoveryRouteFilters: Equatable {
 
     var count: Int {
         [!difficulty.isEmpty, distance > 0, duration > 0, ascent > 0].filter { $0 }.count
+    }
+
+    func fetchPage(api: DestinationAPI, destination: HikingDestination, nearby: Bool,
+                   cursor: String?, onCache: @escaping (Date?) -> Void) async throws -> HikingPage<HikingPublishedRoute> {
+        let distance = distance == 0 ? nil : distance
+        let duration = duration == 0 ? nil : duration
+        let ascent = ascent == 0 ? nil : ascent
+        if nearby, let center = destination.center {
+            return try await api.nearbyRoutes(center: center, difficulty: difficulty, maxDistance: distance,
+                                              maxDuration: duration, maxAscent: ascent, cursor: cursor, onCache: onCache)
+        }
+        return try await api.routes(destination: destination.id, difficulty: difficulty, maxDistance: distance,
+                                    maxDuration: duration, maxAscent: ascent, cursor: cursor, onCache: onCache)
     }
 
     var summary: String {
@@ -86,7 +102,7 @@ struct HikingDiscoveryFilterSheet: View {
                     }
                     Picker("最长距离", selection: $draft.distance) {
                         Text("不限").tag(0)
-                        ForEach([5, 10, 15, 25], id: \.self) { Text("\($0) km").tag($0 * 1000) }
+                        ForEach(HikingDiscoveryRouteFilters.distancesKM, id: \.self) { Text("\($0) km").tag($0 * 1000) }
                     }
                     Picker("最多爬升", selection: $draft.ascent) {
                         Text("不限").tag(0)
@@ -94,13 +110,11 @@ struct HikingDiscoveryFilterSheet: View {
                     }
                     Picker("最长用时", selection: $draft.duration) {
                         Text("不限").tag(0)
-                        ForEach([2, 4, 6, 8], id: \.self) { Text("\($0) 小时").tag($0 * 3600) }
+                        ForEach(HikingDiscoveryRouteFilters.durationsHours, id: \.self) { Text("\($0) 小时").tag($0 * 3600) }
                     }
                 }
                 Button("重置筛选") { draft = HikingDiscoveryRouteFilters() }.disabled(draft.count == 0)
             }
-            .scrollContentBackground(.hidden)
-            .background(HikingDiscoveryStyle.paper)
             .navigationTitle("筛选线路")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -110,7 +124,7 @@ struct HikingDiscoveryFilterSheet: View {
                 }
             }
         }
-        .tint(HikingDiscoveryStyle.forest)
+        .tint(.blue)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }

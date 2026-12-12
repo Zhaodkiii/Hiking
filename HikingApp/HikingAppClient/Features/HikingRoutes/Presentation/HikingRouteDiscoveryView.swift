@@ -117,7 +117,12 @@ struct HikingDestinationDiscoveryView: View {
         .navigationTitle("找徒步线路")
         .searchable(text: $query, isPresented: $showsSearch, prompt: "搜索地点或线路")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink {
+                    HikingDestinationDetailSavedList(api: api, selectRoute: selectRoute)
+                } label: {
+                    Label("本机收藏的地点", systemImage: "bookmark")
+                }
                 Menu {
                     Picker("地区", selection: $region) {
                         Text("全部地区").tag("")
@@ -203,164 +208,173 @@ struct HikingDestinationDetailView: View {
     let api: DestinationAPI
     let initial: HikingDestination
     let selectRoute: ((HikingPublishedRoute) -> Void)?
-    @Environment(\.hikingPlanningActions) private var planning
+
     @State private var destination: HikingDestination?
-    @State private var filters = HikingDiscoveryRouteFilters()
-    @State private var showsFilters = false
-    @State private var nearby = false
-    @State private var routes: [HikingPublishedRoute] = []
-    @State private var more: String?
-    @State private var error: String?
+    @State private var regionName: String?
+    @State private var routes = DiscoveryResults<HikingPublishedRoute>()
     @State private var detailError: String?
     @State private var unavailable = false
     @State private var cachedArea: Date?
-    @State private var cachedRoutes: Date?
-    @State private var loading = true
+    @State private var selection: RouteSelection?
     private var current: HikingDestination { destination ?? initial }
+
+    private struct RouteSelection: Identifiable, Hashable {
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+        let id = UUID()
+        let filters: HikingDiscoveryRouteFilters
+        let nearby: Bool
+    }
 
     var body: some View {
         Group {
             if unavailable {
                 ContentUnavailableView("目的地已不可访问", systemImage: "mountain.2")
             } else {
-                List {
-                    if let planningAPI = planning.api {
-                        NavigationLink {
-                            HikingPlanDiscoveryView(api: planningAPI, initialDestination: current)
-                        } label: {
-                            Label("查看此目的地的同行计划", systemImage: "person.2")
-                        }
-                        .listRowBackground(HikingDiscoveryStyle.card)
-                    }
-                    Section {
-                        if let summary = current.summary, !summary.isEmpty {
-                            Text(summary).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        if current.center != nil {
-                            Picker("线路范围", selection: $nearby) {
-                                Text("这里的线路").tag(false)
-                                Text("附近起点").tag(true)
-                            }.pickerStyle(.segmented)
-                        }
-                        HStack {
-                            Button { showsFilters = true } label: {
-                                Label(filters.count == 0 ? "筛选" : "筛选（\(filters.count)）", systemImage: "slider.horizontal.3")
-                                    .frame(minHeight: 44)
-                            }
-                            .accessibilityIdentifier("hikingDiscovery.filters")
-                            Spacer()
-                            if routes.contains(where: { $0.geometry?.lines.contains { $0.count >= 2 } == true }) {
-                                NavigationLink {
-                                    HikingRouteBrowseMap(api: api, routes: routes, title: "线路地图", selectRoute: selectRoute)
-                                } label: {
-                                    Label("地图查看", systemImage: "map").frame(minHeight: 44)
-                                }
-                                .accessibilityIdentifier("hikingDiscovery.routeMap")
-                            }
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        if filters.count > 0 { Text(filters.summary).font(.caption).foregroundStyle(.secondary) }
-                    }.listRowBackground(HikingDiscoveryStyle.card)
-                    Section(nearby ? "20 km 内的线路起点" : "徒步线路 · \(current.publishedRouteCount) 条") {
-                        if let cachedRoutes { HikingBrowseCacheNotice(date: cachedRoutes) }
-                        if let error {
-                            Text(error).foregroundStyle(.secondary)
-                            Button("重新加载线路") { Task { await load(after: nil) } }
-                        }
-                        if routes.isEmpty && !loading && error == nil {
-                            Text("当前条件下没有线路。").foregroundStyle(.secondary)
-                            if filters.count > 0 {
-                                Button("清除筛选") { filters = HikingDiscoveryRouteFilters() }
-                            }
-                        }
-                        ForEach(routes) { route in
-                            NavigationLink {
-                                HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)
-                            } label: { HikingPublicRouteRow(route: route, showsVersion: false) }
-                        }
-                        if let more { Button("加载更多") { Task { await load(after: more) } }.disabled(loading) }
-                        if loading { ProgressView().frame(maxWidth: .infinity) }
-                    }.listRowBackground(HikingDiscoveryStyle.card)
-                    if current.center != nil || current.geometry != nil {
-                        DisclosureGroup("目的地范围") {
-                            HikingDestinationMapPreview(geometry: current.geometry, center: current.center)
-                        }
-                        .listRowBackground(HikingDiscoveryStyle.card)
-                    }
-                    if let cachedArea { HikingBrowseCacheNotice(date: cachedArea) }
-                    if let detailError { Text(detailError).font(.footnote).foregroundStyle(.secondary) }
-
-                }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .background(HikingDiscoveryStyle.paper)
+                HikingDestinationDetailContent(
+                    api: api, destination: current, region: regionName,
+                    cachedAt: cachedArea, detailError: detailError,
+                    routes: routes.items, routeCursor: routes.cursor, cachedRoutes: routes.cachedAt,
+                    routeError: routes.error, loading: routes.loading, selectRoute: selectRoute,
+                    showAll: { selection = RouteSelection(filters: $0, nearby: $1) },
+                    retryDetail: { Task { await loadDestination() } },
+                    retryRoutes: { Task { await loadRoutes() } }
+                )
             }
         }
-        .tint(HikingDiscoveryStyle.forest)
-        .navigationTitle(current.name)
-        .sheet(isPresented: $showsFilters) {
-            HikingDiscoveryFilterSheet(draft: filters) { filters = $0 }
+        .tint(Color(uiColor: .systemBlue))
+        .navigationDestination(item: $selection) { request in
+            HikingDestinationRouteList(api: api, destination: current, selectRoute: selectRoute,
+                                       filters: request.filters, nearby: request.nearby)
         }
-        .task { await loadDestination() }
-        .task(id: filter) { await load(after: nil) }
+        .task { if destination == nil { await loadDestination() } }
+        .task { if routes.loading { await loadRoutes() } }
+        .task(id: current.regionCode) { await loadRegion() }
         .refreshable {
-            await loadDestination()
-            await load(after: nil)
+            async let detail: Void = loadDestination()
+            async let trails: Void = loadRoutes()
+            _ = await (detail, trails)
+        }
+    }
+
+    private func loadRegion() async {
+        let code = current.regionCode
+        guard !code.isEmpty else { return }
+        var cursor: String?
+        regionName = nil
+        repeat {
+            guard let page = try? await api.regions(cursor: cursor), !Task.isCancelled else { return }
+            if let region = page.items.first(where: { $0.regionCode == code }) {
+                regionName = region.name
+                return
+            }
+            cursor = page.nextCursor
+        } while cursor != nil
+    }
+
+    private func loadRoutes() async {
+        await routes.load(more: false) { cursor, cache in
+            try await api.routes(destination: initial.id, cursor: cursor, onCache: cache)
         }
     }
 
     private func loadDestination() async {
         do {
-            destination = try await api.destination(initial.id) { cachedArea = $0 }
+            var cachedAt: Date?
+            let detail = try await api.destination(initial.id) { cachedAt = $0 }
+            try Task.checkCancellation()
+            destination = detail
+            cachedArea = cachedAt
             detailError = nil
             unavailable = false
         } catch {
-            if !Task.isCancelled { detailError = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            detailError = error.localizedDescription
             if case DestinationAPIError.http(404, _) = error { unavailable = true }
         }
     }
+}
 
-    private struct FilterKey: Equatable {
-        let destination: String
+private struct HikingDestinationRouteList: View {
+    let api: DestinationAPI
+    let destination: HikingDestination
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
+    @State var filters: HikingDiscoveryRouteFilters
+    @State var nearby: Bool
+    @State private var showsFilters = false
+    @State private var routes = DiscoveryResults<HikingPublishedRoute>()
+
+    private struct Query: Equatable {
         let filters: HikingDiscoveryRouteFilters
         let nearby: Bool
     }
 
-    private var filter: FilterKey { FilterKey(destination: current.id, filters: filters, nearby: nearby) }
-
-    private func load(after cursor: String?) async {
-        let requestedFilter = filter
-        error = nil
-        loading = true
-        if cursor == nil {
-            routes = []
-            more = nil
-            cachedRoutes = nil
-        }
-        do {
-            let response: HikingPage<HikingPublishedRoute>
-            var cacheDate: Date?
-            let maximumDistance = filters.distance == 0 ? nil : filters.distance
-            let maximumDuration = filters.duration == 0 ? nil : filters.duration
-            let maximumAscent = filters.ascent == 0 ? nil : filters.ascent
-            if nearby, let center = current.center {
-                response = try await api.nearbyRoutes(center: center, difficulty: filters.difficulty, maxDistance: maximumDistance,
-                                                      maxDuration: maximumDuration, maxAscent: maximumAscent, cursor: cursor) { cacheDate = $0 }
-            } else {
-                response = try await api.routes(destination: current.id, difficulty: filters.difficulty, maxDistance: maximumDistance,
-                                                maxDuration: maximumDuration, maxAscent: maximumAscent, cursor: cursor) { cacheDate = $0 }
+    var body: some View {
+        List {
+            if destination.center != nil {
+                Picker("线路范围", selection: $nearby) {
+                    Text("这里的线路").tag(false)
+                    Text("附近起点").tag(true)
+                }.pickerStyle(.segmented).listRowSeparator(.hidden)
             }
-            try Task.checkCancellation()
-            guard requestedFilter == filter else { return }
-            cachedRoutes = cacheDate
-            routes = cursor == nil ? response.items : routes + response.items
-            more = response.nextCursor
-            loading = false
-        } catch {
-            guard !Task.isCancelled, requestedFilter == filter else { return }
-            self.error = error.localizedDescription
-            loading = false
+            if filters.count > 0 {
+                Text(filters.summary).font(.caption).foregroundStyle(.secondary)
+            }
+            Section(nearby ? "20 km 内的线路起点" : "徒步线路") {
+                if let date = routes.cachedAt { HikingBrowseCacheNotice(date: date) }
+                ForEach(routes.items) { route in
+                    NavigationLink {
+                        HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)
+                    } label: { HikingPublicRouteRow(route: route, showsVersion: false) }
+                    .accessibilityIdentifier("hikingDiscovery.route.\(route.id)")
+                }
+                if routes.loading {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else if let error = routes.error {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("重新加载线路") { Task { await load(more: routes.cursor != nil) } }
+                } else if routes.cursor != nil {
+                    Button("加载更多") { Task { await load(more: true) } }
+                } else if routes.items.isEmpty {
+                    Text("当前条件下没有线路。").foregroundStyle(.secondary)
+                    if filters.count > 0 {
+                        Button("清除筛选") { filters = HikingDiscoveryRouteFilters() }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(destination.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { showsFilters = true } label: {
+                    Label(filters.count == 0 ? "筛选" : "筛选（\(filters.count)）",
+                          systemImage: filters.count == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .accessibilityIdentifier("hikingDiscovery.filters")
+                if routes.items.contains(where: { $0.geometry?.lines.contains { $0.count >= 2 } == true }) {
+                    NavigationLink {
+                        HikingRouteBrowseMap(api: api, routes: routes.items, title: "线路地图", selectRoute: selectRoute,
+                                             routeCursor: routes.cursor, routeSource: destination, filters: filters, nearby: nearby)
+                    } label: { Label("地图查看", systemImage: "map") }
+                    .accessibilityIdentifier("hikingDiscovery.routeMap")
+                }
+            }
+        }
+        .sheet(isPresented: $showsFilters) {
+            HikingDiscoveryFilterSheet(draft: filters) { filters = $0 }
+        }
+        .task(id: Query(filters: filters, nearby: nearby)) { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load(more: Bool = false) async {
+        let filters = filters, nearby = nearby
+        await routes.load(more: more) { cursor, cache in
+            try await filters.fetchPage(api: api, destination: destination, nearby: nearby,
+                                        cursor: cursor, onCache: cache)
         }
     }
 }
@@ -399,47 +413,6 @@ struct HikingPublicRouteRow: View {
         }
         .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct HikingTrailThumbnail: View {
-    let geometry: HikingGeometry?
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(HikingDiscoveryStyle.muted)
-            if let segments = geometry?.lines, !segments.isEmpty {
-                Canvas { context, size in
-                    let segments = segments.map { $0.map { MKMapPoint($0) } }
-                    let bounds = segments.joined().reduce(MKMapRect.null) { result, point in
-                        result.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
-                    }
-                    guard !bounds.isNull else { return }
-                    let scale = min(size.width / bounds.width, size.height / bounds.height)
-                    var path = Path()
-                    var start: CGPoint?
-                    for segment in segments {
-                        for (index, point) in segment.enumerated() {
-                            let pixel = CGPoint(x: size.width / 2 + (point.x - bounds.midX) * scale,
-                                                y: size.height / 2 + (point.y - bounds.midY) * scale)
-                            if index == 0 { path.move(to: pixel) } else { path.addLine(to: pixel) }
-                            if start == nil { start = pixel }
-                        }
-                    }
-                    context.stroke(path, with: .color(HikingDiscoveryStyle.forest),
-                                   style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round))
-                    if let start {
-                        context.fill(Path(ellipseIn: CGRect(x: start.x - 2.5, y: start.y - 2.5, width: 5, height: 5)),
-                                     with: .color(HikingDiscoveryStyle.forest))
-                    }
-                }.padding(9)
-            } else {
-                Image(systemName: "point.bottomleft.forward.to.point.topright.scurvepath")
-                    .foregroundStyle(HikingDiscoveryStyle.forest)
-            }
-        }
-        .frame(width: 52, height: 52)
-        .accessibilityHidden(true)
     }
 }
 
