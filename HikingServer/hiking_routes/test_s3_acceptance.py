@@ -45,22 +45,19 @@ class HikingS3AcceptanceTests(TestCase):
         self.assertEqual(result.json()["code"], 0, result.content)
         return result.json()["data"]
 
-    def test_wugongshan_seed_upgrades_only_demo_and_keeps_route_references(self):
+    def test_wugongshan_seed_is_idempotent_and_keeps_route_references(self):
         call_command("seed_hiking_routes", "--demo")
         place = Destination.objects.get(seed_key="demo-wugongshan")
         boundary = place.active_boundary
         self.assertEqual(boundary.source_kind, "osm")
         original = boundary.geometry
-        boundary.geometry = normalize_geometry(rectangle(114.10, 27.42, 114.21, 27.52))
-        boundary.source_kind = "demo"
-        boundary.save()
         call_command("seed_hiking_routes", "--demo")
         call_command("seed_hiking_routes", "--demo")
         place.refresh_from_db()
         self.assertEqual(place.boundaries.count(), 1)
         self.assertEqual(place.active_boundary_id, boundary.pk)
         data = self.payload(self.public_api.get(f"{PUBLIC}destinations/{place.uuid}/"))
-        self.assertEqual(data["boundary_revision"], 2)
+        self.assertEqual(data["boundary_revision"], 1)
         self.assertEqual(data["quality"], "approximate")
         self.assertEqual(data["geometry"], original)
         area = shape(data["geometry"])

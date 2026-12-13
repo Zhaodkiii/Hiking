@@ -79,6 +79,9 @@ def parse(request, definition, params):
 
 
 def dispatch_operation(op, request, body, **params):
+    if op == "avatarLinks":
+        from .social import avatar_links
+        return avatar_links(request.user, params["room_id"], body)
     if op == "ticket":
         from .socket import ticket
 
@@ -128,7 +131,7 @@ def run(op, request, body, **params):
     if (
         request.method == "GET"
         or not key
-        or op in {"ticket", "previewLocation", "getLink", "batchLinks", "previewRoom"}
+        or op in {"ticket", "previewLocation", "getLink", "batchLinks", "avatarLinks", "previewRoom"}
     ):
         return dispatch_operation(op, request, body, **params)
     validate(key, {"type": "string", "format": "uuid"})
@@ -234,7 +237,7 @@ class Endpoint(APIView):
                 fail("FORMAL_ACCOUNT_REQUIRED", 403)
         if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
             fail("PAYLOAD_TOO_LARGE", 413)
-        if op in {"send", "ticket", "allocateMedia", "requestFriend", "report", "card", "direct"}:
+        if op in {"avatarLinks", "send", "ticket", "allocateMedia", "requestFriend", "report", "card", "direct"}:
             cache = caches["map_chat"]
             key = f"rate:{op}:{request.user.pk}:{int(now().timestamp())//60}"
             cache.add(key, 0, timeout=90)

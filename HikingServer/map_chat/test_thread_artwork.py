@@ -69,3 +69,16 @@ class ThreadArtworkTests(Base, TestCase):
             ):
                 resolver.return_value = value
                 self.assertNotIn("avatar_url", self.call(request_inbox)["items"][0])
+
+    def test_batch_avatar_links_limit_to_visible_authors_and_deduplicate(self):
+        from .models import Block
+        author = self.call(self.msg, public(), status=201)["message"]["author"]["id"]
+        self.login(self.b)
+        data = dict(author_ids=[author, author], variant="small")
+        with patch("map_chat.social.avatar_page", return_value={self.a.pk: {"avatar_url":"https://images.example.org/a.jpg"}}):
+            page = self.call(self.r + "avatar-links/", data)
+            self.assertEqual(len(page["items"]), 1)
+            self.assertTrue(page["items"][0]["available"])
+            Block.objects.create(actor=self.b, target=self.a)
+            page = self.call(self.r + "avatar-links/", data)
+            self.assertEqual(page["items"], [{"author_id":author, "available":False}])

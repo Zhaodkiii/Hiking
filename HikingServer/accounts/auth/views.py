@@ -661,7 +661,11 @@ class CurrentSessionView(APIView):
                 "user_id": getattr(request.user, "id", None),
             },
         )
+        from accounts.models import AvatarProfile
         payload = LoginService.build_current_session(user=request.user)
+        profile = AvatarProfile.objects.filter(user=request.user).values("avatar_revision", "current_id").first()
+        payload["avatar_revision"] = str(profile["avatar_revision"] if profile else 0)
+        payload["has_avatar"] = bool(profile and profile["current_id"])
         flow_logger.info(
             "获取当前会话成功",
             extra={

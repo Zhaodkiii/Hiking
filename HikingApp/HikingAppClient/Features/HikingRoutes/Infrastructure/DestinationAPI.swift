@@ -29,10 +29,10 @@ struct DestinationAPI {
         try await get("destinations/\(id)/forecast/")
     }
 
-    func routes(destination id: String, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
+    func routes(destination id: String, relation: PlaceRelation? = nil, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
                 cursor: String? = nil, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
         try await get("destinations/\(id)/routes/", query: [
-            "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
+            "relation": relation?.rawValue, "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
             "max_duration_s": maxDuration.map(String.init), "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
         ], onCache: onCache)
     }
@@ -181,8 +181,9 @@ struct DestinationAPI {
     func send<Body: Encodable, Value: Decodable>(_ path: String, method: String, query: [String: String?] = [:],
         body: Body?, admin: Bool = false, authenticated: Bool = false, key: String = UUID().uuidString,
         noContent: Value? = nil, timeout: TimeInterval = 15,
+        avatar: Bool = false, ifMatch: String? = nil,
         onCache: ((Date?) -> Void)? = nil) async throws -> Value {
-        let prefix = admin ? "api/admin/v1/" : "api/v1/hiking/"
+        let prefix = avatar ? "api/v1/accounts/me/avatar/" : admin ? "api/admin/v1/" : "api/v1/hiking/"
         let cleanURL = baseURL.appending(path: prefix + path)
         guard var components = URLComponents(url: cleanURL, resolvingAgainstBaseURL: false) else {
             throw DestinationAPIError.response
@@ -203,7 +204,9 @@ struct DestinationAPI {
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         }
 
-        let needsToken = admin || authenticated
+        if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
+        if avatar && method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
+        let needsToken = avatar || admin || authenticated
         if needsToken { request.setValue(try await authorization(), forHTTPHeaderField: "Authorization") }
         let cacheable = !needsToken && method == "GET" && onCache != nil
         var data: Data

@@ -3,6 +3,18 @@ from uuid import uuid4
 from django.conf import settings
 from django.db import models
 
+from .geo_store import GeoJSONField
+
+
+class SpatialBounds(models.Model):
+    min_lon = models.FloatField(null=True, db_index=True)
+    min_lat = models.FloatField(null=True, db_index=True)
+    max_lon = models.FloatField(null=True, db_index=True)
+    max_lat = models.FloatField(null=True, db_index=True)
+
+    class Meta:
+        abstract = True
+
 
 class Destination(models.Model):
     class Status(models.TextChoices):
@@ -24,7 +36,7 @@ class Destination(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     revision = models.PositiveIntegerField(default=0)
     draft_revision = models.PositiveIntegerField(default=0)
-    draft = models.JSONField(null=True, blank=True)
+    draft = GeoJSONField(kind="boundary", nested=True, null=True, blank=True)
     seed_key = models.CharField(max_length=80, null=True, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -46,11 +58,21 @@ class DestinationAlias(models.Model):
         )]
 
 
-class DestinationBoundary(models.Model):
+class DestinationBoundary(SpatialBounds):
+    def save(self, *args, **kwargs):
+        from shapely.geometry import shape
+        fields = kwargs.get("update_fields")
+        if fields is None or "geometry" in fields:
+            bounds = shape(self.geometry).bounds if self.geometry else (None,) * 4
+            self.min_lon, self.min_lat, self.max_lon, self.max_lat = bounds
+            if fields is not None:
+                kwargs["update_fields"] = set(fields) | {"min_lon", "min_lat", "max_lon", "max_lat"}
+        super().save(*args, **kwargs)
+
     uuid = models.UUIDField(default=uuid4, unique=True)
     destination = models.ForeignKey(Destination, on_delete=models.PROTECT, related_name="boundaries")
     revision = models.PositiveIntegerField()
-    geometry = models.JSONField(null=True)
+    geometry = GeoJSONField(kind="boundary", null=True)
     quality = models.CharField(max_length=12, default="approximate")
     source_kind = models.CharField(max_length=24, default="manual")
     source_ref = models.CharField(max_length=300, blank=True, default="")
@@ -74,7 +96,7 @@ class DestinationPublication(models.Model):
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     reason = models.CharField(max_length=300)
     revision = models.PositiveIntegerField()
-    response = models.JSONField()
+    response = GeoJSONField(kind="boundary", nested=True)
     published_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -115,7 +137,7 @@ class RouteVersion(models.Model):
     ascent_m = models.PositiveIntegerField(null=True)
     estimated_duration_s = models.PositiveIntegerField(null=True)
     coverage = models.CharField(max_length=8, default="complete")
-    geometry = models.JSONField()
+    geometry = GeoJSONField(kind="route")
     elevation_profile = models.JSONField(default=list, blank=True)
     public_waypoints = models.JSONField(default=list, blank=True)
     public_photos = models.JSONField(default=list, blank=True)
@@ -168,7 +190,7 @@ class UserRoutePreview(models.Model):
     version_uuid = models.UUIDField(default=uuid4, unique=True)
     expected_version_uuid = models.UUIDField(null=True)
     source_revision = models.ForeignKey("hiking_records.HikingActivityRevision", null=True, on_delete=models.CASCADE)
-    payload = models.JSONField()
+    payload = GeoJSONField(kind="route", nested=True)
     expires_at = models.DateTimeField()
     published_version = models.OneToOneField(RouteVersion, null=True, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -204,3 +226,53 @@ class RouteFavorite(models.Model):
     class Meta:
         db_table = "hiking_route_favorite"
         constraints = [models.UniqueConstraint(fields=["owner", "route"], name="hiking_unique_route_favorite")]
+
+
+class SpatialJob(models.Model):
+    kind = models.CharField(max_length=16)
+    object_id = models.PositiveBigIntegerField()
+    cursor = models.PositiveBigIntegerField(default=0)
+    due = models.DateTimeField(db_index=True)
+    attempts = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["kind", "object_id"], name="spatial_job_source")]
+
+
+class TrackIndex(SpatialBounds):
+    """An indexed private revision or public route version, including tracks with zero hits."""
+    activity = models.OneToOneField("hiking_records.HikingActivity", null=True, on_delete=models.CASCADE)
+    version = models.OneToOneField(RouteVersion, null=True, on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    source_hash = models.CharField(max_length=64)
+    start_lon = models.FloatField(null=True, db_index=True)
+    start_lat = models.FloatField(null=True, db_index=True)
+    end_lon = models.FloatField(null=True, db_index=True)
+    end_lat = models.FloatField(null=True, db_index=True)
+    samples = models.JSONField(default=list)
+    assigned = models.UUIDField(null=True, db_index=True)
+    infer_primary = models.BooleanField(default=False)
+    summary = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=(models.Q(activity__isnull=False, version__isnull=True)
+                       | models.Q(activity__isnull=True, version__isnull=False)),
+            name="track_index_one_source",
+        )]
+
+
+class TrackPlace(models.Model):
+    source = models.ForeignKey(TrackIndex, on_delete=models.CASCADE, related_name="places")
+    destination = models.ForeignKey(Destination, on_delete=models.CASCADE)
+    boundary = models.ForeignKey(DestinationBoundary, null=True, on_delete=models.CASCADE)
+    boundary_revision = models.PositiveIntegerField(null=True)
+    start_hit = models.BooleanField()
+    end_hit = models.BooleanField()
+    via = models.BooleanField()
+    primary = models.BooleanField()
+    inside_m = models.FloatField()
+    coverage_ratio = models.FloatField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["source", "destination"], name="one_place_per_track")]

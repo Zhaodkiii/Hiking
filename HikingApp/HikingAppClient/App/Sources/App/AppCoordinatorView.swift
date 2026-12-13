@@ -277,10 +277,13 @@ struct SupportMainCoordinatorView: View {
         .environment(\.destinationAPI, destinationAPI)
         .environment(chatRuntime)
         .environmentObject(recordingSession)
+        .environment(\.placeOpenRecording, { showsRecording = true })
         .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
                                  accountID: planningActions.api?.accountID)) {
             let account = planningActions.api?.accountID
             if chatRuntime.destinationAPI.accountID != account {
+                if let previous = chatRuntime.destinationAPI.accountID { AvatarTransfer.clearDraft(owner: previous) }
+                AvatarImages.clear()
                 chatRuntime.stop(logout: true)
                 chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))
             }

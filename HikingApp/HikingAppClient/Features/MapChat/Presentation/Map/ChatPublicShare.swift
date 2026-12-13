@@ -112,7 +112,7 @@ final class ChatPublicShare {
                 let expiry = try ChatWire.date(result.expiresAt)
                 confirm(LivePerson(id: session.id, author: author, area: "我的公开位置",
                     coordinate: .init(latitude: center.lat, longitude: center.lon),
-                    avatarRevision: author.avatarUrl ?? "", sampledAt: fix.timestamp, expiresAt: expiry),
+                    avatarRevision: author.avatarRevision ?? author.avatarUrl ?? "", sampledAt: fix.timestamp, expiresAt: expiry),
                     for: token, until: end)
                 revision = version
                 geometry = shape

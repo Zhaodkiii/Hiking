@@ -17,7 +17,7 @@ from shapely.geometry import box, shape
 
 from hiking_routes.geometry import distance
 
-from .core import author_for, blocked_ids, fail, get_room, notify_room, public_author
+from .core import author_for, avatar_page, blocked_ids, fail, get_room, notify_room, public_author
 from .models import Area, Author, Restriction, Room
 
 CACHE = caches["map_chat"]
@@ -279,13 +279,14 @@ def _snapshot(room, user, kind):
             room=room, disabled_at=None, user__is_active=True, user_id__in=[p["uid"] for p in points]
         ).select_related("user")
     }
+    portraits = avatar_page(a.user for uid, a in authors.items() if uid not in hidden)
     items = []
     for row in points:
         uid = row["uid"]
         if uid in hidden or uid not in authors:
             continue
         fields = {k: v for k, v in row.items() if k not in ("uid", "version", "room_rev")}
-        items.append(dict(fields, author=public_author(authors[uid])))
+        items.append(dict(fields, author=public_author(authors[uid], portraits)))
     version = (
         dict(member_revision=room.member_revision)
         if kind == "team"

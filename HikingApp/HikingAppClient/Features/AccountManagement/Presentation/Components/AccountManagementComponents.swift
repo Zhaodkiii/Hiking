@@ -6,14 +6,7 @@ struct AccountProfileCard: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(Color.blue)
-                    .frame(width: 76, height: 76)
-                Image(systemName: "person.fill")
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            AccountAvatarEntry(owner: profile.accountID)
             Text(profile.displayName.isEmpty ? profile.contact : profile.displayName)
                 .font(.title3.weight(.semibold))
             Text(profile.signInMethodDescription)

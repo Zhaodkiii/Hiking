@@ -11,6 +11,7 @@ struct HikingSavedActivityView: View {
     @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
+    @State private var places: [HikingPlaceActivity] = []
     @State private var assignedDestination: HikingActivityDestination?
     @State private var publishedReference: HikingPublishedReference?
     @State private var showDestinationPicker = false
@@ -56,8 +57,19 @@ struct HikingSavedActivityView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                     if destinationAPI != nil || assignedDestination != nil {
                         Button { showDestinationPicker = true } label: {
-                            LabeledContent("活动地点", value: assignedDestination?.name ?? "未归类")
+                            LabeledContent("主要地点", value: assignedDestination?.name ??
+                                (assignedDestination == nil ? places.first(where: { $0.placeMatch.primary })?.name : nil)
+                                ?? "选择地点")
                         }.buttonStyle(.plain)
+                        ForEach(places) { item in
+                            let match = item.placeMatch
+                            if match.startHit || match.endHit || match.via {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.name).font(.headline)
+                                    Text(match.summary).font(.subheadline).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                     if let publishedReference {
                         LabeledContent("参考线路", value: "\(publishedReference.title) · 第 \(publishedReference.versionNo) 版")
@@ -106,6 +118,17 @@ struct HikingSavedActivityView: View {
         .modifier(HikingActivityDeletion(session: session, proposed: $proposedDeletion) {
             if let onDeleted { onDeleted() } else { dismiss() }
         })
+        .task(id: destinationAPI?.accountID) {
+            places = []
+            guard let api = destinationAPI, api.accountID != nil else { return }
+            var cursor: String?
+            repeat {
+                guard let page = try? await api.placeActivities(activity: record.id, cursor: cursor),
+                      !Task.isCancelled else { break }
+                places += page.items
+                cursor = page.nextCursor
+            } while cursor != nil
+        }
         .task(id: record.id) {
             segments = session.segments(for: record)
             waypoints = session.waypoints(for: record)

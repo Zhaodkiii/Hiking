@@ -76,7 +76,11 @@ struct HikingDestinationDiscoveryView: View {
                         ForEach(trails.items) { route in
                             NavigationLink {
                                 HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)
-                            } label: { HikingPublicRouteRow(route: route, showsVersion: false) }
+                            } label: {
+                        VStack(alignment: .leading) {
+                            HikingPublicRouteRow(route: route, showsVersion: false)
+                        }
+                    }
                             .accessibilityIdentifier("hikingDiscovery.route.\(route.id)")
                         }
                         pageFooter(trails, moreTitle: "更多线路") { await loadTrails(more: $0) }
@@ -210,6 +214,8 @@ struct HikingDestinationDetailView: View {
     let selectRoute: ((HikingPublishedRoute) -> Void)?
 
     @State private var destination: HikingDestination?
+    @State private var relation: PlaceRelation = .all
+    @State private var refreshID = UUID()
     @State private var regionName: String?
     @State private var routes = DiscoveryResults<HikingPublishedRoute>()
     @State private var detailError: String?
@@ -233,11 +239,15 @@ struct HikingDestinationDetailView: View {
                 ContentUnavailableView("目的地已不可访问", systemImage: "mountain.2")
             } else {
                 HikingDestinationDetailContent(
-                    api: api, destination: current, region: regionName,
+                    api: api, destination: current, relation: $relation, refreshID: refreshID, region: regionName,
                     cachedAt: cachedArea, detailError: detailError,
                     routes: routes.items, routeCursor: routes.cursor, cachedRoutes: routes.cachedAt,
                     routeError: routes.error, loading: routes.loading, selectRoute: selectRoute,
-                    showAll: { selection = RouteSelection(filters: $0, nearby: $1) },
+                    showAll: { filters, nearby in
+                        var selected = filters
+                        selected.relation = relation
+                        selection = RouteSelection(filters: selected, nearby: nearby)
+                    },
                     retryDetail: { Task { await loadDestination() } },
                     retryRoutes: { Task { await loadRoutes() } }
                 )
@@ -249,9 +259,10 @@ struct HikingDestinationDetailView: View {
                                        filters: request.filters, nearby: request.nearby)
         }
         .task { if destination == nil { await loadDestination() } }
-        .task { if routes.loading { await loadRoutes() } }
+        .task(id: relation) { await loadRoutes() }
         .task(id: current.regionCode) { await loadRegion() }
         .refreshable {
+            refreshID = UUID()
             async let detail: Void = loadDestination()
             async let trails: Void = loadRoutes()
             _ = await (detail, trails)
@@ -275,7 +286,7 @@ struct HikingDestinationDetailView: View {
 
     private func loadRoutes() async {
         await routes.load(more: false) { cursor, cache in
-            try await api.routes(destination: initial.id, cursor: cursor, onCache: cache)
+            try await api.routes(destination: initial.id, relation: relation, cursor: cursor, onCache: cache)
         }
     }
 
@@ -317,6 +328,9 @@ private struct HikingDestinationRouteList: View {
                     Text("这里的线路").tag(false)
                     Text("附近起点").tag(true)
                 }.pickerStyle(.segmented).listRowSeparator(.hidden)
+            }
+            if !nearby {
+                PlaceRelationPicker(selection: $filters.relation).listRowSeparator(.hidden)
             }
             if filters.count > 0 {
                 Text(filters.summary).font(.caption).foregroundStyle(.secondary)
@@ -401,6 +415,7 @@ struct HikingPublicRouteRow: View {
                 } else if let name = route.destinationName {
                     Text(name).font(.caption).foregroundStyle(.secondary)
                 }
+                if let match = route.placeMatch { Text(match.summary).font(.footnote).foregroundStyle(.secondary) }
                 if showsVersion { Text("第 \(route.versionNo) 版").font(.caption).foregroundStyle(.secondary) }
                 if route.demo == true {
                     Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")

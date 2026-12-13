@@ -64,6 +64,12 @@ actor ChatStore {
         }
     }
 
+    func refreshPortraits(_ room: String, authors: [ChatAuthor]) {
+        for author in authors {
+            portraits[room, default: [:]][author.id] = author.avatarUrl == nil ? nil : author
+        }
+    }
+
     private func remember(_ item: ChatMessage) {
         if let author = item.author, author.avatarUrl != nil {
             portraits[item.roomId, default: [:]][author.id] = author
@@ -208,6 +214,7 @@ actor ChatStore {
                let expiry = author.avatarExpiresAt, let date = try? ChatWire.date(expiry), ChatWire.milliseconds(date) > now {
                 item.author?.avatarUrl = author.avatarUrl
                 item.author?.avatarExpiresAt = expiry
+                item.author?.avatarRevision = author.avatarRevision
             }
             return item
         }

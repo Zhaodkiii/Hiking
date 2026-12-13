@@ -5,6 +5,7 @@ from . import publication_views as s4
 from .weather import DestinationForecast
 
 urlpatterns = [
+    path("me/place-activities/", v.MyPlaceActivities.as_view()),
     path("regions/", v.Regions.as_view()),
     path("destinations/", v.DestinationList.as_view()),
     path("destinations/<uuid:destination_id>/", v.DestinationDetail.as_view()),
@@ -13,6 +14,7 @@ urlpatterns = [
     path("routes/", v.RouteList.as_view()),
     path("routes/nearby/", v.NearbyRoutes.as_view()),
     path("routes/<uuid:route_id>/", v.RouteDetail.as_view()),
+    path("route-gpx-uploads/", s4.GPXUploads.as_view()),
     path("route-previews/", s4.RoutePreviews.as_view()),
     path("route-previews/<uuid:preview_id>/", s4.RoutePreviews.as_view()),
     path("route-publications/", s4.RoutePublications.as_view()),

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 extension DestinationAPI {
     func publicationActivity(_ id: UUID) async throws -> HikingCloudActivityRevision {
@@ -28,9 +29,35 @@ extension DestinationAPI {
             .activityRevision(activityID: id, revision: revision)
     }
 
+    private func uploadGPX(_ text: String) async throws -> String {
+        struct Manifest: Encodable { let sizeBytes: Int; let sha256: String }
+        struct Ticket: Decodable { let url: URL; let token: String; let headers: [String: String] }
+        let bytes = Data(text.utf8)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let signed: Ticket = try await send(
+            "route-gpx-uploads/", method: "POST", body: Manifest(sizeBytes: bytes.count, sha256: digest),
+            authenticated: true
+        )
+        var put = try HikingOSSFiles.signedRequest(signed.url, method: "PUT")
+        let allowed = ["content-type", "content-length", "x-oss-object-acl", "x-oss-forbid-overwrite"]
+        for (key, value) in signed.headers {
+            guard allowed.contains(key.lowercased()) else { throw HikingOSSFileError.badResponse }
+            put.setValue(value, forHTTPHeaderField: key)
+        }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let (_, response) = try await session.upload(for: put, from: bytes)
+        try HikingOSSFiles.check(response)
+        return signed.token
+    }
+
     func publicationPreview(input: HikingRoutePublicationInput, destinationID: String,
                             activity: HikingCloudActivityRevision?,
                             published: HikingRoutePublicationDraft.Published?) async throws -> HikingRoutePublicationPreview {
+        var gpxToken: String?
+        if activity == nil, let text = input.gpx {
+            gpxToken = try await uploadGPX(text)
+        }
         let request = PublicationPreviewRequest(
             destinationId: destinationID,
             title: input.title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -41,7 +68,7 @@ extension DestinationAPI {
             estimatedDurationS: input.estimatedDurationMinutes.map { $0 * 60 },
             activityId: activity?.activityID,
             sourceRevision: activity?.serverRevision,
-            gpx: activity == nil ? input.gpx : nil,
+            gpxToken: gpxToken,
             includeGpxWaypoints: activity == nil ? input.includeGPXWaypoints : nil,
             trimStartM: input.trimStartM,
             trimEndM: input.trimEndM,
@@ -82,7 +109,7 @@ private struct PublicationPreviewRequest: Encodable {
     let estimatedDurationS: Int?
     let activityId: UUID?
     let sourceRevision: Int64?
-    let gpx: String?
+    let gpxToken: String?
     let includeGpxWaypoints: Bool?
     let trimStartM: Int?
     let trimEndM: Int?

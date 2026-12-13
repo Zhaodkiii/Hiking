@@ -38,7 +38,7 @@ struct HikingPlanApplicationForm: View {
                     Toggle("我已阅读行程与报名要求", isOn: $agrees)
                     if let error { Text(error).foregroundStyle(.red) }
                 } footer: {
-                    Text("发起人同意后获得席位。集合详情会在加入后显示。")
+                    Text(plan.autoAccept == true ? "提交后直接加入队伍。" : "发起人同意后获得席位。集合详情会在加入后显示。")
                 }
             }
             .scrollContentBackground(.hidden)

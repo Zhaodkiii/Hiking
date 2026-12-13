@@ -43,6 +43,7 @@ struct HikingMyPlansView: View {
 
     private var content: some View {
         List {
+            OutingMyTrips(api: api)
             if selection == .drafts {
                 if let localDraft {
                     Section("此设备上的草稿") {

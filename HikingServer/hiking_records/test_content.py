@@ -28,6 +28,10 @@ class StoredContentTests(SimpleTestCase):
             ]},
         ]
         result = process_track(*self.track(source))
+        self.assertEqual(result["place_profile"]["start"], [0, 0])
+        self.assertEqual(result["place_profile"]["end"], [50, 50])
+        self.assertEqual(result["place_profile"]["bounds"], [0, 0, 50, 50])
+        self.assertEqual(len(result["place_profile"]["samples"]), 2)
         self.assertEqual(result["point_count"], 3)
         self.assertAlmostEqual(result["distance_m"], 1111.95, places=1)
         self.assertEqual(result["segment_lengths_m"]["second"], 0)

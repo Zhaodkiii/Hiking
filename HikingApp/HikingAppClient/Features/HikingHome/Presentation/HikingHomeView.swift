@@ -547,6 +547,9 @@ private extension HikingHomeView {
                             }
                         }
                     }
+                    if let api = planning.api, api.accountID != nil {
+                        OutingMyTrips(api: api, firstOnly: true).id(api.accountID)
+                    }
                     if hasActiveRecording {
                         currentActivity
                         if let secondary = items.first(where: \.isUrgent), let api = planning.api {

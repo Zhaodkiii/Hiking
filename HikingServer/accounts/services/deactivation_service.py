@@ -162,6 +162,8 @@ class DeactivationService:
 
         now = timezone.now()
         scheduled_at = now if immediate_deactivation else now + timedelta(hours=max(1, int(countdown_hours or 24)))
+        from accounts.avatars import remove
+        remove(user.pk, user, reason="ACCOUNT_DEACTIVATION")
         obj = AccountDeactivation.objects.create(
             user=user,
             state=AccountDeactivation.DeactivationState.SCHEDULED,

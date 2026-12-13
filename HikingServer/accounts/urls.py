@@ -1,5 +1,6 @@
 from django.urls import path
 
+from accounts.avatar_views import AvatarView
 from accounts.auth.views import (
     AppleLoginView,
     CurrentSessionView,
@@ -27,6 +28,11 @@ from accounts.otp.views import (
 )
 
 urlpatterns = [
+    path("accounts/me/avatar/", AvatarView.as_view()),
+    path("accounts/me/avatar/uploads/", AvatarView.as_view(action="create")),
+    path("accounts/me/avatar/uploads/<uuid:pk>/", AvatarView.as_view(action="detail")),
+    path("accounts/me/avatar/uploads/<uuid:pk>/renew/", AvatarView.as_view(action="renew")),
+    path("accounts/me/avatar/uploads/<uuid:pk>/complete/", AvatarView.as_view(action="complete")),
     # Auth
     path("auth/password/login/", PasswordLoginView.as_view(), name="password_login"),
     path("auth/apple/login/", AppleLoginView.as_view(), name="apple_login"),

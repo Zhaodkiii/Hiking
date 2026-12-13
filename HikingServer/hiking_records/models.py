@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
+from hiking_routes.geo_store import GeoJSONField
 
 
 class HikingActivity(models.Model):
@@ -136,7 +137,7 @@ class HikingIdempotencyReceipt(models.Model):
     operation = models.CharField(max_length=25)
     key_digest = models.CharField(max_length=64)
     request_hash = models.CharField(max_length=64)
-    response = models.JSONField()
+    response = GeoJSONField(kind="route", nested=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

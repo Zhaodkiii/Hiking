@@ -626,3 +626,17 @@ IM_BLOCKED_TERMS = tuple(term.strip().casefold() for term in os.getenv("IM_BLOCK
 IM_LOCAL_QUEUE = os.environ.get("IM_LOCAL_QUEUE", "")
 if IM_LOCAL_QUEUE:
     CELERY_TASK_ROUTES["map_chat.tasks.*"] = {"queue": IM_LOCAL_QUEUE}
+
+AVATAR_READ_ENABLED = os.getenv("AVATAR_READ_ENABLED", "1") == "1"
+AVATAR_UPLOAD_ENABLED = os.getenv("AVATAR_UPLOAD_ENABLED", "1" if HIKING_OSS_ENV == "dev" else "0") == "1"
+AVATAR_REVIEWER = os.getenv("AVATAR_REVIEWER", "manual")
+CELERY_BEAT_SCHEDULE["account-avatar-maintenance"] = {
+    "task": "accounts.tasks.avatar_maintenance", "schedule": 60.0,
+}
+if IM_LOCAL_QUEUE:
+    for avatar_task in ("verify_avatar", "avatar_maintenance"):
+        CELERY_TASK_ROUTES[f"accounts.tasks.{avatar_task}"] = {"queue": IM_LOCAL_QUEUE}
+
+CELERY_BEAT_SCHEDULE["hiking-track-places"] = {
+    "task": "hiking_routes.tasks.refresh_track_places", "schedule": 10.0,
+}

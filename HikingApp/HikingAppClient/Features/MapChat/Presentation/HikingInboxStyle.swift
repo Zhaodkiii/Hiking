@@ -47,7 +47,9 @@ struct InboxPortrait: View {
                 Image(systemName: "mountain.2").font(.title3)
                     .foregroundStyle(Color(red: 36/255, green: 102/255, blue: 73/255))
             }
-            if let source, let url = URL(string: source), url.scheme == "https" {
+            if thread.type == "direct" {
+                AvatarPhoto(url: source)
+            } else if let source, let url = URL(string: source), url.scheme == "https" {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: { Color.clear }

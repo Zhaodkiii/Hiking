@@ -4,7 +4,8 @@ import math
 from unicodedata import normalize
 
 from django.core import signing
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models.expressions import RawSQL
 from django.db.models import Count, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
@@ -15,6 +16,7 @@ from common.exceptions import APIError
 from hiking_records.models import HikingIdempotencyReceipt
 
 from .geometry import Track, distance
+from .geo_store import preview_geometry
 from .models import (
     CatalogState, Destination, DestinationAlias, DestinationBoundary, DestinationPublication,
     DestinationRegionGrant, Route, RouteVersion,
@@ -69,6 +71,20 @@ def normalize_alias(value):
     return normalize("NFKC", value).casefold()[:120]
 
 
+def intersects(bounds, prefix=""):
+    west, south, east, north = bounds
+    if connection.vendor == "mysql":
+        table = "hiking_destination_boundary" if prefix.endswith("active_boundary__") else "hiking_routes_trackindex"
+        ids = RawSQL(
+            f"SELECT id FROM {table} WHERE MBRIntersects(spatial_box, "
+            "ST_MakeEnvelope(POINT(%s,%s),POINT(%s,%s))) AND min_lon IS NOT NULL",
+            (west, south, east, north),
+        )
+        return Q(**{prefix+"pk__in": ids})
+    return Q(**{prefix+"min_lon__lte": east, prefix+"max_lon__gte": west,
+                prefix+"min_lat__lte": north, prefix+"max_lat__gte": south})
+
+
 def visible_destinations():
     return Destination.objects.filter(status=Destination.Status.PUBLISHED)
 
@@ -116,8 +132,9 @@ def destination_review_counts(destinations):
     versions = RouteVersion.objects.filter(
         route__destination_id__in=by_id, route__published_version_id=F("pk"),
         route__status=Route.Status.PUBLISHED,
-    ).values_list("route__destination_id", "geometry")
-    for destination_id, geometry in versions.iterator():
+    ).select_related("route")
+    for version in versions.iterator():
+        destination_id, geometry = version.route.destination_id, preview_geometry(version)
         boundary = by_id[destination_id].active_boundary
         if needs_review(geometry_evidence(geometry, boundary)):
             counts[destination_id] += 1
@@ -152,15 +169,16 @@ def published_routes():
     ).select_related("published_version", "destination").order_by("id")
 
 
-def route_data(version, *, include_elevation=False):
-    segments = version.geometry["coordinates"]
+def route_data(version, *, include_elevation=False, compact=False):
+    geometry = preview_geometry(version) if compact else version.geometry
+    segments = geometry["coordinates"]
     data = {
         "id": str(version.route.uuid), "version_id": str(version.uuid), "version_no": version.version_no,
         "title": version.title, "description": version.description, "difficulty": version.difficulty,
         "distance_m": version.distance_m, "ascent_m": version.ascent_m,
         "estimated_duration_s": version.estimated_duration_s, "coverage": version.coverage,
         "destination_id": str(version.primary_destination.uuid), "destination_name": version.primary_destination.name,
-        "geometry": version.geometry, "route_type": version.route_type, "demo": version.demo,
+        "geometry": geometry, "route_type": version.route_type, "demo": version.demo,
         "start": segments[0][0] if segments else None, "end": segments[-1][-1] if segments else None,
         "waypoints": version.public_waypoints, "photos": version.public_photos,
         "assignment_origin": version.assignment_origin,
@@ -293,7 +311,7 @@ class PreviewBoundary:
 
 
 def evidence_for(version, boundary):
-    return geometry_evidence(version.geometry, boundary)
+    return geometry_evidence(preview_geometry(version), boundary)
 
 
 def geometry_evidence(geometry, boundary):
@@ -336,7 +354,11 @@ def impact(destination):
     new = PreviewBoundary(draft["geometry"], draft["quality"])
     groups = {"added": [], "lost": [], "unchanged": [], "pending": []}
     route_versions = []
-    for route in route_queryset():
+    scope = Q(destination=destination) | Q(published_version__trackindex=None)
+    for boundary in (old, new):
+        if boundary and boundary.geometry:
+            scope |= intersects(shape(boundary.geometry).bounds, "published_version__trackindex__")
+    for route in route_queryset().filter(scope):
         version = route.published_version
         route_versions.append(str(version.uuid))
         before = evidence_for(version, old)
@@ -351,7 +373,7 @@ def impact(destination):
             bucket = "unchanged" if not (needs_review(after) and not needs_review(before)) else "lost"
         else:
             bucket = "added" if new_hit else "lost"
-        groups[bucket].append({**route_data(version), "evidence": after})
+        groups[bucket].append({**route_data(version, compact=True), "evidence": after})
     warnings = []
     if new.geometry is None:
         warnings.append("范围待补充")
@@ -361,7 +383,7 @@ def impact(destination):
             warnings.append("展示中心在范围之外")
         if polygon.area > 2:
             warnings.append("范围面积较大，请核对边界")
-        for other in visible_destinations().exclude(pk=destination.pk).filter(active_boundary__isnull=False).select_related("active_boundary"):
+        for other in visible_destinations().exclude(pk=destination.pk).filter(intersects(polygon.bounds, "active_boundary__")).select_related("active_boundary"):
             geometry = other.active_boundary.geometry
             if geometry and polygon.intersection(shape(geometry)).area > 0:
                 warnings.append(f"范围与「{other.name}」重叠")
@@ -455,7 +477,10 @@ def destination_candidates(segments):
     track = Track(segments)
     results = []
     if segments:
-        for destination in destination_query().filter(status=Destination.Status.PUBLISHED, active_boundary__isnull=False):
+        xs, ys = zip(*(p for segment in segments for p in segment))
+        bounds = (min(xs), min(ys), max(xs), max(ys))
+        for destination in destination_query().filter(intersects(bounds, "active_boundary__"),
+                                                       status=Destination.Status.PUBLISHED):
             evidence = track.evidence(destination.active_boundary)
             if evidence["hit"]:
                 results.append({"destination": destination_data(destination), **evidence})

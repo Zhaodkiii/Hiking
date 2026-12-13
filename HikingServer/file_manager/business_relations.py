@@ -24,7 +24,7 @@ def bind_files_to_business(user, business_type, business_id, file_ids):
     if not file_ids or not business_type:
         return 0
 
-    files = ManagedFile.objects.filter(user=user, id__in=file_ids, is_deleted=False).only("id", "user_id")
+    files = ManagedFile.objects.exclude(storage_type="hiking_oss", object_key__contains="/avatars/").filter(user=user, id__in=file_ids, is_deleted=False).only("id", "user_id")
     relations = [
         ManagedFileBusinessRelation(
             file=file_record,
@@ -49,7 +49,7 @@ def files_for_business(user, business_type, business_id):
     if not user_can_access_business(user, business_type, business_id):
         return ManagedFile.objects.none()
     return (
-        ManagedFile.objects.filter(
+        ManagedFile.objects.exclude(storage_type="hiking_oss", object_key__contains="/avatars/").filter(
             user=user,
             is_deleted=False,
             business_relations__business_type=business_type,
@@ -65,7 +65,7 @@ def files_for_businesses(user, relation_specs):
     combined = _relation_q(accessible_specs, prefix="business_relations__")
     if combined is None:
         return ManagedFile.objects.none()
-    return ManagedFile.objects.filter(user=user, is_deleted=False).filter(combined).distinct()
+    return ManagedFile.objects.exclude(storage_type="hiking_oss", object_key__contains="/avatars/").filter(user=user, is_deleted=False).filter(combined).distinct()
 
 
 def relation_fingerprint(user, relation_specs):

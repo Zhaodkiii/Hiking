@@ -61,6 +61,7 @@ final class LiveAvatarView: MKAnnotationView {
             guard !Task.isCancelled, let self,
                   self.boundID == person.id, self.revision == person.avatarRevision,
                   (self.annotation as? LivePersonPin)?.id == person.id else { return }
+            if avatar == nil && person.author.avatarUrl != nil { self.revision = nil }
             self.image = Self.frameImage(avatar, person: person)
         }
     }
@@ -192,6 +193,7 @@ struct LivePeopleSheet: View {
         NavigationStack {
             List(layer.selection) { person in
                 HStack {
+                    ChatPortrait(name: person.name, url: person.author.avatarUrl)
                     if person.isMine {
                         Label("我 · 正在共享大致位置", systemImage: "location.fill").foregroundStyle(.green)
                     } else {

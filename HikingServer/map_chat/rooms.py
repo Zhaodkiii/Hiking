@@ -169,7 +169,7 @@ def thread_artwork(item, room, user):
     if room.type == "direct":
         avatar = public_avatar(other(room.pair, user))
         if avatar:
-            item["avatar_url"] = avatar["avatar_url"]
+            item.update(avatar)
     elif room.type == "destination" and room.destination.status == "published":
         guide = room.destination.guide
         if isinstance(guide, dict):
@@ -219,7 +219,13 @@ def spatial_candidates(rooms, user, body, bounds):
         fail("ZOOM_IN",422)
     center=((w+e)/2,(s+n)/2)
     hits = []
-    # The catalog has no bounds column. Use geometric bounds before exact intersection.
+    from django.db.models import Q
+    from hiking_routes.services import intersects
+    rooms = rooms.filter(
+        intersects(bounds, "destination__active_boundary__") |
+        Q(destination__active_boundary__min_lon=None,
+          destination__center_lon__range=(w, e), destination__center_lat__range=(s, n))
+    )
     for room in rooms.iterator(chunk_size=100):
         dest = room.destination
         geometry = dest.active_boundary.geometry if dest.active_boundary_id else None
