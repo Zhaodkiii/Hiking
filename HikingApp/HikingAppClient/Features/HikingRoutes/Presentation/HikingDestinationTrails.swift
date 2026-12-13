@@ -61,35 +61,28 @@ struct HikingDestinationRoutesSection: View {
     let showAll: (HikingDiscoveryRouteFilters) -> Void
     let showNearby: () -> Void
 
-    @State private var showsFilters = false
-    @State private var appliedFilters: HikingDiscoveryRouteFilters?
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("徒步线路").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("热门线路").font(.title3.bold()).foregroundStyle(HikingDiscoveryStyle.forest).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { showAll(.init()) } label: {
                     HStack(spacing: 4) {
                         Text("全部 \(max(routes.count, destination.publishedRouteCount)) 条")
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     }
-                    .font(.subheadline)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .frame(minHeight: 44)
                 }
             }
-            ViewThatFits(in: .horizontal) {
-                filters
-                ScrollView(.horizontal) { filters }.scrollIndicators(.hidden)
-            }
-            Divider()
             ForEach(Array(routes.prefix(3).enumerated()), id: \.element.versionId) { index, route in
-                if index > 0 { Divider().padding(.leading, 100) }
+                if index > 0 { Divider().padding(.bottom, 21) }
                 NavigationLink {
                     HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)
                 } label: {
-                    HikingDestinationTrailRow(route: route, color: HikingTrailPalette.color(at: index))
-                        .padding(.vertical, 12)
+                    DestinationPopularTrail(api: api, destination: destination, route: route, index: index)
+                        .padding(.bottom, 17)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("hikingDiscovery.route.\(route.id)")
@@ -98,7 +91,7 @@ struct HikingDestinationRoutesSection: View {
                 Divider()
                 Button(action: showNearby) {
                     HStack {
-                        Text("查看附近起点").foregroundStyle(.blue).layoutPriority(1)
+                        Text("查看附近起点").foregroundStyle(HikingDiscoveryStyle.forest).layoutPriority(1)
                         Spacer()
                         Text("距\(destination.name)中心 20 公里内").font(.footnote).foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -110,56 +103,10 @@ struct HikingDestinationRoutesSection: View {
                 .buttonStyle(.plain)
             }
         }
-        .tint(.blue)
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .tint(HikingDiscoveryStyle.forest)
+        .padding(.horizontal, 18)
+        .padding(.top, 15)
         .padding(.bottom, 6)
-        .sheet(isPresented: $showsFilters, onDismiss: {
-            guard let appliedFilters else { return }
-            self.appliedFilters = nil
-            showAll(appliedFilters)
-        }) {
-            HikingDiscoveryFilterSheet(draft: .init()) { appliedFilters = $0 }
-        }
-    }
-
-    private var filters: some View {
-        HStack(spacing: 18) {
-            Menu {
-                Button("全部难度") { showAll(.init()) }
-                ForEach(HikingRouteDifficulty.allCases) { level in
-                    Button(level.title) { showAll(.init(difficulty: level.rawValue)) }
-                }
-            } label: { menuLabel("难度") }
-            Menu {
-                Button("不限里程") { showAll(.init()) }
-                ForEach(HikingDiscoveryRouteFilters.distancesKM, id: \.self) { km in
-                    Button("\(km) km 以内") { showAll(.init(distance: km * 1000)) }
-                }
-            } label: { menuLabel("里程") }
-            Menu {
-                Button("不限用时") { showAll(.init()) }
-                ForEach(HikingDiscoveryRouteFilters.durationsHours, id: \.self) { hours in
-                    Button("\(hours) 小时以内") { showAll(.init(duration: hours * 3600)) }
-                }
-            } label: { menuLabel("用时") }
-            Spacer(minLength: 0)
-            Button { showsFilters = true } label: {
-                Label("筛选", systemImage: "slider.horizontal.3").fixedSize().frame(minHeight: 44)
-            }
-            .accessibilityIdentifier("hikingDiscovery.filters")
-        }
-        .font(.subheadline)
-    }
-
-    private func menuLabel(_ title: String) -> some View {
-        HStack(spacing: 5) {
-            Text(title)
-            Image(systemName: "chevron.down").font(.caption.weight(.medium))
-        }
-        .fixedSize()
-        .frame(minWidth: 44, minHeight: 44)
-        .foregroundStyle(Color.primary)
     }
 }
 
@@ -217,5 +164,90 @@ struct HikingDestinationTrailRow: View {
             Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
         }
         return [distance, ascent, duration].compactMap { $0 }.joined(separator: "  ·  ")
+    }
+}
+
+private struct DestinationPopularTrail: View {
+    let api: DestinationAPI
+    let destination: HikingDestination
+    let route: HikingPublishedRoute
+    let index: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+                cover
+                    .frame(width: 117, height: 93)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                Text(route.title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(HikingDiscoveryStyle.forest)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                HStack(spacing: 14) {
+                    Text(distance)
+                    if let meters = route.ascentM {
+                        Label("\(meters.formatted(.number.precision(.fractionLength(0)))) m",
+                              systemImage: "arrow.up")
+                            .accessibilityLabel("累计爬升 \(Int(meters)) 米")
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(route.difficultyTitle)
+                        .font(.caption)
+                        .foregroundStyle(HikingDiscoveryStyle.forest)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(scheme == .dark ? HikingDiscoveryStyle.muted :
+                            Color(red: 0.875, green: 0.941, blue: 0.886), in: Capsule())
+                    if route.coverage != "complete" {
+                        Text("部分线路").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if route.demo == true {
+                    Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var distance: String {
+        route.distanceM < 1_000
+            ? String(format: "%.0f m", route.distanceM)
+            : String(format: "%.1f km", route.distanceM / 1_000)
+    }
+
+    private var placePhoto: URL? {
+        guard let guide = destination.guide else { return nil }
+        let linked = guide.sights.filter { $0.routeIds.contains(route.id) }.compactMap(\.photoUrl)
+        let photos = guide.photos
+        let candidates = linked + Array(photos.dropFirst(index)) + photos
+        return candidates.compactMap { URL(string: $0) }.first { $0.scheme == "https" }
+    }
+
+    private var cover: some View {
+        ZStack {
+            HikingTrailThumbnail(geometry: route.geometry, size: CGSize(width: 117, height: 93))
+            if let placePhoto {
+                AsyncImage(url: placePhoto) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill().frame(width: 117, height: 93).clipped()
+                    }
+                }
+            }
+            if let photo = route.photos?.first {
+                HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
+                                           width: 117, height: 93, showsLoadingStatus: false)
+            }
+        }
     }
 }

@@ -129,7 +129,13 @@ class DestinationDetail(PublicJSONView):
         return success_response(data)
 
 
-REGION_NAMES = {"CN-JX": "江西省", "CN-JX-PX": "江西省 · 萍乡市"}
+REGION_NAMES = {
+    "CN-AH-HF": "安徽省 · 合肥市",
+    "CN-AH-TC": "安徽省 · 天长市",
+    "CN-JX": "江西省",
+    "CN-JX-PX": "江西省 · 萍乡市",
+    "CN-YN-DQ": "云南省 · 迪庆州 · 德钦县",
+}
 
 
 def region_page(request, codes, filters):

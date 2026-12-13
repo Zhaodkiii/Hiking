@@ -49,7 +49,6 @@ require_prereqs() {
 }
 
 start_all() {
-  "$SPARK_ROOT/scripts/start_im_local.sh" --redis-only
   runtime start backend
   if [[ "$START_ASYNC" == 1 ]]; then
     runtime stop im_worker

@@ -32,7 +32,7 @@ python manage.py migrate --plan
 | IM_PRESENCE / IM_AVATARS / IM_TEAM_LIVE | 各自默认 0，设 1 后仍要满足房间、成员、范围、同意及会话条件 |
 | IM_PIN_KEY | 留空停用队伍位置卡。启用时由密钥系统注入 Fernet 密钥，密钥必须跨服务一致，切换前需安排旧数据重加密 |
 | IM_AVATAR_RESOLVER | 可选受控头像适配器 Python 路径。接收 User，返回 HTTPS 地址和有效期的二元组，时效不超过 5 分钟。没有正式头像资源时客户端使用默认头像 |
-| IM_REDIS_URL | 默认 `redis://127.0.0.1:6379/4`。缓存和 Channels 使用同一隔离地址，勿暴露公网。生产限制访问者，临时位置实例不持久化，不与其他系统共享缓存 |
+| IM_REDIS_URL | 默认 `redis://127.0.0.1:6379/4`。本机 .env 覆盖为 6379/0，缓存和 Channels 使用带前缀的键，勿暴露公网。生产限制访问者，临时位置实例不持久化，不与其他系统共享缓存 |
 
 总开关使用 true 或 1，其余布尔开关使用 1。新地点先写 closed 群，正式发布后开放。先开总开关保持只读，执行回填，再按验证结果放开文字、媒体和位置。每次更新环境需重启对应进程。
 
@@ -49,7 +49,7 @@ python manage.py backfill_chat_rooms --apply --kind plan --after 0 --limit 500
 
 ### 本机 PyCharm 联调
 
-Daphne 位于 INSTALLED_APPS 首位。PyCharm 沿用 manage.py 的 runserver 参数，启动日志应包含 Starting ASGI/Daphne。先启动 MySQL 和原有 Celery Redis。开发机 .env 设 IM_LOCAL_REDIS_PORT=16386、IM_REDIS_URL=redis://127.0.0.1:16386/0、IM_LOCAL_QUEUE=hiking.im.local。专用 Redis 关闭快照和 AOF，重启后需要重新共享位置。机器重启后执行以下命令，第二行也可交给 PyCharm 执行。
+Daphne 位于 INSTALLED_APPS 首位。PyCharm 沿用 manage.py 的 runserver 参数，启动日志应包含 Starting ASGI/Daphne。先启动 MySQL 和本机 Redis。开发机 .env 设置 IM_REDIS_URL=redis://127.0.0.1:6379/0，与 Celery 共用默认库。脚本只启动任务进程。共享库禁止执行清库操作，测试使用 hiking_server.test_settings。若开启快照，临时位置可能写入磁盘。机器重启后执行以下命令，第二行也可交给 PyCharm 执行。
 
 ```sh
 ./scripts/start_im_local.sh

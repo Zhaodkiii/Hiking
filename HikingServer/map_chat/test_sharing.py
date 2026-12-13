@@ -3,6 +3,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.core.cache.backends.locmem import LocMemCache
 from django.test import TestCase, override_settings
 from django.utils.timezone import now
 from rest_framework.test import APIClient
@@ -16,6 +17,7 @@ from .sharing import CACHE
 
 class SharingTests(TestCase):
     def setUp(self):
+        self.assertIsInstance(CACHE, LocMemCache, "请使用 hiking_server.test_settings，避免清空共享 Redis")
         CACHE.clear()
         self.addCleanup(CACHE.clear)
         self.a, self.b = [get_user_model().objects.create_user(username=x) for x in ("a", "b")]
@@ -67,6 +69,26 @@ class SharingTests(TestCase):
     def cell(key="a:44001:12001"):
         return dict(boundary_revision=1, sampled_at=now().isoformat(), area_key=key, accuracy_band="good")
 
+    def test_two_public_avatars_and_stop_independent_of_anonymous_counts(self):
+        def publish():
+            lease = self.start()
+            target = self.path + lease["session_id"] + "/"
+            ack = self.call("put", target, generation=lease["generation"], seq="1", **self.cell())
+            return target, ack["own_avatar"]
+
+        path_a, a = publish()
+        self.assertEqual(self.call("get", self.path)["items"], [])
+        self.client.force_authenticate(self.b)
+        self.assertEqual(self.call("get", self.path)["items"], [a])
+        _, b = publish()
+        self.assertEqual(self.call("get", self.path)["items"], [a])
+        self.assertEqual(self.call("get", self.base + "presence/")["status"], "insufficient")
+        self.client.force_authenticate(self.a)
+        self.assertEqual(self.call("get", self.path)["items"], [b])
+        self.call("delete", path_a)
+        self.client.force_authenticate(self.b)
+        self.assertEqual(self.call("get", self.path)["items"], [])
+
     def test_owner_takeover_and_replay(self):
         lease = self.start()
         target = self.path + lease["session_id"] + "/"
@@ -104,7 +126,28 @@ class SharingTests(TestCase):
         stale = dict(self.cell(), sampled_at=(now() - timedelta(seconds=65)).isoformat())
         self.call("post", self.base + "location-preview/", 422, **stale)
 
+    def test_area_name_requires_published_sight_within_300m(self):
+        from .sharing import _area_label
+
+        center = {"lon": 110, "lat": 30}
+        dest = self.room.destination
+        dest.guide = {"sights": [
+            {"name": "无坐标"},
+            {"name": "无效", "lon": "110", "lat": 30},
+            {"name": "远处", "lon": 110, "lat": 30.0028},
+        ]}
+        self.assertEqual(_area_label(dest, center, 3), "片区 3")
+        dest.guide["sights"].append({"name": "山脊", "lon": 110, "lat": 30.0026})
+        self.assertEqual(_area_label(dest, center, 3), "山脊")
+        dest.status = "hidden"
+        self.assertEqual(_area_label(dest, center, 3), "片区 3")
+
     def test_anonymous_batch(self):
+        self.room.destination.guide = {"sights": [
+            {"name": "山脊", "lon": 110.015, "lat": 30.017},
+            {"name": "金顶", "lon": 110.015, "lat": 30.016},
+        ]}
+        self.room.destination.save(update_fields=["guide"])
         path = self.root + "presence/sessions/"
         for i in range(10):
             self.client.force_authenticate(get_user_model().objects.create_user(username=f"anon{i}"))
@@ -127,7 +170,10 @@ class SharingTests(TestCase):
         instant = now()
         with patch("map_chat.sharing.now", return_value=instant):
             batch = self.call("get", self.base + "presence/")
-            self.assertEqual(len(batch["areas"]), 2)
+            self.assertEqual([a["name"] for a in batch["areas"]], ["金顶", "片区 2"])
+            self.assertAlmostEqual(batch["areas"][0]["center"]["lat"], 30.015)
+            preview = self.call("post", self.base + "location-preview/", **self.cell("a:44006:12006"))
+            self.assertEqual(preview["label"], "金顶")
             self.assertEqual(batch["range"], "10–19")
             self.call("delete", path + record["session_id"] + "/")
             self.assertEqual(batch, self.call("get", self.base + "presence/"))

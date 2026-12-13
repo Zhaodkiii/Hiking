@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
@@ -17,9 +20,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if not options["demo"]:
             raise CommandError("必须显式传入 --demo。轨迹仅供开发验收。")
-        primary = self.destination(
-            "demo-wugongshan", "武功山", [114.10, 27.42], [114.21, 27.52],
-        )
+        primary = self.wugongshan()
         neighbor = self.destination(
             "demo-neighbor", "相邻地点（演示）", [114.06, 27.42], [114.10, 27.52],
         )
@@ -70,6 +71,42 @@ class Command(BaseCommand):
         guide.is_valid(raise_exception=True)
         destination.guide = guide.validated_data
         destination.save(update_fields=["guide", "updated_at"])
+
+    def wugongshan(self):
+        feature = json.loads((Path(__file__).resolve().parents[2] / "data/wugongshan.geojson").read_text())
+        geometry = normalize_geometry(feature["geometry"])
+        source = feature["properties"]["source"]
+        values = {
+            "center_lon": 114.155, "center_lat": 27.47,
+            "summary": "武功山大区域近似范围，含明月山。非景区规划红线，演示线路不可用于导航。© OpenStreetMap contributors",
+        }
+        place, created = Destination.objects.select_for_update().get_or_create(
+            seed_key="demo-wugongshan",
+            defaults=dict(name="武功山", region_code="CN-JX-PX", status=Destination.Status.PUBLISHED,
+                          revision=1, **values),
+        )
+        data = dict(geometry=geometry, quality="approximate", source_kind="osm", source_ref=source,
+                    reason="武功山大区域展示，OSM way 651493710，未经景区核验")
+        if created:
+            place.active_boundary = DestinationBoundary.objects.create(destination=place, revision=1, **data)
+            place.save(update_fields=["active_boundary", "updated_at"])
+            return place
+
+        # Upgrade only the untouched demo. Reuse its ID so the demo routes keep their references.
+        old = place.active_boundary
+        if (place.revision != 1 or place.draft_revision or place.draft is not None or
+                place.status != Destination.Status.PUBLISHED or not old or old.source_kind != "demo" or
+                old.revision != 1 or old.quality != "approximate" or place.boundaries.count() != 1 or
+                old.geometry != {"type": "MultiPolygon", "coordinates": [[[
+                    [114.1, 27.42], [114.21, 27.42], [114.21, 27.52], [114.1, 27.52], [114.1, 27.42]
+                ]]]} or RouteVersion.objects.filter(assignment_boundary=old, demo=False).exists()):
+            return place
+        DestinationBoundary.objects.filter(pk=old.pk).update(revision=2, **data)
+        place.revision = 2
+        place.summary = values["summary"]
+        place.save(update_fields=["revision", "summary", "updated_at"])
+        place.refresh_from_db()
+        return place
 
     def destination(self, key, name, corner_a, corner_b):
         a_lon, a_lat = corner_a

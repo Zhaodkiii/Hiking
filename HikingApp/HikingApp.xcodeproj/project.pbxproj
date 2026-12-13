@@ -47,12 +47,16 @@
 
 /* Begin PBXFileReference section */
 		162C23F356AD6852D2190001 /* HikingLiveWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HikingLiveWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		853D7CE930CE55CA00CD74F6 /* 武功山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "武功山-现场定位.gpx"; path = "../需求/即时通讯/测试/武功山-现场定位.gpx"; sourceTree = "<group>"; };
 		85EA7EF22FFB252D00137E68 /* HikingApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HikingApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		95639678BF58DBB6AA6229BF /* 雨崩村-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "雨崩村-现场定位.gpx"; path = "../需求/即时通讯/测试/雨崩村-现场定位.gpx"; sourceTree = "<group>"; };
 		A1OSS0112FFB252D00137E68 /* CoreTelephony.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreTelephony.framework; path = System/Library/Frameworks/CoreTelephony.framework; sourceTree = SDKROOT; };
 		A1OSS0122FFB252D00137E68 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		A1OSS0132FFB252D00137E68 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		A1TEST012FFB401000137E68 /* HikingAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HikingAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1TEST0C2FFB401000137E68 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/iPhoneOS.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
+		D9246AED3F2F43BEADA482FB /* 仁和集镇-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "仁和集镇-现场定位.gpx"; path = "../需求/即时通讯/测试/仁和集镇-现场定位.gpx"; sourceTree = "<group>"; };
+		E9CF58D12ABE440F9A801D55 /* 包河区-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "包河区-现场定位.gpx"; path = "../需求/即时通讯/测试/包河区-现场定位.gpx"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -134,6 +138,10 @@
 		85EA7EE92FFB252D00137E68 = {
 			isa = PBXGroup;
 			children = (
+				853D7CE930CE55CA00CD74F6 /* 武功山-现场定位.gpx */,
+				95639678BF58DBB6AA6229BF /* 雨崩村-现场定位.gpx */,
+				D9246AED3F2F43BEADA482FB /* 仁和集镇-现场定位.gpx */,
+				E9CF58D12ABE440F9A801D55 /* 包河区-现场定位.gpx */,
 				85EA7EF42FFB252D00137E68 /* HikingAppClient */,
 				A1TEST062FFB401000137E68 /* HikingAppTests */,
 				162C23F356AD6852D2190002 /* HikingLiveWidget */,

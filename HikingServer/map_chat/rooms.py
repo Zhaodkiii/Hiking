@@ -4,8 +4,11 @@ from django.conf import settings
 from django.core import signing
 from django.db import transaction
 from django.utils.timezone import now
+from rest_framework.exceptions import ValidationError
 from shapely.errors import GEOSException
 from shapely.geometry import box, shape
+
+from hiking_routes.guide import GuideImage
 
 from .core import (
     Failure,
@@ -18,6 +21,7 @@ from .core import (
     other,
     prefs,
     public_author,
+    public_avatar,
     validate_write,
     visible_messages,
 )
@@ -145,26 +149,48 @@ def detail(room, user):
     return data
 
 
-def summary(room, user, read):
+def summary(room, user, read, *, inbox=False):
     messages = visible_messages(room, user)
     latest = messages.order_by("-publish_seq").first()
     unread = messages.filter(publish_seq__gt=read).exclude(author__user=user).count()
     if not latest:
         return None, None, 0, 0
-    return (
-        (
-            latest.body[:80]
-            if latest.body
-            else {"team_pin": "[位置]", "image": "[图片]"}.get(latest.kind, "[消息]")
-        ),
-        latest.published_at,
-        unread,
-        latest.publish_seq,
-    )
+    preview = latest.body[:80] if latest.body else {
+        "team_pin": "[位置]", "image": "[图片]"
+    }.get(latest.kind, "[消息]")
+    if room.type != "direct" and latest.author_id:
+        sender = "我" if inbox and latest.author.user_id == user.pk else name(latest.author.user)
+        preview = f"{sender}：{preview}"
+    return preview, latest.published_at, unread, latest.publish_seq
+
+
+def thread_artwork(item, room, user):
+    """Only decorate visible, paged rows. Never use private chat attachments as a cover."""
+    if room.type == "direct":
+        avatar = public_avatar(other(room.pair, user))
+        if avatar:
+            item["avatar_url"] = avatar["avatar_url"]
+    elif room.type == "destination" and room.destination.status == "published":
+        guide = room.destination.guide
+        if isinstance(guide, dict):
+            photos, sights = guide.get("photos"), guide.get("sights")
+            candidates = list(photos) if isinstance(photos, list) else []
+            if isinstance(sights, list):
+                candidates.extend(s.get("photo_url") for s in sights if isinstance(s, dict))
+            validator = GuideImage()
+            for url in candidates:
+                if not isinstance(url, str):
+                    continue
+                try:
+                    item["cover_url"] = validator.run_validation(url)
+                    break
+                except ValidationError:
+                    continue
+    return item
 
 
 def thread(room, user, row, skip=False):
-    preview, latest, unread, seq = summary(room, user, row.last_read_seq)
+    preview, latest, unread, seq = summary(room, user, row.last_read_seq, inbox=True)
     if skip and row.hidden_until_seq is not None and row.hidden_until_seq >= seq:
         return None
     return dict(
@@ -296,6 +322,7 @@ def handle(op, request, body, **kwargs):
             Inbox.objects.filter(user=user).select_related("room").order_by("-pinned", "-updated_at", "-id")
         )
         items = []
+        matching_rooms = {}
         badge = 0
         for row in rows:
             try:
@@ -308,10 +335,14 @@ def handle(op, request, body, **kwargs):
                     badge += item["unread"]
                 if all(item[k] == body[k] for k in ("type", "folder") if k in body):
                     items.append(item)
+                    matching_rooms[item["room_id"]] = room
         items.sort(
             key=lambda x: (x["pinned"], x["latest_at"].timestamp() if x["latest_at"] else 0), reverse=True
         )
-        return {**page(items, body, user, "inbox"), "badge": badge}
+        result = page(items, body, user, "inbox")
+        for item in result["items"]:
+            thread_artwork(item, matching_rooms[item["room_id"]], user)
+        return {**result, "badge": badge}
     with transaction.atomic():
         room = get_room(user, kwargs["room_id"], lock=True)
         row = inbox_for(room, user)
@@ -333,4 +364,4 @@ def handle(op, request, body, **kwargs):
             row.revision += 1
             row.save()
             notify_user(user.pk, "inbox.changed", room_id=str(room.uuid))
-        return thread(room, user, row)
+        return thread_artwork(thread(room, user, row), room, user)
