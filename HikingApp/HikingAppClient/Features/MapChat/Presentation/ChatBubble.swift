@@ -12,6 +12,8 @@ extension ChatMessage {
         return "此消息暂不可显示"
     }
 
+    var hasKnownIdentity: Bool { identity == "onsite" || identity == "offsite" }
+
     var statusLabel: String {
         switch identity {
         case "onsite": "现场"
@@ -19,6 +21,26 @@ extension ChatMessage {
         default: "位置未知"
         }
     }
+}
+
+/// Colours shared by the expanded conversation and both map and list composers.
+/// Light values follow the location chat prototype. Dark mode preserves contrast.
+enum ChatConversationPalette {
+    private static func tone(_ light: Int, _ dark: Int) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb >> 16) / 255,
+                           green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let paper = tone(0xffffff, 0x1c2922)
+    static let canvas = tone(0xf0f4ee, 0x101914)
+    static let sent = tone(0xc2efad, 0x254f38)
+    static let ink = tone(0x152e25, 0xe7f3ec)
+    static let sender = tone(0x647669, 0xabc0b1)
+    static let muted = tone(0x687970, 0xabbfb2)
 }
 
 struct ChatBubble: View {
@@ -38,44 +60,63 @@ struct ChatBubble: View {
     private var canReact: Bool { room.chatAllowsReaction }
     private let reactions = ["like": "👍", "heart": "❤️", "thanks": "🙏"]
 
+    @ScaledMetric(relativeTo: .subheadline) private var textSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .caption) private var senderSize: CGFloat = 13
+
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: message.mine ? 17 : 4,
+                               bottomLeadingRadius: 17, bottomTrailingRadius: 17,
+                               topTrailingRadius: message.mine ? 4 : 17, style: .circular)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if message.mine { Spacer(minLength: 32) }
-            else if let author = message.author {
-                if grouped { Color.clear.frame(width: 36, height: 1) }
-                else {
-                    Button { inspect(author) } label: {
-                        ChatPortrait(name: author.name, url: author.avatarUrl, size: 36)
-                    }.buttonStyle(.plain)
-                }
-            }
-            VStack(alignment: message.mine ? .trailing : .leading, spacing: 5) {
-                if !grouped {
+        VStack(alignment: message.mine ? .trailing : .leading, spacing: 7) {
+            if !grouped, message.mine, room.type == "destination", message.hasKnownIdentity {
+                Text(message.statusLabel)
+                    .font(.system(size: senderSize))
+                    .foregroundStyle(ChatConversationPalette.sender)
+            } else if !grouped, !message.mine, let author = message.author {
+                Button { inspect(author) } label: {
                     HStack(spacing: 6) {
-                        if !message.mine { Text(message.author?.name ?? "用户").lineLimit(1) }
-                        if room.type == "destination" {
-                            Text(message.statusLabel)
-                                .foregroundStyle(message.identity == "onsite" ? Color.teal : .secondary)
+                        if let url = author.avatarUrl, !url.isEmpty {
+                            ChatPortrait(name: author.name, url: url, size: 18)
                         }
-                    }.font(.caption).foregroundStyle(.secondary)
-                }
-                content
-                    .padding(10)
-                    .background(message.mine ? Color.teal.opacity(0.19) : Color(uiColor: .secondarySystemGroupedBackground),
-                                in: .rect(cornerRadius: 16))
-                    .contextMenu { actions }
-                if let items = message.reactions, !items.isEmpty {
-                    HStack {
-                        ForEach(items, id: \.key) { item in
-                            Button("\(reactions[item.key] ?? item.key) \(item.count)") { react(item.key) }
-                                .font(.caption).padding(5)
-                                .background(.teal.opacity(item.mine ? 0.20 : 0.05), in: .capsule)
-                                .disabled(!canReact)
+                        Text(author.name).lineLimit(1)
+                        if room.type == "destination" {
+                            Text(" · ").accessibilityHidden(true)
+                            Text(message.statusLabel)
                         }
                     }
+                    .font(.system(size: senderSize))
+                    .foregroundStyle(ChatConversationPalette.sender)
+                    .frame(minHeight: 17)
+                    .contentShape(Rectangle().inset(by: -5))
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint("查看成员资料")
+            }
+            content
+                .font(.system(size: textSize))
+                .foregroundStyle(ChatConversationPalette.ink)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 13)
+                .background(message.mine ? ChatConversationPalette.sent : ChatConversationPalette.paper, in: shape)
+                .contentShape(shape)
+                .accessibilityHint(ChatDate.display(message.publishedAt))
+                .contextMenu { actions }
+            if let items = message.reactions, !items.isEmpty {
+                HStack {
+                    ForEach(items, id: \.key) { item in
+                        Button("\(reactions[item.key] ?? item.key) \(item.count)") { react(item.key) }
+                            .font(.caption).padding(5)
+                            .background(.teal.opacity(item.mine ? 0.20 : 0.05), in: .capsule)
+                            .disabled(!canReact)
+                    }
+                }
+            }
+            if let state {
                 HStack(spacing: 6) {
-                    Text(ChatDate.display(state == nil ? message.publishedAt : message.submittedAt))
+                    Text(ChatDate.display(message.submittedAt))
                     switch state {
                     case "failed":
                         Button("发送失败，重试") { run { try await runtime.retry(message) } }.tint(.red)
@@ -90,13 +131,14 @@ struct ChatBubble: View {
                     }
                 }.font(.caption2).foregroundStyle(.secondary)
             }
-            if !message.mine { Spacer(minLength: 24) }
         }
+        .padding(message.mine ? .leading : .trailing, 20)
+        .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         .chatNotice($notice)
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let quote = message.replyTo {
                 Button { context(quote.id) } label: {
                     Label(quote.available ? (quote.excerpt ?? "查看原消息") : "原消息不可用",
@@ -105,7 +147,9 @@ struct ChatBubble: View {
             }
             if let topic = message.topic { Label(topic.name, systemImage: "mappin").font(.caption) }
             if let media = message.media, state == nil {
-                ChatImage(attachment: media, hiddenInitially: stranger && !message.mine).id(media.id)
+                ChatImage(attachment: media, hiddenInitially: stranger && !message.mine)
+                    .id(media.id)
+                    .padding(.horizontal, -3)
             }
             if let pin = message.pin, room.type == "team" {
                 let coordinate = CLLocationCoordinate2D(latitude: pin.point.lat, longitude: pin.point.lon)
@@ -118,7 +162,10 @@ struct ChatBubble: View {
                     Text("静态位置 · " + ChatDate.display(pin.sampledAt)).font(.caption)
                 }
             } else if message.body != nil || message.media == nil || state != nil {
-                Text(message.shortText).fixedSize(horizontal: false, vertical: true)
+                Text(message.shortText)
+                    .lineSpacing(textSize * 0.25)
+                    .frame(minHeight: textSize * 1.5, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let location = message.location {
                 Label(location.label, systemImage: "location").font(.caption).foregroundStyle(.secondary)
@@ -127,6 +174,10 @@ struct ChatBubble: View {
     }
 
     @ViewBuilder private var actions: some View {
+        Text(ChatDate.display(message.publishedAt))
+        if !message.mine, let author = message.author {
+            Button("查看成员资料", systemImage: "person") { inspect(author) }
+        }
         if let body = message.body {
             Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
         }
@@ -196,14 +247,18 @@ struct ChatImage: View {
             Group {
                 if let image {
                     Button { fullScreen = true } label: {
-                        Image(uiImage: image).resizable().scaledToFit()
-                    }.buttonStyle(.plain)
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: 237, height: 141)
+                            .clipped()
+                    }.buttonStyle(.plain).accessibilityLabel("查看图片")
                 } else if failed {
                     Button("重新加载图片", systemImage: "arrow.clockwise") { attempt += 1 }
                 } else { ProgressView() }
             }
-            .frame(width: 186, height: max(80, min(245, 186 * CGFloat(attachment.height) / CGFloat(max(attachment.width, 1)))))
-            .clipShape(.rect(cornerRadius: 9))
+            .frame(width: 237, height: 141)
+            .background(ChatConversationPalette.canvas)
+            .clipShape(.rect(cornerRadius: 12))
+            .contentShape(.rect(cornerRadius: 12))
             .task(id: attempt) {
                 failed = false
                 do { image = try await download("thumb") }

@@ -25,11 +25,15 @@ struct HikingDestinationDetailContent: View {
     private var active: Chapter { requestedChapter ?? reading }
     @State private var compact = false
     @State private var pinned = false
+    @State private var shortcut: Shortcut?
+    @State private var showsFilters = false
+    @State private var appliedFilters: HikingDiscoveryRouteFilters?
+    private enum Shortcut: Hashable { case map, plans }
     @ScaledMetric(relativeTo: .subheadline) private var tabHeight: CGFloat = 45
 
     private enum Chapter: String, Hashable {
         case routes = "线路", sights = "景观", map = "地图", travel = "出行"
-        case transport = "交通", plans = "同行", updates = "动态"
+        case plans = "同行", updates = "动态"
     }
 
     private struct Anchors: PreferenceKey {
@@ -51,13 +55,19 @@ struct HikingDestinationDetailContent: View {
         var result: [Chapter] = [.routes]
         if guide?.sights.isEmpty == false { result.append(.sights) }
         if hasMap { result.append(.map) }
-        if guide?.season != nil || guide?.bestMonths.isEmpty == false || destination.forecastAvailable == true {
-            result.append(.travel)
-        }
-        if guide?.transport != nil || guide?.services.isEmpty == false { result.append(.transport) }
+        if hasTravel || hasTransport { result.append(.travel) }
         if planning.api != nil { result.append(.plans) }
         if guide?.updates.isEmpty == false { result.append(.updates) }
         return result
+    }
+
+    private var hasTravel: Bool {
+        destination.guide?.season != nil || destination.guide?.bestMonths.isEmpty == false ||
+            destination.forecastAvailable == true
+    }
+
+    private var hasTransport: Bool {
+        destination.guide?.transport != nil || destination.guide?.services.isEmpty == false
     }
 
     private var tabs: [Chapter] { chapters.filter { $0 != .updates } }
@@ -67,13 +77,13 @@ struct HikingDestinationDetailContent: View {
         GeometryReader { container in
             let tabs = self.tabs, barHeight = self.barHeight
             let top = container.safeAreaInsets.top
-            let photoHeight = max(330, top + 160)
+            let photoHeight = max(top + 155, min(340, container.size.width * 279 / 355))
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     HikingDestinationDetailCover(destination: destination, region: region, height: photoHeight)
                     HikingDestinationDetailOverview(destination: destination)
                     HikingChatEntry(destinationID: destination.id)
-                        .padding(.horizontal, 20).padding(.bottom, 14)
+                        .padding(.horizontal, 18).padding(.bottom, 19)
                     if let cachedAt { HikingBrowseCacheNotice(date: cachedAt).padding([.horizontal, .bottom], 20) }
                     if let detailError { failure(detailError, retry: retryDetail) }
                     if barHeight > 0 {
@@ -127,17 +137,32 @@ struct HikingDestinationDetailContent: View {
                 if pinned && barHeight > 0 { chapterBar(top: top) }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(compact ? destination.name : "")
         .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
-        .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                HikingDestinationDetailBookmark(api: api, destination: destination)
-                    .id("\(api.baseURL)-\(String(describing: api.accountID))-\(destination.id)")
-                ShareLink(item: shareText) { Label("分享地点", systemImage: "square.and.arrow.up") }
+            ToolbarItem(placement: .topBarTrailing) {
+                moreMenu
             }
+        }
+        .tint(HikingDiscoveryStyle.forest)
+        .navigationDestination(item: $shortcut) { item in
+            switch item {
+            case .map:
+                HikingRouteBrowseMap(api: api, routes: routes, title: "地图选线", selectRoute: selectRoute,
+                                     destination: destination, routeCursor: routeCursor)
+            case .plans:
+                if let planningAPI = planning.api {
+                    HikingPlanDiscoveryView(api: planningAPI, initialDestination: destination)
+                }
+            }
+        }
+        .sheet(isPresented: $showsFilters, onDismiss: {
+            guard let appliedFilters else { return }
+            self.appliedFilters = nil
+            showAll(appliedFilters, false)
+        }) {
+            HikingDiscoveryFilterSheet(draft: .init()) { appliedFilters = $0 }
         }
     }
 
@@ -185,9 +210,8 @@ struct HikingDestinationDetailContent: View {
             HikingDestinationMapSection(api: api, destination: destination, routes: routes,
                                             selectRoute: selectRoute, routeCursor: routeCursor)
         case .travel:
-            HikingDestinationTravel(destination: destination, api: api)
-        case .transport:
-            HikingDestinationTransport(destination: destination)
+            if hasTravel { HikingDestinationTravel(destination: destination, api: api) }
+            if hasTransport { HikingDestinationTransport(destination: destination) }
         case .plans:
             HikingDestinationPlans(destination: destination)
         case .updates:
@@ -215,13 +239,13 @@ struct HikingDestinationDetailContent: View {
         }
         .frame(height: barHeight)
         .background(Color(uiColor: .systemBackground))
-        .overlay(alignment: .top) { Divider() }
         .overlay(alignment: .bottom) { Divider() }
     }
 
     private func chapterButtons(top: CGFloat) -> some View {
         HStack(spacing: 0) {
             ForEach(tabs, id: \.self) { chapter in
+                if chapter != tabs.first { Spacer(minLength: 12) }
                 Button {
                     guard let start = offsets[chapter] else { return }
                     requestedChapter = chapter
@@ -230,14 +254,14 @@ struct HikingDestinationDetailContent: View {
                     }
                 } label: {
                     Text(chapter.rawValue)
-                        .font(.subheadline.weight(active == chapter ? .semibold : .medium))
-                        .foregroundStyle(active == chapter ? Color(uiColor: .systemBlue) : Color.secondary)
+                        .font(.subheadline.weight(active == chapter ? .bold : .medium))
+                        .foregroundStyle(active == chapter ? HikingDiscoveryStyle.forest : Color.secondary)
                         .fixedSize()
-                        .frame(minWidth: max(48, tabHeight * 1.1), maxWidth: .infinity, minHeight: barHeight)
+                        .frame(minWidth: 44, minHeight: barHeight)
                         .contentShape(Rectangle())
                         .overlay(alignment: .bottom) {
                             if active == chapter {
-                                Capsule().fill(.tint).frame(width: 27, height: 2)
+                                Rectangle().fill(Color(red: 0.08, green: 0.5, blue: 0.33)).frame(width: 28, height: 3)
                             }
                         }
                 }
@@ -246,44 +270,51 @@ struct HikingDestinationDetailContent: View {
                 .accessibilityAddTraits(active == chapter ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 10)
     }
 
-    private var bottomBar: some View {
-        VStack(spacing: 0) {
+    private var moreMenu: some View {
+        Menu {
+            HikingDestinationDetailBookmark(api: api, destination: destination)
+                .id("\(api.baseURL)-\(String(describing: api.accountID))-\(destination.id)")
+            ShareLink(item: shareText) { Label("分享地点", systemImage: "square.and.arrow.up") }
             Divider()
-            HStack(spacing: 12) {
-                if hasMap {
-                    NavigationLink {
-                        HikingRouteBrowseMap(api: api, routes: routes, title: "地图选线",
-                                             selectRoute: selectRoute, destination: destination, routeCursor: routeCursor)
-                    } label: { shortcut("map", routes.isEmpty ? "地点地图" : "地图选线") }
-                    .accessibilityIdentifier("hikingDiscovery.routeMap")
-                }
-                if let planningAPI = planning.api {
-                    NavigationLink {
-                        HikingPlanDiscoveryView(api: planningAPI, initialDestination: destination)
-                    } label: { shortcut("person.2", "找同行") }
-                }
-                let nearby = routes.isEmpty && !loading && routeError == nil && destination.center != nil
-                Button { showAll(.init(), nearby) } label: {
-                    Text(nearby ? "附近线路" : "选择线路").font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .disabled(!loading && routes.isEmpty && !nearby && routeError == nil)
+            let nearby = routes.isEmpty && !loading && routeError == nil && destination.center != nil
+            Button { showAll(.init(), nearby) } label: {
+                Label(nearby ? "附近线路" : "选择线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
+            .disabled(!loading && routes.isEmpty && !nearby && routeError == nil)
+            if !routes.isEmpty {
+                Button { showsFilters = true } label: {
+                    Label("筛选线路", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityIdentifier("hikingDiscovery.filters")
+            }
+            if hasMap {
+                Button { shortcut = .map } label: {
+                    Label(routes.isEmpty ? "地点地图" : "地图选线", systemImage: "map")
+                }
+                .accessibilityIdentifier("hikingDiscovery.routeMap")
+            }
+            if planning.api != nil {
+                Button { shortcut = .plans } label: {
+                    Label("找同行", systemImage: "person.2")
+                }
+            }
+            Section("地点概览") {
+                if let elevation = destination.guide?.highestElevationM {
+                    Text("最高海拔 \(elevation) 米")
+                }
+                Text("徒步线路 \(max(routes.count, destination.publishedRouteCount)) 条")
+                if let count = destination.guide?.sights.count, count > 0 {
+                    Text("特色景观 \(count) 处")
+                }
+            }
+        } label: {
+            Label("更多", systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+                .font(.headline.weight(.semibold))
         }
-        .background(.bar)
-    }
-
-    private func shortcut(_ symbol: String, _ title: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
-            Text(title).font(.caption)
-        }.frame(width: 68).frame(minHeight: 51)
+        .accessibilityIdentifier("hikingDiscovery.more")
     }
 }

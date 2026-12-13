@@ -9,6 +9,15 @@ struct HikingDestinationDetailCover: View {
     @State private var viewing = false
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 38
 
+    private var subtitle: String? {
+        let regionName = region?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let images = photos
+        let current = images.indices.contains(photo) ? images[photo].absoluteString : nil
+        let sight = destination.guide?.sights.first { $0.photoUrl == current && $0.photoUrl != nil }
+        let labels = [regionName, sight?.name].compactMap { $0 }.filter { !$0.isEmpty }
+        return labels.isEmpty ? nil : labels.joined(separator: "　/　")
+    }
+
     private var photos: [URL] {
         (destination.guide?.photos ?? []).compactMap { value in
             guard let url = URL(string: value), url.scheme == "https" else { return nil }
@@ -23,8 +32,9 @@ struct HikingDestinationDetailCover: View {
             } else {
                 gallery(fullScreen: false)
             }
-            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
-                .frame(height: height * 0.6)
+            let shade = Color(red: 0.063, green: 0.145, blue: 0.122)
+            LinearGradient(colors: [shade.opacity(0.35), .clear, shade.opacity(0.81)],
+                           startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -33,12 +43,12 @@ struct HikingDestinationDetailCover: View {
                         .lineLimit(3)
                         .minimumScaleFactor(0.65)
                         .accessibilityAddTraits(.isHeader)
-                    if let region {
-                        Text(region).font(.subheadline.weight(.medium))
+                    if let subtitle {
+                        Text(subtitle).font(.callout.weight(.medium)).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 8)
-                if !photos.isEmpty {
+                if photos.count > 1 {
                     Label("\(photo + 1) / \(photos.count)", systemImage: "photo.on.rectangle")
                         .font(.footnote.weight(.medium))
                         .fixedSize()
@@ -46,7 +56,7 @@ struct HikingDestinationDetailCover: View {
                 }
             }
             .foregroundStyle(.white)
-            .padding(20)
+            .padding(.horizontal, 19).padding(.bottom, 17)
             .allowsHitTesting(false)
         }
         .frame(height: height)
@@ -134,7 +144,7 @@ struct HikingDestinationDetailOverview: View {
             if let summary = destination.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(summary)
-                        .lineLimit(expanded ? nil : 3)
+                        .lineLimit(expanded ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
                         .background {
@@ -145,39 +155,17 @@ struct HikingDestinationDetailOverview: View {
                         }
                     if expanded || fullHeight > visibleHeight + 1 {
                         Button(expanded ? "收起" : "展开") { expanded.toggle() }
-                            .font(.subheadline)
+                            .font(.callout)
                     }
                 }
-                .font(.body).lineSpacing(3)
-                Divider()
-            }
-            HStack(spacing: 0) {
-                if let elevation = destination.guide?.highestElevationM {
-                    stat(elevation, "米", "最高海拔")
-                    Divider().frame(height: 35)
-                }
-                stat(destination.publishedRouteCount, "条", "徒步线路")
-                if let count = destination.guide?.sights.count, count > 0 {
-                    Divider().frame(height: 35)
-                    stat(count, "处", "特色景观")
-                }
+                .font(.callout)
+                .lineSpacing(4)
+                .foregroundStyle(.primary.opacity(0.78))
+                .padding(.vertical, 21)
+            } else {
+                Color.clear.frame(height: 15).accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 17)
-    }
-
-    private func stat(_ value: Int, _ unit: String, _ title: String) -> some View {
-        VStack(spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value.formatted()).font(.title2.weight(.semibold))
-                Text(unit).font(.caption).foregroundStyle(.secondary)
-            }
-            .lineLimit(1).minimumScaleFactor(0.6)
-            Text(title).font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title) \(value) \(unit)")
+        .padding(.horizontal, 18)
     }
 }

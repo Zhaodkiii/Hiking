@@ -7,6 +7,7 @@ import SwiftUI
 
 struct ChatComposer: View {
     let room: ChatRoom
+    let sharing: ChatPublicShare
     @Binding var reply: ChatMessage?
     @Binding var mention: String?
     let sent: () -> Void
@@ -32,34 +33,41 @@ struct ChatComposer: View {
     private var allowImage: Bool { room.capabilities.contains("image") }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var body: some View {
-        VStack(spacing: 6) {
-            attachments
-            HStack(alignment: .bottom, spacing: 6) {
+    private var controls: some View {
+        GlassEffectContainer(spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Menu { tools } label: {
-                    Image(systemName: "plus.circle").font(.title2).frame(width: 39, height: 44)
-                }.accessibilityLabel("添加图片或位置")
-                TextField("发送消息", text: $text, axis: .vertical)
-                    .lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(.background, in: .rect(cornerRadius: 18))
-                    .focused($focused).accessibilityIdentifier("chat.composer")
-                Button {
+                    Label("添加图片或位置", systemImage: "plus")
+                }
+                .buttonStyle(.glass)
+                TextField("发到" + room.title + "…", text: $text, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...5)
+                    .focused($focused)
+                    .accessibilityIdentifier("chat.composer")
+                Button(showEmoji ? "键盘" : "表情", systemImage: showEmoji ? "keyboard" : "face.smiling") {
                     showEmoji.toggle()
                     focused = !showEmoji
-                } label: {
-                    Image(systemName: showEmoji ? "keyboard" : "face.smiling")
-                        .font(.title2).frame(width: 38, height: 44)
-                }.accessibilityLabel(showEmoji ? "键盘" : "表情")
-                Button { submit() } label: {
-                    if busy { ProgressView().frame(width: 42, height: 44) }
-                    else {
-                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
-                            .frame(width: 42, height: 44)
-                    }
                 }
+                .buttonStyle(.glass)
+                Button { submit() } label: {
+                    if busy { ProgressView() }
+                    else { Label("发送", systemImage: "arrow.up") }
+                }
+                .buttonStyle(.glassProminent)
                 .disabled(trimmed.isEmpty && attachment == nil)
                 .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
             }
+            .labelStyle(.iconOnly)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            attachments
+            controls
             if showEmoji {
                 LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
                     ForEach(["👍","❤️","🙏","🥾","🏕️","⛰️","🌄","🧭","☀️","🌧️","❄️","💪","😂","😊","🤝","🎉","👏","👌","👋","🥳","🥶","😅","😮","🤔"], id: \.self) { emoji in
@@ -69,7 +77,10 @@ struct ChatComposer: View {
             }
         }
         .disabled(busy)
-        .padding(.horizontal, 8).padding(.vertical, 6).background(.regularMaterial)
+        .padding(.horizontal, 15)
+        .padding(.top, 8)
+        .padding(.bottom, focused || showEmoji ? 10 : 3)
+        .background(.bar, ignoresSafeAreaEdges: .bottom)
         .onAppear { text = runtime.draft(for: room.id) }
         .onChange(of: text) { _, value in runtime.saveDraft(value, for: room.id) }
         .onChange(of: focused) { _, value in if value { showEmoji = false } }
@@ -236,6 +247,7 @@ struct ChatComposer: View {
         }
         let kind = pin != nil ? "team_pin" : attachment == nil ? "text" : trimmed.isEmpty ? "image" : "image_text"
         let publicRoom = room.type == "destination"
+        let automatic = publicRoom && presence == nil && sharing.request != nil
         let metadata = ChatSend(clientMessageId: UUID().uuidString, kind: kind,
             body: trimmed.isEmpty ? nil : trimmed, pin: pin, replyToId: reply?.id,
             topicPlaceId: place?.id,
@@ -246,6 +258,10 @@ struct ChatComposer: View {
         Task {
             defer { busy = false }
             do {
+                var metadata = metadata
+                if automatic {
+                    metadata.presenceSnapshot = await sharing.identity(for: room, probe: probe)
+                }
                 guard room.id == runtime.activeRoom?.id, runtime.activeRoom?.chatAllowsSend == true else {
                     throw ChatFailure.stale
                 }

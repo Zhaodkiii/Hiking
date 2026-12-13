@@ -8,6 +8,7 @@ from uuid import uuid4
 from asgiref.sync import async_to_sync, sync_to_async
 from asgiref.testing import ApplicationCommunicator
 from django.contrib.auth import get_user_model
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.cache import caches
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils.timezone import now
@@ -43,6 +44,7 @@ def approve(image, text):
 
 class Base:
     def setUp(self):
+        self.assertIsInstance(caches["map_chat"], LocMemCache, "请使用 hiking_server.test_settings，避免清空共享 Redis")
         caches["map_chat"].clear()
         self.a, self.b, self.c = [
             get_user_model().objects.create_user(username=n, first_name=n) for n in ("a", "b", "c")

@@ -602,10 +602,10 @@ IM_ENABLED = os.getenv("IM_ENABLED", "false").lower() in ("1", "true")
 IM_REDIS_URL = os.getenv("IM_REDIS_URL", "redis://127.0.0.1:6379/4")
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
-    "map_chat": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": IM_REDIS_URL},
+    "map_chat": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": IM_REDIS_URL, "KEY_PREFIX": "hiking:im"},
 }
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels_redis.core.RedisChannelLayer",
-                              "CONFIG": {"hosts": [IM_REDIS_URL], "prefix": "im"}}}
+                              "CONFIG": {"hosts": [IM_REDIS_URL], "prefix": "hiking:im:ws:"}}}
 IM_IMAGES = os.getenv("IM_IMAGES","0") == "1"
 IM_PRESENCE = os.getenv("IM_PRESENCE","0") == "1"
 IM_AVATARS = os.getenv("IM_AVATARS","0") == "1"

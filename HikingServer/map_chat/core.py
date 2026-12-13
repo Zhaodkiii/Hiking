@@ -1,6 +1,7 @@
 """Shared policies, room-ordered events and post-commit invalidations."""
 
 from datetime import timedelta
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from asgiref.sync import async_to_sync
@@ -45,15 +46,35 @@ def author_for(room, user):
     return Author.objects.get_or_create(room=room, user=user)[0]
 
 
+def public_avatar(user):
+    """Resolve the same short-lived avatar for an author and their direct thread."""
+    if not settings.IM_AVATAR_RESOLVER or not user or not user.is_active:
+        return {}
+    avatar = import_string(settings.IM_AVATAR_RESOLVER)(user)
+    if not avatar:
+        return {}
+    try:
+        url, expiry = avatar
+        parts = urlsplit(url)
+        issued = now()
+        if (
+            url.startswith("https://")
+            and parts.hostname
+            and parts.username is None
+            and parts.password is None
+            and not parts.fragment
+            and "\\" not in url
+            and not any(c.isspace() for c in url)
+            and issued < expiry <= issued + timedelta(minutes=5)
+        ):
+            return dict(avatar_url=url, avatar_expires_at=expiry)
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return {}
+
+
 def public_author(author):
-    data = dict(id=str(author.public_uuid), name=name(author.user))
-    if settings.IM_AVATAR_RESOLVER and author.user and author.user.is_active:
-        avatar = import_string(settings.IM_AVATAR_RESOLVER)(author.user)
-        if avatar:
-            url, expiry = avatar
-            if url.startswith("https://") and now() < expiry <= now() + timedelta(minutes=5):
-                data.update(avatar_url=url, avatar_expires_at=expiry)
-    return data
+    return dict(id=str(author.public_uuid), name=name(author.user), **public_avatar(author.user))
 
 
 def prefs(user):

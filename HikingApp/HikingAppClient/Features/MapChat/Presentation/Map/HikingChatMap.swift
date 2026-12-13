@@ -3,8 +3,10 @@ import SwiftUI
 
 struct HikingChatMap: View {
     let room: ChatRoom
+    let sharing: ChatPublicShare
     let onMention: (String) -> Void
     let onProfile: (ChatAuthor) -> Void
+    let more: AnyView
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
     @StateObject private var layer = LiveAvatarLayer(load: HikingChatMap.avatar)
@@ -24,7 +26,9 @@ struct HikingChatMap: View {
     @State private var lines: [[CLLocationCoordinate2D]] = []
     @State private var distribution: ChatDistribution?
     @State private var people: [LivePerson] = []
-    @State private var showPeople = false
+    @State private var showPeople = true
+    @State private var loading = true
+    @State private var refreshFailed = false
     @State private var duration = 0
     @State private var anonymous = false
     @State private var confirm = false
@@ -41,10 +45,35 @@ struct HikingChatMap: View {
     private var prefix: String { "rooms/\(room.id)/" }
     private var canShare: Bool { room.capabilities.contains(team ? "team_live" : "avatar") && room.state == "open" }
 
+    private var visiblePeople: [LivePerson] {
+        sharing.visible(peers: people, showPeers: showPeople && canShare, now: now)
+    }
+
+    private var countLabel: String {
+        if !canShare { return "公开位置未开放" }
+        if !showPeople { return visiblePeople.isEmpty ? "已隐藏其他头像" : "仅显示我的位置" }
+        if loading && visiblePeople.isEmpty { return "正在加载公开位置…" }
+        if refreshFailed && visiblePeople.isEmpty { return "位置刷新失败，正在重试" }
+        return "\(visiblePeople.count) 人公开位置" + (refreshFailed ? " · 更新中" : "")
+    }
+
     var body: some View {
-        ChatMapCanvas(layer: layer, people: people, destination: destination, lines: lines,
+        ChatMapCanvas(layer: layer, people: visiblePeople, destination: destination, lines: lines,
                       areas: distribution?.areas ?? [], places: room.places ?? [], now: now, focus: focus)
-            .overlay(alignment: .topTrailing) { controls.padding(12) }
+            .overlay {
+                // Keep the map interactive, including native annotation selection.
+                ZStack {
+                    Color.mint.opacity(0.045)
+                    LinearGradient(colors: [.black.opacity(0.13), .clear, .clear, .black.opacity(0.12)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .ignoresSafeArea(edges: .top)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar { mapToolbar }
+            .overlay(alignment: .top) { controls }
             .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
                    onDismiss: {
                 defer { pendingProfile = nil }
@@ -72,13 +101,13 @@ struct HikingChatMap: View {
                     Button("向队员共享") { duration = 1 }
                 } else {
                     ForEach([15, 30, 60], id: \.self) { minutes in
-                        Button("公开 \(minutes) 分钟") { duration = minutes }
+                        Button("公开 \(minutes) 分钟") { sharing.start(minutes: minutes) }
                     }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
                 Text(team ? "队员可以查看你的实时坐标、方向和线路进度。离开地图或进入后台将停止共享。" :
-                        "包括场外用户在内的聊天室成员可查看你的头像和约 200 至 300 米的片区。离开地图或进入后台将停止共享。")
+                        "包括场外用户在内的聊天室成员可查看你的头像和约 200 至 300 米的片区。发言时自动标记现场或场外。展开群聊继续共享，退出会话或进入后台停止。")
             }
             .alert("地图共享", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button("知道了") { notice = nil }
@@ -96,6 +125,9 @@ struct HikingChatMap: View {
             .task(id: "\(room.id)-\(room.revision)-\(phase == .background)") {
                 if phase != .background { await monitor() }
             }
+            .task(id: "\(generation)-\(showPeople)-\(canShare)-\(phase == .background)") {
+                if phase != .background && showPeople && canShare { await monitorPeople() }
+            }
             .task {
                 while !Task.isCancelled {
                     now = Date().addingTimeInterval(offset)
@@ -112,6 +144,60 @@ struct HikingChatMap: View {
             .task(id: anonymous) { if anonymous { await share(anonymousOnly: true) } }
     }
 
+    @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 1) {
+                Text(room.title + (team ? " · 队伍" : " · 现场")).font(.headline)
+                if !team {
+                    if destination?.quality == "approximate" {
+                        Text(destination?.sourceKind == "osm" ? "近似范围 · © OpenStreetMap" : "近似范围 · 未核验")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(countLabel)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 14).padding(.vertical, 4)
+            .glassEffect()
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                if room.capabilities.contains("team_live") || room.capabilities.contains("avatar") {
+                    Toggle(team ? "查看队员位置" : "显示现场头像", isOn: $showPeople)
+                }
+                if canShare {
+                    if duration > 0 || sharing.request != nil {
+                        Button("停止共享位置", role: .destructive) { duration = 0; sharing.stop() }
+                    } else {
+                        Button(team && !recordingHere ? "开始本队徒步记录后可共享" :
+                            team ? "向队员共享位置" : "公开我的大致位置") { confirm = true }
+                            .disabled(team && !recordingHere)
+                    }
+                }
+                if !team && room.capabilities.contains("presence") {
+                    Toggle(recordingHere ? "参与匿名人数统计（仅上传片区）" : "徒步记录中可参与匿名统计", isOn: $anonymous)
+                        .disabled(!recordingHere)
+                }
+                if !team, let range = distribution?.range {
+                    Text("匿名统计 · 近 2 分钟 " + range + " 人")
+                } else if !team && distribution?.status == "insufficient" {
+                    Text("匿名参与人数较少，暂不展示统计")
+                }
+
+                if destination?.sourceKind == "osm",
+                   let copyright = URL(string: "https://www.openstreetmap.org/copyright") {
+                    Link("边界数据 © OpenStreetMap contributors · ODbL", destination: copyright)
+                }
+                Divider()
+                more
+            } label: {
+                Label("位置共享与更多操作", systemImage: duration > 0 || sharing.request != nil || anonymous ? "location.fill" : "ellipsis")
+            }
+        }
+    }
+
     private var controls: some View {
         VStack(alignment: .trailing, spacing: 8) {
             if let info = room.team {
@@ -124,50 +210,17 @@ struct HikingChatMap: View {
                         .font(.caption.bold()).padding(9).background(.regularMaterial, in: Capsule())
                 }
             }
-            if showPeople && !team {
-                Text(people.isEmpty ? "暂无公开头像" : "\(people.count) 人公开位置")
-                    .font(.caption.bold()).padding(9).background(.regularMaterial, in: Capsule())
-            }
+            if sharing.request != nil { PublicShareStopButton(sharing: sharing) }
             if duration > 0, let expires {
                 Button(role: .destructive) { duration = 0 } label: {
                     HStack { Text("立即停止"); Text(expires, style: .timer).monospacedDigit() }
                         .font(.caption.bold()).fixedSize().padding(9).background(.regularMaterial, in: Capsule())
                 }
             }
-            if let range = distribution?.range {
-                Label("匿名参与 \(range) 人", systemImage: "person.2").font(.caption.bold())
-                    .padding(9).background(.regularMaterial, in: Capsule())
-            }
-            Menu {
-                if room.capabilities.contains("team_live") || room.capabilities.contains("avatar") {
-                    Toggle(team ? "查看队员位置" : "显示现场头像", isOn: $showPeople)
-                }
-                if canShare {
-                    if duration > 0 {
-                        Button("停止共享位置", role: .destructive) { duration = 0 }
-                    } else {
-                        Button(team && !recordingHere ? "开始本队徒步记录后可共享" :
-                            team ? "向队员共享位置" : "公开我的大致位置") { confirm = true }
-                            .disabled(team && !recordingHere)
-                    }
-                }
-                if !team && room.capabilities.contains("presence") {
-                    Toggle(recordingHere ? "参与匿名人数统计（仅上传片区）" : "徒步记录中可参与匿名统计", isOn: $anonymous)
-                        .disabled(!recordingHere)
-                }
-                if !team && distribution?.status == "insufficient" {
-                    Text("参与人数较少，暂不展示统计")
-                }
-            } label: {
-                Label(duration > 0 ? "位置共享中" : anonymous ? "匿名统计中" : "地图图层",
-                      systemImage: duration > 0 ? "location.fill" : "square.3.layers.3d")
-                    .font(.subheadline.bold()).padding(11)
-                    .background(.regularMaterial, in: Capsule())
-            }
-            .onChange(of: showPeople) { _, value in
-                if !value { people = []; layer.dismiss() }
-                dirty = true
-            }
+        }.padding(.horizontal, 12)
+        .onChange(of: showPeople) { _, value in
+            if !value { people = []; layer.dismiss() }
+            dirty = true
         }
     }
 
@@ -177,6 +230,8 @@ struct HikingChatMap: View {
         expires = nil
         anonymous = false
         people = []
+        loading = true
+        refreshFailed = false
         distribution = nil
         teamList = false
         pendingProfile = nil
@@ -185,12 +240,22 @@ struct HikingChatMap: View {
 
     private func monitor() async {
         let epoch = generation
-        if let id = room.destinationId { destination = try? await runtime.destinationAPI.destination(id) }
+        if let id = room.destinationId {
+            let place = try? await runtime.destinationAPI.destination(id)
+            if !team, let page = try? await runtime.destinationAPI.routes(destination: id),
+               let route = page.items.first(where: { $0.demo == false }) {
+                if let path = route.geometry?.lines, !path.isEmpty {
+                    lines = path
+                } else {
+                    lines = (try? await runtime.destinationAPI.routeVersion(route.versionId))?.geometry?.lines ?? []
+                }
+            }
+            destination = place
+        }
         if let id = room.team?.routeVersionId {
             lines = (try? await runtime.destinationAPI.routeVersion(id))?.geometry?.lines ?? []
         }
-        if team { showPeople = room.capabilities.contains("team_live") }
-        var next = Date.distantPast, nextBatch = Date.distantPast
+        var nextBatch = Date.distantPast
         while !Task.isCancelled && generation == epoch {
             let date = Date()
             if !team, room.capabilities.contains("presence"), date >= nextBatch {
@@ -202,15 +267,29 @@ struct HikingChatMap: View {
                     nextBatch = max(date.addingTimeInterval(3), end.addingTimeInterval(-offset))
                 }
             }
-            if showPeople, dirty || date >= next {
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func monitorPeople() async {
+        let epoch = generation
+        var next = Date.distantPast
+        loading = true
+        while !Task.isCancelled && generation == epoch {
+            let date = Date()
+            if dirty || date >= next {
                 dirty = false
-                next = date.addingTimeInterval(team ? 10 : 20)
+                next = date.addingTimeInterval(team ? 10 : 5)
                 do {
                     let snapshot = try await loadPeople()
                     guard !Task.isCancelled, generation == epoch else { return }
-                    if showPeople { people = snapshot }
+                    people = snapshot
+                    refreshFailed = false
+                    loading = false
                 } catch {
-                    people = []
+                    guard !Task.isCancelled, generation == epoch else { return }
+                    loading = false
+                    refreshFailed = true
                     if case ChatMapError.changed = error { clear(); notice = error.localizedDescription; return }
                 }
             }
@@ -250,21 +329,18 @@ struct HikingChatMap: View {
         let probe = ChatLocationProbe()
         let id = UUID().uuidString
         let api = runtime.api
-        let path = anonymousOnly ? "presence/sessions/" :
-            room.team.map { "teams/\($0.planId)/live/" } ?? prefix + "avatar-shares/"
+        let path: String
+        if anonymousOnly { path = "presence/sessions/" }
+        else if let info = room.team { path = "teams/\(info.planId)/live/" }
+        else { return }
         do {
             let session: ChatSession
             if let info = room.team, let member = info.memberRevision, let itinerary = info.itineraryRevision {
                 session = try await api.post(path, body: ChatTeamStartBody(clientSessionId: id, takeover: false,
                                             policyVersion: 1, memberRevision: member, itineraryRevision: itinerary))
-            } else if let revision = room.boundaryRevision, !team {
-                if anonymousOnly {
-                    session = try await api.post(path, body: ChatAnonymousStartBody(clientSessionId: id, takeover: false,
-                                    policyVersion: 1, roomId: room.id, boundaryRevision: revision))
-                } else {
-                    session = try await api.post(path, body: ChatAvatarStartBody(clientSessionId: id, takeover: false,
-                                    policyVersion: 1, boundaryRevision: revision, durationMinutes: duration))
-                }
+            } else if anonymousOnly, let revision = room.boundaryRevision, !team {
+                session = try await api.post(path, body: ChatAnonymousStartBody(clientSessionId: id, takeover: false,
+                                policyVersion: 1, roomId: room.id, boundaryRevision: revision))
             } else { throw ChatMapError.unavailable }
             let endpoint = path + session.id + "/"
             defer { Task { let _: ChatAck? = try? await api.delete(endpoint) } }
@@ -310,6 +386,21 @@ struct HikingChatMap: View {
         }
         if !Task.isCancelled, epoch == generation {
             if anonymousOnly { anonymous = false } else { duration = 0; expires = nil }
+        }
+    }
+}
+
+struct PublicShareStopButton: View {
+    let sharing: ChatPublicShare
+
+    var body: some View {
+        Button(role: .destructive) { sharing.stop() } label: {
+            HStack {
+                Text("立即停止")
+                if let end = sharing.deadline { Text(end, style: .timer).monospacedDigit() }
+                else { Text("定位中…") }
+            }
+            .font(.caption.bold()).fixedSize().padding(9).background(.regularMaterial, in: Capsule())
         }
     }
 }

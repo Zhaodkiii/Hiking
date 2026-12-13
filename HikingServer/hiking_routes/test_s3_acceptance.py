@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
+from shapely.geometry import Point, shape
 
 from backoffice.models import AdminPermission, AdminRole, AdminRolePermission, AdminUserRole
 from .geometry import Track, normalize_geometry
@@ -43,6 +44,29 @@ class HikingS3AcceptanceTests(TestCase):
         self.assertEqual(result.status_code, expected, result.content)
         self.assertEqual(result.json()["code"], 0, result.content)
         return result.json()["data"]
+
+    def test_wugongshan_seed_upgrades_only_demo_and_keeps_route_references(self):
+        call_command("seed_hiking_routes", "--demo")
+        place = Destination.objects.get(seed_key="demo-wugongshan")
+        boundary = place.active_boundary
+        self.assertEqual(boundary.source_kind, "osm")
+        original = boundary.geometry
+        boundary.geometry = normalize_geometry(rectangle(114.10, 27.42, 114.21, 27.52))
+        boundary.source_kind = "demo"
+        boundary.save()
+        call_command("seed_hiking_routes", "--demo")
+        call_command("seed_hiking_routes", "--demo")
+        place.refresh_from_db()
+        self.assertEqual(place.boundaries.count(), 1)
+        self.assertEqual(place.active_boundary_id, boundary.pk)
+        data = self.payload(self.public_api.get(f"{PUBLIC}destinations/{place.uuid}/"))
+        self.assertEqual(data["boundary_revision"], 2)
+        self.assertEqual(data["quality"], "approximate")
+        self.assertEqual(data["geometry"], original)
+        area = shape(data["geometry"])
+        for point in [(114.165662, 27.459162), (114.1987477, 27.5250677), (114.2353034, 27.5616236)]:
+            self.assertTrue(area.contains(Point(*point)))
+        self.assertFalse(area.covers(Point(114.4, 27.8)))
 
     @override_settings(HIKING_GUIDE_IMAGE_HOSTS={"upload.wikimedia.org"})
     def test_guide_publication_and_live_route_visibility(self):

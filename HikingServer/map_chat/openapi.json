@@ -6365,6 +6365,18 @@
           "revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "cover_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "已发布地点的公开封面，缺省时显示山形图标。"
+          },
+          "avatar_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "私聊对方的短期头像链接，缺省时显示昵称末字。"
           }
         },
         "additionalProperties": false,
@@ -6598,6 +6610,9 @@
       "Accepted": {
         "type": "object",
         "properties": {
+          "own_avatar": {
+            "$ref": "#/components/schemas/Avatar"
+          },
           "accepted": {
             "type": "boolean"
           },

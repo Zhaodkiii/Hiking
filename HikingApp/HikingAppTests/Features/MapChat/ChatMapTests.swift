@@ -42,6 +42,50 @@ nonisolated final class ChatMapTests: XCTestCase {
         XCTAssertEqual(p ?? 0, 0.75, accuracy: 0.001)
     }
 
+    @MainActor func testPublicShareClusterAndStop() async throws {
+        let now = Date()
+        let end = now.addingTimeInterval(90)
+        func person(_ id: String) -> LivePerson {
+            LivePerson(id: id, author: .init(id: id, name: id), area: "附近",
+                       coordinate: .init(latitude: 31.7053, longitude: 117.2696),
+                       avatarRevision: "", sampledAt: now, expiresAt: end)
+        }
+        let share = ChatPublicShare()
+        let peer = person("peer"), me = person("self")
+        func snapshot() -> [LivePerson] {
+            share.visible(peers: [peer], showPeers: true, now: now)
+        }
+        XCTAssertNil(share.request)
+        XCTAssertEqual(snapshot().map(\.id), ["peer"])
+        share.start(minutes: 15)
+        let token = try XCTUnwrap(share.request)
+        XCTAssertEqual(snapshot().count, 1)
+        share.confirm(me, for: token, until: end)
+        XCTAssertEqual(snapshot().count, 2)
+        XCTAssertEqual(share.visible(peers: [peer, me], showPeers: true, now: now).count, 2)
+        XCTAssertEqual(share.visible(peers: [peer], showPeers: false, now: now).first?.name, "我")
+        XCTAssertTrue(share.visible(peers: [peer], showPeers: true, now: end).isEmpty)
+        let layer = LiveAvatarLayer { _ in nil }
+        let map = MKMapView()
+        layer.apply(snapshot(), on: map, now: now)
+        let pins = map.annotations.compactMap { $0 as? LivePersonPin }
+        XCTAssertEqual(pins.count, 2)
+        for pin in pins {
+            XCTAssertEqual(layer.view(for: pin, on: map)?.clusteringIdentifier, "im.live.people")
+        }
+        let cluster = MKClusterAnnotation(memberAnnotations: pins)
+        XCTAssertEqual((layer.view(for: cluster, on: map) as? MKMarkerAnnotationView)?.glyphText, "2")
+        XCTAssertTrue(layer.select(cluster, on: map))
+        XCTAssertEqual(Set(layer.selection.map(\.name)), ["我", "peer"])
+        share.stop()
+        share.confirm(me, for: token, until: end)
+        XCTAssertNil(share.mine)
+        layer.apply(snapshot(), on: map, now: now)
+        await Task.yield()
+        XCTAssertEqual(layer.selection.map(\.id), ["peer"])
+        XCTAssertEqual(map.annotations.compactMap { ($0 as? LivePersonPin)?.id }, ["peer"])
+    }
+
     @MainActor func testPinIdentityAndExpiry() async {
         let layer = LiveAvatarLayer { _ in nil }
         let map = MKMapView()

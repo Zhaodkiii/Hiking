@@ -5,12 +5,13 @@ import SwiftUI
 struct LivePerson: Identifiable {
     let id: String // 本次共享会话 ID，非跨房间用户 ID
     let author: ChatAuthor
-    var name: String { author.name }
+    var name: String { isMine ? "我" : author.name }
     let area: String
     let coordinate: CLLocationCoordinate2D
     let avatarRevision: String
     let sampledAt: Date
     let expiresAt: Date
+    var isMine = false
 }
 
 final class LivePersonPin: NSObject, MKAnnotation {
@@ -53,20 +54,20 @@ final class LiveAvatarView: MKAnnotationView {
         request?.cancel()
         boundID = person.id
         revision = person.avatarRevision
-        image = Self.frameImage(nil)
+        image = Self.frameImage(nil, person: person)
         centerOffset = CGPoint(x: 0, y: -26)
         request = Task { [weak self] in
             let avatar = await load(person)
             guard !Task.isCancelled, let self,
                   self.boundID == person.id, self.revision == person.avatarRevision,
                   (self.annotation as? LivePersonPin)?.id == person.id else { return }
-            self.image = Self.frameImage(avatar)
+            self.image = Self.frameImage(avatar, person: person)
         }
     }
 
-    private static func frameImage(_ photo: UIImage?) -> UIImage {
+    private static func frameImage(_ photo: UIImage?, person: LivePerson) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 46, height: 52)).image { _ in
-            UIColor.systemBackground.setFill()
+            (person.isMine ? UIColor.systemGreen : UIColor.systemBackground).setFill()
             let body = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 46, height: 46), cornerRadius: 12)
             body.fill()
             let tip = UIBezierPath()
@@ -79,8 +80,13 @@ final class LiveAvatarView: MKAnnotationView {
             UIColor.systemGray5.setFill()
             UIRectFill(rect)
             guard let photo, min(photo.size.width, photo.size.height) > 0 else {
-                UIImage(systemName: "person.fill")?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
-                    .draw(in: rect.insetBy(dx: 8, dy: 8))
+                let text = String(person.name.prefix(1)) as NSString
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.boldSystemFont(ofSize: 18), .foregroundColor: UIColor.label
+                ]
+                let size = text.size(withAttributes: attributes)
+                text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                          withAttributes: attributes)
                 return
             }
             let scale = 40 / min(photo.size.width, photo.size.height)
@@ -186,16 +192,20 @@ struct LivePeopleSheet: View {
         NavigationStack {
             List(layer.selection) { person in
                 HStack {
-                    Button { openProfile(person) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(person.name).font(.headline)
-                            Text(person.area).font(.subheadline)
-                            Text(person.sampledAt, style: .relative).font(.caption)
-                                .foregroundStyle(.secondary)
+                    if person.isMine {
+                        Label("我 · 正在共享大致位置", systemImage: "location.fill").foregroundStyle(.green)
+                    } else {
+                        Button { openProfile(person) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(person.name).font(.headline)
+                                Text(person.area).font(.subheadline)
+                                Text(person.sampledAt, style: .relative).font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        Spacer()
+                        Button("群内回复") { reply(person) }
                     }
-                    Spacer()
-                    Button("群内回复") { reply(person) }
                 }
                 .buttonStyle(.borderless)
             }

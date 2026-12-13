@@ -280,6 +280,8 @@ nonisolated struct ChatThread: Codable, Hashable, Sendable, Identifiable {
     var lastReadSeq: String
     var visibilityRevision: Int
     var revision: Int
+    var coverUrl: String? = nil
+    var avatarUrl: String? = nil
     var id: String { roomId }
 }
 
@@ -338,6 +340,7 @@ nonisolated struct ChatSession: Codable, Hashable, Sendable, Identifiable {
 
 nonisolated struct ChatAccepted: Codable, Hashable, Sendable {
     var accepted: Bool
+    var ownAvatar: ChatAvatar? = nil
     var expiresAt: String
     var leaseUntil: String
 }

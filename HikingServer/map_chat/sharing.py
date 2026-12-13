@@ -15,6 +15,8 @@ from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_naive, now
 from shapely.geometry import box, shape
 
+from hiking_routes.geometry import distance
+
 from .core import author_for, blocked_ids, fail, get_room, notify_room, public_author
 from .models import Area, Author, Restriction, Room
 
@@ -100,6 +102,30 @@ def _live(room, kind):
             yield p
 
 
+def _area_label(destination, center, index):
+    """Label only a released coarse grid center, never an individual sample."""
+    fallback = f"片区 {index}"
+    guide = destination.guide
+    sights = guide.get("sights") if isinstance(guide, dict) else None
+    if destination.status != "published" or not isinstance(sights, list):
+        return fallback
+    best = None
+    for sight in sights:
+        if not isinstance(sight, dict):
+            continue
+        label, lon, lat = sight.get("name"), sight.get("lon"), sight.get("lat")
+        if not isinstance(label, str) or not 0 < len(label.strip()) <= 120:
+            continue
+        if type(lon) not in (int, float) or type(lat) not in (int, float):
+            continue
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            continue
+        meters = distance((center["lon"], center["lat"]), (lon, lat))
+        if meters <= 300 and (best is None or meters < best[0]):
+            best = (meters, label.strip())
+    return best[1] if best else fallback
+
+
 def _distribution(room):
     stamp = now()
     start = stamp.replace(second=stamp.second // 30 * 30, microsecond=0)
@@ -133,7 +159,12 @@ def _distribution(room):
         if len(counts) >= 2 and min(counts.values()) >= 5:
             centers = {p["area_key"]: p["center"] for p in rows}
             result["areas"] = [
-                dict(id=k, name=f"片区 {i}", range=_bucket(counts[k]), center=centers[k])
+                dict(
+                    id=k,
+                    name=_area_label(room.destination, centers[k], i),
+                    range=_bucket(counts[k]),
+                    center=centers[k],
+                )
                 for i, k in enumerate(sorted(counts), 1)
             ]
     CACHE.add(key, result, 35)
@@ -156,7 +187,7 @@ def _preview(user, room, body):
             area_key=key,
             defaults=dict(name=row["name"], grid_version=1, state="active", public_geometry=row["center"]),
         )
-        area_id, label, level = area.pk, area.name, "area"
+        area_id, label, level = area.pk, row["name"], "area"
     token = signing.dumps(
         [user.pk, room.pk, boundary.pk, stamp.isoformat(), area_id, label, key], salt="chat.preview"
     )
@@ -390,12 +421,19 @@ def handle(op, request, body, **kwargs):
             label=room.destination.name + "附近",
         )
     if kind != "anonymous":
-        author_for(room, user)
+        author = author_for(room, user)
+    first_avatar = kind == "avatar" and "stamp" not in lease
     lease.update(seq=int(body["seq"]), stamp=stamp)
     remaining = min(TTL[kind], max(1, int((end - now()).total_seconds())))
     CACHE.set("im:lease:" + sid, lease, remaining)
     CACHE.set(owner, sid, remaining)
     CACHE.set("im:point:" + sid, point, max(1, int((expires - now()).total_seconds())))
     _update_index(room, kind, sid, expires)
-    _dirty(room, kind)
-    return dict(accepted=True, expires_at=expires, lease_until=end)
+    _dirty(room, kind, force=first_avatar)
+    result = dict(accepted=True, expires_at=expires, lease_until=end)
+    if kind == "avatar":
+        result["own_avatar"] = dict(
+            session_id=sid, author=public_author(author), area_key=point["area_key"],
+            center=point["center"], label=point["label"], sampled_at=stamp, expires_at=expires,
+        )
+    return result
