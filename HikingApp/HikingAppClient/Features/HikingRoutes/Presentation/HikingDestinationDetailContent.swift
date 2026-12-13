@@ -72,6 +72,8 @@ struct HikingDestinationDetailContent: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HikingDestinationDetailCover(destination: destination, region: region, height: photoHeight)
                     HikingDestinationDetailOverview(destination: destination)
+                    HikingChatEntry(destinationID: destination.id)
+                        .padding(.horizontal, 20).padding(.bottom, 14)
                     if let cachedAt { HikingBrowseCacheNotice(date: cachedAt).padding([.horizontal, .bottom], 20) }
                     if let detailError { failure(detailError, retry: retryDetail) }
                     if barHeight > 0 {

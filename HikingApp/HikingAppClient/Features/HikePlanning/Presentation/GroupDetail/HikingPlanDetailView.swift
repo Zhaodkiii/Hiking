@@ -101,6 +101,10 @@ struct HikingPlanDetailView: View {
 
     private func details(_ plan: HikingPlan) -> some View {
         List {
+            if (plan.role == "organizer" || plan.applicationStatus == "accepted"),
+               plan.lifecycle != "draft", (plan.maxPeople ?? 2) > 1 {
+                Section { HikingChatEntry(planID: plan.id) }
+            }
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline) {

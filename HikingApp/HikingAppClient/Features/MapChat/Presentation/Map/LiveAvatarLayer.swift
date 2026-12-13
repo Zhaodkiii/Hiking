@@ -1,0 +1,214 @@
+import Combine
+import MapKit
+import SwiftUI
+
+struct LivePerson: Identifiable {
+    let id: String // 本次共享会话 ID，非跨房间用户 ID
+    let author: ChatAuthor
+    var name: String { author.name }
+    let area: String
+    let coordinate: CLLocationCoordinate2D
+    let avatarRevision: String
+    let sampledAt: Date
+    let expiresAt: Date
+}
+
+final class LivePersonPin: NSObject, MKAnnotation {
+    let id: String
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+    init(_ person: LivePerson) {
+        id = person.id
+        coordinate = person.coordinate
+    }
+}
+
+@MainActor
+final class LiveAvatarView: MKAnnotationView {
+    typealias Loader = @MainActor (LivePerson) async -> UIImage?
+    private var request: Task<Void, Never>?
+    private var boundID: String?
+    private var revision: String?
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        request?.cancel()
+        request = nil
+        image = nil
+        boundID = nil
+        revision = nil
+        accessibilityLabel = nil
+        alpha = 1
+    }
+
+    func bind(_ person: LivePerson, now: Date, load: @escaping Loader) {
+        clusteringIdentifier = "im.live.people"
+        displayPriority = .defaultHigh
+        collisionMode = .rectangle
+        canShowCallout = false
+        isAccessibilityElement = true
+        let delayed = now.timeIntervalSince(person.sampledAt) > 30
+        alpha = delayed ? 0.62 : 1
+        accessibilityLabel = person.name + "，" + person.area + (delayed ? "，更新延迟" : "")
+        guard boundID != person.id || revision != person.avatarRevision else { return }
+        request?.cancel()
+        boundID = person.id
+        revision = person.avatarRevision
+        image = Self.frameImage(nil)
+        centerOffset = CGPoint(x: 0, y: -26)
+        request = Task { [weak self] in
+            let avatar = await load(person)
+            guard !Task.isCancelled, let self,
+                  self.boundID == person.id, self.revision == person.avatarRevision,
+                  (self.annotation as? LivePersonPin)?.id == person.id else { return }
+            self.image = Self.frameImage(avatar)
+        }
+    }
+
+    private static func frameImage(_ photo: UIImage?) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 46, height: 52)).image { _ in
+            UIColor.systemBackground.setFill()
+            let body = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 46, height: 46), cornerRadius: 12)
+            body.fill()
+            let tip = UIBezierPath()
+            tip.move(to: CGPoint(x: 16, y: 45))
+            tip.addLine(to: CGPoint(x: 23, y: 52))
+            tip.addLine(to: CGPoint(x: 30, y: 45))
+            tip.fill()
+            let rect = CGRect(x: 3, y: 3, width: 40, height: 40)
+            UIBezierPath(roundedRect: rect, cornerRadius: 9).addClip()
+            UIColor.systemGray5.setFill()
+            UIRectFill(rect)
+            guard let photo, min(photo.size.width, photo.size.height) > 0 else {
+                UIImage(systemName: "person.fill")?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+                    .draw(in: rect.insetBy(dx: 8, dy: 8))
+                return
+            }
+            let scale = 40 / min(photo.size.width, photo.size.height)
+            let w = photo.size.width * scale, h = photo.size.height * scale
+            photo.draw(in: CGRect(x: 23 - w / 2, y: 23 - h / 2, width: w, height: h))
+        }
+    }
+}
+
+@MainActor
+final class LiveAvatarLayer: ObservableObject {
+    private var pins: [String: LivePersonPin] = [:]
+    private var people: [String: LivePerson] = [:]
+    private let load: LiveAvatarView.Loader
+    @Published private(set) var selection: [LivePerson] = []
+    init(load: @escaping LiveAvatarView.Loader) { self.load = load }
+
+    // 传完整可见快照，不能把单个增量事件当全量。倒序事件由上游先排除。
+    func apply(_ snapshot: [LivePerson], on map: MKMapView, now: Date) {
+        people = Dictionary(snapshot.filter {
+            $0.expiresAt > now
+        }.map { ($0.id, $0) }, uniquingKeysWith: { $0.sampledAt >= $1.sampledAt ? $0 : $1 })
+        if !selection.isEmpty {
+            let refreshed = selection.compactMap { people[$0.id] }
+            if refreshed.count != selection.count ||
+                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author }) {
+                let selected = selection.map(\.id)
+                Task { @MainActor [weak self] in
+                    guard let self, self.selection.map(\.id) == selected else { return }
+                    self.selection = selected.compactMap { self.people[$0] }
+                }
+            }
+        }
+        for id in Set(pins.keys).subtracting(people.keys) {
+            if let pin = pins.removeValue(forKey: id) { map.removeAnnotation(pin) }
+        }
+        for person in people.values {
+            if let pin = pins[person.id] {
+                let point = person.coordinate
+                if pin.coordinate.latitude != point.latitude || pin.coordinate.longitude != point.longitude {
+                    pin.coordinate = point
+                }
+                (map.view(for: pin) as? LiveAvatarView)?.bind(person, now: now, load: load)
+            } else {
+                let pin = LivePersonPin(person)
+                pins[person.id] = pin
+                map.addAnnotation(pin)
+            }
+        }
+    }
+
+    private func members(_ cluster: MKClusterAnnotation) -> [LivePersonPin]? {
+        guard let values = cluster.memberAnnotations as? [LivePersonPin], !values.isEmpty else { return nil }
+        return values
+    }
+
+    func view(for annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView? {
+        if let pin = annotation as? LivePersonPin, let person = people[pin.id] {
+            let key = "im.live.avatar"
+            let view = (map.dequeueReusableAnnotationView(withIdentifier: key) as? LiveAvatarView)
+                ?? LiveAvatarView(annotation: pin, reuseIdentifier: key)
+            view.annotation = pin
+            view.bind(person, now: Date(), load: load)
+            return view
+        }
+        guard let cluster = annotation as? MKClusterAnnotation, let group = members(cluster) else { return nil }
+        let key = "im.live.cluster"
+        let marker = (map.dequeueReusableAnnotationView(withIdentifier: key) as? MKMarkerAnnotationView)
+            ?? MKMarkerAnnotationView(annotation: cluster, reuseIdentifier: key)
+        marker.annotation = cluster
+        marker.clusteringIdentifier = nil
+        marker.canShowCallout = false
+        marker.markerTintColor = .systemGreen
+        marker.glyphText = String(group.count)
+        marker.titleVisibility = .hidden
+        marker.subtitleVisibility = .hidden
+        marker.accessibilityLabel = "附近共 \(group.count) 人，查看名单"
+        return marker
+    }
+
+    func select(_ annotation: MKAnnotation, on map: MKMapView) -> Bool {
+        let ids: [String]
+        if let pin = annotation as? LivePersonPin { ids = [pin.id] }
+        else if let cluster = annotation as? MKClusterAnnotation, let group = members(cluster) {
+            ids = group.map(\.id)
+        } else { return false }
+        selection = Set(ids).compactMap { people[$0] }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+        map.deselectAnnotation(annotation, animated: false)
+        return true
+    }
+
+    func dismiss() { selection = [] }
+}
+
+// 由父级使用 .sheet(isPresented:) 呈现，关闭时调用 layer.dismiss()。
+struct LivePeopleSheet: View {
+    @ObservedObject var layer: LiveAvatarLayer
+    let reply: (LivePerson) -> Void
+    let openProfile: (LivePerson) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(layer.selection) { person in
+                HStack {
+                    Button { openProfile(person) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(person.name).font(.headline)
+                            Text(person.area).font(.subheadline)
+                            Text(person.sampledAt, style: .relative).font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("群内回复") { reply(person) }
+                }
+                .buttonStyle(.borderless)
+            }
+            .navigationTitle(layer.selection.count == 1 ? "公开位置" : "附近 \(layer.selection.count) 人")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onChange(of: layer.selection.isEmpty) { _, empty in
+            if empty { dismiss() }
+        }
+    }
+}

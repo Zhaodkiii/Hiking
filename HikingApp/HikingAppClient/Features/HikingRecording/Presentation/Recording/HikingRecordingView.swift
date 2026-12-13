@@ -3,7 +3,7 @@ import CoreLocation
 import MapKit
 
 private enum RecordingSheet: String, Identifiable {
-    case activity, finish, gps, history, routes, referenceDetail, conditions
+    case teamChat, activity, finish, gps, history, routes, referenceDetail, conditions
     var id: Self { self }
 }
 
@@ -456,6 +456,9 @@ struct HikingRecordingView: View {
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
             } else {
                 Menu {
+                    if session.chatPlanID != nil {
+                        Button("队伍地图与群聊", systemImage: "bubble.left.and.bubble.right") { sheet = .teamChat }
+                    }
                     Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
                     Button("标记地点与路况", systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
                     if !session.waypoints.isEmpty {
@@ -492,6 +495,11 @@ struct HikingRecordingView: View {
 
     @ViewBuilder private func sheetContent(_ item: RecordingSheet) -> some View {
         switch item {
+        case .teamChat:
+            if let id = session.chatPlanID {
+                NavigationStack { HikingTeamChatLink(planID: id) }
+                    .presentationDetents([.large])
+            }
         case .activity:
             TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
         case .finish:

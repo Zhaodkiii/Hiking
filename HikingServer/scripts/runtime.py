@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 RUN = ROOT / 'run'
 LOG = ROOT / 'logs'
-NAMES = ('backend', 'frontend', 'celery_worker', 'celery_beat')
+NAMES = ('backend', 'frontend', 'celery_worker', 'celery_beat', 'im_worker')
 CHILDREN = {}
 
 
@@ -67,7 +67,9 @@ def check_port(port):
 def command(name):
     python = os.environ.get('VENV_PYTHON', str(ROOT / '.venv/bin/python'))
     if name == 'backend':
-        return [python, str(ROOT / 'manage.py'), 'runserver', f"{os.environ.get('BACKEND_HOST', '127.0.0.1')}:{os.environ.get('BACKEND_PORT', '2026')}", '--noreload']
+        return [python, str(ROOT / 'manage.py'), 'runserver', f"{os.environ.get('BACKEND_HOST', '127.0.0.1')}:{os.environ.get('BACKEND_PORT', '18286')}", '--noreload']
+    if name == 'im_worker':
+        return [python, str(ROOT / 'scripts/im_worker.py')]
     if name == 'frontend':
         return ['node', str(ROOT / 'backoffice-web/node_modules/vite/bin/vite.js'), '--host', os.environ.get('FRONTEND_HOST', 'localhost'), '--port', os.environ.get('FRONTEND_PORT', '6018'), '--strictPort']
     base = [python, '-m', 'celery', '--workdir', str(ROOT), '-A', 'hiking_server']
@@ -104,10 +106,14 @@ def stop(name):
 
 
 def start(name):
+    if name in ('celery_worker', 'celery_beat') and owned(pid_for('im_worker')):
+        raise RuntimeError('Stop im_worker before starting the full Celery stack')
+    if name == 'im_worker' and any(owned(pid_for(n)) for n in ('celery_worker', 'celery_beat')):
+        raise RuntimeError('The full Celery stack already handles IM')
     if owned(pid_for(name)):
         print(f'{name}: 已在运行')
         return
-    port = int(os.environ.get('BACKEND_PORT', '2026')) if name == 'backend' else int(os.environ.get('FRONTEND_PORT', '6018')) if name == 'frontend' else None
+    port = int(os.environ.get('BACKEND_PORT', '18286')) if name == 'backend' else int(os.environ.get('FRONTEND_PORT', '6018')) if name == 'frontend' else None
     if port and check_port(port):
         raise RuntimeError(f'{name}: 端口 {port} 已占用，请检查占用者或更换端口')
     RUN.mkdir(exist_ok=True)

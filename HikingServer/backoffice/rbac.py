@@ -76,6 +76,10 @@ def bootstrap_admin_permissions() -> None:
     )
 
     defaults = [
+        ("menu:map-chat", "即时通讯", "menu", "/map-chat", ""),
+        ("map_chat.manage", "管理地点聊天室", "button", "", "menu:map-chat"),
+        ("map_chat.moderate", "处理聊天举报", "button", "", "menu:map-chat"),
+        ("map_chat.audit", "查看聊天审计", "button", "", "menu:map-chat"),
         ("menu:dashboard", "仪表盘", "menu", "/dashboard", ""),
         ("menu:tasks", "异步任务", "menu", "/tasks", ""),
         ("menu:tasks:dashboard", "异步任务看板", "menu", "/tasks", "menu:tasks"),

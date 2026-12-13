@@ -217,7 +217,7 @@ actor AuthTokenProvider {
             } catch let error as AuthTokenProviderError {
                 throw error
             } catch {
-                logger.error("令牌刷新响应解析失败：\(error.localizedDescription)", module: .auth)
+                logger.error("令牌刷新响应解析失败。", module: .auth)
                 throw AuthTokenProviderError.invalidRefreshResponse
             }
         }
@@ -228,7 +228,7 @@ actor AuthTokenProvider {
         do {
             let decoded = try JSONDecoder.default.decode(BackendError.self, from: response.data)
             backendError = decoded
-            logger.error("令牌刷新 HTTP 错误：code=\(decoded.code) msg=\(decoded.msg)", module: .auth)
+            logger.error("令牌刷新 HTTP 错误：code=\(decoded.code)", module: .auth)
         } catch {
             backendError = nil
             logger.error("令牌刷新 HTTP 错误：status=\(statusCode)，响应体无法解析为 BackendError", module: .auth)
@@ -248,7 +248,7 @@ actor AuthTokenProvider {
         } else {
             if let backend = backendError {
                 logger.warning(
-                    "令牌刷新失败：HTTP \(statusCode) code=\(backend.code) msg=\(backend.msg)，未判定为明确鉴权失效，保留本地 token。",
+                    "令牌刷新失败：HTTP \(statusCode) code=\(backend.code)，未判定为明确鉴权失效，保留本地 token。",
                     module: .auth
                 )
             } else {

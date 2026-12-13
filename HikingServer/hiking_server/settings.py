@@ -205,6 +205,7 @@ DEFAULT_FROM_EMAIL = (os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "web
 # Application definition
 
 INSTALLED_APPS = [
+    "daphne",  # Override staticfiles.runserver for HTTP + WebSocket.
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -595,3 +596,33 @@ LOGGING = {
 
 # Set to "free" for permitted non-commercial use, or supply the customer API key.
 HIKING_OPEN_METEO = os.getenv("HIKING_OPEN_METEO", "").strip()
+
+INSTALLED_APPS += ["map_chat"]
+IM_ENABLED = os.getenv("IM_ENABLED", "false").lower() in ("1", "true")
+IM_REDIS_URL = os.getenv("IM_REDIS_URL", "redis://127.0.0.1:6379/4")
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "map_chat": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": IM_REDIS_URL},
+}
+CHANNEL_LAYERS = {"default": {"BACKEND": "channels_redis.core.RedisChannelLayer",
+                              "CONFIG": {"hosts": [IM_REDIS_URL], "prefix": "im"}}}
+IM_IMAGES = os.getenv("IM_IMAGES","0") == "1"
+IM_PRESENCE = os.getenv("IM_PRESENCE","0") == "1"
+IM_AVATARS = os.getenv("IM_AVATARS","0") == "1"
+IM_PIN_KEY = os.getenv("IM_PIN_KEY","")
+IM_REVIEWER = os.getenv("IM_REVIEWER","")
+IM_TEXT_ENABLED = os.getenv("IM_TEXT_ENABLED","0") == "1"
+IM_AVATAR_RESOLVER = os.getenv("IM_AVATAR_RESOLVER","")
+IM_TEAM_LIVE = os.getenv("IM_TEAM_LIVE","0") == "1"
+IM_MAINTAIN = os.getenv("IM_MAINTAIN", "0") == "1"
+if IM_ENABLED or IM_MAINTAIN:
+    CELERY_BEAT_SCHEDULE.update({
+        "im-outbox": {"task": "map_chat.tasks.flush_events", "schedule": 5.0},
+        "im-maintain": {"task": "map_chat.tasks.maintain", "schedule": 60.0},
+    })
+IM_BLOCKED_TERMS = tuple(term.strip().casefold() for term in os.getenv("IM_BLOCKED_TERMS","").split(",") if term.strip())
+
+# Optional dedicated local IM worker. Do not send unrelated scheduled jobs to it.
+IM_LOCAL_QUEUE = os.environ.get("IM_LOCAL_QUEUE", "")
+if IM_LOCAL_QUEUE:
+    CELERY_TASK_ROUTES["map_chat.tasks.*"] = {"queue": IM_LOCAL_QUEUE}

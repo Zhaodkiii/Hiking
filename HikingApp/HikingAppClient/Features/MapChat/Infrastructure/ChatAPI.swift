@@ -1,0 +1,124 @@
+import Foundation
+
+/// Reuse the application's refresh, token/account check, envelope and snake-case codecs.
+@MainActor
+struct ChatAPI {
+    @MainActor final class Availability {
+        var disabled = false
+        var epoch = UUID()
+        var onDisable: (() -> Void)?
+    }
+    let availability = Availability()
+    let client: DestinationAPI
+    typealias Exchange = @MainActor (_ method: String, _ path: String, _ query: [String: String?],
+                                      _ body: Data?, _ key: String) async throws -> Data
+    private let exchange: Exchange?
+
+    init(api: DestinationAPI, exchange: Exchange? = nil) {
+        self.client = api
+        self.exchange = exchange
+    }
+
+    private func request<T: Decodable, B: Encodable>(_ path: String, method: String, query: [String: String?] = [:],
+                                                      body: B?, key: String = UUID().uuidString) async throws -> T {
+        // Never block explicit removal/stop requests when the service is read-disabled.
+        let exempt = method == "DELETE" || path.hasPrefix("me/location-cleanups/") ||
+            path.hasPrefix("me/cases/") || path.hasPrefix("me/appeals/") || path.hasSuffix("/reports/")
+        if availability.disabled && !exempt { throw ChatFailure.disabled }
+        let epoch = availability.epoch
+        do {
+            return try await exchangeRequest(path, method: method, query: query, body: body, key: key)
+        } catch DestinationAPIError.http(503, "IM_DISABLED") {
+            if epoch == availability.epoch && !availability.disabled {
+                availability.disabled = true
+                availability.onDisable?()
+            }
+            throw ChatFailure.disabled
+        }
+    }
+
+    private func exchangeRequest<T: Decodable, B: Encodable>(_ path: String, method: String,
+            query: [String: String?], body: B?, key: String) async throws -> T {
+        if let exchange {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let data = try await exchange(method, path, query, body.map(encoder.encode), key)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(T.self, from: data)
+        }
+        return try await client.send("map-chat/" + path, method: method, query: query, body: body, authenticated: true, key: key)
+    }
+
+    func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
+        try await request(path, method: "GET", query: query,
+                              body: nil as [String: String]?)
+    }
+
+    func post<T: Decodable, B: Encodable>(_ path: String, body: B, key: String? = nil) async throws -> T {
+        // The server rejects a request whose command UUID differs from its idempotency key.
+        let commandKey: String? = switch body {
+        case let value as ChatSend: value.clientMessageId
+        case let value as ChatAllocateMediaBody: value.clientMediaId
+        case let value as ChatReportBody: value.clientRequestId
+        case let value as ChatRequestFriendBody: value.clientRequestId
+        case let value as ChatStartCleanupBody: value.clientRequestId
+        default: nil
+        }
+        return try await request(path, method: "POST", body: body, key: commandKey ?? key ?? UUID().uuidString)
+    }
+
+    func post<T: Decodable>(_ path: String) async throws -> T {
+        try await post(path, body: [String: String]())
+    }
+
+    func put<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        try await request(path, method: "PUT", body: body)
+    }
+
+    func put<T: Decodable>(_ path: String) async throws -> T {
+        try await put(path, body: [String: String]())
+    }
+
+    func patch<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        try await request(path, method: "PATCH", body: body)
+    }
+
+    func delete<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
+        try await request(path, method: "DELETE", body: body)
+    }
+
+    func delete<T: Decodable>(_ path: String) async throws -> T {
+        try await request(path, method: "DELETE", body: nil as [String: String]?)
+    }
+}
+
+nonisolated enum ChatFailure: LocalizedError {
+    case disabled, storage, protocolMismatch, image, permission, stale, upload, rejected
+    var errorDescription: String? {
+        switch self {
+        case .disabled: "聊天服务暂未开放。"
+        case .storage: "聊天记录保存失败，请检查设备空间并解锁设备。"
+        case .protocolMismatch: "消息数据异常，请稍后重试。"
+        case .image: "无法处理此图片，请换一张静态图片。"
+        case .permission: "当前没有此会话的发送权限。"
+        case .stale: "会话已变化，请重新进入。"
+        case .upload: "图片上传失败，请重试。"
+        case .rejected: "消息未通过审核。"
+        }
+    }
+}
+
+nonisolated enum ChatWire {
+    static func sequence(_ raw: String) throws -> Int64 {
+        guard let value = Int64(raw), value >= 0, String(value) == raw else { throw ChatFailure.protocolMismatch }
+        return value
+    }
+
+    static func date(_ raw: String) throws -> Date {
+        if let value = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw) { return value }
+        return try Date.ISO8601FormatStyle().parse(raw)
+    }
+
+    static func milliseconds(_ date: Date = Date()) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+}

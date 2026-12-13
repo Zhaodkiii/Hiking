@@ -42,3 +42,4 @@ location ^~ /hiking/api/admin/v1/routes/ {
 
 location = /hiking { return 404; }
 location ^~ /hiking/ { return 404; }
+include /etc/nginx/map-chat-dev.locations.inc;

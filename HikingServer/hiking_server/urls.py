@@ -27,6 +27,7 @@ def health_check(_request):
 
 
 urlpatterns = [
+    path("", include("map_chat.urls")),
     path('health/', health_check, name='health_check'),
     path('admin/', admin.site.urls),
     path('api/v1/auth/token/', TokenObtainUnifiedView.as_view(), name='token_obtain_pair'),

@@ -6195,6 +6195,14 @@
             "items": {
               "$ref": "#/components/schemas/Author"
             }
+          },
+          "itinerary_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "member_revision": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -7135,6 +7143,15 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "appeal": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -7278,6 +7295,12 @@
           },
           "avatar_enabled": {
             "type": "boolean"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminPlace"
+            }
           }
         },
         "additionalProperties": false,

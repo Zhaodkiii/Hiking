@@ -1,0 +1,77 @@
+import XCTest
+@testable import HikingApp
+
+nonisolated final class ChatPresentationTests: XCTestCase {
+    private var room: ChatRoom {
+        ChatRoom(roomId: "r", title: "武功山", type: "direct", state: "open", revision: 1,
+                 timezone: "Asia/Shanghai", capabilities: ["send", "react", "team_pin"],
+                 visibilityRevision: 1, serverTime: "2026-12-01T00:00:00Z")
+    }
+
+    @MainActor func testStrangerQuotaAndFriendshipAreIndependentFromCapabilities() {
+        var direct = room
+        XCTAssertFalse(direct.chatAllowsSend)
+        direct.peer = ChatPeer(contactId: "c", author: .init(id: "a", name: "同伴"),
+                               relationship: "stranger", remaining: 3, reserved: 0, canSend: true)
+        XCTAssertTrue(direct.chatAllowsSend)
+        XCTAssertFalse(direct.chatAllowsReaction)
+        XCTAssertFalse(direct.chatHasPinTool)
+        direct.peer?.remaining = 0
+        XCTAssertFalse(direct.chatAllowsSend)
+        direct.peer?.remaining = nil
+        XCTAssertFalse(direct.chatAllowsSend)
+        direct.peer?.relationship = "friend"
+        XCTAssertTrue(direct.chatAllowsSend)
+        XCTAssertTrue(direct.chatAllowsReaction)
+        direct.peer?.canSend = false
+        XCTAssertFalse(direct.chatAllowsSend)
+    }
+
+    @MainActor func testMutedRoomCannotSendEvenWithStaleSendCapability() {
+        var destination = room
+        destination.type = "destination"
+        destination.capabilities.append("muted")
+        XCTAssertFalse(destination.chatAllowsSend)
+        XCTAssertFalse(destination.chatAllowsReaction)
+        XCTAssertTrue(destination.chatRestriction.contains("禁言"))
+    }
+
+    @MainActor func testTeamPinNeedsCurrentRouteAndWriteAccess() {
+        var team = room
+        team.type = "team"
+        team.team = ChatPlanInfo(planId: "p", membershipEpoch: 1, members: [])
+        XCTAssertFalse(team.chatHasPinTool)
+        team.team?.routeVersionId = "v"
+        XCTAssertTrue(team.chatHasPinTool)
+        team.state = "archived"
+        XCTAssertFalse(team.chatAllowsSend)
+        XCTAssertFalse(team.chatAllowsReaction)
+        XCTAssertFalse(team.chatHasPinTool)
+    }
+
+    @MainActor func testRequestFolderNeverLeaksToMainInbox() {
+        var thread = ChatThread(roomId: "r", type: "direct", title: "武功山", folder: "requests",
+                                unread: 1, pinned: false, muted: true, followed: false, lastReadSeq: "0",
+                                visibilityRevision: 1, revision: 1)
+        XCTAssertFalse(thread.matches("all", search: "武功"))
+        thread.folder = "main"
+        XCTAssertTrue(thread.matches("direct", search: "武功"))
+        XCTAssertFalse(thread.matches("destination", search: ""))
+        XCTAssertFalse(thread.matches("all", search: "其它"))
+    }
+
+    @MainActor func testUnknownIdentityAndNewMessageKindsHaveSafeFallbacks() {
+        var message = ChatMessage(id: "m", roomId: "r", version: 1, publishSeq: "1", mine: false,
+                                  kind: "future", schemaVersion: 3, submittedAt: "", publishedAt: "", expiresAt: "")
+        XCTAssertEqual(message.shortText, "此消息暂不可显示")
+        XCTAssertEqual(message.statusLabel, "位置未知")
+        message.identity = "onsite"
+        XCTAssertEqual(message.statusLabel, "现场")
+        message.identity = "offsite"
+        XCTAssertEqual(message.statusLabel, "场外")
+        message.kind = "image"
+        XCTAssertEqual(message.shortText, "[图片]")
+        message.kind = "revoked"
+        XCTAssertEqual(message.shortText, "消息已撤回")
+    }
+}

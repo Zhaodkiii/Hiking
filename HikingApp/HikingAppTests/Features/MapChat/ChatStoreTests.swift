@@ -1,0 +1,366 @@
+import Foundation
+import XCTest
+@testable import HikingApp
+
+nonisolated final class ChatStoreTests: XCTestCase {
+    private let time = "2026-12-13T02:00:00Z"
+    private let key = "10000000-0000-4000-8000-000000000003"
+    private var room: ChatRoom {
+        ChatRoom(roomId: "10000000-0000-4000-8000-000000000001", title: "武功山", type: "destination",
+                 state: "open", revision: 1, timezone: "Asia/Shanghai", capabilities: ["read", "send"],
+                 visibilityRevision: 4, serverTime: time)
+    }
+    private var item: ChatMessage {
+        ChatMessage(id: "10000000-0000-4000-8000-000000000004", roomId: room.id, version: 2, publishSeq: "406",
+                    mine: true, clientMessageId: key, kind: "text", schemaVersion: 1, body: "云海",
+                    submittedAt: time, publishedAt: time, expiresAt: "2027-01-12T02:00:00.123Z")
+    }
+    private var job: ChatJob {
+        ChatJob(room: room.id, command: ChatSend(clientMessageId: key, kind: "text", body: item.body))
+    }
+    private var receipt: ChatReceipt {
+        ChatReceipt(clientMessageId: key, messageId: item.id, state: "published", version: 2,
+                    submittedAt: time, publishSeq: "406", publishedAt: time, message: item)
+    }
+    private var publication: ChatEvent {
+        ChatEvent(seq: "406", kind: "message.published", subjectId: item.id, version: 2, message: item)
+    }
+    private var page: ChatHistory {
+        ChatHistory(items: [], nextCursor: "older", watermark: "405", visibilityRevision: 4, serverTime: time)
+    }
+
+    func testReceiptAndReplayArriveInEitherOrder() async throws {
+        for httpFirst in [true, false] {
+            let store = try ChatStore(directory: nil)
+            try await store.history(page, in: room)
+            try await store.enqueue(job, in: room)
+            let pending = try await store.timeline(room)
+            XCTAssertEqual(pending.pending[key], "sending")
+            if httpFirst { try await store.settle(receipt, room: room.id) }
+            let events = ChatEvents(events: [publication], scannedThrough: "411", watermark: "411", hasMore: false, visibilityRevision: 4)
+            try await store.events(events, in: room, after: 405)
+            try await store.settle(receipt, room: room.id)
+            let published = try await store.timeline(room)
+            XCTAssertEqual(published.messages, [item])
+            XCTAssertEqual(published.after, 411)
+            XCTAssertTrue(published.pending.isEmpty)
+            let jobs = try await store.jobs()
+            XCTAssertTrue(jobs.isEmpty)
+        }
+    }
+
+    func testMalformedReplayRollsBackPayloadAndCheckpoint() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        var malformed = publication
+        malformed.seq = "408"
+        malformed.message?.roomId = "foreign"
+        let events = ChatEvents(events: [publication, malformed], scannedThrough: "408", watermark: "408",
+                                hasMore: false, visibilityRevision: 4)
+        do {
+            try await store.events(events, in: room, after: 405)
+            XCTFail("跨房消息应拒绝整批写入")
+        } catch ChatFailure.protocolMismatch {}
+        let timeline = try await store.timeline(room)
+        XCTAssertTrue(timeline.messages.isEmpty)
+        XCTAssertEqual(timeline.after, 405)
+    }
+
+    func testRemovalScrubsRepliesAndBlocksStalePages() async throws {
+        let store = try ChatStore(directory: nil)
+        var reply = item
+        reply.id = UUID().uuidString
+        reply.mine = false
+        reply.publishSeq = "407"
+        reply.clientMessageId = nil
+        reply.replyTo = ChatReply(id: item.id, available: true, excerpt: "云海")
+        let published = ChatHistory(items: [item, reply], watermark: "407", visibilityRevision: 4, serverTime: time)
+        try await store.history(published, in: room)
+        let removal = ChatEvent(seq: "410", kind: "message.removed", subjectId: item.id, version: 3)
+        try await store.events(ChatEvents(events: [removal], scannedThrough: "410", watermark: "410", hasMore: false,
+                                         visibilityRevision: 4), in: room, after: 407)
+        try await store.history(published, in: room, earlier: true)
+        try await store.settle(receipt, room: room.id)
+        let timeline = try await store.timeline(room)
+        XCTAssertEqual(timeline.messages.map(\.id), [reply.id])
+        XCTAssertEqual(timeline.messages.first?.replyTo, ChatReply(id: item.id, available: false))
+        XCTAssertEqual(timeline.after, 410)
+    }
+
+    func testRevocationDropsDraftAndOutboxAndRejectsOldCursor() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        try await store.enqueue(job, in: room)
+        try await store.saveDraft("待发送", room: room.id)
+        try await store.markRead(300, room: room.id)
+        try await store.markRead(299, room: room.id)
+        let reads = try await store.reads()
+        XCTAssertEqual(reads.first?.1, "300")
+        try await store.forget(room.id)
+        let jobs = try await store.jobs()
+        let draft = try await store.draft(room.id)
+        XCTAssertTrue(jobs.isEmpty)
+        XCTAssertTrue(draft.isEmpty)
+        do {
+            try await store.history(page, in: room, earlier: true)
+            XCTFail("失权后旧分页不可重建房间")
+        } catch ChatFailure.stale {}
+    }
+
+    func testHTTPAndSocketCodingPreserveDecimalSequencesAndUnknownKinds() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let payload = #"{"type":"subscribed","id":"frame","room_id":"abc","visibility_revision":4,"watermark":"9007199254740993"}"#
+        let frame = try decoder.decode(ChatFrame.self, from: Data(payload.utf8))
+        XCTAssertEqual(frame.roomId, "abc")
+        XCTAssertEqual(try ChatWire.sequence(XCTUnwrap(frame.watermark)), 9_007_199_254_740_993)
+        for malformed in ["", "-1", "01", "1e5", "9223372036854775808"] {
+            XCTAssertThrowsError(try ChatWire.sequence(malformed))
+        }
+        let body = #"{"id":"id","room_id":"abc","version":1,"publish_seq":"15","mine":false,"kind":"future","schema_version":42,"published_at":"2026-12-13T00:00:00Z","submitted_at":"2026-12-13T00:00:00Z","expires_at":"2027-01-01T00:00:00Z","extension":42}"#
+        let future = try decoder.decode(ChatMessage.self, from: Data(body.utf8))
+        XCTAssertEqual(future.kind, "future")
+    }
+
+    func testSignedUploadRejectsBusinessCredentialsAndWrongEndpoint() throws {
+        var grant = ChatUpload(method: "PUT", url: "https://bucket.oss-cn-hangzhou.aliyuncs.com/test",
+                               headers: ["Content-Type": "image/jpeg", "x-oss-object-acl": "private"],
+                               expiresAt: Date().addingTimeInterval(120).ISO8601Format(), maxBytes: 100)
+        let valid = try ChatMediaTransfer.request(grant, count: 100)
+        XCTAssertNil(valid.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertFalse(valid.httpShouldHandleCookies)
+        XCTAssertThrowsError(try ChatMediaTransfer.request(grant, count: 101))
+        grant.headers["Authorization"] = "invalid"
+        XCTAssertThrowsError(try ChatMediaTransfer.request(grant, count: 100))
+        grant.headers.removeValue(forKey: "Authorization")
+        grant.url = "https://bucket.oss-cn-hangzhou.aliyuncs.com.example.org/file"
+        XCTAssertThrowsError(try ChatMediaTransfer.request(grant, count: 100))
+    }
+
+    func testServerAndAccountIsolation() throws {
+        let a = try XCTUnwrap(URL(string: "https://a.example.org"))
+        let b = try XCTUnwrap(URL(string: "https://b.example.org"))
+        let first = ChatDatabase.root(server: a, account: 1)
+        XCTAssertNotEqual(first, ChatDatabase.root(server: a, account: 2))
+        XCTAssertNotEqual(first, ChatDatabase.root(server: b, account: 1))
+        XCTAssertFalse(first.path.contains("a.example.org"))
+    }
+
+    @MainActor func testInterruptedSubmitRestoresByReceiptBeforeResend() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        try await store.enqueue(job, in: room)
+        let baseURL = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: baseURL,
+                                     keychainService: "Hiking.ChatTests.\(UUID())")
+        let api = DestinationAPI(baseURL: baseURL, accountID: 1, tokens: auth)
+        var operations = [String]()
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let result = try encoder.encode(receipt)
+        let runtime = ChatRuntime(api: api, exchange: { method, path, _, _, _ in
+            operations.append(method + " " + path)
+            if path.contains("/receipts/") { return result }
+            throw URLError(.notConnectedToInternet)
+        }, store: store)
+        runtime.stop()
+        await runtime.resumeJobs()
+        let tasks = Array(runtime.workers.values)
+        for task in tasks { await task.value }
+        XCTAssertEqual(operations.first, "GET rooms/\(room.id)/receipts/\(key)/")
+        XCTAssertFalse(operations.contains { $0.hasPrefix("POST") })
+        let timeline = try await store.timeline(room)
+        XCTAssertEqual(timeline.messages, [item])
+        runtime.stop(logout: true)
+    }
+
+    @MainActor private func client() throws -> DestinationAPI {
+        let baseURL = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: baseURL,
+                                     keychainService: "Hiking.ChatTests.\(UUID())")
+        return DestinationAPI(baseURL: baseURL, accountID: 1, tokens: auth)
+    }
+
+    @MainActor func testCommandIdMatchesHeaderForFriendsReportsAndCleanup() async throws {
+        var keys = [String]()
+        let api = ChatAPI(api: try client()) { _, _, _, _, key in
+            keys.append(key)
+            return Data(#"{"ok":true}"#.utf8)
+        }
+        let _: ChatAck = try await api.post("friend-requests/", body: ChatRequestFriendBody(contactToken: "opaque", clientRequestId: key))
+        let _: ChatAck = try await api.post("reports/", body: ChatReportBody(category: "spam", clientRequestId: key))
+        let _: ChatAck = try await api.post("cleanups/", body: ChatStartCleanupBody(confirmationToken: "opaque", clientRequestId: key))
+        XCTAssertEqual(keys, [key, key, key])
+    }
+
+    @MainActor func testLogoutIgnoresInFlightHistory() async throws {
+        let store = try ChatStore(directory: nil)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let details = try encoder.encode(room)
+        let latest = try encoder.encode(page)
+        var finishing: (() -> Void)?
+        let runtime = ChatRuntime(api: try client(), exchange: { _, path, _, _, _ in
+            if path.hasSuffix("/messages/") {
+                finishing?()
+                return latest
+            }
+            return details
+        }, store: store)
+        finishing = { [weak runtime] in runtime?.stop(logout: true) }
+        do {
+            try await runtime.open(room: room)
+            XCTFail("退出后不得再展示旧会话")
+        } catch is CancellationError {}
+        XCTAssertNil(runtime.activeRoom)
+        XCTAssertTrue(runtime.messages.isEmpty)
+        XCTAssertTrue(runtime.threads.isEmpty)
+    }
+
+    func testBulkHistoryIncludesThousandDistinctRowsWithMediaAndNoSequenceLoss() async throws {
+        let store = try ChatStore(directory: nil)
+        let start: Int64 = 9_007_199_254_740_993
+        for batch in (0..<20).reversed() {
+            var items: [ChatMessage] = []
+            for index in 0..<50 {
+                var row = item
+                row.id = UUID().uuidString
+                row.mine = false
+                row.clientMessageId = nil
+                row.publishSeq = String(start + Int64(batch * 50 + index))
+                if batch == 19 {
+                    row.kind = "image_text"
+                    row.media = ChatAttachment(id: UUID().uuidString, source: "album", width: 1200, height: 900)
+                }
+                items.append(row)
+            }
+            let page = ChatHistory(items: items, watermark: String(start + 999), visibilityRevision: 4, serverTime: time)
+            try await store.history(page, in: room, earlier: batch != 19)
+        }
+        let recent = try await store.timeline(room, limit: 100)
+        XCTAssertTrue(recent.hasLocalHistory)
+        XCTAssertEqual(recent.messages.count, 100)
+        let result = try await store.timeline(room, limit: 1_000)
+        XCTAssertFalse(result.hasLocalHistory)
+        XCTAssertEqual(Set(result.messages.map(\.id)).count, 1_000)
+        XCTAssertEqual(result.messages.compactMap(\.media).count, 50)
+        XCTAssertEqual(result.messages.first?.publishSeq, String(start))
+        XCTAssertEqual(result.messages.last?.publishSeq, String(start + 999))
+    }
+
+    func testNoReplayAcrossTeamMembershipOrExpiredLocationConsent() throws {
+        var team = room
+        team.type = "team"
+        team.team = ChatPlanInfo(planId: UUID().uuidString, membershipEpoch: 2, itineraryRevision: 1, members: [])
+        var frozen = job
+        frozen.membershipEpoch = 2
+        frozen.itineraryRevision = 1
+        try frozen.verifyReplay(in: team)
+        team.team?.membershipEpoch = 3
+        XCTAssertThrowsError(try frozen.verifyReplay(in: team))
+        var onsite = room
+        onsite.boundaryRevision = 8
+        var publicJob = job
+        publicJob.command.presenceSnapshot = ChatPresenceInput(identity: "onsite", boundaryRevision: 8, sampledAt: time, consentVersion: 1)
+        let date = try ChatWire.date(time)
+        try publicJob.verifyReplay(in: onsite, at: date.addingTimeInterval(59))
+        XCTAssertThrowsError(try publicJob.verifyReplay(in: onsite, at: date.addingTimeInterval(61)))
+        onsite.boundaryRevision = 9
+        XCTAssertThrowsError(try publicJob.verifyReplay(in: onsite, at: date))
+    }
+
+    func testSocketPreservesProxyMountAndDiscardsHTTPQuery() throws {
+        let path = "/ws/v1/hiking/map-chat/"
+        let debug = try XCTUnwrap(URL(string: "https://debug.example.org/hiking/?trace=private#internal"))
+        let production = try XCTUnwrap(URL(string: "https://api.example.org"))
+        let local = try XCTUnwrap(URL(string: "http://127.0.0.1:8000/hiking"))
+        for ticket in [path, "/hiking" + path] {
+            let url = try ChatSocket.endpoint(baseURL: debug, socketPath: ticket)
+            XCTAssertEqual(url.absoluteString, "wss://debug.example.org/hiking" + path)
+        }
+        XCTAssertEqual(try ChatSocket.endpoint(baseURL: production, socketPath: path).absoluteString, "wss://api.example.org" + path)
+        XCTAssertEqual(try ChatSocket.endpoint(baseURL: local, socketPath: path).absoluteString, "ws://127.0.0.1:8000/hiking" + path)
+        for invalid in ["//foreign.example.org/chat/", "/../ws/v1/hiking/map-chat/", path + "?ticket=private"] {
+            XCTAssertThrowsError(try ChatSocket.endpoint(baseURL: debug, socketPath: invalid))
+        }
+    }
+
+    @MainActor func testSensitiveRequestsSuppressRawNetworkLogs() {
+        XCTAssertEqual(NetworkLogSanitizer.privateRoute(URL(string: "https://example.org/hiking/api/v1/auth/token/refresh/")), "/auth/…")
+        XCTAssertEqual(NetworkLogSanitizer.privateRoute(URL(string: "https://example.org/api/v1/hiking/map-chat/rooms/id/messages/?cursor=x")), "/map-chat/…")
+        XCTAssertEqual(NetworkLogSanitizer.privateRoute(URL(string: "https://b.oss-cn-hangzhou.aliyuncs.com/f?Signature=x")), "/oss/…")
+        XCTAssertNil(NetworkLogSanitizer.privateRoute(URL(string: "https://example.org/api/v1/status/")))
+    }
+}
+
+extension ChatStoreTests {
+    @MainActor func testVisibleThumbnailBatchDeduplicatesRequests() async throws {
+        let base = try XCTUnwrap(URL(string: "https://test.example.invalid"))
+        let tokens = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base,
+                                       keychainService: "Hiking.ChatTests.\(UUID())")
+        let client = DestinationAPI(baseURL: base, accountID: 1, tokens: tokens)
+        let id = UUID().uuidString
+        var batches = 0
+        let api = ChatAPI(api: client, exchange: { method, path, _, data, _ in
+            XCTAssertEqual(method, "POST")
+            XCTAssertEqual(path, "media/access-batch/")
+            let payload = try JSONDecoder().decode([String: [String]].self, from: XCTUnwrap(data))
+            XCTAssertEqual(payload["media_ids"], [id])
+            batches += 1
+            return Data(#"{"items":[{"media_id":"\#(id)","variant":"thumb","available":false}]}"#.utf8)
+        })
+        let batch = ChatThumbnailBatch()
+        async let first = batch.link(for: id, api: api)
+        async let second = batch.link(for: id, api: api)
+        let values = try await [first, second]
+        XCTAssertEqual(batches, 1)
+        XCTAssertTrue(values.allSatisfy { !$0.available && $0.id == id })
+    }
+}
+
+extension ChatStoreTests {
+    @MainActor func testDisabledStopsPollingAndTicketUntilManualRetry() async throws {
+        let url = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let provider = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
+                                         keychainService: "Hiking.ChatTests.\(UUID())")
+        let client = DestinationAPI(baseURL: url, accountID: 1, tokens: provider)
+        var calls: [String] = []
+        let store = try ChatStore(directory: nil)
+        let runtime = ChatRuntime(api: client, exchange: { _, path, _, _, _ in
+            calls.append(path)
+            throw DestinationAPIError.http(503, "IM_DISABLED")
+        }, store: store)
+        await runtime.start()
+        XCTAssertTrue(runtime.disabled)
+        await runtime.start()
+        try? await runtime.refreshThreads()
+        let _: ChatTicket? = try? await runtime.api.post("realtime-tickets/")
+        try await Task.sleep(for: .milliseconds(6300))
+        XCTAssertEqual(calls, ["inbox/"])
+        await runtime.retryService()
+        XCTAssertEqual(calls, ["inbox/", "inbox/"])
+        XCTAssertTrue(runtime.disabled)
+    }
+
+    @MainActor func testTransient503DoesNotDisableIMAndConcurrentInboxReadsCoalesce() async throws {
+        let url = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let provider = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
+                                         keychainService: "Hiking.ChatTests.\(UUID())")
+        let client = DestinationAPI(baseURL: url, accountID: 1, tokens: provider)
+        var calls = 0
+        let store = try ChatStore(directory: nil)
+        let runtime = ChatRuntime(api: client, exchange: { _, _, _, _, _ in
+            calls += 1
+            try await Task.sleep(for: .milliseconds(40))
+            if calls == 1 { throw DestinationAPIError.http(503, "IM_UNAVAILABLE") }
+            return Data(#"{"items":[],"next_cursor":null,"server_time":"2026-12-13T00:00:00Z","badge":1}"#.utf8)
+        }, store: store)
+        try? await runtime.refreshThreads()
+        XCTAssertFalse(runtime.disabled)
+        async let first: Void = runtime.refreshThreads()
+        async let other: Void = runtime.refreshThreads()
+        _ = try await (first, other)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(runtime.badge, 1)
+    }
+}

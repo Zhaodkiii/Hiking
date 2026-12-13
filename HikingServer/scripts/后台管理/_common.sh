@@ -6,7 +6,7 @@ SPARK_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 export VENV_PYTHON="${VENV_PYTHON:-$SPARK_ROOT/.venv/bin/python}"
 export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-hiking_server.settings}"
 export BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
-export BACKEND_PORT="${BACKEND_PORT:-2026}"
+export BACKEND_PORT="${BACKEND_PORT:-18286}"
 export FRONTEND_HOST="${FRONTEND_HOST:-localhost}"
 export FRONTEND_PORT="${FRONTEND_PORT:-6018}"
 START_FRONTEND=1
@@ -49,8 +49,10 @@ require_prereqs() {
 }
 
 start_all() {
+  "$SPARK_ROOT/scripts/start_im_local.sh" --redis-only
   runtime start backend
   if [[ "$START_ASYNC" == 1 ]]; then
+    runtime stop im_worker
     runtime start celery_worker
     runtime start celery_beat
   fi
@@ -58,6 +60,7 @@ start_all() {
 }
 
 stop_all() {
+  runtime stop im_worker
   runtime stop frontend
   runtime stop celery_beat
   runtime stop celery_worker

@@ -18,3 +18,11 @@ ALIYUN_SMS_ACCESS_KEY_ID = ''
 ALIYUN_SMS_ACCESS_KEY_SECRET = ''
 APNS_AUTH_KEY_PATH = ''
 LOGGING_CONFIG = None
+IM_ENABLED = True
+CACHES['map_chat'] = {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'im'}
+CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
+IM_IMAGES = IM_PRESENCE = IM_AVATARS = True
+IM_PIN_KEY = 'MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE='
+IM_RAISE = True
+IM_TEXT_ENABLED = True
+IM_TEAM_LIVE = True

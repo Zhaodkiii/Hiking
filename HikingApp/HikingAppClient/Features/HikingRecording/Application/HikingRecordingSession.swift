@@ -60,6 +60,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private(set) var store: HikingTrackStore?
     var activitySyncDidChange: (() -> Void)?
     private var header: HikingTrackHeader?
+    var chatPlanID: String? { (header?.plan ?? preparedPlan)?.planID.uuidString.lowercased() }
     private var preparedPlan: HikingPlanRecordingContext?
     private var runStart: ContinuousClock.Instant?
     private var baselineSeconds = 0.0

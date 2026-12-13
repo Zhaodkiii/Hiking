@@ -1,0 +1,336 @@
+from math import isfinite
+
+from django.conf import settings
+from django.core import signing
+from django.db import transaction
+from django.utils.timezone import now
+from shapely.errors import GEOSException
+from shapely.geometry import box, shape
+
+from .core import (
+    Failure,
+    author_for,
+    fail,
+    get_room,
+    inbox_for,
+    name,
+    notify_user,
+    other,
+    prefs,
+    public_author,
+    validate_write,
+    visible_messages,
+)
+from .models import DmQuota, Inbox, Place, Room, TeamMember
+
+
+def cursor_args(body, user, scope):
+    context = [scope, user.pk, {k: v for k, v in body.items() if k != "cursor"}]
+
+    def encode(value):
+        return signing.dumps([context, value], salt="im.page")
+
+    if "cursor" not in body:
+        return None, encode
+    try:
+        old, value = signing.loads(body["cursor"], salt="im.page", max_age=3600)
+        if old == context:
+            return value, encode
+    except signing.BadSignature:
+        pass
+    fail("CURSOR_EXPIRED", 410)
+
+
+def page(data, body, user, scope):
+    start, encode = cursor_args(body, user, scope)
+    start = start or 0
+    end = start + body.get("limit", 20)
+    selected = list(data[start : end + 1])
+    return dict(
+        items=selected[: end - start],
+        next_cursor=encode(end) if len(selected) > end - start else None,
+        server_time=now(),
+    )
+
+
+def title(room, user):
+    if room.destination_id:
+        return room.destination.name
+    if room.plan_id:
+        return room.plan.title or "徒步队伍"
+    return name(other(room.pair, user))
+
+
+def detail(room, user):
+    caps = ["read"]
+    reason = None
+    try:
+        validate_write(room, user)
+    except Failure as e:
+        reason = e.code
+        if reason == "MUTED":
+            caps.append("muted")
+    data = dict(
+        room_id=str(room.uuid),
+        title=title(room, user),
+        type=room.type,
+        state=room.state,
+        revision=room.revision,
+        timezone=room.timezone,
+        capabilities=caps,
+        visibility_revision=prefs(user).visibility_revision,
+        server_time=now(),
+    )
+    if room.destination_id:
+        dest = room.destination
+        data.update(
+            destination_id=str(dest.uuid),
+            places=[
+                dict(id=str(p.uuid), name=p.name, point=dict(lon=p.public_lon, lat=p.public_lat))
+                for p in Place.objects.filter(room=room, state__in=["active", "enabled"]).order_by(
+                    "sort_order", "pk"
+                )
+            ],
+        )
+        if dest.active_boundary_id and dest.active_boundary.quality == "verified":
+            data["boundary_revision"] = dest.active_boundary.revision
+            if room.presence_enabled and settings.IM_PRESENCE:
+                caps.append("presence")
+            if room.avatar_enabled and settings.IM_AVATARS:
+                caps.append("avatar")
+    elif room.plan_id:
+        plan = room.plan
+        data["team"] = dict(
+            plan_id=str(plan.uuid),
+            route_version_id=str(plan.route_version.uuid) if plan.route_version_id else None,
+            membership_epoch=room.member.membership_epoch,
+            itinerary_revision=plan.itinerary_revision,
+            member_revision=room.member_revision,
+            members=[
+                public_author(author_for(room, m.user))
+                for m in TeamMember.objects.select_related("user").filter(
+                    room=room, revoked_at=None, itinerary_revision=plan.itinerary_revision
+                )
+            ],
+        )
+        if not reason:
+            if settings.IM_TEAM_LIVE:
+                caps.append("team_live")
+            if settings.IM_PIN_KEY and plan.route_version_id:
+                caps.append("team_pin")
+    else:
+        pair = room.pair
+        friend = pair.friend_state == "friends"
+        quota = DmQuota.objects.get(pair=pair, sender=user)
+        remaining = None if friend else 3 - quota.used - quota.reserved
+        if remaining == 0:
+            reason = "STRANGER_LIMIT_REACHED"
+        peer = other(pair, user)
+        data["peer"] = dict(
+            contact_id=str(pair.uuid),
+            author=public_author(author_for(room, peer)),
+            relationship="friend" if friend else "stranger",
+            remaining=remaining,
+            reserved=quota.reserved,
+            can_send=not reason,
+        )
+        if reason:
+            data["peer"]["reason"] = reason
+    if not reason and settings.IM_TEXT_ENABLED:
+        caps.extend(["send", "text"])
+        if room.image_enabled and settings.IM_IMAGES:
+            caps.append("image")
+        if not room.pair_id or room.pair.friend_state == "friends":
+            caps.append("react")
+    return data
+
+
+def summary(room, user, read):
+    messages = visible_messages(room, user)
+    latest = messages.order_by("-publish_seq").first()
+    unread = messages.filter(publish_seq__gt=read).exclude(author__user=user).count()
+    if not latest:
+        return None, None, 0, 0
+    return (
+        (
+            latest.body[:80]
+            if latest.body
+            else {"team_pin": "[位置]", "image": "[图片]"}.get(latest.kind, "[消息]")
+        ),
+        latest.published_at,
+        unread,
+        latest.publish_seq,
+    )
+
+
+def thread(room, user, row, skip=False):
+    preview, latest, unread, seq = summary(room, user, row.last_read_seq)
+    if skip and row.hidden_until_seq is not None and row.hidden_until_seq >= seq:
+        return None
+    return dict(
+        room_id=str(room.uuid),
+        type=room.type,
+        title=title(room, user),
+        folder=row.folder,
+        preview=preview,
+        latest_at=latest,
+        unread=unread,
+        pinned=row.pinned,
+        muted=row.muted,
+        followed=row.followed,
+        last_read_seq=str(row.last_read_seq),
+        visibility_revision=prefs(user).visibility_revision,
+        revision=row.revision,
+    )
+
+
+def spatial_candidates(rooms, user, body, bounds):
+    from hiking_routes.geometry import distance
+
+    window = box(*bounds)
+    w, s, e, n = bounds
+    if e-w > 2 or n-s > 2:
+        fail("ZOOM_IN",422)
+    center=((w+e)/2,(s+n)/2)
+    hits = []
+    # The catalog has no bounds column. Use geometric bounds before exact intersection.
+    for room in rooms.iterator(chunk_size=100):
+        dest = room.destination
+        geometry = dest.active_boundary.geometry if dest.active_boundary_id else None
+        if geometry:
+            try:
+                area = shape(geometry)
+                if area.geom_type not in {"Polygon", "MultiPolygon"} or area.is_empty or not area.is_valid:
+                    continue
+                x1, y1, x2, y2 = area.bounds
+                if x1 > e or x2 < w or y1 > n or y2 < s or not area.intersects(window):
+                    continue
+                room.match = "touch" if area.touches(window) else "intersects"
+            except (GEOSException, TypeError, ValueError, AttributeError, KeyError):
+                continue
+        elif (
+            dest.center_lon is not None
+            and dest.center_lat is not None
+            and w <= dest.center_lon <= e
+            and s <= dest.center_lat <= n
+        ):
+            room.match = "center"
+        else:
+            continue
+        point=(dest.center_lon,dest.center_lat)
+        meters=distance(center,point) if None not in point else float("inf")
+        hits.append(({"intersects":0,"touch":1,"center":2}[room.match],meters,dest.uuid,room))
+    hits.sort()
+    return page([item[-1] for item in hits],body,user,"bbox")
+
+
+def discover(user, body):
+    terms = set(body) & {"q", "bbox", "destination_id"}
+    if len(terms) != 1:
+        fail("INVALID_ARGUMENT")
+    term = terms.pop()
+    rooms = (
+        Room.objects.filter(
+            type="destination", destination__status="published", state__in=["open", "read_only"]
+        )
+        .select_related("destination__active_boundary")
+        .order_by("pk")
+    )
+    if term == "q":
+        if not body["q"].strip():
+            fail("INVALID_ARGUMENT")
+        from django.db.models import Q
+        query=body["q"].strip()
+        rooms=rooms.filter(Q(destination__name__icontains=query)|Q(destination__aliases__alias__icontains=query)).distinct()
+    elif term == "bbox":
+        try:
+            w, s, e, n = map(float, body[term].split(","))
+        except ValueError:
+            fail("INVALID_ARGUMENT")
+        if not all(map(isfinite, (w, s, e, n))) or not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
+            fail("INVALID_ARGUMENT")
+        result = spatial_candidates(rooms, user, body, (w, s, e, n))
+    else:
+        rooms = rooms.filter(destination__uuid=body[term])
+    if term != "bbox":
+        result = page(rooms, body, user, "discover")
+    items = []
+    for room in result["items"]:
+        dest = room.destination
+        data = dict(
+            room_id=str(room.uuid),
+            destination_id=str(dest.uuid),
+            title=dest.name,
+            region=dest.region_code,
+            state=room.state,
+            match=getattr(room, "match", term),
+        )
+        if dest.active_boundary_id and dest.active_boundary.quality == "verified":
+            data["boundary_revision"] = dest.active_boundary.revision
+        if user.is_authenticated:
+            read = (
+                Inbox.objects.filter(room=room, user=user).values_list("last_read_seq", flat=True).first()
+                or 0
+            )
+            preview, latest, unread, _ = summary(room, user, read)
+            data["preview"] = dict(unread=unread)
+            if latest:
+                data["preview"].update(latest_visible_message=preview, published_at=latest)
+        items.append(data)
+    return {**result, "items": items}
+
+
+def handle(op, request, body, **kwargs):
+    user = request.user
+    if op == "discoverRooms":
+        return discover(user, body)
+    if op == "teamRoom":
+        room = Room.objects.filter(plan__uuid=kwargs["plan_id"]).first()
+        if not room:
+            fail("TEAM_ACCESS_REVOKED", 403)
+        return detail(get_room(user, room.uuid), user)
+    if op == "getRoom":
+        return detail(get_room(user, kwargs["room_id"]), user)
+    if op == "inbox":
+        rows = (
+            Inbox.objects.filter(user=user).select_related("room").order_by("-pinned", "-updated_at", "-id")
+        )
+        items = []
+        badge = 0
+        for row in rows:
+            try:
+                room = get_room(user, row.room.uuid)
+            except Failure:
+                continue
+            item = thread(room, user, row, skip=True)
+            if item:
+                if not row.muted:
+                    badge += item["unread"]
+                if all(item[k] == body[k] for k in ("type", "folder") if k in body):
+                    items.append(item)
+        items.sort(
+            key=lambda x: (x["pinned"], x["latest_at"].timestamp() if x["latest_at"] else 0), reverse=True
+        )
+        return {**page(items, body, user, "inbox"), "badge": badge}
+    with transaction.atomic():
+        room = get_room(user, kwargs["room_id"], lock=True)
+        row = inbox_for(room, user)
+        if not getattr(request, "im_replay", False):
+            if "read_through" in body:
+                seq = int(body["read_through"])
+                if seq > room.last_seq:
+                    fail("INVALID_ARGUMENT")
+                visible = (
+                    visible_messages(room, user).filter(publish_seq__lte=seq).order_by("-publish_seq").first()
+                )
+                if visible:
+                    row.last_read_seq = max(row.last_read_seq, visible.publish_seq)
+            if "hide" in body:
+                row.hidden_until_seq = room.last_seq if body["hide"] else None
+            for key in ("muted", "pinned", "followed"):
+                if key in body:
+                    setattr(row, key, body[key])
+            row.revision += 1
+            row.save()
+            notify_user(user.pk, "inbox.changed", room_id=str(room.uuid))
+        return thread(room, user, row)

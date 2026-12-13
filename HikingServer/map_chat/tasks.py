@@ -1,0 +1,109 @@
+"""Durable outbox and maintenance scans. Run on Celery beat with a worker."""
+
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import F, Q
+from django.utils.timezone import now
+
+from hiking_server.celery import app
+
+from .core import dispatch
+from .messages import candidates, remove, remove_location
+from .models import Event, LocationCleanup, Media, Message, Pair, Receipt, Room
+
+
+@app.task(ignore_result=True)
+def process_media(pk, generation):
+    from .media import process
+
+    if settings.IM_ENABLED:
+        process(pk, generation)
+
+
+@app.task(ignore_result=True)
+def cleanup_locations(pk):
+    with transaction.atomic():
+        job = LocationCleanup.objects.select_for_update().filter(pk=pk, state="pending").first()
+        if not job:
+            return
+        rows = candidates(job.user, job.room_id, job.cutoff)
+        for message in rows.order_by("room_id", "pk")[:100]:
+            Room.objects.select_for_update().get(pk=message.room_id)
+            message.refresh_from_db()
+            if remove_location(message):
+                job.affected_count += 1
+        if not rows.exists():
+            job.state = "completed"
+            job.completed_at = now()
+        job.save()
+
+
+@app.task(ignore_result=True)
+def flush_events():
+    if not settings.IM_ENABLED:
+        return
+    rows = Event.objects.filter(
+        Q(dispatch_state="pending") | Q(dispatch_state="leased", lease_until__lt=now()),
+        next_attempt_at__lte=now(),
+    )
+    for pk in rows.order_by("pk").values_list("pk", flat=True)[:300]:
+        dispatch(pk)
+
+
+@app.task(ignore_result=True)
+def maintain():
+    stamp = now()
+    for pk in LocationCleanup.objects.filter(state="pending").values_list("pk", flat=True)[:30]:
+        cleanup_locations(pk)
+    Receipt.objects.filter(expires_at__lt=stamp).delete()
+    Media.objects.filter(state="processing", updated_at__lt=stamp - timedelta(minutes=3)).update(
+        state="uploaded", generation=F("generation") + 1, updated_at=stamp
+    )
+    if settings.IM_ENABLED and settings.IM_IMAGES and settings.IM_REVIEWER not in ("", "manual"):
+        for item in Media.objects.filter(state="uploaded", message__isnull=False, expires_at__gt=stamp)[:100]:
+            process_media.delay(item.pk, item.generation)
+    for msg in Message.objects.filter(
+        Q(state="published", expires_at__lte=stamp)
+        | Q(state="pending", submitted_at__lte=stamp - timedelta(minutes=15))
+    ).order_by("pk")[:300]:
+        with transaction.atomic():
+            if msg.room.pair_id:
+                Pair.objects.select_for_update().get(pk=msg.room.pair_id)
+            Room.objects.select_for_update().get(pk=msg.room_id)
+            msg.refresh_from_db()
+            if msg.state == "published" and msg.expires_at <= stamp:
+                remove(msg, "expired")
+            elif msg.state == "pending":
+                msg.reason_code = "UPLOAD_EXPIRED"
+                remove(msg, "rejected")
+    for item in Media.objects.filter(expires_at__lte=stamp).exclude(phase="purged")[:100]:
+        from .media import bucket
+
+        for key in (item.source_key, item.display_key, item.thumb_key):
+            if key:
+                bucket().delete_object(key)
+        Media.objects.filter(pk=item.pk, generation=item.generation).update(
+            state="expired" if item.state not in ("rejected", "cancelled") else item.state,
+            phase="purged",
+            source_key="",
+            thumb_key="",
+            display_key="",
+        )
+    for pk in (
+        Event.objects.filter(created_at__lt=stamp - timedelta(days=7))
+        .values_list("room_id", flat=True)
+        .distinct()[:100]
+    ):
+        with transaction.atomic():
+            room = Room.objects.select_for_update().get(pk=pk)
+            cutoff = room.min_after
+            for event in Event.objects.filter(room=room).order_by("seq")[:1000]:
+                if event.dispatch_state != "done" or event.created_at >= stamp - timedelta(days=7):
+                    break
+                cutoff = event.seq
+            if cutoff > room.min_after:
+                Event.objects.filter(room=room, seq__lte=cutoff).delete()
+                room.min_after = cutoff
+                room.save(update_fields=["min_after"])

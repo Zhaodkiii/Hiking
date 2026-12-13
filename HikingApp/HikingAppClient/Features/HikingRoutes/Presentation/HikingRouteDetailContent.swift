@@ -69,6 +69,7 @@ struct HikingRouteDetailContent {
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let id = route.destinationId { HikingChatEntry(destinationID: id) }
             Text(versionLine)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
