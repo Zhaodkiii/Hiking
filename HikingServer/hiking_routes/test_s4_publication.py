@@ -37,8 +37,11 @@ class ObjectStorage:
             assert self.objects[key] == content
         self.objects[key] = content
 
+    def delete_object(self, key):
+        del self.objects[key]
+
     def sign_url(self, method, key, ttl, **kwargs):
-        assert method == "GET" and ttl > 0
+        assert method in ("GET", "PUT") and ttl > 0
         return f"https://test-oss.invalid/{key}"
 
     def bytes_at(self, descriptor):
@@ -69,6 +72,14 @@ class UserRoutePublicationTests(APITestCase):
     def preview(self, client=None, **source):
         if not source:
             source = {"gpx": '<gpx version="1.1"><rte><rtept lon="114" lat="27"/><rtept lon="114.005" lat="27"/></rte></gpx>'}
+        if "gpx" in source:
+            raw = source.pop("gpx").encode()
+            signed = self.data((client or self.client).post(BASE + "route-gpx-uploads/", {
+                "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            }, format="json"), 201)
+            key = signed["url"].split("https://test-oss.invalid/")[1]
+            self.storage.put_object(key, raw, headers=signed["headers"])
+            source["gpx_token"] = signed["token"]
         return (client or self.client).post(BASE + "route-previews/", {
             "destination_id": str(self.destination.uuid), "title": "验证路线",
             "difficulty": "moderate", "route_type": "point_to_point", **source,
@@ -161,6 +172,17 @@ class UserRoutePublicationTests(APITestCase):
         for upload in [track, *images]:
             HikingRevisionFile.objects.create(revision=revision, upload=upload)
         return activity, waypoint_ids, attachment_ids, images
+
+    def test_gpx_upload_bound_to_owner_size_and_digest(self):
+        raw = b"<gpx/>"
+        signed = self.data(self.client.post(BASE + "route-gpx-uploads/", {
+            "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        }, format="json"), 201)
+        key = signed["url"].split("https://test-oss.invalid/")[1]
+        self.storage.objects[key] = b"tamper"
+        self.assertEqual(self.preview(self.other, gpx_token=signed["token"]).status_code, 403)
+        self.assertEqual(self.preview(gpx_token=signed["token"]).status_code, 422)
+        self.assertFalse(UserRoutePreview.objects.exists())
 
     def test_publish_own_frozen_activity_with_sanitized_selection(self):
         activity, waypoints, attachments, images = self.activity_fixture()

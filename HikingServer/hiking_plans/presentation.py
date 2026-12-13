@@ -81,8 +81,15 @@ def route_available(plan):
     )
 
 
+def itinerary_available(plan):
+    # A destination-only outing has no navigable track.
+    if plan.calendar_team and not plan.route_version_id:
+        return bool(plan.destination_id and plan.destination.status == Destination.Status.PUBLISHED)
+    return route_available(plan)
+
+
 def available_route_filter():
-    return Q(
+    return Q(calendar_team=True, route_version__isnull=True, destination__status="published") | Q(
         destination__status=Destination.Status.PUBLISHED,
         route_version__coverage="complete", route_version__demo=False,
         route_version__route__status=Route.Status.PUBLISHED,
@@ -103,7 +110,7 @@ def effective_join_state(plan, now):
     if (
         effective_lifecycle(plan, now) not in ACTIVE_TRIPS
         or plan.visibility == Plan.Visibility.PRIVATE
-        or not route_available(plan)
+        or not itinerary_available(plan)
         or (plan.starts_at and plan.starts_at <= now)
     ):
         return Plan.JoinState.LOCKED
@@ -170,7 +177,7 @@ def _actions(plan, user, now, person, lifecycle, join_state, seats_remaining):
         meeting = meeting_data(plan)
         if lifecycle == Plan.Lifecycle.SCHEDULED and accepted(plan) >= plan.min_people and (
             meeting and (meeting["lat"] is not None or meeting["address"])
-        ) and (plan.visibility == Plan.Visibility.PRIVATE or route_available(plan)):
+        ) and (plan.visibility == Plan.Visibility.PRIVATE or itinerary_available(plan)):
             actions.append("confirm")
         return actions
 
@@ -179,7 +186,7 @@ def _actions(plan, user, now, person, lifecycle, join_state, seats_remaining):
         return ["briefing"] if can_briefing(plan, user) else []
     if status == Participant.Status.RECONFIRM:
         actions = ["withdraw", "briefing"]
-        if not started and route_available(plan):
+        if not started and itinerary_available(plan):
             actions.append("reconfirm")
         return actions
     if status == Participant.Status.ACCEPTED:
@@ -187,7 +194,7 @@ def _actions(plan, user, now, person, lifecycle, join_state, seats_remaining):
     if status == Participant.Status.PENDING:
         actions = ["withdraw"]
         if (
-            not started and person.application_revision != plan.itinerary_revision and route_available(plan)
+            not started and person.application_revision != plan.itinerary_revision and itinerary_available(plan)
             and not blocked_between(plan.organizer, user) and can_read(plan, user)
         ):
             actions.append("refresh")
@@ -246,7 +253,7 @@ def plan_data(plan, user, *, detail=False, now=None, route_preview=True):
         "requirements": plan.requirements, "equipment": plan.equipment,
         "transport_note": plan.transport_note if detail and owner else "", "cancellation_note": plan.cancellation_note,
         "cost_low_minor": plan.cost_low_minor, "cost_high_minor": plan.cost_high_minor, "currency": plan.currency,
-        "role": role, "application_status": status, "route_available": available,
+        "auto_accept": plan.auto_accept, "calendar_team": plan.calendar_team, "role": role, "application_status": status, "route_available": available,
         "allowed_actions": _actions(plan, user, now, person, lifecycle, join_state, seats_remaining),
         "needs_attention": status == Participant.Status.RECONFIRM,
         "action_due_at": time_value(person.reconfirm_due_at) if status == Participant.Status.RECONFIRM else None,

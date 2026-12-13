@@ -227,7 +227,7 @@ final class HikingTrackStore {
 
     func records(matching id: String? = nil) throws -> [HikingSavedRecord] {
         var result: [HikingSavedRecord] = []
-        let scope = id == nil ? "" : "AND id = ?"
+        let scope = id == nil ? "" : "AND id = ? COLLATE NOCASE"
         try query("""
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
             (SELECT count(*) FROM fix WHERE fix.hike=hike.id),

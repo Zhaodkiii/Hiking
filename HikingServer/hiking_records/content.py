@@ -122,6 +122,7 @@ def process_track(stream, activity_id):
     ):
         raise ValueError("Invalid track header")
 
+    from .spatial import profile
     _validate_events(track.get("events", []))
     total_points = 0
     total_distance = 0.0
@@ -141,6 +142,10 @@ def process_track(stream, activity_id):
         "schema_version": 1,
         "source": track["source"],
         "track_revision": track["revision"],
+        "place_profile": profile(
+            [[[p["lon"], p["lat"]] for p in s["points"]] for s in track["segments"]],
+            lambda a, b: _distance(a[::-1], b[::-1]),
+        ),
         "segment_count": len(segment_summaries),
         "point_count": total_points,
         "distance_m": round(total_distance, 3),

@@ -92,20 +92,6 @@ class Command(BaseCommand):
             place.save(update_fields=["active_boundary", "updated_at"])
             return place
 
-        # Upgrade only the untouched demo. Reuse its ID so the demo routes keep their references.
-        old = place.active_boundary
-        if (place.revision != 1 or place.draft_revision or place.draft is not None or
-                place.status != Destination.Status.PUBLISHED or not old or old.source_kind != "demo" or
-                old.revision != 1 or old.quality != "approximate" or place.boundaries.count() != 1 or
-                old.geometry != {"type": "MultiPolygon", "coordinates": [[[
-                    [114.1, 27.42], [114.21, 27.42], [114.21, 27.52], [114.1, 27.52], [114.1, 27.42]
-                ]]]} or RouteVersion.objects.filter(assignment_boundary=old, demo=False).exists()):
-            return place
-        DestinationBoundary.objects.filter(pk=old.pk).update(revision=2, **data)
-        place.revision = 2
-        place.summary = values["summary"]
-        place.save(update_fields=["revision", "summary", "updated_at"])
-        place.refresh_from_db()
         return place
 
     def destination(self, key, name, corner_a, corner_b):

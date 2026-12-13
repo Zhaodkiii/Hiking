@@ -10,6 +10,7 @@ struct HikingMessagesView: View {
             if let api = planning.api, let account = api.accountID {
                 if runtime.disabled {
                     List {
+                        OutingInvitationLink()
                         NavigationLink("行程通知") {
                             HikingPlanNoticesView(api: api, onStart: planning.start, onSignIn: signIn)
                         }
@@ -84,6 +85,7 @@ private struct ChatInboxList<Notices: View>: View {
                 Label("行程通知", systemImage: "bell")
             }
             .accessibilityIdentifier("messages.planNotices")
+            OutingInvitationLink()
             let conversations = rows
             if conversations.isEmpty {
                 if refreshing {

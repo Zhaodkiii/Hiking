@@ -3,6 +3,8 @@ import SwiftUI
 struct HikingDestinationDetailContent: View {
     let api: DestinationAPI
     let destination: HikingDestination
+    @Binding var relation: PlaceRelation
+    let refreshID: UUID
     let region: String?
     let cachedAt: Date?
     let detailError: String?
@@ -150,10 +152,12 @@ struct HikingDestinationDetailContent: View {
             switch item {
             case .map:
                 HikingRouteBrowseMap(api: api, routes: routes, title: "地图选线", selectRoute: selectRoute,
-                                     destination: destination, routeCursor: routeCursor)
+                                     destination: destination, routeCursor: routeCursor, filters: .init(relation: relation))
             case .plans:
                 if let planningAPI = planning.api {
-                    HikingPlanDiscoveryView(api: planningAPI, initialDestination: destination)
+                    ScrollView {
+                        OutingCalendar(api: planningAPI, place: .init(id: destination.id, name: destination.name))
+                    }.navigationTitle(destination.name + "同行")
                 }
             }
         }
@@ -186,6 +190,11 @@ struct HikingDestinationDetailContent: View {
     private func section(_ chapter: Chapter) -> some View {
         switch chapter {
         case .routes:
+            PlaceRelationPicker(selection: $relation).padding(.horizontal, 18).padding(.top, 14)
+            if let owner = api.accountID {
+                HikingPlaceActivities(api: api, destination: destination.id, relation: relation)
+                    .id("\(owner)-\(destination.id)-\(relation.rawValue)-\(refreshID)")
+            }
             if let cachedRoutes { HikingBrowseCacheNotice(date: cachedRoutes).padding(.horizontal, 20) }
             if loading {
                 ProgressView("正在加载线路").padding(24).frame(maxWidth: .infinity)
@@ -193,8 +202,8 @@ struct HikingDestinationDetailContent: View {
                 failure(routeError, retry: retryRoutes)
             } else if routes.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("徒步线路").font(.title2.bold())
-                    Text("这里暂时没有公开线路。").foregroundStyle(.secondary)
+                    Text("公开线路").font(.headline)
+                    Text(relation == .all ? "这里暂时没有公开线路。" : "没有符合此条件的公开线路。").foregroundStyle(.secondary)
                     if destination.center != nil {
                         Button("查看附近起点") { showAll(.init(), true) }
                     }
@@ -208,7 +217,7 @@ struct HikingDestinationDetailContent: View {
             HikingDestinationSights(destination: destination, api: api, selectRoute: selectRoute)
         case .map:
             HikingDestinationMapSection(api: api, destination: destination, routes: routes,
-                                            selectRoute: selectRoute, routeCursor: routeCursor)
+                                            selectRoute: selectRoute, routeCursor: routeCursor, relation: relation)
         case .travel:
             if hasTravel { HikingDestinationTravel(destination: destination, api: api) }
             if hasTransport { HikingDestinationTransport(destination: destination) }

@@ -12,10 +12,7 @@ struct HikingChatMap: View {
     @StateObject private var layer = LiveAvatarLayer(load: HikingChatMap.avatar)
 
     @MainActor private static func avatar(_ person: LivePerson) async -> UIImage? {
-        guard let raw = person.author.avatarUrl, let url = URL(string: raw), url.scheme == "https",
-              let (data, response) = try? await URLSession(configuration: .ephemeral).data(from: url),
-              response.url?.scheme == "https", data.count <= 2_000_000 else { return nil }
-        return UIImage(data: data)?.preparingThumbnail(of: .init(width: 96, height: 96))
+        await AvatarImages.load(person.author.avatarUrl)
     }
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var teamList = false
@@ -301,7 +298,7 @@ struct HikingChatMap: View {
         func person(_ id: String, _ author: ChatAuthor, _ area: String, _ p: ChatPoint,
                     _ sampled: String, _ expires: String) throws -> LivePerson {
             LivePerson(id: id, author: author, area: area, coordinate: .init(latitude: p.lat, longitude: p.lon),
-                       avatarRevision: author.avatarUrl ?? "", sampledAt: try ChatWire.date(sampled),
+                       avatarRevision: author.avatarRevision ?? author.avatarUrl ?? "", sampledAt: try ChatWire.date(sampled),
                        expiresAt: try ChatWire.date(expires))
         }
         if let info = room.team {

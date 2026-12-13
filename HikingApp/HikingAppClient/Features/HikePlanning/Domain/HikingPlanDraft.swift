@@ -35,6 +35,7 @@ struct HikingPlanDraft: Codable, Equatable {
         var intro = ""
         var destinationID: String?
         var destinationName: String?
+        var calendarTeam: Bool?
         var routeVersionID: String?
         var routeID: String?
         var routeTitle: String?
@@ -119,7 +120,7 @@ struct HikingPlanDraft: Codable, Equatable {
         var itineraryErrors: [String] {
             var errors: [String] = []
             if destinationID == nil { errors.append("请选择徒步目的地。") }
-            if visibility != .privatePlan && routeVersionID == nil { errors.append("招募时请选择一条完整的公开线路。") }
+            if visibility != .privatePlan && calendarTeam != true && routeVersionID == nil { errors.append("招募时请选择一条完整的公开线路。") }
             if let startsAt, let meetAt, let endsEta {
                 if meetAt > startsAt { errors.append("集合时间应早于或等于出发时间。") }
                 if endsEta <= startsAt { errors.append("预计结束时间应晚于出发时间。") }
@@ -152,10 +153,10 @@ struct HikingPlanDraft: Codable, Equatable {
                 errors.append("人数应在 2–12 人内，最少人数应小于或等于最多人数。")
             }
             if visibility != .privatePlan && signupEndsAt == nil { errors.append("请设置报名截止时间。") }
-            if visibility != .privatePlan && requirements.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if visibility != .privatePlan && calendarTeam != true && requirements.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors.append("请填写报名要求。")
             }
-            if visibility != .privatePlan && equipment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if visibility != .privatePlan && calendarTeam != true && equipment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors.append("请填写装备与补给要求。")
             }
             if (!costLow.isEmpty && costLowMinor == nil) || (!costHigh.isEmpty && costHighMinor == nil) {
@@ -174,6 +175,7 @@ struct HikingPlanDraft: Codable, Equatable {
         clientUUID = plan.clientUuid.flatMap(UUID.init(uuidString:)) ?? UUID()
         planID = plan.id
         revision = plan.revision
+        fields.calendarTeam = plan.calendarTeam
         fields.title = plan.title
         fields.intro = plan.intro ?? ""
         fields.destinationID = plan.destinationId

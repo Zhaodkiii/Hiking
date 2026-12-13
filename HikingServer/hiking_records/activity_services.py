@@ -319,6 +319,13 @@ def _collect_uploads(activity, payload, waypoints, attachments):
         meta = track.processed_metadata
     else:
         meta = {}
+    if "track_endpoints" in payload:
+        import math
+        observed = meta.get("place_profile") or {}
+        for point, key in zip(payload["track_endpoints"], ("start", "end")):
+            if key not in observed or not all(math.isfinite(v) and abs(v - w) <= 1e-6
+                                               for v, w in zip(point, observed[key])):
+                raise APIError("TRACK_ENDPOINT_MISMATCH", status_code=422)
     segment_lengths = meta.get("segment_lengths_m", {})
     for item in waypoints:
         if item["geometry_kind"] == "track_segment":
@@ -361,13 +368,16 @@ def commit_revision(owner, A, payload, key):
     attachments = _resolve_items(activity, payload, base, "attachment")
     _validate_review(payload.get("review"), attachments)
     track, photos = _collect_uploads(activity, payload, waypoints, attachments)
+    if track and (not head or head.track_upload_id != track.pk) and track.processed_metadata.get(
+            "place_profile") and "track_endpoints" not in payload:
+        raise APIError("TRACK_ENDPOINTS_REQUIRED", status_code=422)
     manifest = _normalized({
         **payload, "activity_id": str(activity.uuid), "activity_type": activity.activity_type,
         "reference_activity_uuid": activity.reference_activity_uuid,
         "reference_version_id": activity.reference_version_id, "plan_uuid": activity.plan_uuid,
         "destination_id": activity.destination_id, "assignment_boundary_id": activity.assignment_boundary_id,
         "destination_assignment": activity.destination_assignment, "waypoints": waypoints, "attachments": attachments,
-        "track_metadata": track.processed_metadata if track else None,
+        "track_metadata": {k: v for k, v in track.processed_metadata.items() if k != "place_profile"} if track else None,
     })
     revision = HikingActivityRevision.objects.create(
         activity=activity, owner=owner, revision=activity.sync_revision + 1, base_revision=activity.sync_revision,

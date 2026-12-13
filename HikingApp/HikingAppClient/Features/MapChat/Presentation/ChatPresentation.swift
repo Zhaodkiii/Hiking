@@ -36,11 +36,7 @@ struct ChatPortrait: View {
         ZStack {
             Circle().fill(.teal.opacity(0.15))
             Text(name.prefix(1)).font(.headline).foregroundStyle(.teal)
-            if let url, let remote = URL(string: url), remote.scheme == "https" {
-                AsyncImage(url: remote) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color.clear }
-            }
+            AvatarPhoto(url: url)
         }
         .frame(width: size, height: size).clipShape(Circle())
         .accessibilityElement(children: .ignore).accessibilityLabel(name)

@@ -1,0 +1,168 @@
+import SwiftUI
+
+enum OutingClock {
+    static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = HikingPlanTimeZone.defaultZone
+        c.firstWeekday = 2
+        return c
+    }
+    static var today: Date { calendar.startOfDay(for: Date()) }
+    static var last: Date { add(366, to: today) }
+    static func add(_ count: Int, to date: Date, unit: Calendar.Component = .day) -> Date {
+        calendar.date(byAdding: unit, value: count, to: date) ?? date
+    }
+    static func formatter(_ pattern: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.dateFormat = pattern
+        return f
+    }
+    static let wire = formatter("yyyy-MM-dd")
+    static let label = formatter("M月d日 EEE")
+    static let month = formatter("yyyy年M月")
+    static let clock = formatter("HH:mm")
+    static func time(_ value: String?) -> Date {
+        clock.date(from: String((value ?? "08:00").prefix(5))) ?? Date()
+    }
+}
+
+struct OutingPlace: Hashable {
+    let id: String
+    let name: String
+}
+
+struct OutingDay: Decodable {
+    let day: String
+    let count, teams, singles: Int
+    struct Face: Decodable { let initial: String; let avatarUrl: String? }
+    let faces: [Face]?
+    let mine: Bool
+}
+
+struct OutingPerson: Decodable, Identifiable {
+    let id, day, name, destinationId, destination, note: String
+    let routeId, route, departure, avatarUrl: String?
+    let mine, invites, visible: Bool
+    let revision: Int
+    var place: OutingPlace { .init(id: destinationId, name: destination) }
+    var date: Date { OutingClock.wire.date(from: day) ?? OutingClock.today }
+}
+
+struct OutingData: Decodable {
+    struct Route: Decodable, Identifiable { let id, title: String }
+    let days: [OutingDay]
+    let teams: [HikingPlan]
+    let people: [OutingPerson]
+    let routes: [Route]
+}
+
+struct OutingInbox: Decodable {
+    struct Invitation: Decodable, Identifiable {
+        let id, title, name, day, destination, departure, state: String
+        let route, planId, area: String?
+        let pair: Bool?
+        let incoming: Bool
+    }
+    let people: [OutingPerson]
+    let invitations: [Invitation]
+}
+
+struct OutingRequest: Encodable, Equatable {
+    var id: String?
+    var revision: Int?
+    var destinationId: String?
+    var day: String?
+    var departure: String?
+    var routeId: String?
+    var note: String?
+    var visible: Bool?
+    var invites: Bool?
+    var title: String?
+    var area: String?
+    var capacity: Int?
+    var listed: Bool?
+    var review: Bool?
+    var hours: Int?
+    var planId: String?
+}
+
+struct OutingResult: Decodable {
+    let planId, token, id: String?
+}
+
+extension DestinationAPI {
+    func outingCalendar(_ place: OutingPlace, _ date: Date, days: Int = 1) async throws -> OutingData {
+        try await send("outings/calendar/", method: "GET",
+                       query: ["destination_id": place.id, "day": OutingClock.wire.string(from: date), "days": String(days)],
+                       body: nil as String?, authenticated: accountID != nil)
+    }
+
+    func outingInbox() async throws -> OutingInbox {
+        try await send("outings/", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    @discardableResult
+    func outing(_ action: String, _ request: OutingRequest, key: String = UUID().uuidString) async throws -> OutingResult {
+        try await send("outings/\(action)/", method: "POST", body: request, authenticated: true, key: key)
+    }
+}
+
+func outingError(_ error: Error) -> String {
+    if case DestinationAPIError.http(let status, let message) = error {
+        switch message {
+        case "ALREADY_IN_TEAM": return "这一天已有队伍，请先查看我的计划。"
+        case "DATE_RANGE": return "请选择今天起一年内的日期。"
+        case "DEPARTURE_PASSED": return "出发时间已过，请重新选择时间。"
+        case "ALREADY_REGISTERED": return "当天已登记，请在我的出行中修改。"
+        case "FORMAL_ACCOUNT_REQUIRED": return "请先在账户中绑定正式登录方式。"
+        default: break
+        }
+        if status == 409 || status == 404 { return "行程已变更或不再可用，请刷新后重试。" }
+    }
+    return error.localizedDescription
+}
+
+extension Color {
+    static let outingGreen = Color(red: 0.025, green: 0.40, blue: 0.24)
+}
+
+struct OutingButton: ButtonStyle {
+    var secondary = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(secondary ? HikingHomeColor.ink : Color.white)
+            .background(secondary ? HikingHomeColor.moss : Color.outingGreen, in: Capsule())
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+struct OutingSegments: View {
+    let first: String
+    let second: String
+    @Binding var selection: Bool
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(first, false)
+            segment(second, true)
+        }
+        .padding(2)
+        .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+    }
+
+    private func segment(_ text: String, _ value: Bool) -> some View {
+        Button { selection = value } label: {
+            Text(text).font(.subheadline.weight(selection == value ? .bold : .regular))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .foregroundStyle(selection == value ? HikingHomeColor.ink : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(selection == value ? HikingHomeColor.moss : .clear, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selection == value ? .isSelected : [])
+    }
+}

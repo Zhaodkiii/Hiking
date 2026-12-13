@@ -391,6 +391,7 @@ extension HikingRecordingSessionTests {
             reasons.append(HikingTrackStore.text($0, 0))
         }
         XCTAssertEqual(reasons, ["start", "resume"])
+        XCTAssertEqual(try store.trackEndpoints(recordID: saved.id), [[119.37, 32.39], [119.37, 32.40]])
         let output = directory.appendingPathComponent("track.json.gz")
         _ = try store.backupSources(recordID: saved.id, trackURL: output)
         let stream = try XCTUnwrap(gzopen(output.path, "rb"))

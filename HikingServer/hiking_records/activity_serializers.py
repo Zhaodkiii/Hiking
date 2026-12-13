@@ -84,6 +84,10 @@ class ReviewRequest(serializers.Serializer):
 
 
 class RevisionRequest(serializers.Serializer):
+    track_endpoints = serializers.ListField(
+        child=serializers.ListField(child=FiniteFloatField(), min_length=2, max_length=2),
+        min_length=2, max_length=2, required=False,
+    )
     snapshot_id = serializers.UUIDField()
     base_revision = revision_field()
     status = serializers.ChoiceField(choices=("recording", "paused", "finished"))

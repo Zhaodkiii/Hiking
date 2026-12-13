@@ -1,5 +1,6 @@
 import CoreLocation
 import SwiftUI
+import MapKit
 
 struct HikingActivityDestinationPicker: View {
     @Environment(\.destinationAPI) private var api
@@ -146,13 +147,29 @@ struct HikingActivityDestinationPicker: View {
     }
 
     private func matchingCoordinates() throws -> ([[CLLocationCoordinate2D]], Bool) {
+        // Manual suggestions only. Keep both ends of every recorded segment.
+        let reduced = segments.map { segment -> [CLLocationCoordinate2D] in
+            guard segment.count > 2 else { return segment }
+            var kept = [segment[0]]
+            var accumulated = 0.0
+            for i in 1..<segment.count {
+                accumulated += MKMapPoint(segment[i - 1]).distance(to: MKMapPoint(segment[i]))
+                if accumulated >= 500 || i == segment.count - 1 {
+                    kept.append(segment[i])
+                    accumulated = 0
+                }
+            }
+            return kept
+        }
         let budget = 12_000
-        let count = segments.reduce(0) { $0 + $1.count }
-        guard count > budget else { return (segments, false) }
+        let count = reduced.reduce(0) { $0 + $1.count }
+        guard count > budget else {
+            return (reduced, count < segments.reduce(0) { $0 + $1.count })
+        }
         let minimum = segments.reduce(0) { $0 + min($1.count, 2) }
         guard minimum <= budget else { throw TrackWithTooManySegments() }
         let ratio = Double(budget - minimum) / Double(count - minimum)
-        let sampled = segments.map { segment in
+        let sampled = reduced.map { segment in
             guard segment.count > 2 else { return segment }
             let kept = 2 + Int(Double(segment.count - 2) * ratio)
             return (0..<kept).map { index in

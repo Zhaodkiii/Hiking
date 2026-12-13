@@ -3,7 +3,7 @@ from itertools import islice
 import re
 
 from django.core import signing
-from django.db.models import Q
+from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.parsers import JSONParser
@@ -16,7 +16,9 @@ from common.response import success_response
 
 from . import serializers as inputs
 from . import services as s
+from hiking_records.views import PrivateJSONView
 from .geometry import distance
+from .place_index import ROLES, current_links, roles
 from .models import Destination, RouteVersion
 
 
@@ -172,8 +174,59 @@ class RouteList(PublicJSONView):
     def get(self, request, destination_id=None):
         filters = validated(inputs.RouteListInput, request.query_params)
         destination = get_object_or_404(s.visible_destinations(), uuid=destination_id) if destination_id else None
-        rows, cursor = page(request, s.route_filters(s.route_queryset(destination), filters), filters)
-        return success_response({"items": [s.route_data(row.published_version) for row in rows], "next_cursor": cursor})
+        relation = filters.get("relation")
+        links = None
+        if destination and relation and filters["purpose"] == "browse":
+            links = current_links().filter(destination=destination, source__version__isnull=False)
+            field = ROLES.get(relation)
+            if field:
+                links = links.filter(**{field: True})
+            match = Q(published_version_id__in=links.values("source__version_id"))
+            if not field:
+                match |= Q(destination=destination)
+            query = s.route_queryset().filter(match)
+        else:
+            query = s.route_queryset(destination)
+        rows, cursor = page(request, s.route_filters(query, filters), filters)
+        by_version = {}
+        if links is not None:
+            by_version = {link.source.version_id: roles(link) for link in links.filter(
+                source__version_id__in=[row.published_version_id for row in rows]).select_related("source")}
+        items = []
+        for row in rows:
+            item = s.route_data(row.published_version)
+            if row.published_version_id in by_version:
+                item["place_match"] = by_version[row.published_version_id]
+            items.append(item)
+        return success_response({"items": items, "next_cursor": cursor})
+
+
+class MyPlaceActivities(PrivateJSONView):
+    def get(self, request):
+        filters = validated(inputs.PlaceActivityInput, request.query_params)
+        # Filter ownership and current revision before pagination. Never return raw GPS points.
+        query = current_links().filter(
+            source__activity__owner=request.user, source__activity__status="finished",
+            source__activity__deleted_at=None, source__revision=F("source__activity__sync_revision"),
+        ).select_related("destination", "source__activity")
+        if "destination_id" in filters:
+            query = query.filter(destination__uuid=filters["destination_id"])
+        else:
+            query = query.filter(source__activity__uuid=filters["activity_id"])
+        field = ROLES.get(filters["relation"])
+        if field:
+            query = query.filter(**{field: True})
+        rows, cursor = page(request, query.order_by("-source__activity__started_at", "-inside_m", "pk"),
+                            {**{k: str(v) if k.endswith("_id") else v for k, v in filters.items()}, "owner": request.user.pk})
+        items = []
+        for link in rows:
+            activity = link.source.activity
+            items.append({
+                "activity_id": str(activity.uuid), "started_at": activity.started_at,
+                "destination_id": str(link.destination.uuid), "name": link.destination.name,
+                **link.source.summary, "place_match": roles(link),
+            })
+        return success_response({"items": items, "next_cursor": cursor})
 
 
 class NearbyRoutes(PublicJSONView):
@@ -182,7 +235,7 @@ class NearbyRoutes(PublicJSONView):
         params = validated(inputs.NearbyInput, request.query_params)
         nearby = []
         for route in s.route_filters(s.route_queryset(), filters):
-            segments = route.published_version.geometry["coordinates"]
+            segments = s.preview_geometry(route.published_version)["coordinates"]
             if not segments:
                 continue
             meters = distance((params["lon"], params["lat"]), segments[0][0])

@@ -51,6 +51,17 @@ struct HikingChatConversation: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id) }
         .task(id: attempt) { await load() }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                guard !loading, let room = runtime.activeRoom, room.id == roomID else {
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
+                await runtime.refreshPortraits(in: room)
+                try? await Task.sleep(for: .seconds(45))
+            }
+        }
         .onDisappear { if runtime.activeRoom?.id == roomID { runtime.close() } }
         .onChange(of: runtime.lastError) { _, value in
             if let value, runtime.activeRoom?.id == roomID {

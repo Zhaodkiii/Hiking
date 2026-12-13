@@ -63,6 +63,7 @@ struct HikingActivityReviewUpload: Codable {
 }
 
 struct HikingActivityRevisionUpload: Codable {
+    var track_endpoints: [[Double]]? = nil
     let snapshot_id: UUID
     let base_revision: Int
     let status: String

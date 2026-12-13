@@ -149,71 +149,10 @@ struct HikingDestinationTransport: View {
 struct HikingDestinationPlans: View {
     let destination: HikingDestination
     @Environment(\.hikingPlanningActions) private var planning
-    @State private var plans: [HikingPlan] = []
-    @State private var loading = true
-    @State private var failed = false
-    @State private var cached: Date?
-    @State private var attempt = 0
-
     var body: some View {
         if let api = planning.api {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("同行计划").font(.title2.bold())
-                    Spacer()
-                    NavigationLink("查看全部 ›") {
-                        HikingPlanDiscoveryView(api: api, initialDestination: destination)
-                    }.font(.subheadline)
-                }
-                if let cached {
-                    Text("离线结果 · \(cached.formatted())").font(.footnote).foregroundStyle(.secondary)
-                }
-                if loading && plans.isEmpty { ProgressView() }
-                else if failed { Button("暂时无法加载同行计划，点此重试") { attempt += 1 } }
-                else if plans.isEmpty { Text("暂无公开同行计划").foregroundStyle(.secondary) }
-                ForEach(plans) { plan in
-                    NavigationLink {
-                        HikingPlanDetailView(api: api, planID: plan.id, onStart: planning.start, onSignIn: planning.signIn)
-                    } label: {
-                        HStack(spacing: 16) {
-                            if let date = plan.startsAt ?? plan.meetAt {
-                                VStack {
-                                    Text(date, format: .dateTime.month()).font(.caption).foregroundStyle(.red)
-                                    Text(date, format: .dateTime.day()).font(.title2.weight(.medium))
-                                }.frame(minWidth: 40)
-                            }
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(plan.title).font(.headline)
-                                HStack {
-                                    if let date = plan.meetAt { Text("\(date, style: .time) 集合") }
-                                    if let seats = plan.seatsRemaining { Text(seats > 0 ? "余 \(seats) 席" : "已满员") }
-                                }.foregroundStyle(.secondary).font(.subheadline)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }
-                    }.buttonStyle(.plain)
-                    Divider()
-                }
-                NavigationLink {
-                    HikingPlanEditorView(api: api, initialDestination: destination)
-                } label: { Label("发起同行计划", systemImage: "plus.circle").frame(minHeight: 44) }
-            }.guideSection().task(id: "\(destination.id)-\(attempt)") {
-                loading = true
-                failed = false
-                var cacheDate: Date?
-                do {
-                    let result = try await api.plans(.init(destinationId: destination.id), limit: 2) { cacheDate = $0 }
-                    guard !Task.isCancelled else { return }
-                    plans = result.items
-                    cached = cacheDate
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    plans = []
-                    failed = true
-                }
-                loading = false
-            }
+            OutingCalendar(api: api, place: .init(id: destination.id, name: destination.name))
+                .id("\(destination.id)-\(api.accountID ?? 0)")
         }
     }
 }

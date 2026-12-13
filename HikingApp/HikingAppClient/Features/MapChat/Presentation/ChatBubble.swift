@@ -78,9 +78,7 @@ struct ChatBubble: View {
             } else if !grouped, !message.mine, let author = message.author {
                 Button { inspect(author) } label: {
                     HStack(spacing: 6) {
-                        if let url = author.avatarUrl, !url.isEmpty {
-                            ChatPortrait(name: author.name, url: url, size: 18)
-                        }
+                        ChatPortrait(name: author.name, url: author.avatarUrl, size: 20)
                         Text(author.name).lineLimit(1)
                         if room.type == "destination" {
                             Text(" · ").accessibilityHidden(true)

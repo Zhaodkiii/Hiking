@@ -25,6 +25,13 @@ def _key(request):
     return key
 
 
+class GPXUploads(PrivateJSONView):
+    def post(self, request):
+        from .publication_inputs import GPXUploadInput
+        values = validated(GPXUploadInput, request.data)
+        return success_response(publication_files.sign_gpx(request.user, **values), status_code=201)
+
+
 class RoutePreviews(PrivateJSONView):
     def get(self, request, preview_id=None):
         rows = UserRoutePreview.objects.filter(

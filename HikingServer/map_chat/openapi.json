@@ -5011,6 +5011,138 @@
           }
         }
       }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/avatar-links/": {
+      "post": {
+        "operationId": "avatarLinks",
+        "summary": "刷新可见作者头像",
+        "tags": [
+          "rooms"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功或幂等重放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "author_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "avatar_revision": {
+                                "type": "string"
+                              },
+                              "avatar_expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "avatar_url": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uri"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "author_id",
+                              "available"
+                            ]
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "items"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "author_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "variant": {
+                    "const": "small"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "author_ids",
+                  "variant"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -5142,6 +5274,9 @@
           "avatar_expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "avatar_revision": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -6373,10 +6508,22 @@
             "description": "已发布地点的公开封面，缺省时显示山形图标。"
           },
           "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "avatar_revision": {
+            "type": "string"
+          },
+          "avatar_expires_at": {
             "type": "string",
-            "format": "uri",
-            "pattern": "^https://",
-            "description": "私聊对方的短期头像链接，缺省时显示昵称末字。"
+            "format": "date-time"
           }
         },
         "additionalProperties": false,
@@ -6885,8 +7032,22 @@
             "type": "string"
           },
           "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "avatar_revision": {
+            "type": "string"
+          },
+          "avatar_expires_at": {
             "type": "string",
-            "format": "uri"
+            "format": "date-time"
           }
         },
         "additionalProperties": false,

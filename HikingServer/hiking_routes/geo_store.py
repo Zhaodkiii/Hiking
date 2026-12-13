@@ -1,0 +1,160 @@
+"""Immutable GeoJSON objects. SQL contains only file descriptors and matching summaries."""
+import hashlib
+import json
+import re
+
+import oss2
+from django.conf import settings
+from django.core.cache import cache, caches
+from django.db import models
+from django.db.models.query_utils import DeferredAttribute
+
+from common.exceptions import APIError
+from hiking_records.spatial import profile
+from .geometry import distance
+
+
+def _bucket():
+    from hiking_records.storage import bucket_for_upload
+    return bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+
+
+def route_profile(version):
+    return version.__dict__["geometry"]["profile"]
+
+
+def preview_geometry(version):
+    return {"type": "MultiLineString", "coordinates": route_profile(version).get("samples", [])}
+
+
+def _key(kind, digest):
+    return f"hiking/{settings.HIKING_OSS_ENV}/geodata/{kind}/{digest}.geojson"
+
+
+def _valid_ref(value, kind):
+    return (isinstance(value, dict) and value.get("_geo") == 1
+            and re.fullmatch("[a-f0-9]{64}", str(value.get("sha256", "")))
+            and value.get("key") == _key(kind, value["sha256"]))
+
+
+def _cache_key(ref):
+    return "hiking:geo:" + ref["key"]
+
+
+def _remember(ref, raw):
+    cache.set(_cache_key(ref), raw, 3600)
+    if "/boundary/" in ref["key"]:
+        try:
+            caches["map_chat"].set(_cache_key(ref), raw, 86400)
+        except Exception:
+            pass  # Redis is only an optional second level.
+
+
+def _fetch(ref):
+    if getattr(settings, "HIKING_TEST_GEO_STORE", None) is not None:
+        return settings.HIKING_TEST_GEO_STORE[ref["key"]]
+    result = _bucket().get_object(ref["key"])
+    try:
+        return result.read(ref["size"] + 1)
+    finally:
+        result.close()
+
+
+def load(ref):
+    try:
+        raw = cache.get(_cache_key(ref))
+        if raw is None and "/boundary/" in ref["key"]:
+            try:
+                raw = caches["map_chat"].get(_cache_key(ref))
+            except Exception:
+                raw = None
+        if raw is None or hashlib.sha256(raw).hexdigest() != ref["sha256"]:
+            raw = _fetch(ref)
+            if len(raw) != ref["size"] or hashlib.sha256(raw).hexdigest() != ref["sha256"]:
+                raise ValueError("GeoJSON checksum mismatch")
+            _remember(ref, raw)
+        else:
+            cache.set(_cache_key(ref), raw, 3600)
+        return json.loads(raw)
+    except (oss2.exceptions.OssError, ValueError, KeyError) as exc:
+        raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
+
+
+def store(kind, geometry):
+    raw = json.dumps(geometry, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    ref = {"_geo": 1, "key": _key(kind, digest), "sha256": digest, "size": len(raw)}
+    if kind == "route":
+        ref["profile"] = profile(geometry["coordinates"], distance)
+    if cache.get(_cache_key(ref)) == raw:
+        return ref
+    if getattr(settings, "HIKING_TEST_GEO_STORE", None) is not None:
+        settings.HIKING_TEST_GEO_STORE[ref["key"]] = raw
+    else:
+        try:
+            _bucket().put_object(
+                ref["key"], raw, headers={"Content-Type": "application/geo+json",
+                                          "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true"})
+        except oss2.exceptions.OssError as exc:
+            if exc.status != 409 or exc.code not in ("FileAlreadyExists", "ObjectAlreadyExists"):
+                raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
+        try:
+            verified = _fetch(ref)
+        except oss2.exceptions.OssError as exc:
+            raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
+        if verified != raw:
+            raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
+    _remember(ref, raw)
+    return ref
+
+
+class GeoAttribute(DeferredAttribute):
+    """Resolve only on geometry access, never when merely selecting the model."""
+    def __set__(self, instance, value):
+        instance.__dict__.pop("_resolved_" + self.field.attname, None)
+        instance.__dict__[self.field.attname] = value
+
+    def __get__(self, instance, cls=None):
+        value = super().__get__(instance, cls)
+        if instance is None or not isinstance(value, dict):
+            return value
+        geometry = value.get("geometry") if self.field.nested else value
+        if _valid_ref(geometry, self.field.kind):
+            name = "_resolved_" + self.field.attname
+            if name not in instance.__dict__:
+                result = load(geometry)
+                instance.__dict__[name] = {**value, "geometry": result} if self.field.nested else result
+            return instance.__dict__[name]
+        return value
+
+
+class GeoJSONField(models.JSONField):
+    descriptor_class = GeoAttribute
+
+    def __init__(self, *args, kind, nested=False, **kwargs):
+        self.kind = kind
+        self.nested = nested
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self):
+        name, path, args, kwargs = super().deconstruct()
+        kwargs.update(kind=self.kind, nested=self.nested)
+        return name, path, args, kwargs
+
+    def from_db_value(self, value, expression, connection):
+        result = super().from_db_value(value, expression, connection)
+        if result is not None and getattr(expression, "target", None) is self:
+            geo = result.get("geometry") if self.nested else result
+            if geo is not None and not _valid_ref(geo, self.kind):
+                raise APIError("INVALID_GEO_REFERENCE", status_code=503)
+        return result
+
+    def get_db_prep_save(self, value, connection):
+        if isinstance(value, dict):
+            geometry = value.get("geometry") if self.nested else value
+            if geometry is not None:
+                if not isinstance(geometry, dict) or "coordinates" not in geometry:
+                    raise ValueError("Expected GeoJSON geometry")
+                ref = store(self.kind, geometry)
+                value = {**value, "geometry": ref} if self.nested else ref
+        return super().get_db_prep_save(value, connection)

@@ -65,6 +65,29 @@ class HikingActivityHTTPTests(APITestCase):
             final_key=key, file=managed_file,
         )
 
+    def test_verified_track_endpoints_drive_private_index(self):
+        from hiking_routes.models import TrackIndex
+        from hiking_routes.place_index import drain
+        self.assertEqual(self.shell().status_code, 201)
+        upload = self.ready_file()
+        upload.purpose = HikingUploadSession.Purpose.TRACK
+        pair = [[117.0, 31.0], [117.5, 31.5]]
+        upload.processed_metadata = {"place_profile": {
+            "start": pair[0], "end": pair[1], "samples": [pair], "bounds": pair[0]+pair[1],
+        }}
+        upload.save()
+        payload = self.revision_payload(track_file_id=str(upload.file_uuid))
+        self.assertEqual(self.commit(payload).status_code, 422)
+        self.assertEqual(self.commit({**payload, "track_endpoints": pair[::-1]}).status_code, 422)
+        with patch("hiking_records.storage.bucket_for_upload", side_effect=AssertionError("OSS read")):
+            self.assertEqual(self.commit({**payload, "track_endpoints": pair}).status_code, 200)
+            self.assertEqual(drain(), {"indexed": 1, "failed": 0})
+            index = TrackIndex.objects.get(activity=upload.activity)
+            self.assertEqual([index.start_lon, index.start_lat], pair[0])
+            self.assertEqual([index.end_lon, index.end_lat], pair[1])
+            self.assertNotIn("samples", index.summary)
+            self.assertEqual(drain()["indexed"], 0)
+
     def test_destination_change_is_private_versioned_and_idempotent(self):
         from hiking_routes.models import Destination
 

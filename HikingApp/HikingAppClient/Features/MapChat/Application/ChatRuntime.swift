@@ -268,6 +268,37 @@ final class ChatRuntime {
         socket?.after = String(after)
     }
 
+    private struct PortraitQuery: Encodable { let authorIds: [String]; let variant = "small" }
+    private struct PortraitPage: Decodable {
+        struct Item: Decodable {
+            let authorId: String
+            let available: Bool
+            let avatarUrl, avatarRevision, avatarExpiresAt: String?
+        }
+        let items: [Item]
+    }
+
+    func refreshPortraits(in room: ChatRoom) async {
+        let token = roomGeneration
+        let authors = Dictionary(messages.suffix(150).compactMap { $0.author }.map { ($0.id, $0) },
+                                 uniquingKeysWith: { _, latest in latest })
+        let ids = authors.keys.sorted()
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            let query = PortraitQuery(authorIds: Array(ids.dropFirst(start).prefix(50)))
+            guard let page: PortraitPage = try? await api.post("rooms/\(room.id)/avatar-links/", body: query),
+                  !Task.isCancelled, token == roomGeneration, activeRoom?.id == room.id else { return }
+            let refreshed = page.items.compactMap { row -> ChatAuthor? in
+                guard var author = authors[row.authorId] else { return nil }
+                author.avatarUrl = row.available ? row.avatarUrl : nil
+                author.avatarRevision = row.avatarRevision
+                author.avatarExpiresAt = row.avatarExpiresAt
+                return author
+            }
+            try? await store().refreshPortraits(room.id, authors: refreshed)
+        }
+        if !ids.isEmpty, token == roomGeneration { try? await publish(room) }
+    }
+
     func loadEarlier() async throws {
         guard let room = activeRoom, !loadingEarlier, hasEarlier else { return }
         let token = roomGeneration

@@ -32,6 +32,8 @@ class Plan(models.Model):
     intro = models.CharField(max_length=1000, default="", blank=True)
     visibility = models.CharField(max_length=10, choices=Visibility.choices, default=Visibility.PRIVATE)
     lifecycle = models.CharField(max_length=10, choices=Lifecycle.choices, default=Lifecycle.DRAFT)
+    calendar_team = models.BooleanField(default=False)
+    auto_accept = models.BooleanField(default=False)
     join_state = models.CharField(max_length=8, choices=JoinState.choices, default=JoinState.LOCKED)
     revision = models.PositiveBigIntegerField(default=1)
     itinerary_revision = models.PositiveBigIntegerField(default=1)
@@ -149,3 +151,38 @@ class PlanRevision(models.Model):
 from .extras_models import (  # noqa: E402,F401
     InviteRedemption, PlanAnnouncement, PlanBlock, PlanInvite, PlanNotification, PlanReport,
 )
+
+
+class Outing(models.Model):
+    """A solo intention for one destination-local departure day."""
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    destination = models.ForeignKey("hiking_routes.Destination", on_delete=models.CASCADE)
+    day = models.DateField()
+    departure = models.TimeField(null=True)
+    route_version = models.ForeignKey("hiking_routes.RouteVersion", null=True, on_delete=models.SET_NULL)
+    note = models.CharField(max_length=200, blank=True)
+    visible = models.BooleanField(default=False)
+    invites = models.BooleanField(default=False)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "destination", "day"], name="unique_solo_day")]
+        indexes = [models.Index(fields=["destination", "day"])]
+
+
+class OutingInvite(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    target = models.ForeignKey(Outing, null=True, on_delete=models.SET_NULL)
+    destination = models.ForeignKey("hiking_routes.Destination", on_delete=models.CASCADE)
+    day = models.DateField()
+    departure = models.TimeField()
+    plan = models.ForeignKey(Plan, null=True, on_delete=models.CASCADE)
+    itinerary_revision = models.PositiveBigIntegerField(null=True)
+    state = models.CharField(max_length=12, default="pending")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["recipient", "state", "day"])]

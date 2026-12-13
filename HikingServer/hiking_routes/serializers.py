@@ -114,6 +114,7 @@ class ListInput(serializers.Serializer):
 
 
 class RouteListInput(ListInput):
+    relation = serializers.ChoiceField(["all", "start", "via", "end"], required=False)
     difficulty = serializers.ChoiceField(["easy", "moderate", "hard", "expert"], required=False)
     min_distance_m = serializers.IntegerField(min_value=0, max_value=1000000, required=False)
     max_distance_m = serializers.IntegerField(min_value=0, max_value=1000000, required=False)
@@ -134,3 +135,14 @@ class GroupInput(ListInput):
 
 class NewRouteVersionInput(PublishRouteInput):
     version_id = serializers.UUIDField()
+
+
+class PlaceActivityInput(ListInput):
+    destination_id = serializers.UUIDField(required=False)
+    activity_id = serializers.UUIDField(required=False)
+    relation = serializers.ChoiceField(["all", "start", "via", "end"], default="all")
+
+    def validate(self, attrs):
+        if ("destination_id" in attrs) == ("activity_id" in attrs):
+            raise serializers.ValidationError("请选择一个地点或一条活动")
+        return attrs

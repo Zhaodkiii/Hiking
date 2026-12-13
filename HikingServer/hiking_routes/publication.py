@@ -89,7 +89,9 @@ def make_preview(owner, values):
             raise APIError("FILE_NOT_FOUND", status_code=404)
         segments = activity_segments(read_original(upload))
     else:
-        segments, waypoints = parse_publication_gpx(values["gpx"], include_waypoints=values.get("include_gpx_waypoints", True))
+        from .publication_files import consume_gpx
+        content = consume_gpx(owner, values["gpx_token"])
+        segments, waypoints = parse_publication_gpx(content, include_waypoints=values.get("include_gpx_waypoints", True))
     retained = crop_track(segments, values["trim_start_m"], values["trim_end_m"])
     warnings = []
     if source is not None:

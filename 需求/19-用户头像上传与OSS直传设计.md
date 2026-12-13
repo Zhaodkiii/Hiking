@@ -2,11 +2,11 @@
 
 | 文档属性 | 内容 |
 |---|---|
-| 状态 | v1.0 需求评审稿 · 2026-12-13 · 未实施 |
+| 状态 | v1.1 开发环境已接入 · 2026-12-13 · 真机验收待完成 |
 | 业务归属 | 账户管理，依赖登录会话、文件服务、异步任务和内容审核。IM 与地图是消费方 |
 | 目标平台 | iOS SwiftUI、Django REST Framework、MySQL、Celery、阿里云 OSS、运营后台 |
 | 关联规范 | [总纲](00-Hiking项目需求总纲与分期交付.md) · [文件清单](03-OSS直传与文件存储.md) · [聊天图片](即时通讯/18G-即时通讯核心与OSS直传.md) · [地图头像](即时通讯/18H-现场头像与地图聚合.md) |
-| 交付口径 | 本文的接口、表名、参数、阈值、保留期限和性能目标均为拟议方案。已有能力见第 2 节 |
+| 交付口径 | 第 1 至 10 节为需求基线，已实现行为、配置、实测与待验收项见第 11 节 |
 
 ## 1. 产品目标与范围
 
@@ -35,7 +35,7 @@
 - 首次保存前显示「头像会显示在你的个人资料、聊天和已授权的位置共享中。更换头像不会开启位置共享。」地图上的「公开我的大致位置」「显示现场头像」和匿名统计继续独立。
 - 用户可以没有头像。默认使用系统人物符号或已有公开昵称首字，私聊列表沿用昵称占位。不能用邮箱、手机号、真实姓名或账号编号生成头像。
 
-## 2. 已有实现与缺口
+## 2. 实施前的功能与缺口
 
 下表路径相对 Hiking 仓库根目录。iOS 功能路径以 HikingApp/HikingAppClient/Features 为起点。
 
@@ -380,3 +380,33 @@ current 可空。pending 非空时包含 upload_id、state、expires_at。A01 �
 2. 审核供应商、人工复审时限及留证规则。建议首版审核通过后才对其他用户生效。
 3. 当前 OSS 配置是否支持专用私有前缀、禁止覆盖、独立生命周期和签名头。联调前核对真实 bucket 版本控制状态。
 4. 首版是否接受最长 180 秒的已发读链有效窗口，以及只提供静态头像。以上验收以接受该窗口为前提。
+
+## 11. 开发环境落地与复验记录
+
+### 11.1 现在如何测试
+
+1. 正式账号登录开发版，在「设置 → 账户管理」点顶部头像。选择静态照片或在真机拍照，拖动、缩放、重置后点「保存」。相机授权被拒时可打开系统设置或切换到相册。
+2. 上传完成后，账户页轮询审核结果。其他页面继续使用原头像。上传中断可回到账户页继续上传。若进程重启后无本机草稿，可取消旧操作后重选。操作从申请起有效 30 分钟，包含人工审核等待时间。
+3. 开发机打开 [Django 头像管理](http://127.0.0.1:18286/admin/accounts/avatarasset/)，使用有权限的员工账号筛选 reviewing，勾选目标记录，选择原因和「通过头像审核」或「拒绝头像」。通过须选择「符合规范」。下架只处理勾选时对应的有效资产，同时取消该账号待审更换。记录见 [审核事件](http://127.0.0.1:18286/admin/accounts/avatarevent/)。
+4. 本人待审时每 5 秒刷新，其他时间账户页每 45 秒刷新。另一账号进入同一聊天室检查作者、联系人、私聊和历史消息。会话首版按最近 150 条中的作者分批续签，每批最多 50 人，前台每 45 秒重新鉴权。现场沿用现有共享权限和约 5 秒的快照，队伍约 10 秒。头像更新本身不会开启共享。
+5. 删除时需要再次确认。旧读链最多约 180 秒有效。测试同一账号在不同设备上的竞争写入时，需同时满足现有登录会话策略。服务端用操作版本防止误覆盖，客户端收到冲突必须重新选择。
+
+### 11.2 运行配置与源文件
+
+| 范围 | 实现与注意事项 |
+|---|---|
+| 数据库 | [0017](../HikingServer/accounts/migrations/0017_account_avatar.py) 新增资产、指针、幂等记录和事件表。[0018](../HikingServer/accounts/migrations/0018_avatar_review_permissions.py) 拆分审核和下架权限。部署先执行 `python manage.py migrate accounts` |
+| 后端 | [接口](../HikingServer/accounts/avatar_views.py) 和 [存储、校验、发布、回收](../HikingServer/accounts/avatars.py)。同账号每小时最多新建 20 次。签名 PUT 仅可写指定对象，绑定 MIME 和 Content-MD5，服务端核验长度、SHA-256 和实际解码结果 |
+| OSS | 使用已有 ALIYUN_OSS 配置，实际键前缀为 `hiking/{HIKING_OSS_ENV}/avatars/`，下分 staging 与 ready。复用 hiking_oss 私有文件登记，通用文件接口与 STS 无权读取。部署须确认环境变量、bucket、HTTPS 外网端点、版本控制和拒绝覆盖策略。当前按未开启版本控制的 bucket 实现，未支持切换 bucket 后跨配置寻址 |
+| 上传开关 | `AVATAR_UPLOAD_ENABLED` 仅 dev 默认开启。其他环境需显式设为 1。部署必须显式区分 HIKING_OSS_ENV。关闭新申请不影响删除。内建头像读取开关为 `AVATAR_READ_ENABLED`。IM_AVATARS 仍独立控制地图位置共享 |
+| 审核 | [Django Admin](../HikingServer/accounts/admin.py) 使用 view_avatarasset、review_avatar、remove_avatar 和 view_avatarevent 权限。默认 `AVATAR_REVIEWER=manual`。可配置返回布尔值的审核函数导入路径，函数接收 image 和 text。不可用时保留旧图，定时补偿直至过期。生产未配置外部自动审核 |
+| 异步任务 | [任务入口](../HikingServer/accounts/tasks.py) 绑定 hiking_server.celery。开发配置走 IM_LOCAL_QUEUE，worker 应注册 accounts.tasks.verify_avatar 和 accounts.tasks.avatar_maintenance。Beat 每分钟补偿超时、漏投与清理。过期后额外等待 10 分钟再清扫，覆盖迟到 PUT。不能对 ready 设置按年龄无差别删除的生命周期 |
+| iOS | [相册、拍照、裁剪和预览](../HikingApp/HikingAppClient/Features/AccountManagement/Presentation/AvatarEditor.swift) · [受保护的本地草稿和上传恢复](../HikingApp/HikingAppClient/Features/AccountManagement/Infrastructure/AvatarTransfer.swift) · [内存缓存](../HikingApp/HikingAppClient/Features/AccountManagement/Presentation/AvatarPhoto.swift) |
+| IM 与地图 | [房间授权和续签](../HikingServer/map_chat/social.py) · [会话刷新](../HikingApp/HikingAppClient/Features/MapChat/Application/ChatRuntime.swift) · [原生标记复用](../HikingApp/HikingAppClient/Features/MapChat/Presentation/Map/LiveAvatarLayer.swift)。通过业务刷新同步，未新增全局头像推送 |
+
+### 11.3 验证结果与上线前检查
+
+- 开发环境临时账号通过 HTTP 申请上传、真实 OSS PUT、确认、Celery 派生、人工待审、调用发布服务、签名读图、删除。分别读回 128 和 512 正方形图。另测重复 PUT 返回 409、匿名读取返回 403。临时账号和对象已清理。审核页面权限和按钮通过 Django 测试客户端单独验证。
+- [头像服务端测试](../HikingServer/accounts/tests_avatar.py) 覆盖越权、幂等、撤销与审核竞争、文件隔离、后台权限和任务投递。头像、注销、文件、日志与 IM 定向回归 51 项通过。运行 `python scripts/verify_map_chat.py` 核对 69 项 HTTP 操作。扩大到 accounts 等 176 项后，4 项原有访问限制测试失败，在改动前版本可复现。
+- [iOS 测试](../HikingApp/HikingAppTests/AvatarTests.swift) 覆盖 JPEG、摘要、签名头解码。模拟器测试不能替代真机相机、相册授权、弱网杀进程、两设备头像刷新、地图聚合和无障碍现场验收。
+- 生产切换前还需在目标环境配置审核值班与告警、存储生命周期、容量压测和合规保留策略。当前未启用线上灰度，也未执行真实用户头像变更。

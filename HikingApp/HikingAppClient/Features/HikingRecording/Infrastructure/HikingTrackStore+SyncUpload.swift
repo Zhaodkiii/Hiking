@@ -3,6 +3,18 @@ import Foundation
 import SQLite3
 
 extension HikingTrackStore {
+    // Use the same WGS84 coordinates and order as the frozen OSS export.
+    func trackEndpoints(recordID: String) throws -> [[Double]] {
+        var endpoints: [[Double]] = []
+        for order in ["ASC", "DESC"] {
+            try query("SELECT lon,lat FROM fix WHERE hike=? ORDER BY stamp \(order) LIMIT 1", [.text(recordID)]) { row in
+                endpoints.append([sqlite3_column_double(row, 0), sqlite3_column_double(row, 1)])
+            }
+        }
+        guard endpoints.count == 2 else { throw HikingOSSFileError.unavailable }
+        return endpoints
+    }
+
     func makeFrozenActivityUpload(
         state: HikingActivitySyncState, activityID: UUID, directory: URL, track: URL
     ) throws -> ActivityFrozenUpload {
@@ -73,7 +85,10 @@ extension HikingTrackStore {
                 parking_size: $0.parkingSize, photo_attachment_ids: $0.photoIDs, cover_attachment_id: $0.effectiveCoverID
             )
         }
+        let endpoints = state.trackFileID == nil && record.pointCount > 0
+            ? try trackEndpoints(recordID: id) : nil
         let revision = HikingActivityRevisionUpload(
+            track_endpoints: endpoints,
             snapshot_id: snapshotID, base_revision: state.serverRevision, status: "finished",
             started_at: started, ended_at: ended, active_s: cloud?.activeSeconds ?? Double(record.seconds),
             elapsed_s: cloud?.elapsedSeconds ?? max(0, record.endedAt.timeIntervalSince(record.startedAt)),

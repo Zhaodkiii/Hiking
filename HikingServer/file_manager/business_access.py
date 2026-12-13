@@ -5,6 +5,7 @@ from __future__ import annotations
 def user_can_access_file(user, file_record) -> bool:
     return bool(
         user and user.is_authenticated and file_record is not None
+        and not (file_record.storage_type == "hiking_oss" and "/avatars/" in file_record.object_key)
         and not file_record.is_deleted and file_record.user_id == user.id
     )
 

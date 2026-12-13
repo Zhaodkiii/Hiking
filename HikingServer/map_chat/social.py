@@ -9,6 +9,8 @@ from django.utils.timezone import now
 
 from .core import (
     author_for,
+    blocked_ids,
+    avatar_page,
     bump_visibility,
     denied,
     fail,
@@ -170,6 +172,32 @@ def relation_item(record, user):
 
 
 @transaction.atomic
+def avatar_links(user, room_id, body):
+    room = get_room(user, room_id)
+    ids = list(dict.fromkeys(i.lower() for i in body["author_ids"]))
+    authors = Author.objects.filter(room=room, public_uuid__in=ids, disabled_at=None,
+        user__is_active=True).exclude(user_id__in=blocked_ids(user)).select_related("user")
+    visible = set(visible_messages(room,user).filter(author__in=authors).values_list("author_id",flat=True))
+    peers = {user.pk}
+    if room.plan_id:
+        peers.update(TeamMember.objects.filter(room=room, revoked_at=None).values_list("user_id",flat=True))
+    if room.pair_id:
+        peers.add(other(room.pair,user).pk)
+    live = set()
+    if room.destination_id and any(a.pk not in visible and a.user_id not in peers for a in authors):
+        from .sharing import _snapshot, _check
+        from .core import Failure
+        try:
+            _check(room,"avatar",user,None)
+            live = {row["author"]["id"] for row in _snapshot(room,user,"avatar")["items"]}
+        except Failure:
+            pass
+    allowed = [a for a in authors if a.pk in visible or a.user_id in peers or str(a.public_uuid) in live]
+    portraits = avatar_page(a.user for a in allowed)
+    found = {str(a.public_uuid): portraits.get(a.user_id, {}) for a in allowed}
+    return dict(items=[dict(author_id=i,available=bool(found.get(i)),**found.get(i,{})) for i in ids])
+
+
 def handle(op, request, body, **kwargs):
     user = request.user
     if op == "card":
@@ -205,7 +233,10 @@ def handle(op, request, body, **kwargs):
         result = page(
             contacts(user).filter(friend_state="friends").order_by("-friend_since", "pk"), body, user, op
         )
-        result["items"] = [dict(contact_id=str(p.uuid), name=name(other(p, user))) for p in result["items"]]
+        hidden = blocked_ids(user)
+        peers = [(p, other(p, user)) for p in result["items"]]
+        portraits = avatar_page(u for _, u in peers if u.pk not in hidden)
+        result["items"] = [dict(contact_id=str(p.uuid), name=name(u), **portraits.get(u.pk, {})) for p, u in peers]
         return result
     if op == "deleteFriend":
         pair = contacts(user).select_for_update().filter(uuid=kwargs["contact_id"]).first()
@@ -275,7 +306,18 @@ def handle(op, request, body, **kwargs):
         if new:
             bump_visibility(user)
         return relation_item(item, user)
-    target = target_for(user, body)
+    outing_id = None
+    if op == "direct" and body.get("contact_token") and "contact_id" not in body:
+        outing_id = caches["map_chat"].get(f'outing-contact:{user.pk}:{body["contact_token"]}')
+    if outing_id:
+        from hiking_plans.outings import contact
+        from django.http import Http404
+        try:
+            target = contact(user, outing_id).user
+        except Http404:
+            fail("CONTACT_UNAVAILABLE", 403)
+    else:
+        target = target_for(user, body)
     pair = lock_pair(user, target)
     if denied(user, target):
         fail("CONTACT_UNAVAILABLE", 403)

@@ -30,6 +30,7 @@ from .presentation import (
     plan_data,
     plan_query,
     route_available,
+    itinerary_available,
     time_value,
     uuid_value,
 )
@@ -225,7 +226,7 @@ def _validate_publishable(plan, now, *, future_meeting):
     if plan.meet_at and plan.starts_at and plan.meet_at > plan.starts_at:
         invalid["meet_at"] = "集合时间须不晚于出发时间"
     if plan.visibility != Plan.Visibility.PRIVATE:
-        if not route_available(plan):
+        if not itinerary_available(plan):
             invalid["route_version_id"] = "请选择可用的完整线路"
         if not plan.signup_ends_at or (plan.meet_at and plan.signup_ends_at > plan.meet_at):
             invalid["signup_ends_at"] = "报名截止须不晚于集合时间"
@@ -273,6 +274,9 @@ def publish(plan_uuid, user, values):
     plan.published_at = now
     _apply_snapshots(plan)
     bump(plan, user, public_diff={"lifecycle": {"from": Plan.Lifecycle.DRAFT, "to": plan.lifecycle}})
+    if plan.max_people > 1:
+        from .outings import retire_solo
+        retire_solo(plan, user)
     return plan_data(plan, user, detail=True)
 
 
@@ -345,7 +349,7 @@ def edit(plan_uuid, user, values):
 
 def _ensure_membership_available(plan, now):
     _trip_editable(plan, now)
-    if not route_available(plan):
+    if not itinerary_available(plan):
         raise APIError("ROUTE_VERSION_UNAVAILABLE", status_code=409)
 
 
@@ -382,6 +386,10 @@ def submit_application(plan_uuid, user, values):
     member.decision_reason = ""
     member.save()
     _member_update(plan, user, member, previous)
+    if plan.auto_accept:
+        return decide(plan.uuid, member.uuid, plan.organizer, {
+            "revision": plan.revision, "decision": "approve", "reason": "",
+        })
     _notify(plan, "application_pending", [plan.organizer_id], subject_uuid=member.uuid)
     return application_data(plan, member, now=now)
 
@@ -452,6 +460,9 @@ def decide(plan_uuid, application_uuid, user, values):
     member.decision_reason = values["reason"]
     member.save()
     _member_update(plan, user, member, Participant.Status.PENDING, reason=values["reason"])
+    if approve:
+        from .outings import retire_solo
+        retire_solo(plan, member.user)
     _notify(plan, "application_approved" if approve else "application_rejected", [member.user_id], subject_uuid=member.uuid)
     return application_data(plan, member, now=now)
 
@@ -476,14 +487,24 @@ def refresh(plan_uuid, user, values):
     return application_data(plan, member, now=now)
 
 
-def withdraw(plan_uuid, user):
+def withdraw(plan_uuid, user, *, keep_solo=False):
     plan = lock_plan(plan_uuid)
     now = timezone.now()
     _active(plan, now)
     member = _self_application(plan, user)
     if member_status(member, now) not in (*MEMBER_STATUSES, Participant.Status.PENDING):
         raise APIError("ACTION_NOT_ALLOWED", status_code=409)
-    return _end_membership(plan, user, member, now, Participant.Status.WITHDRAWN, kind="withdrawn")
+    previous = member_status(member, now)
+    result = _end_membership(plan, user, member, now, Participant.Status.WITHDRAWN, kind="withdrawn")
+    if keep_solo and previous in MEMBER_STATUSES and plan.starts_at and plan.starts_at > now:
+        from .models import Outing
+        from .outings import ZONE, joined
+        day = plan.starts_at.astimezone(ZONE).date()
+        if not joined(plan.destination, day, user):
+            Outing.objects.get_or_create(user=user, day=day, destination=plan.destination,
+                                         defaults={"departure": plan.starts_at.astimezone(ZONE).time(),
+                                                   "route_version": plan.route_version})
+    return result
 
 
 def reconfirm(plan_uuid, user, values):
@@ -503,6 +524,8 @@ def reconfirm(plan_uuid, user, values):
     member.reconfirm_due_at = None
     member.save()
     _member_update(plan, user, member, Participant.Status.RECONFIRM)
+    from .outings import retire_solo
+    retire_solo(plan, user)
     _notify(plan, "reconfirmed", [plan.organizer_id], subject_uuid=member.uuid)
     return application_data(plan, member, now=now)
 

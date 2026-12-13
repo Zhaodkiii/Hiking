@@ -55,6 +55,7 @@ struct HikingDiscoveryRouteFilters: Equatable {
     static let distancesKM = [5, 10, 15, 25]
     static let durationsHours = [2, 4, 6, 8]
 
+    var relation: PlaceRelation = .all
     var difficulty = ""
     var distance = 0
     var duration = 0
@@ -73,7 +74,7 @@ struct HikingDiscoveryRouteFilters: Equatable {
             return try await api.nearbyRoutes(center: center, difficulty: difficulty, maxDistance: distance,
                                               maxDuration: duration, maxAscent: ascent, cursor: cursor, onCache: onCache)
         }
-        return try await api.routes(destination: destination.id, difficulty: difficulty, maxDistance: distance,
+        return try await api.routes(destination: destination.id, relation: relation, difficulty: difficulty, maxDistance: distance,
                                     maxDuration: duration, maxAscent: ascent, cursor: cursor, onCache: onCache)
     }
 

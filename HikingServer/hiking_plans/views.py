@@ -186,8 +186,10 @@ class Decide(PrivateJSONView):
 
 class Withdraw(PrivateJSONView):
     def post(self, request, plan_id):
-        data = s.mutate(request.user, "plan.withdraw", request_key(request), {"plan": plan_id},
-                        lambda: s.withdraw(plan_id, request.user))
+        keep = validated(inputs.WithdrawInput, request.data)["keep_solo"]
+        body = {"plan": plan_id, **({"keep_solo": True} if keep else {})}
+        data = s.mutate(request.user, "plan.withdraw", request_key(request), body,
+                        lambda: s.withdraw(plan_id, request.user, keep_solo=keep))
         return success_response(data)
 
 

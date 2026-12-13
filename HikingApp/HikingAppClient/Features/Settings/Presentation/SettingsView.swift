@@ -11,10 +11,10 @@ struct SettingsView: View {
             Section(L10n.text("settings.section.account", fallback: "账户")) {
                 Button(action: onAccountEntryTap) {
                     HStack {
-                        Label(
-                            L10n.text("settings.account_management", fallback: "账户管理"),
-                            systemImage: "person.crop.circle"
-                        )
+                        if let session, !session.isDeviceAccount {
+                            AccountAvatarEntry(owner: session.accountID, compact: true)
+                        } else { Image(systemName: "person.crop.circle") }
+                        Text(L10n.text("settings.account_management", fallback: "账户管理"))
                         Spacer()
                         Text(accountTrailingText)
                             .font(.footnote)

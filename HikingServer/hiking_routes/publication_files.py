@@ -209,3 +209,39 @@ def file_links(route_uuid, version_no, ids):
     if assets.keys() != set(ids):
         raise APIError("FILE_NOT_FOUND", status_code=404)
     return [sign_file(assets[uid]) for uid in ids]
+
+
+GPX_TTL = 900
+GPX_SALT = "hiking.route.preview.gpx"
+
+
+def sign_gpx(owner, size_bytes, sha256):
+    from django.core import signing
+    from uuid import uuid4
+    key = f"hiking/{settings.HIKING_OSS_ENV}/uploads/{owner.pk}/{uuid4()}/source.gpx"
+    token = signing.dumps([owner.pk, key, size_bytes, sha256], salt=GPX_SALT)
+    headers = {"Content-Type": "application/gpx+xml", "Content-Length": str(size_bytes),
+               "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true"}
+    url = bucket_for_upload(settings.ALIYUN_OSS_BUCKET).sign_url(
+        "PUT", key, GPX_TTL, headers=headers, slash_safe=True, additional_headers=["content-length"])
+    return {"url": url, "token": token, "headers": headers}
+
+
+def consume_gpx(owner, token):
+    from django.core import signing
+    try:
+        user_id, key, size, digest = signing.loads(token, salt=GPX_SALT, max_age=GPX_TTL)
+    except signing.BadSignature as exc:
+        raise APIError("INVALID_GPX_UPLOAD", status_code=422) from exc
+    if user_id != owner.pk or not key.startswith(f"hiking/{settings.HIKING_OSS_ENV}/uploads/{owner.pk}/"):
+        raise APIError("INVALID_GPX_UPLOAD", status_code=403)
+    bucket = settings.ALIYUN_OSS_BUCKET
+    raw = _read_verified(bucket, key, size, digest)
+    try:
+        bucket_for_upload(bucket).delete_object(key)
+    except oss2.exceptions.OssError:
+        pass  # Staging lifecycle handles interrupted or abandoned uploads.
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeError as exc:
+        raise APIError("INVALID_GPX", status_code=422) from exc

@@ -83,6 +83,9 @@ struct HikingPlanDetailView: View {
             }
         }
         .confirmationDialog("退出这个行程？", isPresented: $showingExit, titleVisibility: .visible) {
+            if plan?.applicationStatus == "accepted", let start = plan?.startsAt, start > Date() {
+                Button("退出并保留匿名单人登记") { Task { await updateApplication("withdraw", keepSolo: true) } }
+            }
             Button("确认退出", role: .destructive) { Task { await updateApplication("withdraw") } }
             Button("继续查看", role: .cancel) {}
         }
@@ -103,7 +106,20 @@ struct HikingPlanDetailView: View {
         List {
             if (plan.role == "organizer" || plan.applicationStatus == "accepted"),
                plan.lifecycle != "draft", (plan.maxPeople ?? 2) > 1 {
-                Section { HikingChatEntry(planID: plan.id) }
+                Section {
+                    HikingChatEntry(planID: plan.id)
+                    if let id = plan.destinationId, let name = plan.destinationName {
+                        if plan.role == "organizer", plan.joinState == "open",
+                           (plan.seatsRemaining ?? 0) > 0, let date = plan.startsAt {
+                            NavigationLink("邀请单人") {
+                                OutingRoster(api: api, place: .init(id: id, name: name), day: date, invitingPlan: plan)
+                            }
+                        }
+                        if let date = plan.startsAt, OutingClock.calendar.isDateInToday(date) {
+                            HikingChatEntry(destinationID: id)
+                        }
+                    }
+                }
             }
             Section {
                 VStack(alignment: .leading, spacing: 12) {
@@ -388,17 +404,17 @@ struct HikingPlanDetailView: View {
         }
     }
 
-    private func updateApplication(_ action: String, decision: String? = nil) async {
+    private func updateApplication(_ action: String, decision: String? = nil, keepSolo: Bool? = nil) async {
         guard let plan, !sending else { return }
         sending = true
         actionError = nil
         defer { sending = false }
-        let operation = "\(action)-\(plan.itineraryRevision)-\(decision ?? "")"
+        let operation = "\(keepSolo == true)-\(action)-\(plan.itineraryRevision)-\(decision ?? "")"
         let key = requestKeys[operation] ?? UUID().uuidString
         requestKeys[operation] = key
         do {
             try await api.changePlanApplication(planID, action: action, itineraryRevision: plan.itineraryRevision,
-                                                decision: decision, key: key)
+                                                decision: decision, keepSolo: keepSolo, key: key)
             requestKeys.removeValue(forKey: operation)
             if action == "withdraw" || decision == "decline" { cache?.remove(planID) }
             await load()

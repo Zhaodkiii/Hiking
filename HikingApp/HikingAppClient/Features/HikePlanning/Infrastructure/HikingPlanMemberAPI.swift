@@ -33,12 +33,12 @@ extension DestinationAPI {
     }
 
     func changePlanApplication(_ planID: String, action: String, itineraryRevision: Int,
-                               decision: String? = nil, key: String) async throws {
-        struct Body: Encodable { let itineraryRevision: Int?; let decision: String?; let rulesAccepted: Bool? }
+                               decision: String? = nil, keepSolo: Bool? = nil, key: String) async throws {
+        struct Body: Encodable { let itineraryRevision: Int?; let decision: String?; let rulesAccepted: Bool?; let keepSolo: Bool? }
         let _: HikingPlanMemberNoContent = try await send(
             "plans/\(planID)/my-application/\(action)/", method: "POST",
             body: Body(itineraryRevision: action == "withdraw" ? nil : itineraryRevision, decision: decision,
-                       rulesAccepted: action == "refresh" ? true : nil), authenticated: true,
+                       rulesAccepted: action == "refresh" ? true : nil, keepSolo: keepSolo), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
     }

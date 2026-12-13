@@ -15,6 +15,7 @@ from django.utils.timezone import is_naive, now
 
 from .core import (
     author_for,
+    avatar_page,
     blocked_ids,
     emit,
     fail,
@@ -283,21 +284,22 @@ def project_many(rows, user):
         locations = {
             x.message_id: x for x in MessageLocation.objects.filter(message_id__in=ids, state="attached")
         }
-    return [_project(m, user, targets, media, reactions, cutoffs, identities, locations) for m in rows]
+    portraits = avatar_page(m.author.user for m in rows if m.author_id and not m.author.disabled_at)
+    return [_project(m, user, targets, media, reactions, cutoffs, identities, locations, portraits) for m in rows]
 
 
 def project(message, user):
     return project_many([message], user)[0]
 
 
-def _project(message, user, targets, attachments, reactions, cutoffs, identities, locations):
+def _project(message, user, targets, attachments, reactions, cutoffs, identities, locations, portraits):
     mine = bool(message.author_id and message.author.user_id == user.pk)
     result = dict(
         id=str(message.uuid),
         room_id=str(message.room.uuid),
         version=message.version,
         publish_seq=str(message.publish_seq),
-        author=public_author(message.author) if message.author_id else None,
+        author=public_author(message.author, portraits) if message.author_id else None,
         mine=mine,
         kind=message.kind,
         schema_version=message.schema_version,

@@ -12,6 +12,15 @@ struct HikingGeometry: Codable, Equatable {
         return (shape.first ?? []).map { $0.compactMap(Self.coordinate) }
     }
 
+    static func preview(_ segments: [[CLLocationCoordinate2D]]) -> Self {
+        let lines = segments.filter { $0.count > 1 }.map { line in
+            let step = max(1, line.count / 160)
+            let indices = Array(stride(from: 0, to: line.count - 1, by: step)) + [line.count - 1]
+            return indices.map { [line[$0].longitude, line[$0].latitude] }
+        }
+        return Self(type: "MultiLineString", shape: [lines])
+    }
+
     static func polygon(_ vertices: [CLLocationCoordinate2D]) -> Self {
         let ring = vertices.map { [$0.longitude, $0.latitude] }
         return Self(type: "Polygon", shape: [[ring + Array(ring.prefix(1))]])
@@ -165,6 +174,7 @@ struct HikingPublishedRoute: Codable, Identifiable {
     let startDistanceM: Double?
     let routeType: String?
     let geometry: HikingGeometry?
+    var placeMatch: HikingPlaceMatch? = nil
     let demo: Bool?
     let evidence: Evidence?
     var waypoints: [HikingOfflineWaypoints.Waypoint]? = nil

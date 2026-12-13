@@ -64,11 +64,11 @@ struct HikingDestinationRoutesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("热门线路").font(.title3.bold()).foregroundStyle(HikingDiscoveryStyle.forest).accessibilityAddTraits(.isHeader)
+                Text("公开线路").font(.title3.bold()).foregroundStyle(HikingDiscoveryStyle.forest).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { showAll(.init()) } label: {
                     HStack(spacing: 4) {
-                        Text("全部 \(max(routes.count, destination.publishedRouteCount)) 条")
+                        Text("查看全部")
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     }
                     .font(.caption)
@@ -129,6 +129,9 @@ struct HikingDestinationTrailRow: View {
                 if let meters = route.startDistanceM {
                     Text("\(route.destinationName ?? "目的地") · 起点相距 \(meters / 1000, specifier: "%.1f") km")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if let match = route.placeMatch {
+                    Text(match.summary).font(.footnote).foregroundStyle(.secondary)
                 }
                 if route.demo == true {
                     Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")

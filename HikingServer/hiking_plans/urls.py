@@ -1,9 +1,12 @@
 from django.urls import path
 
-from . import extra_urls
+from . import extra_urls, outings
 from . import views as v
 
 urlpatterns = [
+    path("outings/calendar/", outings.Calendar.as_view()),
+    path("outings/", outings.Outings.as_view()),
+    path("outings/<str:action>/", outings.Outings.as_view()),
     path("plans/", v.PlanList.as_view()),
     path("plans/<uuid:plan_id>/", v.PlanDetail.as_view()),
     path("plans/<uuid:plan_id>/publish/", v.Publish.as_view()),

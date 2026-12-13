@@ -28,7 +28,7 @@ def _file_metadata(upload):
         "file_id": upload.file_uuid, "client_file_uuid": upload.client_file_uuid,
         "purpose": upload.purpose, "mime_type": upload.mime_type,
         "size_bytes": upload.size_bytes, "sha256": upload.sha256,
-        "processed_metadata": upload.processed_metadata,
+        "processed_metadata": {k: v for k, v in upload.processed_metadata.items() if k != "place_profile"},
     }
 
 

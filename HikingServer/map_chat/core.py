@@ -48,7 +48,10 @@ def author_for(room, user):
 
 def public_avatar(user):
     """Resolve the same short-lived avatar for an author and their direct thread."""
-    if not settings.IM_AVATAR_RESOLVER or not user or not user.is_active:
+    if not settings.IM_AVATAR_RESOLVER:
+        from accounts.avatars import public
+        return public(user)
+    if not user or not user.is_active:
         return {}
     avatar = import_string(settings.IM_AVATAR_RESOLVER)(user)
     if not avatar:
@@ -73,8 +76,16 @@ def public_avatar(user):
     return {}
 
 
-def public_author(author):
-    return dict(id=str(author.public_uuid), name=name(author.user), **public_avatar(author.user))
+def avatar_page(users):
+    if settings.IM_AVATAR_RESOLVER:
+        return {u.pk: public_avatar(u) for u in set(users) if u}
+    from accounts.avatars import public_many
+    return public_many(users)
+
+
+def public_author(author, portraits=None):
+    avatar = public_avatar(author.user) if portraits is None else portraits.get(author.user_id, {})
+    return dict(id=str(author.public_uuid), name=name(author.user), **avatar)
 
 
 def prefs(user):

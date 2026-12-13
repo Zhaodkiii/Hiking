@@ -138,3 +138,7 @@ class MineInput(PagingInput):
 
 class ApplicationsInput(PagingInput):
     status = serializers.ChoiceField(choices=Participant.Status.choices, required=False)
+
+
+class WithdrawInput(serializers.Serializer):
+    keep_solo = serializers.BooleanField(default=False)

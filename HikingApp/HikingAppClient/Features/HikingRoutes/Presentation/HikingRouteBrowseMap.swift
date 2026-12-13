@@ -146,6 +146,7 @@ struct HikingDestinationMapSection: View {
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     var routeCursor: String? = nil
+    var relation: PlaceRelation = .all
     @State private var layer = TrailLayer.all
 
     var body: some View {
@@ -212,7 +213,7 @@ struct HikingDestinationMapSection: View {
 
     private func fullMap(selected: String? = nil) -> some View {
         HikingRouteBrowseMap(api: api, routes: routes, title: destination.name, selectRoute: selectRoute,
-                             destination: destination, routeCursor: routeCursor, layer: layer, selected: selected)
+                             destination: destination, routeCursor: routeCursor, filters: .init(relation: relation), layer: layer, selected: selected)
     }
 }
 

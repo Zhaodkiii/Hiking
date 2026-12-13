@@ -522,3 +522,58 @@ class AccessDenyHit(models.Model):
             models.Index(fields=["hit_dimension", "hit_value"]),
             models.Index(fields=["deny_entry", "created_at"]),
         ]
+
+
+class AvatarAsset(models.Model):
+    """Private OSS inventory. Keep keys even after the account is hard-deleted."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    prefix = models.CharField(max_length=128)
+    state = models.CharField(max_length=24, default="allocated", db_index=True)
+    reason = models.CharField(max_length=64, blank=True)
+    byte_count = models.PositiveIntegerField()
+    width = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    md5 = models.CharField(max_length=24)
+    expires_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    cleaned = models.BooleanField(default=False)
+    source_deleted = models.BooleanField(default=False)
+
+    class Meta:
+        permissions = (
+            ("review_avatar", "审核用户头像"),
+            ("remove_avatar", "下架用户头像"),
+        )
+
+    def key(self, variant):
+        folder = "staging" if variant == "source" else "ready"
+        return f"{self.prefix}/{folder}/{self.pk.hex}/{variant}.jpg"
+
+
+class AvatarProfile(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True)
+    revision = models.PositiveBigIntegerField(default=0)
+    avatar_revision = models.PositiveBigIntegerField(default=0)
+    current = models.ForeignKey(AvatarAsset, on_delete=models.PROTECT, null=True, related_name="+")
+    pending = models.ForeignKey(AvatarAsset, on_delete=models.PROTECT, null=True, related_name="+")
+
+
+class AvatarReceipt(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    key = models.UUIDField()
+    fingerprint = models.CharField(max_length=64)
+    asset = models.ForeignKey(AvatarAsset, null=True, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        unique_together = ("user", "key")
+
+
+class AvatarEvent(models.Model):
+    asset = models.ForeignKey(AvatarAsset, on_delete=models.CASCADE)
+    actor = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    state = models.CharField(max_length=24)
+    reason = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
