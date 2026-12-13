@@ -1,0 +1,114 @@
+# 徒步即时通信服务端
+
+本目录包含 27 张业务表的初始迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片后台处理以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../需求/即时通讯/技术设计/契约/) 和 iOS。
+
+## 先决条件
+
+服务端使用 MySQL 8、Redis、Django、Celery Worker、单实例 Beat，本地由 Daphne 同时处理 HTTP 和 WebSocket。生产 Compose 保留 Gunicorn 和独立 Uvicorn。以下命令在 HikingServer 目录执行。实际部署前按现有流程配置数据库、JWT、Redis 和对象存储。确保 shell、HTTP、ASGI、Worker 和 Beat 使用同一套环境。生产禁用 DEBUG。
+
+```sh
+python -m pip install -r requirements.txt
+python manage.py check
+python manage.py showmigrations map_chat
+python manage.py migrate --plan
+```
+
+先在隔离库验证迁移，备份后依现有发布流程运行 `python manage.py migrate`，再启动新版本。删除账户逻辑会引用聊天表，因此即使保持总开关关闭也要完成迁移。生产不要导入设计 SQL。初始迁移与草案的差异包括以下几处。
+
+- 聊天室绑定地点和计划，位置引用边界和线路版本，均使用 PROTECT。账号注销走原有软停用流程，在清理关联数据时先撤回本人消息、撤销共享、释放未决额度、匿名化作者。不要直接删除组织者或计划。
+- 好友申请使用存储生成列约束每对用户最多一条 pending。私信已用与预占总量受数据库约束。回执增加 result，用于有限操作的非敏感确认。媒体和消息每次按当前权限重新取状态，治理操作重放重新鉴权。后台受理人和处罚操作人沿用内部数字标识。
+- 缩略图与展示图直接使用专属 OSS 对象键。聊天文件不会通过通用文件注册接口入库，预留的 ManagedFile 外键可空。普通 STS 必须继续拒绝 `hiking/*`。部署前需要验证实际桶权限。
+
+## 开关和试点次序
+
+| 设置 | 默认值及含义 |
+|---|---|
+| IM_ENABLED | false。开启时接入新增地点、计划和成员变更钩子，开放读接口及 WS。关闭后仍保留停止位置、撤回、清位置、取消未绑定附件、回执、案件及管理入口 |
+| IM_MAINTAIN | 0。历史数据存在时设 1，即使总开关关闭也让 Beat 保留过期和清理任务 |
+| IM_TEXT_ENABLED | 0。设 1 允许发送。只读阶段保持 0 |
+| IM_BLOCKED_TERMS | 逗号分隔的文本拦截词。默认为空，仅有结构、长度、权限和限频检查。没有接入第三方文本审核 |
+| IM_IMAGES | 0。需同时在地点群配置开启图片。已有入口不随新建房间默认值自动变更 |
+| IM_REVIEWER | 图片审核 Python 路径。服务端调用 `review(image=清除元数据的JPEG字节, text=配文)`，只有返回布尔 True 才能发布，False 拒绝。未配置、超时、异常均不公开，任务到期释放额度。禁止在生产使用测试目录中的模拟函数 |
+| IM_PRESENCE / IM_AVATARS / IM_TEAM_LIVE | 各自默认 0，设 1 后仍要满足房间、成员、范围、同意及会话条件 |
+| IM_PIN_KEY | 留空停用队伍位置卡。启用时由密钥系统注入 Fernet 密钥，密钥必须跨服务一致，切换前需安排旧数据重加密 |
+| IM_AVATAR_RESOLVER | 可选受控头像适配器 Python 路径。接收 User，返回 HTTPS 地址和有效期的二元组，时效不超过 5 分钟。没有正式头像资源时客户端使用默认头像 |
+| IM_REDIS_URL | 默认 `redis://127.0.0.1:6379/4`。缓存和 Channels 使用同一隔离地址，勿暴露公网。生产限制访问者，临时位置实例不持久化，不与其他系统共享缓存 |
+
+总开关使用 true 或 1，其余布尔开关使用 1。新地点先写 closed 群，正式发布后开放。先开总开关保持只读，执行回填，再按验证结果放开文字、媒体和位置。每次更新环境需重启对应进程。
+
+```sh
+python manage.py backfill_chat_rooms --dry-run --kind destination
+python manage.py backfill_chat_rooms --dry-run --kind plan
+python manage.py backfill_chat_rooms --apply --kind destination --after 0 --limit 500
+python manage.py backfill_chat_rooms --apply --kind plan --after 0 --limit 500
+```
+
+按输出的 last 分批续跑。出现失败清单请先处理同批失败主键，回到原 after 重试。全部完成后再从 0 做 dry-run，核对两类 missing 均为 0。只回填已发布的多人活动计划，不向历史已结束的行程追授新成员权限。
+
+## 本机和容器启动
+
+### 本机 PyCharm 联调
+
+Daphne 位于 INSTALLED_APPS 首位。PyCharm 沿用 manage.py 的 runserver 参数，启动日志应包含 Starting ASGI/Daphne。先启动 MySQL 和原有 Celery Redis。开发机 .env 设 IM_LOCAL_REDIS_PORT=16386、IM_REDIS_URL=redis://127.0.0.1:16386/0、IM_LOCAL_QUEUE=hiking.im.local。专用 Redis 关闭快照和 AOF，重启后需要重新共享位置。机器重启后执行以下命令，第二行也可交给 PyCharm 执行。
+
+```sh
+./scripts/start_im_local.sh
+.venv/bin/python manage.py runserver 127.0.0.1:18286 --noreload
+```
+
+若脚本已占用端口，先运行 `.venv/bin/python scripts/runtime.py stop backend` 再在 PyCharm 启动。独立 im_worker 包含 IM 专用 Beat，全量启动脚本会停止该进程并切换到统一 Worker 和 Beat。不要同时运行两套调度器。
+
+本地 IM_REVIEWER=manual 时，运行 `.venv/bin/python manage.py review_chat_image` 查看待审 ID 和截止时间。将 ID 追加到命令末尾，检查临时预览和配文后输入 approve 或 reject。过期未审核的图片不会公开。上线前配置正式审核服务。OSS 暂存对象和派生图片均必须使用 private ACL。
+
+以下命令仅用于独立部署示例，同一 Celery 集群只运行一个调度器。
+
+```sh
+python -m uvicorn hiking_server.asgi:application --host 127.0.0.1 --port 12027 --ws-max-size 65536 --ws-max-queue 32 --no-access-log --lifespan off
+celery -A hiking_server.celery worker --loglevel=INFO
+celery -A hiking_server.celery beat --loglevel=INFO
+```
+
+部署包的 [Compose](../deployment/server/docker-compose.yml) 增加可选 im profile。先按现有流程将新版本打包进 build/current 并构建 web 镜像，运行迁移，更新 web、celery_worker、celery_beat。再从包含 .deploy.env 的部署根目录执行以下命令。旧版启停脚本按服务名操作，不会自动更新可选的 im_asgi。
+
+```sh
+docker compose --env-file .deploy.env --profile im config --services
+docker compose --env-file .deploy.env --profile im up -d --no-deps im_asgi
+docker compose --env-file .deploy.env --profile im ps im_asgi
+```
+
+Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS server 中选择一个片段，用 nginx -t 验证后再按运维流程生效。改端口时同步替换 proxy_pass。根路径选 [map-chat.locations.inc](../deployment/server/nginx-host/map-chat.locations.inc)。开发环境的 /hiking 前缀选 [map-chat-dev.locations.inc](../deployment/server/nginx-host/map-chat-dev.locations.inc)，该文件已被 hiking-dev.locations.inc 引入，须一起安装，避免重复 include。开发流量经 28286 转发到本机 Daphne 18286。前者复用已有 /api/ 转发，后者还为管理接口单独放行 28286 端口。不要把 WS 转给 Gunicorn。
+
+确认 HTTP 签票成功后在 30 秒内连接 `/ws/v1/hiking/map-chat/`，5 秒内以第一帧传 auth。票据仅一次有效，不加入 URL、日志或代理请求头。按 25 秒发送业务 ping。即使平台已收到 WS 推送也要通过 HTTP 追补水位，过期重建快照。账户信息、消息、工单及短链不应出现在网关请求体或错误追踪系统中。
+
+## 上传、运维和回退
+
+1. 设置原有 ALIYUN_OSS_BUCKET、ALIYUN_OSS_ENDPOINT、ALIYUN_OSS_REGION 和服务端凭据。保持私有桶、HTTPS，使用 V4 受限 PUT，有效期至多 300 秒。只接受 JPEG 或 PNG，最大 8 MiB。签发时不用业务 JWT 请求 OSS。
+2. 先申请媒体，再提交带 media_id 的消息，接收 pending 回执。客户端直传后 complete，服务端 HEAD 校验对象，Worker 使用 ETag 或指定版本读回并核实 SHA256、像素和格式。处理审核后只签 display 和 thumb，GET 有效期 60 秒。
+3. 配置桶生命周期清除 staging/ 的迟到写入和旧版本，前缀为 `hiking/im/staging/`，最长 1 天。对 `hiking/im/rendered/` 设置 31 天兜底，包含非当前版本。若已启用版本控制，核实删除标记和历史版本清理。发生上传失败特别是第二份衍生图失败时会尝试删除已发 PUT 的对象，断电、删除重试失败与迟到写入仍需桶策略补偿。
+4. 检查 Beat 的 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
+5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、外部审核、真机弱网和长时续航仍需独立验收。
+
+## 隔离验收记录
+
+2026-12-13 在本机使用 Django 测试专用配置，执行以下命令。
+
+```sh
+python manage.py test map_chat --settings=hiking_server.test_settings
+python manage.py test --settings=hiking_server.test_settings
+```
+
+- 临时 MySQL 8.1.0 仅监听 Unix socket，map_chat 从零迁移 27 张表、回退到 zero、重建 0001 均成功。单独的 Redis 8.6.1 实例关闭 TCP、AOF 与快照。结合 MySQL、Redis、Uvicorn 随机回环端口和合成 JWT，实际完成 HTTP 取票、WS 鉴权订阅、另一账号 HTTP 发布和收件人实时接收，确认不泄漏发送端 client_message_id。
+- [im_loadcheck](management/commands/im_loadcheck.py) 使用 Django APIClient 与正式 ORM，跳过 JWT 和外部网络。仅在专用临时配置中运行，配置需继承测试设置，使用全新 MySQL Unix socket 库 im_check、真实迁移、ALLOWED_HOSTS 含 testserver、隔离 Redis，设置 IM_ALLOW_BENCHMARK=True。先执行 `manage.py migrate map_chat` 和 `manage.py migrate accounts`。然后运行 `python manage.py im_loadcheck --settings=<临时设置模块>`。脚本会写入合成样本，不清理原数据库。
+- 初次联合并发发现 MySQL 同键唯一冲突后的回执锁升级死锁。已将已提交回执改为不可变读取，复测三轮每轮 148 次请求。下表记录三轮 p95 范围。短时样本不能外推为线上容量。
+
+| 场景 | 每轮线程与请求 | p95 毫秒 | 每轮结果 |
+|---|---|---|---|
+| 单房发布 | 12 线程 36 次 | 171.1–513.6 | 36 条，序号连续 |
+| 30 条历史 | 6 线程 60 次 | 58.1–157.8 | 60 次成功 |
+| 补拉 36 个事件 | 6 线程 36 次 | 79.7–384.0 | 36 次成功 |
+| 同方向争第 3 条私信 | 8 线程 8 次 | 58.0–139.7 | 1 次成功、7 次拒绝，used=3、reserved=0 |
+| 重复发送同一命令 | 8 线程 8 次 | 55.6–198.5 | 1 次创建、7 次重放 |
+
+部署配置只做本地静态解析和服务端回环验证。没有修改实际环境、启动生产容器、加载 Nginx 或发送真实推送。
+
+最终服务端回归共 310 项，305 项通过。聊天模块 22 项均通过，使用隔离 Redis 复测也全部通过。全仓未通过的 5 项在初始提交 94761af 的副本使用相同设备登录配置时也出现，涉及 accounts.tests_access_deny 的 4 个断言和 common.tests_travel_cleanup 中旧 AI 路由的解析。检查迁移未出现模型漂移。临时数据库与缓存实例均已关闭。

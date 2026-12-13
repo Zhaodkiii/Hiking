@@ -1,0 +1,141 @@
+import Foundation
+
+nonisolated struct ChatFrame: Codable, Sendable {
+    var type: String
+    var id: String = UUID().uuidString.lowercased()
+    var ticket: String? = nil
+    var roomId: String? = nil
+    var after: String? = nil
+    var visibilityRevision: Int? = nil
+    var heartbeatSeconds: Int? = nil
+    var watermark: String? = nil
+    var event: ChatEvent? = nil
+}
+
+@MainActor
+final class ChatSocket {
+    private let api: ChatAPI
+    private let room: ChatRoom?
+    private var socket: URLSessionWebSocketTask?
+    private var loop: Task<Void, Never>?
+    private var heartbeat: Task<Void, Never>?
+    private var lastResponse = Date()
+    var after: String
+
+    init(api: ChatAPI, room: ChatRoom?, after: String) {
+        self.api = api
+        self.room = room
+        self.after = after
+    }
+
+    /// The gateway mounts HTTP and WS below the same path. The server ticket normally
+    /// carries its internal route, but a gateway may already have prepended the mount.
+    nonisolated static func endpoint(baseURL: URL, socketPath: String) throws -> URL {
+        guard var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              parts.host != nil, parts.user == nil, parts.password == nil,
+              let scheme = parts.scheme?.lowercased(), ["https", "http"].contains(scheme)
+        else { throw ChatFailure.protocolMismatch }
+        let route = "/ws/v1/hiking/map-chat/"
+        let mount = parts.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let mountedRoute = mount.isEmpty ? route : "/" + mount + route
+        guard socketPath == route || socketPath == mountedRoute else { throw ChatFailure.protocolMismatch }
+        parts.scheme = scheme == "https" ? "wss" : "ws"
+        parts.percentEncodedPath = mountedRoute
+        parts.query = nil
+        parts.fragment = nil
+        guard let url = parts.url else { throw ChatFailure.protocolMismatch }
+        return url
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+        disconnect()
+    }
+
+    private func disconnect() {
+        heartbeat?.cancel()
+        heartbeat = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+    }
+
+    func start(receive: @escaping @MainActor (ChatFrame) async -> Void) {
+        stop()
+        loop = Task { [weak self] in
+            var delay = 1
+            while !Task.isCancelled {
+                guard let self else { return }
+                do {
+                    let ticket: ChatTicket = try await api.post("realtime-tickets/", body: ChatTicketBody(roomId: room?.id))
+                    try Task.checkCancellation()
+                    let url = try Self.endpoint(baseURL: api.client.baseURL, socketPath: ticket.socketPath)
+                    let task = URLSession.shared.webSocketTask(with: url)
+                    task.maximumMessageSize = 1_048_576
+                    socket = task
+                    task.resume()
+                    try await send(ChatFrame(type: "auth", ticket: ticket.ticket), to: task)
+                    watch(task, interval: 10)
+                    while !Task.isCancelled {
+                        let frame = try await read(task)
+                        try Task.checkCancellation()
+                        lastResponse = Date()
+                        switch frame.type {
+                        case "ready":
+                            delay = 1
+                            watch(task, interval: min(60, max(5, frame.heartbeatSeconds ?? 25)))
+                            if let room {
+                                try await send(ChatFrame(type: "subscribe", roomId: room.id, after: after,
+                                                         visibilityRevision: room.visibilityRevision), to: task)
+                            }
+                        case "error": throw ChatFailure.protocolMismatch
+                        default: break
+                        }
+                        await receive(frame)
+                    }
+                } catch {
+                    disconnect()
+                    guard !Task.isCancelled, !api.availability.disabled else { return }
+                    await receive(ChatFrame(type: "disconnected"))
+                    try? await Task.sleep(for: .milliseconds(Int.random(in: 500...delay * 1000)))
+                    delay = min(30, delay * 2)
+                }
+            }
+        }
+    }
+
+    private func watch(_ task: URLSessionWebSocketTask, interval: Int) {
+        heartbeat?.cancel()
+        lastResponse = Date()
+        heartbeat = Task { [weak self] in
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(interval))
+                    guard let self else { return }
+                    guard Date().timeIntervalSince(lastResponse) < Double(interval * 2) else { throw URLError(.timedOut) }
+                    try await send(ChatFrame(type: "ping", roomId: room?.id, after: room == nil ? nil : after), to: task)
+                }
+            } catch {
+                if !Task.isCancelled { task.cancel(with: .goingAway, reason: nil) }
+            }
+        }
+    }
+
+    private func send(_ frame: ChatFrame, to task: URLSessionWebSocketTask) async throws {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        try await task.send(.string(String(decoding: encoder.encode(frame), as: UTF8.self)))
+    }
+
+    private func read(_ task: URLSessionWebSocketTask) async throws -> ChatFrame {
+        let bytes: Data
+        switch try await task.receive() {
+        case .data(let data): bytes = data
+        case .string(let string): bytes = Data(string.utf8)
+        @unknown default: throw ChatFailure.protocolMismatch
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(ChatFrame.self, from: bytes)
+    }
+}

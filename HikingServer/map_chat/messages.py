@@ -1,0 +1,680 @@
+"""Transactional send, release, receipt lookup, filtered replay and location cleanup."""
+
+import json
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import regex
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+from django.core import signing
+from django.db import transaction
+from django.db.models import F, Q
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_naive, now
+
+from .core import (
+    author_for,
+    blocked_ids,
+    emit,
+    fail,
+    get_room,
+    inbox_for,
+    name,
+    notify_user,
+    other,
+    prefs,
+    public_author,
+    visible_messages,
+)
+from .models import (
+    DmQuota,
+    Event,
+    Inbox,
+    LocationCleanup,
+    Media,
+    Message,
+    MessageLocation,
+    Place,
+    PresenceSnapshot,
+    Reaction,
+    TeamPin,
+)
+from .rooms import cursor_args, title
+from .social import reserve, settle
+
+
+def sample(value):
+    try:
+        stamp = parse_datetime(value)
+    except (ValueError, TypeError):
+        stamp = None
+    if not stamp or is_naive(stamp) or not -10 <= (now() - stamp).total_seconds() <= 60:
+        fail("LOCATION_EXPIRED", 409)
+    return stamp
+
+
+def attach(message, body):
+    room, user = message.room, message.author.user
+    if room.destination_id:
+        if "presence_snapshot" not in body or "location" not in body:
+            fail("LOCATION_REQUIRED", 422)
+        loc = body["location"]
+        snap = body["presence_snapshot"]
+        boundary = room.destination.active_boundary
+        identity = snap["identity"]
+        stamp = None
+        if identity != "unknown":
+            if (
+                not boundary
+                or boundary.quality != "verified"
+                or snap.get("boundary_revision") != boundary.revision
+            ):
+                fail("BOUNDARY_CHANGED", 409)
+            if not snap.get("consent_version"):
+                fail("LOCATION_CONSENT_REQUIRED", 422)
+            stamp = sample(snap.get("sampled_at"))
+        fields = {}
+        if loc["state"] == "attached":
+            if identity != "onsite" or not loc.get("preview_id"):
+                fail("LOCATION_VISIBILITY_CHANGED", 409)
+            from .sharing import resolve_preview
+
+            fields = resolve_preview(user, room, loc["preview_id"])
+        elif "preview_id" in loc:
+            fail("INVALID_ARGUMENT")
+        PresenceSnapshot.objects.create(
+            message=message,
+            identity_label=identity,
+            sampled_at=stamp,
+            boundary_id=boundary.pk if boundary and stamp else None,
+            consent_version=snap.get("consent_version"),
+        )
+        MessageLocation.objects.create(message=message, state=loc["state"], **fields)
+    elif any(
+        k in body for k in ("presence_snapshot", "location", "topic_place_id", "observed_at", "entry_kind")
+    ):
+        if (
+            set(body) & {"presence_snapshot", "location", "topic_place_id", "observed_at"}
+            or body.get("entry_kind") != "general"
+        ):
+            fail("INVALID_ARGUMENT")
+    if message.kind == "team_pin":
+        pin = body["pin"]
+        if not room.plan_id or not settings.IM_PIN_KEY:
+            fail("PIN_DISABLED", 403)
+        route = room.plan.route_version
+        if not route or str(route.uuid) != pin["route_version_id"].lower():
+            fail("ITINERARY_CHANGED", 409)
+        if (
+            not (-180 <= pin["point"]["lon"] <= 180 and -90 <= pin["point"]["lat"] <= 90)
+            or len(pin["label"]) > 128
+        ):
+            fail("INVALID_ARGUMENT")
+        data = json.dumps([str(message.uuid), pin["point"]]).encode()
+        TeamPin.objects.create(
+            message=message,
+            source=pin["source"],
+            sampled_at=sample(pin["sampled_at"]),
+            label=pin["label"],
+            route_version_id=route.pk,
+            point_cipher=Fernet(settings.IM_PIN_KEY).encrypt(data),
+            key_version=1,
+        )
+
+
+def validate_body(body):
+    kind = body["kind"]
+    fields = set(body) & {"body", "media_id", "pin", "sticker"}
+    expected = {
+        "text": {"body"},
+        "image": {"media_id"},
+        "image_text": {"body", "media_id"},
+        "team_pin": {"pin"},
+    }
+    if expected.get(kind) != fields:
+        fail("INVALID_MESSAGE", 422)
+    text = body.get("body", "")
+    if (
+        len(text.encode()) > 8192
+        or len(text.splitlines()) > 8
+        or len(regex.findall(r"\X", text)) > 500
+        or "\0" in text
+    ):
+        fail("INVALID_MESSAGE", 422)
+
+
+def notify_receipt(message):
+    if message.author_id and message.author.user_id:
+        notify_user(
+            message.author.user_id,
+            "receipt.changed",
+            room_id=str(message.room.uuid),
+            client_message_id=str(message.client_message_id),
+        )
+
+
+def publish(message):
+    if message.state != "pending":
+        return
+    user = message.author.user
+    room = get_room(user, message.room.uuid, write=True)
+    message.room = room
+    if room.type == "team" and message.submitted_at < room.member.joined_at:
+        fail("TEAM_ACCESS_REVOKED", 403)
+    if room.pair_id:
+        reserve(message)
+        settle(message, True)
+    message.published_at = now()
+    message.expires_at = message.published_at + timedelta(days=30)
+    message.state = "published"
+    message.version += 1
+    message.publish_seq = emit(room, "message.published", message.uuid, message.version)
+    message.save()
+    inbox_for(room, user)
+    if room.pair_id:
+        target = other(room.pair, user)
+        stranger = room.pair.friend_state != "friends"
+        Inbox.objects.get_or_create(
+            room=room, user=target, defaults=dict(folder="requests" if stranger else "main", muted=stranger)
+        )
+    if room.destination_id:
+        from .core import send_group
+
+        # A single channel event for the room, irrespective of its follower count.
+        transaction.on_commit(
+            lambda: send_group(f"i.{room.uuid}", dict(type="inbox.changed", room_id=str(room.uuid))),
+            robust=True,
+        )
+        notify_receipt(message)
+        return
+    rows = Inbox.objects.filter(room=room)
+    rows.update(updated_at=now(), revision=F("revision") + 1)
+    for uid in rows.values_list("user_id", flat=True):
+        notify_user(uid, "inbox.changed", room_id=str(room.uuid))
+    notify_receipt(message)
+
+
+def remove_location(message):
+    a = (
+        MessageLocation.objects.filter(message=message)
+        .exclude(state="removed")
+        .update(
+            state="removed",
+            level=None,
+            area=None,
+            label=None,
+            boundary_id=None,
+            sampled_at=None,
+            consent_at=None,
+            policy_version=None,
+        )
+    )
+    PresenceSnapshot.objects.filter(message=message).update(
+        identity_label="unknown", sampled_at=None, boundary_id=None, consent_version=None
+    )
+    b = TeamPin.objects.filter(message=message, removed_at=None).update(
+        point_cipher=None, label=None, sampled_at=None, removed_at=now()
+    )
+    if a or b:
+        message.version += 1
+        message.save(update_fields=["version"])
+        if message.state == "published":
+            emit(message.room, "message.location_removed", message.uuid, message.version)
+    return bool(a or b)
+
+
+def remove(message, state="withdrawn"):
+    if message.state not in ("pending", "published"):
+        return
+    if message.room.pair_id:
+        settle(message, False)
+    for model in (PresenceSnapshot, MessageLocation, TeamPin, Reaction):
+        model.objects.filter(message=message).delete()
+    Media.objects.filter(message=message).exclude(state="rejected").update(
+        state="cancelled", phase="purge", generation=F("generation") + 1, expires_at=now()
+    )
+    message.state = state
+    message.removed_at = now()
+    message.version += 1
+    message.body = message.extension = message.observed_at = None
+    message.nickname_snapshot = message.topic_name_snapshot = message.topic_place = None
+    message.save()
+    if message.publish_seq is not None:
+        emit(message.room, "message.removed", message.uuid, message.version)
+    notify_receipt(message)
+
+
+def project_many(rows, user):
+    rows = list(rows)
+    if not rows:
+        return []
+    room = rows[0].room
+    ids = [m.pk for m in rows]
+    replies = [m.reply_to_id for m in rows if m.reply_to_id]
+    targets = visible_messages(room, user).filter(pk__in=replies).in_bulk() if replies else {}
+    media = {a.message_id: a for a in Media.objects.filter(message_id__in=ids, state="ready")}
+    reactions = {}
+    for mid, key, uid in (
+        Reaction.objects.filter(message_id__in=ids)
+        .exclude(user_id__in=blocked_ids(user))
+        .values_list("message_id", "reaction_key", "user_id")
+    ):
+        item = reactions.setdefault(mid, {}).setdefault(key, dict(key=key, count=0, mine=False))
+        item["count"] += 1
+        item["mine"] |= uid == user.pk
+    cutoffs = {}
+    identities = {}
+    locations = {}
+    if room.destination_id or room.plan_id:
+        from django.db.models import Max
+
+        authors = [m.author.user_id for m in rows if m.author_id]
+        cutoffs = dict(
+            LocationCleanup.objects.filter(Q(room=None) | Q(room=room), user_id__in=authors)
+            .values("user_id")
+            .annotate(cut=Max("cutoff"))
+            .values_list("user_id", "cut")
+        )
+    if room.destination_id:
+        identities = dict(
+            PresenceSnapshot.objects.filter(message_id__in=ids).values_list("message_id", "identity_label")
+        )
+        locations = {
+            x.message_id: x for x in MessageLocation.objects.filter(message_id__in=ids, state="attached")
+        }
+    return [_project(m, user, targets, media, reactions, cutoffs, identities, locations) for m in rows]
+
+
+def project(message, user):
+    return project_many([message], user)[0]
+
+
+def _project(message, user, targets, attachments, reactions, cutoffs, identities, locations):
+    mine = bool(message.author_id and message.author.user_id == user.pk)
+    result = dict(
+        id=str(message.uuid),
+        room_id=str(message.room.uuid),
+        version=message.version,
+        publish_seq=str(message.publish_seq),
+        author=public_author(message.author) if message.author_id else None,
+        mine=mine,
+        kind=message.kind,
+        schema_version=message.schema_version,
+        submitted_at=message.submitted_at,
+        published_at=message.published_at,
+        expires_at=message.expires_at,
+    )
+    if mine:
+        result["client_message_id"] = str(message.client_message_id)
+    if message.body:
+        result["body"] = message.body
+    if message.topic_place_id:
+        result["topic"] = dict(id=str(message.topic_place.uuid), name=message.topic_name_snapshot)
+    if message.observed_at:
+        result["observed_at"] = message.observed_at
+    if message.reply_to_id:
+        target = targets.get(message.reply_to_id)
+        result["reply_to"] = dict(id=str(message.reply_to.uuid), available=bool(target))
+        if target and target.body:
+            result["reply_to"]["excerpt"] = target.body[:64]
+    if message.kind in ("image", "image_text"):
+        media = attachments.get(message.pk)
+        if media:
+            result["media"] = dict(
+                id=str(media.uuid), source=media.source, width=media.width, height=media.height
+            )
+    result["reactions"] = list(reactions.get(message.pk, {}).values())
+    if message.author_id and (message.room.destination_id or message.kind == "team_pin"):
+        cutoff = cutoffs.get(message.author.user_id)
+        hidden = cutoff and cutoff >= message.submitted_at
+        if message.room.destination_id:
+            result["identity"] = identities.get(message.pk, "unknown") if not hidden else "unknown"
+            loc = locations.get(message.pk)
+            if loc and not hidden:
+                result["location"] = dict(level=loc.level, label=loc.label)
+        elif not hidden and settings.IM_PIN_KEY:
+            pin = TeamPin.objects.filter(message=message, removed_at=None).first()
+            if pin and pin.point_cipher:
+                from hiking_routes.models import RouteVersion
+
+                try:
+                    mid, point = json.loads(Fernet(settings.IM_PIN_KEY).decrypt(bytes(pin.point_cipher)))
+                except InvalidToken:
+                    return result
+                route = RouteVersion.objects.filter(pk=pin.route_version_id).first()
+                if route and mid == str(message.uuid):
+                    result["pin"] = dict(
+                        source=pin.source,
+                        point=point,
+                        label=pin.label,
+                        sampled_at=pin.sampled_at,
+                        route_version_id=str(route.uuid),
+                    )
+    return result
+
+
+def receipt(message, user):
+    result = dict(
+        client_message_id=str(message.client_message_id),
+        message_id=str(message.uuid),
+        state=message.state,
+        version=message.version,
+        submitted_at=message.submitted_at,
+    )
+    if message.state == "pending":
+        result["phase"] = (
+            Media.objects.filter(message=message).values_list("phase", flat=True).first() or "processing"
+        )
+    if message.publish_seq:
+        result.update(publish_seq=str(message.publish_seq), published_at=message.published_at)
+    if message.reason_code:
+        result["reason_code"] = message.reason_code
+    if message.state == "published":
+        if message.expires_at <= now():
+            result["state"] = "expired"
+        elif visible_messages(message.room, user).filter(pk=message.pk).exists():
+            result["message"] = project(message, user)
+    if message.room.pair_id and message.room.pair.friend_state != "friends":
+        q = DmQuota.objects.get(pair=message.room.pair, sender=user)
+        result["remaining"] = 3 - q.used - q.reserved
+    return result
+
+
+def send(request, body, room):
+    user = request.user
+    old = Message.objects.filter(author__user=user, client_message_id=body["client_message_id"]).first()
+    if old:
+        if old.room_id != room.pk or old.request_hash != request.im_digest:
+            fail("CLIENT_ID_CONFLICT", 409)
+        return receipt(old, user)
+    if request.im_replay:
+        fail("RECEIPT_EXPIRED", 410)
+    from .core import validate_write
+
+    validate_write(room, user)
+    validate_body(body)
+    if not settings.IM_TEXT_ENABLED:
+        fail("ROOM_READ_ONLY", 403)
+    if body.get("body"):
+        import unicodedata
+
+        normalized = unicodedata.normalize("NFKC", body["body"]).casefold()
+        if any(term in normalized for term in settings.IM_BLOCKED_TERMS):
+            fail("TEXT_REJECTED", 422)
+    sent = Message.objects.filter(author__user=user, submitted_at__gte=now() - timedelta(minutes=1))
+    if (
+        sent.count() >= 20
+        or sent.filter(room=room, submitted_at__gte=now() - timedelta(seconds=10)).count() >= 5
+        or ("media_id" in body and sent.filter(kind__in=["image", "image_text"]).count() >= 3)
+    ):
+        fail("RATE_LIMITED", 429, retry_after=10)
+    reply = topic = None
+    if "reply_to_id" in body:
+        reply = visible_messages(room, user).filter(uuid=body["reply_to_id"]).first()
+        if not reply:
+            fail("MESSAGE_NOT_FOUND", 404)
+    if "topic_place_id" in body:
+        topic = Place.objects.filter(room=room, uuid=body["topic_place_id"], state="active").first()
+        if not topic:
+            fail("PLACE_NOT_FOUND", 404)
+    message = Message.objects.create(
+        room=room,
+        author=author_for(room, user),
+        client_message_id=body["client_message_id"],
+        request_hash=request.im_digest,
+        kind=body["kind"],
+        entry_kind=body.get("entry_kind", "general"),
+        body=body.get("body"),
+        reply_to=reply,
+        topic_place=topic,
+        topic_name_snapshot=topic.name if topic else None,
+        room_name_snapshot=title(room, user),
+        nickname_snapshot=name(user),
+        state="pending",
+        observed_at=parse_datetime(body["observed_at"]) if "observed_at" in body else None,
+    )
+    attach(message, body)
+    if room.pair_id:
+        reserve(message)
+    if "media_id" in body:
+        media = (
+            Media.objects.select_for_update()
+            .filter(
+                uuid=body["media_id"],
+                room=room,
+                owner=user,
+                message=None,
+                state__in=["allocated", "uploaded"],
+                expires_at__gt=now(),
+            )
+            .first()
+        )
+        if not media or not room.image_enabled or not settings.IM_IMAGES:
+            fail("MEDIA_UNAVAILABLE", 409)
+        media.message = message
+        media.save()
+        if media.state == "uploaded":
+            from .media import enqueue
+
+            enqueue(media)
+        return receipt(message, user), 202
+    publish(message)
+    return receipt(message, user), 201
+
+
+def event_for(event, room, user, projections=None, removed=None):
+    result = dict(
+        seq=str(event.seq), kind=event.kind, subject_id=str(event.subject_uuid), version=event.subject_version
+    )
+    if event.kind.startswith("message."):
+        if room.plan_id and event.seq < room.member.visible_from_seq:
+            return
+        if event.kind == "message.removed":
+            if removed is not None:
+                return result if event.subject_uuid in removed else None
+            msg = Message.objects.filter(room=room, uuid=event.subject_uuid).first()
+            if (
+                not msg
+                or (room.plan_id and msg.publish_seq < room.member.visible_from_seq)
+                or (msg.author_id and msg.author.user_id in blocked_ids(user))
+            ):
+                return
+        else:
+            if projections is not None:
+                msg = projections.get(str(event.subject_uuid))
+                if not msg:
+                    return
+                return dict(**{**result, "version": msg["version"]}, message=msg)
+            msg = visible_messages(room, user).filter(uuid=event.subject_uuid).first()
+            if not msg:
+                return
+            result["version"] = msg.version
+            result["message"] = project(msg, user)
+    return result
+
+
+def events(room, user, body, revision):
+    after = int(body["after"])
+    through = int(body.get("through", room.last_seq))
+    if body["visibility_revision"] != revision or after < room.min_after:
+        fail("CURSOR_EXPIRED", 410)
+    if not after <= through <= room.last_seq:
+        fail("INVALID_ARGUMENT")
+    rows = list(
+        Event.objects.filter(room=room, seq__gt=after, seq__lte=through).order_by("seq")[
+            : body.get("limit", 200)
+        ]
+    )
+    scanned = rows[-1].seq if rows else through
+    subjects = [r.subject_uuid for r in rows]
+    projections = {
+        m["id"]: m for m in project_many(visible_messages(room, user).filter(uuid__in=subjects), user)
+    }
+    removed = Message.objects.filter(room=room, uuid__in=subjects, publish_seq__isnull=False).exclude(
+        author__user_id__in=blocked_ids(user) if room.type != "direct" else []
+    )
+    if room.plan_id:
+        removed = removed.filter(publish_seq__gte=room.member.visible_from_seq)
+    tombstones = set(removed.values_list("uuid", flat=True))
+    return dict(
+        events=[item for row in rows if (item := event_for(row, room, user, projections, tombstones))],
+        scanned_through=str(scanned),
+        watermark=str(through),
+        has_more=scanned < through,
+        visibility_revision=revision,
+    )
+
+
+def history(room, user, body, revision, anchor=None):
+    rows = visible_messages(room, user)
+    base = dict(watermark=str(room.last_seq), visibility_revision=revision)
+    scope = f"history:{room.uuid}:{revision}"
+    if anchor:
+        selected = rows.filter(uuid=anchor).first()
+        if not selected:
+            fail("MESSAGE_NOT_FOUND", 404)
+        before = list(
+            rows.filter(publish_seq__lt=selected.publish_seq).order_by("-publish_seq")[
+                : body.get("before", 15)
+            ]
+        )
+        after = list(
+            rows.filter(publish_seq__gt=selected.publish_seq).order_by("publish_seq")[: body.get("after", 15)]
+        )
+        items = before[::-1] + [selected] + after
+        _, encode = cursor_args({}, user, scope)
+        return dict(
+            **base,
+            anchor_id=str(anchor),
+            items=project_many(items, user),
+            before_cursor=encode(["before", items[0].publish_seq]) if before else None,
+            after_cursor=encode(["after", items[-1].publish_seq]) if after else None,
+        )
+    cursor, encode = cursor_args(body, user, scope)
+    if body.get("day"):
+        d = date.fromisoformat(body["day"])
+        start = datetime(d.year, d.month, d.day, tzinfo=ZoneInfo(room.timezone))
+        rows = rows.filter(published_at__gte=start, published_at__lt=start + timedelta(days=1))
+    if body.get("media_only"):
+        rows = rows.filter(kind__in=["image", "image_text"])
+    if body.get("place_id"):
+        rows = rows.filter(topic_place__uuid=body["place_id"])
+    if body.get("author_scope") == "mine":
+        rows = rows.filter(author__user=user)
+    if body.get("author_scope") == "replies":
+        rows = rows.filter(reply_to__author__user=user)
+    direction, seq = cursor or ["before", room.last_seq + 1]
+    forward = direction == "after"
+    rows = (
+        rows.filter(publish_seq__gt=seq).order_by("publish_seq")
+        if forward
+        else rows.filter(publish_seq__lt=seq).order_by("-publish_seq")
+    )
+    limit = body.get("limit", 30)
+    items = list(rows[: limit + 1])
+    more = encode([direction, items[limit - 1].publish_seq]) if len(items) > limit else None
+    return dict(
+        **base,
+        items=project_many(items[:limit] if forward else items[:limit][::-1], user),
+        next_cursor=more,
+        server_time=now(),
+    )
+
+
+def candidates(user, room_id, cutoff):
+    rows = Message.objects.filter(
+        author__user=user, submitted_at__lte=cutoff, state__in=["pending", "published"]
+    )
+    if room_id:
+        rows = rows.filter(room_id=room_id)
+    return rows.filter(
+        Q(pk__in=MessageLocation.objects.exclude(state="removed").values("message"))
+        | Q(pk__in=TeamPin.objects.filter(removed_at=None).values("message"))
+    )
+
+
+def cleanup(op, user, body, **kwargs):
+    if op == "cleanupPreview":
+        room = get_room(user, body["room_id"]) if body.get("room_id") else None
+        rid = room.pk if room else None
+        cutoff = now()
+        return dict(
+            scope=str(room.uuid) if room else "all",
+            cutoff=cutoff,
+            count=candidates(user, rid, cutoff).count(),
+            confirmation_token=signing.dumps([user.pk, rid, cutoff.isoformat()], salt="im.cutoff"),
+        )
+    if op == "startCleanup":
+        try:
+            uid, rid, stamp = signing.loads(body["confirmation_token"], salt="im.cutoff", max_age=300)
+        except signing.BadSignature:
+            fail("CONFIRMATION_EXPIRED", 409)
+        if uid != user.pk:
+            fail("CONFIRMATION_EXPIRED", 409)
+        job = LocationCleanup.objects.create(
+            user=user, room_id=rid, cutoff=parse_datetime(stamp), state="pending", affected_count=0
+        )
+        from .tasks import cleanup_locations
+
+        transaction.on_commit(lambda: cleanup_locations.delay(job.pk), robust=True)
+    else:
+        job = LocationCleanup.objects.filter(user=user, uuid=kwargs["job_id"]).first()
+        if not job:
+            fail("JOB_NOT_FOUND", 404)
+    result = dict(job_id=str(job.uuid), state=job.state, affected_count=job.affected_count)
+    if job.completed_at:
+        result["completed_at"] = job.completed_at
+    return result, 202 if op == "startCleanup" else 200
+
+
+@transaction.atomic
+def handle(op, request, body, **kwargs):
+    user = request.user
+    if op in {"cleanupPreview", "cleanupStatus", "startCleanup"}:
+        return cleanup(op, user, body, **kwargs)
+    room = get_room(user, kwargs["room_id"], write=op in {"react", "unreact"}, lock=request.method != "GET")
+    if op == "send":
+        return send(request, body, room)
+    if op == "events":
+        return events(room, user, body, prefs(user).visibility_revision)
+    if op in {"history", "messageContext"}:
+        return history(room, user, body, prefs(user).visibility_revision, kwargs.get("message_id"))
+    if op == "lookupReceipt":
+        msg = Message.objects.filter(
+            room=room, author__user=user, client_message_id=kwargs["client_message_id"]
+        ).first()
+        if not msg:
+            fail("RECEIPT_NOT_FOUND", 404)
+        return receipt(msg, user)
+    if op in {"withdraw", "removeLocation"}:
+        msg = (
+            Message.objects.select_for_update()
+            .filter(room=room, author__user=user, uuid=kwargs["message_id"])
+            .first()
+        )
+        if not msg:
+            fail("MESSAGE_NOT_FOUND", 404)
+        if op == "withdraw":
+            remove(msg)
+            return receipt(msg, user)
+        remove_location(msg)
+        return dict(ok=True)
+    msg = visible_messages(room, user).filter(uuid=kwargs["message_id"]).first()
+    if not msg:
+        fail("MESSAGE_NOT_FOUND", 404)
+    if kwargs["key"] not in {"heart", "like", "thanks"} or (
+        room.pair_id and room.pair.friend_state != "friends"
+    ):
+        fail("REACTION_DISABLED", 403)
+    fields = dict(user=user, message=msg, reaction_key=kwargs["key"])
+    changed = (
+        Reaction.objects.get_or_create(**fields)[1]
+        if op == "react"
+        else Reaction.objects.filter(**fields).delete()[0]
+    )
+    if changed:
+        msg.version += 1
+        msg.save()
+        emit(room, "message.updated", msg.uuid, msg.version)
+    return dict(ok=True)

@@ -548,6 +548,8 @@ class DeactivationService:
     def _delete_domain_related_data(*, user):
         stats: dict[str, int] = {}
         now = timezone.now()
+        from map_chat.lifecycle import deactivate_account
+        stats["map_chat.withdrawn"] = deactivate_account(user)
         DeactivationService._soft_delete_queryset("file_manager", "ManagedFile", {"user_id": user.id}, {"is_deleted": True, "deleted_at": now}, stats)
         return stats
 

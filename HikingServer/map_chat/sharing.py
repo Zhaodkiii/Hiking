@@ -1,0 +1,401 @@
+"""Only opaque leases and short-lived samples go to the shared cache."""
+
+import re
+import time
+from collections import Counter
+from datetime import timedelta
+from uuid import uuid4
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core import signing
+from django.core.cache import caches
+from django.db import transaction
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_naive, now
+from shapely.geometry import box, shape
+
+from .core import author_for, blocked_ids, fail, get_room, notify_room, public_author
+from .models import Area, Author, Restriction, Room
+
+CACHE = caches["map_chat"]
+TTL = {"avatar": 90, "anonymous": 120, "team": 120}
+INTERVAL = {"avatar": 15, "anonymous": 30, "team": 10}
+POLICY = 1
+
+
+def _sample(body):
+    stamp = parse_datetime(body["sampled_at"])
+    if not stamp or is_naive(stamp) or not -10 <= (now() - stamp).total_seconds() <= 60:
+        fail("STALE_SAMPLE", 422)
+    return stamp
+
+
+def _boundary(room, revision):
+    boundary = room.destination.active_boundary
+    if (
+        not boundary
+        or boundary.quality != "verified"
+        or not boundary.geometry
+        or boundary.revision != revision
+    ):
+        fail("BOUNDARY_CHANGED", 409)
+    return boundary
+
+
+def _cell(boundary, body, fine):
+    key = body["area_key"]
+    scale, prefix = (400, "a") if fine else (100, "g")
+    if body["accuracy_band"] not in ("good", "fine", "0-50", "50-100", "medium"):
+        fail("LOW_ACCURACY", 422)
+    if not re.fullmatch(prefix + r":-?\d{1,6}:-?\d{1,6}", key):
+        fail("INVALID_AREA", 422)
+    _, x, y = key.split(":")
+    x, y = int(x), int(y)
+    if key != f"{prefix}:{x}:{y}":
+        fail("INVALID_AREA", 422)
+    cell = box(x / scale, y / scale, (x + 1) / scale, (y + 1) / scale)
+    portion = shape(boundary.geometry).intersection(cell)
+    if not portion.area:
+        fail("OUTSIDE_BOUNDARY", 422)
+    center = portion.representative_point()
+    return {"lon": center.x, "lat": center.y}
+
+
+def _bucket(n):
+    for lo, hi in [(5, 9), (10, 19), (20, 29), (30, 49), (50, 99)]:
+        if lo <= n <= hi:
+            return f"{lo}–{hi}"
+    return "100+" if n >= 100 else None
+
+
+def _index(room, kind):
+    return f"im:active:{kind}:{room.pk}"
+
+
+def _owner(kind, uid):
+    return f"im:owner:{kind}:{uid}"
+
+
+def _update_index(room, kind, sid, deadline):
+    # Callers hold the room row lock. Index values contain no location data.
+    index = _index(room, kind)
+    ids = {k: v for k, v in CACHE.get(index, {}).items() if v > time.time()}
+    ids[sid] = deadline.timestamp()
+    CACHE.set(index, ids, TTL[kind] + 10)
+
+
+def _live(room, kind):
+    ids = CACHE.get(_index(room, kind), {})
+    points = CACHE.get_many([f"im:point:{key}" for key in ids]).values()
+    owners = CACHE.get_many([_owner(kind, p["uid"]) for p in points])
+    version = room.member_revision if kind == "team" else room.destination.active_boundary_id
+    for p in points:
+        if (
+            owners.get(_owner(kind, p["uid"])) == p["session_id"]
+            and p["expires_at"] > now()
+            and p["version"] == version
+            and p["room_rev"] == room.revision
+        ):
+            yield p
+
+
+def _distribution(room):
+    stamp = now()
+    start = stamp.replace(second=stamp.second // 30 * 30, microsecond=0)
+    batch = str(int(start.timestamp()))
+    result = dict(
+        status="insufficient",
+        scope="anonymous",
+        batch=batch,
+        as_of=start,
+        valid_until=start + timedelta(seconds=30),
+        areas=[],
+    )
+    if (
+        room.type != "destination"
+        or not settings.IM_PRESENCE
+        or not room.presence_enabled
+        or room.state != "open"
+    ):
+        return dict(result, status="disabled")
+    boundary = room.destination.active_boundary
+    if not boundary or boundary.quality != "verified" or not boundary.geometry:
+        return dict(result, status="unavailable")
+    key = f"im:batch:{room.pk}:{room.revision}:{boundary.pk}:{batch}"
+    cached = CACHE.get(key)
+    if cached:
+        return cached
+    rows = list(_live(room, "anonymous"))
+    counts = Counter(p["area_key"] for p in rows)
+    if len(rows) >= 5:
+        result.update(status="available", range=_bucket(len(rows)))
+        if len(counts) >= 2 and min(counts.values()) >= 5:
+            centers = {p["area_key"]: p["center"] for p in rows}
+            result["areas"] = [
+                dict(id=k, name=f"片区 {i}", range=_bucket(counts[k]), center=centers[k])
+                for i, k in enumerate(sorted(counts), 1)
+            ]
+    CACHE.add(key, result, 35)
+    return CACHE.get(key, result)
+
+
+def _preview(user, room, body):
+    if room.type != "destination" or not settings.IM_PRESENCE or not room.presence_enabled:
+        fail("LOCATION_DISABLED", 403)
+    boundary = _boundary(room, body["boundary_revision"])
+    stamp = _sample(body)
+    _cell(boundary, body, True)
+    key = "g:%d:%d" % tuple(int(x) // 4 for x in body["area_key"].split(":")[1:])
+    row = next((a for a in _distribution(room)["areas"] if a["id"] == key), None)
+    area_id, label, level = None, room.destination.name, "destination"
+    if row:
+        area, _ = Area.objects.get_or_create(
+            room=room,
+            boundary_id=boundary.pk,
+            area_key=key,
+            defaults=dict(name=row["name"], grid_version=1, state="active", public_geometry=row["center"]),
+        )
+        area_id, label, level = area.pk, area.name, "area"
+    token = signing.dumps(
+        [user.pk, room.pk, boundary.pk, stamp.isoformat(), area_id, label, key], salt="chat.preview"
+    )
+    return dict(
+        level=level, label=label, preview_id=token, expires_at=min(now(), stamp) + timedelta(seconds=60)
+    )
+
+
+def resolve_preview(user, room, preview_id):
+    try:
+        uid, rid, bid, sampled, aid, label, key = signing.loads(preview_id, salt="chat.preview", max_age=60)
+    except signing.BadSignature:
+        fail("PREVIEW_EXPIRED", 409)
+    if (
+        uid != user.pk
+        or rid != room.pk
+        or not settings.IM_PRESENCE
+        or not room.presence_enabled
+        or room.type != "destination"
+        or room.destination.active_boundary_id != bid
+        or (aid and not any(a["id"] == key for a in _distribution(room)["areas"]))
+    ):
+        fail("PREVIEW_EXPIRED", 409)
+    return dict(
+        level="area" if aid else "destination",
+        area_id=aid,
+        label=label,
+        boundary_id=bid,
+        sampled_at=_sample({"sampled_at": sampled}),
+        consent_at=now(),
+        policy_version=POLICY,
+    )
+
+
+def _check(room, kind, user, body):
+    if room.state != "open" or room.operator_disabled:
+        fail("SHARING_DISABLED", 403)
+    if kind == "team":
+        if not settings.IM_TEAM_LIVE:
+            fail("SHARING_DISABLED", 403)
+        plan = room.plan
+        if (
+            plan.lifecycle not in ("scheduled", "confirmed")
+            or not plan.starts_at
+            or not plan.ends_eta
+            or not plan.starts_at - timedelta(hours=2) <= now() < plan.ends_eta + timedelta(hours=2)
+        ):
+            fail("OUTSIDE_WINDOW", 403)
+        if body and (
+            body["member_revision"] != room.member_revision
+            or body.get("itinerary_revision", plan.itinerary_revision) != plan.itinerary_revision
+        ):
+            fail("MEMBERSHIP_CHANGED", 409)
+    else:
+        if room.type != "destination" or not (
+            settings.IM_AVATARS and room.avatar_enabled
+            if kind == "avatar"
+            else settings.IM_PRESENCE and room.presence_enabled
+        ):
+            fail("SHARING_DISABLED", 403)
+        if body:
+            _boundary(room, body["boundary_revision"])
+        elif (
+            not room.destination.active_boundary_id or room.destination.active_boundary.quality != "verified"
+        ):
+            fail("BOUNDARY_CHANGED", 409)
+        if (
+            kind == "avatar"
+            and Restriction.objects.filter(
+                user=user, kind="avatar", revoked_at=None, ends_at__gt=now()
+            ).exists()
+        ):
+            fail("RESTRICTED", 403)
+
+
+def _snapshot(room, user, kind):
+    points = list(_live(room, kind))
+    hidden = blocked_ids(user)
+    if kind == "avatar":
+        hidden = set(hidden) | set(
+            Restriction.objects.filter(kind="avatar", revoked_at=None, ends_at__gt=now()).values_list(
+                "user_id", flat=True
+            )
+        )
+        hidden.add(user.pk)
+    authors = {
+        a.user_id: a
+        for a in Author.objects.filter(
+            room=room, disabled_at=None, user__is_active=True, user_id__in=[p["uid"] for p in points]
+        ).select_related("user")
+    }
+    items = []
+    for row in points:
+        uid = row["uid"]
+        if uid in hidden or uid not in authors:
+            continue
+        fields = {k: v for k, v in row.items() if k not in ("uid", "version", "room_rev")}
+        items.append(dict(fields, author=public_author(authors[uid])))
+    version = (
+        dict(member_revision=room.member_revision)
+        if kind == "team"
+        else dict(revision=int(time.time() * 1000))
+    )
+    return dict(items=items, server_time=now(), **version)
+
+
+def _dirty(room, kind, *, force=False):
+    if kind == "anonymous":
+        return
+    if force or CACHE.add(f"im:dirty:{room.pk}:{kind}", 1, 5 if kind == "avatar" else 2):
+        if kind == "team":
+            notify_room(room, "team.position_changed", member_revision=room.member_revision)
+        else:
+            notify_room(room, "avatar.changed", revision=int(time.time() * 1000))
+
+
+@transaction.atomic
+def handle(op, request, body, **kwargs):
+    user = request.user
+    if op in ("presence", "previewLocation"):
+        room = get_room(user, kwargs["room_id"])
+        return _distribution(room) if op == "presence" else _preview(user, room, body)
+    kind = (
+        "team"
+        if op.startswith("team") or op == "positions"
+        else "avatar" if op.startswith("avatar") else "anonymous"
+    )
+    read = op in ("avatars", "positions")
+    if not read:
+        get_user_model().objects.select_for_update().get(pk=user.pk)
+    sid = str(kwargs.get("session_id", ""))
+    lease = CACHE.get("im:lease:" + sid) if sid else None
+    owner = _owner(kind, user.pk)
+    if sid and not lease and op.endswith("Stop"):
+        return {"ok": True}
+    if sid and (not lease or lease["uid"] != user.pk or lease["kind"] != kind):
+        fail("SESSION_EXPIRED", 404)
+    rid = kwargs.get("room_id") or body.get("room_id") or (lease and lease["room"])
+    if kind == "team":
+        rid = Room.objects.filter(plan__uuid=kwargs["plan_id"]).values_list("uuid", flat=True).first()
+    if not rid or (lease and str(rid) != lease["room"]):
+        fail("ROOM_NOT_FOUND", 404)
+    if op.endswith("Stop"):
+        if CACHE.get(owner) == sid:
+            CACHE.delete(owner)
+        CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
+        room = Room.objects.filter(uuid=rid).first()
+        if room:
+            _dirty(room, kind, force=True)
+        return {"ok": True}
+    room = get_room(user, rid, lock=not read)
+    _check(room, kind, user, body if not read else None)
+    if read:
+        return _snapshot(room, user, kind)
+    current = CACHE.get(owner)
+    if op.endswith("Start"):
+        if body["policy_version"] != POLICY:
+            fail("POLICY_CHANGED", 409)
+        previous = CACHE.get("im:lease:" + current) if current else None
+        if previous and previous["room"] == str(rid) and previous["room_rev"] != room.revision:
+            previous = None
+        if previous and previous["client"] == str(body["client_session_id"]) and previous["room"] == str(rid):
+            return previous["reply"]
+        if previous and not body["takeover"]:
+            fail("SESSION_CONFLICT", 409)
+        if current:
+            CACHE.delete_many(["im:lease:" + current, "im:point:" + current])
+        sid = str(uuid4())
+        end = now() + timedelta(minutes=body.get("duration_minutes", 720))
+        if kind == "team":
+            end = min(end, room.plan.ends_eta + timedelta(hours=2))
+        reply = dict(
+            session_id=sid,
+            generation=int(time.time() * 1000),
+            lease_until=end,
+            interval_seconds=INTERVAL[kind],
+        )
+        lease = dict(
+            uid=user.pk,
+            kind=kind,
+            room=str(rid),
+            client=str(body["client_session_id"]),
+            reply=reply,
+            seq=-1,
+            room_rev=room.revision,
+        )
+        # A crashed client cannot monopolize an account until the outer consent deadline.
+        seconds = min(TTL[kind], max(1, int((end - now()).total_seconds())))
+        CACHE.set("im:lease:" + sid, lease, seconds)
+        CACHE.set(owner, sid, seconds)
+        return reply
+    if (
+        current != sid
+        or body["generation"] != lease["reply"]["generation"]
+        or room.revision != lease["room_rev"]
+        or int(body["seq"]) <= lease["seq"]
+    ):
+        fail("STALE_SESSION", 409)
+    stamp = _sample(body)
+    if "stamp" in lease and stamp <= lease["stamp"]:
+        fail("STALE_SAMPLE", 409)
+    end = lease["reply"]["lease_until"]
+    expires = min(stamp + timedelta(seconds=TTL[kind]), end)
+    if expires <= now():
+        fail("SESSION_EXPIRED", 409)
+    point = dict(session_id=sid, uid=user.pk, sampled_at=stamp, expires_at=expires, room_rev=room.revision)
+    if kind == "team":
+        p = body["point"]
+        if not (
+            -180 <= p["lon"] <= 180
+            and -90 <= p["lat"] <= 90
+            and 0 < body["accuracy_m"] <= 100
+            and 0 <= body.get("progress", 0) <= 1
+            and 0 <= body.get("heading_deg", 0) < 360
+        ):
+            fail("INVALID_POINT", 422)
+        point.update(
+            version=room.member_revision,
+            **{
+                k: body[k]
+                for k in ("point", "accuracy_m", "heading_deg", "progress", "stationary")
+                if k in body
+            },
+        )
+    else:
+        boundary = _boundary(room, body["boundary_revision"])
+        point.update(
+            version=boundary.pk,
+            center=_cell(boundary, body, kind == "avatar"),
+            area_key=body["area_key"],
+            label=room.destination.name + "附近",
+        )
+    if kind != "anonymous":
+        author_for(room, user)
+    lease.update(seq=int(body["seq"]), stamp=stamp)
+    remaining = min(TTL[kind], max(1, int((end - now()).total_seconds())))
+    CACHE.set("im:lease:" + sid, lease, remaining)
+    CACHE.set(owner, sid, remaining)
+    CACHE.set("im:point:" + sid, point, max(1, int((expires - now()).total_seconds())))
+    _update_index(room, kind, sid, expires)
+    _dirty(room, kind)
+    return dict(accepted=True, expires_at=expires, lease_until=end)

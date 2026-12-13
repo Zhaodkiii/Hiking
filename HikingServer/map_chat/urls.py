@@ -1,0 +1,257 @@
+"""Route and validate against the same versioned HTTP contract as iOS."""
+
+import hashlib
+import json
+import logging
+import re
+from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from django.conf import settings
+from django.core.cache import caches
+from django.db import transaction
+from django.urls import path
+from django.utils.timezone import now
+from jsonschema import Draft202012Validator, FormatChecker
+from rest_framework import exceptions
+from rest_framework.parsers import JSONParser
+from rest_framework.permissions import AllowAny
+from rest_framework.renderers import JSONRenderer
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.auth.authentication import SparkJWTAuthentication
+from accounts.models import SocialIdentity
+
+from .core import Failure, fail
+from .models import Receipt
+
+spec = json.loads(Path(__file__).with_name("openapi.json").read_text())
+checker = FormatChecker()
+logger = logging.getLogger(__name__)
+
+
+def validate(value, schema):
+    check = Draft202012Validator({**schema, "components": spec["components"]}, format_checker=checker)
+    if not check.is_valid(value):
+        fail("INVALID_ARGUMENT")
+    if schema.get("pattern", "").startswith("^(0|") and int(value) > 2**63 - 1:
+        fail("INVALID_ARGUMENT")
+
+
+def parse(request, definition, params):
+    query = dict(request.query_params.items())
+    arguments = {}
+    for arg in definition.get("parameters", []):
+        key = arg["name"]
+        schema = arg["schema"]
+        if arg["in"] == "path":
+            value = str(params[key])
+        elif arg["in"] == "header":
+            value = request.headers.get(key)
+        else:
+            if len(request.query_params.getlist(key)) > 1:
+                fail("INVALID_ARGUMENT")
+            value = query.pop(key, None)
+            if value is not None:
+                if (
+                    schema.get("type") == "integer"
+                    and value.isascii()
+                    and value.isdigit()
+                    and len(value) < 20
+                ):
+                    value = int(value)
+                if schema.get("type") == "boolean":
+                    value = {"true": True, "false": False}.get(value, value)
+                arguments[key] = value
+        if value is not None or arg.get("required"):
+            validate(value, schema)
+    if query:
+        fail("INVALID_ARGUMENT")
+    if definition.get("requestBody"):
+        body = request.data
+        validate(body, definition["requestBody"]["content"]["application/json"]["schema"])
+        arguments.update(body)
+    elif request.data:
+        fail("INVALID_ARGUMENT")
+    return arguments
+
+
+def dispatch_operation(op, request, body, **params):
+    if op == "ticket":
+        from .socket import ticket
+
+        return ticket(request, body)
+    if op in {"discoverRooms", "getRoom", "teamRoom", "inbox", "setThread"}:
+        from .rooms import handle
+    elif op in {
+        "history",
+        "send",
+        "events",
+        "lookupReceipt",
+        "messageContext",
+        "react",
+        "unreact",
+        "removeLocation",
+        "withdraw",
+        "cleanupPreview",
+        "cleanupStatus",
+        "startCleanup",
+    }:
+        from .messages import handle
+    elif op in {
+        "mediaStatus",
+        "allocateMedia",
+        "getLink",
+        "batchLinks",
+        "completeMedia",
+        "abortMedia",
+        "renewMedia",
+    }:
+        from .media import handle
+    elif op.startswith(("anonymous", "avatar", "team")) or op in {"positions", "presence", "previewLocation"}:
+        from .sharing import handle
+    elif request.path.startswith("/api/admin/") or op in {"report", "cases", "appeal"}:
+        from .moderation import handle
+    else:
+        from .social import handle
+    return handle(op, request, body, **params)
+
+
+def run(op, request, body, **params):
+    # A live fix must not create a persistent receipt (or a 31-day digest of GPS data).
+    # Live sessions use client_session_id, generation and monotone seq in the expiring cache.
+    if op.startswith(("anonymous", "avatar", "team")) and op.endswith(("Start", "Update", "Stop")):
+        return dispatch_operation(op, request, body, **params)
+    key = request.headers.get("Idempotency-Key")
+    if (
+        request.method == "GET"
+        or not key
+        or op in {"ticket", "previewLocation", "getLink", "batchLinks", "previewRoom"}
+    ):
+        return dispatch_operation(op, request, body, **params)
+    validate(key, {"type": "string", "format": "uuid"})
+    for field in ("client_message_id", "client_media_id", "client_request_id", "request_id"):
+        if field in body and body[field].lower() != key.lower():
+            fail("CLIENT_ID_CONFLICT", 409)
+    digest = hashlib.sha256(
+        json.dumps([request.path, body], sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    request.im_digest = digest
+    with transaction.atomic():
+        # Committed receipts are immutable. FOR UPDATE after duplicate INSERT creates S-to-X deadlocks on MySQL.
+        receipt, new = Receipt.objects.get_or_create(
+            user=request.user,
+            operation=op,
+            request_uuid=key,
+            defaults=dict(digest=digest, expires_at=now() + timedelta(days=31), state="accepted"),
+        )
+        if receipt.digest != digest:
+            fail("CLIENT_ID_CONFLICT", 409)
+        request.im_replay = not new
+        request.im_receipt = receipt
+        if not new and receipt.result is not None and not request.path.startswith("/api/admin/"):
+            return receipt.result
+        result = dispatch_operation(op, request, body, **params)
+        data = result[0] if isinstance(result, tuple) else result
+        # Persist only compact non-secret acknowledgements. Messages and media
+        # always re-check visibility and project the current version.
+        if op in {
+            "resolveFriend",
+            "createBlocks",
+            "createDenies",
+            "updatePrefs",
+            "requestFriend",
+            "report",
+            "appeal",
+            "react",
+            "unreact",
+            "startCleanup",
+        }:
+            receipt.result = json.loads(JSONRenderer().render(data))
+            receipt.save(update_fields=["result"])
+        return result
+
+
+class Endpoint(APIView):
+    authentication_classes = [SparkJWTAuthentication]
+    permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
+    renderer_classes = [JSONRenderer]
+    operations = {}
+
+    def handle_exception(self, exc):
+        if isinstance(exc, Failure):
+            code, status, details = exc.code, exc.status, exc.details
+        elif isinstance(exc, exceptions.APIException):
+            status = exc.status_code
+            code = "AUTH_REQUIRED" if status == 401 else "INVALID_ARGUMENT"
+            details = {}
+        else:
+            logger.error("IM operation failed: %s (%s)", self.request.method, type(exc).__name__)
+            if getattr(settings, "IM_RAISE", False):
+                raise exc
+            code, status, details = "IM_UNAVAILABLE", 503, {}
+        return Response(dict(code=-1, msg=code, data=dict(request_id=str(uuid4()), **details)), status=status)
+
+    def finalize_response(self, *args, **kwargs):
+        response = super().finalize_response(*args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    def execute(self, request, **params):
+        definition = self.operations.get(request.method.lower())
+        if not definition:
+            fail("METHOD_NOT_ALLOWED", 405)
+        op = definition["operationId"]
+        privacy_ops = {
+            "anonymousStop",
+            "avatarStop",
+            "teamStop",
+            "withdraw",
+            "removeLocation",
+            "abortMedia",
+            "cleanupPreview",
+            "startCleanup",
+            "cleanupStatus",
+            "report",
+            "appeal",
+            "cases",
+            "lookupReceipt",
+        }
+        if not settings.IM_ENABLED and op not in privacy_ops and not request.path.startswith("/api/admin/"):
+            fail("IM_DISABLED", 503)
+        if op != "discoverRooms" and not request.user.is_authenticated:
+            fail("AUTH_REQUIRED", 401)
+        if request.user.is_authenticated:
+            providers = set(
+                SocialIdentity.objects.filter(user=request.user).values_list("provider", flat=True)
+            )
+            if not request.user.is_active or (
+                "device" in providers and providers.isdisjoint({"phone", "google", "apple", "email"})
+            ):
+                fail("FORMAL_ACCOUNT_REQUIRED", 403)
+        if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
+            fail("PAYLOAD_TOO_LARGE", 413)
+        if op in {"send", "ticket", "allocateMedia", "requestFriend", "report", "card", "direct"}:
+            cache = caches["map_chat"]
+            key = f"rate:{op}:{request.user.pk}:{int(now().timestamp())//60}"
+            cache.add(key, 0, timeout=90)
+            if cache.incr(key) > (10 if op in {"requestFriend", "report"} else 60):
+                fail("RATE_LIMITED", 429, retry_after=60)
+        body = parse(request, definition, params)
+        result = run(op, request, body, **params)
+        data, status = result if isinstance(result, tuple) else (result, 200)
+        return Response(dict(code=0, msg="success", data=data), status=status)
+
+    get = post = put = patch = delete = execute
+
+
+def route(raw):
+    return re.sub(
+        r"\{(\w+)\}", lambda m: "<" + ("str" if m[1] == "key" else "uuid") + ":" + m[1] + ">", raw.lstrip("/")
+    )
+
+
+urlpatterns = [path(route(raw), Endpoint.as_view(operations=ops)) for raw, ops in spec["paths"].items()]

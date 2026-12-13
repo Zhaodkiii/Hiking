@@ -107,6 +107,7 @@ struct SupportMainCoordinatorView: View {
     @State private var adminAccountID: Int64?
     @State private var adminCapabilities: [String] = []
     @State private var failedPermissionAccountID: Int64?
+    @State private var chatRuntime: ChatRuntime
     @State private var permissionRetry = 0
     private var destinationAPI: DestinationAPI { dependencies.makeDestinationAPI(session?.accountID) }
     private var planningActions: HikingPlanningActions {
@@ -156,6 +157,8 @@ struct SupportMainCoordinatorView: View {
     }
 
     init(session: UserSession?, offlineAccountID: Int64? = nil, identityReady: Bool, dependencies: AppCoordinatorDependencies) {
+        _chatRuntime = State(initialValue: ChatRuntime(api: dependencies.makeDestinationAPI(
+            session?.isDeviceAccount == false ? session?.accountID : nil)))
         self.session = session
         self.offlineAccountID = offlineAccountID
         self.identityReady = identityReady
@@ -195,6 +198,7 @@ struct SupportMainCoordinatorView: View {
                     .id(session?.accountID)
             }
             .tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right") }
+            .badge(chatRuntime.badge)
             .tag(SupportRootTab.messages)
 
             if allowedToManage {
@@ -271,6 +275,21 @@ struct SupportMainCoordinatorView: View {
         }
         .environment(\.hikingActivityCloudSync, hikingCloud)
         .environment(\.destinationAPI, destinationAPI)
+        .environment(chatRuntime)
+        .environmentObject(recordingSession)
+        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
+                                 accountID: planningActions.api?.accountID)) {
+            let account = planningActions.api?.accountID
+            if chatRuntime.destinationAPI.accountID != account {
+                chatRuntime.stop(logout: true)
+                chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))
+            }
+            if scenePhase == .active, account != nil {
+                await chatRuntime.start()
+            } else if scenePhase == .background {
+                chatRuntime.stop()
+            }
+        }
         .environment(\.hikingPlanningActions, planningActions)
         .task(id: AdminAccessCheck(accountID: session?.accountID, active: scenePhase == .active, retry: permissionRetry)) {
             guard scenePhase == .active else { return }

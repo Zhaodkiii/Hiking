@@ -1,0 +1,311 @@
+import AVFoundation
+import Combine
+import ImageIO
+import MapKit
+import PhotosUI
+import SwiftUI
+
+struct ChatComposer: View {
+    let room: ChatRoom
+    @Binding var reply: ChatMessage?
+    @Binding var mention: String?
+    let sent: () -> Void
+    @Environment(ChatRuntime.self) private var runtime
+    @StateObject private var probe = ChatLocationProbe()
+    @State private var presence: ChatPresenceInput?
+    @State private var preview: ChatLocPreview?
+    @State private var place: ChatPlace?
+    @State private var text = ""
+    @State private var showEmoji = false
+    @State private var showAlbum = false
+    @State private var showCamera = false
+    @State private var showPin = false
+    @State private var photo: PhotosPickerItem?
+    @State private var attachment: Data?
+    @State private var thumbnail: UIImage?
+    @State private var source = "album"
+    @State private var notice: String?
+    @State private var busy = false
+    @State private var cameraDenied = false
+    @FocusState private var focused: Bool
+
+    private var allowImage: Bool { room.capabilities.contains("image") }
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            attachments
+            HStack(alignment: .bottom, spacing: 6) {
+                Menu { tools } label: {
+                    Image(systemName: "plus.circle").font(.title2).frame(width: 39, height: 44)
+                }.accessibilityLabel("添加图片或位置")
+                TextField("发送消息", text: $text, axis: .vertical)
+                    .lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(.background, in: .rect(cornerRadius: 18))
+                    .focused($focused).accessibilityIdentifier("chat.composer")
+                Button {
+                    showEmoji.toggle()
+                    focused = !showEmoji
+                } label: {
+                    Image(systemName: showEmoji ? "keyboard" : "face.smiling")
+                        .font(.title2).frame(width: 38, height: 44)
+                }.accessibilityLabel(showEmoji ? "键盘" : "表情")
+                Button { submit() } label: {
+                    if busy { ProgressView().frame(width: 42, height: 44) }
+                    else {
+                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
+                            .frame(width: 42, height: 44)
+                    }
+                }
+                .disabled(trimmed.isEmpty && attachment == nil)
+                .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
+            }
+            if showEmoji {
+                LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
+                    ForEach(["👍","❤️","🙏","🥾","🏕️","⛰️","🌄","🧭","☀️","🌧️","❄️","💪","😂","😊","🤝","🎉","👏","👌","👋","🥳","🥶","😅","😮","🤔"], id: \.self) { emoji in
+                        Button(emoji) { text += emoji }.font(.title).frame(height: 44)
+                    }
+                }
+            }
+        }
+        .disabled(busy)
+        .padding(.horizontal, 8).padding(.vertical, 6).background(.regularMaterial)
+        .onAppear { text = runtime.draft(for: room.id) }
+        .onChange(of: text) { _, value in runtime.saveDraft(value, for: room.id) }
+        .onChange(of: focused) { _, value in if value { showEmoji = false } }
+        .onChange(of: reply?.id) { _, value in if value != nil { focused = true } }
+        .onChange(of: mention) { _, value in
+            if let value { text += "@\(value) "; mention = nil; focused = true }
+        }
+        .photosPicker(isPresented: $showAlbum, selection: $photo, matching: .images)
+        .task(id: photo) {
+            guard let selection = photo else { return }
+            busy = true
+            defer { busy = false; photo = nil }
+            do {
+                guard let data = try await selection.loadTransferable(type: Data.self) else { throw ChatFailure.image }
+                let image = try await Self.makeThumbnail(data)
+                try Task.checkCancellation()
+                guard runtime.activeRoom?.id == room.id,
+                      runtime.activeRoom?.capabilities.contains("image") == true else { throw ChatFailure.permission }
+                attachment = data
+                thumbnail = UIImage(cgImage: image)
+                source = "album"
+            } catch { if !Task.isCancelled { notice = error.localizedDescription } }
+        }
+        .onChange(of: allowImage) { _, enabled in
+            if !enabled {
+                showCamera = false
+                showAlbum = false
+                attachment = nil
+                thumbnail = nil
+                photo = nil
+            }
+        }
+        .alert("需要相机权限", isPresented: $cameraDenied) {
+            Button("取消", role: .cancel) {}
+            Button("前往设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+        } message: { Text("你可以在设置中允许相机访问，或改用相册发送图片。") }
+        .sheet(isPresented: $showCamera) {
+            SystemImagePicker(source: .camera, onCancel: { showCamera = false }) { image in
+                showCamera = false
+                guard runtime.activeRoom?.id == room.id,
+                      runtime.activeRoom?.capabilities.contains("image") == true,
+                      let data = image.jpegData(compressionQuality: 0.88) else {
+                    notice = ChatFailure.image.localizedDescription
+                    return
+                }
+                attachment = data
+                thumbnail = image
+                source = "camera"
+            }.ignoresSafeArea()
+        }
+        .sheet(isPresented: $showPin) {
+            if let route = room.team?.routeVersionId {
+                ChatPinPicker(route: route) { submit(pin: $0) }
+            }
+        }
+        .chatNotice($notice)
+    }
+
+    @ViewBuilder private var attachments: some View {
+        if let reply {
+            chip("回复 " + (reply.author?.name ?? "") + " · " + reply.shortText, symbol: "arrowshape.turn.up.left") {
+                self.reply = nil
+            }
+        }
+        if attachment != nil {
+            HStack {
+                if let thumbnail {
+                    Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 64, height: 64)
+                        .clipShape(.rect(cornerRadius: 8))
+                }
+                chip("确认发送后上传", symbol: "photo") { attachment = nil; thumbnail = nil }
+            }
+        }
+        if let place { chip("提到 " + place.name, symbol: "mappin") { self.place = nil } }
+        if let presence {
+            let status = ["onsite": "现场", "offsite": "场外"][presence.identity] ?? "位置未知"
+            chip("本条身份 · " + status, symbol: "location") { self.presence = nil; preview = nil }
+        }
+        if let preview {
+            chip("将附带大致位置 · " + preview.label, symbol: "location.circle") { self.preview = nil }
+        }
+    }
+
+    private func chip(_ title: String, symbol: String, remove: @escaping () -> Void) -> some View {
+        HStack {
+            Label(title, systemImage: symbol).font(.footnote).lineLimit(2)
+            Spacer()
+            Button("移除", systemImage: "xmark.circle.fill", action: remove).labelStyle(.iconOnly)
+        }.padding(.horizontal, 6)
+    }
+
+    @ViewBuilder private var tools: some View {
+        if allowImage {
+            Button("照片", systemImage: "photo") { showAlbum = true }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("拍照", systemImage: "camera") {
+                    Task {
+                        let permitted = await AVCaptureDevice.requestAccess(for: .video)
+                        guard runtime.activeRoom?.id == room.id,
+                              runtime.activeRoom?.capabilities.contains("image") == true else { return }
+                        if permitted { showCamera = true } else { cameraDenied = true }
+                    }
+                }
+            }
+        }
+        if room.type == "destination" {
+            if let places = room.places, !places.isEmpty {
+                Menu("提到地点", systemImage: "mappin.and.ellipse") {
+                    ForEach(places) { item in Button(item.name) { place = item } }
+                }
+            }
+            Button("标记本条现场或场外身份", systemImage: "location") { locate(false) }
+            Button("预览本条大致位置", systemImage: "location.circle") { locate(true) }
+        }
+        if room.chatHasPinTool {
+            Button("发送静态位置卡", systemImage: "mappin.circle") { showPin = true }
+                .disabled(attachment != nil || !trimmed.isEmpty)
+        }
+    }
+
+    /// Generate only a small, oriented preview. The send queue encodes the upload
+    /// after the user confirms, so selecting a photo does not create a remote file.
+    @concurrent private static func makeThumbnail(_ data: Data) async throws -> CGImage {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 192]
+        guard let image = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(image) == 1,
+              let preview = CGImageSourceCreateThumbnailAtIndex(image, 0, options as CFDictionary)
+        else { throw ChatFailure.image }
+        return preview
+    }
+
+    private func locate(_ attach: Bool) {
+        busy = true
+        presence = nil
+        preview = nil
+        Task {
+            defer { busy = false }
+            do {
+                presence = try await probe.prepare(room: room, runtime: runtime)
+                if attach { preview = try await probe.preview(room: room, runtime: runtime) }
+            } catch { notice = error.localizedDescription }
+        }
+    }
+
+    private func submit(pin: ChatPin? = nil) {
+        guard !busy, room.id == runtime.activeRoom?.id else { return }
+        guard trimmed.count <= 500, trimmed.utf8.count <= 8192,
+              trimmed.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count <= 8,
+              !trimmed.contains("\0") else {
+            notice = "每条消息最多 500 个字符、8 行和 8192 字节，请精简后重试。"
+            return
+        }
+        if let sampled = ChatDate.parse(presence?.sampledAt), -sampled.timeIntervalSinceNow > 60 {
+            notice = "现场身份已过期，请重新获取或移除。"
+            return
+        }
+        if let preview, (ChatDate.parse(preview.expiresAt) ?? .distantPast) <= Date() {
+            notice = "位置预览已过期，请重新预览或移除位置。"
+            return
+        }
+        let kind = pin != nil ? "team_pin" : attachment == nil ? "text" : trimmed.isEmpty ? "image" : "image_text"
+        let publicRoom = room.type == "destination"
+        let metadata = ChatSend(clientMessageId: UUID().uuidString, kind: kind,
+            body: trimmed.isEmpty ? nil : trimmed, pin: pin, replyToId: reply?.id,
+            topicPlaceId: place?.id,
+            presenceSnapshot: publicRoom ? (presence ?? ChatPresenceInput(identity: "unknown")) : nil,
+            location: publicRoom ? ChatLocationInput(state: preview == nil ? "omitted" : "attached",
+                                                      previewId: preview?.previewId) : nil)
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                guard room.id == runtime.activeRoom?.id, runtime.activeRoom?.chatAllowsSend == true else {
+                    throw ChatFailure.stale
+                }
+                if let attachment {
+                    guard allowImage else { throw ChatFailure.permission }
+                    try await runtime.sendImage(attachment, source: source, metadata: metadata)
+                } else {
+                    try await runtime.send(metadata)
+                }
+                text = ""
+                runtime.saveDraft("", for: room.id)
+                reply = nil
+                attachment = nil
+                thumbnail = nil
+                preview = nil
+                presence = nil
+                place = nil
+                sent()
+            } catch { notice = error.localizedDescription }
+        }
+    }
+}
+
+private struct ChatPinPicker: View {
+    let route: String
+    let send: (ChatPin) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: CLLocationCoordinate2D?
+    @State private var label = ""
+
+    var body: some View {
+        NavigationStack {
+            MapReader { reader in
+                Map(initialPosition: .userLocation(fallback: .automatic)) {
+                    if let selected { Marker(label.isEmpty ? "集合点" : label, coordinate: selected) }
+                }
+                .onTapGesture { point in selected = reader.convert(point, from: .local) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading) {
+                    Text("轻点地图选点。发送后，队员可以在历史消息中查看该精确坐标。").font(.footnote)
+                    TextField("位置名称", text: $label).textFieldStyle(.roundedBorder)
+                    if label.unicodeScalars.count > 128 {
+                        Text("位置名称过长").font(.caption).foregroundStyle(.red)
+                    }
+                }.padding().background(.regularMaterial)
+            }
+            .navigationTitle("静态位置卡").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("发送") {
+                        guard let selected else { return }
+                        send(ChatPin(source: "manual", point: .init(lon: selected.longitude, lat: selected.latitude),
+                                     label: label.isEmpty ? "集合点" : label, sampledAt: Date().ISO8601Format(),
+                                     routeVersionId: route))
+                        dismiss()
+                    }.disabled(selected == nil || label.unicodeScalars.count > 128)
+                }
+            }
+        }
+    }
+}

@@ -25,11 +25,9 @@ struct URLSessionNetworkTransport: SupportNetworkTransport {
     func send(_ urlRequest: URLRequest) async throws -> SupportTransportResponse {
         let request = urlRequest
         let method = request.httpMethod ?? "GET"
-        let urlForLog = NetworkLogSanitizer.loggableURL(request.url)
-        let requestId = request.value(forHTTPHeaderField: "X-Request-ID") ?? "-"
-
-        let requestHeaders = NetworkLogSanitizer.headersPreview(request.allHTTPHeaderFields)
-        let requestBody = NetworkLogSanitizer.bodyFullUTF8(data: request.httpBody, contentType: request.value(forHTTPHeaderField: "Content-Type"))
+        let privateRoute = NetworkLogSanitizer.privateRoute(request.url)
+        let urlForLog = privateRoute ?? NetworkLogSanitizer.loggableURL(request.url)
+        let requestId = privateRoute == nil ? (request.value(forHTTPHeaderField: "X-Request-ID") ?? "-") : "-"
 
         logger.info(
             SupportNetworkingStrings.HTTPClient.outbound(
@@ -39,10 +37,15 @@ struct URLSessionNetworkTransport: SupportNetworkTransport {
             ),
             module: .network
         )
-        logger.info(
-            SupportNetworkingStrings.HTTPClient.outboundRaw(headers: requestHeaders, body: requestBody),
-            module: .network
-        )
+        if privateRoute == nil {
+            let requestHeaders = NetworkLogSanitizer.headersPreview(request.allHTTPHeaderFields)
+            let requestBody = NetworkLogSanitizer.bodyFullUTF8(
+                data: request.httpBody, contentType: request.value(forHTTPHeaderField: "Content-Type"))
+            logger.info(
+                SupportNetworkingStrings.HTTPClient.outboundRaw(headers: requestHeaders, body: requestBody),
+                module: .network
+            )
+        }
 
         let roundTripStart = Date()
         do {
@@ -52,12 +55,6 @@ struct URLSessionNetworkTransport: SupportNetworkTransport {
             }
             let cost = Date().timeIntervalSince(roundTripStart)
             let responseByteCount = data.count
-            let responseHeaders = NetworkLogSanitizer.headersPreview(httpResponse.allHeaderFields)
-            let responseBody = NetworkLogSanitizer.bodyFullUTF8(
-                data: data,
-                contentType: httpResponse.value(forHTTPHeaderField: "Content-Type")
-            )
-
             logger.info(
                 SupportNetworkingStrings.HTTPClient.inbound(
                     method: method,
@@ -69,18 +66,26 @@ struct URLSessionNetworkTransport: SupportNetworkTransport {
                 ),
                 module: .network
             )
-            logger.verbose(
-                SupportNetworkingStrings.HTTPClient.inboundRaw(
-                    method: method,
-                    url: urlForLog,
-                    requestId: requestId,
-                    statusCode: httpResponse.statusCode,
-                    cost: cost,
-                    headers: responseHeaders,
-                    body: responseBody
-                ),
-                module: .network
-            )
+            if privateRoute == nil {
+                let responseHeaders = NetworkLogSanitizer.headersPreview(httpResponse.allHeaderFields)
+                let responseBody = NetworkLogSanitizer.bodyFullUTF8(
+                    data: data,
+                    contentType: httpResponse.value(forHTTPHeaderField: "Content-Type")
+                )
+
+                logger.verbose(
+                    SupportNetworkingStrings.HTTPClient.inboundRaw(
+                        method: method,
+                        url: urlForLog,
+                        requestId: requestId,
+                        statusCode: httpResponse.statusCode,
+                        cost: cost,
+                        headers: responseHeaders,
+                        body: responseBody
+                    ),
+                    module: .network
+                )
+            }
             return SupportTransportResponse(data: data, httpResponse: httpResponse)
         } catch let urlError as URLError {
             logger.warning(
@@ -97,7 +102,7 @@ struct URLSessionNetworkTransport: SupportNetworkTransport {
                 SupportNetworkingStrings.HTTPClient.failedRequest(
                     method: method,
                     url: urlForLog,
-                    reason: error.localizedDescription
+                    reason: privateRoute == nil ? error.localizedDescription : "request failed"
                 ),
                 module: .network
             )
@@ -108,7 +113,17 @@ struct URLSessionNetworkTransport: SupportNetworkTransport {
 
 // MARK: - 日志用 URL / 头 / 体
 
-private enum NetworkLogSanitizer {
+enum NetworkLogSanitizer {
+    /// Never construct raw log strings for token refresh, chat payloads or signed objects.
+    static func privateRoute(_ url: URL?) -> String? {
+        guard let url else { return "<unknown>" }
+        let path = url.pathComponents.map { $0.lowercased() }
+        if path.contains("auth") { return "/auth/…" }
+        if path.contains("map-chat") { return "/map-chat/…" }
+        if url.host?.lowercased().hasSuffix(".aliyuncs.com") == true { return "/oss/…" }
+        return nil
+    }
+
     static func loggableURL(_ url: URL?) -> String {
         guard let url else { return "-" }
         var path = url.path

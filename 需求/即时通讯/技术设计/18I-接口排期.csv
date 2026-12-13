@@ -1,0 +1,69 @@
+﻿首次交付,operationId,方法,路径,用途,请求体,查询参数,响应 data,成功状态,消费端,服务端状态,消费端状态,联调状态,负责人,证据或缺陷
+IM-02,discoverRooms,GET,/api/v1/hiking/map-chat/rooms/,地点群发现，bbox、destination_id、q 三选一,—,bbox?:s destination_id?:u q?:s cursor?:s limit?:max20,DiscoveryPage,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-02,getRoom,GET,/api/v1/hiking/map-chat/rooms/{room_id}/,会话详情与有效权限,—,—,Room,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/401/404
+IM-02,inbox,GET,/api/v1/hiking/map-chat/inbox/,当前用户会话列表及角标,—,type?:destination／team／direct folder?:main／requests cursor?:s limit?:max50,Inbox,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-02,history,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,按发布时间归日，按发布序取页,—,day?:day place_id?:u media_only?:b author_scope?:all／mine／replies cursor?:s limit?:max50,History,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/403/404
+IM-02,messageContext,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/context/,获取有权读取的消息上下文,—,before?:max50 after?:max50,Context,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-03,setThread,PATCH,/api/v1/hiking/map-chat/rooms/{room_id}/me/,推进已读、静音、置顶、关注和隐藏,SetThreadBody,—,Thread,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-03,send,POST,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,受理消息，地点群须带身份与位置状态,Send,—,Receipt,200 201 202,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/201/202/400/403/409/422/503
+IM-03,lookupReceipt,GET,/api/v1/hiking/map-chat/rooms/{room_id}/receipts/{client_message_id}/,查本人回执，未受理返回 404,—,—,Receipt,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-03,withdraw,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/,取消待审或撤回本人消息,—,—,Receipt,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/404
+IM-03,events,GET,/api/v1/hiking/map-chat/rooms/{room_id}/events/,断线追补，after 不含，through 包含,—,after:seq through?:seq visibility_revision:i limit?:max200,Events,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/400/410
+IM-03,ticket,POST,/api/v1/hiking/map-chat/realtime-tickets/,签发单次本人连接票据，可绑定当前房,TicketBody,—,Ticket,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-03,react,PUT,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/{key}/,设置或移除本人的白名单表态,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-03,unreact,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/{key}/,设置或移除本人的白名单表态,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-04,allocateMedia,POST,/api/v1/hiking/map-chat/rooms/{room_id}/media/,申请单对象 PUT 授权,AllocateMediaBody,—,Media,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-04,mediaStatus,GET,/api/v1/hiking/map-chat/media/{media_id}/,查处理状态,—,—,Media,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-04,renewMedia,POST,/api/v1/hiking/map-chat/media/{media_id}/renew/,确认未到达后续签,—,—,Media,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-04,completeMedia,POST,/api/v1/hiking/map-chat/media/{media_id}/complete/,声明上传结束并触发校验,CompleteMediaBody,—,Media,200 202,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 202
+IM-04,abortMedia,DELETE,/api/v1/hiking/map-chat/media/{media_id}/,删除未绑定媒体,—,—,Media,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-04,getLink,POST,/api/v1/hiking/map-chat/media/{media_id}/access/,授权读取处理后图片,GetLinkBody,—,Link,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-04,batchLinks,POST,/api/v1/hiking/map-chat/media/access-batch/,按项鉴权，最多 20 张缩略图,BatchLinksBody,—,Links,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,card,GET,/api/v1/hiking/map-chat/rooms/{room_id}/authors/{author_id}/card/,从合法房间来源签发名片,—,—,Card,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,direct,POST,/api/v1/hiking/map-chat/direct/,打开或复用双人会话,DirectInput,—,Room,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/403
+IM-05,friends,GET,/api/v1/hiking/map-chat/friends/,读取好友,—,cursor?:s limit?:max50,FriendPage,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,deleteFriend,DELETE,/api/v1/hiking/map-chat/friends/{contact_id}/,解除双方关系，不清额度,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,requests,GET,/api/v1/hiking/map-chat/friend-requests/,申请收件箱与发件箱,—,direction:incoming／outgoing cursor?:s limit?:max50,RequestPage,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,requestFriend,POST,/api/v1/hiking/map-chat/friend-requests/,提交固定申请卡,RequestFriendBody,—,Request,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,resolveFriend,POST,/api/v1/hiking/map-chat/friend-requests/{request_id}/resolve/,双方按角色处理申请,ResolveFriendBody,—,Request,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,listBlocks,GET,/api/v1/hiking/map-chat/me/blocks/,本人的屏蔽或拉黑列表,—,cursor?:s limit?:max50,RelationPage,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,createBlocks,POST,/api/v1/hiking/map-chat/me/blocks/,屏蔽群消息或拉黑联系,CreateBlocksBody,—,Relation,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,removeBlocks,DELETE,/api/v1/hiking/map-chat/me/blocks/{relation_id}/,解除本人限制,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,listDenies,GET,/api/v1/hiking/map-chat/me/denies/,本人的屏蔽或拉黑列表,—,cursor?:s limit?:max50,RelationPage,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,createDenies,POST,/api/v1/hiking/map-chat/me/denies/,屏蔽群消息或拉黑联系,CreateDeniesBody,—,Relation,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,removeDenies,DELETE,/api/v1/hiking/map-chat/me/denies/{relation_id}/,解除本人限制,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,contactPrefs,GET,/api/v1/hiking/map-chat/me/contact-settings/,读取联系设置,—,—,Prefs,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,updatePrefs,PATCH,/api/v1/hiking/map-chat/me/contact-settings/,修改接收权限,UpdatePrefsBody,—,Prefs,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,report,POST,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reports/,举报可见消息,ReportBody,—,Case,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,cases,GET,/api/v1/hiking/map-chat/me/cases/,本人案件进度,—,cursor?:s limit?:max50,CasePage,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-05,appeal,POST,/api/v1/hiking/map-chat/me/appeals/,提交申诉,AppealBody,—,Case,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/409
+IM-05,adminRooms,GET,/api/admin/v1/map-chat/rooms/,管理端按授权范围查询rooms,—,region?:s state?:s cursor?:s limit?:max50,AdminRoomPage,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/403
+IM-05,adminCases,GET,/api/admin/v1/map-chat/cases/,管理端按授权范围查询cases,—,state?:s cursor?:s limit?:max50,AdminCasePage,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/403
+IM-05,adminAudits,GET,/api/admin/v1/map-chat/audits/,管理端按授权范围查询audits,—,subject_id?:u cursor?:s limit?:max50,AuditPage,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/403
+IM-05,configure,PATCH,/api/admin/v1/map-chat/rooms/{room_id}/,调整地点群能力,ConfigureBody,—,AdminRoom,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/403/404/409
+IM-05,previewRoom,POST,/api/admin/v1/map-chat/rooms/{room_id}/preview/,查看影响范围,PreviewRoomBody,—,ChangePreview,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200
+IM-05,resume,POST,/api/admin/v1/map-chat/rooms/{room_id}/resume/,复核后恢复群,ResumeBody,—,AdminRoom,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/409
+IM-05,placeCreate,POST,/api/admin/v1/map-chat/rooms/{room_id}/places/,新建地标,PlaceCreateBody,—,AdminPlace,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/422
+IM-05,placeUpdate,PATCH,/api/admin/v1/map-chat/places/{place_id}/,修改地标,PlaceUpdateBody,—,AdminPlace,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/409
+IM-05,claim,POST,/api/admin/v1/map-chat/cases/{case_id}/claim/,领取案件,ClaimBody,—,AdminCase,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200
+IM-05,resolve,POST,/api/admin/v1/map-chat/cases/{case_id}/resolve/,作出处置或复核,ResolveBody,—,AdminCase,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200/403
+IM-05,restrict,POST,/api/admin/v1/map-chat/restrictions/,按工单限制用户,RestrictBody,—,Restriction,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200
+IM-05,revoke,POST,/api/admin/v1/map-chat/restrictions/{restriction_id}/revoke/,撤销处罚,RevokeBody,—,Restriction,200,运营后台,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + 运营后台,18J · verify_map_chat.py · HTTP 200
+IM-06,teamRoom,GET,/api/v1/hiking/map-chat/teams/{plan_id}/room/,按计划定位群聊,—,—,Room,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-06,teamStart,POST,/api/v1/hiking/map-chat/teams/{plan_id}/live/,开始独立共享会话,TeamStartBody,—,Session,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-06,teamUpdate,PUT,/api/v1/hiking/map-chat/teams/{plan_id}/live/{session_id}/,拒绝过期、乱序和失效会话,TeamUpdateBody,—,Accepted,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/409
+IM-06,teamStop,DELETE,/api/v1/hiking/map-chat/teams/{plan_id}/live/{session_id}/,仅撤销这个共享会话,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-06,positions,GET,/api/v1/hiking/map-chat/teams/{plan_id}/positions/,核验后按人过滤队伍实时点,—,—,Positions,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/403
+IM-07,presence,GET,/api/v1/hiking/map-chat/rooms/{room_id}/presence/,公开人数档和固定分区,—,batch?:s,Distribution,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,previewLocation,POST,/api/v1/hiking/map-chat/rooms/{room_id}/location-preview/,本条位置预览，绑定房间和用户,PreviewLocationBody,—,LocPreview,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/400/422
+IM-07,removeLocation,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/location/,清除位置与现场标签,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,cleanupPreview,GET,/api/v1/hiking/map-chat/me/location-cleanups/preview/,清理范围与确认凭据,—,room_id?:u,CleanupPreview,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,startCleanup,POST,/api/v1/hiking/map-chat/me/location-cleanups/,激活隐藏水位并异步清除,StartCleanupBody,—,Cleanup,200 202,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 202
+IM-07,cleanupStatus,GET,/api/v1/hiking/map-chat/me/location-cleanups/{job_id}/,位置清理进度,—,—,Cleanup,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,anonymousStart,POST,/api/v1/hiking/map-chat/presence/sessions/,开始独立共享会话,AnonymousStartBody,—,Session,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,anonymousUpdate,PUT,/api/v1/hiking/map-chat/presence/sessions/{session_id}/,拒绝过期、乱序和失效会话,AnonymousUpdateBody,—,Accepted,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,anonymousStop,DELETE,/api/v1/hiking/map-chat/presence/sessions/{session_id}/,仅撤销这个共享会话,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,avatarStart,POST,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/,开始独立共享会话,AvatarStartBody,—,Session,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200
+IM-07,avatars,GET,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/,当前可见头像快照，交由 MapKit 聚合,—,—,Avatars,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/403
+IM-07,avatarUpdate,PUT,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/{session_id}/,拒绝过期、乱序和失效会话,AvatarUpdateBody,—,Accepted,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/409
+IM-07,avatarStop,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/{session_id}/,仅撤销这个共享会话,—,—,Ack,200,iOS,已实现，隔离测试通过,已接入，构建通过,待环境联调,服务端 + iOS,18J · verify_map_chat.py · HTTP 200/404

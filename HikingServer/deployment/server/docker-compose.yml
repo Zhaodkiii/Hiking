@@ -148,3 +148,41 @@ services:
       DJANGO_PORT: ${DJANGO_PORT:-12026}
       FRONTEND_PORT: ${FRONTEND_PORT:-12018}
       NGINX_ENVSUBST_FILTER: ^(DJANGO_PORT|FRONTEND_PORT)$
+  im_asgi:
+    profiles: ["im"]
+    image: localhost/traveldiary-backend:latest
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - ./.deploy.env
+    environment:
+      DB_HOST: ${DB_HOST:-127.0.0.1}
+      DB_PORT: ${DB_PORT:-3306}
+      REDIS_HOST: ${REDIS_HOST:-127.0.0.1}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      LOG_ROOT: /app/logs
+    command:
+      - uvicorn
+      - hiking_server.asgi:application
+      - --host=127.0.0.1
+      - --port=${IM_ASGI_PORT:-12027}
+      - --ws-max-size=65536
+      - --ws-max-queue=32
+      - --no-access-log
+      - --lifespan=off
+    volumes:
+      - ./shared/logs:/app/logs
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'curl -fsS -H "X-Forwarded-Proto: https" http://127.0.0.1:${IM_ASGI_PORT:-12027}/health/ >/dev/null'
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    cpus: '0.60'
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: '3'

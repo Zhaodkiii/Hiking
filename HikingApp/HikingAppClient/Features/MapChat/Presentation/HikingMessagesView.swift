@@ -1,56 +1,249 @@
 import SwiftUI
 
 struct HikingMessagesView: View {
+    @Environment(ChatRuntime.self) private var runtime
     let planning: HikingPlanningActions
     let signIn: () -> Void
 
-    private enum Category: String, CaseIterable {
-        case all = "全部", destination = "地点", team = "队伍", direct = "私聊"
-
-        var title: String {
-            switch self {
-            case .all: "暂无对话"
-            case .destination: "暂无地点群聊"
-            case .team: "暂无队伍群聊"
-            case .direct: "暂无私聊"
-            }
-        }
-    }
-
-    @State private var category = Category.all
-
     var body: some View {
-        List {
-            if let api = planning.api, api.accountID != nil {
-                Section {
-                    NavigationLink {
-                        HikingPlanNoticesView(api: api, onStart: planning.start, onSignIn: signIn)
-                    } label: {
-                        Label("行程通知", systemImage: "bell")
+        Group {
+            if let api = planning.api, let account = api.accountID {
+                if runtime.disabled {
+                    List {
+                        NavigationLink("行程通知") {
+                            HikingPlanNoticesView(api: api, onStart: planning.start, onSignIn: signIn)
+                        }
+                        ContentUnavailableView {
+                            Label("聊天服务暂未开放", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+                        } description: {
+                            Text("已暂停自动连接，服务恢复后可手动重试。")
+                        } actions: {
+                            Button("重新连接") { Task { await runtime.retryService() } }
+                        }
                     }
-                    .accessibilityIdentifier("messages.planNotices")
-                }
-                Section {
-                    Picker("会话类型", selection: $category) {
-                        ForEach(Category.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                } else {
+                    ChatInboxList {
+                        NavigationLink {
+                            HikingPlanNoticesView(api: api, onStart: planning.start, onSignIn: signIn)
+                        } label: {
+                            Label("行程通知", systemImage: "bell")
+                        }
+                        .accessibilityIdentifier("messages.planNotices")
                     }
-                    .pickerStyle(.segmented)
-                    .listRowSeparator(.hidden)
-                    ContentUnavailableView(category.title, systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("聊天服务尚未开放"))
+                    .id(account)
                 }
             } else {
                 ContentUnavailableView {
                     Label("登录后查看消息", systemImage: "bubble.left.and.bubble.right")
                 } description: {
-                    Text("查看行程通知和同行申请进展。")
+                    Text("查看行程通知、同行申请和聊天消息。")
                 } actions: {
                     Button("登录", action: signIn).buttonStyle(.borderedProminent)
+                    NavigationLink("寻找地点聊天室") { ChatRoomDiscovery() }
                 }
             }
         }
         .navigationTitle("消息")
         .navigationBarTitleDisplayMode(.large)
         .accessibilityIdentifier("messages.inbox")
+    }
+}
+
+private struct ChatInboxList<Notices: View>: View {
+    @ViewBuilder var notices: () -> Notices
+    @Environment(ChatRuntime.self) private var runtime
+    @State private var category = "all"
+    @State private var search = ""
+    @State private var notice: String?
+    @State private var requests = ChatPages<ChatThread>()
+    @State private var invitations = ChatPages<ChatRequest>()
+    @State private var refreshing = false
+    @State private var refreshID = UUID()
+
+    private var rows: [ChatThread] {
+        runtime.threads.filter { $0.matches(category, search: search) }
+    }
+
+    var body: some View {
+        List {
+            if search.isEmpty {
+                Section {
+                    NavigationLink {
+                        ChatRoomDiscovery()
+                    } label: {
+                        Label("寻找地点聊天室", systemImage: "map")
+                    }
+                    notices()
+                    if invitations.items.contains(where: { $0.state == "pending" }) {
+                        NavigationLink { ChatContacts() } label: {
+                            Label("新的好友申请", systemImage: "person.badge.plus")
+                        }
+                    }
+                    if !requests.items.isEmpty {
+                        NavigationLink {
+                            ChatMessageRequests()
+                        } label: {
+                            Label("陌生人消息", systemImage: "tray")
+                                .badge(requests.items.reduce(0) { $0 + $1.unread })
+                        }
+                    }
+                }
+            }
+            Section {
+                Picker("会话类型", selection: $category) {
+                    Text("全部").tag("all")
+                    Text("地点").tag("destination")
+                    Text("队伍").tag("team")
+                    Text("私聊").tag("direct")
+                }
+                .pickerStyle(.segmented).listRowSeparator(.hidden)
+                if rows.isEmpty {
+                    if refreshing { ProgressView().frame(maxWidth: .infinity) }
+                    else {
+                        ContentUnavailableView(search.isEmpty ? "暂无对话" : "未找到相关会话",
+                                               systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("可从地点、行程或联系人开始聊天。"))
+                    }
+                }
+                ForEach(rows) { thread in
+                    ChatThreadRow(thread: thread) { await refresh() }
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { ChatContacts() } label: {
+                    Label("联系人", systemImage: "person.2")
+                }.accessibilityIdentifier("messages.contacts")
+            }
+        }
+        .searchable(text: $search, prompt: "搜索会话名称")
+        .task { await refresh(ifStale: true) }
+        .onChange(of: runtime.updateRevision) {
+            Task { await refresh(loadInbox: false) }
+        }
+        .refreshable { await refresh() }
+        .chatNotice($notice)
+    }
+
+    private func refresh(loadInbox: Bool = true, ifStale: Bool = false) async {
+        let id = UUID()
+        refreshID = id
+        refreshing = true
+        defer { if refreshID == id { refreshing = false } }
+        if loadInbox {
+            do { try await runtime.refreshThreads(ifStale: ifStale) }
+            catch { if !Task.isCancelled, refreshID == id { notice = error.localizedDescription } }
+        }
+        // Count unread requests on all pages, and stop scanning invitations once
+        // the first pending request is found. Never mix overlapping refreshes.
+        var more = false
+        repeat {
+            guard !runtime.disabled, refreshID == id, !Task.isCancelled else { return }
+            await requests.load(runtime.api, "inbox/", query: ["folder": "requests", "limit": "50"], more: more)
+            more = true
+        } while requests.cursor != nil && requests.errorMessage == nil
+        more = false
+        repeat {
+            guard !runtime.disabled, refreshID == id, !Task.isCancelled else { return }
+            await invitations.load(runtime.api, "friend-requests/",
+                                   query: ["direction": "incoming", "limit": "50"], more: more)
+            more = true
+        } while invitations.cursor != nil && invitations.errorMessage == nil
+            && !invitations.items.contains(where: { $0.state == "pending" })
+    }
+}
+
+struct ChatMessageRequests: View {
+    @Environment(ChatRuntime.self) private var runtime
+    @State private var requests = ChatPages<ChatThread>()
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(requests.items) { thread in
+                    ChatThreadRow(thread: thread) { await refresh(false) }
+                }
+                ChatPageFooter(pages: requests, reload: refresh)
+            } footer: {
+                Text("陌生人图片默认折叠。加为好友前，每人最多发送 3 条消息。")
+            }
+        }
+        .navigationTitle("陌生人消息")
+        .overlay {
+            if requests.items.isEmpty && !requests.loading && requests.errorMessage == nil {
+                ContentUnavailableView("暂无陌生人消息", systemImage: "tray")
+            }
+        }
+        .task { await refresh(false) }
+        .refreshable { await refresh(false) }
+    }
+
+    private func refresh(_ more: Bool) async {
+        await requests.load(runtime.api, "inbox/", query: ["folder": "requests"], more: more)
+    }
+}
+
+private struct ChatThreadRow: View {
+    let thread: ChatThread
+    let reload: () async -> Void
+    @Environment(ChatRuntime.self) private var runtime
+    @State private var notice: String?
+
+    private var symbol: String {
+        switch thread.type {
+        case "destination": "mountain.2.fill"
+        case "team": "figure.hiking"
+        default: "person.fill"
+        }
+    }
+
+    var body: some View {
+        let draft = runtime.draft(for: thread.id)
+        NavigationLink { HikingChatConversation(roomID: thread.id) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.title3).foregroundStyle(.tint)
+                    .frame(width: 46, height: 46).background(.tint.opacity(0.12), in: .circle)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(thread.title).font(.headline).lineLimit(1)
+                        if thread.pinned { Image(systemName: "pin.fill").font(.caption) }
+                        Spacer()
+                        Text(ChatDate.display(thread.latestAt, compact: true)).font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text(draft.isEmpty ? (thread.preview ?? "暂无消息") : "[草稿] " + draft)
+                            .font(.subheadline).lineLimit(1).foregroundStyle(.secondary)
+                        Spacer()
+                        if thread.muted { Image(systemName: "bell.slash").foregroundStyle(.secondary) }
+                        if thread.unread > 0 {
+                            Text(thread.unread > 99 ? "99+" : String(thread.unread))
+                                .font(.caption.bold()).foregroundStyle(.white)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(thread.muted ? Color.secondary : .red, in: .capsule)
+                        }
+                    }
+                }
+            }.padding(.vertical, 4)
+        }
+        .contextMenu {
+            Button(thread.pinned ? "取消置顶" : "置顶") { change(.init(pinned: !thread.pinned)) }
+            Button(thread.muted ? "恢复提醒" : "免打扰") { change(.init(muted: !thread.muted)) }
+            if thread.type == "destination" {
+                Button(thread.followed ? "取消关注" : "关注") { change(.init(followed: !thread.followed)) }
+            }
+            Button("移出列表", role: .destructive) { change(.init(hide: true)) }
+        }
+        .chatNotice($notice)
+    }
+
+    private func change(_ body: ChatSetThreadBody) {
+        Task {
+            do {
+                let _: ChatThread = try await runtime.api.patch("rooms/\(thread.id)/me/", body: body)
+                await reload()
+            } catch { notice = error.localizedDescription }
+        }
     }
 }
