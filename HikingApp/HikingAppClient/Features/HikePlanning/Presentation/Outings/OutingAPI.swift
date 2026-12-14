@@ -40,15 +40,21 @@ struct OutingDay: Decodable {
     struct Face: Decodable { let initial: String; let avatarUrl: String? }
     let faces: [Face]?
     let mine: Bool
+    struct Membership: Decodable, Identifiable {
+        let id, title: String
+        let size: Int
+        let organizer: Bool
+    }
+    var myTeams: [Membership]? = nil
 }
 
-struct OutingPerson: Decodable, Identifiable {
+nonisolated struct OutingPerson: Codable, Identifiable, Hashable, Sendable {
     let id, day, name, destinationId, destination, note: String
     let routeId, route, departure, avatarUrl: String?
     let mine, invites, visible: Bool
     let revision: Int
-    var place: OutingPlace { .init(id: destinationId, name: destination) }
-    var date: Date { OutingClock.wire.date(from: day) ?? OutingClock.today }
+    @MainActor var place: OutingPlace { .init(id: destinationId, name: destination) }
+    @MainActor var date: Date { OutingClock.wire.date(from: day) ?? OutingClock.today }
 }
 
 struct OutingData: Decodable {
@@ -145,24 +151,11 @@ struct OutingSegments: View {
     let second: String
     @Binding var selection: Bool
     var body: some View {
-        HStack(spacing: 0) {
-            segment(first, false)
-            segment(second, true)
+        Picker("切换视图", selection: $selection) {
+            Text(first).tag(false)
+            Text(second).tag(true)
         }
-        .padding(2)
-        .background(Color(uiColor: .secondarySystemFill), in: Capsule())
-    }
-
-    private func segment(_ text: String, _ value: Bool) -> some View {
-        Button { selection = value } label: {
-            Text(text).font(.subheadline.weight(selection == value ? .bold : .regular))
-                .lineLimit(1).minimumScaleFactor(0.75)
-                .foregroundStyle(selection == value ? HikingHomeColor.ink : Color.secondary)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .background(selection == value ? HikingHomeColor.moss : .clear, in: Capsule())
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selection == value ? .isSelected : [])
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 }

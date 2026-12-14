@@ -355,6 +355,7 @@ nonisolated struct ChatLocPreview: Codable, Hashable, Sendable {
 }
 
 nonisolated struct ChatAvatar: Codable, Hashable, Sendable, Identifiable {
+    var outing: OutingPerson? = nil
     var sessionId: String
     var author: ChatAuthor
     var areaKey: String

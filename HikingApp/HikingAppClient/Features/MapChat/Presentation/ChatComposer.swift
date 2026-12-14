@@ -10,6 +10,7 @@ struct ChatComposer: View {
     let sharing: ChatPublicShare
     @Binding var reply: ChatMessage?
     @Binding var mention: String?
+    var mapControls: LiveMapChatControls? = nil
     let sent: () -> Void
     @Environment(ChatRuntime.self) private var runtime
     @StateObject private var probe = ChatLocationProbe()
@@ -33,30 +34,64 @@ struct ChatComposer: View {
     private var allowImage: Bool { room.capabilities.contains("image") }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var placeholder: String {
+        mapControls != nil || room.type == "destination" ? "说点什么…" : "发到" + room.title + "…"
+    }
+
+    private var editingMap: Bool {
+        focused || attachment != nil || place != nil || preview != nil || presence != nil
+    }
+
     private var controls: some View {
-        GlassEffectContainer(spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Menu { tools } label: {
-                    Label("添加图片或位置", systemImage: "plus")
+        let isMap = mapControls != nil
+        return GlassEffectContainer(spacing: 6) {
+            HStack(spacing: isMap ? 10 : 7) {
+                if !isMap || editingMap {
+                    Menu { tools } label: {
+                        Label("添加图片或位置", systemImage: "plus")
+                    }
+                    .buttonStyle(.glass)
                 }
-                .buttonStyle(.glass)
-                TextField("发到" + room.title + "…", text: $text, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...5)
-                    .focused($focused)
-                    .accessibilityIdentifier("chat.composer")
-                Button(showEmoji ? "键盘" : "表情", systemImage: showEmoji ? "keyboard" : "face.smiling") {
-                    showEmoji.toggle()
-                    focused = !showEmoji
+                HStack(spacing: 4) {
+                    TextField(placeholder, text: $text,
+                              prompt: Text(placeholder).foregroundStyle(Color.secondary), axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...(isMap ? 3 : 5))
+                        .focused($focused)
+                        .accessibilityIdentifier("chat.composer")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture { focused = true }
+                    if !isMap {
+                        Button(showEmoji ? "键盘" : "表情", systemImage: showEmoji ? "keyboard" : "face.smiling") {
+                            showEmoji.toggle()
+                            focused = !showEmoji
+                        }
+                        .buttonStyle(.plain)
+                        .frame(width: 36, height: 44)
+                    } else if focused && trimmed.isEmpty && attachment == nil {
+                        Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
+                            .buttonStyle(.plain)
+                            .frame(width: 36, height: 44)
+                    }
                 }
-                .buttonStyle(.glass)
-                Button { submit() } label: {
-                    if busy { ProgressView() }
-                    else { Label("发送", systemImage: "arrow.up") }
+                .padding(.leading, 16).padding(.trailing, isMap ? 14 : 6)
+                .frame(minHeight: 46)
+                .background(ChatConversationPalette.paper.opacity(isMap ? 0.93 : 0.7),
+                            in: RoundedRectangle(cornerRadius: 23))
+                .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
+
+                if let mapControls, !editingMap {
+                    mapControls
+                } else if isMap || !trimmed.isEmpty || attachment != nil || busy {
+                    Button { submit() } label: {
+                        if busy { ProgressView() }
+                        else { Label("发送", systemImage: "arrow.up") }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(trimmed.isEmpty && attachment == nil)
+                    .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
                 }
-                .buttonStyle(.glassProminent)
-                .disabled(trimmed.isEmpty && attachment == nil)
-                .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.circle)
@@ -66,7 +101,11 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            attachments
+            if reply != nil || attachment != nil || place != nil || presence != nil || preview != nil {
+                VStack(spacing: 5) { attachments }
+                    .padding(8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+            }
             controls
             if showEmoji {
                 LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
@@ -77,10 +116,17 @@ struct ChatComposer: View {
             }
         }
         .disabled(busy)
-        .padding(.horizontal, 15)
-        .padding(.top, 8)
-        .padding(.bottom, focused || showEmoji ? 10 : 3)
-        .background(.bar, ignoresSafeAreaEdges: .bottom)
+        .tint(HikingDiscoveryStyle.forest)
+        .padding(.horizontal, 14)
+        .padding(.top, mapControls == nil || editingMap ? 8 : 0)
+        .padding(.bottom, focused || showEmoji ? 10 : 4)
+        .background {
+            if mapControls == nil || editingMap {
+                Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .onChange(of: editingMap, initial: true) { _, editing in mapControls?.composing = editing }
+        .onDisappear { mapControls?.composing = false }
         .onAppear { text = runtime.draft(for: room.id) }
         .onChange(of: text) { _, value in runtime.saveDraft(value, for: room.id) }
         .onChange(of: focused) { _, value in if value { showEmoji = false } }
@@ -254,6 +300,14 @@ struct ChatComposer: View {
             presenceSnapshot: publicRoom ? (presence ?? ChatPresenceInput(identity: "unknown")) : nil,
             location: publicRoom ? ChatLocationInput(state: preview == nil ? "omitted" : "attached",
                                                       previewId: preview?.previewId) : nil)
+        // Relinquish the native first responder before removing the send button.
+        // A focused iOS text view can otherwise restore the keyboard as the
+        // disabled upload state clears, keeping the route card hidden.
+        if mapControls != nil {
+            focused = false
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                             to: nil, from: nil, for: nil)
+        }
         busy = true
         Task {
             defer { busy = false }

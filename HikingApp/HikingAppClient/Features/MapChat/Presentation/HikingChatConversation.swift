@@ -2,14 +2,73 @@ import SwiftUI
 
 struct HikingChatConversation: View {
     let roomID: String
+    private let startsOnMap: Bool
+    private let destination: HikingDestination?
+    private let routes: [HikingPublishedRoute]
+    private let selectRoute: ((HikingPublishedRoute) -> Void)?
+    @State private var session = ConversationSession()
+    @State private var showingOtherPage = false
+
+    init(roomID: String, startOnMap: Bool = false,
+         destination: HikingDestination? = nil, routes: [HikingPublishedRoute] = [],
+         selectRoute: ((HikingPublishedRoute) -> Void)? = nil) {
+        self.roomID = roomID
+        startsOnMap = startOnMap
+        self.destination = destination
+        self.routes = routes
+        self.selectRoute = selectRoute
+    }
+
+    var body: some View {
+        page(map: startsOnMap, pushed: false)
+            .navigationDestination(isPresented: $showingOtherPage) {
+                page(map: !startsOnMap, pushed: true)
+            }
+    }
+
+    private func page(map: Bool, pushed: Bool) -> some View {
+        ConversationPage(roomID: roomID, session: session, map: map, pushed: pushed,
+                         destination: destination, routes: routes, selectRoute: selectRoute,
+                         showingOtherPage: $showingOtherPage)
+    }
+}
+
+/// Keep the socket and the public location lease alive across a native push/pop
+/// between these two pages. An unrelated destination must release both.
+@MainActor private final class ConversationSession {
+    let sharing = ChatPublicShare()
+    private var visiblePages = Set<UUID>()
+
+    func appear(_ page: UUID) { visiblePages.insert(page) }
+
+    func disappear(_ page: UUID, runtime: ChatRuntime, roomID: String) {
+        visiblePages.remove(page)
+        guard visiblePages.isEmpty else { return }
+        Task { @MainActor in
+            await Task.yield()
+            guard visiblePages.isEmpty else { return }
+            sharing.stop()
+            if runtime.activeRoom?.id == roomID { runtime.close() }
+        }
+    }
+}
+
+private struct ConversationPage: View {
+    let roomID: String
+    let session: ConversationSession
+    let map: Bool
+    let pushed: Bool
+    let destination: HikingDestination?
+    let routes: [HikingPublishedRoute]
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
+    @Binding var showingOtherPage: Bool
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
-    private let startsOnMap: Bool
-    @State private var sharing = ChatPublicShare()
-    @State private var map: Bool
-    @State private var commentsHidden = false
-    @State private var newComment = false
-    @ScaledMetric(relativeTo: .subheadline) private var commentSize: CGFloat = 15
+    @Environment(\.dismiss) private var dismiss
+    @State private var pageID = UUID()
+    @State private var composing = false
+    @State private var showDanmaku = true
+    private var sharing: ChatPublicShare { session.sharing }
     @State private var loading = true
     @State private var failure: String?
     @State private var member: ChatAuthor?
@@ -24,12 +83,6 @@ struct HikingChatConversation: View {
     @State private var jump = 0
     @State private var firstUnread: String?
     @State private var attempt = UUID()
-
-    init(roomID: String, startOnMap: Bool = false) {
-        self.roomID = roomID
-        startsOnMap = startOnMap
-        _map = State(initialValue: startOnMap)
-    }
 
     var body: some View {
         Group {
@@ -62,7 +115,12 @@ struct HikingChatConversation: View {
                 try? await Task.sleep(for: .seconds(45))
             }
         }
-        .onDisappear { if runtime.activeRoom?.id == roomID { runtime.close() } }
+        .onAppear { session.appear(pageID) }
+        .onDisappear { session.disappear(pageID, runtime: runtime, roomID: roomID) }
+        .onChange(of: runtime.activeRoom?.id) { _, id in
+            if id != roomID { sharing.stop() }
+        }
+        .onChange(of: phase) { _, value in if value == .background { sharing.stop() } }
         .onChange(of: runtime.lastError) { _, value in
             if let value, runtime.activeRoom?.id == roomID {
                 notice = value
@@ -73,13 +131,16 @@ struct HikingChatConversation: View {
     }
 
     private func load() async {
+        if runtime.activeRoom?.id == roomID, !loading, failure == nil { return }
         loading = true
         failure = nil
         do {
-            try await runtime.open(roomID: roomID)
+            if runtime.activeRoom?.id != roomID || !pushed {
+                try await runtime.open(roomID: roomID)
+            }
             try Task.checkCancellation()
             guard let room = runtime.activeRoom, room.id == roomID else { throw ChatFailure.stale }
-            if room.type == "direct" { map = false }
+
             firstUnread = nil
             if let thread = runtime.threads.first(where: { $0.id == roomID }), thread.unread > 0 {
                 firstUnread = runtime.messages.first {
@@ -92,10 +153,14 @@ struct HikingChatConversation: View {
 
     private func conversation(_ room: ChatRoom) -> some View {
         VStack(spacing: 0) {
-            if map {
+            if map && room.type != "direct" {
                 HikingChatMap(room: room, sharing: sharing, onMention: { mention = $0 }, onProfile: { member = $0 },
-                              more: AnyView(moreActions(room)))
-                    .overlay(alignment: .bottom) { comments(room) }
+                              more: AnyView(moreActions(room)), destinationContext: destination,
+                              routes: routes, selectRoute: selectRoute,
+                              comments: AnyView(LiveMapComments(enabled: showDanmaku, composing: composing,
+                                                               open: switchPage)),
+                              chatBar: AnyView(mapBar(room)), composing: composing,
+                              showingChat: !pushed && showingOtherPage, showDanmaku: $showDanmaku)
             } else {
                 if sharing.request != nil {
                     PublicShareStopButton(sharing: sharing).padding(.vertical, 4)
@@ -115,54 +180,52 @@ struct HikingChatConversation: View {
                     }
                 }
                 ChatTimelineView(room: room, firstUnread: firstUnread, jump: jump,
-                                 canMarkRead: phase == .active && member == nil && report == nil && history == nil,
+                                 canMarkRead: phase == .active && (pushed || !showingOtherPage) &&
+                                     member == nil && report == nil && history == nil,
                                  inspect: { member = $0 }, reply: { reply = $0 }, report: { report = $0 },
                                  context: { history = .init(anchor: $0) })
-            }
-            if room.chatAllowsSend {
-                ChatComposer(room: room, sharing: sharing, reply: $reply, mention: $mention) { jump += 1 }
-            } else {
-                VStack {
-                    if let peer = room.peer, peer.remaining == 0, !room.capabilities.contains("muted") {
-                        Button("已用完陌生人额度，申请加好友") { member = peer.author }
-                    } else {
-                        Text(room.chatRestriction)
+                if room.chatAllowsSend {
+                    ChatComposer(room: room, sharing: sharing, reply: $reply, mention: $mention) { jump += 1 }
+                } else {
+                    VStack {
+                        if let peer = room.peer, peer.remaining == 0, !room.capabilities.contains("muted") {
+                            Button("已用完陌生人额度，申请加好友") { member = peer.author }
+                        } else {
+                            Text(room.chatRestriction)
+                        }
                     }
+                    .font(.subheadline).frame(maxWidth: .infinity).padding()
+                    .background(ChatConversationPalette.paper, ignoresSafeAreaEdges: .bottom)
                 }
-                .font(.subheadline).frame(maxWidth: .infinity).padding()
-                .background(ChatConversationPalette.paper, ignoresSafeAreaEdges: .bottom)
             }
         }
-        .task(id: sharing.request) {
-            if let token = sharing.request { await sharing.run(token, room: room, runtime: runtime) }
+        .onChange(of: sharing.request, initial: true) {
+            sharing.runIfNeeded(room: room, runtime: runtime)
         }
-        .onChange(of: phase) { _, value in if value == .background { sharing.stop() } }
         .onChange(of: room.revision) { sharing.stop() }
-        .onDisappear { sharing.stop() }
         .onChange(of: sharing.warning) { _, message in
             if let message { notice = message; sharing.warning = nil }
         }
         .navigationTitle(room.title)
-        .navigationBarBackButtonHidden(startsOnMap && !map && room.type != "direct")
         .toolbar {
-            if !map {
-                if startsOnMap && room.type != "direct" {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("返回现场", systemImage: "chevron.left") { map = true }
-                    }
-                }
+            if !map || room.type == "direct" {
                 ToolbarItem(placement: .principal) {
-                    Button {
-                        if room.type == "direct" { member = room.peer?.author }
-                        else { map = true }
-                    } label: {
-                        VStack(spacing: 1) {
-                            Text(room.title).font(.headline)
-                            Text(subtitle(room)).font(.caption).foregroundStyle(.secondary)
-                        }.lineLimit(1)
+                    if pushed {
+                        Text(room.title + (room.type == "destination" ? "现场群聊" : "队伍群聊"))
+                            .font(.headline).lineLimit(1)
+                    } else {
+                        Button {
+                            if room.type == "direct" { member = room.peer?.author }
+                            else { switchPage() }
+                        } label: {
+                            VStack(spacing: 1) {
+                                Text(room.title).font(.headline)
+                                Text(subtitle(room)).font(.caption).foregroundStyle(.secondary)
+                            }.lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(room.type == "direct" ? "chat.profile" : "chat.toggleMap")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(room.type == "direct" ? "chat.profile" : "chat.toggleMap")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("更多", systemImage: "ellipsis") { moreActions(room) }
@@ -175,6 +238,8 @@ struct HikingChatConversation: View {
             guard runtime.activeRoom?.id == roomID else { return }
             if reloadAfterCard {
                 reply = nil
+                runtime.close()
+                loading = true
                 attempt = UUID()
             } else if let target = pendingDirect, target.type == "direct", target.id != roomID {
                 direct = target
@@ -218,72 +283,26 @@ struct HikingChatConversation: View {
         return "地点群聊 · 进入地图"
     }
 
-    private func expandConversation() {
-        map = false
-        jump += 1
+    private func switchPage() {
+        if pushed { dismiss() }
+        else { showingOtherPage = true }
     }
 
-    private func comments(_ room: ChatRoom) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if !runtime.connected { connectionWarning }
-            if !commentsHidden {
-                ForEach(runtime.messages.suffix(newComment ? 3 : 2)) { message in
-                    comment(message, room: room)
-                }
+    @ViewBuilder private func mapBar(_ room: ChatRoom) -> some View {
+        let controls = LiveMapChatControls(showDanmaku: $showDanmaku, composing: $composing,
+                                           roomID: roomID, open: switchPage)
+        if room.chatAllowsSend {
+            ChatComposer(room: room, sharing: sharing, reply: $reply, mention: $mention, mapControls: controls) {
+                composing = false
             }
+        } else {
             HStack {
-                Button(action: expandConversation) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
-                        Text("展开群聊")
-                    }
-                    .contentShape(Rectangle().inset(by: -7))
-                }
-                .accessibilityIdentifier("chat.toggleMap")
-                Spacer()
-                Button {
-                    commentsHidden.toggle()
-                } label: {
-                    Text(commentsHidden ? "显示弹幕" : "隐藏弹幕")
-                        .contentShape(Rectangle().inset(by: -7))
-                }
-                .accessibilityIdentifier("chat.toggleComments")
+                Text(room.chatRestriction)
+                    .font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.horizontal, 10).background(.regularMaterial, in: Capsule())
+                controls
             }
-            .font(.subheadline)
-            .frame(minHeight: 21)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.white)
-        .padding(.horizontal, 15)
-        .padding(.top, 22)
-        .padding(.bottom, 22)
-        .background {
-            LinearGradient(colors: [.clear, Color(red: 21/255, green: 53/255, blue: 36/255).opacity(0.62)],
-                           startPoint: .top, endPoint: .bottom)
-                .allowsHitTesting(false)
-        }
-        .onChange(of: runtime.messages.last?.id) { oldID, newID in
-            if oldID != nil, newID != nil { newComment = true }
-        }
-    }
-
-    private func comment(_ message: ChatMessage, room: ChatRoom) -> some View {
-        let name = message.mine ? "我" : (message.author?.name ?? "用户")
-        let label = room.type == "destination" && (!message.mine || message.hasKnownIdentity) ? name + " · " + message.statusLabel : name
-        let color = message.identity == "offsite" ? Color(red: 201/255, green: 218/255, blue: 254/255)
-                                                  : Color(red: 185/255, green: 241/255, blue: 191/255)
-        return Button(action: expandConversation) {
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Text(label).font(.footnote.bold()).foregroundStyle(color)
-                    .lineLimit(1).layoutPriority(1)
-                Text(message.shortText).font(.system(size: commentSize))
-                    .lineLimit(2).multilineTextAlignment(.leading)
-            }
-            .frame(minHeight: 20)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color(red: 23/255, green: 53/255, blue: 40/255).opacity(0.85),
-                        in: .rect(cornerRadius: 15))
+            .padding(.horizontal, 14).padding(.bottom, 4)
         }
     }
 
@@ -335,7 +354,7 @@ private struct ChatTimelineView: View {
                 }
                 .padding(18)
             }
-            .background(ChatConversationPalette.canvas)
+            .background(room.type == "destination" ? Color(uiColor: .systemBackground) : ChatConversationPalette.canvas)
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)

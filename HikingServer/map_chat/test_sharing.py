@@ -89,6 +89,25 @@ class SharingTests(TestCase):
         self.client.force_authenticate(self.b)
         self.assertEqual(self.call("get", self.path)["items"], [])
 
+    def test_map_invitation_requires_public_opt_in_today(self):
+        from hiking_plans.outings import Outing, today
+        row = Outing.objects.create(destination=self.room.destination, user=self.a, day=today())
+        lease = self.start()
+        self.call("put", self.path + lease["session_id"] + "/", generation=lease["generation"],
+                  seq="1", **self.cell())
+        self.client.force_authenticate(self.b)
+        for visible, invites in [(False, True), (True, False), (True, True)]:
+            row.visible, row.invites = visible, invites
+            row.save()
+            item = self.call("get", self.path)["items"][0]
+            if visible and invites:
+                self.assertEqual(item["outing"]["id"], str(row.uuid))
+            else:
+                self.assertNotIn("outing", item)
+        row.day += timedelta(days=1)
+        row.save()
+        self.assertNotIn("outing", self.call("get", self.path)["items"][0])
+
     def test_owner_takeover_and_replay(self):
         lease = self.start()
         target = self.path + lease["session_id"] + "/"

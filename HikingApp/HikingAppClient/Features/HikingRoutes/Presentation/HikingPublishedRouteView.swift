@@ -4,6 +4,9 @@ struct HikingPublishedRouteView: View {
     let api: DestinationAPI
     let initial: HikingPublishedRoute
     var selectRoute: ((HikingPublishedRoute) -> Void)?
+    var fromLiveMap = false
+
+    @Environment(\.dismiss) private var dismiss
 
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -65,7 +68,7 @@ struct HikingPublishedRouteView: View {
             }
         }
         .background(pageBackground.ignoresSafeArea())
-        .tint(Color(uiColor: .systemBlue))
+        .tint(HikingDiscoveryStyle.forest)
         .toolbarVisibility(.visible, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)
         .task(id: initial.versionId) { await load() }
@@ -91,6 +94,9 @@ struct HikingPublishedRouteView: View {
                     content.overview
                         .routePageOffset(.overview)
                     versionStatus
+                    if selectableRoute != nil && selectRoute != nil {
+                        liveMapAction.padding(.horizontal, inset).padding(.bottom, 12)
+                    }
                     chapterBar(selected: selected, navigationBottom: navigationBottom)
                         .accessibilityHidden(pinned)
                         .routePageOffset(.anchors)
@@ -188,13 +194,13 @@ struct HikingPublishedRouteView: View {
                 Button { jump(to: chapter, navigationBottom: navigationBottom) } label: {
                     Text(chapter.title)
                         .font(.subheadline.weight(selected == chapter ? .semibold : .medium))
-                        .foregroundStyle(selected == chapter ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(selected == chapter ? HikingDiscoveryStyle.forest : Color.secondary)
                         .frame(minWidth: 44, minHeight: anchorHeight)
                         .contentShape(Rectangle())
                         .overlay(alignment: .bottom) {
                             if selected == chapter {
                                 Capsule()
-                                    .fill(Color.accentColor)
+                                    .fill(HikingDiscoveryStyle.forest)
                                     .frame(width: 27, height: 2)
                             }
                         }
@@ -335,6 +341,21 @@ struct HikingPublishedRouteView: View {
         .accessibilityLabel(label)
     }
 
+    @ViewBuilder
+    private var liveMapAction: some View {
+        if fromLiveMap {
+            Button { dismiss() } label: {
+                Label("返回现场地图", systemImage: "map")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+        } else if let id = route.destinationId {
+            HikingChatEntry(destinationID: id, map: DestinationMapContext(
+                destination: nil, routes: [route], selectRoute: selectRoute))
+        }
+    }
+
     private func actionBar(navigationBottom: CGFloat) -> some View {
         VStack(spacing: 0) {
             Divider()
@@ -343,7 +364,7 @@ struct HikingPublishedRouteView: View {
                     roundButton("arrow.down.to.line", label: "查看离线下载") {
                         jump(to: .offline, navigationBottom: navigationBottom)
                     }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(HikingDiscoveryStyle.forest)
                     .accessibilityIdentifier("hikingRoute.offlineShortcut")
                     if canNavigateToStart {
                         Button(action: openStart) {
@@ -370,6 +391,8 @@ struct HikingPublishedRouteView: View {
                         .buttonStyle(.glassProminent)
                         .accessibilityHint("将这条线路带入地图，可在地图中开始记录")
                         .accessibilityIdentifier("hikingRoute.useAsReference")
+                    } else if fromLiveMap || route.destinationId != nil {
+                        liveMapAction
                     } else {
                         Spacer(minLength: 0)
                     }

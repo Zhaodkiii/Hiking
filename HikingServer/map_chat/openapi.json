@@ -6834,6 +6834,82 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "outing": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "day": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "destination_id": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "route_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "departure": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "avatar_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mine": {
+                "type": "boolean"
+              },
+              "invites": {
+                "type": "boolean"
+              },
+              "visible": {
+                "type": "boolean"
+              },
+              "revision": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "day",
+              "name",
+              "destination_id",
+              "destination",
+              "note",
+              "route_id",
+              "route",
+              "departure",
+              "avatar_url",
+              "mine",
+              "invites",
+              "visible",
+              "revision"
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false,

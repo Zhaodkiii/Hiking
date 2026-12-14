@@ -177,7 +177,7 @@ struct OutingRoster: View {
     }
 }
 
-private struct OutingInvitationForm: View {
+struct OutingInvitationForm: View {
     let api: DestinationAPI
     let person: OutingPerson
     let plan: HikingPlan?

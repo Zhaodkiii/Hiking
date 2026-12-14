@@ -11,14 +11,39 @@ final class ChatPublicShare {
     private(set) var geometry: HikingGeometry?
     private(set) var revision: Int?
     var warning: String?
+    @ObservationIgnored private var upload: Task<Void, Never>?
+
+    @ObservationIgnored private var cleanup: Task<Void, Never>?
+    @ObservationIgnored private var uploading: UUID?
+
+    // A navigation transition cancels the presenting page's SwiftUI tasks.
+    // The lease belongs to the room and ends explicitly on exit or stop.
+    func runIfNeeded(room: ChatRoom, runtime: ChatRuntime) {
+        guard let token = request, uploading != token else { return }
+        // Finish a previous lease before changing duration. Never take over
+        // another device's live session to handle local settings changes.
+        let previous = upload
+        uploading = token
+        upload = Task {
+            await previous?.value
+            await cleanup?.value
+            guard !Task.isCancelled, request == token else { return }
+            await run(token, room: room, runtime: runtime)
+        }
+    }
 
     func start(minutes: Int) {
-        guard request == nil else { return }
+        if request != nil {
+            guard self.minutes != minutes else { return }
+            stop()
+        }
         self.minutes = minutes
         request = UUID()
     }
 
     func stop() {
+        upload?.cancel()
+        uploading = nil
         request = nil
         mine = nil
         deadline = nil
@@ -76,7 +101,7 @@ final class ChatPublicShare {
             let endpoint = path + session.id + "/"
             defer {
                 // The calling task is cancelled on stop. Cleanup needs its own lifetime.
-                Task {
+                cleanup = Task {
                     for retry in 0...2 {
                         do {
                             let _: ChatAck = try await api.delete(endpoint)

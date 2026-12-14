@@ -13,47 +13,83 @@ struct HikingDestinationSights: View {
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     private var sights: [HikingDestinationPoint] { destination.guide?.sights ?? [] }
 
+    @State private var selectedPhoto = 0
+    @State private var showingPhotos = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("特色景观").font(.title2.bold())
-                Spacer()
-                NavigationLink {
-                    List(sights) { point in
-                        NavigationLink { detail(point) } label: {
-                            Label(point.name, systemImage: "mountain.2")
-                        }
-                    }.navigationTitle("特色景观")
-                } label: {
-                    Text("全部 \(sights.count) 处 ›").font(.subheadline)
+        let photos = destination.galleryPhotos
+        VStack(alignment: .leading, spacing: 16) {
+            if let first = sights.first {
+                Text("必看景观").font(.title2.bold())
+                if let url = first.photoUrl.flatMap(URL.init(string:)), let index = photos.firstIndex(of: url) {
+                    Button { showPhoto(index) } label: {
+                        photo(first).aspectRatio(1.94, contentMode: .fit)
+                    }.buttonStyle(.plain).accessibilityLabel("查看\(first.name)照片")
                 }
-            }.padding(.horizontal, 20)
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(sights) { point in
+                NavigationLink { detail(first) } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        sightTitle(first)
+                        if let description = first.description {
+                            Text(description).font(.subheadline).lineLimit(3).foregroundStyle(.secondary)
+                        }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .accessibilityIdentifier("destination.sight.\(first.name)")
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 16) {
+                    ForEach(sights.dropFirst()) { point in
                         NavigationLink { detail(point) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                photo(point).aspectRatio(1.36, contentMode: .fit)
-                                    .clipShape(.rect(cornerRadius: 12))
-                                Text(point.name + "  ›").font(.headline)
-                                if !point.routeIds.isEmpty {
-                                    Text("\(point.routeIds.count) 条线路经过").font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }.frame(width: 166)
+                            VStack(spacing: 8) {
+                                photo(point).aspectRatio(1.45, contentMode: .fit)
+                                sightTitle(point)
+                            }
                         }.buttonStyle(.plain)
+                        .accessibilityIdentifier("destination.sight.\(point.name)")
                     }
-                }.scrollTargetLayout()
-            }.contentMargins(.horizontal, 20).scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
-        }.padding(.vertical, 20)
+                }
+            }
+            if !photos.isEmpty {
+                HStack {
+                    Text("地点相册").font(.title2.bold())
+                    Spacer()
+                    Button("查看全部") { showPhoto(0) }.font(.subheadline.weight(.semibold))
+                }
+                HStack(spacing: 8) {
+                    ForEach(Array(photos.prefix(3).enumerated()), id: \.offset) { index, url in
+                        Button { showPhoto(index) } label: {
+                            DestinationPhoto(url: url)
+                                .aspectRatio(1.1, contentMode: .fit)
+                                .clipShape(.rect(cornerRadius: 12))
+                        }.buttonStyle(.plain).accessibilityLabel("查看第 \(index + 1) 张照片")
+                    }
+                }
+            }
+            if sights.isEmpty && photos.isEmpty {
+                ContentUnavailableView("暂无景观资料", systemImage: "mountain.2",
+                                       description: Text("这个地点还没有公开的景点或照片。"))
+            }
+        }
+        .guideSection()
+        .navigationDestination(isPresented: $showingPhotos) {
+            DestinationGallery(destination: destination, selection: $selectedPhoto)
+        }
+    }
+
+    private func showPhoto(_ index: Int) {
+        selectedPhoto = index
+        showingPhotos = true
+    }
+
+    private func sightTitle(_ point: HikingDestinationPoint) -> some View {
+        HStack {
+            Text(point.name).font(.headline)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+        }
     }
 
     private func photo(_ point: HikingDestinationPoint) -> some View {
-        Color(uiColor: .secondarySystemBackground).overlay {
-            AsyncImage(url: point.photoUrl.flatMap(URL.init(string:))) { phase in
-                if let image = phase.image { image.resizable().scaledToFill() }
-                else { Image(systemName: "mountain.2").font(.largeTitle).foregroundStyle(.secondary) }
-            }
-        }.clipped().accessibilityHidden(true)
+        DestinationPhoto(url: point.photoUrl.flatMap(URL.init(string:)))
+            .clipShape(.rect(cornerRadius: 13))
     }
 
     private func detail(_ point: HikingDestinationPoint) -> some View {
@@ -61,7 +97,18 @@ struct HikingDestinationSights: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 if point.photoUrl != nil { photo(point).aspectRatio(1.5, contentMode: .fit) }
                 if let description = point.description { Text(description) }
-                HikingPointLocation(point: point)
+                if let coordinate = point.coordinate {
+                    let center = HikingCoordinates.mapPoint(coordinate)
+                    Map(initialPosition: .region(.init(center: center, latitudinalMeters: 1800, longitudinalMeters: 1800)),
+                        interactionModes: []) {
+                        Marker(point.name, systemImage: "mountain.2.fill", coordinate: center).tint(.orange)
+                    }
+                    .mapStyle(.standard(elevation: .realistic))
+                    .frame(height: 168)
+                    .clipShape(.rect(cornerRadius: 14))
+                    .allowsHitTesting(false)
+                    HikingPointLocation(point: point)
+                }
                 if !point.routeIds.isEmpty {
                     Text("经过这里的线路").font(.title2.bold())
                     ForEach(Array(point.routeIds.enumerated()), id: \.element) { index, id in
@@ -117,42 +164,6 @@ private struct HikingPointLocation: View {
                 item.name = point.name
                 item.openInMaps()
             } label: { Label("在地图中打开", systemImage: "map") }
-        }
-    }
-}
-
-struct HikingDestinationTransport: View {
-    let destination: HikingDestination
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("交通与服务").font(.title2.bold()).padding(.bottom, 10)
-            if let transport = destination.guide?.transport {
-                DisclosureGroup {
-                    Text(transport).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-                } label: { Label("如何到达", systemImage: "bus").frame(minHeight: 48) }
-            }
-            ForEach(destination.guide?.services ?? []) { point in
-                Divider()
-                if point.description != nil || point.coordinate != nil {
-                    DisclosureGroup {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if let description = point.description { Text(description) }
-                            HikingPointLocation(point: point)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-                    } label: { Label(point.name, systemImage: "mappin.and.ellipse").frame(minHeight: 48) }
-                } else { Label(point.name, systemImage: "mappin.and.ellipse").frame(minHeight: 48) }
-            }
-        }.guideSection()
-    }
-}
-
-struct HikingDestinationPlans: View {
-    let destination: HikingDestination
-    @Environment(\.hikingPlanningActions) private var planning
-    var body: some View {
-        if let api = planning.api {
-            OutingCalendar(api: api, place: .init(id: destination.id, name: destination.name))
-                .id("\(destination.id)-\(api.accountID ?? 0)")
         }
     }
 }

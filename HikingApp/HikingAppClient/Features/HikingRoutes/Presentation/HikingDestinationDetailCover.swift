@@ -1,5 +1,16 @@
-import MapKit
 import SwiftUI
+
+extension HikingDestination {
+    var galleryPhotos: [URL] {
+        let candidates = (guide?.photos ?? []) + (guide?.sights.compactMap(\.photoUrl) ?? [])
+        var used = Set<URL>()
+        return candidates.compactMap { value in
+            guard let url = URL(string: value), url.scheme?.lowercased() == "https",
+                  used.insert(url).inserted else { return nil }
+            return url
+        }
+    }
+}
 
 struct HikingDestinationDetailCover: View {
     let destination: HikingDestination
@@ -10,30 +21,30 @@ struct HikingDestinationDetailCover: View {
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 38
 
     private var subtitle: String? {
-        let regionName = region?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let images = photos
-        let current = images.indices.contains(photo) ? images[photo].absoluteString : nil
-        let sight = destination.guide?.sights.first { $0.photoUrl == current && $0.photoUrl != nil }
-        let labels = [regionName, sight?.name].compactMap { $0 }.filter { !$0.isEmpty }
-        return labels.isEmpty ? nil : labels.joined(separator: "　/　")
-    }
-
-    private var photos: [URL] {
-        (destination.guide?.photos ?? []).compactMap { value in
-            guard let url = URL(string: value), url.scheme == "https" else { return nil }
-            return url
-        }
+        var labels = [region?.trimmingCharacters(in: .whitespacesAndNewlines)].compactMap { $0 }
+        if let elevation = destination.guide?.highestElevationM { labels.append("最高海拔 \(elevation) m") }
+        return labels.isEmpty ? nil : labels.joined(separator: " · ")
     }
 
     var body: some View {
+        let photos = destination.galleryPhotos
         ZStack(alignment: .bottomLeading) {
             if photos.isEmpty {
-                landscape
+                DestinationPhoto(url: nil, isCover: true)
             } else {
-                gallery(fullScreen: false)
+                TabView(selection: $photo) {
+                    ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
+                        Button { viewing = true } label: {
+                            DestinationPhoto(url: url, isCover: true).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看\(destination.name)相册，第 \(index + 1) 张")
+                        .tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            let shade = Color(red: 0.063, green: 0.145, blue: 0.122)
-            LinearGradient(colors: [shade.opacity(0.35), .clear, shade.opacity(0.81)],
+            LinearGradient(colors: [.black.opacity(0.25), .clear, .black.opacity(0.65)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
             HStack(alignment: .bottom) {
@@ -48,11 +59,13 @@ struct HikingDestinationDetailCover: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if photos.count > 1 {
-                    Label("\(photo + 1) / \(photos.count)", systemImage: "photo.on.rectangle")
+                if !photos.isEmpty {
+                    Label("\(photo + 1)/\(photos.count)", systemImage: "photo")
                         .font(.footnote.weight(.medium))
+                        .monospacedDigit()
                         .fixedSize()
-                        .padding(.bottom, 3)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.38), in: .capsule)
                 }
             }
             .foregroundStyle(.white)
@@ -65,69 +78,147 @@ struct HikingDestinationDetailCover: View {
             photo = 0
             viewing = false
         }
-        .fullScreenCover(isPresented: $viewing) {
-            NavigationStack {
-                gallery(fullScreen: true)
-                    .background(Color.black.ignoresSafeArea())
-                    .navigationTitle("\(photo + 1) / \(photos.count)")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭", systemImage: "xmark") { viewing = false }
-                        }
-                    }
-            }
-            .preferredColorScheme(.dark)
+        .navigationDestination(isPresented: $viewing) {
+            DestinationGallery(destination: destination, selection: $photo)
         }
     }
+}
 
-    private func gallery(fullScreen: Bool) -> some View {
-        TabView(selection: $photo) {
-            ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
-                GeometryReader { frame in
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable()
-                                .aspectRatio(contentMode: fullScreen ? .fit : .fill)
-                                .contentShape(Rectangle())
-                                .onTapGesture { if !fullScreen { viewing = true } }
-                                .accessibilityLabel("\(destination.name)照片 \(index + 1)")
-                                .accessibilityAddTraits(fullScreen ? [] : .isButton)
-                        case .failure:
-                            if fullScreen {
-                                ContentUnavailableView("照片暂时无法加载", systemImage: "photo")
-                            } else {
-                                landscape
-                            }
-                        default:
-                            ProgressView().tint(.white)
-                        }
-                    }
-                    .frame(width: frame.size.width, height: frame.size.height)
-                    .background(fullScreen ? Color.black : Color(uiColor: .systemGray))
-                    .clipped()
+/// Shared by the cover, gallery, sights and route cards. Keep decoded public
+/// photos bounded and reuse a single download when multiple views request one.
+@MainActor private enum DestinationPhotos {
+    static let cache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+    static var requests: [URL: Task<UIImage, Error>] = [:]
+
+    static func load(_ url: URL) async throws -> UIImage {
+        guard url.scheme == "https" else { throw URLError(.unsupportedURL) }
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let pending = requests[url] { return try await pending.value }
+        let request = Task<UIImage, Error> {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard response.url?.scheme == "https", (response as? HTTPURLResponse)?.statusCode == 200,
+                  let source = UIImage(data: data),
+                  let image = await source.byPreparingThumbnail(ofSize: CGSize(width: 1800, height: 1800))
+            else { throw URLError(.cannotDecodeContentData) }
+            cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height) * 4)
+            return image
+        }
+        requests[url] = request
+        defer { requests[url] = nil }
+        return try await request.value
+    }
+}
+
+struct DestinationPhotoImage<Content: View>: View {
+    let url: URL?
+    @ViewBuilder let content: (AsyncImagePhase) -> Content
+    @State private var phase: AsyncImagePhase = .empty
+    @State private var displayed: URL?
+
+    var body: some View {
+        content(displayed == url ? phase : .empty)
+            .task(id: url) {
+                guard let url else { return }
+                do {
+                    let image = try await DestinationPhotos.load(url)
+                    guard !Task.isCancelled else { return }
+                    phase = .success(Image(uiImage: image))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    phase = .failure(error)
                 }
-                .tag(index)
+                displayed = url
+            }
+    }
+}
+
+struct DestinationPhoto: View {
+    let url: URL?
+    var isCover = false
+
+    var body: some View {
+        Color(uiColor: .secondarySystemBackground).overlay {
+            DestinationPhotoImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else if isCover {
+                    Image("HikingHomeHero").resizable().scaledToFill()
+                } else if url == nil || phase.error != nil {
+                    Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+        }.clipped().accessibilityHidden(true)
+    }
+}
+
+struct DestinationGallery: View {
+    let destination: HikingDestination
+    @Binding var selection: Int
+
+    var body: some View {
+        let photos = destination.galleryPhotos
+        VStack(spacing: 14) {
+            TabView(selection: $selection) {
+                ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
+                    DestinationPhotoImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFit()
+                        } else if phase.error != nil {
+                            ContentUnavailableView("照片暂时无法加载", systemImage: "photo")
+                        } else { ProgressView() }
+                    }
+                    .tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            if photos.indices.contains(selection),
+               let sight = destination.guide?.sights.first(where: { $0.photoUrl == photos[selection].absoluteString }) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(sight.name).font(.title3.bold())
+                    if let description = sight.description {
+                        Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
+            }
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
+                            Button { selection = index } label: {
+                                DestinationPhoto(url: url)
+                                    .frame(width: 62, height: 52)
+                                    .clipShape(.rect(cornerRadius: 9))
+                                    .overlay {
+                                        if selection == index {
+                                            RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2)
+                                        }
+                                    }
+                            }
+                            .id(index)
+                            .accessibilityLabel("第 \(index + 1) 张照片")
+                            .accessibilityAddTraits(index == selection ? .isSelected : [])
+                        }
+                    }.padding(.horizontal, 16)
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: selection, initial: true) { reader.scrollTo(selection, anchor: .center) }
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-    }
-
-    @ViewBuilder
-    private var landscape: some View {
-        if let center = destination.center {
-            Map(initialPosition: .camera(.init(centerCoordinate: HikingCoordinates.mapPoint(center),
-                                               distance: 9_000, pitch: 45)), interactionModes: []) {}
-                .mapStyle(.imagery(elevation: .realistic))
-                .mapControlVisibility(.hidden)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        } else {
-            ZStack {
-                Color(uiColor: .systemGray)
-                Image(systemName: "mountain.2.fill").font(.system(size: 68))
-                    .foregroundStyle(.white.opacity(0.36)).accessibilityHidden(true)
+        .padding(.bottom, 12)
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .navigationTitle("\(selection + 1) / \(photos.count)")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if photos.indices.contains(selection) {
+                ShareLink(item: photos[selection]) { Label("分享照片", systemImage: "square.and.arrow.up") }
             }
         }
     }
@@ -140,32 +231,33 @@ struct HikingDestinationDetailOverview: View {
     @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let summary = destination.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(summary)
-                        .lineLimit(expanded ? nil : 2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
-                        .background {
-                            Text(summary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .hidden()
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        }
-                    if expanded || fullHeight > visibleHeight + 1 {
-                        Button(expanded ? "收起" : "展开") { expanded.toggle() }
-                            .font(.callout)
+        if let summary = destination.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(summary)
+                    .lineLimit(expanded ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+                    .background {
+                        Text(summary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if expanded || fullHeight > visibleHeight + 1 {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Text(expanded ? "收起" : "展开").fontWeight(.semibold)
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.bold())
+                        }.fixedSize().frame(minHeight: 44)
                     }
                 }
-                .font(.callout)
-                .lineSpacing(4)
-                .foregroundStyle(.primary.opacity(0.78))
-                .padding(.vertical, 21)
-            } else {
-                Color.clear.frame(height: 15).accessibilityHidden(true)
             }
+            .font(.subheadline)
+            .padding(.horizontal, 18).padding(.vertical, 4)
+            .frame(minHeight: 46)
+        } else {
+            Color.clear.frame(height: 15).accessibilityHidden(true)
         }
-        .padding(.horizontal, 18)
     }
 }

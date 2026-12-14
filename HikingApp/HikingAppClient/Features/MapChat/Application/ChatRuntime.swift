@@ -10,6 +10,16 @@ final class ChatRuntime {
     private(set) var badge = 0
     var activeRoom: ChatRoom?
     private(set) var messages: [ChatMessage] = []
+    private var acknowledgedRead: Int64 = 0
+
+    /// Before the first interaction a public room may have no inbox thread.
+    /// Fall back to visible published messages, never to event sequence deltas.
+    func liveUnread(in roomID: String) -> Int {
+        guard activeRoom?.id == roomID else { return 0 }
+        if let thread = threads.first(where: { $0.id == roomID }),
+           (Int64(thread.lastReadSeq) ?? 0) >= acknowledgedRead { return thread.unread }
+        return messages.count { !$0.mine && (Int64($0.publishSeq) ?? 0) > acknowledgedRead }
+    }
     private(set) var pending: [String: String] = [:]
     private(set) var hasEarlier = false
     private(set) var connected = false
@@ -205,6 +215,7 @@ final class ChatRuntime {
         timelineRequest = UUID()
         activeRoom = nil
         messages = []
+        acknowledgedRead = 0
         pending = [:]
         cursor = nil
         after = 0
@@ -347,6 +358,9 @@ final class ChatRuntime {
             }
             guard epoch == generation, value.id == room else { return }
             try await store.acknowledge(value, requested: seq)
+            if epoch == generation, activeRoom?.id == room {
+                acknowledgedRead = max(acknowledgedRead, Int64(value.lastReadSeq) ?? 0)
+            }
             if epoch == generation, let i = threads.firstIndex(where: { $0.id == room }), threads[i].revision <= value.revision {
                 if !value.muted { badge = max(0, badge - threads[i].unread + value.unread) }
                 threads[i] = value
@@ -408,6 +422,11 @@ final class ChatRuntime {
                 if isRevocation(error) { await invalidate(room.id) }
             }
         }
+    }
+
+    func reconnectIfNeeded() {
+        guard !connected, !disabled, !retired else { return }
+        connect()
     }
 
     private func connect() {

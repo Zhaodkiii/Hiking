@@ -1,8 +1,20 @@
 import SwiftUI
 
+struct DestinationMapContext {
+    let destination: HikingDestination?
+    let routes: [HikingPublishedRoute]
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
+    var relation: PlaceRelation = .all
+
+    func browseMap() -> some View {
+        HikingGuestLiveMap(destination: destination, routes: routes, selectRoute: selectRoute)
+    }
+}
+
 struct HikingChatEntry: View {
     var destinationID: String? = nil
     var planID: String? = nil
+    var map: DestinationMapContext?
     @Environment(\.hikingPlanningActions) private var planning
 
     var body: some View {
@@ -14,8 +26,16 @@ struct HikingChatEntry: View {
                     Label("队伍地图与群聊", systemImage: "person.3.fill")
                 }
             } else if let destinationID {
-                DestinationChatLink(id: destinationID).id("\(account)-\(destinationID)")
+                DestinationChatLink(id: destinationID, map: map).id("\(account)-\(destinationID)")
             }
+        } else if let map {
+            NavigationLink {
+                map.browseMap()
+            } label: {
+                DestinationChatCard(action: "查看地图", message: "登录后查看现场消息，与徒步者交流", map: map)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("destination.map")
         } else if planning.api != nil {
             Button(action: planning.signIn) {
                 if destinationID != nil {
@@ -59,6 +79,7 @@ struct HikingTeamChatLink: View {
 
 private struct DestinationChatLink: View {
     let id: String
+    let map: DestinationMapContext?
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
     @State private var room: ChatDiscovery?
@@ -71,13 +92,31 @@ private struct DestinationChatLink: View {
     var body: some View {
         // A persistent container owns the task, including before the first discovery result.
         VStack(spacing: 0) {
-            if runtime.disabled {
+            if let map, runtime.disabled || failed || (loaded && room == nil) {
+                NavigationLink {
+                    map.browseMap()
+                } label: {
+                    DestinationChatCard(action: "查看地图", message: failed ? "现场消息加载失败" : "现场聊天暂未开放",
+                                        map: map)
+                }
+                .accessibilityIdentifier("destination.map")
+                if failed || runtime.disabled {
+                    Button("重新连接现场") {
+                        if runtime.disabled { Task { await runtime.retryService() } } else { retry += 1 }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                }
+            } else if runtime.disabled {
                 Button { Task { await runtime.retryService() } } label: {
                     DestinationChatCard(action: "重试", message: "现场群聊暂未开放")
                 }
             } else if let room {
                 NavigationLink {
-                    HikingChatConversation(roomID: room.roomId, startOnMap: true)
+                    HikingChatConversation(roomID: room.roomId, startOnMap: true,
+                                           destination: map?.destination, routes: map?.routes ?? [],
+                                           selectRoute: map?.selectRoute)
                 } label: {
                     TimelineView(.periodic(from: .now, by: 5)) { context in
                         let now = context.date.addingTimeInterval(serverOffset)
@@ -86,7 +125,8 @@ private struct DestinationChatLink: View {
                             message: room.preview?.latestVisibleMessage ?? (room.state == "read_only"
                                 ? "当前仅可查看历史消息" : "还没有消息，聊聊沿途见闻吧"),
                             unread: room.preview?.unread ?? 0,
-                            metadata: metadata(for: room, now: now)
+                            metadata: presence(for: room, now: now),
+                            messageTime: messageTime(for: room, now: now), map: map
                         )
                     }
                 }
@@ -96,7 +136,7 @@ private struct DestinationChatLink: View {
                     DestinationChatCard(action: "重试", message: "暂时无法获取现场消息")
                 }
             } else if !loaded {
-                DestinationChatCard(action: "进入现场", message: "正在获取现场消息")
+                DestinationChatCard(action: "进入现场", message: "正在获取现场消息", map: map)
                     .redacted(reason: .placeholder)
                     .accessibilityLabel("正在获取现场消息")
             }
@@ -124,7 +164,7 @@ private struct DestinationChatLink: View {
             distribution = nil
             room = page.items.first { $0.destinationId.caseInsensitiveCompare(id) == .orderedSame }
             loaded = true
-            guard let room, room.state == "open" else { return }
+            guard let room, room.state == "open", map == nil || map?.destination != nil else { return }
             let preview = room.preview
             if let range = preview?.presenceRange, !range.isEmpty,
                let stamp = preview?.validUntil, let expiry = try? ChatWire.date(stamp),
@@ -154,23 +194,22 @@ private struct DestinationChatLink: View {
         try await Task.sleep(for: .seconds(max(5, min(delay, 120))))
     }
 
-    private func metadata(for room: ChatDiscovery, now: Date) -> String? {
-        var parts: [String] = []
-        if let stamp = room.preview?.publishedAt, let sent = try? ChatWire.date(stamp) {
-            let seconds = max(0, Int(now.timeIntervalSince(sent)))
-            switch seconds {
-            case ..<60: parts.append("刚刚")
-            case ..<3600: parts.append("\(seconds / 60) 分钟前")
-            case ..<86400: parts.append("\(seconds / 3600) 小时前")
-            default: parts.append(sent.formatted(.dateTime.month().day()))
-            }
+    private func messageTime(for room: ChatDiscovery, now: Date) -> String? {
+        guard let stamp = room.preview?.publishedAt, let sent = try? ChatWire.date(stamp) else { return nil }
+        let seconds = max(0, Int(now.timeIntervalSince(sent)))
+        switch seconds {
+        case ..<60: return "刚刚"
+        case ..<3600: return "\(seconds / 60) 分钟前"
+        case ..<86400: return "\(seconds / 3600) 小时前"
+        default: return sent.formatted(.dateTime.month().day())
         }
+    }
+
+    private func presence(for room: ChatDiscovery, now: Date) -> String? {
         let expiry = distribution?.validUntil ?? room.preview?.validUntil
         let range = distribution == nil ? room.preview?.presenceRange : distribution?.range
-        if let range, !range.isEmpty, let expiry, let date = try? ChatWire.date(expiry), date > now {
-            parts.append("近 2 分钟有 \(range) 人共享")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "　·　")
+        guard let range, !range.isEmpty, let expiry, let date = try? ChatWire.date(expiry), date > now else { return nil }
+        return "近 2 分钟有 \(range) 人共享"
     }
 }
 
@@ -179,53 +218,67 @@ private struct DestinationChatCard: View {
     let message: String
     var unread = 0
     var metadata: String?
+    var messageTime: String?
+    var map: DestinationMapContext?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        if let map, map.destination == nil {
+            Label("在现场地图中查看", systemImage: "map")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(.white)
+                .background(HikingDiscoveryStyle.action, in: .capsule)
+        } else {
+            overview
+        }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(Color(red: 0.082, green: 0.60, blue: 0.38))
-                    .frame(width: 8, height: 8)
-                    .background(Circle().fill(.green.opacity(0.12)).padding(-4))
-                    .padding(.leading, 3)
-                    .accessibilityHidden(true)
-                Text("现场群聊")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(scheme == .dark ? .mint : Color(red: 0.06, green: 0.45, blue: 0.32))
+                Text("现场地图").font(.headline)
                 if unread > 0 {
                     Text(unread > 99 ? "99+" : String(unread))
                         .font(.caption2.bold()).foregroundStyle(.white)
                         .padding(.horizontal, 6).frame(minHeight: 19)
-                        .background(Color(red: 0.89, green: 0.36, blue: 0.27), in: Capsule())
+                        .background(.red, in: Capsule())
                         .accessibilityLabel("\(unread) 条未读")
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 10) {
+                HStack(spacing: 5) {
                     Text(action).font(.subheadline.weight(.semibold))
-                    Image(systemName: "chevron.right").font(.caption2.bold())
+                    Image(systemName: "chevron.right").font(.caption.bold())
+                }.foregroundStyle(HikingDiscoveryStyle.forest)
+            }
+            if let map, let destination = map.destination {
+                DestinationTrailPreview(destination: destination, routes: map.routes)
+                let count = map.relation == .all ? max(map.routes.count, destination.publishedRouteCount) : map.routes.count
+                Text(["\(count) 条线路", metadata].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if let metadata {
+                Text(metadata).font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .foregroundStyle(HikingDiscoveryStyle.forest)
+                Text(message)
+                    .lineLimit(size.isAccessibilitySize ? nil : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let messageTime, !size.isAccessibilitySize {
+                    Text(messageTime).font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 13).padding(.vertical, 8)
-                .background(Color(red: 0.071, green: 0.388, blue: 0.267), in: Capsule())
             }
-            Text(message)
-                .font(.callout.weight(.semibold))
-                .lineLimit(size.isAccessibilitySize ? nil : 1)
-                .foregroundStyle(HikingDiscoveryStyle.forest)
-                .padding(.top, 14)
-            if let metadata {
-                Text(metadata)
-                    .font(.footnote)
-                    .foregroundStyle(scheme == .dark ? .secondary : Color(red: 0.36, green: 0.45, blue: 0.40))
-                    .padding(.top, 10)
-            }
+            .font(.subheadline)
+            .padding(.vertical, 8).padding(.horizontal, 10)
+            .background(.quaternary.opacity(0.46), in: .rect(cornerRadius: 10))
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(scheme == .dark ? HikingDiscoveryStyle.card : Color(red: 0.929, green: 0.965, blue: 0.925),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(13)
+        .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemBackground),
+                    in: .rect(cornerRadius: 21))
+        .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(.quaternary) }
+        .shadow(color: .black.opacity(0.055), radius: 8, y: 3)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

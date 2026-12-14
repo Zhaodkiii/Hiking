@@ -42,7 +42,7 @@ struct HikingDestinationDetailBookmark: View {
     var body: some View {
         let saved = bookmarks.entries.contains { $0.id == destination.id }
         Button { bookmarks.toggle(.init(id: destination.id, name: destination.name)) } label: {
-            Label(saved ? "取消本机收藏" : "收藏到本机", systemImage: saved ? "bookmark.fill" : "bookmark")
+            Label(saved ? "取消本机收藏" : "收藏到本机", systemImage: saved ? "heart.fill" : "heart")
         }
         .sensoryFeedback(.selection, trigger: saved)
     }

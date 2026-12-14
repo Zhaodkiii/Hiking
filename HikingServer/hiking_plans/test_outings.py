@@ -50,6 +50,17 @@ class OutingTests(TestCase):
             destination_id=str(self.place.uuid), day=str(today()+timedelta(days=3)), title="一起去徒步",
             departure="06:30", area="门口", capacity=2, review=review))["plan_id"]
 
+    def test_calendar_my_teams_are_personal(self):
+        pid = self.create_team(False)
+        url = f"outings/calendar/?destination_id={self.place.uuid}&day={today()}&days=7"
+        host = self.get(self.host_api, url)["days"][0]
+        self.assertEqual(host["my_teams"], [dict(id=pid, title="一起去徒步", size=1, organizer=True)])
+        for client in (self.public_api, self.other_api):
+            self.assertEqual(self.get(client, url)["days"][0]["my_teams"], [])
+        test_plans.PlanWorkflowTests.apply(self, self.member_api, f"plans/{pid}/", 1)
+        self.assertEqual(self.get(self.member_api, url)["days"][0]["my_teams"],
+                         [dict(id=pid, title="一起去徒步", size=2, organizer=False)])
+
     def test_auto_join(self):
         self.register(self.member_api)
         pid = self.create_team(False)

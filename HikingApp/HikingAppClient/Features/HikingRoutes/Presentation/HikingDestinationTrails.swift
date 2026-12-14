@@ -48,7 +48,7 @@ struct HikingTrailThumbnail: View {
 
 enum HikingTrailPalette {
     static func color(at index: Int) -> Color {
-        let colors: [Color] = [.blue, .teal, .orange, .indigo, .pink, .green]
+        let colors: [Color] = [.orange, .green, .blue, .indigo, .pink, .teal]
         return colors[index % colors.count]
     }
 }
@@ -64,15 +64,14 @@ struct HikingDestinationRoutesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("公开线路").font(.title3.bold()).foregroundStyle(HikingDiscoveryStyle.forest).accessibilityAddTraits(.isHeader)
+                Text("公开线路").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { showAll(.init()) } label: {
                     HStack(spacing: 4) {
                         Text("查看全部")
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                 }
             }
@@ -188,8 +187,7 @@ private struct DestinationPopularTrail: View {
             }
             VStack(alignment: .leading, spacing: 9) {
                 Text(route.title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(HikingDiscoveryStyle.forest)
+                    .font(.headline)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 HStack(spacing: 14) {
                     Text(distance)
@@ -200,6 +198,11 @@ private struct DestinationPopularTrail: View {
                     }
                 }
                 .font(.footnote).foregroundStyle(.secondary)
+                if let seconds = route.estimatedDurationS {
+                    Label(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated,
+                                                                      maximumUnitCount: 2)), systemImage: "clock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 HStack(spacing: 8) {
                     Text(route.difficultyTitle)
                         .font(.caption)
@@ -218,6 +221,8 @@ private struct DestinationPopularTrail: View {
             }
             .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                .padding(.top, 38).accessibilityHidden(true)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -239,9 +244,10 @@ private struct DestinationPopularTrail: View {
 
     private var cover: some View {
         ZStack {
-            HikingTrailThumbnail(geometry: route.geometry, size: CGSize(width: 117, height: 93))
+            HikingTrailThumbnail(geometry: route.geometry, color: HikingTrailPalette.color(at: index),
+                                 size: CGSize(width: 117, height: 93))
             if let placePhoto {
-                AsyncImage(url: placePhoto) { phase in
+                DestinationPhotoImage(url: placePhoto) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill().frame(width: 117, height: 93).clipped()
                     }
