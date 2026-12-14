@@ -181,6 +181,37 @@ nonisolated final class ChatStoreTests: XCTestCase {
         return DestinationAPI(baseURL: baseURL, accountID: 1, tokens: auth)
     }
 
+    @MainActor func testLiveMapUnreadExcludesOwnMessagesAndClearsAfterTimelineRead() async throws {
+        let store = try ChatStore(directory: nil)
+        var other = item
+        other.id = UUID().uuidString
+        other.clientMessageId = nil
+        other.mine = false
+        other.publishSeq = "418"
+        try await store.history(ChatHistory(items: [item, other], watermark: "418",
+                                            visibilityRevision: 4, serverTime: time), in: room)
+        let thread = ChatThread(roomId: room.id, type: "destination", title: room.title, folder: "main",
+                                unread: 0, pinned: false, muted: false, followed: false, lastReadSeq: "418",
+                                visibilityRevision: 4, revision: 1)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let acknowledged = try encoder.encode(thread)
+        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, _, _ in
+            XCTAssertEqual(method, "PATCH")
+            XCTAssertTrue(path.hasSuffix("/me/"))
+            return acknowledged
+        }, store: store)
+        runtime.activeRoom = room
+        try await runtime.publish(room)
+        XCTAssertTrue(runtime.threads.isEmpty)
+        XCTAssertEqual(runtime.liveUnread(in: room.id), 1)
+        XCTAssertEqual(runtime.liveUnread(in: "another"), 0)
+        try await runtime.read()
+        XCTAssertEqual(runtime.liveUnread(in: room.id), 0)
+        runtime.close()
+        XCTAssertEqual(runtime.liveUnread(in: room.id), 0)
+    }
+
     @MainActor func testCommandIdMatchesHeaderForFriendsReportsAndCleanup() async throws {
         var keys = [String]()
         let api = ChatAPI(api: try client()) { _, _, _, _, key in

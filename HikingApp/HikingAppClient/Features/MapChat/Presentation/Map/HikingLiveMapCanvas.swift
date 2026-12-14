@@ -1,0 +1,210 @@
+import MapKit
+import SwiftUI
+
+struct HikingLiveMapCanvas: View {
+    @ObservedObject var layer: LiveAvatarLayer
+    let people: [LivePerson]
+    let destination: HikingDestination?
+    let routes: [HikingPublishedRoute]
+    let areas: [ChatArea]
+    let places: [ChatPlace]
+    let now: Date
+    @Binding var selectedID: String?
+    @Binding var showCards: Bool
+    @Binding var showPeople: Bool
+    @Binding var showDanmaku: Bool
+    let onMention: (String) -> Void
+    let onProfile: (ChatAuthor) -> Void
+    var live = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var mode = HikingLiveMapMode.terrain
+    @State private var showTracks = true
+    @State private var showLayers = false
+    @State private var locating = false
+    @State private var location: CLLocation?
+    @State private var locationError = false
+    @State private var pendingProfile: ChatAuthor?
+    @State private var pendingMention: String?
+    @State private var recenter = 0
+
+    var body: some View {
+        HikingLiveMapSurface(layer: layer, people: people, destination: destination, routes: routes,
+                             areas: showPeople ? areas : [], places: places, now: now,
+                             selectedID: $selectedID, showCards: showCards, showTracks: showTracks,
+                             mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion)
+            .ignoresSafeArea(.container)
+            .overlay(alignment: .topTrailing) { controls }
+            .sheet(isPresented: $showLayers) { layerSheet }
+            .sheet(isPresented: $locationError) { locationSheet }
+            .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
+                   onDismiss: {
+                if let pendingProfile { onProfile(pendingProfile) }
+                if let pendingMention { onMention(pendingMention) }
+                pendingMention = nil
+                pendingProfile = nil
+            }) {
+                HikingLivePeoplePanel(layer: layer, profile: { person in
+                    pendingProfile = person.author
+                    layer.dismiss()
+                }, mention: { person in
+                    pendingMention = person.name
+                    layer.dismiss()
+                })
+            }
+            .task(id: locating) {
+                guard locating else { return }
+                defer { locating = false }
+                do {
+                    let fix = try await ChatLocationProbe().sample()
+                    if !Task.isCancelled { location = fix }
+                } catch {
+                    if !Task.isCancelled { locationError = true }
+                }
+            }
+            .onChange(of: selectedID) { if selectedID != nil { showTracks = true } }
+            .onChange(of: routes.map(\.versionId)) {
+                if let selectedID, !routes.contains(where: { $0.versionId == selectedID }) {
+                    self.selectedID = nil
+                }
+            }
+    }
+
+    private var controls: some View {
+        HStack(alignment: .top) {
+            if selectedID != nil {
+                Button {
+                    selectedID = nil
+                } label: {
+                    Label("全部线路", systemImage: "list.bullet")
+                        .font(.subheadline.bold()).padding(.horizontal, 14).frame(minHeight: 44)
+                }
+                .glassEffect(.regular.interactive())
+                .accessibilityIdentifier("live.resetRoute")
+            }
+            Spacer(minLength: 4)
+            VStack(spacing: 12) {
+                VStack(spacing: 0) {
+                    control("地图图层", icon: "square.3.layers.3d", id: "layers") { showLayers = true }
+                    Divider().frame(width: 30)
+                    Button { locating = true } label: {
+                        Group {
+                            if locating { ProgressView() }
+                            else { Image(systemName: "location").font(.title3) }
+                        }.frame(width: 46, height: 46).contentShape(Rectangle())
+                    }
+                    .disabled(locating).accessibilityLabel("定位到我").accessibilityIdentifier("live.locate")
+                }.glassEffect(.regular, in: .capsule)
+                control(showCards ? "隐藏线路卡片" : "显示线路卡片",
+                        icon: showCards ? "rectangle.bottomhalf.filled" : "rectangle", id: "cards") {
+                    withAnimation(reduceMotion ? nil : .snappy) { showCards.toggle() }
+                }
+                .foregroundStyle(showCards ? Color(uiColor: .systemGreen) : Color.primary)
+                .glassEffect(.regular.interactive(), in: .circle)
+                if location != nil {
+                    control("回到线路", icon: "scope", id: "recenter") {
+                        location = nil
+                        recenter += 1
+                    }.glassEffect(.regular.interactive(), in: .circle)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.top, 16)
+    }
+
+    private func control(_ title: String, icon: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.title3.weight(.medium))
+                .frame(width: 46, height: 46).contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("live.\(id)")
+    }
+
+    private var layerSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    HStack(spacing: 12) {
+                        ForEach(HikingLiveMapMode.allCases, id: \.self) { item in
+                            Button { mode = item } label: {
+                                VStack(spacing: 6) {
+                                    HikingMapLayerTile(center: destination?.center, mapType: item.type,
+                                                       label: item.rawValue, symbol: item.icon)
+                                        .overlay {
+                                            if mode == item {
+                                                RoundedRectangle(cornerRadius: 10).stroke(Color.outingGreen, lineWidth: 2.5)
+                                            }
+                                        }
+                                    Image(systemName: mode == item ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(mode == item ? Color.outingGreen : .secondary)
+                                }.frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(item.rawValue)
+                            .accessibilityAddTraits(mode == item ? .isSelected : [])
+                            .accessibilityIdentifier("live.layer.\(item.rawValue)")
+                        }
+                    }
+                    VStack(spacing: 10) {
+                        Toggle("显示线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath", isOn: $showTracks)
+                        if live {
+                            Divider()
+                            Toggle("现场头像", systemImage: "person.2", isOn: $showPeople)
+                            Divider()
+                            Toggle("显示弹幕", systemImage: "text.bubble", isOn: $showDanmaku)
+                        }
+                    }.padding().background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 18))
+                    Button("完成") { showLayers = false }.buttonStyle(OutingButton())
+                }.padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            .navigationTitle("地图图层").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭", systemImage: "xmark", role: .close) { showLayers = false }
+                }
+            }
+        }
+        .tint(Color.outingGreen)
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.height(462), .large])
+    }
+
+    private var locationSheet: some View {
+        let denied = [.denied, .restricted].contains(CLLocationManager().authorizationStatus)
+        return VStack(spacing: 12) {
+            Label(denied ? "定位未开启" : "暂时无法定位", systemImage: "location.slash")
+                .font(.title2.bold())
+            Text("仍可浏览线路和聊天").foregroundStyle(.secondary)
+            Button(denied ? "打开设置" : "重新定位") {
+                locationError = false
+                if denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                } else { locating = true }
+            }.buttonStyle(OutingButton())
+            Button("继续浏览") { locationError = false }.buttonStyle(OutingButton(secondary: true))
+        }.padding().presentationDetents([.height(254), .large]).presentationDragIndicator(.visible)
+    }
+}
+
+enum HikingLiveMapMode: String, CaseIterable {
+    case terrain = "地形", satellite = "卫星", tilted = "3D"
+
+    var type: MKMapType {
+        switch self {
+        case .terrain: .standard
+        case .satellite: .satellite
+        case .tilted: .hybrid
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .terrain: "map"
+        case .satellite: "globe.asia.australia"
+        case .tilted: "view.3d"
+        }
+    }
+}

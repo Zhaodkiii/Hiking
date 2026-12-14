@@ -12,6 +12,7 @@ struct LivePerson: Identifiable {
     let sampledAt: Date
     let expiresAt: Date
     var isMine = false
+    var outing: OutingPerson? = nil
 }
 
 final class LivePersonPin: NSObject, MKAnnotation {
@@ -69,7 +70,7 @@ final class LiveAvatarView: MKAnnotationView {
     private static func frameImage(_ photo: UIImage?, person: LivePerson) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 46, height: 52)).image { _ in
             (person.isMine ? UIColor.systemGreen : UIColor.systemBackground).setFill()
-            let body = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 46, height: 46), cornerRadius: 12)
+            let body = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 46, height: 46), cornerRadius: 23)
             body.fill()
             let tip = UIBezierPath()
             tip.move(to: CGPoint(x: 16, y: 45))
@@ -77,13 +78,13 @@ final class LiveAvatarView: MKAnnotationView {
             tip.addLine(to: CGPoint(x: 30, y: 45))
             tip.fill()
             let rect = CGRect(x: 3, y: 3, width: 40, height: 40)
-            UIBezierPath(roundedRect: rect, cornerRadius: 9).addClip()
-            UIColor.systemGray5.setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: 20).addClip()
+            UIColor(red: 0.82, green: 0.95, blue: 0.88, alpha: 1).setFill()
             UIRectFill(rect)
             guard let photo, min(photo.size.width, photo.size.height) > 0 else {
-                let text = String(person.name.prefix(1)) as NSString
+                let text = String(person.name.prefix(2)) as NSString
                 let attributes: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.boldSystemFont(ofSize: 18), .foregroundColor: UIColor.label
+                    .font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: UIColor(red: 0.01, green: 0.31, blue: 0.21, alpha: 1)
                 ]
                 let size = text.size(withAttributes: attributes)
                 text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
@@ -113,7 +114,7 @@ final class LiveAvatarLayer: ObservableObject {
         if !selection.isEmpty {
             let refreshed = selection.compactMap { people[$0.id] }
             if refreshed.count != selection.count ||
-                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author }) {
+                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
                 let selected = selection.map(\.id)
                 Task { @MainActor [weak self] in
                     guard let self, self.selection.map(\.id) == selected else { return }

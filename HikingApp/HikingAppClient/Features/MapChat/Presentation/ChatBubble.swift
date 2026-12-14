@@ -63,13 +63,56 @@ struct ChatBubble: View {
     @ScaledMetric(relativeTo: .subheadline) private var textSize: CGFloat = 16
     @ScaledMetric(relativeTo: .caption) private var senderSize: CGFloat = 13
 
+    private var isLive: Bool { room.type == "destination" }
+    private var sentLive: Bool { isLive && message.mine }
+    private var onlyImage: Bool {
+        isLive && message.media != nil && message.body == nil && message.replyTo == nil &&
+            message.location == nil && message.topic == nil && state == nil
+    }
+    private var fill: Color {
+        if onlyImage { return .clear }
+        if isLive {
+            return message.mine ? Color(red: 0.01, green: 0.45, blue: 0.24) : Color(uiColor: .secondarySystemBackground)
+        }
+        return message.mine ? ChatConversationPalette.sent : ChatConversationPalette.paper
+    }
+
     private var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: message.mine ? 17 : 4,
+        if isLive {
+            return UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16,
+                                          bottomTrailingRadius: 16, topTrailingRadius: 16)
+        }
+        return UnevenRoundedRectangle(topLeadingRadius: message.mine ? 17 : 4,
                                bottomLeadingRadius: 17, bottomTrailingRadius: 17,
                                topTrailingRadius: message.mine ? 4 : 17, style: .circular)
     }
 
     var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if isLive && !message.mine { avatar }
+            bubble
+            if isLive && message.mine { avatar }
+        }
+        .padding(message.mine ? .leading : .trailing, isLive ? 8 : 20)
+        .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
+        .chatNotice($notice)
+    }
+
+    @ViewBuilder private var avatar: some View {
+        if grouped {
+            Color.clear.frame(width: 40, height: 1)
+        } else if !message.mine, let author = message.author {
+            Button { inspect(author) } label: {
+                ChatPortrait(name: author.name, url: author.avatarUrl, size: 40, live: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("查看成员资料")
+        } else {
+            ChatPortrait(name: message.mine ? "我" : "徒步者", url: message.author?.avatarUrl, size: 40, live: true)
+        }
+    }
+
+    private var bubble: some View {
         VStack(alignment: message.mine ? .trailing : .leading, spacing: 7) {
             if !grouped, message.mine, room.type == "destination", message.hasKnownIdentity {
                 Text(message.statusLabel)
@@ -78,9 +121,9 @@ struct ChatBubble: View {
             } else if !grouped, !message.mine, let author = message.author {
                 Button { inspect(author) } label: {
                     HStack(spacing: 6) {
-                        ChatPortrait(name: author.name, url: author.avatarUrl, size: 20)
+                        if !isLive { ChatPortrait(name: author.name, url: author.avatarUrl, size: 20) }
                         Text(author.name).lineLimit(1)
-                        if room.type == "destination" {
+                        if room.type == "destination", message.hasKnownIdentity {
                             Text(" · ").accessibilityHidden(true)
                             Text(message.statusLabel)
                         }
@@ -95,10 +138,10 @@ struct ChatBubble: View {
             }
             content
                 .font(.system(size: textSize))
-                .foregroundStyle(ChatConversationPalette.ink)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 13)
-                .background(message.mine ? ChatConversationPalette.sent : ChatConversationPalette.paper, in: shape)
+                .foregroundStyle(sentLive ? Color.white : ChatConversationPalette.ink)
+                .padding(.horizontal, onlyImage ? 0 : 14)
+                .padding(.vertical, onlyImage ? 0 : (isLive ? 9 : 13))
+                .background(fill, in: shape)
                 .contentShape(shape)
                 .accessibilityHint(ChatDate.display(message.publishedAt))
                 .contextMenu { actions }
@@ -130,9 +173,6 @@ struct ChatBubble: View {
                 }.font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .padding(message.mine ? .leading : .trailing, 20)
-        .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
-        .chatNotice($notice)
     }
 
     private var content: some View {
@@ -147,7 +187,7 @@ struct ChatBubble: View {
             if let media = message.media, state == nil {
                 ChatImage(attachment: media, hiddenInitially: stranger && !message.mine)
                     .id(media.id)
-                    .padding(.horizontal, -3)
+                    .padding(.horizontal, onlyImage ? 0 : -3)
             }
             if let pin = message.pin, room.type == "team" {
                 let coordinate = CLLocationCoordinate2D(latitude: pin.point.lat, longitude: pin.point.lon)
@@ -166,7 +206,8 @@ struct ChatBubble: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let location = message.location {
-                Label(location.label, systemImage: "location").font(.caption).foregroundStyle(.secondary)
+                Label(location.label, systemImage: "location").font(.caption)
+                    .foregroundStyle(sentLive ? Color.white.opacity(0.85) : Color.secondary)
             }
         }
     }

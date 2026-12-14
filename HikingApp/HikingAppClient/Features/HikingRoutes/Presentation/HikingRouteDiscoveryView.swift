@@ -241,7 +241,7 @@ struct HikingDestinationDetailView: View {
                 HikingDestinationDetailContent(
                     api: api, destination: current, relation: $relation, refreshID: refreshID, region: regionName,
                     cachedAt: cachedArea, detailError: detailError,
-                    routes: routes.items, routeCursor: routes.cursor, cachedRoutes: routes.cachedAt,
+                    routes: routes.items, cachedRoutes: routes.cachedAt,
                     routeError: routes.error, loading: routes.loading, selectRoute: selectRoute,
                     showAll: { filters, nearby in
                         var selected = filters

@@ -117,6 +117,7 @@ class Calendar(PrivateJSONView):
         totals = defaultdict(int)
         singles = defaultdict(int)
         teams, people = [], []
+        my_teams = defaultdict(list)
         faces = defaultdict(list)
         accepted = Participant.objects.filter(status="accepted", user__is_active=True)
         plans = active_teams(place, start, end).exclude(organizer_id__in=hidden).prefetch_related(
@@ -127,6 +128,9 @@ class Calendar(PrivateJSONView):
             day = plan.starts_at.astimezone(ZONE).date()
             ids = {plan.organizer_id, *(m.user_id for m in plan.enrolled)}
             counts[day].update(ids)
+            if user.pk in ids:
+                my_teams[day].append(dict(id=str(plan.uuid), title=plan.title, size=len(ids),
+                                          organizer=plan.organizer_id == user.pk))
             if plan.visibility == "public" or user.pk in ids:
                 totals[day] += 1
                 if user.is_authenticated and len(faces[day]) < 4:
@@ -152,7 +156,7 @@ class Calendar(PrivateJSONView):
         portraits = avatar_page([r.user for r in people] + [u for group in faces.values() for u in group])
         teams.sort(key=lambda p: "apply" not in p["allowed_actions"])
         return success_response(dict(
-            days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids,
+            days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids, my_teams=my_teams[d],
                        faces=[dict(initial=profile(u)["display_name"][:1], avatar_url=portraits.get(u.pk, {}).get("avatar_url"))
                               for u in dict.fromkeys(faces[d])])
                   for d, ids in sorted(counts.items())],

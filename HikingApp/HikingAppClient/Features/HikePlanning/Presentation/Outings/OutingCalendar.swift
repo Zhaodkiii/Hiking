@@ -35,15 +35,15 @@ struct OutingCalendar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text("同行").font(.title2.bold())
+                Text("同行日历").font(.title2.bold())
                 Spacer()
-                OutingSegments(first: "周历", second: "月历", selection: $monthly).frame(width: 160)
+                OutingSegments(first: "周历", second: "月历", selection: $monthly).frame(width: 130)
             }
             HStack {
                 arrow(-1)
                 Spacer()
                 Button { selected = OutingClock.today } label: {
-                    Text(heading).font(.headline).foregroundStyle(.primary)
+                    Text(heading).font(.title3.bold()).foregroundStyle(.primary)
                 }.accessibilityHint("回到今天")
                 Spacer()
                 arrow(1)
@@ -93,12 +93,32 @@ struct OutingCalendar: View {
                         Text("查看同行 ›").font(.subheadline.bold()).foregroundStyle(HikingHomeColor.ink)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                if let stats, stats.myTeams?.isEmpty == false {
+                    Divider()
+                    Text("我的同行").font(.title3.bold())
+                    ForEach(stats.myTeams ?? []) { team in
+                        NavigationLink {
+                            HikingPlanDetailView(api: api, planID: team.id, onStart: planning.start, onSignIn: planning.signIn)
+                        } label: {
+                            HStack {
+                                Image(systemName: "person.3.fill").foregroundStyle(.tint)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(team.title).font(.headline).lineLimit(2)
+                                    Text("队伍 · \(team.size) 人").font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(team.organizer ? "已发起" : "已报名").font(.caption.bold()).foregroundStyle(.tint)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }.padding(14).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
             Button {
                 if api.accountID == nil { planning.signIn() }
                 else { panel = stats?.mine == true ? .people : .register }
             } label: {
-                Label(stats?.mine == true ? "我的出行" : "我也要去", systemImage: stats?.mine == true ? "checkmark.circle" : "plus")
+                Label(stats?.mine == true ? "查看我的登记" : "我也要去", systemImage: stats?.mine == true ? "checkmark.circle" : "plus")
             }.buttonStyle(OutingButton()).accessibilityIdentifier("outing.register")
         }
         .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 34)
@@ -131,7 +151,7 @@ struct OutingCalendar: View {
                 }
             }
             .tint(HikingHomeColor.ink)
-            .presentationDetents([.fraction(0.76), .large])
+            .presentationDetents([.fraction(0.66), .large])
             .presentationBackground(Color(uiColor: .systemBackground))
             .presentationDragIndicator(.visible)
         }
@@ -165,7 +185,7 @@ struct OutingCalendar: View {
             VStack(spacing: 2) {
                 Text(date == OutingClock.today ? "今天" : String(OutingClock.calendar.component(.day, from: date)))
                     .font(.subheadline.bold())
-                Text(count > 0 && !past ? "\(count)人" : " ").font(.caption2)
+                Text(count > 0 && !past ? "\(count)人" : (!past && !loading ? "–" : " ")).font(.caption2)
                     .foregroundStyle(active ? Color.white : HikingHomeColor.ink)
                 Circle().fill(active ? Color.white : Color.outingGreen).frame(width: 4, height: 4)
                     .opacity(value?.mine == true ? 1 : 0)

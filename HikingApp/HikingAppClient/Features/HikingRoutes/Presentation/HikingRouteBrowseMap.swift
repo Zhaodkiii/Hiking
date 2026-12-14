@@ -140,80 +140,53 @@ private struct TrailMap: View {
     }
 }
 
-struct HikingDestinationMapSection: View {
-    let api: DestinationAPI
+struct DestinationTrailPreview: View {
     let destination: HikingDestination
     let routes: [HikingPublishedRoute]
-    let selectRoute: ((HikingPublishedRoute) -> Void)?
-    var routeCursor: String? = nil
-    var relation: PlaceRelation = .all
-    @State private var layer = TrailLayer.all
 
     var body: some View {
         let content = TrailMapContent(routes: routes, destination: destination, preview: true)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("地点地图").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if !content.isEmpty {
-                    NavigationLink {
-                        fullMap()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("全屏查看")
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                        }
-                        .font(.subheadline)
-                        .frame(minHeight: 44)
-                    }
+        if !content.isEmpty {
+            Group {
+                if content.trails.isEmpty {
+                    TrailMap(content: content, layer: .all, interactive: false, selection: .constant(nil))
+                } else {
+                    preview(trails: content.trails)
                 }
             }
-            if content.isEmpty {
-                Label("暂无可展示的地图位置", systemImage: "map").foregroundStyle(.secondary)
-            } else {
-                TrailLayerPicker(layers: content.layers, layer: $layer)
-                NavigationLink {
-                    fullMap()
-                } label: {
-                    TrailMap(content: content, layer: layer, interactive: false, selection: .constant(nil))
-                        .allowsHitTesting(false)
-                        .aspectRatio(4 / 3, contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: 14))
-                        .contentShape(Rectangle())
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .frame(height: 154)
+            .clipShape(.rect(cornerRadius: 13))
+        }
+    }
+
+    private func preview(trails: [TrailMapContent.Trail]) -> some View {
+        let area = trails.flatMap(\.lines).joined().reduce(MKMapRect.null) { rect, coordinate in
+            let point = MKMapPoint(coordinate)
+            return rect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+        }
+        let padding = max(80, max(area.width, area.height) * 0.115)
+        let camera = area.insetBy(dx: -padding, dy: -padding)
+        return Map(initialPosition: .rect(camera), interactionModes: []) {
+            ForEach(trails) { trail in
+                ForEach(Array(trail.lines.enumerated()), id: \.offset) { _, line in
+                    MapPolyline(coordinates: line)
+                        .stroke(.white, style: StrokeStyle(lineWidth: 5.8, lineCap: .round, lineJoin: .round))
+                    MapPolyline(coordinates: line)
+                        .stroke(trail.color, style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("全屏查看\(destination.name)地图")
-                if !content.trails.isEmpty && (layer == .all || layer == .trails) {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 18) {
-                            ForEach(content.trails) { trail in
-                                NavigationLink {
-                                    fullMap(selected: trail.id)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Capsule().fill(trail.color).frame(width: 14, height: 3)
-                                        Text(trail.route.title).font(.caption)
-                                    }
-                                    .frame(minHeight: 44)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .padding(.vertical, -8)
+                if let start = trail.lines.first?.first {
+                    Annotation(trail.route.title, coordinate: start) {
+                        Circle().fill(trail.color).frame(width: 10, height: 10)
+                            .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                    }.annotationTitles(.hidden)
                 }
             }
         }
-        .tint(.blue)
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, 20)
-    }
-
-    private func fullMap(selected: String? = nil) -> some View {
-        HikingRouteBrowseMap(api: api, routes: routes, title: destination.name, selectRoute: selectRoute,
-                             destination: destination, routeCursor: routeCursor, filters: .init(relation: relation), layer: layer, selected: selected)
+        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+        .mapControlVisibility(.hidden)
+        .id(trails.map(\.id))
     }
 }
 

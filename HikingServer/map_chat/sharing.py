@@ -280,12 +280,23 @@ def _snapshot(room, user, kind):
         ).select_related("user")
     }
     portraits = avatar_page(a.user for uid, a in authors.items() if uid not in hidden)
+    invitations = {}
+    if kind == "avatar" and room.destination_id and (peers := set(authors) - hidden):
+        from hiking_plans.outings import Outing, excluded, solo_data, today
+        # A position lease alone does not authorize a contact request.
+        eligible = Outing.objects.filter(
+            destination_id=room.destination_id, day=today(), user_id__in=peers - excluded(user),
+            visible=True, invites=True,
+        ).select_related("destination", "user", "route_version")
+        invitations = {row.user_id: solo_data(row, user, portraits) for row in eligible}
     items = []
     for row in points:
         uid = row["uid"]
         if uid in hidden or uid not in authors:
             continue
         fields = {k: v for k, v in row.items() if k not in ("uid", "version", "room_rev")}
+        if uid in invitations:
+            fields["outing"] = invitations[uid]
         items.append(dict(fields, author=public_author(authors[uid], portraits)))
     version = (
         dict(member_revision=room.member_revision)

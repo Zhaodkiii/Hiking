@@ -31,11 +31,30 @@ struct ChatPortrait: View {
     let name: String
     var url: String?
     var size: CGFloat = 38
+    var live = false
+
+    // Use the whole display name so common initials such as 小 and 阿
+    // still get distinguishable fallback portraits when avatars are private.
+    private var fallback: Color {
+        let colors: [Color] = [Color(red: 0.03, green: 0.41, blue: 0.27),
+                               Color(red: 0.14, green: 0.34, blue: 0.58),
+                               Color(red: 0.50, green: 0.30, blue: 0.13),
+                               Color(red: 0.41, green: 0.27, blue: 0.57),
+                               Color(red: 0.11, green: 0.41, blue: 0.47)]
+        let index = name.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) % colors.count }
+        return colors[index]
+    }
 
     var body: some View {
         ZStack {
-            Circle().fill(.teal.opacity(0.15))
-            Text(name.prefix(1)).font(.headline).foregroundStyle(.teal)
+            if live {
+                Circle().fill(fallback.gradient)
+                Text(name.prefix(1)).font(.system(size: size * 0.46, weight: .semibold))
+                    .foregroundStyle(.white)
+            } else {
+                Circle().fill(.teal.opacity(0.15))
+                Text(name.prefix(1)).font(.headline).foregroundStyle(.teal)
+            }
             AvatarPhoto(url: url)
         }
         .frame(width: size, height: size).clipShape(Circle())

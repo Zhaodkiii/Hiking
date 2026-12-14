@@ -42,6 +42,19 @@ nonisolated final class ChatMapTests: XCTestCase {
         XCTAssertEqual(p ?? 0, 0.75, accuracy: 0.001)
     }
 
+    @MainActor func testChangingLiveDurationInvalidatesPriorRequest() throws {
+        let share = ChatPublicShare()
+        share.start(minutes: 15)
+        let initial = try XCTUnwrap(share.request)
+        share.start(minutes: 15)
+        XCTAssertEqual(share.request, initial)
+        share.start(minutes: 30)
+        XCTAssertNotEqual(try XCTUnwrap(share.request), initial)
+        XCTAssertEqual(share.minutes, 30)
+        share.stop()
+        XCTAssertNil(share.request)
+    }
+
     @MainActor func testPublicShareClusterAndStop() async throws {
         let now = Date()
         let end = now.addingTimeInterval(90)
