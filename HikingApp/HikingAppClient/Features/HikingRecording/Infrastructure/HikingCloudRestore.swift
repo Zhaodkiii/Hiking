@@ -62,6 +62,7 @@ nonisolated struct HikingCloudActivityRevision: Codable, Sendable {
     let referenceActivityUUID: UUID?
     let referenceVersionID: UUID?
     let planUUID: UUID?
+    var destinationName: String? = nil
     let destinationAssignment: String?
     let destinationID: UUID?
     let assignmentBoundaryID: UUID?
@@ -91,6 +92,7 @@ nonisolated struct HikingCloudActivityRevision: Codable, Sendable {
         case referenceActivityUUID = "reference_activity_uuid"
         case referenceVersionID = "reference_version_id"
         case planUUID = "plan_uuid"
+        case destinationName = "destination_name"
         case destinationAssignment = "destination_assignment"
         case destinationID = "destination_id"
         case assignmentBoundaryID = "assignment_boundary_id"

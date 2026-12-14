@@ -257,7 +257,16 @@ extension HikingTrackStore {
                 HikingPlanRecordingContext(planID: $0, versionID: revision.referenceVersionID)
             }, activityID: recordID)
             try restoreCloudFixes(track, recordID: recordID, started: started)
-            if revision.destinationAssignment == "skipped" {
+            if let id = revision.destinationID, let name = revision.destinationName,
+               let assignment = revision.destinationAssignment, ["manual","auto"].contains(assignment) {
+                try execute("""
+                    INSERT INTO hike_destination (hike,assignment,destination_id,display_name) VALUES (?,?,?,?)
+                    ON CONFLICT(hike) DO UPDATE SET assignment=excluded.assignment,
+                        destination_id=excluded.destination_id, display_name=excluded.display_name
+                    """, [.text(recordID),.text(assignment),.text(id.uuidString.lowercased()),.text(name)])
+            } else if revision.destinationAssignment == "pending" {
+                try execute("DELETE FROM hike_destination WHERE hike=?", [.text(recordID)])
+            } else if revision.destinationAssignment == "skipped" {
                 try execute("""
                     INSERT INTO hike_destination (hike,assignment) VALUES (?,'skipped')
                     ON CONFLICT(hike) DO UPDATE SET assignment='skipped',destination_id=NULL,display_name=NULL

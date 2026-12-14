@@ -173,6 +173,16 @@ class UserRoutePublicationTests(APITestCase):
             HikingRevisionFile.objects.create(revision=revision, upload=upload)
         return activity, waypoint_ids, attachment_ids, images
 
+    def test_replaced_preview_cannot_publish_previous_crop(self):
+        first = self.data(self.preview(), 201)
+        newer = self.data(self.preview(
+            gpx='<gpx><rte><rtept lon="114" lat="27"/><rtept lon="114.005" lat="27"/></rte></gpx>',
+            trim_start_m=100, replaces_preview_id=first["preview_id"],
+        ), 201)
+        self.assertEqual(self.publish(first).status_code, 410)
+        self.assertEqual(self.publish(newer).status_code, 201)
+        self.assertEqual(self.data(self.client.get(BASE + "route-previews/"))["items"], [])
+
     def test_gpx_upload_bound_to_owner_size_and_digest(self):
         raw = b"<gpx/>"
         signed = self.data(self.client.post(BASE + "route-gpx-uploads/", {
@@ -205,6 +215,15 @@ class UserRoutePublicationTests(APITestCase):
                          [[201, 202], [210, 211, 212]])
         UserRoutePreview.objects.filter(uuid=preview["preview_id"]).update(expires_at=timezone.now())
         self.assertEqual(self.data(self.publish(preview, key=key), 201), route)
+        path = BASE + "me/routes/"
+        params = {"activity_id": str(activity.uuid)}
+        owned = self.data(self.client.get(path, params))["items"]
+        self.assertEqual(len(owned), 1)
+        self.assertEqual(owned[0]["source_activity_id"], str(activity.uuid))
+        self.assertEqual(owned[0]["trim"], [90, 0])
+        self.assertNotIn("_trim", preview)
+        self.assertNotIn("source_activity_id", route)
+        self.assertEqual(self.data(self.other.get(path, params))["items"], [])
         manifest, files = self.assert_manifest(route)
         self.assertEqual(len(manifest["files"]), 4)
         rendered = json.dumps(manifest, ensure_ascii=False) + files["waypoints.json"].decode() + files["track.geojson"].decode()

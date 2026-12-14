@@ -27,3 +27,33 @@ nonisolated final class HikingRoutePublicationTests: XCTestCase {
         }
     }
 }
+
+extension HikingRoutePublicationTests {
+    @MainActor func testPrivacyCroppingNeverJoinsGaps() {
+        let path = PublicationPath([
+            [.init(latitude:31,longitude:117),.init(latitude:31,longitude:117.012)],
+            [.init(latitude:32,longitude:118),.init(latitude:32,longitude:118.012)]
+        ])
+        XCTAssertEqual(path.defaultCrop,200)
+        let clipped=path.cropped(start:200,end:200)
+        XCTAssertEqual(clipped.count,2)
+        XCTAssertEqual( PublicationPath(clipped).length,path.length-400,accuracy:2)
+        XCTAssertTrue(path.cropped(start:3000,end:0).isEmpty)
+        XCTAssertEqual(PublicationPath([]).defaultCrop,0)
+        XCTAssertLessThan(PublicationPath([[.init(latitude:31,longitude:117),.init(latitude:31,longitude:117.0003)]]).defaultCrop,4)
+    }
+
+    @MainActor func testPrivateOwnerMetadataAndDraftIsolation() throws {
+        let activity = UUID(), route = UUID(), version = UUID()
+        let data = Data("""
+        {"id":"\(route)","version_id":"\(version)","version_no":2,"title":"测试","difficulty":"easy","distance_m":2500,"coverage":"partial","source_activity_id":"\(activity)","operator_locked":false,"status":"withdrawn","trim":[200,125]}
+        """.utf8)
+        let decoder=JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let owned=try decoder.decode(HikingOwnedRoute.self,from:data)
+        XCTAssertEqual(owned.sourceActivityId,activity)
+        XCTAssertTrue(owned.published.withdrawn)
+        XCTAssertEqual(owned.trim,[200,125])
+        XCTAssertEqual(owned.published.versionID,version.uuidString)
+    }
+}

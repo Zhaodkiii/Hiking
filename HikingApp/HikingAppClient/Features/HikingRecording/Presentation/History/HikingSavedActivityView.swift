@@ -11,6 +11,15 @@ struct HikingSavedActivityView: View {
     @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
+    @Environment(\.hikingPlanningActions) private var planning
+    @Environment(\.hikingActivityCloudSync) private var cloud
+    @State private var showPublisher=false
+    @State private var publication:HikingOwnedRoute?
+    @State private var publicationNote:String?
+    @State private var ownerChecked=false
+    @State private var lookupError=false
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var profile:HikingElevationProfile?
     @State private var places: [HikingPlaceActivity] = []
     @State private var assignedDestination: HikingActivityDestination?
     @State private var publishedReference: HikingPublishedReference?
@@ -50,11 +59,19 @@ struct HikingSavedActivityView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                hero
+                hero.clipShape(.rect(cornerRadius:24)).padding(.horizontal,16)
                 VStack(alignment: .leading, spacing: 16) {
                     Text(record.activity).font(.largeTitle.bold())
                     Label(record.startedAt.formatted(date: .long, time: .shortened), systemImage: "calendar")
                         .font(.subheadline).foregroundStyle(.secondary)
+                    keyMetrics
+                    if record.pointCount>=2 { publicationCard }
+                    if let profile,!profile.samples.isEmpty {
+                        VStack(alignment:.leading,spacing:8){
+                            Text("海拔变化").font(.headline)
+                            HikingElevationChart(profile:profile).frame(height:100)
+                        }.padding().background(.background,in:.rect(cornerRadius:22))
+                    }
                     if destinationAPI != nil || assignedDestination != nil {
                         Button { showDestinationPicker = true } label: {
                             LabeledContent("主要地点", value: assignedDestination?.name ??
@@ -76,7 +93,7 @@ struct HikingSavedActivityView: View {
                     }
                     reviewSummary
                     Divider().padding(.vertical, 4)
-                    metrics
+                    additionalMetrics
                     Divider().padding(.vertical, 4)
                     LabeledContent("开始", value: record.startedAt.formatted())
                     LabeledContent("结束", value: record.endedAt.formatted())
@@ -95,17 +112,18 @@ struct HikingSavedActivityView: View {
                         Text("这次活动仅保存了用时，没有可导出的轨迹点或航点。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    if record.pointCount >= 2 {
-                        NavigationLink {
-                            HikingRoutePublicationView(initialSource: .activity(record, session, assignedDestination))
-                        } label: {
-                            Label("从活动创建公开线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                        }
-                        .accessibilityIdentifier("hiking.publication.fromActivity")
-                    }
                 }
                 .padding(20)
             }
+        }
+        .background(Color(uiColor:.systemGroupedBackground))
+        .sheet(isPresented:$showPublisher,onDismiss:{ Task{await checkPublication()} }){
+            NavigationStack{
+                HikingRoutePublicationView(initialSource:.activity(record,session,assignedDestination),
+                    existing:publication,onChange:{result in
+                        publicationNote=result.withdrawn ? "已下架，原始活动仍保留":"发布成功，原活动仍仅自己可见"
+                    },presentedAsSheet:true)
+            }.presentationDragIndicator(.visible)
         }
         .navigationTitle("活动详情").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -119,7 +137,9 @@ struct HikingSavedActivityView: View {
             if let onDeleted { onDeleted() } else { dismiss() }
         })
         .task(id: destinationAPI?.accountID) {
+            publication=nil;publicationNote=nil;ownerChecked=false;showPublisher=false
             places = []
+            await checkPublication()
             guard let api = destinationAPI, api.accountID != nil else { return }
             var cursor: String?
             repeat {
@@ -130,6 +150,7 @@ struct HikingSavedActivityView: View {
             } while cursor != nil
         }
         .task(id: record.id) {
+            profile=try? session.store?.elevationProfile(for:record.id)
             segments = session.segments(for: record)
             waypoints = session.waypoints(for: record)
             mapSamples = (try? session.store?.mapSamples(for: record.id)) ?? []
@@ -162,6 +183,7 @@ struct HikingSavedActivityView: View {
                 guard let store = session.store else { throw HikingReviewError.unavailable }
                 try store.saveDestination(value, for: record.id)
                 assignedDestination = try store.destination(for: record.id)
+                cloud?.wake()
             }
         }
         .sheet(isPresented: $editing, onDismiss: loadReview) {
@@ -283,6 +305,42 @@ struct HikingSavedActivityView: View {
             readError = nil
             headerPage = 0
         } catch { readError = error.localizedDescription }
+    }
+
+    private func checkPublication() async {
+        guard let api=destinationAPI,let account=api.accountID else{return}
+        ownerChecked=false
+        lookupError=false
+        do{
+            let result=try await api.ownedRoutes(activity:record.id)
+            guard account==destinationAPI?.accountID,!Task.isCancelled else{return}
+            publication=result.items.first(where:{$0.status=="published"}) ?? result.items.first
+        }catch{lookupError=true}
+        ownerChecked=true
+    }
+    private var publicationCard: some View {
+        let signedIn = destinationAPI?.accountID != nil
+        let live = publication?.status=="published"
+        let local = cloud != nil && cloud?.activityState(for:record)?.trackFileID == nil
+        let status = lookupError ? "无法确认公开状态":live ? "线路已公开":publication != nil ? "线路已下架":local ? "活动保存在本机":"仅自己可见"
+        return VStack(alignment:.leading,spacing:12){
+            let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading)) : AnyLayout(HStackLayout(spacing:8))
+            layout {
+                Image(systemName:live ? "globe.asia.australia.fill":"lock.fill").font(.title3)
+                    .foregroundStyle(.tint).frame(width:38,height:38).background(.tint.opacity(0.1),in:Circle())
+                VStack(alignment:.leading,spacing:4){
+                    Text(signedIn && !ownerChecked ? "正在查询…":status).font(.headline)
+                    Text(publicationNote ?? (live ? "原始活动仅自己可见":local ? "私密同步后可单独发布":"可单独发布线路副本")).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:0)
+                Button(!signedIn ? "登录":lookupError ? "重试":publication != nil ? "管理":"发布线路"){
+                    if !signedIn {planning.signIn()}
+                    else if lookupError {Task{await checkPublication()}}
+                    else {showPublisher=true}
+                }.buttonStyle(.glassProminent).controlSize(.large).disabled(signedIn && !ownerChecked)
+                 .accessibilityIdentifier("hiking.publication.fromActivity")
+            }
+        }.padding(14).background(.background,in:.rect(cornerRadius:22))
     }
 
     @ViewBuilder private var hero: some View {
@@ -421,8 +479,18 @@ struct HikingSavedActivityView: View {
         if !values.isEmpty { Text("\(title) · \(values.joined(separator: "、"))").font(.subheadline) }
     }
 
-    private var metrics: some View {
-        let duration = Duration.seconds(record.seconds).formatted(.time(pattern: .hourMinuteSecond))
+    private var metrics:some View {
+        VStack(spacing:16){keyMetrics;additionalMetrics}
+    }
+    private var keyMetrics:some View {
+        let duration=Duration.seconds(record.seconds).formatted(.time(pattern:.hourMinuteSecond))
+        return LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:dynamicType.isAccessibilitySize ? 1:3),spacing:8){
+            metric(String(format:"%.2f km",record.distanceMeters/1000),"距离")
+            metric(record.ascentText,"累计爬升")
+            metric(duration,"有效用时")
+        }
+    }
+    private var additionalMetrics: some View {
         let elapsed = max(record.seconds, Int(record.endedAt.timeIntervalSince(record.startedAt)))
         let total = Duration.seconds(elapsed).formatted(.time(pattern: .hourMinuteSecond))
         let moving = record.movingSeconds.map { Duration.seconds($0).formatted(.time(pattern: .hourMinuteSecond)) }
@@ -433,9 +501,6 @@ struct HikingSavedActivityView: View {
             pace = "—"
         }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 20) {
-            metric("\(String(format: "%.2f", record.distanceMeters / 1000)) km", "距离")
-            metric(record.ascentText, "爬升")
-            metric(duration, "有效用时")
             metric(moving ?? "—", "估算移动用时")
             metric(pace, "移动配速 / km")
             metric(total, "总历时")
@@ -444,8 +509,8 @@ struct HikingSavedActivityView: View {
 
     private func metric(_ value: String, _ name: String) -> some View {
         VStack(spacing: 5) {
-            Text(value).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
-            Text(name).font(.caption).foregroundStyle(.secondary)
+            Text(name).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).font(.title3.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
         }.accessibilityElement(children: .combine)
     }
 

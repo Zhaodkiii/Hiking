@@ -296,9 +296,12 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         let store = try XCTUnwrap(session.store)
         let suggestion = HikingActivityDestination(id: UUID().uuidString, name: "武功山", assignment: .auto)
         let manual = HikingActivityDestination(id: UUID().uuidString, name: "另一目的地")
+        try store.activateSyncOwner(92,includeExisting:true)
+        let base = try XCTUnwrap(store.syncActivityState(recordID:record.id)).localRevision
         XCTAssertNil(try store.destination(for: record.id))
         try store.saveDestination(suggestion, for: record.id)
         try store.saveDestination(manual, for: record.id)
+        XCTAssertEqual(try store.syncActivityState(recordID:record.id)?.localRevision,base+2)
         let reopened = try HikingTrackStore(directory: directory)
         try reopened.saveDestination(suggestion, for: record.id)
         XCTAssertEqual(try reopened.destination(for: record.id), manual)

@@ -2,6 +2,10 @@ import SwiftUI
 
 struct HikingPublicationLibrary: View {
     let api: DestinationAPI
+    var session:HikingRecordingSession?
+    @State private var importGPX=false
+    @State private var managing:HikingOwnedRoute?
+    @State private var notice:String?
     @State private var routes: [HikingOwnedRoute] = []
     @State private var previews: [HikingRoutePublicationPreview] = []
     @State private var routesCursor: String?
@@ -17,6 +21,11 @@ struct HikingPublicationLibrary: View {
 
     var body: some View {
         List {
+            Section {
+                Button("导入 GPX",systemImage:"doc.badge.plus"){importGPX=true}
+                    .accessibilityIdentifier("hiking.publication.import")
+                if let notice { Label(notice,systemImage:"checkmark.circle").foregroundStyle(.secondary) }
+            } footer: { Text("文件仅用于生成私密预览，确认后才会公开线路。") }
             if let transaction {
                 Section("待确认") {
                     Text("上次提交仍在等待服务端回执。")
@@ -26,6 +35,9 @@ struct HikingPublicationLibrary: View {
             Section("我的公开线路") {
                 if loaded && routes.isEmpty { Text("还没有已发布的线路。").foregroundStyle(.secondary) }
                 ForEach(routes) { item in
+                    if let lines=item.route.geometry?.lines,!lines.isEmpty{
+                        PublicationMap(lines:lines).frame(height:150).listRowInsets(EdgeInsets())
+                    }
                     if item.status == "published" {
                         NavigationLink {
                             HikingPublishedRouteView(api: api, initial: item.route)
@@ -39,10 +51,15 @@ struct HikingPublicationLibrary: View {
                     } else {
                         routeLabel(item)
                     }
+                    if item.sourceActivityId==nil || session?.records.contains(where:{UUID(uuidString:$0.id)==item.sourceActivityId}) == true {
+                        Button(item.status=="published" ? "管理线路":"查看下架状态",systemImage:"slider.horizontal.3"){managing=item}
+                    }else{
+                        Text("请先恢复原活动，再编辑线路。").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 if let routesCursor { Button("加载更多线路") { Task { await loadRoutes(routesCursor) } }.disabled(sending) }
             }
-            Section("已保存的服务端预览") {
+            Section("未发布的预览") {
                 if loaded && previews.isEmpty { Text("没有待确认的预览。").foregroundStyle(.secondary) }
                 ForEach(previews) { item in
                     Button { Task { await review(item.id) } } label: {
@@ -60,7 +77,23 @@ struct HikingPublicationLibrary: View {
             if !loaded || sending { ProgressView() }
             if let error { Text(error).foregroundStyle(.red) }
         }
-        .navigationTitle("我的发布与预览")
+        .sheet(isPresented:$importGPX,onDismiss:{Task{await refresh()}}){
+            NavigationStack {
+                HikingRoutePublicationView(initialSource:.gpx,onChange:{_ in notice="线路已公开"},presentedAsSheet:true)
+            }.presentationDragIndicator(.visible)
+        }
+        .sheet(item:$managing,onDismiss:{Task{await refresh()}}){item in
+            NavigationStack{
+                if let source=item.sourceActivityId {
+                    if let session,let record=session.records.first(where:{UUID(uuidString:$0.id)==source}){
+                        HikingRoutePublicationView(initialSource:.activity(record,session,nil),existing:item,presentedAsSheet:true)
+                    }else{Text("请先恢复原活动。")}
+                }else{
+                    HikingRoutePublicationView(initialSource:.gpx,existing:item,presentedAsSheet:true)
+                }
+            }.presentationDragIndicator(.visible)
+        }
+        .navigationTitle("徒步记录")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $reviewing) {
             if let activePreview {
@@ -79,7 +112,7 @@ struct HikingPublicationLibrary: View {
             Button("确认下架", role: .destructive) { Task { await withdraw(item) } }
             Button("取消", role: .cancel) {}
         } message: { item in
-            Text("「\(item.route.title)」将停止公开展示及新的离线下载。")
+            Text("「\(item.route.title)」将停止公开展示及新的离线下载。已下载的副本和原始活动会保留。")
         }
         .refreshable { await refresh() }
         .task {
@@ -96,6 +129,7 @@ struct HikingPublicationLibrary: View {
     private func routeLabel(_ item: HikingOwnedRoute) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(item.route.title)
+            Text([item.route.destinationName,String(format:"%.2f km",item.route.distanceM/1000)].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
             Text("第 \(item.route.versionNo) 版 · \(item.status == "published" ? "已公开" : "已下架")")
                 .font(.footnote).foregroundStyle(.secondary)
         }
@@ -163,7 +197,20 @@ struct HikingPublicationLibrary: View {
             recovery.submission = pending
             try files.write(recovery)
             transaction = pending
-            _ = try await api.publishRoute(pending)
+            let route = try await api.publishRoute(pending)
+            if let account=api.accountID {
+                let draftFiles=HikingRoutePublicationFiles(accountID:account,activityID:activePreview?.sourceActivityId)
+                if var local=try draftFiles.read(),local.lastPreviewID==pending.previewID {
+                    local.lastPreviewID=nil
+                    local.submission=nil
+                    local.published = .init(routeID:route.id,versionID:route.versionId,versionNo:route.versionNo)
+                    if activePreview?.sourceActivityId==nil,let key=UUID(uuidString:route.id){
+                        try HikingRoutePublicationFiles(accountID:account,activityID:nil,routeID:key).write(local)
+                        try draftFiles.write(.init())
+                    }else{try draftFiles.write(local)}
+                }
+            }
+            notice="线路已公开"
             try files.write(HikingRoutePublicationDraft())
             transaction = nil
             activePreview = nil

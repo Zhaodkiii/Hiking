@@ -87,10 +87,28 @@ class OwnedRoutes(PrivateJSONView):
         routes = Route.objects.filter(owner=request.user, published_version__isnull=False).select_related(
             "published_version__route", "published_version__primary_destination",
         ).order_by("-id")
-        rows, cursor = page(request, routes, {**validated(ListInput, request.query_params), "owner": str(request.user.pk)})
-        return success_response({
-            "items": [{**route_data(row.published_version), "status": row.status} for row in rows], "next_cursor": cursor,
-        })
+        from .publication_inputs import OwnedRouteInput
+        filters = validated(OwnedRouteInput, request.query_params)
+        sources = UserRoutePreview.objects.filter(owner=request.user, published_version__isnull=False)
+        if activity_id := filters.get("activity_id"):
+            sources = sources.filter(source_revision__activity__uuid=activity_id,
+                                     source_revision__activity__deleted_at=None)
+            routes = routes.filter(published_version_id__in=sources.values("published_version_id"))
+        if route_id := filters.get("route_id"):
+            routes = routes.filter(uuid=route_id)
+        scope = {k: str(v) if k.endswith("_id") else v for k, v in filters.items()}
+        rows, cursor = page(request, routes, {**scope, "owner": str(request.user.pk)})
+        # Never add private source identifiers or crop distances to route_data.
+        metadata = {version: (activity, payload.get("_trim")) for version, activity, payload in
+                    sources.filter(published_version_id__in=[r.published_version_id for r in rows])
+                    .values_list("published_version_id", "source_revision__activity__uuid", "payload")}
+        items = []
+        for row in rows:
+            activity, trim = metadata.get(row.published_version_id, (None, None))
+            items.append({**route_data(row.published_version, compact=True), "status": row.status,
+                          "source_activity_id": str(activity) if activity else None,
+                          "trim": trim, "operator_locked": row.withdrawal_requires_operator})
+        return success_response({"items": items, "next_cursor": cursor})
 
 
 class Favorites(PrivateJSONView):

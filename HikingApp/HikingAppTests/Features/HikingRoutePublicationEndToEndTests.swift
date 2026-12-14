@@ -38,6 +38,12 @@ nonisolated final class HikingRoutePublicationEndToEndTests: XCTestCase {
         let route = try await author.publishRoute(submission)
         let replay = try await author.publishRoute(submission)
         XCTAssertEqual(route.versionId, replay.versionId)
+        let owned = try await author.ownedRoutes(activity: activityID.uuidString, route: route.id)
+        let current = try XCTUnwrap(owned.items.first)
+        XCTAssertEqual(current.sourceActivityId, activityID)
+        XCTAssertEqual(current.trim, [22, 22])
+        XCTAssertEqual(current.route.versionId, route.versionId)
+        XCTAssertFalse(current.published.withdrawn)
         let publicVersion = try await visitor.routeVersion(route.versionId)
         XCTAssertEqual(publicVersion.id, route.id)
         XCTAssertEqual(publicVersion.geometry?.lines.count, 2)
@@ -45,6 +51,8 @@ nonisolated final class HikingRoutePublicationEndToEndTests: XCTestCase {
             .init(routeID: route.id, versionID: route.versionId, versionNo: route.versionNo),
             key: UUID()
         )
+        let after = try await author.ownedRoutes(activity: activityID.uuidString, route: route.id)
+        XCTAssertTrue(try XCTUnwrap(after.items.first).published.withdrawn)
         do {
             _ = try await visitor.routeVersion(route.versionId)
             XCTFail("下架后游客不能继续读取版本详情。")
