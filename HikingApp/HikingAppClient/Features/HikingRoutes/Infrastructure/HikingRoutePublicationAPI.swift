@@ -8,8 +8,8 @@ extension DestinationAPI {
             .currentActivityRevision(activityID: id)
     }
 
-    func ownedRoutes(cursor: String? = nil) async throws -> HikingPage<HikingOwnedRoute> {
-        try await send("me/routes/", method: "GET", query: ["cursor": cursor],
+    func ownedRoutes(cursor: String? = nil, activity: String? = nil, route: String? = nil) async throws -> HikingPage<HikingOwnedRoute> {
+        try await send("me/routes/", method: "GET", query: ["cursor": cursor, "activity_id":activity, "route_id":route],
                        body: nil as PublicationEmpty?, authenticated: true)
     }
 
@@ -44,7 +44,7 @@ extension DestinationAPI {
             guard allowed.contains(key.lowercased()) else { throw HikingOSSFileError.badResponse }
             put.setValue(value, forHTTPHeaderField: key)
         }
-        let session = URLSession(configuration: .ephemeral)
+        let session = HikingOSSFiles.makeTransferSession()
         defer { session.invalidateAndCancel() }
         let (_, response) = try await session.upload(for: put, from: bytes)
         try HikingOSSFiles.check(response)
@@ -53,13 +53,13 @@ extension DestinationAPI {
 
     func publicationPreview(input: HikingRoutePublicationInput, destinationID: String,
                             activity: HikingCloudActivityRevision?,
-                            published: HikingRoutePublicationDraft.Published?) async throws -> HikingRoutePublicationPreview {
+                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil) async throws -> HikingRoutePublicationPreview {
         var gpxToken: String?
         if activity == nil, let text = input.gpx {
             gpxToken = try await uploadGPX(text)
         }
         let request = PublicationPreviewRequest(
-            destinationId: destinationID,
+            replacesPreviewId: replacing, destinationId: destinationID,
             title: input.title.trimmingCharacters(in: .whitespacesAndNewlines),
             description: input.description.trimmingCharacters(in: .whitespacesAndNewlines),
             difficulty: input.difficulty,
@@ -100,6 +100,7 @@ extension DestinationAPI {
 private struct PublicationEmpty: Codable {}
 
 private struct PublicationPreviewRequest: Encodable {
+    let replacesPreviewId: UUID?
     let destinationId: String
     let title: String
     let description: String

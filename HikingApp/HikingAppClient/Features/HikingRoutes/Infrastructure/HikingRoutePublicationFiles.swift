@@ -4,9 +4,10 @@ struct HikingRoutePublicationFiles {
     let accountID: Int64
     let activityID: UUID?
     var isRecoveredPublication = false
+    var routeID: UUID?
 
     private var draftURL: URL {
-        let name = isRecoveredPublication ? "Recovered" : activityID?.uuidString ?? "GPX"
+        let name = isRecoveredPublication ? "Recovered" : routeID.map { "Route-"+$0.uuidString } ?? activityID?.uuidString ?? "GPX"
         return URL.applicationSupportDirectory
             .appending(path: "HikingPublicationDrafts/\(accountID)", directoryHint: .isDirectory)
             .appending(path: "\(name).json")

@@ -84,6 +84,8 @@ class ReviewRequest(serializers.Serializer):
 
 
 class RevisionRequest(serializers.Serializer):
+    destination_assignment = serializers.ChoiceField(choices=("manual", "auto", "skipped"), required=False)
+    destination_id = serializers.UUIDField(required=False, allow_null=True)
     track_endpoints = serializers.ListField(
         child=serializers.ListField(child=FiniteFloatField(), min_length=2, max_length=2),
         min_length=2, max_length=2, required=False,
@@ -108,6 +110,8 @@ class RevisionRequest(serializers.Serializer):
     review = ReviewRequest(required=False, allow_null=True)
 
     def validate(self, attrs):
+        if (attrs.get("destination_assignment") in ("manual", "auto")) != (attrs.get("destination_id") is not None):
+            raise serializers.ValidationError({"destination_id": "DESTINATION_ASSIGNMENT_MISMATCH"})
         end = attrs.get("ended_at")
         if attrs["status"] == "finished":
             if end is None or end < attrs["started_at"]:

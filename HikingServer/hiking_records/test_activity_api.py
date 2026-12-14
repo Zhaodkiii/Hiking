@@ -88,6 +88,19 @@ class HikingActivityHTTPTests(APITestCase):
             self.assertNotIn("samples", index.summary)
             self.assertEqual(drain()["indexed"], 0)
 
+    def test_destination_in_activity_commit(self):
+        from hiking_routes.models import Destination
+        place = Destination.objects.create(name="合肥市包河区", region_code="340111", status="published")
+        self.assertEqual(self.shell().status_code, 201)
+        data = self.revision_payload(destination_assignment="manual")
+        self.assertEqual(self.commit(data).status_code, 400)
+        data["destination_id"] = str(place.uuid)
+        self.assertEqual(self.commit(data).status_code, 200)
+        detail = self.client.get(self.activity_url).json()["data"]
+        self.assertEqual(detail["destination_id"], str(place.uuid))
+        self.assertEqual(detail["destination_name"], place.name)
+        self.assertEqual(detail["destination_assignment"], "manual")
+
     def test_destination_change_is_private_versioned_and_idempotent(self):
         from hiking_routes.models import Destination
 

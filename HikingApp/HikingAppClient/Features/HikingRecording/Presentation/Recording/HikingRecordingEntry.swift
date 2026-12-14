@@ -6,7 +6,26 @@ struct HikingRecordingEntry: View {
     @Environment(\.hikingPlanningActions) private var planning
     let onOpen: () -> Void
 
+    @State private var published=false
+    @Environment(\.destinationAPI) private var api
     var body: some View {
+        VStack(spacing:0) {
+            Picker("徒步记录",selection:$published) {
+                Text("我的活动").tag(false)
+                Text("公开线路").tag(true)
+            }.pickerStyle(.segmented).padding(.horizontal,18).padding(.vertical,10)
+            if published {
+                if let api,let account=api.accountID {
+                    HikingPublicationLibrary(api:api,session:session).id(account)
+                }else{
+                    ContentUnavailableView {
+                        Label("登录后管理公开线路",systemImage:"person.crop.circle")
+                    } actions:{Button("登录",action:planning.signIn).buttonStyle(.glassProminent)}
+                }
+            }else{ activities }
+        }.background(Color(uiColor:.systemGroupedBackground))
+    }
+    private var activities: some View {
         List {
             Section {
                 Button(action: onOpen) {
@@ -38,7 +57,7 @@ struct HikingRecordingEntry: View {
                 NavigationLink {
                     HikingHistoryView(session: session, onOpenRecording: onOpen)
                 } label: {
-                    Label("本地徒步记录", systemImage: "clock.arrow.circlepath")
+                    Label("全部活动", systemImage: "clock.arrow.circlepath")
                 }
                 if let api = planning.api, api.accountID != nil {
                     NavigationLink {

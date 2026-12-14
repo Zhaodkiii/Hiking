@@ -118,7 +118,8 @@ struct HikingPlaceActivities: View {
             } else if rows.isEmpty {
                 Text("暂无匹配的已同步活动").font(.footnote).foregroundStyle(.secondary)
             }
-        }.padding(.horizontal, 18).padding(.vertical, 12)
+        }.padding(.horizontal, 18).padding(.vertical, rows.isEmpty && !loading && error == nil ? 0:12)
+        .frame(height:rows.isEmpty && !loading && error == nil ? 0:nil).clipped().accessibilityHidden(rows.isEmpty && !loading && error == nil)
         .task { await load(more: false) }
         .onDisappear { request = UUID() }
     }

@@ -362,6 +362,14 @@ def commit_revision(owner, A, payload, key):
 
     _assert_version(activity.sync_revision, payload["base_revision"])
     _validate_body(activity, payload)
+    if "destination_assignment" in payload:
+        from hiking_routes.models import Destination
+        chosen = payload.get("destination_id")
+        if chosen is not None and not Destination.objects.filter(uuid=chosen, status="published").exists():
+            raise APIError("DESTINATION_NOT_FOUND", status_code=404)
+        activity.destination_id = chosen
+        activity.destination_assignment = payload["destination_assignment"]
+        activity.assignment_boundary_id = None
     head = _head(activity)
     base = head.manifest if head else {}
     waypoints = _resolve_items(activity, payload, base, "waypoint")
@@ -391,7 +399,8 @@ def commit_revision(owner, A, payload, key):
     activity.status = payload["status"]
     activity.ended_at = payload.get("ended_at")
     activity.sync_revision = revision.revision
-    activity.save(update_fields=["status", "ended_at", "sync_revision", "updated_at"])
+    activity.save(update_fields=["status", "ended_at", "sync_revision", "updated_at",
+                                 "destination_id", "destination_assignment", "assignment_boundary_id"])
     activity.draft_items.filter(snapshot_uuid=snapshot_id).delete()
     data = _revision_response(revision)
     _receipt(owner, "activity.commit", key, digest, data)
@@ -501,7 +510,12 @@ def get_revision_by_snapshot(owner, A, S):
 
 def _revision_detail(revision):
     file_ids = revision.revision_files.order_by("upload__file_uuid").values_list("upload__file_uuid", flat=True)
-    return {**revision.manifest, **_revision_response(revision), "file_ids": [str(file_id) for file_id in file_ids]}
+    data = {**revision.manifest, **_revision_response(revision), "file_ids": [str(file_id) for file_id in file_ids]}
+    if destination_id := data.get("destination_id"):
+        from hiking_routes.models import Destination
+        data["destination_name"] = Destination.objects.filter(
+            uuid=destination_id, status="published").values_list("name", flat=True).first()
+    return data
 
 
 def get_revision(owner, A, revision):

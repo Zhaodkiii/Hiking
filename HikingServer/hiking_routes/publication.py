@@ -68,7 +68,7 @@ def _check_update(owner, route_uuid, version_uuid, destination, *, lock=False, s
 
 
 def make_preview(owner, values):
-    if UserRoutePreview.objects.filter(owner=owner, expires_at__gt=timezone.now()).count() >= 100:
+    if UserRoutePreview.objects.filter(owner=owner, published_version=None, expires_at__gt=timezone.now()).exclude(uuid=values.get("replaces_preview_id")).count() >= 100:
         raise APIError("ROUTE_PREVIEW_LIMIT", status_code=429)
     destination = get_object_or_404(visible_destinations(), uuid=values["destination_id"])
     route_uuid = values.get("route_id") or uuid4()
@@ -117,23 +117,34 @@ def make_preview(owner, values):
     elif waypoints and (values["trim_start_m"] or values["trim_end_m"]):
         waypoints, warnings = gpx_waypoints_after_trim(waypoints, retained, crop_track(segments, 0, 0))
     geometry = {"type": "MultiLineString", "coordinates": [part["points"] for part in retained]}
-    preview = UserRoutePreview.objects.create(
+    fields = dict(
         owner=owner, destination=destination, destination_revision=destination.revision,
         route_uuid=route_uuid, expected_version_uuid=expected, source_revision=source,
         payload={
             **{field: values[field] for field in _FIELDS},
             "ascent_m": values["ascent_m"], "expected_status": expected_status,
+            "_trim": [values["trim_start_m"], values["trim_end_m"]],
             "distance_m": round(Track(geometry["coordinates"]).total_m),
             "geometry": geometry, "elevation_profile": published_elevation_profile(retained),
             "waypoints": waypoints, "photos": photos, "warnings": warnings,
         },
         expires_at=timezone.now() + PREVIEW_LIFETIME,
     )
-    return preview
+    # Invalidate only the previous private preview of this draft. A stale open
+    # review must never publish a less restrictive crop after it was replaced.
+    with transaction.atomic():
+        if previous := values.get("replaces_preview_id"):
+            old = UserRoutePreview.objects.select_for_update().filter(owner=owner, uuid=previous).first()
+            if old and old.published_version_id:
+                raise APIError("ROUTE_ALREADY_PUBLISHED", status_code=409)
+            if old:
+                old.expires_at = timezone.now()
+                old.save(update_fields=["expires_at"])
+        return UserRoutePreview.objects.create(**fields)
 
 
 def preview_data(preview):
-    data = {key: value for key, value in preview.payload.items() if key != "expected_status"}
+    data = {key: value for key, value in preview.payload.items() if key not in ("expected_status", "_trim")}
     data["photos"] = [{key: photo[key] for key in ("id", "waypoint_id")} for photo in data["photos"]]
     source = preview.source_revision
     return {

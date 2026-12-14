@@ -2,7 +2,12 @@ from rest_framework import serializers
 
 from hiking_records.activity_serializers import FiniteFloatField, UniqueUUIDList
 
-from .serializers import PublishRouteInput
+from .serializers import ListInput, PublishRouteInput
+
+
+class OwnedRouteInput(ListInput):
+    activity_id = serializers.UUIDField(required=False)
+    route_id = serializers.UUIDField(required=False)
 
 
 class GPXUploadInput(serializers.Serializer):
@@ -16,6 +21,7 @@ class UserRoutePreviewInput(PublishRouteInput):
     reason = None
     activity_id = serializers.UUIDField(required=False)
     source_revision = serializers.IntegerField(min_value=1, max_value=2**31 - 1, required=False)
+    replaces_preview_id = serializers.UUIDField(required=False)
     gpx_token = serializers.CharField(max_length=1024, required=False)
     include_gpx_waypoints = serializers.BooleanField(required=False)
     route_id = serializers.UUIDField(required=False)

@@ -89,7 +89,6 @@ struct HikingRoutePublicationReview: View {
     let error: String?
     let publish: () -> Void
 
-    @State private var confirm = false
 
     private var mapWaypoints: [HikingWaypoint] {
         preview.waypoints.compactMap { point in
@@ -147,29 +146,24 @@ struct HikingRoutePublicationReview: View {
                     ProgressView("正在确认公开线路…")
                         .frame(maxWidth: .infinity, minHeight: 46)
                 } else {
-                    Button {
-                        if hasSubmitted { publish() } else { confirm = true }
-                    } label: {
-                        Text(hasSubmitted ? "重新确认发布结果" : "发布以上内容")
+                    Text("所有人都能查看并下载预览中的线路、标记和照片。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button(action: publish) {
+                        Text(hasSubmitted ? "重新确认发布结果" : "公开发布")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .accessibilityIdentifier("hiking.publication.confirm")
                 }
             }
             .padding(.horizontal).padding(.bottom, 6)
             .background(.bar)
         }
-        .confirmationDialog("向其他用户公开？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("确认公开", action: publish)
-            Button("继续核对", role: .cancel) {}
-        } message: {
-            Text("其他用户能够浏览预览中的轨迹、标记和照片。确认后，他们也可以下载这一版线路包。")
-        }
+
     }
 }
 
-private struct HikingPublicationPhotoRow: View {
+struct HikingPublicationPhotoRow: View {
     @Environment(\.destinationAPI) private var api
     let choice: HikingPublicationPhotoChoice?
     let title: String
@@ -242,6 +236,10 @@ private struct HikingPublicationPhotoRow: View {
 struct HikingPublicationDestinationPicker: View {
     let api: DestinationAPI
     let selectedID: String?
+    var matches:[HikingDestinationCandidates.Match]=[]
+    var segments:[[CLLocationCoordinate2D]]=[]
+    @State private var croppedMatches:[HikingDestinationCandidates.Match]?
+    private var suggestions:[HikingDestinationCandidates.Match] {croppedMatches ?? matches}
     let select: (HikingDestination) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -254,7 +252,23 @@ struct HikingPublicationDestinationPicker: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(results) { item in
+                if query.isEmpty,!suggestions.isEmpty {
+                    Section {
+                        ForEach(suggestions){match in
+                            Button {select(match.destination);dismiss()}label:{
+                                HStack{
+                                    VStack(alignment:.leading){
+                                        Text(match.destination.name).foregroundStyle(Color.primary)
+                                        Text([match.startHit ? "起点":nil,match.insideM>=500 ? "途经":nil,match.endHit ? "终点":nil].compactMap{$0}.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if selectedID==match.id {Image(systemName:"checkmark")}
+                                }
+                            }
+                        }
+                    }header:{Text("按保留路段推荐")} footer:{Text("只需选择一个主要地点，其他地点由公开轨迹自动关联。")}
+                }
+                ForEach(results.filter{item in !query.isEmpty || !suggestions.contains{$0.id==item.id}}) { item in
                     Button {
                         select(item)
                         dismiss()
@@ -281,7 +295,12 @@ struct HikingPublicationDestinationPicker: View {
                     Button("加载更多") { Task { await search(cursor) } }.disabled(loading)
                 }
             }
-            .navigationTitle("选择所属目的地")
+            .navigationTitle("所属地点")
+            .task {
+                if !segments.isEmpty {
+                    croppedMatches=try? await api.candidates(segments:HikingGeometry.preview(segments).lines).items
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索地点或别名")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }

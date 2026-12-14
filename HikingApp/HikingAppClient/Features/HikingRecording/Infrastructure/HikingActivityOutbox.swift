@@ -85,7 +85,7 @@ extension HikingTrackStore {
             """)
 
         // The trigger is part of the user's local save transaction, including independent album saves.
-        for table in ["hike_review", "hike_album", "hike_waypoint"] {
+        for table in ["hike_review", "hike_album", "hike_waypoint", "hike_destination"] {
             for operation in ["INSERT", "UPDATE", "DELETE"] {
                 let row = operation == "DELETE" ? "OLD" : "NEW"
                 let formalOnly = table == "hike_review" ? "AND \(row).draft=0" : ""

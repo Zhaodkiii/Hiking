@@ -87,7 +87,10 @@ extension HikingTrackStore {
         }
         let endpoints = state.trackFileID == nil && record.pointCount > 0
             ? try trackEndpoints(recordID: id) : nil
+        let assigned = try destination(for: id)
         let revision = HikingActivityRevisionUpload(
+            destination_assignment: assigned?.assignment.rawValue,
+            destination_id: assigned?.id.flatMap(UUID.init(uuidString:)),
             track_endpoints: endpoints,
             snapshot_id: snapshotID, base_revision: state.serverRevision, status: "finished",
             started_at: started, ended_at: ended, active_s: cloud?.activeSeconds ?? Double(record.seconds),

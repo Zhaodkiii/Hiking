@@ -62,6 +62,7 @@ struct HikingRoutePublicationDraft: Codable, Equatable {
     }
 
     var input = HikingRoutePublicationInput()
+    var lastPreviewID: UUID?
     var submission: Submission?
     var published: Published?
 }
@@ -70,11 +71,21 @@ struct HikingOwnedRoute: Decodable, Identifiable {
     var id: String { route.id }
     let route: HikingPublishedRoute
     let status: String
+    let sourceActivityId: UUID?
+    let trim: [Double]?
+    let operatorLocked: Bool
+    var published: HikingRoutePublicationDraft.Published {
+        .init(routeID:route.id,versionID:route.versionId,versionNo:route.versionNo,withdrawn:status != "published")
+    }
 
     init(from decoder: Decoder) throws {
         route = try HikingPublishedRoute(from: decoder)
-        status = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .status)
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        status = try values.decode(String.self, forKey:.status)
+        sourceActivityId = try values.decodeIfPresent(UUID.self,forKey:.sourceActivityId)
+        trim = try values.decodeIfPresent([Double].self,forKey:.trim)
+        operatorLocked = try values.decodeIfPresent(Bool.self,forKey:.operatorLocked) ?? false
     }
 
-    private enum CodingKeys: String, CodingKey { case status }
+    private enum CodingKeys: String, CodingKey { case status, sourceActivityId, trim, operatorLocked }
 }
