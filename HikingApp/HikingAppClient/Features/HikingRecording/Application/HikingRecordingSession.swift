@@ -532,6 +532,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let store, let header, canResume else { throw HikingWaypointError.inactive }
         let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo)
         waypoints.append(point)
+        if photo != nil { activitySyncDidChange?() }
     }
 
     func waypoints(for record: HikingSavedRecord) -> [HikingWaypoint] {

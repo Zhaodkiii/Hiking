@@ -7,8 +7,9 @@ struct HikingRoutePublicContent: View {
 
     var body: some View {
         let waypoints = route.waypoints ?? []
+        let album = route.publicAlbum
         if showsEmptyWaypoints || !waypoints.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 Text("沿途点位")
                     .font(.title3.bold())
                     .accessibilityAddTraits(.isHeader)
@@ -33,7 +34,8 @@ struct HikingRoutePublicContent: View {
                             }
                             .accessibilityElement(children: .combine)
                         }
-                        thumbnails(point.photos).padding(.leading, 35)
+                        HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: point.name)
+                            .padding(.leading, 35)
                     }
                     .padding(.vertical, 8)
                     .frame(minHeight: 44, alignment: .leading)
@@ -43,23 +45,114 @@ struct HikingRoutePublicContent: View {
                 }
             }
         }
-        if let photos = route.photos, !photos.isEmpty {
+        if !album.isEmpty {
             Divider()
-            Text("线路照片").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            thumbnails(photos)
+            Text("线路照片 · \(album.count)").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            HikingRoutePhotoStrip(api: api, route: route, photos: album, title: route.title)
         }
     }
+}
 
-    @ViewBuilder
-    private func thumbnails(_ photos: [HikingOfflineWaypoints.Waypoint.Photo]) -> some View {
+struct HikingRoutePhotoStrip: View {
+    typealias Photo = HikingOfflineWaypoints.Waypoint.Photo
+    let api: DestinationAPI
+    let route: HikingPublishedRoute
+    let photos: [Photo]
+    let title: String
+    var package: HikingDownloadedRoute?
+    @State private var selection: Photo?
+
+    var body: some View {
         if !photos.isEmpty {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 8) {
-                    ForEach(photos) { photo in
-                        HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId)
+                    ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                        Button { selection = photo } label: {
+                            HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
+                                                       localURL: package?.file(photo.thumbnailFileId))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(title)，第 \(index + 1) 张照片，共 \(photos.count) 张")
                     }
                 }
             }
+            .scrollIndicators(.hidden)
+            .fullScreenCover(item: $selection) { photo in
+                HikingPublicPhotoViewer(api: api, route: route, photos: photos, title: title, package: package,
+                                        selectedID: photo.id)
+            }
+        }
+    }
+}
+
+private struct HikingPublicPhotoViewer: View {
+    @Environment(\.dismiss) private var dismiss
+    let api: DestinationAPI
+    let route: HikingPublishedRoute
+    let photos: [HikingRoutePhotoStrip.Photo]
+    let title: String
+    let package: HikingDownloadedRoute?
+    @State var selectedID: UUID?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(photos) { photo in
+                        GeometryReader { bounds in
+                            HikingRoutePublicThumbnail(
+                                api: api, route: route, fileID: photo.fileId, width: bounds.size.width,
+                                height: bounds.size.height, localURL: package?.file(photo.thumbnailFileId),
+                                fullSize: true
+                            )
+                        }
+                        .containerRelativeFrame(.horizontal)
+                        .id(photo.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $selectedID)
+            .scrollIndicators(.hidden)
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                if let index = photos.firstIndex(where: { $0.id == selectedID }) {
+                    Text("\(index + 1) / \(photos.count)").font(.subheadline.monospacedDigit())
+                        .accessibilityLabel("第 \(index + 1) 张，共 \(photos.count) 张")
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct ZoomableRouteImage: View {
+    let image: UIImage
+    @State private var zoom: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { proxy in
+            let factor = min(5, max(1, zoom * magnification))
+            ScrollView([.horizontal, .vertical]) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(width: proxy.size.width * factor, height: proxy.size.height * factor)
+            }
+            .scrollDisabled(factor <= 1)
+            .scrollIndicators(.hidden)
+            .simultaneousGesture(MagnifyGesture()
+                .updating($magnification) { value, state, _ in state = value.magnification }
+                .onEnded { zoom = min(5, max(1, zoom * $0.magnification)) })
+            .onTapGesture(count: 2) { zoom = zoom > 1 ? 1 : 2 }
+            .accessibilityAction(named: zoom > 1 ? "缩小" : "放大") { zoom = zoom > 1 ? 1 : 2 }
         }
     }
 }
@@ -71,6 +164,8 @@ struct HikingRoutePublicThumbnail: View {
     var width: CGFloat = 116
     var height: CGFloat = 88
     var showsLoadingStatus = true
+    var localURL: URL?
+    var fullSize = false
 
     @State private var image: UIImage?
     @State private var failed = false
@@ -80,27 +175,36 @@ struct HikingRoutePublicThumbnail: View {
 
     var body: some View {
         ZStack {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+            if let image, fullSize {
+                ZoomableRouteImage(image: image)
+            } else if let image {
+                Image(uiImage: image).resizable().scaledToFill()
                     .accessibilityLabel("线路照片缩略图")
-            } else if failed && showsLoadingStatus {
-                Button {
-                    retry += 1
-                } label: {
-                    Label("重载照片", systemImage: "arrow.clockwise")
-                        .font(.caption)
+            }
+            if failed && showsLoadingStatus {
+                if fullSize {
+                    VStack {
+                        Spacer()
+                        Button {
+                            retry += 1
+                        } label: {
+                            Label(image == nil ? "重新加载照片" : "联网后查看大图", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding()
+                    }
+                } else {
+                    Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
                 }
-            } else if showsLoadingStatus {
+            } else if image == nil && showsLoadingStatus {
                 ProgressView().accessibilityLabel("正在加载线路照片")
             }
         }
         .frame(width: width, height: height)
         .background {
-            if showsLoadingStatus { Rectangle().fill(.quaternary) }
+            if showsLoadingStatus && !fullSize { Rectangle().fill(.quaternary) }
         }
-        .clipShape(.rect(cornerRadius: showsLoadingStatus ? 8 : 0))
+        .clipShape(.rect(cornerRadius: showsLoadingStatus && !fullSize ? 8 : 0))
         .task(id: TaskIdentity(version: route.versionId, file: fileID, retry: retry)) { await load() }
     }
 
@@ -113,11 +217,15 @@ struct HikingRoutePublicThumbnail: View {
     private func load() async {
         image = nil
         failed = false
+        if let localURL, let thumbnail = UIImage(contentsOfFile: localURL.path) {
+            image = thumbnail
+            if !fullSize { return }
+        }
         for attempt in 0...1 {
             do {
                 let links = try await api.offlineFileLinks(routeID: route.id, version: route.versionNo, fileIDs: [fileID])
                 guard links.count == 1, let link = links.first, link.fileId == fileID,
-                      (1...4_000_000).contains(link.size) else { throw HikingOfflineRouteError.response }
+                      (1...(fullSize ? 16_000_000 : 4_000_000)).contains(link.size) else { throw HikingOfflineRouteError.response }
                 var request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
                 request.timeoutInterval = 20
                 let (temporary, response) = try await Self.transfers.download(for: request)

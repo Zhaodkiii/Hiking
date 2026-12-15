@@ -66,14 +66,14 @@ struct HikingOfflineRouteView: View {
                                 if let description = point.description, !description.isEmpty {
                                     Text(description).foregroundStyle(.secondary)
                                 }
-                                if !point.photos.isEmpty { thumbnails(point.photos) }
+                                if !point.photos.isEmpty { thumbnails(point.photos, title: point.name) }
                             }
                             .padding(.vertical, 3)
                         }
                     }
                 }
                 if !content.photos.isEmpty {
-                    Section("线路照片") { thumbnails(content.photos) }
+                    Section("线路照片") { thumbnails(content.photos, title: package.route.title) }
                 }
             } else if let error {
                 Section {
@@ -131,21 +131,8 @@ struct HikingOfflineRouteView: View {
         }
     }
 
-    private func thumbnails(_ photos: [HikingOfflineWaypoints.Waypoint.Photo]) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(photos) { photo in
-                    if let image = UIImage(contentsOfFile: package.file(photo.thumbnailFileId).path) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 116, height: 88)
-                            .clipShape(.rect(cornerRadius: 8))
-                            .accessibilityLabel("线路照片缩略图")
-                    }
-                }
-            }
-        }
+    private func thumbnails(_ photos: [HikingOfflineWaypoints.Waypoint.Photo], title: String) -> some View {
+        HikingRoutePhotoStrip(api: api, route: package.route, photos: photos, title: title, package: package)
     }
 
     private func load() async {

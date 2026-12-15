@@ -67,9 +67,15 @@ extension HikingTrackStore {
         for (marker, frozen) in zip(markers, waypoints) where marker.photoURL != nil && !photoMarkers.contains(frozen.id) {
             attachments.append(frozenAttachment(frozen.id, role: "waypoint_photo", waypoint: frozen.id, order: 0, state: state))
         }
+        let ready = try photoTransfers(owner: state.ownerID, activity: id).reduce(into: [UUID: UUID]()) {
+            if let fileID = $1.remoteID { $0[$1.id] = fileID }
+        }
+        for index in attachments.indices {
+            if let fileID = ready[attachments[index].id] { attachments[index].existingFileID = fileID }
+        }
         let uploadIDs = Set(attachments.filter { $0.existingFileID == nil }.map(\.id))
         let sources = try backupSources(
-            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0
+            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0, excluding: Set(ready.keys)
         ).filter { $0.purpose == "activity_track" || uploadIDs.contains($0.fileID) }.map { source in
             let destination = directory.appendingPathComponent(source.fileID.uuidString)
             try FileManager.default.copyItem(at: source.url, to: destination)
