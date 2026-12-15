@@ -13,7 +13,7 @@
     "/api/v1/hiking/map-chat/rooms/": {
       "get": {
         "operationId": "discoverRooms",
-        "summary": "地点群发现，bbox、destination_id、q 三选一",
+        "summary": "地点群发现，near、bbox、destination_id、q 四选一",
         "tags": [
           "rooms"
         ],
@@ -63,6 +63,16 @@
           }
         ],
         "parameters": [
+          {
+            "name": "near",
+            "in": "query",
+            "required": false,
+            "description": "WGS84 经度,纬度,水平精度米。建议经纬度四位小数，返回范围内及 20 km 内的地点。仅主动请求时发送。",
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
           {
             "name": "bbox",
             "in": "query",
@@ -6211,7 +6221,13 @@
             "minimum": 0
           },
           "match": {
-            "type": "string"
+            "type": "string",
+            "description": "near 查询返回 inside 或 nearby，前者仅限已核验范围且定位误差未触及边界。"
+          },
+          "distance_m": {
+            "type": "number",
+            "minimum": 0,
+            "description": "near 查询返回到最近边界的米数，只有地点中心时省略。"
           },
           "preview": {
             "$ref": "#/components/schemas/Preview"
@@ -7943,6 +7959,8 @@
             "minimum": 0
           },
           "duration_minutes": {
+            "description": "旧版客户端的固定共享时长。新版省略此项，每次有效位置更新后租约延长至 90 秒。",
+            "deprecated": true,
             "type": "integer",
             "minimum": 0,
             "enum": [
@@ -7957,8 +7975,7 @@
           "client_session_id",
           "takeover",
           "policy_version",
-          "boundary_revision",
-          "duration_minutes"
+          "boundary_revision"
         ]
       },
       "AvatarUpdateBody": {

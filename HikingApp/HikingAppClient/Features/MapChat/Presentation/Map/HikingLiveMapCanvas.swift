@@ -16,6 +16,7 @@ struct HikingLiveMapCanvas: View {
     let onMention: (String) -> Void
     let onProfile: (ChatAuthor) -> Void
     var live = true
+    var sharing: ChatPublicShare?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
@@ -72,15 +73,20 @@ struct HikingLiveMapCanvas: View {
 
     private var controls: some View {
         HStack(alignment: .top) {
-            if selectedID != nil {
-                Button {
-                    selectedID = nil
-                } label: {
-                    Label("全部线路", systemImage: "list.bullet")
-                        .font(.subheadline.bold()).padding(.horizontal, 14).frame(minHeight: 44)
+            VStack(alignment: .leading, spacing: 10) {
+                if let sharing {
+                    HikingLiveSharing(sharing: sharing).frame(maxWidth: 212)
                 }
-                .glassEffect(.regular.interactive())
-                .accessibilityIdentifier("live.resetRoute")
+                if selectedID != nil {
+                    Button {
+                        selectedID = nil
+                    } label: {
+                        Label("全部线路", systemImage: "list.bullet")
+                            .font(.subheadline.bold()).padding(.horizontal, 14).frame(minHeight: 44)
+                    }
+                    .glassEffect(.regular.interactive())
+                    .accessibilityIdentifier("live.resetRoute")
+                }
             }
             Spacer(minLength: 4)
             VStack(spacing: 12) {

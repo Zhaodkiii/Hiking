@@ -4,6 +4,7 @@ import re
 import time
 from collections import Counter
 from datetime import timedelta
+from math import ceil
 from uuid import uuid4
 
 from django.conf import settings
@@ -17,7 +18,15 @@ from shapely.geometry import box, shape
 
 from hiking_routes.geometry import distance
 
-from .core import author_for, avatar_page, blocked_ids, fail, get_room, notify_room, public_author
+from .core import (
+    author_for,
+    avatar_page,
+    blocked_ids,
+    fail,
+    get_room,
+    notify_room,
+    public_author,
+)
 from .models import Area, Author, Restriction, Room
 
 CACHE = caches["map_chat"]
@@ -343,6 +352,9 @@ def handle(op, request, body, **kwargs):
     if not rid or (lease and str(rid) != lease["room"]):
         fail("ROOM_NOT_FOUND", 404)
     if op.endswith("Stop"):
+        if kind == "avatar":
+            # Suppress out-of-order retransmissions of the stopped start request.
+            CACHE.set(f"im:closed:avatar:{user.pk}:{lease['client']}", True, TTL[kind] * 2)
         if CACHE.get(owner) == sid:
             CACHE.delete(owner)
         CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
@@ -359,16 +371,29 @@ def handle(op, request, body, **kwargs):
         if body["policy_version"] != POLICY:
             fail("POLICY_CHANGED", 409)
         previous = CACHE.get("im:lease:" + current) if current else None
-        if previous and previous["room"] == str(rid) and previous["room_rev"] != room.revision:
+        if previous and (
+            previous["reply"]["lease_until"] <= now()
+            or (previous["room"] == str(rid) and previous["room_rev"] != room.revision)
+        ):
             previous = None
         if previous and previous["client"] == str(body["client_session_id"]) and previous["room"] == str(rid):
             return previous["reply"]
+        if kind == "avatar" and CACHE.get(f"im:closed:avatar:{user.pk}:{body['client_session_id']}"):
+            fail("STALE_SESSION", 409)
         if previous and not body["takeover"]:
             fail("SESSION_CONFLICT", 409)
         if current:
+            if previous and kind == "avatar":
+                CACHE.set(f"im:closed:avatar:{user.pk}:{previous['client']}", True, TTL[kind] * 2)
             CACHE.delete_many(["im:lease:" + current, "im:point:" + current])
         sid = str(uuid4())
-        end = now() + timedelta(minutes=body.get("duration_minutes", 720))
+        # Old app versions promised a fixed maximum. Only a start without a
+        # duration opts in to sliding renewal; no fresh sample means no renewal.
+        renewable = kind == "avatar" and "duration_minutes" not in body
+        if renewable:
+            end = now() + timedelta(seconds=TTL[kind])
+        else:
+            end = now() + timedelta(minutes=body.get("duration_minutes", 720))
         if kind == "team":
             end = min(end, room.plan.ends_eta + timedelta(hours=2))
         reply = dict(
@@ -383,11 +408,13 @@ def handle(op, request, body, **kwargs):
             room=str(rid),
             client=str(body["client_session_id"]),
             reply=reply,
+            renewable=renewable,
+            boundary_revision=body.get("boundary_revision"),
             seq=-1,
             room_rev=room.revision,
         )
         # A crashed client cannot monopolize an account until the outer consent deadline.
-        seconds = min(TTL[kind], max(1, int((end - now()).total_seconds())))
+        seconds = min(TTL[kind], max(1, ceil((end - now()).total_seconds())))
         CACHE.set("im:lease:" + sid, lease, seconds)
         CACHE.set(owner, sid, seconds)
         return reply
@@ -398,10 +425,16 @@ def handle(op, request, body, **kwargs):
         or int(body["seq"]) <= lease["seq"]
     ):
         fail("STALE_SESSION", 409)
+    if lease.get("boundary_revision") is not None and body["boundary_revision"] != lease["boundary_revision"]:
+        fail("BOUNDARY_CHANGED", 409)
     stamp = _sample(body)
     if "stamp" in lease and stamp <= lease["stamp"]:
         fail("STALE_SAMPLE", 409)
     end = lease["reply"]["lease_until"]
+    if end <= now():
+        fail("SESSION_EXPIRED", 409)
+    if lease.get("renewable"):
+        end = now() + timedelta(seconds=TTL[kind])
     expires = min(stamp + timedelta(seconds=TTL[kind]), end)
     if expires <= now():
         fail("SESSION_EXPIRED", 409)
@@ -435,11 +468,12 @@ def handle(op, request, body, **kwargs):
     if kind != "anonymous":
         author = author_for(room, user)
     first_avatar = kind == "avatar" and "stamp" not in lease
+    lease["reply"]["lease_until"] = end
     lease.update(seq=int(body["seq"]), stamp=stamp)
-    remaining = min(TTL[kind], max(1, int((end - now()).total_seconds())))
+    remaining = min(TTL[kind], max(1, ceil((end - now()).total_seconds())))
     CACHE.set("im:lease:" + sid, lease, remaining)
     CACHE.set(owner, sid, remaining)
-    CACHE.set("im:point:" + sid, point, max(1, int((expires - now()).total_seconds())))
+    CACHE.set("im:point:" + sid, point, max(1, ceil((expires - now()).total_seconds())))
     _update_index(room, kind, sid, expires)
     _dirty(room, kind, force=first_avatar)
     result = dict(accepted=True, expires_at=expires, lease_until=end)

@@ -11,8 +11,23 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     @Published private(set) var publishedReference: HikingPublishedReference?
     var mapReferenceID: String? { publishedReference?.versionId ?? referenceRecordID }
     @Published private(set) var referenceRecordID: String?
+    @Published private(set) var referenceReversed = false
+    private var referenceMarkers: [HikingReferenceMarker] = []
+    private var referencePath = HikingReferencePath()
+    private var referenceProgress: HikingReferencePath.Progress?
+    private var changingDirection = false
+    @Published private var lostFix = false
+    private var referenceExpiry: Task<Void, Never>?
     @Published private(set) var referenceSegments: [[CLLocationCoordinate2D]] = [] {
         didSet {
+            if referenceSegments.isEmpty {
+                referenceMarkers = []
+                referenceReversed = false
+            }
+            referencePath = HikingReferencePath(lines: referenceSegments, markers: referenceMarkers)
+            referenceProgress = location.flatMap { referencePath.progress(at: $0) }
+            scheduleReferenceExpiry()
+            if changingDirection { return }
             referenceDeviation = HikingReferenceDeviation(segments: referenceSegments)
             deviationStatus = referenceDeviation.hasReference ? .waiting : nil
         }
@@ -115,9 +130,17 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             if let open = try database.recoverUnfinished() {
                 activity = open.activity
                 publishedReference = open.publishedReference
-                referenceSegments = open.publishedReference?.geometry.lines ?? []
                 referenceRecordID = open.referenceID
-                if let ref = open.referenceID { referenceSegments = try database.segments(for: ref) }
+                referenceReversed = open.referenceReversed
+                referenceMarkers = open.publishedReference?.markers ?? []
+                var lines = open.publishedReference?.geometry.lines ?? []
+                if let ref = open.referenceID {
+                    lines = try database.segments(for: ref)
+                    referenceMarkers = (try? database.waypoints(for: ref).map {
+                        HikingReferenceMarker($0.title, at: $0.coordinate)
+                    }) ?? []
+                }
+                referenceSegments = HikingReferencePath.oriented(lines, reversed: referenceReversed)
                 segments = try database.segments(for: open.id)
                 pointCount = segments.reduce(0) { $0 + $1.count }
                 elevationProfile = try database.elevationProfile(for: open.id)
@@ -217,7 +240,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let store else { return }
         guard retryFailedBatch() else { return }
         var h = header ?? HikingTrackHeader(activity: activity, referenceID: referenceRecordID,
-                                            publishedReference: publishedReference, plan: preparedPlan)
+                                            publishedReference: publishedReference, referenceReversed: referenceReversed,
+                                            plan: preparedPlan)
         if action == .resume {
             guard canShowActiveActivity else { return }
             h.segment += 1
@@ -353,35 +377,61 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func selectReference(_ record: HikingSavedRecord?) {
-        finishPendingWrite()
-        guard let store else { return }
-        do {
-            let path = try record.map { try store.segments(for: $0.id) } ?? []
-            if record != nil && !path.contains(where: { $0.count >= 2 }) {
-                locationMessage = "这次活动没有可连成路线的轨迹段。"
-                return
-            }
-            if var h = header {
-                h.referenceID = record?.id
-                h.publishedReference = nil
-                h.seconds = elapsed
-                try store.save(h, updateCheckpoint: phase == .recording, updateReference: true)
-                header = h
-            }
-            referenceSegments = path
-            referenceRecordID = record?.id
-            publishedReference = nil
-            if phase == .ready { preparedPlan = nil }
-        } catch { storageError(error) }
+        do { try applySavedReference(record) }
+        catch { locationMessage = error.localizedDescription }
     }
 
-    func selectPublishedReference(_ route: HikingPublishedRoute) -> Bool {
+    func applySavedReference(_ record: HikingSavedRecord?, reversed: Bool = false) throws {
+        finishPendingWrite()
+        guard let store, canShowActiveActivity else { throw TrackStoreError(message: "当前活动不可用。") }
+        if let record, try store.records(matching: record.id).isEmpty {
+            throw TrackStoreError(message: "记录已删除或当前账号无权使用。")
+        }
+        let path = try record.map { try store.segments(for: $0.id) } ?? []
+        guard record == nil || HikingReferencePath.isUsable(path) else {
+            throw TrackStoreError(message: "这次活动没有可连成路线的轨迹段。")
+        }
+        let markers = try record.map { try store.waypoints(for: $0.id) } ?? []
+        try saveReference(recordID: record?.id, published: nil, reversed: record != nil && reversed)
+        referenceMarkers = markers.map { HikingReferenceMarker($0.title, at: $0.coordinate) }
+        referenceSegments = HikingReferencePath.oriented(path, reversed: referenceReversed)
+    }
+
+    private func saveReference(recordID: String?, published: HikingPublishedReference?, reversed: Bool) throws {
+        guard let store, canShowActiveActivity else { throw TrackStoreError(message: "当前活动不可用。") }
+        if var h = header {
+            h.referenceID = recordID
+            h.publishedReference = published
+            h.referenceReversed = reversed
+            h.seconds = elapsed
+            try store.save(h, updateCheckpoint: phase == .recording, updateReference: true)
+            header = h
+        }
+        referenceRecordID = recordID
+        publishedReference = published
+        referenceReversed = reversed
+        if phase == .ready { preparedPlan = nil }
+    }
+
+    func reverseReference() throws {
+        finishPendingWrite()
+        guard mapReferenceID != nil else { throw TrackStoreError(message: "请先选择线路。") }
+        try saveReference(recordID: referenceRecordID, published: publishedReference, reversed: !referenceReversed)
+        changingDirection = true
+        defer { changingDirection = false }
+        referenceSegments = HikingReferencePath.oriented(referenceSegments, reversed: true)
+    }
+
+    func selectPublishedReference(_ route: HikingPublishedRoute, reversed: Bool = false) -> Bool {
         guard canShowActiveActivity, route.demo != true, let geometry = route.geometry,
-              geometry.lines.contains(where: { $0.count >= 2 }) else { return false }
+              geometry.hasValidReferenceGeometry else { return false }
         let selected = HikingPublishedReference(id: route.id, versionId: route.versionId,
-                                                versionNo: route.versionNo, title: route.title, geometry: geometry)
+                                                versionNo: route.versionNo, title: route.title, geometry: geometry,
+                                                markers: route.waypoints?.compactMap { point in
+                                                    point.location.map { HikingReferenceMarker(point.name, at: $0) }
+                                                })
         do {
-            try selectGPXReference(selected)
+            try selectGPXReference(selected, reversed: reversed)
             return true
         } catch {
             storageError(error)
@@ -389,21 +439,54 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         }
     }
 
-    func selectGPXReference(_ reference: HikingPublishedReference) throws {
+    func selectGPXReference(_ reference: HikingPublishedReference, reversed: Bool = false) throws {
         finishPendingWrite()
-        guard canShowActiveActivity, let store, reference.geometry.lines.contains(where: { $0.count >= 2 })
-        else { throw TrackStoreError(message: "无法设置这条参考线路。") }
-        if var h = header {
-            h.referenceID = nil
-            h.publishedReference = reference
-            h.seconds = elapsed
-            try store.save(h, updateCheckpoint: phase == .recording, updateReference: true)
-            header = h
+        guard reference.geometry.hasValidReferenceGeometry else { throw TrackStoreError(message: "无法设置这条参考线路。") }
+        try saveReference(recordID: nil, published: reference, reversed: reversed)
+        referenceMarkers = reference.markers ?? []
+        referenceSegments = HikingReferencePath.oriented(reference.geometry.lines, reversed: reversed)
+    }
+
+    var recordingRouteName: String {
+        if let publishedReference { return publishedReference.title }
+        guard let record = records.first(where: { $0.id == referenceRecordID }) else { return "参考线路" }
+        return record.activity + " · " + record.startedAt.formatted(.dateTime.month().day())
+    }
+
+    // The map and the chat dock also need to refresh when Core Location goes silent.
+    private func scheduleReferenceExpiry() {
+        referenceExpiry?.cancel()
+        referenceExpiry = nil
+        guard !referenceSegments.isEmpty, let stamp = location?.timestamp, !lostFix else { return }
+        let delay = max(0, 12 + stamp.timeIntervalSinceNow)
+        referenceExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self, self.location?.timestamp == stamp else { return }
+            self.lostFix = true
+            self.referenceProgress = nil
         }
-        referenceRecordID = nil
-        publishedReference = reference
-        referenceSegments = reference.geometry.lines
-        if phase == .ready { preparedPlan = nil }
+    }
+
+    func reliableRecordingFix(at now: Date) -> CLLocation? {
+        guard !lostFix, !needsLocationSettings, manager.accuracyAuthorization == .fullAccuracy,
+              let location, (0...30).contains(location.horizontalAccuracy),
+              (-2...12).contains(now.timeIntervalSince(location.timestamp)) else { return nil }
+        return location
+    }
+
+    func recordingRouteOffCourse(at now: Date) -> Bool {
+        guard phase == .recording, reliableRecordingFix(at: now) != nil,
+              case .offRoute = deviationStatus else { return false }
+        return true
+    }
+
+    func recordingRouteProgress(at now: Date) -> HikingReferencePath.Progress? {
+        guard reliableRecordingFix(at: now) != nil, !recordingRouteOffCourse(at: now) else { return nil }
+        return referenceProgress
+    }
+
+    func recordingRouteMarker(at now: Date) -> HikingReferenceMarker? {
+        recordingRouteProgress(at: now)?.marker
     }
 
     func continueFromGPX(_ imported: HikingTrackHeader) throws {
@@ -511,7 +594,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         }.sorted { $0.timestamp < $1.timestamp }
         if let latest = usable.last, now.timeIntervalSince(latest.timestamp) < 30,
            location.map({ latest.timestamp >= $0.timestamp }) ?? true {
+            if lostFix { lostFix = false }
             location = latest
+            referenceProgress = referencePath.progress(at: latest)
+            scheduleReferenceExpiry()
             locationMessage = latest.horizontalAccuracy > 50 ? "定位精度较低，暂不写入轨迹。" : nil
         }
         guard phase == .recording, var h = header, let store else { return }
@@ -622,6 +708,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if let cause = error as? CLError, cause.code == .denied { permissionDenied(); return }
+        referenceExpiry?.cancel()
+        lostFix = true
         locationMessage = "定位信号暂不可用，正在等待下一次定位。"
     }
 

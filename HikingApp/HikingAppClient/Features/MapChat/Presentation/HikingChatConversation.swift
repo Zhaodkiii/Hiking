@@ -35,15 +35,16 @@ struct HikingChatConversation: View {
 
 /// Keep the socket and the public location lease alive across a native push/pop
 /// between these two pages. An unrelated destination must release both.
-@MainActor private final class ConversationSession {
+@MainActor final class ConversationSession {
     let sharing = ChatPublicShare()
+    var managedByRecording = false
     private var visiblePages = Set<UUID>()
 
     func appear(_ page: UUID) { visiblePages.insert(page) }
 
     func disappear(_ page: UUID, runtime: ChatRuntime, roomID: String) {
         visiblePages.remove(page)
-        guard visiblePages.isEmpty else { return }
+        guard !managedByRecording, visiblePages.isEmpty else { return }
         Task { @MainActor in
             await Task.yield()
             guard visiblePages.isEmpty else { return }
@@ -53,7 +54,7 @@ struct HikingChatConversation: View {
     }
 }
 
-private struct ConversationPage: View {
+struct ConversationPage: View {
     let roomID: String
     let session: ConversationSession
     let map: Bool
@@ -62,6 +63,7 @@ private struct ConversationPage: View {
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     @Binding var showingOtherPage: Bool
+    var recording: HikingRecordingSession? = nil
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -162,8 +164,10 @@ private struct ConversationPage: View {
                               chatBar: AnyView(mapBar(room)), composing: composing,
                               showingChat: !pushed && showingOtherPage, showDanmaku: $showDanmaku)
             } else {
-                if sharing.request != nil {
-                    PublicShareStopButton(sharing: sharing).padding(.vertical, 4)
+                if let recording {
+                    RecordingLiveChatStatus(recording: recording, sharing: sharing)
+                } else if sharing.request != nil {
+                    HikingLiveSharing(sharing: sharing).frame(maxWidth: 260).padding(.vertical, 4)
                 }
                 if !runtime.connected {
                     connectionWarning

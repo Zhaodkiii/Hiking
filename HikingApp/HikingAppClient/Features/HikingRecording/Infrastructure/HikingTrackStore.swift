@@ -53,6 +53,9 @@ final class HikingTrackStore {
             try execute("ALTER TABLE hike ADD COLUMN reference_id TEXT REFERENCES hike(id) ON DELETE SET NULL")
         }
         if !columns.contains("published_reference") { try execute("ALTER TABLE hike ADD COLUMN published_reference TEXT") }
+        if !columns.contains("reference_reversed") {
+            try execute("ALTER TABLE hike ADD COLUMN reference_reversed INTEGER NOT NULL DEFAULT 0")
+        }
         if !columns.contains("plan_context") { try execute("ALTER TABLE hike ADD COLUMN plan_context TEXT") }
         try execute("CREATE UNIQUE INDEX IF NOT EXISTS one_open_hike ON hike ((1)) WHERE ended IS NULL")
         try execute("""
@@ -123,7 +126,8 @@ final class HikingTrackStore {
                       h.endedAt == nil ? h.pauseReason.map { .text($0.rawValue) } ?? .null : .null])
             if updateReference {
                 let payload = try h.publishedReference.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
-                try execute("UPDATE hike SET published_reference=? WHERE id=?", [payload.map(Value.text) ?? .null, .text(h.id)])
+                try execute("UPDATE hike SET published_reference=?,reference_reversed=? WHERE id=?",
+                            [payload.map(Value.text) ?? .null, .number(h.referenceReversed ? 1 : 0), .text(h.id)])
             }
             if updateReference, let plan = h.plan { try savePlanContext(plan, activityID: h.id) }
             let samples = TrackSamples(id: h.id, fixes: fixes, segmentReasons: segmentReasons, counts: counts)
@@ -139,14 +143,15 @@ final class HikingTrackStore {
 
     func unfinished() throws -> HikingTrackHeader? {
         var header: HikingTrackHeader?
-        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context,stats_version,pause_reason FROM hike WHERE ended IS NULL") { s in
+        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context,stats_version,pause_reason,reference_reversed FROM hike WHERE ended IS NULL") { s in
             let raw = sqlite3_column_type(s,10) == SQLITE_NULL ? nil : Self.text(s,10)
             let reference = raw.flatMap { try? JSONDecoder().decode(HikingPublishedReference.self, from: Data($0.utf8)) }
             let plan = sqlite3_column_type(s,11) == SQLITE_NULL ? nil :
                 try? JSONDecoder().decode(HikingPlanRecordingContext.self, from: Data(Self.text(s,11).utf8))
             header = HikingTrackHeader(id: Self.text(s,0), activity: Self.text(s,1),
                 referenceID: sqlite3_column_type(s,2) == SQLITE_NULL ? nil : Self.text(s,2),
-                publishedReference: reference, plan: plan, startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
+                publishedReference: reference, referenceReversed: sqlite3_column_int(s, 14) != 0,
+                plan: plan, startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: sqlite3_column_double(s,4), distance: sqlite3_column_double(s,5), ascent: sqlite3_column_double(s,6),
                 descent: sqlite3_column_double(s,7), movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL ? nil : sqlite3_column_double(s,9), segment: Int(sqlite3_column_int(s,8)), statsVersion: Self.text(s, 12),
                 pauseReason: sqlite3_column_type(s,13) == SQLITE_NULL ? nil : HikingPauseReason(rawValue: Self.text(s,13)) ?? .unknown)

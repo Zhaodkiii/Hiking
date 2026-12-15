@@ -5,39 +5,35 @@ import Observation
 @MainActor @Observable
 final class ChatPublicShare {
     private(set) var request: UUID?
-    private(set) var minutes = 0
     private(set) var mine: LivePerson?
     private(set) var deadline: Date?
     private(set) var geometry: HikingGeometry?
     private(set) var revision: Int?
     var warning: String?
     @ObservationIgnored private var upload: Task<Void, Never>?
-
-    @ObservationIgnored private var cleanup: Task<Void, Never>?
     @ObservationIgnored private var uploading: UUID?
+    @ObservationIgnored private var lease: (endpoint: String, runtime: ChatRuntime)?
 
     // A navigation transition cancels the presenting page's SwiftUI tasks.
     // The lease belongs to the room and ends explicitly on exit or stop.
     func runIfNeeded(room: ChatRoom, runtime: ChatRuntime) {
         guard let token = request, uploading != token else { return }
-        // Finish a previous lease before changing duration. Never take over
-        // another device's live session to handle local settings changes.
+        // Serialise rapid off/on taps. The old task must first register its
+        // revocation, even if its POST completed after the switch was turned off.
+        runtime.ownAvatarShare(self)
         let previous = upload
         uploading = token
         upload = Task {
             await previous?.value
-            await cleanup?.value
+            await runtime.flushAvatarStops()
             guard !Task.isCancelled, request == token else { return }
             await run(token, room: room, runtime: runtime)
         }
     }
 
-    func start(minutes: Int) {
-        if request != nil {
-            guard self.minutes != minutes else { return }
-            stop()
-        }
-        self.minutes = minutes
+    func start() {
+        guard request == nil else { return }
+        warning = nil
         request = UUID()
     }
 
@@ -49,6 +45,21 @@ final class ChatPublicShare {
         deadline = nil
         geometry = nil
         revision = nil
+        // Revoke now, even if an in-flight PUT or a location request has
+        // not completed. Its late response cannot reactivate the local token.
+        if let lease {
+            self.lease = nil
+            lease.runtime.revokeAvatar(lease.endpoint, owner: self)
+        }
+    }
+
+    func acceptLease(_ endpoint: String, for token: UUID, runtime: ChatRuntime) -> Bool {
+        guard request == token else {
+            runtime.revokeAvatar(endpoint, owner: self)
+            return false
+        }
+        lease = (endpoint, runtime)
+        return true
     }
 
     func confirm(_ person: LivePerson, for token: UUID, until end: Date) {
@@ -87,38 +98,31 @@ final class ChatPublicShare {
         let path = "rooms/\(room.id)/avatar-shares/"
         defer { if request == token { stop() } }
         do {
-            guard room.type == "destination", room.state == "open", room.capabilities.contains("avatar"),
-                  let id = room.destinationId, let version = room.boundaryRevision else { throw ChatMapError.changed }
+            guard runtime.destinationAPI.accountID != nil, runtime.activeRoom?.id == room.id,
+                  room.type == "destination", room.state == "open" else { throw ChatMapError.changed }
+            guard let id = room.destinationId, let version = room.boundaryRevision else {
+                throw ChatMapError.unavailable
+            }
+            guard room.capabilities.contains("avatar") else { throw ChatMapError.changed }
             let place = try await runtime.destinationAPI.destination(id)
             guard place.quality == "verified", place.boundaryRevision == version,
                   let shape = place.geometry else { throw ChatMapError.unavailable }
+            guard request == token, !Task.isCancelled else { return }
             let first = try await probe.sample()
             guard request == token, !Task.isCancelled else { return }
             guard ChatMapGeometry.identity(first, geometry: shape) == "onsite" else { throw ChatMapError.outside }
-            let session: ChatSession = try await api.post(path, body: ChatAvatarStartBody(
-                clientSessionId: token.uuidString, takeover: false, policyVersion: 1,
-                boundaryRevision: version, durationMinutes: minutes))
+            // A cancelled URLSession POST could hide a lease already created by
+            // the server. Finish receiving its ID. No sample is uploaded until
+            // the new token and current room have been checked again below.
+            let body = ChatAvatarStartBody(clientSessionId: token.uuidString, takeover: false,
+                                           policyVersion: 1, boundaryRevision: version)
+            let session: ChatSession = try await Task { try await api.post(path, body: body) }.value
             let endpoint = path + session.id + "/"
-            defer {
-                // The calling task is cancelled on stop. Cleanup needs its own lifetime.
-                cleanup = Task {
-                    for retry in 0...2 {
-                        do {
-                            let _: ChatAck = try await api.delete(endpoint)
-                            return
-                        } catch DestinationAPIError.http(404, _) { return }
-                        catch {
-                            if retry == 2 {
-                                warning = "停止共享未获确认，已停止上传，服务器上的旧位置将在有效期结束后消失。"
-                            } else { try? await Task.sleep(for: .seconds(1)) }
-                        }
-                    }
-                }
-            }
-            guard request == token, !Task.isCancelled else { return }
-            let end = try ChatWire.date(session.leaseUntil)
+            guard acceptLease(endpoint, for: token, runtime: runtime), !Task.isCancelled else { return }
+            var end = try ChatWire.date(session.leaseUntil)
             var seq = 0
-            while request == token, !Task.isCancelled, end > Date() {
+            while request == token, !Task.isCancelled {
+                guard end > Date() else { throw ChatMapError.changed }
                 let fix = seq == 0 ? first : try await probe.sample()
                 guard request == token, !Task.isCancelled, runtime.activeRoom?.id == room.id else { return }
                 guard ChatMapGeometry.identity(fix, geometry: shape) == "onsite" else { throw ChatMapError.outside }
@@ -127,7 +131,9 @@ final class ChatPublicShare {
                     sampledAt: fix.timestamp.ISO8601Format(), areaKey: ChatMapGeometry.cell(fix.coordinate, anonymous: false),
                     boundaryRevision: version, accuracyBand: fix.horizontalAccuracy <= 50 ? "good" : "medium")
                 let result: ChatAccepted = try await api.put(endpoint, body: input)
-                guard request == token, !Task.isCancelled, result.accepted else { return }
+                guard request == token, !Task.isCancelled, runtime.activeRoom?.id == room.id else { return }
+                guard result.accepted else { throw ChatMapError.changed }
+                end = try ChatWire.date(result.leaseUntil)
                 let author = result.ownAvatar?.author ?? runtime.messages.last(where: { $0.mine })?.author
                     ?? ChatAuthor(id: session.id, name: "我")
                 // Older servers only acknowledge a grid cell. Never render a raw GPS fix as public.
@@ -142,7 +148,7 @@ final class ChatPublicShare {
                 revision = version
                 geometry = shape
                 let delay = min(Double(max(5, session.intervalSeconds)), end.timeIntervalSinceNow)
-                if delay <= 0 { return }
+                guard delay > 0 else { throw ChatMapError.changed }
                 try await Task.sleep(for: .seconds(delay))
             }
         } catch {

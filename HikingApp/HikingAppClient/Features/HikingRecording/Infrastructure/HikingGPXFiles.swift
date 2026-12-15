@@ -119,7 +119,11 @@ extension HikingGPXDocument {
         let data = try JSONSerialization.data(withJSONObject: ["type": "MultiLineString", "coordinates": lines])
         let key = "local-gpx-\(UUID().uuidString)"
         return HikingPublishedReference(id: key, versionId: key, versionNo: 1, title: name,
-                                        geometry: try JSONDecoder().decode(HikingGeometry.self, from: data))
+                                        geometry: try JSONDecoder().decode(HikingGeometry.self, from: data),
+                                        markers: markers.enumerated().map { index, point in
+                                            HikingReferenceMarker(point.name.isEmpty ? "航点 \(index + 1)" : point.name,
+                                                                  at: point.coordinate)
+                                        })
     }
 }
 
