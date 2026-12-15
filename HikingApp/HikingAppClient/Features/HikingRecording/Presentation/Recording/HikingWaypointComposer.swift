@@ -17,7 +17,8 @@ struct HikingWaypointComposer: View {
     @State private var placeName = ""
     @State private var note = ""
     @State private var cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
-    @State private var camera = HikingShutter()
+    @State private var captureID: UUID?
+    @State private var cameraID = UUID()
     @State private var galleryOpen = false
     @State private var galleryItem: PhotosPickerItem?
     @State private var frozenLocation: CLLocation?
@@ -120,22 +121,17 @@ struct HikingWaypointComposer: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if canUseCamera {
-                HikingCameraCapture(shutter: camera, onCapture: receivePhoto)
-                    .ignoresSafeArea().accessibilityHidden(true)
-                GeometryReader { geo in
-                    let side = min(geo.size.width * 0.9, geo.size.height * 0.6)
-                    Path { p in
-                        let rect = CGRect(x: (geo.size.width - side) / 2, y: (geo.size.height - side) / 2,
-                                          width: side, height: side)
-                        for (x, dx) in [(rect.minX, 1.0), (rect.maxX, -1.0)] {
-                            for (y, dy) in [(rect.minY, 1.0), (rect.maxY, -1.0)] {
-                                p.move(to: CGPoint(x: x + 20 * dx, y: y))
-                                p.addLine(to: CGPoint(x: x, y: y))
-                                p.addLine(to: CGPoint(x: x, y: y + 20 * dy))
-                            }
-                        }
-                    }.stroke(.white.opacity(0.75), lineWidth: 2)
-                }.allowsHitTesting(false).accessibilityHidden(true)
+                HikingWaypointCamera(
+                    busy: processing || pendingPhoto != nil,
+                    beginCapture: beginCapture,
+                    onPhoto: { [id = cameraID] image in
+                        if id == cameraID { receivePhoto(image) }
+                    },
+                    onFailure: { [id = cameraID] reason in
+                        if id == cameraID { resetCamera(reason) }
+                    }
+                )
+                .id(cameraID)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "camera").font(.largeTitle)
@@ -155,15 +151,6 @@ struct HikingWaypointComposer: View {
                         Image(systemName: "xmark").frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle())
                     }.accessibilityLabel("关闭相机").disabled(processing)
                     Spacer()
-                    if savedPhotos > 0 {
-                        Label("已保存 \(savedPhotos) 张", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline.bold()).padding(8).background(.black.opacity(0.6), in: Capsule())
-                    }
-                    if canUseCamera && UIImagePickerController.isCameraDeviceAvailable(.front) && UIImagePickerController.isCameraDeviceAvailable(.rear) {
-                        Button { camera.flip() } label: {
-                            Image(systemName: "camera.rotate").frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle())
-                        }.accessibilityLabel("切换前后摄像头").disabled(processing)
-                    }
                 }
                 Spacer()
                 if pendingPhoto != nil {
@@ -172,33 +159,33 @@ struct HikingWaypointComposer: View {
                         Button("重试保存") { persistPhoto() }
                     }.buttonStyle(.borderedProminent)
                 } else {
-                    ZStack {
-                        HStack {
-                            Button {
-                                guard let fix = captureLocation() else { return }
-                                frozenLocation = fix
-                                galleryOpen = true
-                            } label: {
-                                Image(systemName: "photo.on.rectangle").frame(width: 48, height: 48)
-                                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-                            }.accessibilityLabel("从相册添加地点照片").accessibilityIdentifier("waypoint.gallery")
-                            Spacer()
+                    HStack {
+                        Button {
+                            guard let fix = captureLocation() else { return }
+                            frozenLocation = fix
+                            galleryOpen = true
+                        } label: {
+                            Image(systemName: "photo.on.rectangle").frame(width: 48, height: 48)
+                                .background(.black.opacity(0.45), in: Circle())
+                        }.accessibilityLabel("从相册添加地点照片").accessibilityIdentifier("waypoint.gallery")
+                        Spacer()
+                        if savedPhotos > 0 {
+                            Label("\(savedPhotos)", systemImage: "checkmark.circle.fill")
+                                .monospacedDigit().padding(10).background(.black.opacity(0.45), in: Capsule())
+                                .accessibilityLabel("已保存 \(savedPhotos) 张")
                         }
-                        if canUseCamera {
-                            Button {
-                                guard let fix = captureLocation() else { return }
-                                frozenLocation = fix
-                                processing = camera.capture()
-                                if !processing { message = "相机尚未准备好，请稍后重试。" }
-                            } label: {
-                                Circle().fill(.white).padding(5).overlay(Circle().stroke(.white, lineWidth: 3)).frame(width: 70, height: 70)
-                            }.accessibilityLabel("拍照并保存地点标记").accessibilityIdentifier("waypoint.shutter")
-                        }
-                        if processing { ProgressView().tint(.gray) }
-                    }.disabled(processing)
+                    }.frame(height: 72).disabled(processing)
                 }
             }.padding(20)
-        }.foregroundStyle(.white).buttonStyle(.plain)
+            if processing { ProgressView().tint(.white).padding().background(.black.opacity(0.6), in: Circle()) }
+        }.foregroundStyle(.white).buttonStyle(.plain).statusBarHidden()
+        .task(id: captureID) {
+            // AVFoundation 中断时可能没有图片回调，避免快门和关闭按钮一直锁定。
+            guard let id = captureID else { return }
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, captureID == id else { return }
+            resetCamera("拍照超时，请重新拍摄。")
+        }
         .photosPicker(isPresented: $galleryOpen, selection: $galleryItem, matching: .images)
         .onChange(of: galleryItem) { _, item in
             guard let item else { return }
@@ -226,9 +213,29 @@ struct HikingWaypointComposer: View {
         }
     }
 
-    private func receivePhoto(_ image: UIImage?) {
+    private func beginCapture() -> Bool {
+        guard !processing, pendingPhoto == nil, let fix = captureLocation() else { return false }
+        frozenLocation = fix
+        captureID = UUID()
+        processing = true
+        return true
+    }
+
+    private func resetCamera(_ reason: String) {
+        if captureID != nil {
+            captureID = nil
+            processing = false
+            frozenLocation = nil
+        }
+        cameraID = UUID()
+        message = reason
+    }
+
+    private func receivePhoto(_ image: UIImage) {
+        guard captureID != nil else { return }
+        captureID = nil
         processing = false
-        guard let data = image?.jpegData(compressionQuality: 0.88) else {
+        guard let data = image.jpegData(compressionQuality: 0.88) else {
             message = "没有收到可保存的照片，请重新拍摄。"
             return
         }
@@ -273,46 +280,5 @@ private struct WaypointChipLayout: Layout {
             rowHeight = max(rowHeight, size.height)
         }
         return (CGSize(width: width, height: y + rowHeight), positions)
-    }
-}
-
-private final class HikingShutter {
-    weak var picker: UIImagePickerController?
-    func flip() {
-        guard let picker else { return }
-        let other: UIImagePickerController.CameraDevice = picker.cameraDevice == .front ? .rear : .front
-        if UIImagePickerController.isCameraDeviceAvailable(other) { picker.cameraDevice = other }
-    }
-    func capture() -> Bool {
-        guard let picker, picker.viewIfLoaded?.window != nil else { return false }
-        picker.takePicture()
-        return true
-    }
-}
-
-private struct HikingCameraCapture: UIViewControllerRepresentable {
-    let shutter: HikingShutter
-    let onCapture: (UIImage?) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onCapture: onCapture) }
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.cameraCaptureMode = .photo
-        picker.showsCameraControls = false
-        picker.delegate = context.coordinator
-        shutter.picker = picker
-        return picker
-    }
-    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {
-        context.coordinator.onCapture = onCapture
-    }
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        var onCapture: (UIImage?) -> Void
-        init(onCapture: @escaping (UIImage?) -> Void) { self.onCapture = onCapture }
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            onCapture(info[.originalImage] as? UIImage)
-        }
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { onCapture(nil) }
     }
 }

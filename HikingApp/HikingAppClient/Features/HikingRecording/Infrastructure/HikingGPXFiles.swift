@@ -13,6 +13,8 @@ nonisolated struct HikingGPXFiles: Sendable {
         let bytes: Int
         let date: Date
         let system: CoordinateSystem
+        var summary: ImportSummary? = nil
+        var workoutID: UUID? = nil
     }
 
     struct Source: Identifiable, Sendable {
@@ -40,7 +42,7 @@ nonisolated struct HikingGPXFiles: Sendable {
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         if let entry, digest != entry.digest { throw HikingGPXDocument.SourceError.invalid }
         let metadata = entry ?? Entry(id: UUID(), name: safeName(url.deletingPathExtension().lastPathComponent),
-                                       digest: digest, bytes: data.count, date: Date(), system: .wgs84)
+                                       digest: digest, bytes: data.count, date: Date(), system: .wgs84, summary: ImportSummary(document, origin: "GPX"))
         return Source(entry: metadata, bytes: data, document: document)
     }
 
@@ -58,12 +60,16 @@ nonisolated struct HikingGPXFiles: Sendable {
 
     func save(_ source: Source, system: CoordinateSystem) throws -> Entry {
         let meta = source.entry
-        if let match = try list().first(where: { $0.digest == meta.digest }) { return match }
+        if let match = try list().first(where: { $0.digest == meta.digest || (meta.workoutID != nil && $0.workoutID == meta.workoutID) }) { return match }
         let temp = folder.appending(path: ".pending-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
         defer { try? FileManager.default.removeItem(at: temp) }
-        let entry = Entry(id: meta.id, name: meta.name, digest: meta.digest, bytes: meta.bytes, date: .now, system: system)
+        var local = temp
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try local.setResourceValues(flags)
+        let entry = Entry(id: meta.id, name: meta.name, digest: meta.digest, bytes: meta.bytes, date: .now, system: system, summary: meta.summary, workoutID: meta.workoutID)
         try source.bytes.write(to: temp.appending(path: "original.gpx"), options: [.atomic, .completeFileProtection])
         try JSONEncoder().encode(entry).write(to: temp.appending(path: "metadata.json"), options: [.atomic, .completeFileProtection])
         try FileManager.default.moveItem(at: temp, to: folder.appending(path: entry.id.uuidString))
