@@ -74,14 +74,14 @@ struct HikingOfflineManifest: Codable {
               HikingGeometry.coordinate(Array(bbox.prefix(2))) != nil,
               HikingGeometry.coordinate(Array(bbox.suffix(2))) != nil,
               bbox[1] <= bbox[3],
-              (2...1024).contains(files.count), files.allSatisfy(\.isValid),
+              (2...2002).contains(files.count), files.allSatisfy(\.isValid),
               Set(files.map(\.id)).count == files.count, Set(files.map(\.path)).count == files.count,
-              (0...256 * 1024 * 1024).contains(totalBytes),
+              (0...8 * 1024 * 1024 * 1024).contains(totalBytes),
               files.reduce(0, { $0 + $1.size }) == totalBytes,
               let track = files.first(where: { $0.role == "track" }),
               track.required, track.size <= 2_000_000,
               let waypoints = files.first(where: { $0.role == "waypoints" }),
-              waypoints.required, waypoints.size <= 2_000_000,
+              waypoints.required, waypoints.size <= 24 * 1024 * 1024,
               files.filter({ $0.role == "track" || $0.role == "waypoints" }).count == 2 else {
             throw HikingOfflineRouteError.manifest
         }
@@ -113,16 +113,20 @@ struct HikingOfflineWaypoints: Decodable {
             var id: UUID { thumbnailFileId }
             let fileId: UUID
             let thumbnailFileId: UUID
+            var sortOrder: Int? = nil
         }
     }
 
     func validate(_ manifest: HikingOfflineManifest) throws {
         let thumbnails = Set(manifest.requiredFiles.filter { $0.role == "thumbnail" }.map(\.fileId))
+        let displays = Set(manifest.files.filter { $0.role == "photo" && !$0.required }.map(\.fileId))
+        let all = waypoints.flatMap(\.photos) + (photos ?? [])
         guard routeId == manifest.routeId, versionNo == manifest.versionNo,
               Set(waypoints.map(\.id)).count == waypoints.count,
-              waypoints.allSatisfy({ point in
-                  point.location != nil && point.photos.allSatisfy { thumbnails.contains($0.thumbnailFileId) }
-              }), (photos ?? []).allSatisfy({ thumbnails.contains($0.thumbnailFileId) })
+              waypoints.allSatisfy({ $0.location != nil }),
+              all.count <= 1000, all.count == thumbnails.count, all.count == displays.count,
+              Set(all.map(\.thumbnailFileId)) == thumbnails, Set(all.map(\.fileId)) == displays,
+              manifest.files.count == 2 + 2 * all.count
         else { throw HikingOfflineRouteError.manifest }
     }
 }
@@ -154,5 +158,15 @@ enum HikingOfflineRouteError: LocalizedError {
         case .range: "下载分片校验失败，请重试。"
         case .incomplete: "该版本的本机文件已缺失或损坏，请重新下载。"
         }
+    }
+}
+
+extension HikingPublishedRoute {
+    /// Marker photos and unattached shots share a single, version-scoped album.
+    var publicAlbum: [HikingOfflineWaypoints.Waypoint.Photo] {
+        var seen = Set<UUID>()
+        let all = (waypoints ?? []).flatMap(\.photos) + (photos ?? [])
+        return all.filter { seen.insert($0.fileId).inserted }
+            .sorted { ($0.sortOrder ?? .max) < ($1.sortOrder ?? .max) }
     }
 }

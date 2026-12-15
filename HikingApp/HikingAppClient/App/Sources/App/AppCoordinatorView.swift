@@ -323,6 +323,7 @@ struct SupportMainCoordinatorView: View {
             adminCapabilities = allowed
         }
         .onChange(of: session?.accountID) { old, new in
+            if old != new { HikingPublicationCoordinator.shared.stop() }
             if old != new && old != nil {
                 if let old, let api = planningActions.api {
                     HikingPlanBriefingCache(server: api.baseURL, accountID: old).clear()
@@ -367,11 +368,23 @@ struct SupportMainCoordinatorView: View {
         }
         .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
                                   accountID: session?.accountID)) {
-            guard scenePhase == .active, hikingNetwork.isSatisfied, session?.accountID != nil else { return }
+            guard scenePhase == .active, hikingNetwork.isSatisfied, session?.accountID != nil else {
+                HikingPublicationCoordinator.shared.stop()
+                return
+            }
             hikingCloud.retry()
+            HikingPublicationCoordinator.shared.wake(api: destinationAPI, cloud: hikingCloud, session: recordingSession)
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 hikingCloud.wake()
+                HikingPublicationCoordinator.shared.wake(api: destinationAPI, cloud: hikingCloud, session: recordingSession)
+            }
+        }
+        .onChange(of: hikingCloud.isWorking) { _, working in
+            guard !working, let account = session?.accountID, hikingCloud.accountID == account else { return }
+            Task {
+                await HikingPublicationCoordinator.shared.resumeAfterTransfer(
+                    api: destinationAPI, cloud: hikingCloud, session: recordingSession)
             }
         }
         .onOpenURL { url in

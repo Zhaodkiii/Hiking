@@ -11,6 +11,7 @@ from common.exceptions import APIError
 from file_manager.models import ManagedFile
 from .models import HikingActivity, HikingUploadSession
 from .serializers import PHOTO_EXTENSIONS
+from .photo_assets import schedule_photo
 from .storage import remove_staging, verify_and_promote
 
 
@@ -70,6 +71,7 @@ def complete_upload(owner, upload_id):
     upload = lookup_upload(owner, upload_id)
     ensure_file_visible(upload)
     if upload.file_id:
+        schedule_photo(upload)
         return upload
 
     # Keep the database lock short. A separate lease serializes the OSS operations.
@@ -109,6 +111,7 @@ def complete_upload(owner, upload_id):
             current.save(update_fields=[
                 "file", "ready_at", "processed_metadata", "verification_token", "verification_expires_at",
             ])
+            schedule_photo(current)
         remove_staging(upload)
         return current
     finally:

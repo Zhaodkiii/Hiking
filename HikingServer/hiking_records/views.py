@@ -39,6 +39,8 @@ def _upload_data(upload, issue_put=False):
         "upload_id": upload.uuid,
         "state": "ready" if upload.file_id else "pending",
     }
+    if upload.purpose == "activity_photo":
+        data["variant_state"] = getattr(getattr(upload, "photo_asset", None), "state", "pending")
     if issue_put and not upload.file_id:
         expires_at = timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS)
         url, headers = sign_put(upload)

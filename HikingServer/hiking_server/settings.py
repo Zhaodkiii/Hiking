@@ -640,3 +640,7 @@ if IM_LOCAL_QUEUE:
 CELERY_BEAT_SCHEDULE["hiking-track-places"] = {
     "task": "hiking_routes.tasks.refresh_track_places", "schedule": 10.0,
 }
+
+CELERY_BEAT_SCHEDULE["hiking-publication-recovery"] = {
+    "task": "hiking_routes.tasks.recover_publications", "schedule": 30.0,
+}

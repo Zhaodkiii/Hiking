@@ -62,7 +62,7 @@ final class HikingOfflineRouteStore: ObservableObject {
         guard let key = HikingOfflineRouteKey(route: route) else { throw HikingOfflineRouteError.manifest }
         for attempt in 0...1 {
             let link = try await api.offlineManifest(routeID: route.id, version: key.versionNo)
-            guard link.versionId == key.versionID, (1...2_000_000).contains(link.size),
+            guard link.versionId == key.versionID, (1...24 * 1024 * 1024).contains(link.size),
                   HikingOfflineManifest.isDigest(link.sha256) else { throw HikingOfflineRouteError.manifest }
             do {
                 let (temporary, response) = try await transfer.download(for: HikingOSSFiles.signedRequest(link.url, method: "GET"))
@@ -252,8 +252,9 @@ final class HikingOfflineRouteStore: ObservableObject {
         try points.validate(manifest)
         var route = manifest.route.replacingGeometry(geometry)
         route.waypoints = points.waypoints
+        route.photos = points.photos
         return HikingOfflineRouteContent(route: route, waypoints: points.waypoints,
-                                         photos: points.photos ?? [])
+                                         photos: route.publicAlbum)
     }
 
     private func index(at directory: URL) throws -> HikingDownloadedRoute {
@@ -270,7 +271,7 @@ final class HikingOfflineRouteStore: ObservableObject {
     private func readManifest(at directory: URL) throws -> HikingOfflineManifest {
         let path = directory.appendingPathComponent("manifest.json")
         let marker = directory.appendingPathComponent("ready")
-        guard try fileSize(path) <= 2_000_000 else { throw HikingOfflineRouteError.incomplete }
+        guard try fileSize(path) <= 24 * 1024 * 1024 else { throw HikingOfflineRouteError.incomplete }
         let bytes = try Data(contentsOf: path)
         guard try String(contentsOf: marker, encoding: .utf8) == Self.hash(bytes) else {
             throw HikingOfflineRouteError.incomplete

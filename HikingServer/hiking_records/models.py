@@ -145,3 +145,20 @@ class HikingIdempotencyReceipt(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner", "operation", "key_digest"], name="hiking_unique_idempotency_key"),
         ]
+
+
+class HikingPhotoAsset(models.Model):
+    """One durable processing checkpoint per verified private photo."""
+
+    upload = models.OneToOneField(HikingUploadSession, on_delete=models.CASCADE, related_name="photo_asset")
+    state = models.CharField(max_length=16, default="queued")
+    display = models.JSONField(null=True)
+    thumbnail = models.JSONField(null=True)
+    error_code = models.CharField(max_length=64, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    next_at = models.DateTimeField()
+    token = models.UUIDField(null=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["state", "next_at"], name="hike_photo_asset_due")]

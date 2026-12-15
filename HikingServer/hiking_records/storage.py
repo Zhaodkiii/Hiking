@@ -72,6 +72,11 @@ def _verify_object(bucket, key, upload, head):
             raise APIError("FILE_VERIFICATION_FAILED", status_code=422) from None
 
 
+def already_exists(exc):
+    return (isinstance(exc, oss2.exceptions.ObjectAlreadyExists)
+            or (exc.status == 409 and exc.code in {"FileAlreadyExists", "ObjectAlreadyExists"}))
+
+
 def verify_and_promote(upload):
     """Copy checked bytes into the server-owned key, recovering interrupted confirms."""
     bucket = bucket_for_upload(upload.bucket)
@@ -100,9 +105,9 @@ def verify_and_promote(upload):
                     "Content-Type": upload.mime_type,
                 },
             )
-        except (oss2.exceptions.Conflict, oss2.exceptions.ObjectAlreadyExists):
-            # A previously started copy may have finished after the request timed out.
-            pass
+        except oss2.exceptions.OssError as exc:
+            if not already_exists(exc):
+                raise
         final = bucket.head_object(upload.final_key)
         return _verify_object(bucket, upload.final_key, upload, final)
     except oss2.exceptions.PreconditionFailed:
