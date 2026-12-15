@@ -8,9 +8,9 @@ from common.exceptions import APIError
 from common.response import success_response
 from hiking_records.views import PrivateJSONView
 
-from . import publication, publication_files
-from .models import Route, RouteFavorite, UserRoutePreview
-from .publication_inputs import RouteWithdrawalInput, UserRoutePreviewInput, UserRoutePublicationInput
+from . import publication, publication_files, publication_jobs as jobs
+from .models import Route, RouteFavorite, UserRoutePreview, RoutePublicationJob, RoutePublicationRequest
+from .publication_inputs import OwnedRouteInput, RouteWithdrawalInput, UserRoutePreviewInput, UserRoutePublicationInput
 from .serializers import ListInput
 from .services import published_routes, route_data
 from .views import ManagementJSONView, PublicJSONView, page, validated
@@ -57,8 +57,41 @@ class RoutePreviews(PrivateJSONView):
 class RoutePublications(PrivateJSONView):
     def post(self, request):
         values = validated(UserRoutePublicationInput, request.data)
-        data = publication.publish_preview(request.user, values["preview_id"], _key(request))
+        preview = get_object_or_404(UserRoutePreview, owner=request.user, uuid=values["preview_id"])
+        key = _key(request)
+        if preview.source_revision_id:
+            job = jobs.accept(request.user, preview.uuid, key)
+            return success_response(jobs.job_data(job), status_code=202 if job.state in jobs.EXECUTABLE else 200)
+        if RoutePublicationRequest.objects.filter(owner=request.user, key_digest=publication.fingerprint(key)).exists():
+            raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
+        data = publication.publish_preview(request.user, preview.uuid, key)
         return success_response(data, status_code=201)
+
+
+    def get(self, request):
+        filters = validated(OwnedRouteInput, request.query_params)
+        rows = RoutePublicationJob.objects.filter(owner=request.user).select_related("preview", "activity")
+        if activity_id := filters.get("activity_id"):
+            rows = rows.filter(activity__uuid=activity_id)
+        active = request.query_params.get("active") in ("1", "true")
+        if active:
+            rows = rows.filter(state__in=jobs.ACTIVE)
+        scope = {k: str(v) if k.endswith("_id") else v for k, v in filters.items()}
+        items, cursor = page(request, rows.order_by("-id"), {**scope, "owner": str(request.user.pk), "active": active})
+        return success_response({"items": [jobs.job_data(job) for job in items], "next_cursor": cursor})
+
+
+class PublicationDetail(PrivateJSONView):
+    def get(self, request, job_id=None):
+        job = (get_object_or_404(RoutePublicationJob, owner=request.user, uuid=job_id)
+               if job_id else jobs.by_key(request.user, _key(request)))
+        return success_response(jobs.job_data(job))
+
+
+class PublicationCancel(PrivateJSONView):
+    def post(self, request, job_id=None):
+        jobs.cancel(request.user, job_id=job_id, key=_key(request) if not job_id else None)
+        return Response(status=204)
 
 
 class RouteWithdraw(PrivateJSONView):
@@ -87,7 +120,6 @@ class OwnedRoutes(PrivateJSONView):
         routes = Route.objects.filter(owner=request.user, published_version__isnull=False).select_related(
             "published_version__route", "published_version__primary_destination",
         ).order_by("-id")
-        from .publication_inputs import OwnedRouteInput
         filters = validated(OwnedRouteInput, request.query_params)
         sources = UserRoutePreview.objects.filter(owner=request.user, published_version__isnull=False)
         if activity_id := filters.get("activity_id"):

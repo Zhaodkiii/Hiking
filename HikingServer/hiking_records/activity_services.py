@@ -401,6 +401,8 @@ def commit_revision(owner, A, payload, key):
     activity.sync_revision = revision.revision
     activity.save(update_fields=["status", "ended_at", "sync_revision", "updated_at",
                                  "destination_id", "destination_assignment", "assignment_boundary_id"])
+    from hiking_routes.publication_jobs import invalidate_activity
+    invalidate_activity(activity.pk)
     activity.draft_items.filter(snapshot_uuid=snapshot_id).delete()
     data = _revision_response(revision)
     _receipt(owner, "activity.commit", key, digest, data)
@@ -458,6 +460,8 @@ def set_activity_destination(owner, A, payload, key):
         activity.save(update_fields=[
             "destination_id", "assignment_boundary_id", "destination_assignment", "sync_revision", "updated_at",
         ])
+        from hiking_routes.publication_jobs import invalidate_activity
+        invalidate_activity(activity.pk)
         data = _revision_detail(revision)
 
     _receipt(owner, "activity.destination", key, digest, data)
@@ -491,6 +495,8 @@ def delete_activity(owner, A, base_revision, key):
         activity=activity, owner=owner, revision=activity.sync_revision, base_revision=base_revision,
         change_cursor=_advance(state), kind="delete", manifest=data, manifest_hash=_digest(data), request_hash=digest,
     )
+    from hiking_routes.publication_jobs import invalidate_activity
+    invalidate_activity(activity.pk, deleted=True)
     activity.draft_items.all().delete()
     _receipt(owner, "activity.delete", key, digest, data)
     return data
