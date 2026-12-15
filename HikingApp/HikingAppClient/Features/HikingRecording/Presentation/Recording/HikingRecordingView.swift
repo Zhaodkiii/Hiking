@@ -60,7 +60,15 @@ struct HikingRecordingView: View {
     @State private var detent = middle
     @State private var drawerOpen = false
     @State private var closing = false
-    @State private var referenceError: String?
+    @Environment(\.destinationAPI) private var destinationAPI
+    @State private var live = RecordingLiveSession()
+    @State private var prepared = false
+    @State private var dockHeight: CGFloat = 150
+    @State private var previewLines: [[CLLocationCoordinate2D]] = []
+    @State private var previewID: UUID?
+    @State private var overviewID = 0
+    @State private var overviewAfterDismiss = false
+    private var inline: Bool { session.phase == .recording && !drawerOpen }
     @State private var savedMarkerID: String?
     @State private var cameraOpen = false
     @State private var waypointGroup: HikingWaypointGroup?
@@ -81,13 +89,19 @@ struct HikingRecordingView: View {
     }
 
     var body: some View {
-        recordingMap
+        NavigationStack {
+            presentations(recordingMap, drawer: false)
+                .toolbar(.hidden, for: .navigationBar)
+                .recordingLive(live)
+        }
+        .environmentObject(session)
         .preferredColorScheme(.light)
         .background {
             RecordingPresentationReady {
-                guard !closing, !drawerOpen else { return }
+                guard !closing, !prepared else { return }
+                prepared = true
                 detent = HikingDrawer.preferred(for: session.phase)
-                drawerOpen = true
+                drawerOpen = session.phase != .recording
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { windowBottomInset = $0 }
@@ -99,14 +113,27 @@ struct HikingRecordingView: View {
         .sheet(isPresented: $drawerOpen, onDismiss: {
             if closing { onClose() }
         }) {
-            recordingDrawer
+            presentations(recordingDrawer, drawer: true)
+        }
+        .onChange(of: detent) {
+            if detent == Self.low && session.phase == .recording { drawerOpen = false }
+        }
+        .onChange(of: live.presenting) {
+            if !live.presenting && session.phase == .paused && !closing { drawerOpen = true }
         }
         .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = id }
+        .task(id: savedMarkerID) {
+            guard savedMarkerID != nil else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { savedMarkerID = nil }
+        }
         .onChange(of: screenOn) { updateScreen() }
         .onChange(of: session.phase) { _, new in
             updateScreen()
             updateMapMonitoring()
             endAtCheckpoint = true
+            if new != .recording && !drawerOpen { sheet = nil }
+            if !closing { drawerOpen = new != .recording && !live.presenting }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
                 detent = HikingDrawer.preferred(for: new)
             }
@@ -123,10 +150,11 @@ struct HikingRecordingView: View {
 
     private var recordingMap: some View {
         GeometryReader { geo in
-            let inset = drawerHeight > 0 ? drawerHeight : geo.size.height * 0.30
+            let inset = inline ? (sheet == .routes ? geo.size.height * 0.52 : dockHeight)
+                : (drawerHeight > 0 ? drawerHeight : geo.size.height * 0.30)
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
-                             reference: session.referenceSegments, referenceID: session.mapReferenceID,
+                             reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
                              onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
                              onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
@@ -136,6 +164,11 @@ struct HikingRecordingView: View {
                              onWaypointCluster: { members in
                                  waypointGroup = HikingWaypointGroup(members: members)
                              },
+                             liveHeader: inline && live.joined ? AnyView(RecordingLiveEntry(live: live)) : nil,
+                             routeGuidance: inline && previewID == nil ? AnyView(RecordingRouteGuidance(session: session) { overviewID += 1 }) : nil,
+                             livePeople: live.people, onLive: live.showPeople, overviewID: overviewID,
+                             nextMarker: previewID == nil ? session.recordingRouteMarker(at: .now) : nil,
+                             previewID: previewID,
                              authorization: session.mapAuthorization, heading: session.heading,
                              onHeadingFollow: session.setHeadingFollow,
                              onRequestLocation: {
@@ -143,6 +176,60 @@ struct HikingRecordingView: View {
                                  session.setMapVisible(scene != .background)
                                  session.requestMapLocation()
                              }, onClose: close)
+            .overlay(alignment: .bottom) {
+                if inline && sheet != .routes {
+                    recordingDock
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
+                }
+            }
+        }
+    }
+
+    private var recordingDock: some View {
+        VStack(spacing: 10) {
+            if live.joined {
+                RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
+            }
+            if live.composing {
+                RecordingLiveChatStatus(recording: session).clipShape(Capsule())
+            } else {
+                HStack(spacing: 12) {
+                    Button { sheet = .routes } label: {
+                        Label(session.mapReferenceID == nil ? "选线路" : "跟线中",
+                              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(session.mapReferenceID == nil ? ink : Color.outingGreen)
+                            .frame(maxWidth: .infinity, minHeight: live.joined ? 50 : 44)
+                            .contentShape(Capsule())
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("recording.routes")
+                    if live.joined {
+                        RecordingLiveShareToggle(live: live)
+                    } else {
+                        RecordingLiveEntry(live: live)
+                    }
+                }
+                VStack(spacing: 6) {
+                    Capsule().fill(.quaternary).frame(width: 36, height: 5)
+                    compactCard
+                }
+                .padding(.top, 8).padding(.bottom, 12)
+                .background(.background, in: RoundedRectangle(cornerRadius: 30))
+                .shadow(color: .black.opacity(0.1), radius: 10, y: 3)
+                .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
+                    if value.translation.height < -24 { detent = Self.middle; drawerOpen = true }
+                })
+            }
+        }
+        .foregroundStyle(ink)
+        .padding(.horizontal, 16).padding(.bottom, 6)
+        .overlay(alignment: .top) {
+            if savedMarkerID != nil {
+                Label("已保存到活动地图", systemImage: "checkmark.circle.fill")
+                    .font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule())
+                    .offset(y: -44).allowsHitTesting(false)
+            }
         }
     }
 
@@ -220,20 +307,26 @@ struct HikingRecordingView: View {
                     .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
             }
         }
-        .task(id: savedMarkerID) {
-            guard savedMarkerID != nil else { return }
-            try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { savedMarkerID = nil }
-        }
-        .fullScreenCover(isPresented: $cameraOpen) {
+    }
+
+    // Map actions present from the visible host, including when the larger drawer is open.
+    private func presentations<Content: View>(_ content: Content, drawer: Bool) -> some View {
+        let active = drawerOpen == drawer
+        return content
+        .fullScreenCover(isPresented: active ? $cameraOpen : .constant(false)) {
             HikingWaypointComposer(session: session, mode: .camera)
         }
-        .sheet(item: $selectedWaypoint) { HikingWaypointDetail(waypoint: $0).presentationDetents([.medium, .large]) }
-        .sheet(item: $waypointGroup) { HikingWaypointClusterList(waypoints: $0.members).presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $showingAllWaypoints) {
+        .sheet(item: active ? $selectedWaypoint : .constant(nil)) { HikingWaypointDetail(waypoint: $0).presentationDetents([.medium, .large]) }
+        .sheet(item: active ? $waypointGroup : .constant(nil)) { HikingWaypointClusterList(waypoints: $0.members).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: active ? $showingAllWaypoints : .constant(false)) {
             HikingWaypointClusterList(waypoints: session.waypoints, title: "沿途标记").presentationDetents([.medium, .large])
         }
-        .sheet(item: $sheet) { item in
+        .sheet(item: active ? $sheet : .constant(nil), onDismiss: {
+            if overviewAfterDismiss {
+                overviewAfterDismiss = false
+                overviewID += 1
+            }
+        }) { item in
             sheetContent(item).presentationCornerRadius(26).preferredColorScheme(.light)
         }
     }
@@ -247,8 +340,9 @@ struct HikingRecordingView: View {
     }
 
     private func close() {
+        live.leave()
         closing = true
-        drawerOpen = false
+        if drawerOpen { drawerOpen = false } else { onClose() }
     }
 
     private func updateMapMonitoring() {
@@ -276,6 +370,7 @@ struct HikingRecordingView: View {
     private var compactCard: some View {
         HStack(spacing: 8) {
             Button {
+                drawerOpen = true
                 withAnimation { detent = session.phase == .paused ? .large : Self.middle }
             } label: {
                 HStack(spacing: 6) {
@@ -542,53 +637,23 @@ struct HikingRecordingView: View {
             }.presentationDetents([.large])
         case .routes:
             NavigationStack {
-                List {
-                    Button {
-                        session.selectReference(nil)
+                VStack(spacing: 0) {
+                    RecordingRoutePicker(session: session, api: destinationAPI, onClose: {
                         sheet = nil
-                    } label: {
-                        HStack {
-                            Text("自由记录")
-                            Spacer()
-                            if session.mapReferenceID == nil { Image(systemName: "checkmark") }
-                        }
-                    }
-                    Section("从本地记录选择") {
-                        let routes = session.records.filter { $0.pointCount > 1 }
-                        if routes.isEmpty {
-                            Text("本机暂无可用轨迹。可直接开始；保存一段含轨迹点的徒步记录后，即可作为参考线路。")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        ForEach(routes, id: \.id) { record in
-                            Button {
-                                session.selectReference(record)
-                                if session.referenceRecordID == record.id {
-                                    sheet = nil
-                                    detent = Self.middle
-                                }
-                                else { referenceError = session.locationMessage ?? "读取这条参考线路失败。" }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(record.activity).font(.headline)
-                                        Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
-                                        Text(String(format: "%.2f km", record.distanceMeters / 1000))
-                                    }.font(.subheadline)
-                                    Spacer()
-                                    if session.referenceRecordID == record.id { Image(systemName: "checkmark") }
-                                }
-                            }
-                        }
-                    }
-                }.navigationTitle("参考线路")
-                    .alert("参考线路不可用", isPresented: Binding(
-                        get: { referenceError != nil },
-                        set: { if !$0 { referenceError = nil } }
-                    )) { Button("好") {} } message: {
-                        Text(referenceError ?? "")
-                    }
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { sheet = nil } } }
-            }.presentationDetents([.medium, .large])
+                    }, onOverview: {
+                        overviewAfterDismiss = true
+                    }, onPreview: { lines in
+                        previewLines = lines
+                        previewID = lines.isEmpty ? nil : UUID()
+                    })
+                    if inline { RecordingLiveChatStatus(recording: session) }
+                }
+                .tint(.outingGreen)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Color(uiColor: .systemGroupedBackground))
+            .onDisappear { previewLines = []; previewID = nil }
         }
     }
 

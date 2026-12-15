@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>拍照与线路发布 · 交互走查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#18191c;font:16px -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:1260px;margin:auto;padding:22px}header,footer,nav{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:24px;margin:0}nav{margin:20px 0}button,a{font:inherit;color:#0864cc;background:white;border:0;border-radius:24px;padding:10px 15px;cursor:pointer;text-decoration:none}button[aria-current=true]{background:#0066d9;color:white}figure{margin:auto;overflow:hidden;border-radius:16px;width:min(100%,102vh)}img{width:100%;display:block}figure.single{width:min(100%,35vh)}.single img{width:300%}p{line-height:1.6;color:#50545d;text-align:center}footer{max-width:740px;margin:auto}#count{font-variant-numeric:tabular-nums}@media(max-width:650px){main{padding:12px}h1{font-size:19px}button,a{font-size:14px;padding:9px 11px}nav{margin:12px 0}figure.single{width:min(100%,30vh)}}
+</style>
+<main><header><h1>拍照与线路发布</h1><button id="mode"></button></header><nav></nav><figure><img alt="iOS 原型"></figure><p></p><footer><button id="prev">← 上一页</button><span id="count"></span><button id="next">下一页 →</button><a id="full" target="_blank">查看原图</a></footer></main>
+<script>
+const groups=["途中拍照","标记与同步","确认公开","等待与完成","线路内查看","异常与取消"], captions=[
+['徒步中可随时拍照或添加标记。','按下快门，照片先保存到本机。','自动回到地图，断网也能继续记录。'],
+['标记点可以附带照片。','结束后直接进入发布，不必等同步完成。','点进度查看剩余照片，联网自动继续。'],
+['全部标记点与照片随线路公开。','预览别人能看到的内容，无需勾选。','有待传照片时，确认上传后自动发布。'],
+['离线时在记录详情查看等待状态。','关闭进度页仍保留任务。','发布完成，直接进入公开线路。'],
+['从线路查看标记点和相册。','点地图标记查看对应照片。','全屏左右滑动浏览。'],
+['暂时失败自动重试。','原图缺失时暂停，避免缺图发布。','取消发布会保留私密记录。']]
+let single=innerWidth<650,n=0
+const q=s=>document.querySelector(s)
+groups.forEach((t,i)=>{let b=document.createElement('button');b.textContent=t;b.onclick=()=>draw(i*3);q('nav').append(b)})
+function draw(v){n=(v+18)%18;let i=Math.floor(n/3),path='0'+(i+1)+'-'+groups[i]+'.png';q('img').src=q('#full').href=path;q('img').alt=groups[i];q('figure').classList.toggle('single',single);q('img').style.transform='translateX(-'+(single?n%3*100/3:0)+'%)';q('#count').textContent=single?(n+1)+' / 18':(i+1)+' / 6';q('p').textContent=single?captions[i][n%3]:captions[i].join(' ');q('#mode').textContent=single?'整组查看':'逐屏查看';document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-current',i===j))}
+q('#mode').onclick=()=>{single=!single;draw(n)};q('#prev').onclick=()=>draw(n-(single?1:3));q('#next').onclick=()=>draw(n+(single?1:3));onkeydown=e=>{if(e.key==='ArrowRight')q('#next').click();if(e.key==='ArrowLeft')q('#prev').click()};draw(0)
+</script></html>

@@ -12,6 +12,11 @@ struct HikingGeometry: Codable, Equatable {
         return (shape.first ?? []).map { $0.compactMap(Self.coordinate) }
     }
 
+    var hasValidReferenceGeometry: Bool {
+        guard type == "MultiLineString" || type == "LineString", let raw = shape.first else { return false }
+        return raw.allSatisfy { $0.allSatisfy { Self.coordinate($0) != nil } } && HikingReferencePath.isUsable(lines)
+    }
+
     static func preview(_ segments: [[CLLocationCoordinate2D]]) -> Self {
         let lines = segments.filter { $0.count > 1 }.map { line in
             let step = max(1, line.count / 160)
@@ -286,4 +291,5 @@ struct HikingPublishedReference: Codable {
     let versionNo: Int
     let title: String
     let geometry: HikingGeometry
+    var markers: [HikingReferenceMarker]? = nil
 }

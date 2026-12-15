@@ -219,6 +219,7 @@ nonisolated struct ChatDiscovery: Codable, Hashable, Sendable, Identifiable {
     var state: String
     var boundaryRevision: Int? = nil
     var match: String
+    var distanceM: Double? = nil
     var preview: ChatPreview? = nil
     var id: String { roomId }
 }
@@ -543,7 +544,6 @@ nonisolated struct ChatAvatarStartBody: Codable, Hashable, Sendable {
     var takeover: Bool
     var policyVersion: Int
     var boundaryRevision: Int
-    var durationMinutes: Int
 }
 
 nonisolated struct ChatAvatarUpdateBody: Codable, Hashable, Sendable {

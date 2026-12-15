@@ -113,6 +113,13 @@ struct HikingMapSurface: View {
     var onMark: (() -> Void)?
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
+    var liveHeader: AnyView? = nil
+    var routeGuidance: AnyView? = nil
+    var livePeople: [LivePerson] = []
+    var onLive: (([LivePerson]) -> Void)? = nil
+    var overviewID = 0
+    var nextMarker: HikingReferenceMarker? = nil
+    var previewID: UUID? = nil
     let authorization: CLAuthorizationStatus
     var makeCanvas: () -> TrailMapCanvas = { TrailMapCanvas() }
     var heading: CLLocationDirection?
@@ -176,7 +183,9 @@ struct HikingMapSurface: View {
                              tracking: tracking, authorization: authorization, reduceMotion: reduceMotion,
                              searchTarget: searchTarget, bottomInset: bottomInset,
                              waypoints: waypoints, onWaypointSelect: onWaypointSelect,
-                             onWaypointCluster: onWaypointCluster, heading: heading)
+                             onWaypointCluster: onWaypointCluster, heading: heading,
+                             livePeople: livePeople, onLive: onLive, overviewID: overviewID,
+                             nextMarker: nextMarker, previewID: previewID)
                     .id(showOffline ? offlineTiles?.version : nil)
                     .ignoresSafeArea()
 
@@ -206,8 +215,12 @@ struct HikingMapSurface: View {
                                                        label: style.rawValue, symbol: style.symbol)
                                 }.accessibilityLabel("地图图层")
                             }
-                        }.padding(.horizontal, 14)
-                        if isActive, !isPaused, let deviationStatus {
+                        }
+                        .overlay { liveHeader?.frame(maxWidth: max(60, geo.size.width - 194)) }
+                        .padding(.horizontal, 14)
+                        if let routeGuidance {
+                            routeGuidance.padding(.horizontal, 14)
+                        } else if isActive, !isPaused, previewID == nil, let deviationStatus {
                             TimelineView(.periodic(from: .now, by: 3)) { timeline in
                                 let fresh = location.map { timeline.date.timeIntervalSince($0.timestamp) <= 12 } ?? false
                                 deviationBanner(fresh ? deviationStatus : .waiting)
@@ -228,21 +241,28 @@ struct HikingMapSurface: View {
                             navigationButton
                             Spacer()
                             VStack(spacing: 5) {
-                                if isActive, let onCapture {
+                                let compact = available - toolbarHeight < 172
+                                if isActive, !compact, let onCapture {
                                     tool("camera", "拍摄沿途照片", action: onCapture)
                                         .accessibilityIdentifier("recording.capture")
                                 }
-                                if isActive, let onMark {
+                                if isActive, !compact, let onMark {
                                     tool("mappin.and.ellipse", "添加路况标记", action: onMark)
                                         .accessibilityIdentifier("recording.mark")
                                 }
-                                if available >= 330 || !isActive {
-                                    if isActive { tool("square.2.layers.3d", "地图图层") { sheet = .layers } }
+                                if !isActive {
                                     tool("magnifyingglass", "搜索地点") { sheet = .search }
                                     tool("info.circle", "位置详情") { sheet = .gps }
                                 } else {
+                                    if available - toolbarHeight >= 228 {
+                                        tool("square.2.layers.3d", "地图图层") { sheet = .layers }
+                                    }
                                     Menu {
-                                        Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
+                                        if compact, let onCapture { Button("拍摄沿途照片", systemImage: "camera", action: onCapture) }
+                                        if compact, let onMark { Button("添加路况标记", systemImage: "mappin.and.ellipse", action: onMark) }
+                                        if available - toolbarHeight < 228 {
+                                            Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
+                                        }
                                         Button("搜索地点", systemImage: "magnifyingglass") { sheet = .search }
                                         Button("位置详情", systemImage: "info.circle") { sheet = .gps }
                                     } label: {
@@ -302,7 +322,7 @@ struct HikingMapSurface: View {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { navigationFeedback = nil }
         }
-        .foregroundStyle(Color(red: 0.08, green: 0.12, blue: 0.09))
+        .foregroundStyle(.primary)
     }
 
     @ViewBuilder private func inspector(_ item: Inspector) -> some View {
@@ -407,8 +427,7 @@ struct HikingMapSurface: View {
     private func tool(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 19, weight: .medium))
-                .frame(width: 42, height: 42).background(.white.opacity(0.94), in: Circle())
-                .overlay(Circle().stroke(.black.opacity(0.1), lineWidth: 0.7)).frame(width: 44, height: 44)
+                .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
         }.accessibilityLabel(title)
     }
 }
@@ -506,6 +525,11 @@ private struct TrailMapView: UIViewRepresentable {
     let onWaypointSelect: ((HikingWaypoint) -> Void)?
     let onWaypointCluster: (([HikingWaypoint]) -> Void)?
     let heading: CLLocationDirection?
+    let livePeople: [LivePerson]
+    let onLive: (([LivePerson]) -> Void)?
+    let overviewID: Int
+    let nextMarker: HikingReferenceMarker?
+    let previewID: UUID?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -545,10 +569,7 @@ private struct TrailMapView: UIViewRepresentable {
         (map as? TrailMapCanvas)?.afterLayout = { [weak state] view in
             state?.fitReferenceIfVisible(on: view, bottomInset: bottomInset, animated: false)
         }
-        let margin = min(max(0, bottomInset), max(0, map.bounds.height - 120))
-        if map.layoutMargins.bottom != margin {
-            map.layoutMargins = UIEdgeInsets(top: 12, left: 10, bottom: margin, right: 10)
-        }
+        state.bottomInset = bottomInset
         if state.style != style || state.showsPlaces != showPlaces {
             let poi: MKPointOfInterestFilter = showPlaces ? .includingAll : .excludingAll
             switch style {
@@ -571,18 +592,29 @@ private struct TrailMapView: UIViewRepresentable {
                            paused: paused && isRecordingActivity, preview: previewingRecovery)
         state.fix = location
         state.heading = heading
+        state.updateLive(livePeople, on: map, select: onLive)
+        state.showMarker(nextMarker, on: map)
         state.waypointLayer.onSelect = onWaypointSelect
         state.waypointLayer.onCluster = onWaypointCluster
         state.waypointLayer.draw(waypoints, on: map, useWGS84: state.useWGS84)
         state.updatePosition(on: map, animated: !reduceMotion)
         state.drawTracks(showTrack ? segments : [], on: map)
-        state.drawReference(reference, id: referenceID, on: map)
+        state.updateGuide(self, on: map)
         if previewingRecovery { state.previewRecoveredTrack(segments) }
+        // MapKit applies layoutMargins in addition to visibleMapRect padding.
+        // Reserve the dock through exactly one of them, never both.
+        let framing = state.framing
+        let top = isRecordingActivity ? max(12, toolbarHeight) : 12
+        let margin = min(max(0, bottomInset), max(0, map.bounds.height - top - 130))
+        let margins = framing ? UIEdgeInsets.zero : UIEdgeInsets(top: top, left: 10, bottom: margin, right: 10)
+        if map.layoutMargins != margins { map.layoutMargins = margins }
         state.fitReferenceIfVisible(on: map, bottomInset: bottomInset, animated: !reduceMotion)
         state.showSearchTarget(searchTarget, on: map, animated: !reduceMotion)
     }
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
+        coordinator.cancelFit()
+        coordinator.resumeFollow?.cancel()
         map.delegate = nil
         map.showsUserLocation = false
         (map as? TrailMapCanvas)?.afterLayout = nil
@@ -604,9 +636,44 @@ private struct TrailMapView: UIViewRepresentable {
         private var searchID: UUID?
         private var searchPin: MKPointAnnotation?
         let waypointLayer = HikingMapWaypoints()
+        private let liveLayer = LiveAvatarLayer { await AvatarImages.load($0.author.avatarUrl) }
+        private var onLive: (([LivePerson]) -> Void)?
+        private var liveSource: [LivePerson] = []
+        private var markerPin: MKPointAnnotation?
+
+        func updateLive(_ people: [LivePerson], on map: MKMapView, select: (([LivePerson]) -> Void)?) {
+            guard !people.isEmpty || !liveSource.isEmpty else { return }
+            onLive = select
+            liveSource = people
+            // Keep model data in WGS84 and project only the display copy.
+            let pins = people.map { p in
+                LivePerson(id: p.id, author: p.author, area: p.area, coordinate: display(p.coordinate),
+                           avatarRevision: p.avatarRevision, sampledAt: p.sampledAt, expiresAt: p.expiresAt,
+                           isMine: p.isMine, outing: p.outing)
+            }
+            liveLayer.apply(pins, on: map, now: Date())
+        }
+
+        func showMarker(_ marker: HikingReferenceMarker?, on map: MKMapView) {
+            guard let marker, CLLocationCoordinate2DIsValid(marker.coordinate) else {
+                if let markerPin { map.removeAnnotation(markerPin); self.markerPin = nil }
+                return
+            }
+            let target = display(marker.coordinate)
+            if let markerPin {
+                if markerPin.title == marker.name && markerPin.coordinate.latitude == target.latitude &&
+                    markerPin.coordinate.longitude == target.longitude { return }
+                map.removeAnnotation(markerPin)
+            }
+            let next = MKPointAnnotation()
+            next.coordinate = target
+            next.title = marker.name
+            markerPin = next
+            map.addAnnotation(next)
+        }
 
         func mapView(_ mapView: MKMapView, didChange mode: MKUserTrackingMode, animated: Bool) {
-            if mode != .none { pendingReferenceRect = nil }
+            if mode != .none { cancelFit() }
             // MapKit may call back inside updateUIView. Read the latest mode after the update.
             DispatchQueue.main.async { [weak self, weak mapView] in
                 guard let self, let mapView else { return }
@@ -693,7 +760,7 @@ private struct TrailMapView: UIViewRepresentable {
             searchID = target?.id
             if let searchPin { map.removeAnnotation(searchPin); self.searchPin = nil }
             guard let target else { return }
-            pendingReferenceRect = nil
+            cancelFit()
             map.setUserTrackingMode(.none, animated: false)
             let pin = MKPointAnnotation()
             pin.title = target.name
@@ -711,8 +778,26 @@ private struct TrailMapView: UIViewRepresentable {
         private var projectedGuide = HikingProjectedLines()
         private var guideID: String?
         private var guides: [MKPolyline] = []
+        private var casings: [MKPolyline] = []
+        private var extent: MKMapRect?
+        private var overviewID: Int?
+        private var wasPreviewing = false
+        private var savedCamera: MKMapCamera?
+        private var savedTracking = MKUserTrackingMode.none
+        private var savedReference: String?
         private var guidePins: [MKPointAnnotation] = []
         private var pendingReferenceRect: MKMapRect?
+        private var settledFit: Task<Void, Never>?
+        var resumeFollow: Task<Void, Never>?
+        var bottomInset: CGFloat = 0
+        private(set) var framing = false
+
+        func cancelFit() {
+            pendingReferenceRect = nil
+            settledFit?.cancel()
+            settledFit = nil
+            framing = false
+        }
 
         func drawTracks(_ segments: [[CLLocationCoordinate2D]], on map: MKMapView) {
             var keep = Set<Chunk>()
@@ -741,16 +826,60 @@ private struct TrailMapView: UIViewRepresentable {
                 if let old = lines.removeValue(forKey: key) { map.removeOverlays(old) }
             }
         }
+        func updateGuide(_ input: TrailMapView, on map: MKMapView) {
+            let preview = input.previewID != nil
+            let key = input.previewID?.uuidString ?? input.referenceID
+            let changed = guideID != key
+            let requested = overviewID != nil && overviewID != input.overviewID
+            overviewID = input.overviewID
+            if requested || preview { resumeFollow?.cancel() }
+            if preview && !wasPreviewing {
+                savedCamera = map.camera.copy() as? MKMapCamera
+                savedTracking = map.userTrackingMode
+                savedReference = input.referenceID
+            }
+            defer { wasPreviewing = preview }
+            drawReference(input.reference, id: key, on: map)
+            if requested || (changed && (preview || !input.isRecordingActivity)) {
+                guard var bounds = extent else { return }
+                if requested, let fix, CLLocationCoordinate2DIsValid(fix.coordinate) {
+                    let point = MKMapPoint(display(fix.coordinate))
+                    bounds = bounds.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+                }
+                tracking?.select(.none, animated: false)
+                pendingReferenceRect = bounds
+                framing = true
+            } else if !preview && wasPreviewing {
+                let cancelled = input.referenceID == savedReference
+                if cancelled, let savedCamera { map.setCamera(savedCamera, animated: !input.reduceMotion) }
+                let mode = cancelled ? savedTracking : .follow
+                if mode != .none {
+                    // Changing layout margins while dismissing the sheet cancels
+                    // MapKit's animated follow. Restore only after the dock settles.
+                    resumeFollow = Task { @MainActor [weak self, weak map] in
+                        do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                        guard let self, let map, !framing, !wasPreviewing,
+                              map.delegate != nil, map.userTrackingMode == .none else { return }
+                        tracking?.select(mode, animated: false)
+                    }
+                }
+                savedCamera = nil
+                savedReference = nil
+            }
+        }
+
         func drawReference(_ segments: [[CLLocationCoordinate2D]], id: String?, on map: MKMapView) {
             // Saved records are immutable. Live GPS updates must leave the preview camera alone.
             let updated = projectedGuide.update(segments, useWGS84: useWGS84)
             guard id != guideID || updated else { return }
             guideID = id
-            map.removeOverlays(guides)
+            map.removeOverlays(guides + casings)
+            casings.removeAll()
+            extent = nil
             map.removeAnnotations(guidePins)
             guides.removeAll()
             guidePins.removeAll()
-            pendingReferenceRect = nil
+            cancelFit()
             guard id != nil else { return }
 
             var extent = MKMapRect.null
@@ -758,6 +887,7 @@ private struct TrailMapView: UIViewRepresentable {
                 if segment.count > 1 {
                     let line = MKPolyline(coordinates: segment, count: segment.count)
                     guides.append(line)
+                    casings.append(MKPolyline(coordinates: segment, count: segment.count))
                     extent = extent.union(line.boundingMapRect)
                 } else if let only = segment.first {
                     let pin = MKPointAnnotation()
@@ -768,12 +898,16 @@ private struct TrailMapView: UIViewRepresentable {
                     extent = extent.union(MKMapRect(x: p.x, y: p.y, width: 1, height: 1))
                 }
             }
-            map.addOverlays(guides, level: .aboveRoads)
+            // The user's completed green track remains visible above the guide.
+            if let firstTrack = map.overlays.first(where: { $0 is MKPolyline }) {
+                for line in casings + guides { map.insertOverlay(line, below: firstTrack) }
+            } else {
+                map.addOverlays(casings + guides, level: .aboveRoads)
+            }
             map.addAnnotations(guidePins)
             if !extent.isNull {
                 let pad = MKMapPointsPerMeterAtLatitude(extent.origin.coordinate.latitude) * 25
-                pendingReferenceRect = extent.insetBy(dx: -pad, dy: -pad)
-                map.setUserTrackingMode(.none, animated: false)
+                self.extent = extent.insetBy(dx: -pad, dy: -pad)
             }
         }
 
@@ -791,6 +925,7 @@ private struct TrailMapView: UIViewRepresentable {
             if !extent.isNull {
                 let pad = MKMapPointsPerMeterAtLatitude(extent.origin.coordinate.latitude) * 50
                 pendingReferenceRect = extent.insetBy(dx: -pad, dy: -pad)
+                framing = true
             }
         }
 
@@ -798,13 +933,44 @@ private struct TrailMapView: UIViewRepresentable {
             guard let rect = pendingReferenceRect, map.bounds.width > 0,
                   map.bounds.height - bottomInset > 160 else { return }
             pendingReferenceRect = nil
-            let top = map.safeAreaInsets.top + 54
-            let bottom = min(bottomInset + map.safeAreaInsets.bottom + 32, map.bounds.height - top - 45)
-            map.setVisibleMapRect(rect, edgePadding: .init(top: top, left: 24, bottom: max(bottom, 0), right: 24),
+            applyFit(rect, on: map, animated: animated)
+            settledFit?.cancel()
+            // A half sheet dismisses before SwiftUI reports the final dock height.
+            // Use the latest layout once the transition has settled.
+            settledFit = Task { @MainActor [weak self, weak map] in
+                do { try await Task.sleep(for: .milliseconds(480)) } catch { return }
+                guard let self, let map, map.userTrackingMode == .none, framing,
+                      map.delegate != nil, !map.isHidden else { return }
+                applyFit(rect, on: map, animated: false)
+            }
+        }
+
+        private func applyFit(_ rect: MKMapRect, on map: MKMapView, animated: Bool) {
+            let safe = map.window?.safeAreaInsets ?? map.safeAreaInsets
+            let top = safe.top + max(54, scaleTop?.constant ?? 0) + 28
+            let bottom = min(bottomInset + safe.bottom + 38, map.bounds.height - top - 72)
+            let right = min(78, map.bounds.width * 0.21)
+            map.setVisibleMapRect(rect, edgePadding: .init(top: top, left: 50, bottom: max(bottom, 0), right: right),
                                   animated: animated)
         }
 
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            if mapView.subviews.contains(where: { view in
+                view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
+            }) {
+                settledFit?.cancel()
+                resumeFollow?.cancel()
+            }
+        }
+
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            if let annotation = view.annotation, liveLayer.select(annotation, on: mapView) {
+                let ids = Set(liveLayer.selection.map(\.id))
+                liveLayer.dismiss()
+                let members = liveSource.filter { ids.contains($0.id) && $0.expiresAt > Date() }
+                if !members.isEmpty { onLive?(members) }
+                return
+            }
             waypointLayer.selectCluster(view.annotation, on: mapView)
         }
 
@@ -821,7 +987,19 @@ private struct TrailMapView: UIViewRepresentable {
                 configure(view, on: map, animated: false)
                 return view
             }
+            if let view = liveLayer.view(for: annotation, on: map) { return view }
             if let view = waypointLayer.view(for: annotation, on: map) { return view }
+            if let markerPin, markerPin === annotation {
+                let view = (map.dequeueReusableAnnotationView(withIdentifier: "next-marker") as? MKMarkerAnnotationView)
+                    ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "next-marker")
+                view.annotation = markerPin
+                view.glyphImage = UIImage(systemName: "flag.fill")
+                view.markerTintColor = .systemOrange
+                view.titleVisibility = .visible
+                view.displayPriority = .defaultHigh
+                view.accessibilityLabel = markerPin.title
+                return view
+            }
             if guidePins.contains(where: { $0 === annotation }) {
                 let marker = (map.dequeueReusableAnnotationView(withIdentifier: "guide-point") as? MKMarkerAnnotationView)
                     ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "guide-point")
@@ -855,7 +1033,12 @@ private struct TrailMapView: UIViewRepresentable {
             renderer.lineWidth = isGuide ? 4 : 5
             renderer.lineCap = .round
             renderer.lineJoin = .round
-            if isGuide { renderer.lineDashPattern = [7, 5] }
+            let casing = casings.contains(where: { $0 === line })
+            if casing {
+                renderer.strokeColor = .white
+                renderer.lineWidth = 8
+            }
+            if isGuide || casing { renderer.lineDashPattern = [12, 11] }
             return renderer
         }
 

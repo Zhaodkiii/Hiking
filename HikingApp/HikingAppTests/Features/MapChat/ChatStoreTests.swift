@@ -212,6 +212,93 @@ nonisolated final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(runtime.liveUnread(in: room.id), 0)
     }
 
+    @MainActor func testRecordingRoomSwitchKeepsDraftAndDoesNotShareByDefault() async throws {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        var first = room
+        first.destinationId = "place-a"
+        var second = first
+        second.roomId = UUID().uuidString.lowercased()
+        second.destinationId = "place-b"
+        let history = try encoder.encode(page)
+        let details = try [first.id: encoder.encode(first), second.id: encoder.encode(second)]
+        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, _, _ in
+            XCTAssertEqual(method, "GET")
+            if path.hasSuffix("/messages/") { return history }
+            let id = String(path.split(separator: "/")[1])
+            return try XCTUnwrap(details[id])
+        }, store: try ChatStore(directory: nil))
+        let live = RecordingLiveSession()
+        func place(_ r: ChatRoom) -> ChatDiscovery {
+            ChatDiscovery(roomId: r.id, destinationId: r.destinationId ?? "", title: r.title,
+                          region: "", state: "open", match: "inside")
+        }
+        try await live.enter(place(first), runtime: runtime)
+        XCTAssertEqual(live.room?.id, first.id)
+        XCTAssertNil(live.sharing.request)
+        runtime.saveDraft("等我一下", for: first.id)
+        live.sharing.start()
+        try await live.enter(place(second), runtime: runtime)
+        XCTAssertEqual(live.room?.id, second.id)
+        XCTAssertNil(live.sharing.request)
+        XCTAssertTrue(runtime.draft(for: second.id).isEmpty)
+        XCTAssertEqual(runtime.draft(for: first.id), "等我一下")
+        live.leave()
+        XCTAssertNil(runtime.activeRoom)
+    }
+
+    @MainActor func testStoppedLeaseIsRevokedOnBackgroundAndLateResponse() async throws {
+        var endpoints = [String]()
+        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, _, _ in
+            XCTAssertEqual(method, "DELETE")
+            endpoints.append(path)
+            return Data(#"{"ok":true}"#.utf8)
+        })
+        let share = ChatPublicShare()
+        share.start()
+        runtime.ownAvatarShare(share)
+        let token = try XCTUnwrap(share.request)
+        let path = "rooms/first/avatar-shares/lease/"
+        XCTAssertTrue(share.acceptLease(path, for: token, runtime: runtime))
+        runtime.stop()
+        XCTAssertNil(share.request)
+        XCTAssertNil(share.mine)
+        await runtime.flushAvatarStops()
+        XCTAssertEqual(endpoints, [path])
+        share.start()
+        let cancelled = try XCTUnwrap(share.request)
+        share.stop()
+        share.start()
+        let active = try XCTUnwrap(share.request)
+        let latePath = "rooms/first/avatar-shares/late/"
+        XCTAssertFalse(share.acceptLease(latePath, for: cancelled, runtime: runtime))
+        await runtime.flushAvatarStops()
+        XCTAssertEqual(endpoints, [path, latePath])
+        XCTAssertEqual(share.request, active)
+        share.stop()
+    }
+
+    @MainActor func testOfflineAvatarStopRetriesOnlyAfterDisconnect() async throws {
+        let share = ChatPublicShare()
+        var attempts = 0
+        let endpoint = "rooms/abc/avatar-shares/lease/"
+        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, _, _ in
+            XCTAssertEqual(method, "DELETE")
+            XCTAssertEqual(path, endpoint)
+            attempts += 1
+            if attempts == 1 { throw URLError(.notConnectedToInternet) }
+            return Data(#"{"ok":true}"#.utf8)
+        })
+        runtime.revokeAvatar(endpoint, owner: share)
+        for _ in 0..<50 where share.warning == nil { await Task.yield() }
+        XCTAssertNotNil(share.warning)
+        await runtime.flushAvatarStops()
+        await runtime.flushAvatarStops()
+        XCTAssertEqual(attempts, 2)
+        XCTAssertNil(share.request)
+        runtime.stop(logout: true)
+    }
+
     @MainActor func testCommandIdMatchesHeaderForFriendsReportsAndCleanup() async throws {
         var keys = [String]()
         let api = ChatAPI(api: try client()) { _, _, _, _, key in

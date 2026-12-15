@@ -88,6 +88,25 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 4. 检查 Beat 的 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
 5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、外部审核、真机弱网和长时续航仍需独立验收。
 
+## 记录中进入附近现场与共享开关
+
+记录地图和地点地图均使用同一套接口。选参考线路、查询附近和进入房间都不会创建位置共享会话。下列路径均相对于 `/api/v1/hiking/map-chat/`。
+
+- 用户主动打开附近列表后请求 `GET rooms/?near=经度,纬度,精度米`。经纬度使用 WGS84，建议保留四位小数，水平精度必须为正。与 `q`、`bbox`、`destination_id` 四选一。游客可查询，不返回聊天预览。附近只给出包含查询点或距边界不超过 20 km 的已发布开放或只读地点。无边界时按中心点筛选，不返回 `distance_m`。分页游标绑定查询条件且不含明文坐标。部署时反向代理应避免记录查询串。
+- `match=inside` 要求已核验且点在范围内，到最近边界的距离大于水平精度加 8 米的舍入余量。重叠区域全部返回，客户端让用户选择。其余返回 `nearby`，按距离排序。`distance_m` 为到最近边界的估算米数，含内孔。发现结果不授予共享权限。
+- 打开共享时请求 `POST rooms/{room_id}/avatar-shares/`，携带唯一 `client_session_id`、`takeover=false`、`policy_version=1` 和当前 `boundary_revision`。省略 `duration_minutes`。旧客户端显式传入时仍遵守原同意时限。创建后尚无公开标记。
+- 每隔返回的 `interval_seconds`（默认 15 秒）使用 `PUT rooms/{room_id}/avatar-shares/{session_id}/` 上传片区键、精度档、采样时间、边界版本、代次和递增序号。只有有效样本延长 `lease_until` 至服务端当前时间后 90 秒。公开头像的 `expires_at` 最迟为采样后 90 秒，且不得晚于租约。未上传原始坐标、历史轨迹和方向。公开头像仅向有权限的房间成员展示，包含场外成员。
+- 关闭或退出时立即停止采样并对同一会话调用 `DELETE`。重试删除已停止会话仍成功，旧会话的迟到更新不能覆盖后续会话。网络中断后客户端优先补撤销，失联时标记与租约自行过期。再次打开使用新会话标识。
+
+在 HikingServer 目录下运行隔离验收。配置使用 SQLite 内存库、进程内缓存和内存消息通道。
+
+```sh
+.venv/bin/python manage.py test map_chat.test_nearby map_chat.test_sharing --settings=hiking_server.test_settings
+.venv/bin/python manage.py test map_chat --settings=hiking_server.test_settings
+```
+
+专项覆盖重叠范围、内孔、定位误差、中心回退、游标、双账号可见性、跨租约续期、无效样本拒绝、换地点、迟到请求、重复关闭、权限撤回和旧版固定时限。
+
 ## 隔离验收记录
 
 2026-12-13 在本机使用 Django 测试专用配置，执行以下命令。

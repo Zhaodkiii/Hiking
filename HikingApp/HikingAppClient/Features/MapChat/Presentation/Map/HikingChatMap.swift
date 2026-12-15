@@ -15,7 +15,6 @@ struct HikingChatMap: View {
     let composing: Bool
     let showingChat: Bool
     @Binding var showDanmaku: Bool
-    @State private var sharingOptions = false
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
     @StateObject private var layer = LiveAvatarLayer(load: HikingChatMap.avatar)
@@ -77,15 +76,12 @@ struct HikingChatMap: View {
                                       initialRouteID: destinationContext == nil && routes.count == 1 ? routes.first?.versionId : nil,
                                       areas: distribution?.areas ?? [], places: room.places ?? [], now: now,
                                       composing: composing, comments: comments, chatBar: chatBar,
-                                      onMention: onMention, onProfile: onProfile)
+                                      onMention: onMention, onProfile: onProfile, sharing: sharing)
             }
         }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar { mapToolbar }
             .overlay(alignment: .top) { controls }
-            .sheet(isPresented: $sharingOptions) {
-                HikingLiveSharing(sharing: sharing, allowed: canShare)
-            }
             .sheet(isPresented: $teamList, onDismiss: {
                 defer { pendingProfile = nil }
                 if let pendingProfile, runtime.activeRoom?.id == room.id { onProfile(pendingProfile) }
@@ -187,9 +183,6 @@ struct HikingChatMap: View {
                 if room.capabilities.contains("team_live") || room.capabilities.contains("avatar") {
                     Toggle(team ? "查看队员位置" : "显示现场头像", isOn: $showPeople)
                 }
-                if !team {
-                    Button("共享我的位置", systemImage: "location.circle") { sharingOptions = true }
-                }
                 if canShare && team {
                     if duration > 0 || sharing.request != nil {
                         Button("停止共享位置", role: .destructive) { duration = 0; sharing.stop() }
@@ -238,14 +231,15 @@ struct HikingChatMap: View {
                         .font(.caption.bold()).padding(9).background(.regularMaterial, in: Capsule())
                 }
             }
-            if sharing.request != nil { PublicShareStopButton(sharing: sharing) }
             if duration > 0, let expires {
                 Button(role: .destructive) { duration = 0 } label: {
                     HStack { Text("立即停止"); Text(expires, style: .timer).monospacedDigit() }
                         .font(.caption.bold()).fixedSize().padding(9).background(.regularMaterial, in: Capsule())
                 }
             }
-        }.padding(.horizontal, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: team ? .trailing : .center)
+        .padding(.horizontal, 12)
         .onChange(of: showPeople) { _, value in
             if !value { people = []; layer.dismiss() }
             dirty = true
@@ -411,21 +405,6 @@ struct HikingChatMap: View {
         }
         if !Task.isCancelled, epoch == generation {
             if anonymousOnly { anonymous = false } else { duration = 0; expires = nil }
-        }
-    }
-}
-
-struct PublicShareStopButton: View {
-    let sharing: ChatPublicShare
-
-    var body: some View {
-        Button(role: .destructive) { sharing.stop() } label: {
-            HStack {
-                Text("立即停止")
-                if let end = sharing.deadline { Text(end, style: .timer).monospacedDigit() }
-                else { Text("定位中…") }
-            }
-            .font(.caption.bold()).fixedSize().padding(9).background(.regularMaterial, in: Capsule())
         }
     }
 }

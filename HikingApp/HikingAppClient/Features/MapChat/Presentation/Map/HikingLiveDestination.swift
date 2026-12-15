@@ -35,6 +35,7 @@ struct HikingLiveDestination: View {
     var chatBar: AnyView?
     var onMention: (String) -> Void = { _ in }
     var onProfile: (ChatAuthor) -> Void = { _ in }
+    var sharing: ChatPublicShare?
     @Environment(ChatRuntime.self) private var runtime
     @State private var selectedID: String?
     @State private var didSelectInitialRoute = false
@@ -50,7 +51,8 @@ struct HikingLiveDestination: View {
         HikingLiveMapCanvas(layer: layer, people: people, destination: destination, routes: items,
                             areas: areas, places: places, now: now, selectedID: $selectedID,
                             showCards: $showCards, showPeople: $showPeople, showDanmaku: $showDanmaku,
-                            onMention: onMention, onProfile: onProfile, live: chatBar != nil)
+                            onMention: onMention, onProfile: onProfile, live: chatBar != nil,
+                            sharing: composing ? nil : sharing)
             .simultaneousGesture(TapGesture().onEnded {
                 if composing {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),

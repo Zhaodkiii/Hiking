@@ -42,17 +42,52 @@ nonisolated final class ChatMapTests: XCTestCase {
         XCTAssertEqual(p ?? 0, 0.75, accuracy: 0.001)
     }
 
-    @MainActor func testChangingLiveDurationInvalidatesPriorRequest() throws {
+    @MainActor func testRecordingShareIsIdempotentAndDoesNotRestartOnResume() throws {
         let share = ChatPublicShare()
-        share.start(minutes: 15)
+        share.start()
         let initial = try XCTUnwrap(share.request)
-        share.start(minutes: 15)
+        share.start()
         XCTAssertEqual(share.request, initial)
-        share.start(minutes: 30)
-        XCTAssertNotEqual(try XCTUnwrap(share.request), initial)
-        XCTAssertEqual(share.minutes, 30)
         share.stop()
         XCTAssertNil(share.request)
+        share.start()
+        XCTAssertNotEqual(try XCTUnwrap(share.request), initial)
+        share.stop()
+        XCTAssertNil(share.request)
+    }
+
+    @MainActor func testNearbyRoomQueryRoundsLocationAndRejectsStaleFixes() throws {
+        let now = Date()
+        let fix = CLLocation(coordinate: .init(latitude: 28.234567, longitude: 113.345634),
+                             altitude: 500, horizontalAccuracy: 13.4, verticalAccuracy: 1, timestamp: now)
+        XCTAssertEqual(ChatDiscovery.nearbyQuery(fix, now: now), "113.3456,28.2346,14")
+        XCTAssertNil(ChatDiscovery.nearbyQuery(fix, now: now.addingTimeInterval(31)))
+        XCTAssertNil(ChatDiscovery.nearbyQuery(nil))
+    }
+
+    @MainActor func testRecordingSuspensionAndExitClearPublicLocation() throws {
+        let live = RecordingLiveSession()
+        live.sharing.start()
+        XCTAssertNotNil(live.sharing.request)
+        live.suspend()
+        XCTAssertNil(live.sharing.request)
+        live.sharing.start()
+        live.leave()
+        XCTAssertNil(live.sharing.request)
+        XCTAssertFalse(live.joined)
+        XCTAssertTrue(live.people.isEmpty)
+    }
+
+    func testRenewableSharingWireOmitsDurationAndGPSCoordinates() throws {
+        let body = ChatAvatarStartBody(clientSessionId: "id", takeover: false, policyVersion: 1, boundaryRevision: 4)
+        let update = ChatAvatarUpdateBody(generation: 1, seq: "7", sampledAt: "2026-12-14T12:00:00Z",
+                                          areaKey: "a:121:15", boundaryRevision: 4, accuracyBand: "good")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let start = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(body)) as? [String: Any])
+        XCTAssertEqual(Set(start.keys), ["client_session_id", "takeover", "policy_version", "boundary_revision"])
+        let tick = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(update)) as? [String: Any])
+        XCTAssertEqual(Set(tick.keys), ["generation", "seq", "sampled_at", "area_key", "boundary_revision", "accuracy_band"])
     }
 
     @MainActor func testPublicShareClusterAndStop() async throws {
@@ -70,7 +105,7 @@ nonisolated final class ChatMapTests: XCTestCase {
         }
         XCTAssertNil(share.request)
         XCTAssertEqual(snapshot().map(\.id), ["peer"])
-        share.start(minutes: 15)
+        share.start()
         let token = try XCTUnwrap(share.request)
         XCTAssertEqual(snapshot().count, 1)
         share.confirm(me, for: token, until: end)

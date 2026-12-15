@@ -34,6 +34,24 @@ struct ChatComposer: View {
     private var allowImage: Bool { room.capabilities.contains("image") }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    // A send may be accepted by the local outbox and later fail online.
+    // Restore its text only into an empty draft. Retrying the unchanged text
+    // must reuse the outbox ID, never create a duplicate message.
+    private var failedText: ChatMessage? {
+        guard mapControls != nil, runtime.activeRoom?.id == room.id else { return nil }
+        return runtime.messages.last { message in
+            guard message.mine, message.roomId == room.id, message.kind == "text",
+                  let clientID = message.clientMessageId else { return false }
+            return runtime.pending[clientID] == "failed"
+        }
+    }
+
+    private func restoreFailedDraft() {
+        guard let body = failedText?.body, trimmed.isEmpty, attachment == nil,
+              runtime.draft(for: room.id).isEmpty else { return }
+        text = body
+    }
+
     private var placeholder: String {
         mapControls != nil || room.type == "destination" ? "说点什么…" : "发到" + room.title + "…"
     }
@@ -86,7 +104,7 @@ struct ChatComposer: View {
                 } else if isMap || !trimmed.isEmpty || attachment != nil || busy {
                     Button { submit() } label: {
                         if busy { ProgressView() }
-                        else { Label("发送", systemImage: "arrow.up") }
+                        else { Label("发送", systemImage: "arrow.up").foregroundStyle(.white) }
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(trimmed.isEmpty && attachment == nil)
@@ -117,17 +135,21 @@ struct ChatComposer: View {
         }
         .disabled(busy)
         .tint(HikingDiscoveryStyle.forest)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, mapControls?.recording == true ? 0 : 14)
         .padding(.top, mapControls == nil || editingMap ? 8 : 0)
         .padding(.bottom, focused || showEmoji ? 10 : 4)
         .background {
-            if mapControls == nil || editingMap {
+            if mapControls == nil || editingMap && mapControls?.recording != true {
                 Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
         .onChange(of: editingMap, initial: true) { _, editing in mapControls?.composing = editing }
         .onDisappear { mapControls?.composing = false }
-        .onAppear { text = runtime.draft(for: room.id) }
+        .onAppear {
+            text = runtime.draft(for: room.id)
+            restoreFailedDraft()
+        }
+        .onChange(of: failedText?.id) { restoreFailedDraft() }
         .onChange(of: text) { _, value in runtime.saveDraft(value, for: room.id) }
         .onChange(of: focused) { _, value in if value { showEmoji = false } }
         .onChange(of: reply?.id) { _, value in if value != nil { focused = true } }
@@ -292,6 +314,8 @@ struct ChatComposer: View {
             return
         }
         let kind = pin != nil ? "team_pin" : attachment == nil ? "text" : trimmed.isEmpty ? "image" : "image_text"
+        let retry = kind == "text" && failedText?.body == trimmed && reply == nil && place == nil &&
+            preview == nil && presence == nil ? failedText : nil
         let publicRoom = room.type == "destination"
         let automatic = publicRoom && presence == nil && sharing.request != nil
         let metadata = ChatSend(clientMessageId: UUID().uuidString, kind: kind,
@@ -313,13 +337,15 @@ struct ChatComposer: View {
             defer { busy = false }
             do {
                 var metadata = metadata
-                if automatic {
+                if automatic, retry == nil {
                     metadata.presenceSnapshot = await sharing.identity(for: room, probe: probe)
                 }
                 guard room.id == runtime.activeRoom?.id, runtime.activeRoom?.chatAllowsSend == true else {
                     throw ChatFailure.stale
                 }
-                if let attachment {
+                if let retry {
+                    try await runtime.retry(retry)
+                } else if let attachment {
                     guard allowImage else { throw ChatFailure.permission }
                     try await runtime.sendImage(attachment, source: source, metadata: metadata)
                 } else {

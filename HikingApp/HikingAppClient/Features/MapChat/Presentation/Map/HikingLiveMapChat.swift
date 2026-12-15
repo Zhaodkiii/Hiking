@@ -7,6 +7,7 @@ struct LiveMapChatControls: View {
     @Binding var composing: Bool
     let roomID: String
     let open: () -> Void
+    var recording = false
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.colorScheme) private var scheme
 
@@ -28,24 +29,29 @@ struct LiveMapChatControls: View {
                 Image(systemName: "bubble.left")
                     .font(.title3.weight(.medium))
                     .frame(width: 46, height: 46)
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .overlay(alignment: .topTrailing) {
-                        if unread > 0 {
-                            Text(unread > 99 ? "99+" : String(unread))
-                                .font(.caption2.bold().monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .frame(minWidth: 20, minHeight: 20)
-                                .background(.red, in: Capsule())
-                                .offset(x: 4, y: -4)
-                        }
-                    }
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().stroke(.primary.opacity(0.09), lineWidth: 0.7))
             }
             .accessibilityLabel("打开群聊")
             .accessibilityValue(unread > 0 ? "\(unread) 条未读消息" : "无未读消息")
             .accessibilityIdentifier("chat.toggleMap")
         }
         .buttonStyle(.plain)
+        // Keep the badge outside the button and its material. Rendering it
+        // inside an interactive glass label clips its lower-left edge on iOS.
+        .overlay(alignment: .topTrailing) {
+            if unread > 0 {
+                Text(unread > 99 ? "99+" : String(unread))
+                    .font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(.red, in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.9), lineWidth: 1))
+                    .offset(x: 4, y: -4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var accent: Color {
@@ -57,6 +63,7 @@ struct LiveMapComments: View {
     let enabled: Bool
     let composing: Bool
     let open: () -> Void
+    var inset: CGFloat = 14
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -74,7 +81,7 @@ struct LiveMapComments: View {
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: runtime.messages.last?.id)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, inset)
             .accessibilityIdentifier("chat.liveComments")
         }
     }

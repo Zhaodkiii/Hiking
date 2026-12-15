@@ -5,14 +5,16 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.cache.backends.locmem import LocMemCache
 from django.test import TestCase, override_settings
+from django.utils.dateparse import parse_datetime
 from django.utils.timezone import now
 from rest_framework.test import APIClient
 
-from hiking_plans.models import Plan, Participant
+from hiking_plans.models import Participant, Plan
 from hiking_routes.models import Destination, DestinationBoundary
-from .urls import spec, route, validate
+
 from .models import Receipt, Room
 from .sharing import CACHE
+from .urls import route, spec, validate
 
 
 class SharingTests(TestCase):
@@ -68,6 +70,107 @@ class SharingTests(TestCase):
     @staticmethod
     def cell(key="a:44001:12001"):
         return dict(boundary_revision=1, sampled_at=now().isoformat(), area_key=key, accuracy_band="good")
+
+    def test_switch_sliding_lease_renews_only_on_valid_sample_and_expires(self):
+        body = {"client_session_id": str(uuid4()), "takeover": False, "boundary_revision": 1, "policy_version": 1}
+        origin = now().replace(microsecond=0)
+        with patch("map_chat.sharing.now", return_value=origin):
+            lease = self.call("post", self.path, **body)
+            self.assertEqual(lease["interval_seconds"], 15)
+            self.assertEqual(parse_datetime(lease["lease_until"]), origin + timedelta(seconds=90))
+            path = self.path + lease["session_id"] + "/"
+            self.client.force_authenticate(self.b)
+            self.assertEqual(self.call("get", self.path)["items"], [])
+            self.client.force_authenticate(self.a)
+        for seq, elapsed in enumerate((0, 45, 120), 1):
+            instant = origin + timedelta(seconds=elapsed)
+            with patch("map_chat.sharing.now", return_value=instant):
+                sample = dict(self.cell(), sampled_at=instant.isoformat(), generation=lease["generation"], seq=str(seq))
+                ack = self.call("put", path, **sample)
+                self.assertEqual(parse_datetime(ack["lease_until"]), instant + timedelta(seconds=90))
+                self.assertEqual(ack["lease_until"], ack["expires_at"])
+                self.assertEqual(self.call("post", self.path, **body)["lease_until"], ack["lease_until"])
+        with patch("map_chat.sharing.now", return_value=origin + timedelta(seconds=180)):
+            self.call("put", path, 422, **dict(sample, seq="4", area_key="a:0:0",
+                                                 sampled_at=(origin + timedelta(seconds=180)).isoformat()))
+            self.client.force_authenticate(self.b)
+            self.assertEqual(len(self.call("get", self.path)["items"]), 1)
+        with patch("map_chat.sharing.now", return_value=origin + timedelta(seconds=211)):
+            self.assertEqual(self.call("get", self.path)["items"], [])
+            self.client.force_authenticate(self.a)
+            self.call("put", path, 409, **dict(sample, seq="5",
+                                                 sampled_at=(origin + timedelta(seconds=211)).isoformat()))
+        self.assertFalse(Receipt.objects.filter(operation__in=["avatarStart", "avatarUpdate"]).exists())
+
+    def test_switch_stop_twice_and_late_put_cannot_revive_or_cancel_new_session(self):
+        def start():
+            return self.call("post", self.path, client_session_id=str(uuid4()), takeover=False,
+                             boundary_revision=1, policy_version=1)
+
+        first = start()
+        path = self.path + first["session_id"] + "/"
+        self.call("put", path, **self.cell(), seq="1", generation=first["generation"])
+        self.assertTrue(self.call("delete", path)["ok"])
+        second = start()
+        self.call("put", self.path + second["session_id"] + "/", **self.cell(),
+                  seq="1", generation=second["generation"])
+        self.assertTrue(self.call("delete", path)["ok"])
+        self.call("put", path, 404, **self.cell(), seq="2", generation=first["generation"])
+        self.client.force_authenticate(self.b)
+        self.assertEqual([p["session_id"] for p in self.call("get", self.path)["items"]], [second["session_id"]])
+
+    def test_room_switch_and_reordered_packets_do_not_cross_rooms(self):
+        start = {"client_session_id": str(uuid4()), "takeover": True, "boundary_revision": 1, "policy_version": 1}
+        old = self.call("post", self.path, **start)
+        old_path = self.path + old["session_id"] + "/"
+        self.call("put", old_path, seq="1", generation=old["generation"], **self.cell())
+        dest = Destination.objects.create(name="邻山", region_code="CN", status="published")
+        dest.active_boundary = DestinationBoundary.objects.create(
+            destination=dest, revision=1, quality="verified", reason="test",
+            geometry=self.room.destination.active_boundary.geometry,
+        )
+        dest.save()
+        room = Room.objects.get(destination=dest)
+        path = self.root + f"rooms/{room.uuid}/avatar-shares/"
+        other = self.call("post", path, **dict(start, client_session_id=str(uuid4())))
+        target = path + other["session_id"] + "/"
+        self.call("put", target, seq="1", generation=other["generation"], **self.cell())
+        self.call("post", self.path, 409, **start)
+        self.call("delete", old_path)
+        self.call("put", old_path, 404, seq="2", generation=old["generation"], **self.cell())
+        self.client.force_authenticate(self.b)
+        self.assertEqual(self.call("get", self.path)["items"], [])
+        self.assertEqual(len(self.call("get", path)["items"]), 1)
+        self.client.force_authenticate(self.a)
+        with override_settings(IM_AVATARS=False):
+            self.call("put", target, 403, seq="2", generation=other["generation"], **self.cell())
+            self.assertTrue(self.call("delete", target)["ok"])
+
+    def test_boundary_revision_cannot_be_changed_inside_a_session(self):
+        body = {"client_session_id": str(uuid4()), "takeover": False, "boundary_revision": 1, "policy_version": 1}
+        lease = self.call("post", self.path, **body)
+        path = self.path + lease["session_id"] + "/"
+        destination = self.room.destination
+        destination.active_boundary = DestinationBoundary.objects.create(
+            destination=destination, revision=2, quality="verified", reason="test",
+            geometry=destination.active_boundary.geometry,
+        )
+        destination.save()
+        for revision in (1, 2):
+            self.call("put", path, 409, generation=lease["generation"], seq="1",
+                      **dict(self.cell(), boundary_revision=revision))
+        self.call("delete", path)
+        self.call("post", self.path, 409, **dict(body, boundary_revision=2))
+
+    def test_old_consent_deadline_is_never_extended(self):
+        lease = self.start()
+        end = parse_datetime(lease["lease_until"])
+        sample = end - timedelta(seconds=30)
+        with patch("map_chat.sharing.now", return_value=sample):
+            result = self.call("put", self.path + lease["session_id"] + "/", seq="1",
+                               generation=lease["generation"], **dict(self.cell(), sampled_at=sample.isoformat()))
+            self.assertEqual(result["lease_until"], lease["lease_until"])
+            self.assertEqual(result["expires_at"], lease["lease_until"])
 
     def test_two_public_avatars_and_stop_independent_of_anonymous_counts(self):
         def publish():
@@ -136,8 +239,8 @@ class SharingTests(TestCase):
         self.call("post", self.base + "location-preview/", 400, **self.cell(), lat=30)
         token = self.call("post", self.base + "location-preview/", **self.cell())
         self.assertEqual(token["level"], "destination")
-        from .sharing import resolve_preview
         from .core import Failure
+        from .sharing import resolve_preview
 
         self.assertIsNone(resolve_preview(self.a, self.room, token["preview_id"])["area_id"])
         with self.assertRaises(Failure):

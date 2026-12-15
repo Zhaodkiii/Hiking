@@ -1,14 +1,20 @@
-from math import isfinite
+from math import cos, degrees, isfinite, radians
 
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
+from django.utils.crypto import salted_hmac
 from django.utils.timezone import now
 from rest_framework.exceptions import ValidationError
+from shapely.affinity import scale
 from shapely.errors import GEOSException
-from shapely.geometry import box, shape
+from shapely.geometry import Point, box, shape
+from shapely.ops import nearest_points
 
+from hiking_routes.geometry import EARTH_RADIUS_M, distance
 from hiking_routes.guide import GuideImage
+from hiking_routes.services import intersects
 
 from .core import (
     Failure,
@@ -210,22 +216,22 @@ def thread(room, user, row, skip=False):
     )
 
 
-def spatial_candidates(rooms, user, body, bounds):
-    from hiking_routes.geometry import distance
+def candidate_bounds(bounds):
+    w, s, e, n = bounds
+    return intersects(bounds, "destination__active_boundary__") | Q(
+        destination__active_boundary__min_lon=None,
+        destination__center_lon__range=(w, e), destination__center_lat__range=(s, n)
+    )
 
+
+def spatial_candidates(rooms, user, body, bounds):
     window = box(*bounds)
     w, s, e, n = bounds
     if e-w > 2 or n-s > 2:
         fail("ZOOM_IN",422)
     center=((w+e)/2,(s+n)/2)
     hits = []
-    from django.db.models import Q
-    from hiking_routes.services import intersects
-    rooms = rooms.filter(
-        intersects(bounds, "destination__active_boundary__") |
-        Q(destination__active_boundary__min_lon=None,
-          destination__center_lon__range=(w, e), destination__center_lat__range=(s, n))
-    )
+    rooms = rooms.filter(candidate_bounds(bounds))
     for room in rooms.iterator(chunk_size=100):
         dest = room.destination
         geometry = dest.active_boundary.geometry if dest.active_boundary_id else None
@@ -256,8 +262,74 @@ def spatial_candidates(rooms, user, body, bounds):
     return page([item[-1] for item in hits],body,user,"bbox")
 
 
+NEAR_RADIUS_M = 20_000
+
+
+def near_candidates(rooms, user, body):
+    try:
+        lon, lat, accuracy = map(float, body["near"].split(","))
+    except ValueError:
+        fail("INVALID_ARGUMENT")
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90 and isfinite(accuracy) and accuracy > 0):
+        fail("INVALID_ARGUMENT")
+
+    # Keep the spatial index useful even for a large catalogue. Split windows
+    # crossing the date line; a polar cap can cover the whole longitude range.
+    delta = degrees(NEAR_RADIUS_M / EARTH_RADIUS_M)
+    south, north = max(-90, lat - delta), min(90, lat + delta)
+    width = min(180, delta / max(1e-9, cos(radians(abs(lat) + delta))))
+    windows = Q()
+    for x in (lon, lon - 360, lon + 360):
+        west, east = max(-180, x - width), min(180, x + width)
+        if west < east:
+            windows |= candidate_bounds((west, south, east, north))
+
+    hits = []
+    for room in rooms.filter(windows).iterator(chunk_size=100):
+        dest = room.destination
+        boundary = dest.active_boundary
+        inside = False
+        if boundary and boundary.geometry:
+            try:
+                area = shape(boundary.geometry)
+                if area.geom_type not in {"Polygon", "MultiPolygon"} or area.is_empty or not area.is_valid:
+                    continue
+                # Approximate the nearest segment in local metric coordinates
+                # (including interior holes), then measure geodesic distance.
+                ratio = max(1e-9, cos(radians(lat)))
+                edges = scale(area.boundary, xfact=ratio, origin=(0, 0))
+                point = Point(lon, lat)
+                contained = area.covers(point)
+                meters = float("inf")
+                for x in (lon, lon - 360, lon + 360):
+                    if x < -180 - width or x > 180 + width:
+                        continue
+                    _, foot = nearest_points(Point(x * ratio, lat), edges)
+                    meters = min(meters, distance((lon, lat), (foot.x / ratio, foot.y)))
+                if not isfinite(meters) or (not contained and meters > NEAR_RADIUS_M):
+                    continue
+                # Four decimal places of input add up to eight metres of uncertainty.
+                inside = contained and boundary.quality == "verified" and meters > accuracy + 8
+                room.distance_m = round(meters, 1)
+            except (GEOSException, TypeError, ValueError, AttributeError, KeyError):
+                continue
+        else:
+            if dest.center_lon is None or dest.center_lat is None:
+                continue
+            meters = distance((lon, lat), (dest.center_lon, dest.center_lat))
+            if meters > NEAR_RADIUS_M:
+                continue
+        room.match = "inside" if inside else "nearby"
+        hits.append((not inside, meters, dest.uuid, room))
+    hits.sort()
+    # Signed pagination cursors are readable. Bind the request without putting
+    # the observer's coordinates in a response or a durable receipt.
+    query = {**body, "near": salted_hmac("im.near", body["near"]).hexdigest()}
+    return page([item[-1] for item in hits], query, user, "near")
+
+
 def discover(user, body):
-    terms = set(body) & {"q", "bbox", "destination_id"}
+    terms = set(body) & {"q", "bbox", "destination_id", "near"}
     if len(terms) != 1:
         fail("INVALID_ARGUMENT")
     term = terms.pop()
@@ -271,9 +343,10 @@ def discover(user, body):
     if term == "q":
         if not body["q"].strip():
             fail("INVALID_ARGUMENT")
-        from django.db.models import Q
         query=body["q"].strip()
         rooms=rooms.filter(Q(destination__name__icontains=query)|Q(destination__aliases__alias__icontains=query)).distinct()
+    elif term == "near":
+        result = near_candidates(rooms, user, body)
     elif term == "bbox":
         try:
             w, s, e, n = map(float, body[term].split(","))
@@ -284,7 +357,7 @@ def discover(user, body):
         result = spatial_candidates(rooms, user, body, (w, s, e, n))
     else:
         rooms = rooms.filter(destination__uuid=body[term])
-    if term != "bbox":
+    if term not in {"bbox", "near"}:
         result = page(rooms, body, user, "discover")
     items = []
     for room in result["items"]:
@@ -297,7 +370,11 @@ def discover(user, body):
             state=room.state,
             match=getattr(room, "match", term),
         )
-        if dest.active_boundary_id and dest.active_boundary.quality == "verified":
+        if hasattr(room, "distance_m"):
+            data["distance_m"] = room.distance_m
+        if dest.active_boundary_id and dest.active_boundary.quality == "verified" and (
+            term != "near" or hasattr(room, "distance_m")
+        ):
             data["boundary_revision"] = dest.active_boundary.revision
         if user.is_authenticated:
             read = (

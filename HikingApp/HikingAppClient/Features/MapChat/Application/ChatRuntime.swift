@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @MainActor @Observable
 final class ChatRuntime {
@@ -40,6 +41,70 @@ final class ChatRuntime {
     @ObservationIgnored private var after: Int64 = 0
     @ObservationIgnored private var limit = 100
     @ObservationIgnored private var foreground = false
+    @ObservationIgnored private weak var publicShare: ChatPublicShare?
+    @ObservationIgnored private var releaseTime: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var pendingAvatarStops = [String: Date]()
+    @ObservationIgnored private var avatarFlush: Task<Void, Never>?
+    @ObservationIgnored private var avatarRetry: Task<Void, Never>?
+
+    func ownAvatarShare(_ share: ChatPublicShare) {
+        if publicShare !== share { publicShare?.stop() }
+        publicShare = share
+    }
+
+    private func finishReleaseTime() {
+        guard releaseTime != .invalid else { return }
+        let token = releaseTime
+        releaseTime = .invalid
+        UIApplication.shared.endBackgroundTask(token)
+    }
+
+    // Keep only the opaque endpoint in this account's runtime, never a GPS
+    // sample. Retry after the map disappears and before any new public lease.
+    func revokeAvatar(_ endpoint: String, owner: ChatPublicShare) {
+        pendingAvatarStops[endpoint] = Date().addingTimeInterval(100)
+        if releaseTime == .invalid {
+            releaseTime = UIApplication.shared.beginBackgroundTask(withName: "Stop live location") { [weak self] in
+                self?.finishReleaseTime()
+            }
+        }
+        Task { [weak owner] in
+            await flushAvatarStops()
+            finishReleaseTime()
+            if pendingAvatarStops[endpoint] != nil {
+                owner?.warning = "已停止上传。网络恢复后将重试撤销，旧标记可能短暂可见。"
+            }
+        }
+    }
+
+    func flushAvatarStops() async {
+        if let avatarFlush { await avatarFlush.value }
+        guard !pendingAvatarStops.isEmpty else { return }
+        let attempt = Task { @MainActor in
+            for (endpoint, expiry) in pendingAvatarStops {
+                if expiry > Date() {
+                    do { let _: ChatAck = try await api.delete(endpoint) }
+                    catch DestinationAPIError.http(404, _) { }
+                    catch { continue }
+                }
+                pendingAvatarStops[endpoint] = nil
+            }
+            avatarFlush = nil
+            scheduleAvatarRetry()
+        }
+        avatarFlush = attempt
+        await attempt.value
+    }
+
+    private func scheduleAvatarRetry() {
+        guard !retired, !pendingAvatarStops.isEmpty, avatarRetry == nil else { return }
+        avatarRetry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            self?.avatarRetry = nil
+            await self?.flushAvatarStops()
+        }
+    }
+
     @ObservationIgnored private var retired = false
     @ObservationIgnored private var backgroundRoom: ChatRoom?
     @ObservationIgnored private var flushingReads = false
@@ -91,6 +156,8 @@ final class ChatRuntime {
         guard !foreground else { return }
         foreground = true
         let epoch = generation
+        await flushAvatarStops()
+        guard epoch == generation else { return }
         try? await store().prune()
         guard epoch == generation else { return }
         try? await refreshThreads()
@@ -145,6 +212,8 @@ final class ChatRuntime {
         uploadProgress = [:]
         badge = 0
         if logout {
+            avatarRetry?.cancel()
+            avatarRetry = nil
             backgroundRoom = nil
             draftVersions = [:]
             let previous = try? store()
@@ -210,6 +279,8 @@ final class ChatRuntime {
     }
 
     private func resetRoom() {
+        publicShare?.stop()
+        publicShare = nil
         roomGeneration = UUID()
         feedGeneration = UUID()
         timelineRequest = UUID()
@@ -448,6 +519,7 @@ final class ChatRuntime {
         switch frame.type {
         case "ready":
             connected = true
+            await flushAvatarStops()
             try? await refreshThreads(ifStale: true)
         case "disconnected": connected = false
         case "subscribed", "room.event", "pong":

@@ -37,6 +37,7 @@ struct HikingTrackHeader {
     var activity: String
     var referenceID: String?
     var publishedReference: HikingPublishedReference? = nil
+    var referenceReversed = false
     var plan: HikingPlanRecordingContext? = nil
     var startedAt = Date()
     var endedAt: Date?

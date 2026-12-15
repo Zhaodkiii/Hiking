@@ -180,6 +180,7 @@ final class LiveAvatarLayer: ObservableObject {
         return true
     }
 
+    func show(_ snapshot: [LivePerson]) { selection = snapshot }
     func dismiss() { selection = [] }
 }
 
