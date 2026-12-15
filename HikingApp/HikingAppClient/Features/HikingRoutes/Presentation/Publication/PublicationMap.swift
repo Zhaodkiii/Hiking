@@ -146,37 +146,3 @@ struct PublicationPrivacy: View {
     }
   }
 }
-
-struct PublicationSyncStep: View {
-  @ObservedObject var cloud: HikingActivityCloudSync
-  let record: HikingSavedRecord
-  let reload: () -> Void
-  @State private var waiting = false
-
-  var body: some View {
-    if cloud.isWorking {
-      ProgressView("正在私密同步…")
-    } else if cloud.activityState(for: record)?.hasConflict == true {
-      Text("云端活动有更新，请先在徒步记录中处理冲突。")
-    } else {
-      Button(cloud.isEnabled ? "私密同步并继续" : "开启同步并继续") {
-        waiting = true
-        if cloud.activityState(for: record) == nil || !cloud.isEnabled {
-          cloud.enroll(record)
-        } else {
-          cloud.retry()
-        }
-      }
-      if !cloud.isEnabled {
-        Text("开启后，后续活动也会私密同步到当前账号。").font(.footnote).foregroundStyle(.secondary)
-      }
-    }
-    if let message = cloud.message { Text(message).font(.footnote) }
-    Color.clear.frame(height: 0).onChange(of: cloud.isWorking) { _, working in
-      if !working && waiting {
-        waiting = false
-        reload()
-      }
-    }
-  }
-}

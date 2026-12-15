@@ -9,75 +9,9 @@ struct HikingPublicationPhotoChoice: Identifiable {
     let localURL: URL?
     let activityID: UUID
     let revision: Int64
-    let fileID: UUID
+    let fileID: UUID?
     let size: Int
     let sha256: String
-}
-
-struct HikingPublicationSelection: View {
-    let activity: HikingCloudActivityRevision
-    let photoChoices: [HikingPublicationPhotoChoice]
-    @Binding var waypointIDs: Set<UUID>
-    @Binding var attachmentIDs: Set<UUID>
-
-    var body: some View {
-        if !activity.waypoints.isEmpty {
-            Section {
-                ForEach(activity.waypoints, id: \.id) { point in
-                    Toggle(isOn: pointSelection(point.id)) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(point.name)
-                            if let note = point.description, !note.isEmpty {
-                                Text(note).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .disabled(waypointIDs.count >= 100 && !waypointIDs.contains(point.id))
-                }
-            } header: {
-                Text("公开标记")
-            } footer: {
-                Text("最多选择 100 个标记。发布前会核对每个标记是否仍在保留的轨迹范围内。")
-            }
-        }
-        if !photoChoices.isEmpty {
-            Section {
-                ForEach(photoChoices) { photo in
-                    let parentSelected = photo.waypointID.map { waypointIDs.contains($0) } ?? true
-                    Toggle(isOn: photoSelection(photo.id)) {
-                        HikingPublicationPhotoRow(choice: photo, title: photo.title)
-                    }
-                    .disabled(!parentSelected || attachmentIDs.count >= 12 && !attachmentIDs.contains(photo.id))
-                    .accessibilityHint(parentSelected ? "可选择公开此照片" : "先选择这张照片的沿途标记")
-                }
-            } header: {
-                Text("公开照片")
-            } footer: {
-                Text("最多选择 12 张照片。沿途照片需先选中关联的标记。")
-            }
-        }
-    }
-
-    private func pointSelection(_ id: UUID) -> Binding<Bool> {
-        Binding {
-            waypointIDs.contains(id)
-        } set: { on in
-            if on { waypointIDs.insert(id) }
-            else {
-                waypointIDs.remove(id)
-                attachmentIDs.subtract(photoChoices.filter { $0.waypointID == id }.map(\.id))
-            }
-        }
-    }
-
-    private func photoSelection(_ id: UUID) -> Binding<Bool> {
-        Binding {
-            attachmentIDs.contains(id)
-        } set: { on in
-            if on { attachmentIDs.insert(id) }
-            else { attachmentIDs.remove(id) }
-        }
-    }
 }
 
 struct HikingRoutePublicationReview: View {
@@ -132,7 +66,7 @@ struct HikingRoutePublicationReview: View {
                 if preview.photos.isEmpty { Text("没有公开照片").foregroundStyle(.secondary) }
                 ForEach(preview.photos) { photo in
                     let choice = photos.first { $0.id == photo.id }
-                    HikingPublicationPhotoRow(choice: choice, title: choice?.title ?? "已选择的照片")
+                    HikingPublicationPhotoRow(choice: choice, title: choice?.title ?? "活动照片")
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -167,6 +101,7 @@ struct HikingPublicationPhotoRow: View {
     @Environment(\.destinationAPI) private var api
     let choice: HikingPublicationPhotoChoice?
     let title: String
+    var imageOnly = false
     @State private var thumbnail: UIImage?
     @State private var failed = false
 
@@ -180,29 +115,30 @@ struct HikingPublicationPhotoRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 48, height: 48)
+            .frame(width: imageOnly ? 82 : 48, height: imageOnly ? 82 : 48)
             .background(.quaternary).clipShape(.rect(cornerRadius: 8))
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            .accessibilityLabel(title)
+            .accessibilityHidden(!imageOnly)
+            if !imageOnly { VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                 if failed {
                     Text("预览暂不可用").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }
-        .task(id: choice?.fileID) {
+        } }
+        .task(id: choice?.id) {
             thumbnail = nil
             failed = false
             guard let choice else { failed = true; return }
-            if let local = choice.localURL, let image = Self.image(at: local) {
+            if let local = choice.localURL, let image = await Self.image(at: local) {
                 thumbnail = image
                 return
             }
             do {
-                guard let api, let account = api.accountID else { throw DestinationAPIError.signIn }
+                guard let api, let account = api.accountID, let fileID = choice.fileID else { throw DestinationAPIError.signIn }
                 let backend = HikingOSSBackend(baseURL: api.baseURL, accountID: account, tokens: api.tokens)
                 let links = try await backend.revisionFileLinks(activityID: choice.activityID, revision: choice.revision,
-                                                               fileIDs: [choice.fileID])
+                                                               fileIDs: [fileID])
                 guard let link = links.first, links.count == 1, link.fileID == choice.fileID,
                       link.size == choice.size, link.sha256 == choice.sha256,
                       (1...(15 * 1024 * 1024)).contains(link.size)
@@ -213,7 +149,7 @@ struct HikingPublicationPhotoRow: View {
                 try Task.checkCancellation()
                 try HikingOSSFiles.check(response)
                 try HikingOSSFiles.verify(file, size: link.size, sha256: link.sha256)
-                guard let decoded = Self.image(at: file) else { throw HikingOSSFileError.unsupportedPhoto }
+                guard let decoded = await Self.image(at: file) else { throw HikingOSSFileError.unsupportedPhoto }
                 thumbnail = decoded
             } catch {
                 if !Task.isCancelled { failed = true }
@@ -221,7 +157,7 @@ struct HikingPublicationPhotoRow: View {
         }
     }
 
-    private static func image(at url: URL) -> UIImage? {
+    @concurrent private static func image(at url: URL) async -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
