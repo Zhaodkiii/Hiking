@@ -18,6 +18,10 @@ struct HikingRoutePublicationView: View {
   @State private var draft = HikingRoutePublicationDraft()
   @State private var loadedAccount: Int64?
   @State private var activity: HikingCloudActivityRevision?
+  @State private var local: HikingLocalPublication?
+  @State private var confirmAfterUpload = false
+  @State private var reopeningKey: UUID?
+  @ObservedObject private var queue = HikingPublicationCoordinator.shared
   @State private var sourceLines: [[CLLocationCoordinate2D]] = []
   @State private var sourceMarkers: [HikingWaypoint] = []
   @State private var mapID = UUID()
@@ -43,6 +47,7 @@ struct HikingRoutePublicationView: View {
   @State private var readyInput: HikingRoutePublicationInput?
   @State private var matches: [HikingDestinationCandidates.Match] = []
   @State private var operatorLocked = false
+  @State private var automaticDestination = false
   @State private var path = PublicationPath([])
   @Environment(\.hikingActivityCloudSync) private var cloud
   @Environment(\.dismiss) private var dismiss
@@ -56,6 +61,9 @@ struct HikingRoutePublicationView: View {
       && readyInput == draft.input && draft.submission == nil && !managing && !operatorLocked
   }
   private var composeTitle: String {
+    if let record = initialSource.record, queue.intent(owner: api?.accountID, activity: record.id) != nil {
+      return "发布进度"
+    }
     if managing { return "管理公开线路" }
     if editing { return "发布新版" }
     return initialSource.record == nil ? "从 GPX 发布" : "发布线路"
@@ -68,6 +76,11 @@ struct HikingRoutePublicationView: View {
           "登录后发布线路", systemImage: "person.crop.circle", description: Text("请先在设置中登录账号。"))
       } else if !initialized || loadedAccount != api?.accountID {
         ProgressView("正在准备线路…")
+      } else if let api, let cloud,
+                case .activity(let record, let session, _) = initialSource,
+                let item = queue.intent(owner: api.accountID, activity: record.id) {
+        HikingPublicationProgress(activityID: item.activityID, api: api, cloud: cloud, session: session,
+                                  reopen: { reopeningKey = item.key })
       } else {
         composer
       }
@@ -75,20 +88,41 @@ struct HikingRoutePublicationView: View {
     .navigationTitle(composeTitle).navigationBarTitleDisplayMode(.inline)
     .toolbarVisibility(.visible, for: .navigationBar)
     .toolbar {
-      if presentedAsSheet {
+      if presentedAsSheet && (initialSource.record.flatMap { queue.intent(owner: api?.accountID, activity: $0.id) } == nil) {
         ToolbarItem(placement: .cancellationAction) {
           Button("关闭", systemImage: "xmark") { dismiss() }.disabled(sending)
         }
       }
     }
     .interactiveDismissDisabled(sending)
+    .onChange(of: initialSource.record.flatMap { queue.intent(owner: api?.accountID, activity: $0.id)?.key }) { old, new in
+      guard let old, new == nil else { return }
+      guard reopeningKey == old, let account = api?.accountID, loadedAccount == account else {
+        if presentedAsSheet { dismiss() }
+        return
+      }
+      reopeningKey = nil
+      initialized = false
+      Task {
+        await load()
+        guard active(account), let record = initialSource.record,
+              queue.intent(owner: account, activity: record.id) == nil else { initialized = true; return }
+        if draft.published != nil, !operatorLocked {
+          editing = true
+          await loadActivity()
+        }
+        guard active(account) else { return }
+        initialized = true
+        await prepare()
+      }
+    }
     .onChange(of:api?.accountID){_,_ in panel=nil;preview=nil;initialized=false;if presentedAsSheet {dismiss()}}
     .task(id: api?.accountID) {
       initialized = false
       await load()
       guard !Task.isCancelled, loadedAccount == api?.accountID else { return }
       initialized = true
-      if draft.submission == nil && !managing {
+      if draft.submission == nil && !managing && (initialSource.record.flatMap { queue.intent(owner: api?.accountID, activity: $0.id) } == nil) {
         if case .gpx = initialSource, draft.input.gpx == nil {
           importing = true
         } else {
@@ -109,7 +143,9 @@ struct HikingRoutePublicationView: View {
           api: api, selectedID: draft.input.destinationId, matches: matches,
           segments: preview?.geometry.lines ?? []
         ) { place in
+          automaticDestination = false
           draft.input.destinationId = place.id
+          draft.input.destinationRevision = place.revision
           draft.input.destinationName = place.name
         }
       } else {
@@ -126,12 +162,12 @@ struct HikingRoutePublicationView: View {
                     height: 190
                   ).listRowInsets(EdgeInsets())
                 }
-                if let activity {
-                  HikingPublicationSelection(
-                    activity: activity, photoChoices: photoChoices,
-                    waypointIDs: $draft.input.waypointIDs, attachmentIDs: $draft.input.attachmentIDs
-                  )
-                  if activity.waypoints.isEmpty && photoChoices.isEmpty { Text("本次活动没有可选标记或照片。") }
+                if initialSource.record != nil {
+                  if let preview, readyInput == draft.input {
+                    HikingPublicationContents(preview: preview, choices: photoChoices)
+                  } else {
+                    Text("请先补齐线路信息并核对隐藏范围。")
+                  }
                 } else {
                   Toggle(
                     "公开 GPX 航点",
@@ -142,7 +178,7 @@ struct HikingRoutePublicationView: View {
                 }
               }
             }
-            .navigationTitle(item == .details ? "线路信息" : "标记与照片").navigationBarTitleDisplayMode(
+            .navigationTitle(item == .details ? "线路信息" : "公开预览").navigationBarTitleDisplayMode(
               .inline
             )
             .toolbar {
@@ -165,6 +201,12 @@ struct HikingRoutePublicationView: View {
       } else if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError {
         sourceError = error.localizedDescription
       }
+    }
+    .confirmationDialog("上传后自动发布？", isPresented: $confirmAfterUpload, titleVisibility: .visible) {
+      Button("上传后自动发布") { queueActivity() }
+      Button("取消", role: .cancel) {}
+    } message: {
+      Text(uploadConfirmation)
     }
     .confirmationDialog("下架这条线路？", isPresented: $confirmWithdraw, titleVisibility: .visible) {
       Button("下架线路", role: .destructive) { Task { await withdraw() } }
@@ -196,35 +238,12 @@ struct HikingRoutePublicationView: View {
     Form {
       if let pending = draft.submission {
         Section("等待发布结果") {
-          Label("尚未收到服务器回执", systemImage: "clock.arrow.circlepath")
+          Label("GPX 发布尚未确认", systemImage: "clock.arrow.circlepath")
           Text("可以先离开。重试会使用同一请求，不会重复创建线路。").foregroundStyle(.secondary)
-          Button("查询发布结果") { Task { await submit(pending.previewID) } }.disabled(sending)
+          Button("重试 GPX 发布") { Task { await submit(pending.previewID) } }.disabled(sending)
         }
       } else if let published = draft.published, !editing {
         publishedSection(published)
-      } else if let record = initialSource.record, activity == nil {
-        if !sourceLines.isEmpty {
-          PublicationMap(lines: sourceLines).frame(height: 225).listRowInsets(EdgeInsets())
-        }
-        Section {
-          Label("需要已同步的完整轨迹", systemImage: "icloud.and.arrow.up").font(.headline)
-          if let cloud {
-            PublicationSyncStep(cloud: cloud, record: record) {
-              Task {
-                await loadActivity()
-                await prepare()
-              }
-            }
-          }
-          Button("重新读取云端活动") {
-            Task {
-              await loadActivity()
-              await prepare()
-            }
-          }.disabled(isLoadingSource)
-        } footer: {
-          Text("私密同步不会公开活动。发布前仍需你确认。")
-        }
       } else if initialSource.record == nil && draft.input.gpx == nil {
         Section {
           Button("选择 GPX 文件", systemImage: "doc.badge.plus") { importing = true }
@@ -238,31 +257,33 @@ struct HikingRoutePublicationView: View {
           entry(.destination, "所属地点", "mappin.and.ellipse", draft.input.destinationName ?? "请选择")
             .disabled(draft.published != nil)
           entry(.privacy, "隐藏起终点", "hand.raised", trimLabel).disabled(path.length < 1)
-          entry(.contents, "标记与照片", "photo.on.rectangle", selectionLabel)
+          entry(.contents, initialSource.record == nil ? "GPX 航点" : "公开预览",
+                "photo.on.rectangle", selectionLabel)
+          if initialSource.record != nil, let preview, readyInput == draft.input, !preview.photos.isEmpty {
+            let byID = Dictionary(photoChoices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            ScrollView(.horizontal) {
+              LazyHStack(spacing: 5) {
+                ForEach(preview.photos) { photo in
+                  HikingPublicationPhotoRow(choice: byID[photo.id], title: "公开照片", imageOnly: true)
+                }
+              }
+            }.scrollIndicators(.hidden)
+          }
         } footer: {
           VStack(alignment: .leading, spacing: 6) {
             Label("所有人都能查看和下载图中线路", systemImage: "globe").foregroundStyle(Color.primary)
             Label(
-              initialSource.record == nil ? "原始 GPX 文件不会公开" : "原活动和未选中的内容保持私密", systemImage: "lock")
+              initialSource.record == nil ? "原始 GPX 文件不会公开" : "线路、标记点和照片将一起公开。原图和私人笔记仅自己可见。", systemImage: "lock")
+            if initialSource.record != nil {
+              Text("请检查照片中的人脸和门牌。公开照片会移除定位信息。")
+              if draft.input.trimStartM == 0 && draft.input.trimEndM == 0 {
+                Label("未隐藏起终点，请确认位置可以公开。", systemImage: "exclamationmark.triangle")
+                  .foregroundStyle(.orange)
+              }
+            }
           }.font(.footnote).padding(.top, 3)
         }
         if let preview, readyInput == draft.input {
-          if !preview.waypoints.isEmpty || !preview.photos.isEmpty {
-            Section("将一同公开") {
-              ForEach(preview.waypoints) { point in
-                VStack(alignment: .leading) {
-                  Text(point.name)
-                  if let note = point.description, !note.isEmpty {
-                    Text(note).foregroundStyle(.secondary)
-                  }
-                }
-              }
-              ForEach(preview.photos) { photo in
-                HikingPublicationPhotoRow(
-                  choice: photoChoices.first { $0.id == photo.id }, title: "公开照片")
-              }
-            }
-          }
           ForEach(preview.warnings ?? [], id: \.self) { Text($0).foregroundStyle(.secondary) }
         }
         if initialSource.record == nil { Button("更换 GPX 文件") { importing = true } }
@@ -280,10 +301,20 @@ struct HikingRoutePublicationView: View {
     }
     .disabled(sending || previewing || isLoadingSource)
     .safeAreaInset(edge: .bottom) {
-      if !managing && draft.submission == nil && (activity != nil || draft.input.gpx != nil) {
+      if !managing && draft.submission == nil && (initialSource.record != nil || draft.input.gpx != nil) {
         Button {
-          if canPublish, let preview {
-            Task { await submit(preview.id) }
+          if sourceError != nil, initialSource.record != nil {
+            Task { await loadActivity(); await prepare() }
+          } else if canPublish, let preview {
+            if let record = initialSource.record {
+              if let cloud, cloud.activityState(for: record)?.trackFileID != nil,
+                 cloud.activityState(for: record)?.isPending == false,
+                 !cloud.photoProgress(for: record).isPending {
+                queueActivity()
+              } else {
+                confirmAfterUpload = true
+              }
+            } else { Task { await submit(preview.id) } }
           } else if draft.input.destinationId == nil {
             panel = .destination
           } else if !validInput {
@@ -304,6 +335,7 @@ struct HikingRoutePublicationView: View {
               Text(
                 canPublish
                   ? (editing ? "公开发布新版" : "公开发布")
+                  : sourceError != nil && initialSource.record != nil ? "重新读取活动"
                   : draft.input.destinationId == nil ? "选择所属地点" : !validInput ? "补充线路信息" : "重新生成预览")
             }
           }.font(.headline).frame(maxWidth: .infinity, minHeight: 36)
@@ -317,7 +349,8 @@ struct HikingRoutePublicationView: View {
   private var detailsLabel: String {
     let type =
       ["out_and_back": "往返", "loop": "环线", "point_to_point": "单程"][draft.input.routeType] ?? ""
-    return (HikingRouteDifficulty(rawValue: draft.input.difficulty)?.title ?? "") + " · " + type
+    let difficulty = HikingRouteDifficulty(rawValue: draft.input.difficulty)?.title ?? "请选择难度"
+    return difficulty + " · " + (type.isEmpty ? "请选择走法" : type)
   }
   private var trimLabel: String {
     let a = draft.input.trimStartM ?? 0
@@ -325,10 +358,11 @@ struct HikingRoutePublicationView: View {
     return a == b ? (a == 0 ? "不隐藏" : "各 \(a) m") : "\(a) / \(b) m"
   }
   private var selectionLabel: String {
-    let n =
-      draft.input.waypointIDs.count + draft.input.attachmentIDs.count
-      + (draft.input.includeGPXWaypoints == true ? sourceMarkers.count : 0)
-    return n == 0 ? "不公开" : "已选 \(n) 项"
+    if initialSource.record == nil {
+      return draft.input.includeGPXWaypoints == true ? "公开 \(sourceMarkers.count) 个" : "不公开"
+    }
+    guard let preview, readyInput == draft.input else { return "待核对" }
+    return "\(preview.waypoints.count) 个标记点 · \(preview.photos.count) 张照片"
   }
   private func entry(_ item: Panel, _ title: String, _ icon: String, _ value: String) -> some View {
     Button {
@@ -371,13 +405,15 @@ struct HikingRoutePublicationView: View {
   private func prepare() async {
     guard let api, let account = loadedAccount, !previewing, !isLoadingSource, !sending, !managing,
       draft.submission == nil,
-      activity != nil || draft.input.gpx != nil
+      local != nil || draft.input.gpx != nil
     else { return }
     if readyInput == draft.input, preview != nil { return }
-    if let record=initialSource.record,let state=cloud?.activityState(for:record),state.hasConflict || state.isPending {
-        activity=nil
-        sourceError="本机活动有更新，请先完成同步。"
-        return
+    if automaticDestination, let old = readyInput, draft.published == nil,
+       old.trimStartM != draft.input.trimStartM || old.trimEndM != draft.input.trimEndM {
+      draft.input.destinationId = nil
+      draft.input.destinationName = nil
+      draft.input.destinationRevision = nil
+      matches = []
     }
     previewing = true
     preview = nil
@@ -386,8 +422,9 @@ struct HikingRoutePublicationView: View {
     defer { previewing = false }
     if path.lines.isEmpty { path = PublicationPath(sourceLines) }
     if draft.input.trimStartM == nil && draft.input.trimEndM == nil {
-      draft.input.trimStartM = path.defaultCrop
-      draft.input.trimEndM = path.defaultCrop
+      let crop = path.defaultCrop
+      draft.input.trimStartM = crop
+      draft.input.trimEndM = crop
     }
     if draft.input.destinationId == nil {
       let lines = path.cropped(start: draft.input.trimStartM ?? 0, end: draft.input.trimEndM ?? 0)
@@ -395,9 +432,10 @@ struct HikingRoutePublicationView: View {
       guard active(account) else { return }
       matches = candidates?.items ?? []
       if let candidate = matches.first(where: { $0.id == candidates?.suggestedDestinationId })
-        ?? (matches.count == 1 ? matches.first : nil)
       {
+        automaticDestination = true
         draft.input.destinationId = candidate.id
+        draft.input.destinationRevision = candidate.destination.revision
         draft.input.destinationName = candidate.destination.name
         if let record=initialSource.record,draft.input.title==record.activity {
             draft.input.title = record.activity == "徒步" ? candidate.destination.name + record.activity : record.activity
@@ -407,11 +445,21 @@ struct HikingRoutePublicationView: View {
     guard validInput, let id = draft.input.destinationId else { return }
     let snapshot = draft.input
     do {
-      let value = try await api.publicationPreview(
-        input: snapshot, destinationID: id, activity: activity, published: draft.published, replacing:draft.lastPreviewID)
+      let value: HikingRoutePublicationPreview
+      if let local, activity == nil {
+        value = try local.preview(snapshot)
+      } else {
+        do {
+          value = try await api.publicationPreview(
+            input: snapshot, destinationID: id, activity: activity, published: draft.published, replacing:draft.lastPreviewID)
+        } catch is URLError where local != nil {
+          guard let local else { return }
+          value = try local.preview(snapshot)
+        }
+      }
       guard active(account), snapshot == draft.input else { return }
       preview = value
-      draft.lastPreviewID=value.id
+      if value.sourceRevision != nil || initialSource.record == nil { draft.lastPreviewID = value.id }
       try files?.write(draft)
       readyInput = snapshot
       matches = []
@@ -429,9 +477,11 @@ struct HikingRoutePublicationView: View {
         TextField("线路说明（可选）", text: $draft.input.description, axis: .vertical)
           .lineLimit(2...5)
         Picker("难度", selection: $draft.input.difficulty) {
+          if initialSource.record != nil { Text("请选择").tag("") }
           ForEach(HikingRouteDifficulty.allCases) { Text($0.title).tag($0.rawValue) }
         }
         Picker("走法", selection: $draft.input.routeType) {
+          if initialSource.record != nil { Text("请选择").tag("") }
           Text("往返").tag("out_and_back")
           Text("环线").tag("loop")
           Text("穿越").tag("point_to_point")
@@ -497,12 +547,14 @@ struct HikingRoutePublicationView: View {
     let trimStart = input.trimStartM ?? 0
     let trimEnd = input.trimEndM ?? 0
     let minutesOK = input.estimatedDurationMinutes.map { (1...10_080).contains($0) } ?? true
-    guard (1...120).contains(title.count), input.description.count <= 4_000,
+    guard (1...120).contains(title.unicodeScalars.count), input.description.unicodeScalars.count <= 4_000,
+      HikingRouteDifficulty(rawValue: input.difficulty) != nil,
+      ["out_and_back", "loop", "point_to_point"].contains(input.routeType),
       input.destinationId != nil, minutesOK,
       (0...1_000_000).contains(trimStart), (0...1_000_000).contains(trimEnd)
     else { return false }
     switch initialSource {
-    case .activity: return activity != nil
+    case .activity: return sourceError == nil && local != nil && path.length > 0
     case .gpx:
       return input.gpx != nil && sourceLines.contains { $0.count >= 2 }
         && (input.includeGPXWaypoints == false || sourceMarkers.count <= 100)
@@ -520,10 +572,15 @@ struct HikingRoutePublicationView: View {
       return
     }
     operatorLocked = false
+    automaticDestination = false
+    local = nil
     matches = []
     path = PublicationPath([])
     readyInput = nil
     loadedAccount = account
+    if let record = initialSource.record, queue.intent(owner: account, activity: record.id) != nil {
+      return
+    }
     draft = .init()
     activity = nil
     sourceLines = []
@@ -539,7 +596,8 @@ struct HikingRoutePublicationView: View {
         draft = saved
       } else if case .activity(let record, _, let destination) = initialSource {
         draft.input.title = record.activity == "徒步" ? (destination?.name ?? "") + record.activity : record.activity
-        draft.input.routeType = "point_to_point"
+        draft.input.routeType = ""
+        draft.input.difficulty = ""
         draft.input.destinationId = destination?.id
         draft.input.destinationName = destination?.name
       }
@@ -555,12 +613,13 @@ struct HikingRoutePublicationView: View {
         draft.input.routeType = existing.route.routeType ?? "point_to_point"
         draft.input.coverage = existing.route.coverage
         draft.input.estimatedDurationMinutes = existing.route.estimatedDurationS.map { $0 / 60 }
-        draft.input.waypointIDs = []
-        draft.input.attachmentIDs = []
         if let trim = existing.trim, trim.count == 2 {
           draft.input.trimStartM = Int(trim[0])
           draft.input.trimEndM = Int(trim[1])
         }
+      }
+      if draft.input.destinationId != existing.route.destinationId {
+        draft.input.destinationRevision = nil
       }
       draft.input.destinationId = existing.route.destinationId
       draft.input.destinationName = existing.route.destinationName
@@ -586,39 +645,89 @@ struct HikingRoutePublicationView: View {
   }
 
   private func loadActivity() async {
-    guard let api, let account = api.accountID, let record = initialSource.record,
-      let id = UUID(uuidString: record.id), !isLoadingSource
-    else { return }
+    guard let api, let account = api.accountID,
+          case .activity(let record, let session, _) = initialSource,
+          let id = UUID(uuidString: record.id), let cloud, !isLoadingSource else { return }
     isLoadingSource = true
     defer { isLoadingSource = false }
+    activity = nil
+    local = nil
+    path = PublicationPath([])
+    preview = nil
+    readyInput = nil
+    sourceError = nil
+    let state = cloud.activityState(for: record)
     do {
-      let source = try await api.publicationActivity(id)
-      guard active(account) else { return }
-      guard source.status == "finished", source.trackFileID != nil else {
-        activity = nil
-        sourceError = "这次活动还没有可发布的已同步轨迹。"
+      sourceLines = session.segments(for: record)
+      let source = try HikingLocalPublication(record: record, session: session, lines: sourceLines, state: state)
+      guard source.points.count <= 1_000, source.photos.count <= 1_000 else {
+        sourceError = Self.publicationMessage(DestinationAPIError.http(422, "ACTIVITY_CONTENT_LIMIT"))
         return
       }
-      if let state=cloud?.activityState(for:record), state.hasConflict || state.isPending {
-        activity=nil
-        sourceError="本机活动有更新，请先完成同步，再核对公开内容。"
+      local = source
+      path = source.path
+      guard path.length > 0 else {
+        sourceError = "这次活动没有可绘制的轨迹，无法发布。"
         return
       }
-      activity = source
-      sourceError = nil
-      let missingPoints = draft.input.waypointIDs.subtracting(source.waypoints.map(\.id))
-      let missingPhotos = draft.input.attachmentIDs.subtracting(source.attachments.map(\.id))
-      if !missingPoints.isEmpty || !missingPhotos.isEmpty {
-        draft.input.waypointIDs.subtract(missingPoints)
-        draft.input.attachmentIDs.subtract(missingPhotos)
-        sourceError = "云端版本有更新，请重新核对要公开的标记和照片。"
+      if state?.hasConflict == true || state?.deleted == true {
+        sourceError = "活动在其他设备上有更新，请先核对同步冲突。"
       }
-    } catch let failure as HikingActivitySyncAPIError where failure.status == 404 {
-      guard active(account) else { return }
-      activity = nil
-      sourceError = "请先私密同步这次活动，再读取云端版本。"
+      guard let state, !state.isPending, !state.hasConflict, state.serverRevision > 0 else { return }
+      let revision = try await api.publicationActivity(id, revision: Int64(state.serverRevision))
+      guard active(account), revision.status == "finished", revision.trackFileID != nil else { return }
+      activity = revision
     } catch {
-      if active(account) { sourceError = error.localizedDescription }
+      if local == nil { sourceError = "无法读取活动轨迹或照片，请检查本机记录。" }
+    }
+  }
+
+  private var uploadConfirmation: String {
+    guard let record = initialSource.record, let cloud, let preview else { return "" }
+    let p = cloud.photoProgress(for: record)
+    let remaining = max(0, p.total - p.uploaded)
+    let photos = remaining > 0 ? "还有 \(remaining) 张照片待上传。" : ""
+    return "\(photos)仅授权上传本次活动，不改变自动备份设置。完成后自动公开线路、\(preview.waypoints.count) 个标记点和 \(preview.photos.count) 张照片。"
+  }
+
+  private func queueActivity() {
+    guard let api, let account = api.accountID, let cloud, let local,
+          case .activity(let record, let session, _) = initialSource,
+          let preview, canPublish, let files else { return }
+    do {
+      try cloud.enrollForPublication(record)
+      guard let state = cloud.activityState(for: record), !state.hasConflict, !state.deleted,
+            state.ownerID == account,
+            local.revision == nil || state.localRevision == local.revision,
+            (state.serverRevision == local.remoteRevision || state.serverRevision == local.remoteRevision + 1),
+            let store = session.store,
+            HikingLocalPublication.digest(try store.segments(for: record.id)) == HikingLocalPublication.digest(sourceLines)
+      else { throw DestinationAPIError.http(409, "ROUTE_SOURCE_CHANGED") }
+      if let confirmed = preview.sourceRevision,
+         state.isPending || confirmed != Int64(state.serverRevision) {
+        throw DestinationAPIError.http(409, "ROUTE_SOURCE_CHANGED")
+      }
+      let frozen = try store.frozenActivityUpload(ownerID: account, activityID: local.source)
+      let target = HikingPublicationIntent.targetRevision(server: state.serverRevision, local: state.localRevision,
+                                                          acknowledged: state.ackedRevision, frozen: frozen?.localRevision)
+      let hashes = cloud.photoItems(for: record).reduce(into: [UUID: String]()) { result, photo in
+        result[photo.id] = photo.sha256
+      }
+      let intent = HikingPublicationIntent(
+        account: account, activityID: local.source, key: UUID(), title: preview.title,
+        phase: preview.sourceRevision == nil ? .waitingSync : .prepared,
+        input: draft.input, previous: draft.published, localRevision: state.localRevision,
+        sourceRevision: target,
+        trackHash: HikingLocalPublication.digest(sourceLines),
+        scope: HikingPublicationScope(preview),
+        previewID: preview.sourceRevision == nil ? nil : preview.id,
+        approvedPhotoHashes: hashes, approvedPreviewHash: preview.scopeHash)
+      try files.write(draft)
+      try queue.enqueue(intent, api: api, cloud: cloud, session: session)
+      if presentedAsSheet { dismiss() }
+    } catch {
+      actionError = "无法保存发布请求。请检查本机空间和活动同步状态，重新预览后再试。"
+      readyInput = nil
     }
   }
 
@@ -682,7 +791,7 @@ struct HikingRoutePublicationView: View {
     actionError = nil
     defer { sending = false }
     do {
-      let response = try await api.publishRoute(submission)
+      let response = try await api.publishGPX(submission)
       let result = HikingRoutePublicationDraft.Published(
         routeID: response.id, versionID: response.versionId,
         versionNo: response.versionNo)
@@ -738,11 +847,20 @@ struct HikingRoutePublicationView: View {
       "目的地有变化，请重新选择地点并生成预览。"
     case DestinationAPIError.http(410, "ROUTE_PREVIEW_EXPIRED"):
       "预览已过期，请重新生成预览。"
+    case DestinationAPIError.http(422, "ACTIVITY_CONTENT_LIMIT"):
+      "单次活动最多可发布 1000 个标记点和 1000 张照片，完整记录已保留在本机。"
+    case DestinationAPIError.http(422, "INVALID_ROUTE_WAYPOINT"):
+      "部分标记点距离轨迹过远，请返回记录核对位置。"
+    case DestinationAPIError.http(422, "ROUTE_PHOTO_POSITION_REQUIRED"):
+      "有照片没有位置信息，无法判断是否位于隐藏路段。请核对照片或将两端隐藏距离调为 0 后重新预览。"
     case DestinationAPIError.http(422, "TRIM_REMOVES_ROUTE"):
       "裁剪后没有剩余轨迹，请减少移除的米数。"
     case DestinationAPIError.http(422, "GPX_TOO_MANY_WAYPOINTS"):
       "一条线路最多可公开 100 个航点。请精简 GPX 文件，或关闭「公开 GPX 航点」后重新预览。"
-    default: error.localizedDescription
+    case DestinationAPIError.http(403, _): "没有权限公开这条线路，请核对账号。"
+    case DestinationAPIError.http(422, _): "线路信息不完整，请核对轨迹、地点和照片。"
+    case DestinationAPIError.http: "暂时无法准备线路，已保留草稿，请稍后重试。"
+    default: "暂时无法准备线路，已保留草稿，请稍后重试。"
     }
   }
 
@@ -793,30 +911,6 @@ struct HikingRoutePublicationView: View {
   }
 
   private var photoChoices: [HikingPublicationPhotoChoice] {
-    guard let activity, case .activity(let record, let recording, _) = initialSource else {
-      return []
-    }
-    let available = ["waypoint_photo", "review_photo", "activity_photo"]
-    let localPoints = recording.waypoints(for: record)
-    let pointTitles = Dictionary(uniqueKeysWithValues: activity.waypoints.map { ($0.id, $0.name) })
-    var seenWaypointPhotos: Set<UUID> = []
-    return activity.attachments.filter { available.contains($0.role) }.map { item in
-      let title: String
-      let url: URL?
-      if let point = item.waypointID {
-        title = "\(pointTitles[point] ?? "沿途标记") · 照片 \(item.sortOrder + 1)"
-        let marker = localPoints.first { UUID(uuidString: $0.id) == point }
-        let firstPhoto = seenWaypointPhotos.insert(point).inserted
-        url = firstPhoto ? marker?.photoURL : nil
-      } else {
-        title = "活动相册 · 照片 \(item.sortOrder + 1)"
-        url = recording.photoURL(item.id, for: record, thumbnail: true)
-      }
-      return .init(
-        id: item.id, waypointID: item.waypointID, title: title,
-        localURL: url, activityID: activity.activityID,
-        revision: activity.serverRevision, fileID: item.fileID,
-        size: item.size, sha256: item.sha256)
-    }
+    preview?.thumbnailChoices(local: local?.photos ?? []) ?? []
   }
 }

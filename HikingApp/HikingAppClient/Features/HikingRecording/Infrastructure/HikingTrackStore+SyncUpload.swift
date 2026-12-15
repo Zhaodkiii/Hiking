@@ -40,18 +40,17 @@ extension HikingTrackStore {
         let review = try review(for: id, draft: false)
         let album = try album(for: id)
         let markers = try waypoints(for: id)
-        let waypoints: [ActivityFrozenUpload.Waypoint] = try markers.enumerated().map { index, marker in
+        let waypoints: [HikingActivityWaypointUpload] = try markers.enumerated().map { index, marker in
             guard let markerID = UUID(uuidString: marker.id) else { throw HikingOSSFileError.unavailable }
             let objectRevision = state.objectRevisions[HikingActivitySyncUploader.objectKey("waypoint", markerID), default: 0]
-            let body = HikingActivityWaypointUpload(
-                snapshot_id: snapshotID, object_revision: objectRevision, category: marker.symbol,
+            return HikingActivityWaypointUpload(
+                waypoint_id: markerID, object_revision: objectRevision, category: marker.symbol,
                 geometry_kind: "point", name: marker.title, description: marker.note,
                 lon: marker.coordinate.longitude, lat: marker.coordinate.latitude,
-                location_source: "legacy_unknown", observed_at: timestamp.string(from: marker.createdAt), sequence: index
+                location_source: "recorded", observed_at: timestamp.string(from: marker.createdAt), sequence: index
             )
-            return ActivityFrozenUpload.Waypoint(id: markerID, key: UUID(), body: body)
         }
-        let markerIDs = Set(waypoints.map(\.id))
+        let markerIDs = Set(waypoints.map(\.waypoint_id))
         let retainedWaypoints = Set((cloud?.waypoints ?? []).map(\.id))
         let retainedMarkerPhotos = (cloud?.attachments ?? []).filter { item in
             guard item.role == "waypoint_photo", let marker = item.waypointID else { return false }
@@ -64,21 +63,34 @@ extension HikingTrackStore {
             frozenAttachment(photoID, role: review == nil ? "activity_photo" : "review_photo",
                              waypoint: nil, order: index, state: state, existing: cloudPhotos[photoID])
         }
-        for (marker, frozen) in zip(markers, waypoints) where marker.photoURL != nil && !photoMarkers.contains(frozen.id) {
-            attachments.append(frozenAttachment(frozen.id, role: "waypoint_photo", waypoint: frozen.id, order: 0, state: state))
+        for (marker, frozen) in zip(markers, waypoints) where marker.photoURL != nil && !photoMarkers.contains(frozen.waypoint_id) {
+            attachments.append(frozenAttachment(frozen.waypoint_id, role: "waypoint_photo", waypoint: frozen.waypoint_id, order: 0, state: state))
         }
-        let ready = try photoTransfers(owner: state.ownerID, activity: id).reduce(into: [UUID: UUID]()) {
-            if let fileID = $1.remoteID { $0[$1.id] = fileID }
-        }
+        let transfers = Dictionary(uniqueKeysWithValues: try photoTransfers(owner: state.ownerID, activity: id).map { ($0.id, $0) })
+        let ready = transfers.compactMapValues(\.remoteID)
         for index in attachments.indices {
             if let fileID = ready[attachments[index].id] { attachments[index].existingFileID = fileID }
         }
         let uploadIDs = Set(attachments.filter { $0.existingFileID == nil }.map(\.id))
-        let sources = try backupSources(
-            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0, excluding: Set(ready.keys)
+        let sources: [ActivityFrozenUpload.Source] = try backupSources(
+            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0, excluding: Set(ready.keys).union(photoMarkers)
         ).filter { $0.purpose == "activity_track" || uploadIDs.contains($0.fileID) }.map { source in
+            // Photo bytes are already in the durable per-file queue. Freeze their
+            // descriptors only. The independently uploaded track owns its own file.
+            if source.purpose == "activity_photo" {
+                let size: Int
+                let digest: String
+                if let hash = transfers[source.fileID]?.sha256,
+                   let count = try source.url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                    size = count
+                    digest = hash
+                } else {
+                    (size, digest) = try HikingOSSFiles.digest(source.url)
+                }
+                return .init(id: source.fileID, mime: source.mimeType, purpose: source.purpose, sizeBytes: size, sha256: digest)
+            }
             let destination = directory.appendingPathComponent(source.fileID.uuidString)
-            try FileManager.default.copyItem(at: source.url, to: destination)
+            try FileManager.default.moveItem(at: source.url, to: destination)
             let (size, digest) = try HikingOSSFiles.digest(destination)
             return ActivityFrozenUpload.Source(
                 id: source.fileID, mime: source.mimeType, purpose: source.purpose, sizeBytes: size, sha256: digest
@@ -107,18 +119,52 @@ extension HikingTrackStore {
             descent_m: cloud == nil && record.hasElevation ? record.descentMeters : cloud?.descent,
             stats_algorithm_version: cloud?.statsAlgorithmVersion ?? record.statsVersion, track_file_id: state.trackFileID,
             events_complete: cloud?.eventsComplete ?? false, events: cloud?.events,
-            waypoint_ids: waypoints.map(\.id), attachment_ids: attachments.map(\.id) + retainedMarkerPhotos.map(\.id),
+            waypoint_ids: waypoints.map(\.waypoint_id), attachment_ids: attachments.map(\.id) + retainedMarkerPhotos.map(\.id),
             review: rating
         )
         return ActivityFrozenUpload(
             activityID: activityID, localRevision: state.localRevision, baseRevision: state.serverRevision,
-            commitKey: UUID(), existingTrackFile: state.trackFileID, shell: shell, body: revision,
+            shell: shell, body: revision,
             sources: sources,
             waypoints: waypoints.filter {
-                !retainedWaypoints.contains($0.id) || $0.body.object_revision == 0
+                !retainedWaypoints.contains($0.waypoint_id) || $0.object_revision == 0
             },
             attachments: attachments
         )
+    }
+
+    /// The first image of a restored marker is only its UI cover. Keep every
+    /// attachment ID and its verified file, including additional marker images.
+    func restoredPublicationPhotos(state: HikingActivitySyncState) throws
+        -> [(attachment: HikingCloudActivityRevision.Attachment, url: URL)] {
+        guard state.serverRevision > 0 else { return [] }
+        guard !state.deleted, isCloudVisible(to: state.ownerID),
+              let activityID = UUID(uuidString: state.recordID),
+              let current = try syncActivityState(recordID: state.recordID),
+              !current.deleted, current.ownerID == state.ownerID, current.serverRevision == state.serverRevision
+        else { throw HikingOSSFileError.accountChanged }
+        guard let cloud = try cachedCloudSnapshot(state: state, activityID: activityID) else { return [] }
+        let directory = cloudRevisionFolder(owner: state.ownerID, activity: activityID, revision: cloud.serverRevision)
+            .appendingPathComponent("Verified", isDirectory: true)
+        return cloud.attachments.compactMap { item in
+            guard current.objectRevisions[HikingActivitySyncUploader.objectKey("attachment", item.id)] != nil
+            else { return nil }
+            return (item, directory.appendingPathComponent(item.fileID.uuidString))
+        }
+    }
+
+    /// Match exported segment identifiers, including segments with one fix.
+    func trackSegmentIDs(recordID: String) throws -> [String] {
+        var ids: [String] = []
+        try query("""
+            SELECT f.segment,s.file_id FROM fix f
+            LEFT JOIN hike_segment s ON s.hike=f.hike AND s.segment=f.segment
+            WHERE f.hike=? GROUP BY f.segment ORDER BY MIN(f.stamp)
+            """, [.text(recordID)]) { row in
+            let id = Int(sqlite3_column_int(row, 0))
+            ids.append(sqlite3_column_type(row, 1) == SQLITE_NULL ? "segment-\(id)" : Self.text(row, 1))
+        }
+        return ids
     }
 
     private func cachedCloudSnapshot(
@@ -150,10 +196,11 @@ extension HikingTrackStore {
         existing: HikingCloudActivityRevision.Attachment? = nil
     ) -> ActivityFrozenUpload.Attachment {
         ActivityFrozenUpload.Attachment(
-            id: id, key: UUID(),
+            id: id,
             objectRevision: state.objectRevisions[HikingActivitySyncUploader.objectKey("attachment", id), default: 0],
             role: role, waypointID: waypoint, sortOrder: order,
-            existingFileID: existing?.fileID, capturedAt: existing?.capturedAt
+            existingFileID: existing?.fileID, capturedAt: existing?.capturedAt,
+            segmentID: existing?.segmentID, offsetMM: existing?.offsetMM
         )
     }
 }

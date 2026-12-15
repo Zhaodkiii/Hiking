@@ -28,6 +28,7 @@ struct HikingRoutePublicContent: View {
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(point.name).font(.body)
+                                if let mileage = point.mileage { Text(mileage).font(.subheadline).foregroundStyle(.secondary) }
                                 if let note = point.description, !note.isEmpty {
                                     Text(note).font(.subheadline).foregroundStyle(.secondary)
                                 }
@@ -223,7 +224,7 @@ struct HikingRoutePublicThumbnail: View {
         }
         for attempt in 0...1 {
             do {
-                let links = try await api.offlineFileLinks(routeID: route.id, version: route.versionNo, fileIDs: [fileID])
+                let links = try await api.offlineFileLinks(versionID: route.versionId, fileIDs: [fileID])
                 guard links.count == 1, let link = links.first, link.fileId == fileID,
                       (1...(fullSize ? 16_000_000 : 4_000_000)).contains(link.size) else { throw HikingOfflineRouteError.response }
                 var request = try HikingOSSFiles.signedRequest(link.url, method: "GET")

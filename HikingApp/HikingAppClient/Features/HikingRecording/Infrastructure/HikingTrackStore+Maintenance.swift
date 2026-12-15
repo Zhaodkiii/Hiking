@@ -54,7 +54,6 @@ extension HikingTrackStore {
                 } else {
                     HikingFixJournal.clear(in: directory, activity: record)
                     if let photos = photoFolder(for: record) { urls.append(photos) }
-                    urls.append(directory.appendingPathComponent(HikingOSSFiles.directoryName).appendingPathComponent(id.uuidString))
                     if let owner {
                         urls.append(cloudActivityFolder(owner: owner, activity: id))
                         // Frozen uploads own independent copies until the server acknowledges them.

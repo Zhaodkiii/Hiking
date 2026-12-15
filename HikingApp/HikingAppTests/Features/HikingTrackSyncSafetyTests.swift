@@ -40,12 +40,11 @@ private final class TrackSyncFixture: HikingCloudRestoreAPI, HikingActivityWrite
     }
 
     func revisionFileLinks(activityID: UUID, revision: Int64, fileIDs: [UUID]) async throws -> [HikingOSSDownloadLink] { [] }
-    func files(activityID: UUID) async throws -> [HikingOSSFile] { [] }
-    func links(activityID: UUID, fileIDs: [UUID]) async throws -> [HikingOSSDownloadLink] { [] }
     func start(_ request: HikingOSSUploadRequest) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
-    func putWaypoint(activityID: UUID, waypointID: UUID, request: HikingActivityWaypointUpload, key: UUID) async throws { XCTFail() }
-    func putAttachment(activityID: UUID, attachmentID: UUID, request: HikingActivityAttachmentUpload, key: UUID) async throws { XCTFail() }
+    func pendingSnapshot(activityID: UUID, snapshotID: UUID) async throws -> HikingPendingSnapshotReceipt {
+        throw HikingActivitySyncAPIError(status: 404, businessCode: nil, currentRevision: nil)
+    }
 
     func putShell(activityID: UUID, request: HikingActivityShellUpload, key: UUID) async throws -> HikingActivityRevisionReceipt {
         shellCalls += 1
@@ -53,8 +52,8 @@ private final class TrackSyncFixture: HikingCloudRestoreAPI, HikingActivityWrite
         return .init(activity_id: activityID, server_revision: 0)
     }
 
-    func commit(activityID: UUID, request: HikingActivityRevisionUpload, key: UUID) async throws -> HikingActivityRevisionReceipt {
-        committedSnapshot = request.snapshot_id
+    func registerSnapshot(activityID: UUID, request: HikingPendingSnapshotRequest) async throws -> HikingPendingSnapshotReceipt {
+        committedSnapshot = request.revision.snapshot_id
         throw HikingOSSFileError.connectionInterrupted
     }
 
@@ -86,6 +85,7 @@ nonisolated final class HikingTrackSyncSafetyTests: XCTestCase {
         XCTAssertEqual(bytes.withUnsafeBytes { gzwrite(file, $0.baseAddress, UInt32($0.count)) }, Int32(bytes.count))
         XCTAssertEqual(gzclose(file), Z_OK)
         _ = try await store.applyCloudRevision(revision, owner: 1, files: [trackID: url], preparedPhotos: [:])
+        XCTAssertEqual(try store.trackSegmentIDs(recordID: id.uuidString), ["field-a"])
         var rows = 0
         try store.query("""
             SELECT count(DISTINCT stamp), count(raw_stamp), count(DISTINCT raw_stamp), max(speed),
@@ -165,7 +165,7 @@ nonisolated final class HikingTrackSyncSafetyTests: XCTestCase {
             try store.save(h)
             let id = try XCTUnwrap(UUID(uuidString: h.id))
             let api = TrackSyncFixture()
-            let files = HikingOSSFiles(api: api, root: root, sourceAccount: { 1 })
+            let files = HikingOSSFiles(api: api, sourceAccount: { 1 })
             let uploader = HikingActivitySyncUploader(store: store, ownerID: 1, api: api, files: files, sourceAccount: { 1 })
             XCTAssertTrue(try store.deletionPropagates(recordID: h.id))
             if lostReceipt {
@@ -192,7 +192,7 @@ nonisolated final class HikingTrackSyncSafetyTests: XCTestCase {
         var h = HikingTrackHeader(activity: "徒步")
         h.endedAt = Date()
         try store.save(h)
-        let folder = root.appendingPathComponent(HikingOSSFiles.directoryName).appendingPathComponent(h.id)
+        let folder = try XCTUnwrap(store.photoFolder(for: h.id))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try store.execute("DELETE FROM hike WHERE id=?", [.text(h.id)])
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))

@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct HikingOSSContext {
     let accountID: Int64
@@ -45,7 +46,7 @@ private struct HikingActivitySyncControls: View {
                         .foregroundStyle(.secondary)
                 } else if let id = UUID(uuidString: record.id), cloud.uploading.contains(id) {
                     ProgressView("正在同步这次活动…")
-                } else if !cloud.isEnabled {
+                } else if !cloud.isEnabled && !cloud.hasPublicationConsent(record) {
                     Text("自动同步已暂停")
                 } else if status.isPending {
                     Text("已保存到本机，等待同步。")
@@ -74,7 +75,7 @@ private struct HikingActivitySyncControls: View {
             Button("同步到当前账号") { cloud.enroll(record) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将轨迹、标记、评价和所选照片私密同步到当前登录账号。之后在此账号下开始并完成的活动也会自动同步。")
+            Text("将轨迹、标记、评价和全部照片私密同步到当前登录账号。之后在此账号下开始并完成的活动也会自动同步。")
         }
     }
 }
@@ -104,6 +105,11 @@ struct HikingCloudSyncSettings: View {
                     if let message = cloud.message { Text(message).foregroundStyle(.secondary) }
                 }
             }
+            if cloud.accountID != nil {
+                Section("照片上传") {
+                    Toggle("仅使用 Wi-Fi 上传照片", isOn: Binding(get: { cloud.wifiOnly }, set: cloud.setWiFiOnly))
+                }
+            }
             if cloud.isEnabled && !cloud.restoreFailures.isEmpty {
                 Section("需要重新恢复的活动") {
                     ForEach(cloud.restoreFailures) { failure in
@@ -118,7 +124,7 @@ struct HikingCloudSyncSettings: View {
                 }
             }
             Section("同步范围") {
-                Text("在当前账号下开始并完成的活动会自动同步，包含轨迹、标记、评价与所选照片。之前仅保存在本机的活动可在详情中单独加入同步。登录同一账号并开启同步后，已确认的活动会出现在本机记录。")
+                Text("开启后，新活动的照片拍摄保存后即开始私密上传。活动结束后自动同步轨迹、标记与评价。之前仅保存在本机的活动可在详情中单独加入同步。登录同一账号并开启同步后，已确认的活动会出现在本机记录。")
                 Text("断网时仍可记录，待同步活动留在本机。网络恢复或重新打开 App 后继续。")
             }
         }
@@ -128,7 +134,109 @@ struct HikingCloudSyncSettings: View {
             Button("开启同步并恢复", action: cloud.enable)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("恢复此账号已备份的活动，并自动保存以后完成的活动。轨迹和照片仅在此账号内可访问。")
+            Text("恢复此账号已备份的活动，拍照后自动上传，结束时同步活动。轨迹和照片仅在此账号内可访问。")
+        }
+    }
+}
+
+struct HikingPhotoSyncStatus: View {
+    @ObservedObject var cloud: HikingActivityCloudSync
+    let record: HikingSavedRecord
+    @State private var showsProgress = false
+
+    var body: some View {
+        let progress = cloud.photoProgress(for: record)
+        Group {
+            if progress.isPending, cloud.activityState(for: record) != nil {
+                Button {
+                    showsProgress = true
+                } label: {
+                    HStack {
+                        Label(cloud.photoSummary(for: record), systemImage: progress.failed > 0
+                              ? "exclamationmark.icloud" : "icloud.and.arrow.up")
+                        Spacer()
+                        Text("\(progress.uploaded)/\(progress.total)").monospacedDigit()
+                        Image(systemName: "chevron.right").font(.caption)
+                    }.frame(minHeight: 44)
+                }.accessibilityIdentifier("hiking.photos.progress")
+            }
+        }.sheet(isPresented: $showsProgress) {
+            HikingPhotoTransferSheet(cloud: cloud, record: record)
+        }
+    }
+}
+
+private struct HikingPhotoTransferSheet: View {
+    @ObservedObject var cloud: HikingActivityCloudSync
+    let record: HikingSavedRecord
+    @Environment(\.dismiss) private var dismiss
+    @State private var replacement: HikingPhotoTransfer?
+    @State private var chosen: PhotosPickerItem?
+    @State private var showingPicker = false
+    @State private var error: String?
+
+    var body: some View {
+        let progress = cloud.photoProgress(for: record)
+        let remaining = cloud.photoItems(for: record).filter { $0.remoteID == nil }
+        NavigationStack {
+            List {
+                Section {
+                    Text("已上传 \(progress.uploaded)/\(progress.total) 张").font(.headline)
+                    ProgressView(value: Double(progress.uploaded), total: Double(max(1, progress.total)))
+                        .accessibilityLabel("已上传 \(progress.uploaded) 张，共 \(progress.total) 张")
+                } footer: {
+                    Text(progress.isPending ? cloud.photoSummary(for: record) : "照片已全部上传")
+                }
+                if !remaining.isEmpty {
+                    Section("剩余 \(remaining.count) 张") {
+                        ForEach(remaining) { item in
+                            HStack {
+                                HikingWaypointThumbnail(url: item.file)
+                                    .frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 8))
+                                if item.blocked {
+                                    VStack(alignment: .leading) {
+                                        Label("原图不可用，请检查文件", systemImage: "exclamationmark.circle")
+                                        if item.sha256 != nil {
+                                            Button("重新关联原图") {
+                                                replacement = item
+                                                showingPicker = true
+                                            }
+                                        }
+                                    }
+                                } else if progress.waitingForNetwork {
+                                    Text(cloud.wifiOnly ? "等待 Wi-Fi" : "等待联网")
+                                } else if item.attempts > 0 {
+                                    Text("等待自动重试")
+                                } else if cloud.isUploadingPhoto(item.id) {
+                                    Text("正在上传")
+                                    Spacer()
+                                    ProgressView()
+                                } else { Text("等待上传") }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("上传进度")
+            .photosPicker(isPresented: $showingPicker, selection: $chosen, matching: .images, preferredItemEncoding: .current)
+            .task(id: chosen) {
+                guard let chosen, let replacement else { return }
+                defer { self.chosen = nil }
+                do {
+                    guard let data = try await chosen.loadTransferable(type: Data.self) else { throw HikingReviewError.unreadablePhoto }
+                    try await cloud.restoreOriginal(replacement, data: data)
+                } catch {
+                    self.error = "请选择与原件完全相同的照片。如需换图，请取消发布并编辑原记录。"
+                }
+            }
+            .alert("未能重新关联", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("好") { error = nil }
+            } message: { Text(error ?? "") }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
         }
     }
 }

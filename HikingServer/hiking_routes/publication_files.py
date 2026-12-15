@@ -1,12 +1,10 @@
 """Build immutable route files and issue strictly version-scoped OSS links."""
 
 import hashlib
-import hmac
 import json
 import logging
 import re
 from datetime import timedelta
-from io import BytesIO
 from uuid import uuid5
 
 import oss2
@@ -14,15 +12,18 @@ from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from PIL import Image, ImageOps
 
 from common.exceptions import APIError
-from hiking_records.content import PHOTO_PIXEL_LIMIT
-from hiking_records.storage import SIGNED_URL_SECONDS, bucket_for_upload, sign_get
+from hiking_records.storage import (
+    SIGNED_URL_SECONDS,
+    already_exists,
+    bucket_for_upload,
+    read_verified,
+    sign_get,
+)
 
 from .models import Destination, RouteVersion, RouteVersionFile
 from .services import published_routes, route_data
-
 
 logger = logging.getLogger(__name__)
 
@@ -36,50 +37,6 @@ def visible_versions():
 
 def version_for_download(route_uuid, version_no):
     return get_object_or_404(visible_versions(), route__uuid=route_uuid, version_no=version_no)
-
-
-def read_original(upload):
-    return _read_verified(upload.bucket, upload.final_key, upload.size_bytes, upload.sha256)
-
-
-def _read_verified(bucket_name, key, expected_size, expected_sha256):
-    bucket = bucket_for_upload(bucket_name)
-    response = None
-    try:
-        response = bucket.get_object(key)
-        contents = response.read(expected_size + 1)
-    except oss2.exceptions.OssError as exc:
-        raise APIError("OSS_UNAVAILABLE", status_code=503) from exc
-    finally:
-        if response is not None:
-            response.close()
-    if len(contents) != expected_size or not hmac.compare_digest(hashlib.sha256(contents).hexdigest(), expected_sha256):
-        raise APIError("ROUTE_SOURCE_FILE_MISMATCH", status_code=422)
-    return contents
-
-
-def image_derivatives(content):
-    """Create fresh RGB images so EXIF, thumbnails, ICC and XMP never carry over."""
-    try:
-        with Image.open(BytesIO(content)) as image:
-            if image.width * image.height > PHOTO_PIXEL_LIMIT:
-                raise ValueError
-            oriented = ImageOps.exif_transpose(image).convert("RGB")
-            display = _jpeg(oriented, (1920, 1920), 85)
-            thumbnail = _jpeg(oriented, (450, 450), 78)
-            return display, thumbnail
-    except (OSError, ValueError, TypeError, Image.DecompressionBombError) as exc:
-        raise APIError("INVALID_ROUTE_PHOTO", status_code=422) from exc
-
-
-def _jpeg(image, size, quality):
-    image = image.copy()
-    image.thumbnail(size, Image.Resampling.LANCZOS)
-    clean = Image.new("RGB", image.size)
-    clean.paste(image)
-    stream = BytesIO()
-    clean.save(stream, format="JPEG", quality=quality, optimize=True)
-    return stream.getvalue()
 
 
 def _json(value):
@@ -98,9 +55,8 @@ def _write(route_uuid, version_uuid, path, role, required, content, mime="applic
         })
     except oss2.exceptions.OssError as exc:
         # Some SDK versions decode 409/FileAlreadyExists as a plain ServerError.
-        if ((exc.status == 409 and exc.code in {"FileAlreadyExists", "ObjectAlreadyExists"})
-                or isinstance(exc, oss2.exceptions.ObjectAlreadyExists)):
-            _read_verified(bucket_name, key, len(content), sha256)
+        if already_exists(exc):
+            read_verified(bucket, key, len(content), sha256)
         else:
             logger.warning("route package write failed version=%s role=%s status=%s code=%s oss_request=%s",
                            version_uuid, role, exc.status, exc.code, getattr(exc, "request_id", None))
@@ -207,8 +163,8 @@ def get_manifest_file(version):
     manifest = version.offline_files.filter(role="manifest").first()
     if manifest:
         return manifest
-    # Existing operator versions have geometry before the S4 migration. Build
-    # their package on first request, then commit just one file index.
+    # Operator-published versions are packaged on demand. Concurrent readers
+    # can build descriptors, but only one transaction commits the index.
     points, photos = _copy_content(version)
     assets, public_waypoints, public_photos = create_package(
         route_data(version, include_elevation=True), version.uuid, version.route.uuid, version.version_no, points, photos,
@@ -234,8 +190,7 @@ def sign_file(asset):
     }
 
 
-def file_links(route_uuid, version_no, ids):
-    version = version_for_download(route_uuid, version_no)
+def version_links(version, ids):
     assets = {asset.uuid: asset for asset in version.offline_files.filter(uuid__in=ids)}
     if assets.keys() != set(ids):
         raise APIError("FILE_NOT_FOUND", status_code=404)
@@ -247,8 +202,9 @@ GPX_SALT = "hiking.route.preview.gpx"
 
 
 def sign_gpx(owner, size_bytes, sha256):
-    from django.core import signing
     from uuid import uuid4
+
+    from django.core import signing
     key = f"hiking/{settings.HIKING_OSS_ENV}/uploads/{owner.pk}/{uuid4()}/source.gpx"
     token = signing.dumps([owner.pk, key, size_bytes, sha256], salt=GPX_SALT)
     headers = {"Content-Type": "application/gpx+xml", "Content-Length": str(size_bytes),
@@ -266,10 +222,10 @@ def consume_gpx(owner, token):
         raise APIError("INVALID_GPX_UPLOAD", status_code=422) from exc
     if user_id != owner.pk or not key.startswith(f"hiking/{settings.HIKING_OSS_ENV}/uploads/{owner.pk}/"):
         raise APIError("INVALID_GPX_UPLOAD", status_code=403)
-    bucket = settings.ALIYUN_OSS_BUCKET
-    raw = _read_verified(bucket, key, size, digest)
+    bucket = bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+    raw = read_verified(bucket, key, size, digest)
     try:
-        bucket_for_upload(bucket).delete_object(key)
+        bucket.delete_object(key)
     except oss2.exceptions.OssError:
         pass  # Staging lifecycle handles interrupted or abandoned uploads.
     try:

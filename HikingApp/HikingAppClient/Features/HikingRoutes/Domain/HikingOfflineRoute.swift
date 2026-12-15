@@ -106,6 +106,13 @@ struct HikingOfflineWaypoints: Decodable {
         let category: String
         let description: String?
         let photos: [Photo]
+        var distanceFromStartM: Double?
+
+        var mileage: String? {
+            guard let distance = distanceFromStartM, distance.isFinite, distance >= 0 else { return nil }
+            if distance < 1_000 { return "距起点 " + String(format: "%.0f m", distance) }
+            return "距起点 " + String(format: "%.2f km", distance / 1_000)
+        }
 
         var location: CLLocationCoordinate2D? { HikingGeometry.coordinate([lon, lat]) }
 

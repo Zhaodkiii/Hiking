@@ -131,10 +131,6 @@ final class AppContainer {
                         DestinationAPI(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider)
                     },
                     makeHikingOSSContext: { accountID in
-                        guard let support = try? FileManager.default.url(for: .applicationSupportDirectory,
-                            in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
-                        let storage = support.appendingPathComponent("HikingTracks", isDirectory: true)
-                            .appendingPathComponent(HikingOSSFiles.directoryName, isDirectory: true)
                         let api = HikingOSSBackend(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider)
                         let sourceAccount: () throws -> Int64 = {
                             guard case let .signedIn(activeSession) = sessionStore.state else {
@@ -142,7 +138,7 @@ final class AppContainer {
                             }
                             return activeSession.accountID
                         }
-                        let files = HikingOSSFiles(api: api, root: storage, sourceAccount: { try sourceAccount() })
+                        let files = HikingOSSFiles(api: api, sourceAccount: { try sourceAccount() })
                         return HikingOSSContext(accountID: accountID, files: files, api: api, sourceAccount: sourceAccount)
                     },
                     makeAccountManagementViewModel: {

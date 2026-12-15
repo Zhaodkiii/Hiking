@@ -7,11 +7,42 @@ struct HikingPublicationPhotoChoice: Identifiable {
     let waypointID: UUID?
     let title: String
     let localURL: URL?
-    let activityID: UUID
-    let revision: Int64
-    let fileID: UUID?
-    let size: Int
-    let sha256: String
+    var previewID: UUID?
+    var remote: HikingRoutePublicationPreview.Photo?
+    var segmentID: String?
+    var offsetMM: Int?
+}
+
+extension HikingRoutePublicationPreview {
+    func thumbnailChoices(local: [HikingPublicationPhotoChoice] = []) -> [HikingPublicationPhotoChoice] {
+        let locals = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let names = Dictionary(waypoints.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return photos.enumerated().map { index, item in
+            let name = item.waypointId.flatMap { names[$0] } ?? "活动相册"
+            return .init(id: item.id, waypointID: item.waypointId, title: "\(name) · 照片 \(index + 1)",
+                         localURL: locals[item.id]?.localURL, previewID: sourceRevision == nil ? nil : previewId,
+                         remote: item)
+        }
+    }
+}
+
+/// Signed thumbnails can expire while a review sheet is open. Coalesce link
+/// renewal for simultaneously visible rows; never download a private original.
+@MainActor
+private enum HikingPreviewThumbnails {
+    static let session = HikingOSSFiles.makeTransferSession()
+    static var pending: [String: Task<HikingRoutePublicationPreview, Error>] = [:]
+
+    static func refresh(api: DestinationAPI, preview: UUID, photo: UUID) async throws -> HikingRoutePublicationPreview.Photo {
+        guard let account = api.accountID else { throw DestinationAPIError.signIn }
+        let key = "\(account)/\(preview)"
+        let task = pending[key] ?? Task { try await api.publicationPreview(id: preview) }
+        pending[key] = task
+        defer { pending[key] = nil }
+        let snapshot = try await task.value
+        guard let image = snapshot.photos.first(where: { $0.id == photo }) else { throw DestinationAPIError.response }
+        return image
+    }
 }
 
 struct HikingRoutePublicationReview: View {
@@ -119,13 +150,13 @@ struct HikingPublicationPhotoRow: View {
             .background(.quaternary).clipShape(.rect(cornerRadius: 8))
             .accessibilityLabel(title)
             .accessibilityHidden(!imageOnly)
-            if !imageOnly { VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if failed {
-                    Text("预览暂不可用").font(.caption).foregroundStyle(.secondary)
+            if !imageOnly {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if failed { Text("预览暂不可用").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-        } }
+        }
         .task(id: choice?.id) {
             thumbnail = nil
             failed = false
@@ -135,26 +166,35 @@ struct HikingPublicationPhotoRow: View {
                 return
             }
             do {
-                guard let api, let account = api.accountID, let fileID = choice.fileID else { throw DestinationAPIError.signIn }
-                let backend = HikingOSSBackend(baseURL: api.baseURL, accountID: account, tokens: api.tokens)
-                let links = try await backend.revisionFileLinks(activityID: choice.activityID, revision: choice.revision,
-                                                               fileIDs: [fileID])
-                guard let link = links.first, links.count == 1, link.fileID == choice.fileID,
-                      link.size == choice.size, link.sha256 == choice.sha256,
-                      (1...(15 * 1024 * 1024)).contains(link.size)
-                else { throw HikingOSSFileError.badResponse }
-                let request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
-                let (file, response) = try await URLSession.shared.download(for: request)
-                defer { try? FileManager.default.removeItem(at: file) }
+                guard let api, let preview = choice.previewID, let image = choice.remote else {
+                    throw HikingOSSFileError.unavailable
+                }
+                let decoded: UIImage
+                do {
+                    decoded = try await Self.download(image)
+                } catch HikingOSSFileError.ossStatus(403) {
+                    let fresh = try await HikingPreviewThumbnails.refresh(api: api, preview: preview, photo: choice.id)
+                    decoded = try await Self.download(fresh)
+                }
                 try Task.checkCancellation()
-                try HikingOSSFiles.check(response)
-                try HikingOSSFiles.verify(file, size: link.size, sha256: link.sha256)
-                guard let decoded = await Self.image(at: file) else { throw HikingOSSFileError.unsupportedPhoto }
                 thumbnail = decoded
             } catch {
                 if !Task.isCancelled { failed = true }
             }
         }
+    }
+
+    private static func download(_ item: HikingRoutePublicationPreview.Photo) async throws -> UIImage {
+        guard let url = item.thumbnailUrl, let size = item.thumbnailSize, let digest = item.thumbnailSha256,
+              (1...1_048_576).contains(size) else { throw HikingOSSFileError.unavailable }
+        let request = try HikingOSSFiles.signedRequest(url, method: "GET")
+        let (file, response) = try await HikingPreviewThumbnails.session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Task.checkCancellation()
+        try HikingOSSFiles.check(response)
+        try HikingOSSFiles.verify(file, size: size, sha256: digest)
+        guard let decoded = await image(at: file) else { throw HikingOSSFileError.unsupportedPhoto }
+        return decoded
     }
 
     @concurrent private static func image(at url: URL) async -> UIImage? {
@@ -261,6 +301,43 @@ struct HikingPublicationDestinationPicker: View {
         } catch {
             guard term == query, !Task.isCancelled else { return }
             self.error = error.localizedDescription
+        }
+    }
+}
+
+struct HikingPublicationContents: View {
+    let preview: HikingRoutePublicationPreview
+    let choices: [HikingPublicationPhotoChoice]
+
+    var body: some View {
+        let byID = Dictionary(choices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let grouped = Dictionary(grouping: preview.photos, by: \.waypointId)
+        Section("标记点 · \(preview.waypoints.count)") {
+            ForEach(preview.waypoints) { point in
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(point.name, systemImage: "mappin")
+                    if let note = point.description, !note.isEmpty {
+                        Text(note).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let photos = grouped[point.id] {
+                        ScrollView(.horizontal) {
+                            LazyHStack {
+                                ForEach(photos) { photo in
+                                    HikingPublicationPhotoRow(choice: byID[photo.id], title: point.name, imageOnly: true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if preview.waypoints.isEmpty { Text("没有公开标记点").foregroundStyle(.secondary) }
+        }
+        if let unlinked = grouped[nil] {
+            Section("沿途照片 · \(unlinked.count)") {
+                ForEach(unlinked) { photo in
+                    HikingPublicationPhotoRow(choice: byID[photo.id], title: byID[photo.id]?.title ?? "活动照片")
+                }
+            }
         }
     }
 }

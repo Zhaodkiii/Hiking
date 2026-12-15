@@ -1,20 +1,21 @@
 """Activity revision and change-feed transactions."""
 
-from datetime import datetime, timezone as datetime_timezone
 import hashlib
 import json
-from uuid import UUID, uuid4
+from datetime import UTC, datetime
+from itertools import pairwise
+from uuid import uuid4
 
 from django.core import signing
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import F, OuterRef, Subquery
 from django.utils import timezone
 
 from common.exceptions import APIError
+
 from .models import (
     HikingActivity,
-    HikingActivityDraftItem,
     HikingActivityRevision,
     HikingIdempotencyReceipt,
     HikingRevisionFile,
@@ -27,7 +28,7 @@ class _ActivityJSONEncoder(DjangoJSONEncoder):
     def default(self, value):
         if isinstance(value, datetime):
             # Keep the validated precision in both hashes and immutable snapshots.
-            return value.astimezone(datetime_timezone.utc).isoformat().replace("+00:00", "Z")
+            return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
         return super().default(value)
 
 
@@ -133,23 +134,6 @@ def put_activity(owner, A, payload, key=None):
     return data, not initialized
 
 
-def _active_snapshot(activity, snapshot_id):
-    if activity.revisions.filter(snapshot_uuid=snapshot_id).exists():
-        raise APIError("SNAPSHOT_FINALIZED", status_code=409)
-
-
-def _effective_items(activity, snapshot_id, kind, base):
-    items = {item[f"{kind}_id"]: item.copy() for item in base.get(f"{kind}s", [])}
-    drafts = activity.draft_items.filter(snapshot_uuid=snapshot_id, kind=kind)
-    for draft in drafts:
-        uid = str(draft.object_uuid)
-        if draft.deleted:
-            items.pop(uid, None)
-        else:
-            items[uid] = draft.body
-    return items
-
-
 def _validate_uploaded(activity, file_id, purpose):
     uploads = activity.uploads.filter(
         owner_id=activity.owner_id, file_uuid=file_id, purpose=purpose,
@@ -159,102 +143,6 @@ def _validate_uploaded(activity, file_id, purpose):
     if upload is None:
         raise APIError("FILE_NOT_READY", status_code=422)
     return upload
-
-
-def _put_item(owner, A, object_id, payload, key, kind):
-    _lock_owner(owner)
-    operation = f"{kind}.put"
-    digest = _digest([str(A), str(object_id), payload])
-    replay = _fetch_receipt(owner, operation, key, digest)
-    if replay is not None:
-        return replay
-    activity = _activity(owner, A, lock=True)
-    snapshot_id = payload["snapshot_id"]
-    _active_snapshot(activity, snapshot_id)
-    head = _head(activity)
-    base = head.manifest if head else {}
-    existing = _effective_items(activity, snapshot_id, kind, base).get(str(object_id))
-    previous_draft = activity.draft_items.filter(snapshot_uuid=snapshot_id, object_uuid=object_id, kind=kind).first()
-    version = previous_draft.revision if previous_draft else (existing or {}).get("object_revision", 0)
-    _assert_version(version, payload.get("object_revision", 0))
-    if kind == "attachment":
-        _validate_uploaded(activity, payload["file_id"], HikingUploadSession.Purpose.PHOTO)
-    data = {f"{kind}_id": str(object_id), "snapshot_id": str(snapshot_id), "object_revision": version + 1}
-    body = _normalized({**payload, **data})
-    body.pop("snapshot_id", None)
-    _write_draft(activity, snapshot_id, object_id, kind, body, version + 1)
-    _receipt(owner, operation, key, digest, data)
-    return data
-
-
-def _write_draft(activity, snapshot_id, item_id, kind, body, revision, deleted=False):
-    activity.draft_items.update_or_create(
-        snapshot_uuid=snapshot_id, object_uuid=item_id, kind=kind,
-        defaults={"body": body, "revision": revision, "deleted": deleted},
-    )
-
-
-@transaction.atomic
-def put_waypoint(owner, A, object_id, payload, key):
-    return _put_item(owner, A, object_id, payload, key, "waypoint")
-
-
-@transaction.atomic
-def put_attachment(owner, A, object_id, payload, key):
-    return _put_item(owner, A, object_id, payload, key, "attachment")
-
-
-def _delete_item(owner, A, object_id, snapshot_id, object_revision, key, kind, photos_action=None):
-    _lock_owner(owner)
-    operation = f"{kind}.delete"
-    digest = _digest([str(A), str(object_id), str(snapshot_id), object_revision, photos_action])
-    replay = _fetch_receipt(owner, operation, key, digest)
-    if replay is not None:
-        return
-    activity = _activity(owner, A, lock=True)
-    _active_snapshot(activity, snapshot_id)
-    head = _head(activity)
-    base = head.manifest if head else {}
-    item = _effective_items(activity, snapshot_id, kind, base).get(str(object_id))
-    if item is None:
-        raise APIError("OBJECT_NOT_FOUND", status_code=404)
-    _assert_version(item["object_revision"], object_revision)
-    if kind == "waypoint":
-        for attachment in _effective_items(activity, snapshot_id, "attachment", base).values():
-            if attachment.get("waypoint_id") != str(object_id):
-                continue
-            if photos_action not in {"keep_in_album", "remove"}:
-                raise APIError("PHOTOS_ACTION_REQUIRED", status_code=422)
-            attachment = {
-                **attachment, "role": "activity_photo", "waypoint_id": None,
-                "object_revision": attachment["object_revision"] + 1,
-            }
-            _write_draft(
-                activity, snapshot_id, UUID(attachment["attachment_id"]), "attachment", attachment,
-                attachment["object_revision"], deleted=photos_action == "remove",
-            )
-    _write_draft(activity, snapshot_id, object_id, kind, item, object_revision + 1, deleted=True)
-    _receipt(owner, operation, key, digest, {})
-
-
-@transaction.atomic
-def delete_waypoint(owner, A, object_id, snapshot_id, object_revision, key, photos_action=None):
-    _delete_item(owner, A, object_id, snapshot_id, object_revision, key, "waypoint", photos_action)
-
-
-@transaction.atomic
-def delete_attachment(owner, A, object_id, snapshot_id, object_revision, key):
-    _delete_item(owner, A, object_id, snapshot_id, object_revision, key, "attachment")
-
-
-def _resolve_items(activity, payload, base, kind):
-    items = _effective_items(activity, payload["snapshot_id"], kind, base)
-    ids = [str(value) for value in payload.get(f"{kind}_ids", [])]
-    if len(set(ids)) != len(ids):
-        raise APIError("DUPLICATE_SNAPSHOT_OBJECT", status_code=422)
-    if any(uid not in items for uid in ids):
-        raise APIError("SNAPSHOT_OBJECT_NOT_FOUND", status_code=422)
-    return [items[uid] for uid in ids]
 
 
 def _validate_body(activity, payload):
@@ -269,7 +157,7 @@ def _validate_body(activity, payload):
     if activity.status == "finished" and (status != "finished" or ended != activity.ended_at):
         raise APIError("ACTIVITY_ALREADY_FINISHED", status_code=409)
     events = payload.get("events", [])
-    if any(left["time"] > right["time"] for left, right in zip(events, events[1:])):
+    if any(left["time"] > right["time"] for left, right in pairwise(events)):
         raise APIError("INVALID_EVENT_ORDER", status_code=422)
     if payload.get("review") is not None and status != "finished":
         raise APIError("ACTIVITY_NOT_FINISHED", status_code=422)
@@ -341,26 +229,12 @@ def _advance(state):
     return state.change_cursor
 
 
-@transaction.atomic
-def commit_revision(owner, A, payload, key):
-    state = _lock_owner(owner)
-    digest = _digest([str(A), payload])
-    replay = _fetch_receipt(owner, "activity.commit", key, digest)
-    if replay is not None:
-        return replay
-    activity = _activity(owner, A, lock=True)
-    if not activity.started_at:
-        raise APIError("ACTIVITY_METADATA_REQUIRED", status_code=422)
-    snapshot_id = payload["snapshot_id"]
-    existing = activity.revisions.filter(snapshot_uuid=snapshot_id).first()
-    if existing is not None:
-        if existing.request_hash != digest:
-            raise APIError("SNAPSHOT_CONFLICT", status_code=409)
-        data = _revision_response(existing)
-        _receipt(owner, "activity.commit", key, digest, data)
-        return data
-
-    _assert_version(activity.sync_revision, payload["base_revision"])
+def finalize_snapshot(state, activity, snapshot, payload, attachments):
+    """Materialize the registered inventory under the caller's owner and activity locks."""
+    waypoints = snapshot.manifest["waypoints"]
+    owner = snapshot.owner
+    snapshot_id = snapshot.snapshot_uuid
+    _assert_version(activity.sync_revision, snapshot.base_revision)
     _validate_body(activity, payload)
     if "destination_assignment" in payload:
         from hiking_routes.models import Destination
@@ -371,10 +245,6 @@ def commit_revision(owner, A, payload, key):
         activity.destination_assignment = payload["destination_assignment"]
         activity.assignment_boundary_id = None
     head = _head(activity)
-    base = head.manifest if head else {}
-    waypoints = _resolve_items(activity, payload, base, "waypoint")
-    attachments = _resolve_items(activity, payload, base, "attachment")
-    _validate_review(payload.get("review"), attachments)
     track, photos = _collect_uploads(activity, payload, waypoints, attachments)
     if track and (not head or head.track_upload_id != track.pk) and track.processed_metadata.get(
             "place_profile") and "track_endpoints" not in payload:
@@ -390,7 +260,7 @@ def commit_revision(owner, A, payload, key):
     revision = HikingActivityRevision.objects.create(
         activity=activity, owner=owner, revision=activity.sync_revision + 1, base_revision=activity.sync_revision,
         snapshot_uuid=snapshot_id, change_cursor=_advance(state), kind="upsert", manifest=manifest,
-        manifest_hash=_digest(manifest), request_hash=digest, track_upload=track,
+        manifest_hash=_digest(manifest), track_upload=track,
     )
     file_uploads = [HikingRevisionFile(revision=revision, upload=upload) for upload in photos]
     if track is not None:
@@ -402,11 +272,11 @@ def commit_revision(owner, A, payload, key):
     activity.save(update_fields=["status", "ended_at", "sync_revision", "updated_at",
                                  "destination_id", "destination_assignment", "assignment_boundary_id"])
     from hiking_routes.publication_jobs import invalidate_activity
-    invalidate_activity(activity.pk)
-    activity.draft_items.filter(snapshot_uuid=snapshot_id).delete()
-    data = _revision_response(revision)
-    _receipt(owner, "activity.commit", key, digest, data)
-    return data
+    activity.pending_snapshots.filter(state__in=("pending", "blocked")).exclude(pk=snapshot.pk).update(
+        state="conflict", error_code="SOURCE_CHANGED", token=None, updated_at=timezone.now(),
+    )
+    invalidate_activity(activity.pk, snapshot_id=snapshot_id)
+    return revision
 
 
 @transaction.atomic
@@ -447,7 +317,7 @@ def set_activity_destination(owner, A, payload, key):
             activity=activity, owner=owner, revision=activity.sync_revision + 1,
             base_revision=activity.sync_revision, snapshot_uuid=snapshot_id,
             change_cursor=_advance(state), kind="upsert", manifest=manifest,
-            manifest_hash=_digest(manifest), request_hash=digest, track_upload=head.track_upload,
+            manifest_hash=_digest(manifest), track_upload=head.track_upload,
         )
         HikingRevisionFile.objects.bulk_create([
             HikingRevisionFile(revision=revision, upload_id=upload_id)
@@ -461,6 +331,9 @@ def set_activity_destination(owner, A, payload, key):
             "destination_id", "assignment_boundary_id", "destination_assignment", "sync_revision", "updated_at",
         ])
         from hiking_routes.publication_jobs import invalidate_activity
+        activity.pending_snapshots.filter(state__in=("pending", "blocked")).update(
+            state="conflict", error_code="SOURCE_CHANGED", token=None, updated_at=timezone.now(),
+        )
         invalidate_activity(activity.pk)
         data = _revision_detail(revision)
 
@@ -493,11 +366,13 @@ def delete_activity(owner, A, base_revision, key):
     })
     HikingActivityRevision.objects.create(
         activity=activity, owner=owner, revision=activity.sync_revision, base_revision=base_revision,
-        change_cursor=_advance(state), kind="delete", manifest=data, manifest_hash=_digest(data), request_hash=digest,
+        change_cursor=_advance(state), kind="delete", manifest=data, manifest_hash=_digest(data),
     )
     from hiking_routes.publication_jobs import invalidate_activity
+    activity.pending_snapshots.filter(state__in=("pending", "blocked")).update(
+        state="conflict", error_code="ACTIVITY_DELETED", token=None, updated_at=timezone.now(),
+    )
     invalidate_activity(activity.pk, deleted=True)
-    activity.draft_items.all().delete()
     _receipt(owner, "activity.delete", key, digest, data)
     return data
 
@@ -508,10 +383,6 @@ def _visible_revision(owner, A, **lookup):
     if row is None:
         raise APIError("REVISION_NOT_FOUND", status_code=404)
     return row
-
-
-def get_revision_by_snapshot(owner, A, S):
-    return _revision_response(_visible_revision(owner, A, snapshot_uuid=S))
 
 
 def _revision_detail(revision):
@@ -528,9 +399,13 @@ def get_revision(owner, A, revision):
     return _revision_detail(_visible_revision(owner, A, revision=revision))
 
 
-def allowed_revision_file_ids(owner, A, revision):
-    row = _visible_revision(owner, A, revision=revision)
-    return set(row.revision_files.values_list("upload__file_uuid", flat=True))
+def revision_files(owner, activity_id, revision, file_ids):
+    return HikingUploadSession.objects.filter(
+        owner=owner, activity__owner=owner, activity__uuid=activity_id, activity__deleted_at=None,
+        file__user=owner, file__is_deleted=False, file_uuid__in=file_ids,
+        hikingrevisionfile__revision__activity_id=F("activity_id"),
+        hikingrevisionfile__revision__revision=revision, hikingrevisionfile__revision__kind="upsert",
+    )
 
 
 def _watermark(owner):

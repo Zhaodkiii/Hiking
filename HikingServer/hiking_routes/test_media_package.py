@@ -8,7 +8,8 @@ import oss2
 from django.test import SimpleTestCase, override_settings
 
 from common.exceptions import APIError
-from .publication_files import create_package, _write
+
+from .publication_files import _write, create_package
 
 
 class Bucket:
@@ -39,8 +40,8 @@ class MediaPackageTests(SimpleTestCase):
         asset = uuid4()
         def variant(name):
             digest = hashlib.sha256(f"{index}{name}".encode()).hexdigest()
-            return dict(bucket="test", size=312987, sha256=digest,
-                        final_key=f"hiking/test/media/99/{asset}/v1/{digest}/{name}.jpg")
+            return {"bucket": "test", "size": 312987, "sha256": digest,
+                        "final_key": f"hiking/test/media/99/{asset}/v1/{digest}/{name}.jpg"}
         return self.waypoint if index % 2 else None, variant("display"), variant("thumb")
 
     def package(self, photos):

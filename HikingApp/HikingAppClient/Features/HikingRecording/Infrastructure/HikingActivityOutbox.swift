@@ -162,14 +162,6 @@ extension HikingTrackStore {
             guard owner == ownerID else { throw HikingOSSFileError.anotherAccount }
             return
         }
-        // The old file-only backup had its own on-device owner record.
-        let claimed = directory.appendingPathComponent(HikingOSSFiles.directoryName)
-            .appendingPathComponent(UUID(uuidString: recordID)?.uuidString ?? recordID)
-            .appendingPathComponent("owner")
-        if FileManager.default.fileExists(atPath: claimed.path),
-           try String(contentsOf: claimed, encoding: .utf8) != String(ownerID) {
-            throw HikingOSSFileError.anotherAccount
-        }
         try execute("INSERT INTO hike_sync_activity(hike_id,owner_id,local_revision) VALUES(?,?,1)",
                     [.text(recordID), .text(String(ownerID))])
     }

@@ -10,7 +10,6 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q
-from django.utils.module_loading import import_string
 from django.utils.timezone import now
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -132,14 +131,9 @@ def operation(asset, revision, issue=False):
         upload_id=str(asset.pk),
         state=asset.state,
         revision=str(revision),
-        reason_code="REVIEW_REJECTED"
-        if asset.state == "rejected"
-        and asset.reason in {"SPAM", "OTHER", "INAPPROPRIATE", "IMPERSONATION"}
-        else (
-            None
-            if asset.state in {"active", "removed", "cancelled"}
-            else asset.reason or None
-        ),
+        reason_code=asset.reason or None
+        if asset.state in ("rejected", "expired")
+        else None,
         expires_at=asset.expires_at,
         retry_after_seconds=5,
     )
@@ -256,12 +250,10 @@ def finish(asset, expected, state, actor=None, reason="", images=None):
         state, reason = "expired", "UPLOAD_EXPIRED"
     elif not eligible(p.user):
         state, reason = "cancelled", "ACCOUNT_UNAVAILABLE"
-    if images and state in ("active", "reviewing"):
+    if images and state == "active":
         for variant, image in images.items():
             register(asset, variant, len(image))
     transition(asset, state, actor, reason)
-    if state == "reviewing":
-        return
     if state == "active":
         if p.current_id:
             transition(p.current, "retired")
@@ -278,15 +270,6 @@ def process(pk):
         return
     try:
         images = variants(asset)
-        manual = settings.AVATAR_REVIEWER == "manual"
-        if not manual:
-            decision = import_string(settings.AVATAR_REVIEWER)(
-                image=images["s512"], text=""
-            )
-            if decision is False:
-                raise Problem("REVIEW_REJECTED")
-            if decision is not True:
-                raise RuntimeError("review unavailable")
         # Never serve private candidates until both objects exist and publication wins the lock.
         for name, data in images.items():
             bucket().put_object(
@@ -298,13 +281,24 @@ def process(pk):
                     "Cache-Control": "private, no-store",
                 },
             )
-        finish(asset, "verifying", "reviewing" if manual else "active", images=images)
+        finish(asset, "verifying", "active", images=images)
     except Problem as exc:
         finish(asset, "verifying", "rejected", reason=exc.code)
 
 
+def publish_legacy_avatars():
+    # The previous worker entered this state only after validation and both private writes.
+    # finish rechecks ownership, expiry, pending pointer and account eligibility under lock.
+    for asset in AvatarAsset.objects.filter(state="reviewing", user__isnull=False)[
+        :200
+    ]:
+        finish(asset, "reviewing", "active")
+
+
 def maintenance():
     from .tasks import verify_avatar
+
+    publish_legacy_avatars()
 
     for a in AvatarAsset.objects.filter(state__in=PENDING, expires_at__lte=now())[:200]:
         finish(a, a.state, "expired", reason="UPLOAD_EXPIRED")

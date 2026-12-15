@@ -316,6 +316,16 @@ extension HikingTrackStore {
                 ON CONFLICT(hike) DO UPDATE SET payload=excluded.payload
                 """, [.text(recordID), .text(albumJSON)])
             try recordCloudBinding(revision, owner: owner, recordID: recordID)
+            // Imported originals already belong to the verified remote revision.
+            // An album edit must not enqueue unchanged restored photos again.
+            try execute("DELETE FROM hike_photo_transfer WHERE hike=?", [.text(recordID)])
+            for photo in revision.attachments {
+                try execute("""
+                    INSERT INTO hike_photo_transfer(hike,photo_id,waypoint,file_id,sha256)
+                    VALUES(?,?,?,?,?)
+                    """, [.text(recordID), .text(photo.id.uuidString), .number(photo.role == "waypoint_photo" ? 1 : 0),
+                          .text(photo.fileID.uuidString), .text(photo.sha256)])
+            }
             try execute("DELETE FROM hike_cloud_restore_blocked WHERE owner_id=? AND activity_id=? AND revision<=?",
                         [.text(String(owner)), .text(revision.activityID.uuidString), .text(String(revision.serverRevision))])
             try setRemoteSyncWritesSuspended(false)

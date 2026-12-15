@@ -8,36 +8,43 @@ final class HikingPhotoUploader {
     private let context: HikingOSSContext
     private let store: HikingTrackStore
     private let monitor = NWPathMonitor()
-    private var connected = true
+    private var connected = false
     private var usesWiFi = false
     private var scheduled: Task<Void, Never>?
     private var transfers: [UUID: Task<Void, Never>] = [:]
+    private var running: [UUID: HikingPhotoTransfer] = [:]
     private var reconciling: Task<Void, Never>?
     private var stopped = false
     private let canSyncAll: () -> Bool
     private let wifiOnly: () -> Bool
     private let changed: () -> Void
     private let wake: () -> Void
+    private let completed: () async -> Void
+    var offline: Bool { !connected }
     var waitingForNetwork: Bool { !connected || (wifiOnly() && !usesWiFi) }
 
     init(context: HikingOSSContext, store: HikingTrackStore, canSyncAll: @escaping () -> Bool,
-         wifiOnly: @escaping () -> Bool, changed: @escaping () -> Void, wake: @escaping () -> Void) {
+         wifiOnly: @escaping () -> Bool, changed: @escaping () -> Void, wake: @escaping () -> Void,
+         completed: @escaping () async -> Void) {
         self.context = context
         self.store = store
         self.canSyncAll = canSyncAll
         self.wifiOnly = wifiOnly
         self.changed = changed
         self.wake = wake
+        self.completed = completed
         monitor.pathUpdateHandler = { [weak self] path in
             let satisfied = path.status == .satisfied
             let wifi = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
-            Task { @MainActor in
-                guard let self, !stopped else { return }
-                let wasWaiting = waitingForNetwork
-                connected = satisfied
-                usesWiFi = wifi
-                changed()
-                if wasWaiting && !waitingForNetwork { drain(ignoreBackoff: true); wake() }
+            Task { @MainActor [weak self] in
+                guard let self, !self.stopped else { return }
+                let wasOffline = self.offline
+                let wasWaiting = self.waitingForNetwork
+                self.connected = satisfied
+                self.usesWiFi = wifi
+                self.changed()
+                if wasWaiting && !self.waitingForNetwork { self.drain(ignoreBackoff: true) }
+                if wasOffline && satisfied { self.wake() }
             }
         }
         monitor.start(queue: DispatchQueue(label: "hiking.photo.path"))
@@ -50,9 +57,12 @@ final class HikingPhotoUploader {
         }
     }
 
+    func uploading(_ id: UUID) -> Bool { transfers[id] != nil }
+
     func stop() {
         stopped = true
         monitor.cancel()
+        HikingBackgroundPhotos.shared.endBackgroundBudget()
         reconciling?.cancel()
         cancelTransfers()
     }
@@ -62,19 +72,20 @@ final class HikingPhotoUploader {
         for transfer in transfers.values { transfer.cancel() }
     }
 
-    private func pending() throws -> [HikingPhotoTransfer] {
+    private func pending(runnable: Bool = false) throws -> [HikingPhotoTransfer] {
         guard try context.sourceAccount() == context.accountID else { throw HikingOSSFileError.accountChanged }
-        let all = canSyncAll()
-        let authorized = try store.publicationSyncIDs(owner: context.accountID)
-        return try store.photoTransfers(owner: context.accountID, pendingOnly: true)
-            .filter { all || authorized.contains($0.activity) }
+        return try store.photoTransfers(owner: context.accountID, pendingOnly: true, runnable: runnable, consentOnly: !canSyncAll())
     }
 
     func drain(ignoreBackoff: Bool = false) {
-        guard !stopped, let work = try? pending() else { return }
+        guard !stopped, let work = try? pending(runnable: true) else { return }
         scheduled?.cancel()
-        let wanted = Set(work.map(\.id))
-        for (id, task) in transfers where !wanted.contains(id) { task.cancel() }
+        for (id, item) in running {
+            if (try? store.isPending(item, owner: context.accountID)) == false ||
+                (!canSyncAll() && (try? store.publicationSyncIDs(owner: context.accountID).contains(item.activity)) != true) {
+                transfers[id]?.cancel()
+            }
+        }
         guard !waitingForNetwork else { return }
         var next: Date?
         for item in work where !item.blocked && transfers[item.id] == nil {
@@ -83,16 +94,20 @@ final class HikingPhotoUploader {
                 continue
             }
             guard transfers.count < 2 else { break }
+            running[item.id] = item
             transfers[item.id] = Task { [weak self] in
                 guard let self else { return }
                 await send(item)
                 transfers[item.id] = nil
+                running[item.id] = nil
                 if !stopped {
                     changed()
                     drain()
-                    if (try? store.photoTransfers(owner: context.accountID, activity: item.activity, pendingOnly: true).isEmpty) == true {
-                        wake()
+                    if (try? store.hasPendingPhotos(owner: context.accountID, activity: item.activity)) == false,
+                       (try? store.syncActivityState(recordID: item.activity)?.isPending) == true {
+                        await completed()
                     }
+                    if transfers.isEmpty { HikingBackgroundPhotos.shared.endBackgroundBudget() }
                 }
             }
         }
@@ -115,23 +130,28 @@ final class HikingPhotoUploader {
             }
         }
         do {
-            let file = try await context.files.uploadPhoto(transfer, owner: owner, wifiOnly: wifiOnly(), prepared: {
+            let fileID = try await context.files.uploadPhoto(transfer, owner: owner, wifiOnly: wifiOnly(), prepared: {
                 try self.store.rememberDigest($0, for: transfer, owner: owner)
             }, validate: validate)
             try validate()
-            try store.acknowledgePhoto(transfer, owner: owner, fileID: file.fileID)
+            try store.acknowledgePhoto(transfer, owner: owner, fileID: fileID)
         } catch {
             guard (try? validate()) != nil, !waitingForNetwork else { return }
             let blocked: Bool
             switch error {
+            case HikingOSSFileError.invalidStagingObject:
+                // A damaged staging copy is replaceable. Re-probe the same
+                // upload before the next PUT, keeping confirmed photos intact.
+                blocked = transfer.attempts >= 2
             case HikingOSSFileError.corruptFile, HikingOSSFileError.unsupportedPhoto,
-                 HikingOSSFileError.invalidStagingObject, HikingOSSFileError.apiStatus(422),
+                 HikingOSSFileError.apiStatus(422),
                  HikingOSSFileError.apiStatus(409), HikingOSSFileError.anotherAccount:
                 blocked = true
             default:
                 blocked = !FileManager.default.fileExists(atPath: transfer.file.path)
             }
-            try? store.failPhoto(transfer, owner: owner, blocked: blocked)
+            try? store.failPhoto(transfer, owner: owner, blocked: blocked,
+                                 retryAfter: (error as? HikingOSSFileError)?.retryDelay)
         }
     }
 }

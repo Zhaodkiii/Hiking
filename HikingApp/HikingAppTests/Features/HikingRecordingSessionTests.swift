@@ -1,3 +1,4 @@
+import UIKit
 import CoreLocation
 import XCTest
 import SwiftUI
@@ -220,6 +221,30 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: -1), at: now))
     }
 
+    @MainActor func testUnlocatedPhotoSavedDuringPauseStaysInAlbumWithoutCreatingMarker() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        session.start()
+        session.pause()
+        var wakes = 0
+        session.livePhotoDidSave = { wakes += 1 }
+        let photo = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+            .image { _ in }.jpegData(compressionQuality: 0.8))
+        try await session.saveUnlocatedPhoto(photo)
+        XCTAssertEqual(session.phase, .paused)
+        XCTAssertTrue(session.waypoints.isEmpty)
+        XCTAssertEqual(wakes, 1)
+        let id = try XCTUnwrap(session.unlocatedPhotoID)
+        let thumbnail = try XCTUnwrap(session.unlocatedPhotoThumbnail)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: thumbnail.path))
+        let record = try XCTUnwrap(session.finish())
+        let restored = try HikingTrackStore(directory: directory)
+        XCTAssertEqual(try restored.album(for: record.id).photoIDs, [id])
+        XCTAssertEqual(try restored.unclaimedPhotoCount(record.id), 1)
+        XCTAssertTrue(try restored.waypoints(for: record.id).isEmpty)
+    }
+
     @MainActor func testWaypointRecoveryPhotosAndDeletion() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -228,13 +253,18 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         let location = CLLocation(coordinate: coordinate, altitude: 800, horizontalAccuracy: 3, verticalAccuracy: 4,
                                   timestamp: .now.addingTimeInterval(-180))
         let photo = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAWQAAAAASUVORK5CYII="))
+        var photoWakeCount = 0
+        session.livePhotoDidSave = { photoWakeCount += 1 }
         XCTAssertThrowsError(try session.addWaypoint(title: "山脊", note: "", symbol: "flag", location: location, photo: nil))
         session.start()
         XCTAssertThrowsError(try session.addWaypoint(title: "坏照片", note: "", symbol: "", location: location, photo: Data([0])))
         XCTAssertTrue(session.waypoints.isEmpty)
+        XCTAssertEqual(photoWakeCount, 0)
         try session.addWaypoint(title: " 山脊 ", note: "西侧岔口", symbol: "flag.fill", location: location, photo: photo)
+        XCTAssertEqual(photoWakeCount, 1, "The transfer queue wakes immediately, before pause or finish")
         session.pause()
         try session.addWaypoint(title: "水源", note: "", symbol: "drop", location: location, photo: nil)
+        XCTAssertEqual(photoWakeCount, 1, "No duplicate photo transfer on a plain marker")
         let restored = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
         XCTAssertEqual(restored.waypoints.map(\.title), ["山脊", "水源"])
         let marker = try XCTUnwrap(restored.waypoints.first)

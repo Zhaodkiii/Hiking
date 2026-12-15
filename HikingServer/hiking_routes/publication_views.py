@@ -1,6 +1,8 @@
+from django.core import signing
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.response import Response
 
 from backoffice.audit import write_audit_log
@@ -8,9 +10,22 @@ from common.exceptions import APIError
 from common.response import success_response
 from hiking_records.views import PrivateJSONView
 
-from . import publication, publication_files, publication_jobs as jobs
-from .models import Route, RouteFavorite, UserRoutePreview, RoutePublicationJob, RoutePublicationRequest
-from .publication_inputs import OwnedRouteInput, RouteWithdrawalInput, UserRoutePreviewInput, UserRoutePublicationInput
+from . import publication, publication_files
+from . import publication_jobs as jobs
+from .models import (
+    Route,
+    RouteFavorite,
+    RoutePublicationJob,
+    RoutePublicationRequest,
+    UserRoutePreview,
+)
+from .publication_inputs import (
+    OwnedRouteInput,
+    RouteWithdrawalInput,
+    UserRoutePreviewInput,
+    UserRoutePublicationInput,
+    VersionFileLinksInput,
+)
 from .serializers import ListInput
 from .services import published_routes, route_data
 from .views import ManagementJSONView, PublicJSONView, page, validated
@@ -44,7 +59,7 @@ class RoutePreviews(PrivateJSONView):
         filters = validated(ListInput, request.query_params)
         items, cursor = page(request, rows, {**filters, "owner": str(request.user.pk)})
         return success_response({
-            "items": [publication.preview_data(item) for item in items], "next_cursor": cursor,
+            "items": [publication.preview_data(item, thumbnails=False) for item in items], "next_cursor": cursor,
         })
 
     def post(self, request, preview_id=None):
@@ -54,8 +69,35 @@ class RoutePreviews(PrivateJSONView):
         return success_response(publication.preview_data(preview), status_code=201)
 
 
+def _job_page(rows, filters, owner_id, active):
+    # Offset paging can skip an outstanding job when the previous page finishes.
+    scope = [owner_id, str(filters.get("activity_id", "")), active]
+    salt = "hiking.publication.jobs"
+    if cursor := filters.get("cursor"):
+        try:
+            token = signing.loads(cursor, salt=salt, max_age=3600)
+            if token["scope"] != scope:
+                raise signing.BadSignature
+            updated = parse_datetime(token["time"])
+            rows = rows.filter(Q(updated_at__lt=updated) | Q(updated_at=updated, pk__lt=token["id"]))
+        except signing.BadSignature as exc:
+            raise APIError("INVALID_CURSOR", status_code=400) from exc
+    limit = filters["limit"]
+    items = list(rows.order_by("-updated_at", "-id")[:limit + 1])
+    if len(items) <= limit:
+        return items, None
+    last = items[limit - 1]
+    return items[:limit], signing.dumps(
+        {"scope": scope, "time": last.updated_at.isoformat(), "id": last.pk}, salt=salt,
+    )
+
+
 class RoutePublications(PrivateJSONView):
     def post(self, request):
+        if "snapshot_id" in request.data:
+            from .snapshot_publication import SnapshotPublicationInput, accept_snapshot
+            job = accept_snapshot(request.user, validated(SnapshotPublicationInput, request.data), _key(request))
+            return success_response(jobs.job_data(job), status_code=202 if job.state in jobs.EXECUTABLE else 200)
         values = validated(UserRoutePublicationInput, request.data)
         preview = get_object_or_404(UserRoutePreview, owner=request.user, uuid=values["preview_id"])
         key = _key(request)
@@ -64,7 +106,7 @@ class RoutePublications(PrivateJSONView):
             return success_response(jobs.job_data(job), status_code=202 if job.state in jobs.EXECUTABLE else 200)
         if RoutePublicationRequest.objects.filter(owner=request.user, key_digest=publication.fingerprint(key)).exists():
             raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
-        data = publication.publish_preview(request.user, preview.uuid, key)
+        data = publication.publish_gpx_preview(request.user, preview.uuid, key)
         return success_response(data, status_code=201)
 
 
@@ -76,8 +118,7 @@ class RoutePublications(PrivateJSONView):
         active = request.query_params.get("active") in ("1", "true")
         if active:
             rows = rows.filter(state__in=jobs.ACTIVE)
-        scope = {k: str(v) if k.endswith("_id") else v for k, v in filters.items()}
-        items, cursor = page(request, rows.order_by("-id"), {**scope, "owner": str(request.user.pk), "active": active})
+        items, cursor = _job_page(rows, filters, request.user.pk, active)
         return success_response({"items": [jobs.job_data(job) for job in items], "next_cursor": cursor})
 
 
@@ -90,8 +131,8 @@ class PublicationDetail(PrivateJSONView):
 
 class PublicationCancel(PrivateJSONView):
     def post(self, request, job_id=None):
-        jobs.cancel(request.user, job_id=job_id, key=_key(request) if not job_id else None)
-        return Response(status=204)
+        task = jobs.cancel(request.user, job_id=job_id, key=_key(request) if not job_id else None)
+        return success_response(jobs.job_data(task)) if task else Response(status=204)
 
 
 class RouteWithdraw(PrivateJSONView):
@@ -179,8 +220,7 @@ class OfflineManifest(PublicJSONView):
     def get(self, request, route_id, version_no):
         version = publication_files.version_for_download(route_id, version_no)
         asset = publication_files.get_manifest_file(version)
-        # Legacy bundle generation may take time, so check that operators have
-        # not changed visibility during that work before signing anything.
+        # Recheck visibility after generating the offline package.
         publication_files.version_for_download(route_id, version_no)
         signed = publication_files.sign_file(asset)
         signed["manifest_file_id"] = signed.pop("file_id")
@@ -190,3 +230,16 @@ class OfflineManifest(PublicJSONView):
         response = super().finalize_response(request, response, *args, **kwargs)
         response["Cache-Control"] = "private, no-store"
         return response
+
+
+class VersionFileLinks(PublicJSONView):
+    def post(self, request, version_id):
+        values = validated(VersionFileLinksInput, request.data)
+        version = get_object_or_404(publication_files.visible_versions(), uuid=version_id)
+        links = publication_files.version_links(version, values["file_ids"])
+        return success_response({"files": links})
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        result = super().finalize_response(request, response, *args, **kwargs)
+        result["Cache-Control"] = "private, no-store"
+        return result

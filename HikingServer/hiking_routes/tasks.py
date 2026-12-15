@@ -1,4 +1,5 @@
 from celery import shared_task
+
 from .place_index import drain
 
 
@@ -23,8 +24,12 @@ def execute_publication(job_id):
 def recover_publications():
     """Re-enqueue stranded rows after broker loss, worker death or a delayed retry."""
     from django.utils import timezone
-    from hiking_records.photo_assets import HikingPhotoAsset, RUNNABLE
-    from .publication_jobs import RoutePublicationJob, EXECUTABLE
+
+    from hiking_records.photo_assets import RUNNABLE, HikingPhotoAsset
+    from hiking_records.tasks import recover_pending_snapshots
+
+    from .publication_jobs import EXECUTABLE, RoutePublicationJob
+    recover_pending_snapshots()
     for model, states, task in (
         (HikingPhotoAsset, RUNNABLE, prepare_photo),
         (RoutePublicationJob, EXECUTABLE, execute_publication),
@@ -32,3 +37,11 @@ def recover_publications():
         rows = model.objects.filter(state__in=states, next_at__lte=timezone.now()).order_by("next_at")
         for pk in rows.values_list("pk", flat=True)[:100]:
             task.delay(pk)
+
+
+@shared_task(ignore_result=True)
+def clean_deleted_activity_media():
+    from hiking_records.photo_assets import collect_unreferenced_photos
+    from hiking_records.tasks import audit_stale_uploads
+    audit_stale_uploads()
+    collect_unreferenced_photos()

@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
+
 from hiking_routes.geo_store import GeoJSONField
 
 
@@ -87,7 +88,6 @@ class HikingActivityRevision(models.Model):
     kind = models.CharField(max_length=8, choices=[("upsert", "Upsert"), ("delete", "Delete")])
     manifest = models.JSONField()
     manifest_hash = models.CharField(max_length=64)
-    request_hash = models.CharField(max_length=64)
     track_upload = models.ForeignKey(HikingUploadSession, on_delete=models.RESTRICT, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -111,24 +111,6 @@ class HikingRevisionFile(models.Model):
         db_table = "hiking_revision_file"
         constraints = [
             models.UniqueConstraint(fields=["revision", "upload"], name="hiking_unique_revision_file"),
-        ]
-
-
-class HikingActivityDraftItem(models.Model):
-    activity = models.ForeignKey(HikingActivity, on_delete=models.CASCADE, related_name="draft_items")
-    snapshot_uuid = models.UUIDField()
-    object_uuid = models.UUIDField()
-    kind = models.CharField(max_length=10, choices=[("waypoint", "Waypoint"), ("attachment", "Attachment")])
-    revision = models.PositiveIntegerField()
-    body = models.JSONField(default=dict)
-    deleted = models.BooleanField(default=False)
-
-    class Meta:
-        db_table = "hiking_activity_draft_item"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["activity", "snapshot_uuid", "kind", "object_uuid"], name="hiking_unique_draft_object",
-            ),
         ]
 
 
@@ -162,3 +144,30 @@ class HikingPhotoAsset(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["state", "next_at"], name="hike_photo_asset_due")]
+
+
+class PendingActivitySnapshot(models.Model):
+    """An immutable private manifest, hidden from the change feed until every file is verified."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    activity = models.ForeignKey(HikingActivity, on_delete=models.CASCADE, related_name="pending_snapshots")
+    snapshot_uuid = models.UUIDField()
+    base_revision = models.PositiveIntegerField()
+    request_hash = models.CharField(max_length=64)
+    manifest = models.JSONField()
+    state = models.CharField(max_length=16, default="pending")
+    revision = models.OneToOneField(HikingActivityRevision, null=True, on_delete=models.CASCADE)
+    ready_count = models.PositiveIntegerField(default=0)
+    total_count = models.PositiveIntegerField(default=0)
+    probe_offset = models.PositiveIntegerField(default=0)
+    error_code = models.CharField(max_length=64, blank=True)
+    token = models.UUIDField(null=True)
+    next_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["activity", "snapshot_uuid"], name="hike_pending_snapshot_unique"),
+        ]
+        indexes = [models.Index(fields=["state", "next_at"], name="hike_pending_due")]

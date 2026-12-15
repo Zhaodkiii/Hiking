@@ -115,7 +115,7 @@ final class HikingOfflineRouteStore: ObservableObject {
         active[job] = Progress(bytes: completed, total: prepared.downloadBytes)
         for start in stride(from: 0, to: missing.count, by: 24) {
             let batch = missing[start..<min(start + 24, missing.count)]
-            let links = try await api.offlineFileLinks(routeID: route.id, version: route.versionNo, fileIDs: batch.map(\.id))
+            let links = try await api.offlineFileLinks(versionID: route.versionId, fileIDs: batch.map(\.id))
             var byID: [UUID: HikingOfflineFileLink] = [:]
             for link in links {
                 guard byID.updateValue(link, forKey: link.fileId) == nil else {
@@ -229,7 +229,7 @@ final class HikingOfflineRouteStore: ObservableObject {
             }
             try? FileManager.default.removeItem(at: temp)
             if attempt == 0, let http = response as? HTTPURLResponse, [401, 403].contains(http.statusCode) {
-                let links = try await api.offlineFileLinks(routeID: route.id, version: route.versionNo, fileIDs: [file.id])
+                let links = try await api.offlineFileLinks(versionID: route.versionId, fileIDs: [file.id])
                 guard links.count == 1, let refreshed = links.first, refreshed.fileId == file.id,
                       refreshed.size == file.size, refreshed.sha256 == file.sha256 else {
                     throw HikingOfflineRouteError.response

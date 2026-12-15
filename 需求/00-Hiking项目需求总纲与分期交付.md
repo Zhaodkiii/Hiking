@@ -1,6 +1,6 @@
 # Hiking 项目需求总纲与分期交付
 
-> **2026-12-15 · 活动发布重构提案**　[HK-23 产品需求](23-拍照自动上传与线路发布/01-产品需求.md) · [技术重构](23-拍照自动上传与线路发布/02-技术重构.md) · [验收计划](23-拍照自动上传与线路发布/03-验收计划.md)。后文记录的手选 12 张照片、按版本生成图片和同步提交为历史实现。新目标为拍照后自动私密上传、公开范围内全部标记及照片随线发布、任务等待补传、按版本引用已有图片。尚未上线。
+> **2026-12-15 · 活动发布重构实施记录**　[HK-23 产品需求](23-拍照自动上传与线路发布/01-产品需求.md) · [技术重构](23-拍照自动上传与线路发布/02-技术重构.md) · [验收计划](23-拍照自动上传与线路发布/03-验收计划.md)。后文记录的手选 12 张照片、按版本生成图片和同步提交为历史实现。开发版已实现拍照后自动私密上传、公开范围内全部标记及照片随线发布、任务等待补传、按版本引用已有图片。尚未上线。
 
 | 文档信息 | 内容 |
 |---|---|
@@ -271,7 +271,7 @@ MySQL 用 `file_uuid → bucket + object_key` 定位对象，保存用途、大�
 | `hiking_activity_revision` 和 `hiking_revision_file` | 保存完整不可变 manifest、manifest_hash、活动和基础修订号、冻结批次、关联文件及账号游标。标记、角色、相册顺序、评价和封面随当时版本一起冻结 |
 | `hiking_idempotency_receipt` 和 `hiking_sync_state` | 按账号和操作保存幂等键摘要、请求摘要、回执，以及用于活动变化的单调水位。提交同一事务更新活动头、文件引用、回执和变更游标 |
 
-轨迹处理记录格式版本、总点数、分段数、每段长度、总距离和可用的首末采样时间。段长在有效连续段内计算，以米表示。危险路段的起止偏移经过段长校验。照片解码后登记宽高，服务端只存业务关联和处理结果，原件保留在私有 OSS。旧文件可运行 `python manage.py backfill_hiking_file_metadata --activity <活动 UUID>` 复核原件并补齐缺失元数据。该命令不会重写对象或生成活动修订。
+轨迹处理记录格式版本、总点数、分段数、每段长度、总距离和可用的首末采样时间。段长在有效连续段内计算，以米表示。危险路段的起止偏移经过段长校验。照片解码后登记宽高，服务端只存业务关联和处理结果，原件保留在私有 OSS。
 
 **服务端调用顺序。** 创建 A → 确认轨迹和照片的 U → 带 snapshot_id 暂存 W/T → 带 base_revision 提交完整清单 → 按 snapshot_id 对账或按固定修订号读取正文。旧 iOS 的文件入口可继续读取该活动的就绪文件。按 `server_revision` 申请文件直链时，服务端只签该修订引用的 F。关键写请求带幂等键。内容或版本冲突原样回报，客户端可据此重新读取和处理。删除写墓碑并停止签发新链接，已有签名有效期结束时失效。增量读取按账号游标前进，全量初始化以固定水位分页，跨页期间发生的更新由后续增量获取。
 
@@ -327,12 +327,10 @@ MySQL 用 `file_uuid → bucket + object_key` 定位对象，保存用途、大�
 | PUT activities/{A}/ | 本人首次联网建壳；started_at、activity_type、reference_activity_uuid?/reference_version_id?、plan_uuid? | activity_id、server_revision=0。普通历史不显示空壳 |
 | POST uploads/；GET uploads/{U}/ | 本人先申请；activity_id 或授权导入上下文、client_file_uuid、purpose、mime_type、size_bytes、sha256；GET 查 U | upload_id、file_id、state、expires_at、method、url 或分片描述；查询返回 ready/processing/failed 和可恢复原因 |
 | POST uploads/{U}/renew/；POST uploads/{U}/complete/ | 续签传已知 parts?；直传 OSS 后确认，分片传 part_no/etag 列表 | 续签同一对象或返回已有 F；确认 200 ready 或 202。字节校验后才能把文件绑到业务对象 |
-| PUT activities/{A}/waypoints/{W}/、attachments/{T}/（同一活动前缀） | 本人带 snapshot_id、预期对象修订?；W 传几何、来源、类别、时间和文字；T 传就绪 F、role、waypoint_id?、sort_order、captured_at? | W/T、object_revision；同快照暂存，不能提前出现在另一设备的正式详情 |
-| DELETE activities/{A}/waypoints/{W}/ 或 attachments/{T}/ | 本人携 snapshot_id、预期对象修订；删 W 时明确 photos_action=keep_in_album/remove | 204，变更随下一次修订生效；历史快照继续可还原 |
-| POST activities/{A}/revisions/ | 本人传 S、base_revision、status、started_at、ended_at?、统计、算法版本、track_file_id?、events[]、waypoint_ids[]、attachment_ids[]、review?；S 在报文中用 snapshot_id | server_revision、snapshot_id、manifest_hash。事务检查 W/T/F 同属、完整且已就绪，再切换活动头。正式评价编辑复用本接口 |
+| PUT activities/{A}/pending-snapshots/{S}/ | 本人提交 revision、waypoints、attachments，已上传轨迹由 revision.track_file_id 引用。清单包含当前全部对象 ID，未改变项可从基线修订继承 | 同一 S 幂等登记并返回缺失项。资源全部验证后提交正式修订，更新活动头并唤醒发布任务 |
 | GET / DELETE activities/{A}/ | 本人查看当前详情；删除携 base_revision、操作键 | GET 返回活动摘要及已提交的标记、附件、评价；DELETE 返回墓碑及 server_revision。下载私有字节需再次鉴权 |
-| GET activities/{A}/revisions/by-snapshot/{S}/；GET activities/{A}/revisions/{revision}/；GET activities/；GET changes/ | 本人分别用于丢失回执对账、读取固定修订正文、全量初始化、增量恢复。全量传 snapshot_cursor?/page_token?；增量传 cursor、limit? | 对账回 server_revision、manifest_hash；全量首屏固定水位，后续按页继续；增量含 changes[{activity_id,revision,kind}]、next_cursor、has_more。整页落库后才推进游标 |
-| POST file-links/ | 下载前传 file_ids[] 和上下文；私有活动传 activity_id、server_revision（补充私密用途）；公开线路传 route_id、version_no；目的地封面传 destination_id、revision | 每项 file_id、url、expires_at、size、sha256。校验上下文引用与实时读取权限；URL 过期可重新签发 |
+| GET activities/{A}/pending-snapshots/{S}/；GET activities/{A}/revisions/{revision}/；GET activities/；GET changes/ | 本人分别用于丢失回执对账、读取固定修订正文、全量初始化、增量恢复。全量传 snapshot_cursor?/page_token?；增量传 cursor、limit? | 对账回 server_revision、manifest_hash；全量首屏固定水位，后续按页继续；增量含 changes[{activity_id,revision,kind}]、next_cursor、has_more。整页落库后才推进游标 |
+| POST file-links/、POST route-versions/{V}/file-links/ | 私有活动必须传 activity_id、server_revision 和 file_ids[]。公开线路在版本路径下仅传 file_ids[] | 每项返回 file_id、url、expires_at、size、sha256。每次签发均检查引用与可见性 |
 
 ### 6.3 S3–S4 地点、管理、线路和下载
 

@@ -87,13 +87,32 @@ class HikingFileTests(APITestCase):
 
     def links(self, file_ids):
         return self.client.post(
-            BASE + "file-links/", {"activity_id": self.activity_id, "file_ids": file_ids}, format="json"
+            BASE + "file-links/", {"activity_id": self.activity_id, "file_ids": file_ids, "server_revision": 1}, format="json"
         )
+
+    def commit_photo(self, file_id):
+        url = f"{BASE}activities/{self.activity_id}/"
+        shell = {"started_at": "2026-12-10T00:00:00Z", "activity_type": "hiking"}
+        reply = self.client.put(url, shell, format="json", HTTP_IDEMPOTENCY_KEY=str(uuid4()))
+        self.assertEqual(reply.status_code, 201, reply.data)
+        snapshot, attachment = str(uuid4()), str(uuid4())
+        reply = self.client.put(url + f"pending-snapshots/{snapshot}/", {
+            "revision": {
+                "snapshot_id": snapshot, "base_revision": 0, "started_at": shell["started_at"],
+                "status": "finished", "ended_at": "2026-12-10T00:01:00Z", "active_s": 60,
+                "elapsed_s": 60, "distance_m": 0, "stats_algorithm_version": "1",
+                "attachment_ids": [attachment],
+            },
+            "waypoints": [],
+            "attachments": [{"attachment_id": attachment, "role": "activity_photo", "file_id": file_id}],
+        }, format="json")
+        self.assertEqual(reply.status_code, 201, reply.data)
 
     def test_retry_keeps_upload_and_object_identity(self):
         response = self.start()
         self.assertEqual(response.status_code, 201)
         data = response.json()["data"]
+        self.assertTrue(data["is_new"])
         self.assertEqual(data["headers"], {"Content-Type": "image/jpeg", "x-oss-object-acl": "private"})
         self.assertEqual(response["Cache-Control"], "private, no-store")
         upload = HikingUploadSession.objects.get()
@@ -106,6 +125,7 @@ class HikingFileTests(APITestCase):
         self.assertEqual(not_uploaded.status_code, 409)
         self.assertEqual(not_uploaded.json()["msg"], "OBJECT_NOT_UPLOADED")
         retry = self.start().json()["data"]
+        self.assertFalse(retry["is_new"])
         self.assertEqual(retry["upload_id"], data["upload_id"])
         self.assertEqual(retry["file_id"], data["file_id"])
         self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
@@ -114,6 +134,8 @@ class HikingFileTests(APITestCase):
         self.assertEqual(finished["state"], "ready")
         self.assertEqual(finished["file_id"], data["file_id"])
         self.assertNotIn("url", self.start().json()["data"])
+        self.assertEqual(self.links([finished["file_id"]]).status_code, 404)
+        self.commit_photo(finished["file_id"])
         links = self.links([finished["file_id"]]).json()["data"]["files"]
         self.assertTrue(links[0]["url"].endswith(f"/{upload.final_key}?method=GET"))
         self.assertEqual(links[0]["sha256"], sha256(PHOTO).hexdigest())
@@ -169,8 +191,10 @@ class HikingFileTests(APITestCase):
         upload = HikingUploadSession.objects.get()
         self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
         self.assertEqual(self.complete(upload.uuid).status_code, 200)
-        self.assertEqual(self.client.get(f"{BASE}activities/{self.activity_id}/files/").status_code, 200)
+        self.assertEqual(self.client.get(f"{BASE}activities/{self.activity_id}/files/").status_code, 404)
 
+        self.commit_photo(response["file_id"])
+        self.assertEqual(self.links([response["file_id"]]).status_code, 200)
         other = get_user_model().objects.create_user(username="hiking-other")
         self.client.force_authenticate(other)
         self.assertEqual(self.start().status_code, 404)

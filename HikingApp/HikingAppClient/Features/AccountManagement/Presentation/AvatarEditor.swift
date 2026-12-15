@@ -92,10 +92,10 @@ private struct AvatarControls: View {
                         if model.state?.canUpload == false { Text("当前账号暂不可上传头像").font(.caption) }
                         if model.retry { Button("继续上传") { model.resume() } }
                         if let pending = model.state?.pending {
-                            Text(pending.state == "allocated" ? "等待上传" : "正在审核，原头像仍然可见").font(.caption)
+                            Text(pending.state == "allocated" ? "等待上传" : "正在校验图片…").font(.caption)
                             Button("取消本次更换", role: .destructive) { Task { await model.remove(cancelOnly: true) } }
                         } else if model.state?.lastResult?.state == "rejected" {
-                            Text("头像未通过审核，请重新选择。").font(.caption)
+                            Text("图片校验失败，请重新选择。").font(.caption)
                         } else if model.state?.lastResult?.state == "expired" {
                             Text("上次上传已过期，请重新选择。").font(.caption)
                         }
@@ -146,7 +146,7 @@ private struct AvatarControls: View {
                         model.upload(data, side: side)
                     }
                 }
-                .confirmationDialog("移除头像并取消所有待审更换？", isPresented: $remove, titleVisibility: .visible) {
+                .confirmationDialog("移除头像并取消正在进行的更换？", isPresented: $remove, titleVisibility: .visible) {
                     Button("移除头像", role: .destructive) { Task { await model.remove(cancelOnly: false) } }
                 }
             }
@@ -155,7 +155,7 @@ private struct AvatarControls: View {
             guard phase == .active else { return }
             while !Task.isCancelled {
                 if model.progress == nil { await model.refresh() }
-                do { try await Task.sleep(for: .seconds(model.state?.pending == nil ? 45 : 5)) }
+                do { try await Task.sleep(for: .seconds(model.state?.pending == nil ? 45 : 1)) }
                 catch { break }
             }
         }

@@ -7,6 +7,7 @@ from django.test import SimpleTestCase
 from PIL import Image
 
 from .content import process_photo, process_track
+from .photo_assets import image_derivatives
 
 
 class StoredContentTests(SimpleTestCase):
@@ -52,3 +53,14 @@ class StoredContentTests(SimpleTestCase):
             process_photo(BytesIO(original), "image/png")
         with self.assertRaises(OSError):
             process_photo(BytesIO(original[:-2]), "image/jpeg")
+
+    def test_transparent_pixels_never_expose_hidden_colour_in_public_jpegs(self):
+        data = BytesIO()
+        source = Image.new("RGBA", (8, 5), (255, 0, 0, 0))
+        source.save(data, format="PNG")
+        for result in image_derivatives(data.getvalue()):
+            with Image.open(BytesIO(result)) as public:
+                self.assertEqual(public.size, (8, 5))
+                self.assertEqual(public.mode, "RGB")
+                self.assertEqual(public.getpixel((0, 0)), (255, 255, 255))
+                self.assertFalse(public.getexif())

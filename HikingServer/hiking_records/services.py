@@ -1,5 +1,5 @@
-from datetime import timedelta
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -9,9 +9,10 @@ from django.utils import timezone
 
 from common.exceptions import APIError
 from file_manager.models import ManagedFile
+
 from .models import HikingActivity, HikingUploadSession
-from .serializers import PHOTO_EXTENSIONS
 from .photo_assets import schedule_photo
+from .serializers import PHOTO_EXTENSIONS
 from .storage import remove_staging, verify_and_promote
 
 
@@ -57,13 +58,8 @@ def lookup_upload(owner, upload_id):
     )
 
 
-def ready_activity_files(owner, activity_id):
-    activity = get_object_or_404(HikingActivity, uuid=activity_id, owner=owner, deleted_at__isnull=True)
-    return activity.uploads.filter(owner=owner, file__is_deleted=False).select_related("file")
-
-
 def ensure_file_visible(upload):
-    if upload.file_id and upload.file.is_deleted:
+    if upload.file_id and (upload.file.is_deleted or upload.file.user_id != upload.owner_id):
         raise APIError("FILE_NOT_FOUND", status_code=404)
 
 
@@ -112,6 +108,8 @@ def complete_upload(owner, upload_id):
                 "file", "ready_at", "processed_metadata", "verification_token", "verification_expires_at",
             ])
             schedule_photo(current)
+            from .pending_snapshots import notify_file
+            notify_file(current)
         remove_staging(upload)
         return current
     finally:

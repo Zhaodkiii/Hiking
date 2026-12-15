@@ -350,6 +350,10 @@ struct SupportMainCoordinatorView: View {
         .task(id: activityOwner) {
             guard !Task.isCancelled else { return }
             let context = session.flatMap { dependencies.makeHikingOSSContext($0.accountID) }
+            hikingCloud.resumePublication = { [weak cloud = hikingCloud, weak recording = recordingSession, api = destinationAPI] in
+                guard let cloud, let recording else { return }
+                await HikingPublicationCoordinator.shared.resumeAfterTransfer(api: api, cloud: cloud, session: recording)
+            }
             hikingCloud.bind(context, recording: recordingSession, offlineOwner: localOfflineOwner)
             boundOwner = activityOwner
         }
@@ -378,13 +382,6 @@ struct SupportMainCoordinatorView: View {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 hikingCloud.wake()
                 HikingPublicationCoordinator.shared.wake(api: destinationAPI, cloud: hikingCloud, session: recordingSession)
-            }
-        }
-        .onChange(of: hikingCloud.isWorking) { _, working in
-            guard !working, let account = session?.accountID, hikingCloud.accountID == account else { return }
-            Task {
-                await HikingPublicationCoordinator.shared.resumeAfterTransfer(
-                    api: destinationAPI, cloud: hikingCloud, session: recordingSession)
             }
         }
         .onOpenURL { url in

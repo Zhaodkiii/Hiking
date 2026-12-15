@@ -629,7 +629,6 @@ if IM_LOCAL_QUEUE:
 
 AVATAR_READ_ENABLED = os.getenv("AVATAR_READ_ENABLED", "1") == "1"
 AVATAR_UPLOAD_ENABLED = os.getenv("AVATAR_UPLOAD_ENABLED", "1" if HIKING_OSS_ENV == "dev" else "0") == "1"
-AVATAR_REVIEWER = os.getenv("AVATAR_REVIEWER", "manual")
 CELERY_BEAT_SCHEDULE["account-avatar-maintenance"] = {
     "task": "accounts.tasks.avatar_maintenance", "schedule": 60.0,
 }
@@ -643,4 +642,7 @@ CELERY_BEAT_SCHEDULE["hiking-track-places"] = {
 
 CELERY_BEAT_SCHEDULE["hiking-publication-recovery"] = {
     "task": "hiking_routes.tasks.recover_publications", "schedule": 30.0,
+}
+CELERY_BEAT_SCHEDULE["hiking-deleted-activity-media"] = {
+    "task": "hiking_routes.tasks.clean_deleted_activity_media", "schedule": 3600.0,
 }

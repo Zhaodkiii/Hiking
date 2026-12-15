@@ -33,7 +33,7 @@ class UploadRequest(serializers.Serializer):
 
 class DownloadRequest(serializers.Serializer):
     activity_id = serializers.UUIDField()
-    server_revision = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    server_revision = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     file_ids = serializers.ListField(
         child=serializers.UUIDField(), min_length=1, max_length=50,
     )

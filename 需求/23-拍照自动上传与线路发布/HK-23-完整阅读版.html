@@ -15,7 +15,7 @@
 </tr>
 <tr>
 <td>状态</td>
-<td>开发阶段重构设计，待实施。现行代码仅作为差异分析基线</td>
+<td>开发版已实现，真机与真实 OSS 验收待完成</td>
 </tr>
 <tr>
 <td>使用人</td>
@@ -764,13 +764,13 @@
 <td>返回状态、缺失项分页及错误。正式提交后返回 server_revision</td>
 </tr>
 <tr>
-<td>GET activities/{A}/revisions/by-snapshot/{S}/</td>
+<td>GET activities/{A}/revisions/{revision}/</td>
 <td>复用</td>
-<td>返回完整修订回执。待同步状态不得冒充已提交</td>
+<td>按修订号读取本人已提交的活动。快照回执统一从 pending-snapshots 获取</td>
 </tr>
 </tbody>
 </table></div>
-<p>待同步清单使用现有 RevisionRequest 的统计与时间字段，snapshot_id 与路径一致，base_revision 首版为 0。新增以下结构，由服务端在文件齐全后解析成正式修订。一个快照只允许一个提交入口，iOS 不再并行提交同一 S 的旧 revisions POST。</p>
+<p>待同步清单使用现有 RevisionRequest 的统计与时间字段，snapshot_id 与路径一致，base_revision 首版为 0。新增以下结构，由服务端在文件齐全后解析成正式修订。活动内容统一由 pending-snapshots 登记。私密文件签名 POST file-links/ 必传 activity_id、server_revision 和 file_ids，仅允许访问本修订已引用的文件。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -781,7 +781,7 @@
 <tbody>
 <tr>
 <td>track</td>
-<td>对象，含 client_file_uuid、sha256、size_bytes。活动发布必须具有有效结束轨迹</td>
+<td>已上传轨迹由 revision.track_file_id 引用，无需重复传 track。待传轨迹使用 client_file_uuid、sha256、size_bytes 和 mime_type</td>
 </tr>
 <tr>
 <td>waypoints</td>
@@ -858,7 +858,7 @@
 </tr>
 <tr>
 <td>POST route-versions/{V}/file-links/</td>
-<td>目标补充</td>
+<td>已实现</td>
 <td>file_ids 为 1–50 个版本内唯一 ID。逐一核对版本可见性和关联，返回短期 URL、expires_at、sha256、size，禁止混入其他版本</td>
 </tr>
 </tbody>
@@ -1008,7 +1008,7 @@
 </table></div>
 <p>开发阶段不提供旧数据转换、双写和旧客户端适配。采用独立开发库及 OSS 前缀，重新建立夹具。移除旧路径前先检索 GPX、管理发布、离线和地图聊天调用方，保留共享部分。切换失败先关闭新发布入口并保留本地记录与等待任务，再恢复匹配的客户端、服务端和隔离环境快照。禁止用删除线上数据作为回退措施。</p>
 </article><article><h1 id="d03">03　专项验收与发布检查</h1>
-<p>HK-23 QA · v1.0 · 2026-12-15　｜　以下为计划和目标，未执行业务验收。对应 <a href="#d01">产品需求</a> 和 <a href="#d02">技术重构</a>。</p>
+<p>HK-23 QA · v1.0 · 2026-12-15　｜　以下为计划和目标。专项结果见同目录《04-实现与验收记录》。对应 <a href="#d01">产品需求</a> 和 <a href="#d02">技术重构</a>。</p>
 <h2 id="s15">1　环境与数据</h2>
 <ul>
 <li>使用隔离开发数据库、专用 OSS 测试前缀、可控时钟与故障注入。账号 A 为作者，B 为普通访客，A2 为同账号第二设备。不得直接使用个人真实轨迹做公开测试。</li>
@@ -1257,17 +1257,17 @@
 <tr>
 <td>接口</td>
 <td>双端契约测试、摘要测试向量和错误码映射</td>
-<td>待实施</td>
+<td>已实现，见专项验收记录</td>
 </tr>
 <tr>
 <td>实现</td>
 <td>新库初始化、后台传输、任务恢复、清理保护</td>
-<td>待实施</td>
+<td>已实现，见专项验收记录</td>
 </tr>
 <tr>
 <td>质量</td>
 <td>T01–T30 执行结果、性能报告、跨账号隔离证明</td>
-<td>待执行</td>
+<td>已完成部分自动化，真机和性能待测</td>
 </tr>
 <tr>
 <td>回退</td>
