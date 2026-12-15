@@ -18,7 +18,7 @@ struct HikingHistoryView: View {
             NavigationLink {
                 HikingGPXLibraryView(session: session, onOpenRecording: onOpenRecording)
             } label: {
-                Label("GPX 文件", systemImage: "folder")
+                Label("我的线路", systemImage: "folder")
             }
         }
     }

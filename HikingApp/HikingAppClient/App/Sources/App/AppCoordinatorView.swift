@@ -375,7 +375,7 @@ struct SupportMainCoordinatorView: View {
             }
         }
         .onOpenURL { url in
-            if url.isFileURL, url.pathExtension.lowercased() == "gpx" {
+            if url.isFileURL, ["gpx", "kml", "kmz"].contains(url.pathExtension.lowercased()) {
                 recordingSession.dismissLaunchRecovery()
                 selectedTab = .recording
                 paths[.recording] = NavigationPath()

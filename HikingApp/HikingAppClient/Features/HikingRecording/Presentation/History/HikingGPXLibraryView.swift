@@ -11,6 +11,9 @@ struct HikingGPXLibraryView: View {
     @ObservedObject var session: HikingRecordingSession
     let onOpenRecording: () -> Void
     var initialURL: URL?
+    var embedded = false
+    @Environment(\.destinationAPI) private var api
+    @Environment(\.hikingPlanningActions) private var planning
     @State private var items: [HikingGPXFiles.Entry] = []
     @State private var search = ""
     @State private var importing = false
@@ -24,41 +27,73 @@ struct HikingGPXLibraryView: View {
     @State private var openedInitial = false
 
     private var files: HikingGPXFiles {
-        let owner = session.store?.cloudVisibilityOwner.map(String.init) ?? "guest"
+        let owner = api?.accountID.map(String.init) ?? "guest"
         return HikingGPXFiles(folder: URL.applicationSupportDirectory.appending(path: "HikingGPX/\(owner)"))
     }
 
     var body: some View {
         List {
-            Button("从文件导入 GPX", systemImage: "square.and.arrow.down") { importing = true }
-                .disabled(input != nil)
+            if search.isEmpty {
+                if let api, let account = api.accountID {
+                    NavigationLink {
+                        HikingPublicationLibrary(api: api, session: session).id(account)
+                    } label: { Label("公开线路管理", systemImage: "globe") }
+                } else {
+                    Button("登录后管理公开线路", systemImage: "globe", action: planning.signIn)
+                }
+            }
             if input != nil {
                 HStack {
                     ProgressView("解析轨迹…")
                     Button("取消") { input = nil; openEntry = nil }
                 }
             }
-            Section("我的原始文件") {
+            Section(search.isEmpty ? (api?.accountID == nil ? "访客线路 · 当前设备可见" : "已导入 · 仅本机可见") : "搜索结果") {
                 ForEach(items.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { item in
                     Button {
                         openEntry = item
                         input = files.original(item)
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(item.name).foregroundStyle(.primary)
-                            Text("\(item.date.formatted()) · \(ByteCountFormatter.string(fromByteCount: Int64(item.bytes), countStyle: .file))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.swipeActions {
+                        ImportLibraryRow(entry: item)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).swipeActions {
                         Button("删除", role: .destructive) { removing = item }
                         Button("重命名") { name = item.name; rename = item }.tint(.blue)
                     }
                 }
-                if items.isEmpty { Text("导入后可查看、保存到本机或作为参考路线。").foregroundStyle(.secondary) }
+                if items.isEmpty {
+                    ContentUnavailableView {
+                        Label("导入第一条线路", systemImage: "map")
+                    } description: {
+                        Text("从文件或健康导入，保存后可以作为参考路线。")
+                    } actions: {
+                        Button("导入线路") { importing = true }.buttonStyle(.glassProminent)
+                    }
+                } else if !items.contains(where: { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) {
+                    ContentUnavailableView.search(text: search)
+                }
             }
         }
-        .navigationTitle("个人 GPX 文件")
-        .searchable(text: $search, prompt: "搜索文件名")
+        .navigationTitle(embedded ? "徒步记录" : "我的线路")
+        .searchable(text: $search, prompt: "搜索线路")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("导入线路", systemImage: "plus") { importing = true }
+                    .accessibilityIdentifier("routes.import")
+            }
+        }
+        .sheet(isPresented: $importing, onDismiss: { openedInitial = true; reload() }) {
+            HikingImportFlow(files: files, initialURL: openedInitial ? nil : initialURL) {
+                search = ""
+                reload()
+            }.id(files.folder)
+        }
+        .onChange(of: files.folder) { _, _ in
+            openedInitial = true
+            importing = false
+            search = ""
+            error = nil
+        }
         .task(id: files.folder) {
             selection = nil
             input = nil
@@ -67,7 +102,7 @@ struct HikingGPXLibraryView: View {
             removing = nil
             items = []
             reload()
-            if !openedInitial { openedInitial = true; input = initialURL }
+            if !openedInitial, initialURL != nil { importing = true }
         }
         .task(id: input) {
             guard let url = input else { return }
@@ -78,9 +113,6 @@ struct HikingGPXLibraryView: View {
                 guard !Task.isCancelled, folder == files.folder else { return }
                 selection = source
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml]) { result in
-            do { openEntry = nil; input = try result.get() } catch { self.error = error.localizedDescription }
         }
         .navigationDestination(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil; reload() } })) {
             if let selection {
@@ -155,7 +187,7 @@ private struct HikingGPXPreview: View {
                 }
                 if let current {
                     Text("已保存到本机 · \(current.name)").foregroundStyle(.secondary)
-                    ShareLink(item: files.original(current)) { Label("分享原件", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: files.original(current)) { Label("分享 GPX", systemImage: "square.and.arrow.up") }
                 } else {
                     Button("保存原件到本机") {
                         do { saved = try files.save(source, system: system) }
@@ -243,7 +275,7 @@ struct HikingGPXMarkerList: View {
     }
 }
 
-private struct HikingGPXMarkerDetail: View {
+struct HikingGPXMarkerDetail: View {
     let point: HikingWaypoint
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
