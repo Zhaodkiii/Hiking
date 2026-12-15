@@ -52,6 +52,7 @@ struct ChatBubble: View {
     let report: (ChatMessage) -> Void
     let context: (String) -> Void
     @Environment(ChatRuntime.self) private var runtime
+    @Environment(OutingConversation.self) private var pair: OutingConversation?
     @State private var notice: String?
 
     private var state: String? { message.clientMessageId.flatMap { runtime.pending[$0] } }
@@ -189,7 +190,9 @@ struct ChatBubble: View {
                     .id(media.id)
                     .padding(.horizontal, onlyImage ? 0 : -3)
             }
-            if let pin = message.pin, room.type == "team" {
+            if message.outing == true, let pair, let card = pair.data?.cards.first(where: { $0.id == message.id }) {
+                OutingMessageCard(model: pair, card: card)
+            } else if let pin = message.pin, room.type == "team" {
                 let coordinate = CLLocationCoordinate2D(latitude: pin.point.lat, longitude: pin.point.lon)
                 VStack(alignment: .leading) {
                     Map(initialPosition: .region(MKCoordinateRegion(center: coordinate,
@@ -242,7 +245,7 @@ struct ChatBubble: View {
                         run { let _: ChatAck = try await runtime.api.delete(path + "location/") }
                     }
                 }
-                Button("撤回", role: .destructive) { run { try await runtime.revoke(message) } }
+                if message.outing != true { Button("撤回", role: .destructive) { run { try await runtime.revoke(message) } } }
             } else {
                 Button("举报", role: .destructive) { report(message) }
             }

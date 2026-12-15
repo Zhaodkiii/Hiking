@@ -196,7 +196,9 @@ class Blocks(PrivateJSONView):
         if target == request.user.pk:
             raise APIError("INVALID_BLOCK_TARGET", status_code=400)
         target = get_object_or_404(get_user_model(), pk=target, is_active=True)
+        from .direct_pairs import disconnect
         PlanBlock.objects.get_or_create(blocker=request.user, blocked=target)
+        disconnect(request.user, target)
         return Response(status=204)
 
     def delete(self, request, user_id=None):

@@ -45,6 +45,7 @@ struct OutingDay: Decodable {
         let size: Int
         let organizer: Bool
     }
+    var myPair: OutingCard? = nil
     var myTeams: [Membership]? = nil
 }
 
@@ -67,7 +68,8 @@ struct OutingData: Decodable {
 
 struct OutingInbox: Decodable {
     struct Invitation: Decodable, Identifiable {
-        let id, title, name, day, destination, departure, state: String
+        let id, title, name, day, destination, state: String
+        let roomId, departure: String?
         let route, planId, area: String?
         let pair: Bool?
         let incoming: Bool
@@ -93,6 +95,7 @@ struct OutingRequest: Encodable, Equatable {
     var review: Bool?
     var hours: Int?
     var planId: String?
+    var roomId: String?
 }
 
 struct OutingResult: Decodable {
@@ -120,6 +123,8 @@ func outingError(_ error: Error) -> String {
     if case DestinationAPIError.http(let status, let message) = error {
         switch message {
         case "ALREADY_IN_TEAM": return "这一天已有队伍，请先查看我的计划。"
+        case "STRANGER_LIMIT_REACHED": return "陌生人消息额度已用完，请先加为好友。"
+        case "CONTACT_UNAVAILABLE": return "对方目前无法接收邀请。"
         case "DATE_RANGE": return "请选择今天起一年内的日期。"
         case "DEPARTURE_PASSED": return "出发时间已过，请重新选择时间。"
         case "ALREADY_REGISTERED": return "当天已登记，请在我的出行中修改。"
@@ -157,5 +162,25 @@ struct OutingSegments: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+    }
+}
+
+struct OutingCard: Decodable, Identifiable, Equatable {
+    let id, roomId, destinationId, destination, day, name, state: String
+    let departure: String?
+    let incoming: Bool
+    var summary: String { destination + " · " + day }
+}
+
+struct OutingChatContext: Decodable {
+    let cards: [OutingCard]
+    let target: OutingPerson?
+    let today: String
+}
+
+extension DestinationAPI {
+    func outingContext(_ room: String, target: String?) async throws -> OutingChatContext {
+        try await send("outings/chat/", method: "GET", query: ["room_id": room, "target": target],
+                       body: nil as String?, authenticated: true)
     }
 }

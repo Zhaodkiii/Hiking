@@ -297,7 +297,10 @@ def _snapshot(room, user, kind):
             destination_id=room.destination_id, day=today(), user_id__in=peers - excluded(user),
             visible=True, invites=True,
         ).select_related("destination", "user", "route_version")
-        invitations = {row.user_id: solo_data(row, user, portraits) for row in eligible}
+        from hiking_plans.direct_pairs import active
+        paired = {uid for pair in active().filter(destination_id=room.destination_id, day=today())
+                  .values_list("sender_id", "recipient_id") for uid in pair}
+        invitations = {row.user_id: solo_data(row, user, portraits) for row in eligible if row.user_id not in paired}
     items = []
     for row in points:
         uid = row["uid"]

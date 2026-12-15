@@ -93,6 +93,7 @@ nonisolated struct ChatMessage: Codable, Hashable, Sendable, Identifiable {
     var mine: Bool
     var clientMessageId: String? = nil
     var kind: String
+    var outing: Bool? = nil
     var schemaVersion: Int
     var body: String? = nil
     var topic: ChatTopic? = nil

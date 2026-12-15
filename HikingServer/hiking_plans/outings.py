@@ -21,7 +21,8 @@ from hiking_routes.services import visible_destinations
 from map_chat.core import avatar_page, blocked_ids
 from map_chat.models import Block
 
-from . import services as s
+from . import direct_pairs as pairs, services as s
+from map_chat.core import Failure
 from .models import Outing, OutingInvite, Participant, Plan, PlanBlock
 from .presentation import (ACTIVE_TRIPS, available_route_filter, effective_join_state,
                            effective_lifecycle, plan_data, plan_query, profile)
@@ -52,15 +53,17 @@ def excluded(user):
 
 def expire(row):
     outgoing = Q(sender_id=row.user_id, destination_id=row.destination_id, day=row.day, plan=None)
-    OutingInvite.objects.filter(Q(target=row) | outgoing, state="pending").update(state="expired")
+    pairs.expire_pending(OutingInvite.objects.filter(Q(target=row) | outgoing))
 
 
 def retire_solo(plan, user):
     if not plan.starts_at or not plan.destination_id:
         return
     day = plan.starts_at.astimezone(ZONE).date()
-    OutingInvite.objects.filter(sender=user, destination_id=plan.destination_id,
-                                day=day, plan=None, state="pending").update(state="expired")
+    require(not pairs.active().filter(pairs.involved(user), destination_id=plan.destination_id,
+                                      day=day).exists(), "ALREADY_IN_TEAM")
+    pairs.expire_pending(OutingInvite.objects.filter(sender=user, destination_id=plan.destination_id,
+                                                     day=day, plan=None))
     for row in Outing.objects.select_for_update().filter(destination_id=plan.destination_id, day=day, user=user):
         expire(row)
         row.delete()
@@ -96,6 +99,8 @@ def active_teams(place, start, end):
 
 
 def joined(place, day, user):
+    if pairs.active().filter(pairs.involved(user), destination=place, day=day).exists():
+        return True
     return active_teams(place, day, day + timedelta(days=1)).filter(
         Q(organizer=user) | Q(participants__user=user, participants__status="accepted")
     ).filter(Q(lifecycle="confirmed", ends_eta__gt=timezone.now()) |
@@ -137,6 +142,13 @@ class Calendar(PrivateJSONView):
                     faces[day].append(plan.organizer)
                 if detail:
                     teams.append(plan_data(plan, user, now=now))
+        my_pairs = {}
+        for pair in pairs.active().filter(destination=place, day__gte=start, day__lt=end).select_related(
+                "room", "sender", "recipient", "destination"):
+            ids = {pair.sender_id, pair.recipient_id}
+            counts[pair.day].update(ids - hidden)
+            if user.pk in ids:
+                my_pairs[pair.day] = pairs.summary(pair, user)
         rows = Outing.objects.filter(destination=place, day__gte=start, day__lt=end,
                                      user__is_active=True).exclude(user_id__in=hidden)
         if detail:
@@ -156,7 +168,7 @@ class Calendar(PrivateJSONView):
         portraits = avatar_page([r.user for r in people] + [u for group in faces.values() for u in group])
         teams.sort(key=lambda p: "apply" not in p["allowed_actions"])
         return success_response(dict(
-            days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids, my_teams=my_teams[d],
+            days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids, my_teams=my_teams[d], my_pair=my_pairs.get(d),
                        faces=[dict(initial=profile(u)["display_name"][:1], avatar_url=portraits.get(u.pk, {}).get("avatar_url"))
                               for u in dict.fromkeys(faces[d])])
                   for d, ids in sorted(counts.items())],
@@ -199,6 +211,7 @@ class CancelInput(ObjectInput):
 
 
 class InviteInput(ObjectInput):
+    room_id = fields.UUIDField(required=False)
     plan_id = fields.UUIDField(required=False)
     departure = fields.TimeField(required=False)
     revision = fields.IntegerField()
@@ -212,7 +225,16 @@ def save_solo(user, v):
     if v.get("id"):
         row = get_object_or_404(rows, uuid=v["id"])
         require(row.revision == v.get("revision"))
-        expire(row)
+        changed = (row.day != day or row.departure != v.get("departure") or
+                   (row.route_version.uuid if row.route_version else None) != v.get("route_id"))
+        if changed:
+            expire(row)
+        elif row.note == v["note"] and row.visible == v["visible"] and row.invites == (v["visible"] and v["invites"]):
+            return dict(id=str(row.uuid))
+        elif row.invites and not (v["visible"] and v["invites"]):
+            pairs.expire_pending(OutingInvite.objects.filter(target=row))
+        require(not pairs.active().filter(pairs.involved(user), destination=place, day=row.day).exists(),
+                "ALREADY_IN_TEAM")
         row.revision += 1
     else:
         row = Outing(user=user, destination=place)
@@ -315,22 +337,34 @@ def respond(user, uid, accept):
 
 class Outings(PrivateJSONView):
     def get(self, request, action=None):
+        if action == "chat":
+            try:
+                return success_response(pairs.context(request.user, validated(pairs.Context, request.query_params)))
+            except Failure as err:
+                raise APIError(err.code, status_code=err.status)
         if action:
             raise MethodNotAllowed("GET")
         user = request.user
         rows = Outing.objects.filter(user=user, day__gte=today(), destination__status="published").select_related(
             "destination", "user", "route_version").order_by("day")
+        current = pairs.active().filter(pairs.involved(user), day__gte=today()).select_related(
+            "room", "sender", "recipient", "destination")
+        paired = {(i.destination_id, i.day) for i in current}
         hidden = excluded(user)
         invitations = OutingInvite.objects.filter(
             Q(sender=user) | Q(recipient=user), day__gte=today(), destination__status="published",
             sender__is_active=True, recipient__is_active=True,
         ).exclude(sender_id__in=hidden).exclude(recipient_id__in=hidden).select_related(
-            "sender", "recipient", "destination", "plan", "target__route_version").order_by("-id")
+            "sender", "recipient", "destination", "plan", "target__route_version", "room").order_by("-id")
         items = []
         for item in invitations:
             incoming = item.recipient_id == user.pk
             state = item.state
             plan = item.plan
+            if item.room_id:
+                if state in ("accepted", "pending") and not (state == "pending" and pairs.elapsed(item)):
+                    items.append(dict(**pairs.summary(item, user), title="两人小队", pair=True))
+                continue
             if state == "pending" and (
                 not item.target_id or instant(item.day, item.departure) <= timezone.now() or
                 (plan and (plan.hidden_at or plan.itinerary_revision != item.itinerary_revision or
@@ -350,11 +384,11 @@ class Outings(PrivateJSONView):
                               route=plan.route_title_snapshot if plan else
                               (item.target.route_version.title if item.target and item.target.route_version else None),
                               plan_id=str(plan.uuid) if plan and state == "accepted" else None))
-        return success_response(dict(people=[solo_data(r, user, {}) for r in rows], invitations=items))
+        return success_response(dict(people=[solo_data(r, user, {}) for r in rows if (r.destination_id, r.day) not in paired], invitations=items))
 
     def post(self, request, action=None):
         user = request.user
-        inputs = dict(solo=SoloInput, team=TeamInput, cancel=CancelInput, invite=InviteInput,
+        inputs = dict(leave=ObjectInput, solo=SoloInput, team=TeamInput, cancel=CancelInput, invite=InviteInput,
                       accept=ObjectInput, decline=ObjectInput, contact=ObjectInput, revoke=ObjectInput)
         require(action in inputs)
         v = validated(inputs[action], request.data)
@@ -368,6 +402,14 @@ class Outings(PrivateJSONView):
         def work():
             if action not in ("cancel", "decline"):
                 s._require_formal_account(user)
+            if action in ("invite", "accept", "decline", "revoke", "leave", "solo", "cancel"):
+                s.lock_catalog()
+            if action == "invite" and v.get("room_id"):
+                return pairs.send(user, v)
+            if action in ("accept", "decline", "revoke", "leave") and OutingInvite.objects.filter(
+                    uuid=v["id"], room__isnull=False).exists():
+                return pairs.respond(user, v["id"], action)
+            require(action != "leave")
             if "day" in v:
                 require(today() <= v["day"] <= today() + timedelta(days=366), "DATE_RANGE")
                 if v.get("departure"):
@@ -377,6 +419,8 @@ class Outings(PrivateJSONView):
             if action == "cancel":
                 row = get_object_or_404(Outing.objects.select_for_update(), uuid=v["id"], user=user)
                 require(row.revision == v["revision"])
+                require(not pairs.active().filter(pairs.involved(user), destination=row.destination,
+                                                  day=row.day).exists(), "ALREADY_IN_TEAM")
                 expire(row)
                 row.delete()
                 return dict(ok=True)
@@ -395,4 +439,7 @@ class Outings(PrivateJSONView):
                 return dict(ok=True)
             return respond(user, v["id"], action == "accept")
 
-        return success_response(s.mutate(user, "outing."+action, request_key(request), v, work))
+        try:
+            return success_response(s.mutate(user, "outing."+action, request_key(request), v, work))
+        except Failure as err:
+            raise APIError(err.code, status_code=err.status)

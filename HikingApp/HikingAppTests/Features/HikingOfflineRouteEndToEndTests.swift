@@ -4,6 +4,28 @@ import XCTest
 
 /// Opt-in acceptance test for two published versions backed by a development OSS bucket.
 nonisolated final class HikingOfflineRouteEndToEndTests: XCTestCase {
+    // Only the test session consumes the isolated service's small in-memory package.
+    // Never forward an unmatched request to an external host.
+    nonisolated private final class FixtureTransfer: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            guard let url = request.url, url.host == "hk23-fixture.aliyuncs.com",
+                  let raw = ProcessInfo.processInfo.environment["HK23_OFFLINE_OBJECTS"],
+                  let objects = try? JSONDecoder().decode([String: Data].self, from: Data(raw.utf8)),
+                  let content = objects[url.lastPathComponent],
+                  let reply = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                             headerFields: ["Content-Length": String(content.count)]) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: content)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
     nonisolated private final class DisconnectedTransfer: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -30,7 +52,14 @@ nonisolated final class HikingOfflineRouteEndToEndTests: XCTestCase {
 
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: workspace) }
-        let onlineStore = HikingOfflineRouteStore(workspace: workspace)
+        var fixtureSession: URLSession?
+        if environment["HK23_OFFLINE_OBJECTS"] != nil {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [FixtureTransfer.self]
+            fixtureSession = URLSession(configuration: config)
+        }
+        defer { fixtureSession?.invalidateAndCancel() }
+        let onlineStore = HikingOfflineRouteStore(workspace: workspace, transfer: fixtureSession)
         let firstPackage = try await onlineStore.prepare(first, api: api)
         try await onlineStore.download(firstPackage, api: api)
         let nextPackage = try await onlineStore.prepare(second, api: api)

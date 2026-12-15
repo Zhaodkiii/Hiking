@@ -6,10 +6,8 @@ struct HikingLivePeoplePanel: View {
     let mention: (LivePerson) -> Void
     @Environment(ChatRuntime.self) private var runtime
     @State private var personID: String?
-    @State private var invitee: OutingPerson?
-    @State private var host: HikingPlan?
+    let onDirect: (ChatRoom, OutingPerson) -> Void
     @State private var busy = false
-    @State private var sent = Set<String>()
     @State private var error: String?
 
     private var selected: LivePerson? {
@@ -55,12 +53,7 @@ struct HikingLivePeoplePanel: View {
         .presentationBackground(Color(uiColor: .systemBackground))
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .sheet(item: $invitee) { person in
-            OutingInvitationForm(api: runtime.destinationAPI, person: person, plan: host) { sent.insert(person.id) }
-                .presentationDetents([.medium, .large])
-        }
-        .onChange(of: selected?.id) { error = nil; invitee = nil }
-        .onChange(of: selected?.outing?.revision) { invitee = nil }
+        .onChange(of: selected?.id) { error = nil }
     }
 
     private func name(_ person: LivePerson) -> some View {
@@ -99,10 +92,10 @@ struct HikingLivePeoplePanel: View {
                         Button {
                             Task { await prepare(outing) }
                         } label: {
-                            Label(sent.contains(outing.id) ? "已邀请" : "邀请同行", systemImage: "person.badge.plus")
+                            Label("聊一聊", systemImage: "bubble.left.and.bubble.right")
                         }
                         .buttonStyle(OutingButton())
-                        .disabled(busy || sent.contains(outing.id))
+                        .disabled(busy)
                     }
                 }
             }
@@ -114,18 +107,12 @@ struct HikingLivePeoplePanel: View {
         error = nil
         defer { busy = false }
         do {
-            let data = try await runtime.destinationAPI.outingCalendar(outing.place, outing.date)
+            let response = try await runtime.destinationAPI.outing("contact", .init(id: outing.id))
+            guard let token = response.token, selected?.outing?.id == outing.id else { return }
+            let direct: ChatRoom = try await runtime.api.post("direct/", body: ChatDirectInput(contactToken: token))
             guard selected?.outing?.id == outing.id else { return }
-            guard let person = data.people.first(where: { $0.id == outing.id && $0.invites && $0.visible && !$0.mine }) else {
-                error = "对方当前未开放邀请。"
-                return
-            }
-            host = data.teams.first { $0.role == "organizer" && $0.joinState == "open" && ($0.seatsRemaining ?? 0) > 0 }
-            if host == nil && data.teams.contains(where: { $0.role == "organizer" || $0.applicationStatus == "accepted" }) {
-                error = "你当天已有队伍，只有尚有名额的队长可以邀请。"
-                return
-            }
-            invitee = person
+            onDirect(direct, outing)
+            layer.dismiss()
         } catch { self.error = outingError(error) }
     }
 }

@@ -460,6 +460,11 @@ final class ChatRuntime {
 
     /// The socket is a low-latency hint. Only the server's scanned-through watermark can
     /// advance a checkpoint because the visible events may have gaps.
+    func refreshOutingMessages(in roomID: String) async {
+        guard activeRoom?.id == roomID else { return }
+        await pull()
+    }
+
     private func pull() async {
         guard let room = activeRoom else { return }
         guard !pulling else { needsPull = true; return }

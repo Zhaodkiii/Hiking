@@ -22,6 +22,7 @@ struct HikingWaypointComposer: View {
     @State private var galleryOpen = false
     @State private var galleryItem: PhotosPickerItem?
     @State private var frozenLocation: CLLocation?
+    @State private var shutter: HikingPhotoCapture?
     @State private var pendingPhoto: Data?
     @State private var processing = false
     @State private var message: String?
@@ -194,7 +195,7 @@ struct HikingWaypointComposer: View {
                 VStack(spacing: 12) {
                     Image(systemName: "camera").font(.largeTitle)
                     Text(UIImagePickerController.isSourceTypeAvailable(.camera) ? "需要相机权限" : "此设备没有可用相机").font(.headline)
-                    Text("也可以从相册选择照片，标记到当前位置。").font(.subheadline)
+                    Text("也可以从相册添加到本次徒步。").font(.subheadline)
                     if cameraStatus == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
                         Link("打开系统设置", destination: url).buttonStyle(.bordered)
                     }
@@ -213,18 +214,19 @@ struct HikingWaypointComposer: View {
                 Spacer()
                 if processing { EmptyView() } else if pendingPhoto != nil {
                     HStack {
-                        Button("丢弃这张照片") { pendingPhoto = nil; frozenLocation = nil }
+                        Button("丢弃这张照片") { pendingPhoto = nil; frozenLocation = nil; shutter = nil }
                         Button("重试保存") { persistPhoto() }
                     }.buttonStyle(.borderedProminent)
                 } else {
                     HStack {
                         Button {
-                            frozenLocation = try? HikingWaypointFix.validated(session.location)
+                            shutter = nil
+                            frozenLocation = nil
                             galleryOpen = true
                         } label: {
                             Image(systemName: "photo.on.rectangle").frame(width: 48, height: 48)
                                 .background(.black.opacity(0.45), in: Circle())
-                        }.accessibilityLabel("从相册添加地点照片").accessibilityIdentifier("waypoint.gallery")
+                        }.accessibilityLabel("从相册添加活动照片").accessibilityIdentifier("waypoint.gallery")
                         Spacer()
                         if (try? HikingWaypointFix.validated(session.location)) == nil {
                             Text("暂无定位，将保存到活动相册").font(.caption)
@@ -271,7 +273,13 @@ struct HikingWaypointComposer: View {
 
     private func beginCapture() -> Bool {
         guard !processing, pendingPhoto == nil else { return false }
-        frozenLocation = try? HikingWaypointFix.validated(session.location)
+        let now = Date()
+        guard let capture = session.photoCapture(at: now) else {
+            message = "当前徒步无法保存照片，请核对账号和记录状态。"
+            return false
+        }
+        shutter = capture
+        frozenLocation = try? HikingWaypointFix.validated(session.reliableRecordingFix(at: now), at: now)
         captureID = UUID()
         processing = true
         return true
@@ -282,6 +290,7 @@ struct HikingWaypointComposer: View {
             captureID = nil
             processing = false
             frozenLocation = nil
+            shutter = nil
         }
         cameraID = UUID()
         message = reason
@@ -307,11 +316,12 @@ struct HikingWaypointComposer: View {
             do {
                 if let fix = frozenLocation {
                     let digest = await HikingReviewPhotos.digest(photo)
-                    try session.addWaypoint(title: "地点照片", note: "", symbol: "camera.fill", location: fix, photo: photo, photoDigest: digest)
+                    try session.addWaypoint(title: "地点照片", note: "", symbol: "camera.fill", location: fix, photo: photo, photoDigest: digest, capture: shutter)
                 } else {
-                    try await session.saveUnlocatedPhoto(photo)
+                    try await session.saveUnlocatedPhoto(photo, capture: shutter)
                 }
                 frozenLocation = nil
+                shutter = nil
                 pendingPhoto = nil
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()

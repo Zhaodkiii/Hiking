@@ -5,7 +5,6 @@ struct HikingReviewEditorView: View {
     let record: HikingSavedRecord
     let onClose: () -> Void
     let onSaved: () -> Void
-    var justFinished = false
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var composingNotes = false
@@ -82,20 +81,17 @@ struct HikingReviewEditorView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("评价这次徒步").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                Text(justFinished ? "活动已保存到本机，可以稍后评价。" : "记录路线体验与沿途见闻").font(.subheadline).foregroundStyle(.secondary)
+                Text("记录路线体验与沿途见闻").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Button {
                 if isLoaded && (review != baseline || lastDraft != nil) { showExitOptions = true }
                 else { close() }
             } label: {
-                if justFinished { Text("稍后评价").font(.subheadline).frame(minHeight: 44) }
-                else {
-                    Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44)
-                        .background(Color(uiColor: .secondarySystemBackground), in: Circle())
-                }
+                Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44)
+                    .background(Color(uiColor: .secondarySystemBackground), in: Circle())
             }
-            .accessibilityLabel(justFinished ? "稍后评价" : "关闭评价").accessibilityIdentifier("review.close")
+            .accessibilityLabel("关闭评价").accessibilityIdentifier("review.close")
             .disabled(isImporting)
         }.padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
     }

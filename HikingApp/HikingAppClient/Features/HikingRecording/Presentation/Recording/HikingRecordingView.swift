@@ -3,7 +3,7 @@ import CoreLocation
 import MapKit
 
 private enum RecordingSheet: String, Identifiable {
-    case teamChat, activity, finish, gps, history, routes, referenceDetail, conditions
+    case teamChat, activity, gps, history, routes, referenceDetail, conditions
     var id: Self { self }
 }
 
@@ -98,7 +98,7 @@ struct HikingRecordingView: View {
     @State private var selectedWaypoint: HikingWaypoint?
     @State private var sheet: RecordingSheet?
     @State private var savedRecord: HikingSavedRecord?
-    @State private var editingFinishActivity = false
+    @State private var returnToRecording = false
     @State private var confirmDiscard = false
     @State private var endAtCheckpoint = true
     @Environment(\.openURL) private var openURL
@@ -155,6 +155,8 @@ struct HikingRecordingView: View {
             updateScreen()
             updateMapMonitoring()
             endAtCheckpoint = true
+            // Keep the current presenter alive while showing the saved detail.
+            if new == .ready && savedRecord != nil { return }
             if new != .recording && !drawerOpen { sheet = nil }
             if !closing { drawerOpen = new != .recording && !live.presenting }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
@@ -336,6 +338,21 @@ struct HikingRecordingView: View {
     private func presentations<Content: View>(_ content: Content, drawer: Bool) -> some View {
         let active = drawerOpen == drawer
         return content
+        .sheet(item: active ? $savedRecord : .constant(nil), onDismiss: completionDismissed) { record in
+            HikingCompletionFlow(session: session, record: record, onOpenRecording: {
+                returnToRecording = true
+                savedRecord = nil
+            }, onDone: { savedRecord = nil })
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("放弃本次记录及其沿途标记和照片？",
+                            isPresented: active ? $confirmDiscard : .constant(false), titleVisibility: .visible) {
+            Button("放弃记录", role: .destructive) {
+                if session.discardUntrackedActivity() { detent = Self.middle }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .fullScreenCover(isPresented: active ? $cameraOpen : .constant(false)) {
             HikingWaypointComposer(session: session, mode: .camera)
         }
@@ -397,13 +414,11 @@ struct HikingRecordingView: View {
                 withAnimation { detent = session.phase == .paused ? .large : Self.middle }
             } label: {
                 HStack(spacing: 6) {
-                    clock.font(.system(size: 20, weight: .medium))
+                    clock.font(.title3.bold())
                     Spacer(minLength: 0)
-                    inlineStat(distance, "km", size: 21)
-                    if session.canResume {
-                        Spacer(minLength: 0)
-                        inlineStat(climb, "m", size: 20)
-                    }
+                    Divider().frame(height: 24)
+                    Spacer(minLength: 0)
+                    inlineStat(distance, "km", size: 20)
                 }
                 .lineLimit(1).minimumScaleFactor(0.65)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -413,14 +428,21 @@ struct HikingRecordingView: View {
             case .ready:
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
                     .frame(width: 82)
-            case .recording:
-                Button(action: session.pause) {
-                    Image(systemName: "pause.fill").frame(width: 46, height: 46)
-                        .background(lime, in: Circle())
-                }.buttonStyle(.plain).accessibilityLabel("暂停").accessibilityIdentifier("recording.pause")
-            case .paused:
-                pill("继续", color: lime, labelColor: ink, id: "recording.resume", action: session.resume)
-                    .frame(width: 74)
+            case .recording, .paused:
+                HStack(spacing: 12) {
+                    let paused = session.phase == .paused
+                    Button {
+                        if paused { session.resume() } else { session.pause() }
+                    } label: {
+                        Image(systemName: paused ? "play.fill" : "pause.fill")
+                            .frame(width: 46, height: 46)
+                            .background(lime, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(paused ? "继续" : "暂停")
+                    .accessibilityIdentifier(paused ? "recording.resume" : "recording.pause")
+                    finishButton(compact: true)
+                }
             }
         }.padding(.horizontal, 16).frame(minHeight: 48)
     }
@@ -462,9 +484,13 @@ struct HikingRecordingView: View {
                 if session.phase == .paused {
                     VStack(spacing: 6) {
                         Text(session.pauseReason?.title ?? "徒步已暂停").font(.headline)
+                        if session.pauseReason == .storageError {
+                            Text("请检查本机剩余空间，再点“结束”重试。").foregroundStyle(.secondary)
+                        }
                         if session.restoredOnLaunch {
                             if let checkpoint = session.recoveredCheckpoint {
-                                Text("上次保存 " + checkpoint.formatted(date: .abbreviated, time: .shortened))
+                                Toggle("按上次记录时间结束 · " + checkpoint.formatted(date: .abbreviated, time: .shortened),
+                                       isOn: $endAtCheckpoint)
                             }
                             Text("继续将开启新轨迹段，暂停期间不计入运动时间。")
                             Button("查看轨迹") { withAnimation { detent = Self.low } }
@@ -588,14 +614,19 @@ struct HikingRecordingView: View {
                     Button("本地徒步记录", systemImage: "clock.arrow.circlepath") { sheet = .history }
                     Toggle("记录时保持亮屏", isOn: $screenOn)
                     Button("收起记录页面", systemImage: "chevron.down", action: close)
+                    if session.canDiscardUntrackedActivity {
+                        Button("放弃本次记录", systemImage: "trash", role: .destructive) { confirmDiscard = true }
+                    }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 48, height: 48)
                         .background(Color(white: 0.91), in: Circle())
                 }.accessibilityLabel("更多操作")
                 if session.phase == .paused {
                     pill("继续", color: lime, labelColor: ink, id: "recording.resume", action: session.resume)
-                    pill("保存", id: "recording.finish") { sheet = .finish }
-                } else { pill("暂停", id: "recording.pause", action: session.pause) }
+                } else {
+                    pill("暂停", color: lime, labelColor: ink, id: "recording.pause", action: session.pause)
+                }
+                finishButton(compact: false)
             }
         }.padding(.horizontal, 18).padding(.vertical, 6)
     }
@@ -620,17 +651,6 @@ struct HikingRecordingView: View {
             }
         case .activity:
             TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
-        case .finish:
-            if let savedRecord {
-                HikingCompletionFlow(session: session, record: savedRecord) {
-                    self.savedRecord = nil
-                    sheet = nil
-                }
-                .presentationDetents([.large])
-                .interactiveDismissDisabled()
-            } else {
-                finishConfirmation
-            }
         case .gps:
             VStack(spacing: 18) {
                 Image(systemName: "location.circle").font(.largeTitle)
@@ -680,45 +700,36 @@ struct HikingRecordingView: View {
         }
     }
 
-    private var finishConfirmation: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                Image(systemName: "checkmark.circle.fill").font(.title)
-                Text("结束这次活动？").font(.title.bold())
-                HStack {
-                    stat("\(distance) km", "距离", size: 17)
-                    stat("\(climb) m", "爬升", size: 17)
-                    stat(duration(session.seconds), "用时", size: 17)
-                }
-                if let checkpoint = session.recoveredCheckpoint {
-                    Toggle("按上次记录时间结束 · " + checkpoint.formatted(date: .abbreviated, time: .shortened), isOn: $endAtCheckpoint)
-                }
-                if session.segments.isEmpty { Text("尚无轨迹，仍可保存本次用时和沿途标记。").font(.footnote) }
-                row("figure.hiking", session.activity, "") { editingFinishActivity = true }
-                if let message = session.locationMessage { Text(message).font(.footnote) }
-                VStack(spacing: 8) {
-                    pill("结束并保存到本机", id: "recording.confirm") {
-                        if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
-                            savedRecord = record
-                        }
-                    }
-                    pill("继续记录", color: Color(white: 0.94), labelColor: ink, id: "recording.resumeFromFinish") {
-                        session.resume()
-                        sheet = nil
-                    }
-                }
-                if session.canDiscardUntrackedActivity {
-                    Button("放弃本次记录", role: .destructive) { confirmDiscard = true }
-                }
-            }.padding(24)
-        }.presentationDetents([.height(470), .large])
-            .confirmationDialog("放弃本次记录及其沿途标记和照片？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("放弃记录", role: .destructive) {
-                    if session.discardUntrackedActivity() { sheet = nil; detent = Self.middle }
-                }
-                Button("取消", role: .cancel) {}
+    private func finishButton(compact: Bool) -> some View {
+        Button {
+            guard savedRecord == nil, session.canResume else { return }
+            savedRecord = session.finish(atLastCheckpoint: endAtCheckpoint)
+            if savedRecord == nil, session.phase == .paused {
+                detent = .large
+                drawerOpen = true
             }
-            .sheet(isPresented: $editingFinishActivity) { TrailActivityPicker(selection: $session.activity) }
+        } label: {
+            Label("结束", systemImage: "stop.fill")
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(.white)
+                .frame(minWidth: 86, maxWidth: compact ? 94 : .infinity, minHeight: 46)
+                .background(Color.black, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("结束记录并保存到本机")
+        .accessibilityIdentifier("recording.finish")
+    }
+
+    private func completionDismissed() {
+        if returnToRecording {
+            returnToRecording = false
+            detent = Self.middle
+            drawerOpen = true
+        } else {
+            close()
+        }
     }
 }
 

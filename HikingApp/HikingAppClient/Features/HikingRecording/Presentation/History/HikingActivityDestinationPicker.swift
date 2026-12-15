@@ -7,6 +7,7 @@ struct HikingActivityDestinationPicker: View {
     @Environment(\.dismiss) private var dismiss
     let segments: [[CLLocationCoordinate2D]]
     let current: HikingActivityDestination?
+    var forPublication = false
     let save: (HikingActivityDestination) throws -> Void
 
     @State private var query = ""
@@ -60,11 +61,11 @@ struct HikingActivityDestinationPicker: View {
                     if api?.accountID != nil {
                         Button("提交新地点") { proposal = true }
                     }
-                    Button(current?.id == nil ? "跳过" : "取消归类") { commit(.skipped) }
+                    if !forPublication { Button(current?.id == nil ? "跳过" : "取消归类") { commit(.skipped) } }
                 }
             }
             .searchable(text: $query, prompt: "搜索地点或别名")
-            .navigationTitle("归类到地点")
+            .navigationTitle(forPublication ? "选择地点并继续发布" : "归类到地点")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }

@@ -15,10 +15,18 @@ class GPXUploadInput(serializers.Serializer):
     sha256 = serializers.RegexField(r"^[0-9a-f]{64}$")
 
 
-class UserRoutePreviewInput(PublishRouteInput):
+class PublicationSourceInput(PublishRouteInput):
     # The public geometry is derived exclusively from the selected source.
     segments = None
     reason = None
+    confirmed_unlocated_photo_ids = UniqueUUIDList(max_length=1000, required=False)
+
+    def validate_confirmed_unlocated_photo_ids(self, values):
+        # The order of the confirmation is immaterial for replay and hashing.
+        return sorted(str(value) for value in values)
+
+
+class UserRoutePreviewInput(PublicationSourceInput):
     activity_id = serializers.UUIDField(required=False)
     snapshot_id = serializers.UUIDField(required=False)
     source_revision = serializers.IntegerField(min_value=1, max_value=2**31 - 1, required=False)
@@ -35,6 +43,8 @@ class UserRoutePreviewInput(PublishRouteInput):
         sources = int("source_revision" in attrs) + int("snapshot_id" in attrs)
         if activity == ("gpx_token" in attrs) or sources != int(activity):
             raise serializers.ValidationError("SELECT_ONE_ROUTE_SOURCE")
+        if not activity and attrs.get("confirmed_unlocated_photo_ids"):
+            raise serializers.ValidationError("INVALID_PREVIEW_INPUT")
         if "snapshot_id" in attrs:
             for field in ("trim_start_m", "trim_end_m"):
                 if attrs[field] != int(attrs[field]):

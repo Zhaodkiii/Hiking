@@ -17,6 +17,7 @@ struct HikingPendingPublicationRequest: Codable, Equatable {
     let estimatedDurationS: Int?
     let trimStartM: Int
     let trimEndM: Int
+    let confirmedUnlocatedPhotoIds: [String]?
     let routeId: String?
     let expectedVersionId: String?
     let scopeSchema: Int
@@ -40,6 +41,7 @@ struct HikingPendingPublicationRequest: Codable, Equatable {
         estimatedDurationS = input.estimatedDurationMinutes.map { $0 * 60 }
         trimStartM = input.trimStartM ?? 0
         trimEndM = input.trimEndM ?? 0
+        confirmedUnlocatedPhotoIds = input.confirmedUnlocatedPhotoIds?.sorted()
         routeId = previous?.routeID.lowercased()
         expectedVersionId = previous?.versionID.lowercased()
         var digest = SHA256()
@@ -82,6 +84,11 @@ struct HikingPendingPublicationRequest: Codable, Equatable {
             append(photo.id.uuidString.lowercased())
             append(photo.waypoint?.uuidString.lowercased() ?? "")
             append(hash)
+        }
+        if let ids = confirmedUnlocatedPhotoIds, !ids.isEmpty {
+            append("unlocated")
+            append(String(ids.count))
+            for id in ids { append(id) }
         }
         scopeHash = digest.finalize().map { String(format: "%02x", $0) }.joined()
     }

@@ -6,109 +6,136 @@ struct OutingRoster: View {
     let day: Date
     var invitingPlan: HikingPlan?
     @Environment(\.hikingPlanningActions) private var planning
-    @Environment(\.dismiss) private var dismiss
     @Environment(ChatRuntime.self) private var runtime
     @State private var data: OutingData?
-    @State private var singles = false
-    @State private var editor: Editor?
+    var changed: (Date) -> Void = { _ in }
+    @State private var editor: OutingPerson?
     @State private var room: ChatRoom?
+    @State private var target: OutingPerson?
     @State private var invitee: OutingPerson?
     @State private var error: String?
     @State private var busy = false
     @State private var sent = Set<String>()
-    private struct Editor: Identifiable {
-        let id = UUID()
-        var team = false
-        var person: OutingPerson?
-    }
+    @State private var visible = true
+    @State private var key = UUID().uuidString
+    @State private var reload = 0
+    @State private var saved = false
+    @State private var loadID = UUID()
+    @Environment(\.scenePhase) private var phase
     private var mine: OutingPerson? { data?.people.first(where: \.mine) }
-    private var joined: HikingPlan? {
-        data?.teams.first { $0.role == "organizer" || $0.applicationStatus == "accepted" }
-    }
-    private var host: HikingPlan? {
-        invitingPlan ?? data?.teams.first { $0.role == "organizer" && $0.joinState == "open" && ($0.seatsRemaining ?? 0) > 0 }
-    }
+    private var joined: Bool { data?.teams.contains { $0.role == "organizer" || $0.applicationStatus == "accepted" } == true }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(OutingClock.label.string(from: day)).font(.title.bold())
-                    Text(place.name + (data.map { " · \($0.days.first?.count ?? 0) 人预计前往" } ?? ""))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("关闭", systemImage: "xmark", role: .close) { dismiss() }.labelStyle(.iconOnly)
-                    .buttonStyle(.bordered).buttonBorderShape(.circle)
-            }.padding(.horizontal).padding(.top, 20)
-            if let data {
-                if invitingPlan == nil {
-                    OutingSegments(first: "队伍 \(data.teams.count)", second: "单人 \(data.days.first?.singles ?? 0)", selection: $singles).padding(.horizontal)
-                }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        if singles || invitingPlan != nil {
-                            if api.accountID == nil {
-                                Button("登录查看单人名单") { dismiss(); planning.signIn() }
-                            } else if data.people.isEmpty {
-                                empty("暂无公开的单人出行")
-                            } else {
-                                ForEach(data.people) { person in
-                                    personRow(person)
-                                    Divider()
-                                }
-                            }
-                        } else {
-                            if data.teams.isEmpty { empty("当天还没有公开队伍") }
-                            ForEach(data.teams) { plan in
-                                NavigationLink {
-                                    HikingPlanDetailView(api: api, planID: plan.id, onStart: planning.start, onSignIn: planning.signIn)
-                                } label: { teamRow(plan) }.buttonStyle(.plain)
-                                Divider()
-                            }
-                        }
-                    }.padding()
-                }.refreshable { await load() }
-                if invitingPlan == nil {
-                    HStack {
-                        if api.accountID == nil {
-                            Button("登录后参与同行") { dismiss(); planning.signIn() }.buttonStyle(OutingButton())
-                        } else if let joined {
-                            NavigationLink("查看我的队伍") {
-                                HikingPlanDetailView(api: api, planID: joined.id, onStart: planning.start, onSignIn: planning.signIn)
-                            }.buttonStyle(OutingButton())
-                        } else {
-                            Button(mine == nil ? "单人前往" : "我的出行") { editor = Editor(person: mine) }
-                                .buttonStyle(OutingButton(secondary: true))
-                            Button("发起组队") { editor = Editor(team: true, person: mine) }.buttonStyle(OutingButton())
-                        }
-                    }.padding(.horizontal).padding(.bottom, 8)
-                }
-            } else if error == nil {
-                ProgressView().frame(maxWidth: .infinity)
-                Spacer()
-            }
-            if let error {
-                Button(error + " · 重试") { Task { await load() } }.font(.footnote).padding()
-                if data == nil { Spacer() }
-            }
+        Group {
+            if invitingPlan != nil {
+                ScrollView { content.padding() }.navigationTitle("邀请同行")
+            } else { content }
         }
-        .background(Color(uiColor: .systemBackground))
-        .toolbar(.hidden, for: .navigationBar)
-        .task { await load() }
-        .sheet(item: $editor, onDismiss: { Task { await load() } }) { edit in
+        .task(id: "\(reload)-\(phase)") { if phase == .active { await load() } }
+        .sheet(item: $editor) { person in
             NavigationStack {
-                OutingEditor(api: api, place: place, day: day, person: edit.person, asTeam: edit.team)
+                OutingEditor(api: api, place: place, day: day, person: person, available: data?.routes) { date in
+                    changed(date)
+                    if date == day { data = nil; reload += 1 }
+                }
             }
         }
         .sheet(item: $invitee) { person in
-            OutingInvitationForm(api: api, person: person, plan: host) { sent.insert(person.id) }
-                .presentationDetents([.medium, .large])
+            if let invitingPlan {
+                OutingInvitationForm(api: api, person: person, plan: invitingPlan) { sent.insert(person.id) }
+                    .presentationDetents([.medium, .large])
+            }
         }
-        .navigationDestination(item: $room) { HikingChatConversation(roomID: $0.id) }
+        .navigationDestination(item: $room) { HikingChatConversation(roomID: $0.id, outing: target) }
+        .onChange(of: room?.id) { old, new in
+            if old != nil && new == nil { reload += 1; changed(day) }
+        }
     }
 
-    private func empty(_ title: String) -> some View {
-        ContentUnavailableView(title, systemImage: "person.2", description: Text("可下拉刷新，或换个日期看看。"))
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let data {
+                HStack {
+                    Text(OutingClock.label.string(from: day)).bold()
+                    Spacer()
+                    Text("\(data.days.first?.count ?? 0) 人预计前往").foregroundStyle(.secondary)
+                }
+                if invitingPlan == nil {
+                    if let pair = data.days.first?.myPair {
+                        NavigationLink {
+                            HikingChatConversation(roomID: pair.roomId)
+                                .onDisappear { reload += 1; changed(day) }
+                        } label: {
+                            HStack {
+                                Label("我的小队 · 我和" + pair.name, systemImage: "person.2.fill")
+                                Spacer()
+                                Text("继续聊天 ›").font(.subheadline)
+                            }.padding().background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    } else if let mine {
+                        Button { editor = mine } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Label(mine.visible ? "我已登记 · 公开" : "我已登记 · 仅自己可见", systemImage: "checkmark.circle.fill")
+                                        .font(.headline)
+                                    if let time = mine.departure { Text(String(time.prefix(5)) + " 出发").font(.footnote) }
+                                    if let route = mine.route { Text(route).font(.footnote) }
+                                    if mine.visible { Text(mine.invites ? "接受邀请" : "不接受邀请").font(.caption) }
+                                }
+                                Spacer()
+                                Text("编辑 ›")
+                            }.padding().background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 16))
+                        }.buttonStyle(.plain).foregroundStyle(Color.outingGreen)
+                    }
+                    ForEach(data.teams) { plan in
+                        NavigationLink {
+                            HikingPlanDetailView(api: api, planID: plan.id, onStart: planning.start, onSignIn: planning.signIn)
+                                .onDisappear { reload += 1; changed(day) }
+                        } label: { teamRow(plan) }.buttonStyle(.plain)
+                    }
+                }
+                if invitingPlan == nil && mine == nil && !joined && data.days.first?.myPair == nil {
+                    if api.accountID == nil {
+                        Button("登录查看同行") { planning.signIn() }.buttonStyle(OutingButton())
+                    } else {
+                        Toggle("公开登记", isOn: $visible).font(.subheadline).tint(Color.outingGreen)
+                            .onChange(of: visible) { key = UUID().uuidString }
+                        Text(visible ? "登录用户可看到头像、昵称和行程，可私聊并邀请你同行。" : "仅自己可见，只计入预计人数。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button(busy ? "处理中…" : "我也要去") { Task { await register() } }
+                            .buttonStyle(OutingButton()).accessibilityIdentifier("outing.register")
+                    }
+                }
+                let people = data.people.filter { !$0.mine && (invitingPlan == nil || $0.invites) }
+                if !people.isEmpty {
+                    Text("同行的人").font(.headline)
+                    ForEach(people) { person in
+                        personRow(person)
+                        Divider()
+                    }
+                } else if (data.teams.isEmpty || invitingPlan != nil) && api.accountID != nil {
+                    Text("暂无其他公开同行").foregroundStyle(.secondary).font(.subheadline)
+                }
+            } else if error == nil {
+                ProgressView("正在读取同行名单")
+            }
+            if let error { Button(error + " · 重试") { reload += 1 }.font(.footnote) }
+        }.disabled(busy)
+    }
+
+    private func register() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await api.outing("solo", .init(destinationId: place.id, day: OutingClock.wire.string(from: day),
+                                                visible: visible, invites: visible), key: key)
+            key = UUID().uuidString
+            saved = true
+            data = nil
+            changed(day)
+            reload += 1
+        } catch { self.error = outingError(error) }
     }
 
     private func teamRow(_ plan: HikingPlan) -> some View {
@@ -141,19 +168,15 @@ struct OutingRoster: View {
             }.frame(width: 52, height: 52).clipShape(Circle())
             VStack(alignment: .leading, spacing: 8) {
                 Text(p.name + (p.mine ? "（我）" : "")).font(.headline)
-                Text((p.departure.map { String($0.prefix(5)) } ?? "时间待定") + " · " + (p.route ?? "线路待定"))
-                    .foregroundStyle(.secondary)
+                if let departure = p.departure { Text(String(departure.prefix(5)) + " 出发") }
+                if let route = p.route { Text(route).foregroundStyle(.secondary) }
                 if !p.note.isEmpty { Text(p.note) }
-                if p.mine {
-                    Button("管理我的出行") { editor = Editor(person: p) }
+                if invitingPlan != nil {
+                    Button(sent.contains(p.id) ? "已邀请" : "邀请入队") { invitee = p }
+                        .buttonStyle(.borderedProminent).disabled(sent.contains(p.id))
                 } else {
-                    HStack {
-                        Button("聊一聊") { Task { await direct(p) } }.buttonStyle(.bordered)
-                        if p.invites && (joined == nil || host != nil) {
-                            Button(sent.contains(p.id) ? "已邀请" : "邀请同行") { invitee = p }
-                                .buttonStyle(.borderedProminent).tint(Color.outingGreen).disabled(sent.contains(p.id))
-                        }
-                    }.disabled(busy)
+                    Button("聊一聊") { Task { await direct(p) } }
+                        .buttonStyle(.borderedProminent).tint(Color.outingGreen)
                 }
             }.font(.subheadline)
             Spacer()
@@ -162,8 +185,16 @@ struct OutingRoster: View {
 
     private func load() async {
         error = nil
-        do { data = try await api.outingCalendar(place, day) }
-        catch { if !Task.isCancelled { self.error = outingError(error) } }
+        let request = UUID()
+        loadID = request
+        do {
+            let result = try await api.outingCalendar(place, day)
+            try Task.checkCancellation()
+            guard request == loadID else { return }
+            data = result
+            saved = false
+        }
+        catch { if !Task.isCancelled && request == loadID { self.error = saved ? "已登记，名单刷新失败" : outingError(error) } }
     }
 
     private func direct(_ person: OutingPerson) async {
@@ -172,6 +203,7 @@ struct OutingRoster: View {
         do {
             let response = try await api.outing("contact", .init(id: person.id))
             guard let token = response.token else { throw DestinationAPIError.response }
+            target = person
             room = try await runtime.api.post("direct/", body: ChatDirectInput(contactToken: token))
         } catch { self.error = outingError(error) }
     }
@@ -180,10 +212,9 @@ struct OutingRoster: View {
 struct OutingInvitationForm: View {
     let api: DestinationAPI
     let person: OutingPerson
-    let plan: HikingPlan?
+    let plan: HikingPlan
     let done: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var departure = OutingClock.time(nil)
     @State private var busy = false
     @State private var error: String?
     var body: some View {
@@ -191,14 +222,8 @@ struct OutingInvitationForm: View {
             Form {
                 Text("邀请\(person.name) · \(person.destination)")
                 Text(OutingClock.label.string(from: person.date))
-                if let plan {
-                    Text(plan.displayTitle)
-                    if let meet = plan.meetAt { Text(OutingClock.clock.string(from: meet) + " 集合") }
-                } else {
-                    if let time = person.departure { Text(String(time.prefix(5)) + " 出发") }
-                    else { DatePicker("出发时间", selection: $departure, displayedComponents: .hourAndMinute) }
-                    Text("对方接受后将组建两人队伍，由你担任队长。集合地点在群聊中商定。").font(.footnote)
-                }
+                Text(plan.displayTitle)
+                if let meet = plan.meetAt { Text(OutingClock.clock.string(from: meet) + " 集合") }
                 if let error { Text(error).foregroundStyle(.red) }
                 Button("发送邀请") {
                     busy = true
@@ -206,7 +231,7 @@ struct OutingInvitationForm: View {
                         defer { busy = false }
                         do {
                             try await api.outing("invite", .init(id: person.id, revision: person.revision,
-                                                               departure: OutingClock.clock.string(from: departure), planId: plan?.id))
+                                                               planId: plan.id))
                             done()
                             dismiss()
                         } catch { self.error = outingError(error) }

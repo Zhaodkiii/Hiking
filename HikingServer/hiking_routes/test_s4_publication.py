@@ -866,3 +866,120 @@ class UserRoutePublicationTests(APITestCase):
         params["cursor"] = page["next_cursor"]
         self.assertEqual(self.other.get(url, params).status_code, 400)
         self.assertEqual(self.data(self.client.get(url, params))["items"][0]["job_id"], ids[1])
+
+    def test_empty_album_publishes_without_waiting_for_media(self):
+        activity, _, _, images = self.activity_fixture()
+        revision = activity.revisions.get()
+        revision.manifest.update(waypoints=[], attachments=[])
+        revision.save(update_fields=["manifest"])
+        revision.revision_files.filter(upload__in=images).delete()
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        job = self.data(self.publish(preview), 202)
+        self.assertEqual(job["progress"]["total"], 0)
+        route = self.finish_job(job)
+        self.assertEqual((route["photos"], route["waypoints"]), ([], []))
+        self.assertEqual(len(self.assert_manifest(route)[0]["files"]), 2)
+
+    def test_thousand_identified_photos_and_markers_publish_in_one_version(self):
+        activity, _, _, images = self.activity_fixture()
+        revision = activity.revisions.get()
+        items = revision.manifest
+        for i in range(2, 1000):
+            image = self.upload(activity, self.storage.objects[images[0].final_key],
+                                HikingUploadSession.Purpose.PHOTO, "image/jpeg", "jpg")
+            images.append(image)
+            marker = str(uuid4())
+            items["waypoints"].append(dict(items["waypoints"][1], waypoint_id=marker, name=f"地点{i}"))
+            items["attachments"].append({"attachment_id": str(uuid4()), "file_id": str(image.file_uuid),
+                                         "waypoint_id": marker, "role": "waypoint_photo", "sort_order": i})
+        revision.save(update_fields=["manifest"])
+        HikingRevisionFile.objects.bulk_create(HikingRevisionFile(revision=revision, upload=i) for i in images[2:])
+        self.prepare_images(images)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        self.assertEqual((preview["public_waypoints"], preview["public_photos"]), (1000, 1000))
+        with patch("hiking_records.storage.read_original") as read, \
+                patch("hiking_records.photo_assets.image_derivatives") as encode:
+            route = self.finish_job(self.data(self.publish(preview), 202))
+            read.assert_not_called()
+            encode.assert_not_called()
+        self.assertEqual(len(route["waypoints"]), 1000)
+        self.assertEqual(len({point["photos"][0]["file_id"] for point in route["waypoints"]}), 1000)
+        version = Route.objects.get().versions.get()
+        self.assertEqual(version.offline_files.count(), 2003)
+        self.assertEqual(version.offline_files.filter(role="photo").values("final_key").distinct().count(), 1000)
+
+    def test_unlocated_confirmation_is_exact_and_never_overrides_privacy_trim(self):
+        activity, _, ids, images = self.activity_fixture()
+        revision = activity.revisions.get()
+        attachments = revision.manifest["attachments"]
+        for role in ("activity_photo", "review_photo", "activity_photo"):
+            image = self.upload(activity, self.storage.objects[images[0].final_key],
+                                HikingUploadSession.Purpose.PHOTO, "image/jpeg", "jpg")
+            HikingRevisionFile.objects.create(revision=revision, upload=image)
+            images.append(image)
+            ids.append(str(uuid4()))
+            attachments.append({"attachment_id": ids[-1], "file_id": str(image.file_uuid), "role": role})
+        attachments[-1].update(segment_id="0", offset_mm=5000)
+        revision.save(update_fields=["manifest"])
+        source = {"activity_id": str(activity.uuid), "source_revision": 1}
+        untouched = self.data(self.preview(**source), 201)
+        self.assertEqual((untouched["public_photos"], untouched["hidden_photos"]), (5, 0))
+        self.assertEqual(self.preview(**source, confirmed_unlocated_photo_ids=ids[2:4]).status_code, 422)
+        source["trim_start_m"] = 90
+        self.assertEqual(self.preview(**source).json()["msg"], "ROUTE_PHOTO_POSITION_REQUIRED")
+        for invalid in ([ids[2]], [*ids[2:4], ids[0]], ids[2:], [ids[3], str(uuid4())]):
+            with self.subTest(invalid=invalid):
+                response = self.preview(**source, confirmed_unlocated_photo_ids=invalid)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["msg"], "ROUTE_PHOTO_CONFIRMATION_MISMATCH")
+        self.assertEqual(self.preview(**source, confirmed_unlocated_photo_ids=[ids[2], ids[2]]).status_code, 400)
+        preview = self.data(self.preview(**source, confirmed_unlocated_photo_ids=ids[2:4]), 201)
+        self.assertEqual({p["id"] for p in preview["photos"]}, set(ids[1:4]))
+        self.assertEqual((preview["hidden_waypoints"], preview["hidden_photos"]), (1, 2))
+        self.prepare_images(images[1:4])
+        route = self.finish_job(self.data(self.publish(preview), 202))
+        offline, files = self.assert_manifest(route)
+        self.assertEqual(len(route["photos"]), 2)
+        self.assertEqual(len(route["waypoints"]), 1)
+        self.assertEqual(len(offline["files"]), 8)
+        public = json.dumps([route, offline, json.loads(files["waypoints.json"])])
+        for secret in ["confirmed_unlocated_photo_ids", *ids]:
+            self.assertNotIn(secret, public)
+
+    def test_pending_unlocated_consent_checked_before_acceptance_and_bound_to_scope(self):
+        from .snapshot_publication import confirmation_hash
+        snapshot, revision, images, body = self.snapshot_request()
+        for manifest in (snapshot.manifest, revision.manifest):
+            for item in manifest["attachments"]:
+                item.update(role="activity_photo", waypoint_id=None)
+        snapshot.save()
+        revision.save()
+        ids = [item["attachment_id"] for item in snapshot.manifest["attachments"]]
+        body.update(trim_start_m=90)
+        payload = {
+            "waypoints": [dict(revision.manifest["waypoints"][1], id=revision.manifest["waypoints"][1]["waypoint_id"])],
+            "photos": [{"id": uid} for uid in ids],
+        }
+        key = str(uuid4())
+        def submit(data):
+            return self.client.post(BASE + "route-publications/", data, format="json", HTTP_IDEMPOTENCY_KEY=key)
+        self.assertEqual(submit(body).json()["msg"], "ROUTE_PHOTO_POSITION_REQUIRED")
+        self.assertEqual(submit({**body, "confirmed_unlocated_photo_ids": ids[:1]}).status_code, 422)
+        self.assertFalse(RoutePublicationJob.objects.exists())
+        without = confirmation_hash(body, snapshot.manifest, payload)
+        body["confirmed_unlocated_photo_ids"] = [uid.upper() for uid in ids[::-1]]
+        body["scope_hash"] = confirmation_hash(body, snapshot.manifest, payload)
+        self.assertNotEqual(body["scope_hash"], without)
+        task = self.data(submit(body), 202)
+        body["confirmed_unlocated_photo_ids"] = ids
+        self.assertEqual(self.data(submit(body), 202)["job_id"], task["job_id"])
+        self.assertEqual(submit({**body, "confirmed_unlocated_photo_ids": []}).status_code, 409)
+        self.assertFalse(Route.objects.exists())
+        snapshot.activity.sync_revision = 1
+        snapshot.activity.save(update_fields=["sync_revision"])
+        snapshot.revision, snapshot.state, snapshot.ready_count = revision, "ready", 2
+        snapshot.save()
+        self.prepare_images(images)
+        route = self.finish_job(task)
+        self.assertEqual((len(route["waypoints"]), len(route["photos"])), (1, 2))
+        self.assertEqual(RoutePublicationJob.objects.count(), 1)

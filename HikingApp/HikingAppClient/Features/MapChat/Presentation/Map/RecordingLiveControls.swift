@@ -139,6 +139,7 @@ extension View {
 /// owns the recording session throughout these interactions.
 private struct RecordingLiveHost: ViewModifier {
     @Bindable var live: RecordingLiveSession
+    @State private var directTarget: OutingPerson?
     @Environment(ChatRuntime.self) private var runtime
     @EnvironmentObject private var recording: HikingRecordingSession
     @Environment(\.scenePhase) private var scene
@@ -153,6 +154,10 @@ private struct RecordingLiveHost: ViewModifier {
             } message: { Text("将停止位置共享，跟线和记录继续") }
             .sheet(isPresented: $live.showingPeople, onDismiss: {
                 live.selection.dismiss()
+                if let room = live.pendingPrivateRoom {
+                    live.privateRoom = room
+                    live.pendingPrivateRoom = nil
+                }
                 live.member = live.pendingMember
                 live.pendingMember = nil
             }) {
@@ -162,6 +167,11 @@ private struct RecordingLiveHost: ViewModifier {
                 }, mention: {
                     live.showingPeople = false
                     live.mention = $0.name
+                }, onDirect: { room, target in
+                    live.sharing.stop()
+                    directTarget = target
+                    live.pendingPrivateRoom = room
+                    live.showingPeople = false
                 })
                 .onReceive(live.selection.$selection) { if $0.isEmpty { live.showingPeople = false } }
             }
@@ -177,7 +187,7 @@ private struct RecordingLiveHost: ViewModifier {
                 }
             }
             .navigationDestination(item: $live.privateRoom) { target in
-                HikingChatConversation(roomID: target.id)
+                HikingChatConversation(roomID: target.id, outing: directTarget)
             }
             .navigationDestination(isPresented: $live.showingChat) {
                 if let roomID = live.roomID {
@@ -207,6 +217,7 @@ private struct RecordingLiveHost: ViewModifier {
             .onChange(of: live.room?.revision) { live.sharing.stop() }
             .onChange(of: live.privateRoom?.id) { old, new in
                 if old != nil, new == nil, let roomID = live.roomID {
+                    directTarget = nil
                     Task {
                         do { try await runtime.open(roomID: roomID) }
                         catch { if live.roomID == roomID { live.notice = error.localizedDescription } }

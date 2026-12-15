@@ -1,7 +1,13 @@
 import MapKit
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var openOutingChat: ((ChatRoom, OutingPerson) -> Void)? = nil
+}
+
 struct HikingLiveMapCanvas: View {
+    @Environment(\.openOutingChat) private var openChat
+    @State private var pendingChat: (ChatRoom, OutingPerson)?
     @ObservedObject var layer: LiveAvatarLayer
     let people: [LivePerson]
     let destination: HikingDestination?
@@ -40,6 +46,8 @@ struct HikingLiveMapCanvas: View {
             .sheet(isPresented: $locationError) { locationSheet }
             .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
                    onDismiss: {
+                if let pendingChat { openChat?(pendingChat.0, pendingChat.1) }
+                pendingChat = nil
                 if let pendingProfile { onProfile(pendingProfile) }
                 if let pendingMention { onMention(pendingMention) }
                 pendingMention = nil
@@ -51,7 +59,7 @@ struct HikingLiveMapCanvas: View {
                 }, mention: { person in
                     pendingMention = person.name
                     layer.dismiss()
-                })
+                }, onDirect: { pendingChat = ($0, $1) })
             }
             .task(id: locating) {
                 guard locating else { return }

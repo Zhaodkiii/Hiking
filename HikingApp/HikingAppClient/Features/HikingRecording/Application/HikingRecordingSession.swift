@@ -315,8 +315,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         }
     }
 
+    /// Stop the clock, drain queued GPS writes and commit locally before waking sync.
+    /// A failed commit keeps the same paused activity available for retry or recovery.
     @discardableResult func finish(atLastCheckpoint: Bool = true) -> HikingSavedRecord? {
-        guard phase == .paused, canShowActiveActivity, retryFailedBatch(), var h = header, let store else { return nil }
+        guard canResume, canShowActiveActivity else { return nil }
+        if phase == .recording { pause() }
+        guard phase == .paused, retryFailedBatch(), var h = header, let store else { return nil }
         h.seconds = baselineSeconds
         h.activity = activity
         h.endedAt = atLastCheckpoint ? recoveredCheckpoint ?? Date() : Date()
@@ -332,7 +336,11 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             else { records.insert(saved, at: 0) }
             activitySyncDidChange?()
             return saved
-        } catch { storageError(error); return nil }
+        } catch {
+            header?.pauseReason = .storageError
+            storageError(error)
+            return nil
+        }
     }
 
     var canDiscardUntrackedActivity: Bool {
@@ -536,8 +544,24 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return store?.photoURL(id, recordID: header.id, thumbnail: true)
     }
 
-    func saveUnlocatedPhoto(_ data: Data) async throws {
-        guard let store, let header, canResume else { throw HikingWaypointError.inactive }
+    /// Freeze at shutter press, before decoding or writing the photo. A missing,
+    /// stale, paused or uncommitted fix must never prevent saving the picture.
+    func photoCapture(at time: Date) -> HikingPhotoCapture? {
+        finishPendingWrite()
+        guard let header, canResume, canShowActiveActivity else { return nil }
+        var position: HikingPhotoCapture.Position?
+        if phase == .recording, let store,
+           let location = try? HikingWaypointFix.validated(reliableRecordingFix(at: time), at: time),
+           let sample = try? HikingWaypointFix.validated(filter.previous, at: time),
+           sample.timestamp <= time, location.distance(from: sample) <= 20,
+           let segmentID = try? store.captureSegmentID(hike: header.id, segment: header.segment, sampledAt: sample.timestamp) {
+            position = .init(segmentID: segmentID, offsetMM: Int((filter.photoOffsetMeters * 1_000).rounded()))
+        }
+        return .init(hike: header.id, capturedAt: time, position: position)
+    }
+
+    func saveUnlocatedPhoto(_ data: Data, capture: HikingPhotoCapture? = nil) async throws {
+        guard let store, let header, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
         let id = UUID()
         guard let folder = store.photoFolder(for: header.id)?.appendingPathComponent(id.uuidString) else {
             throw HikingReviewError.unavailable
@@ -546,8 +570,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         defer { store.pendingPhotos.remove(id) }
         try await HikingReviewPhotos.write(data, into: folder)
         do {
-            guard self.header?.id == header.id, canResume else { throw HikingWaypointError.inactive }
-            try store.appendUnlocatedPhoto(id, hike: header.id)
+            guard self.header?.id == header.id, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
+            try store.appendUnlocatedPhoto(id, hike: header.id, capture: capture)
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -556,9 +580,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         livePhotoDidSave?()
     }
 
-    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil) throws {
-        guard let store, let header, canResume else { throw HikingWaypointError.inactive }
-        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest)
+    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil, capture: HikingPhotoCapture? = nil) throws {
+        guard let store, let header, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
+        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest, capture: capture)
         waypoints.append(point)
         if photo != nil { livePhotoDidSave?() }
     }

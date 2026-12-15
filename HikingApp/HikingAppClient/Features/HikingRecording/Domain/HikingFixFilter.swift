@@ -23,6 +23,9 @@ struct HikingFixFilter {
     private var fastConfirmed = false
     private var corner: CLLocation?
     private(set) var previous: CLLocation?
+    // Cumulative position in the exported segment, independent of the activity's
+    // Core Location distance statistic. Only committed samples enter this filter.
+    private(set) var photoOffsetMeters = 0.0
     private var altitude = HikingHeightAccumulator()
     private(set) var pendingCounts: [Int: [String: Int]] = [:]
 
@@ -175,6 +178,17 @@ struct HikingFixFilter {
     }
 
     private mutating func accept(_ point: CLLocation, header: inout HikingTrackHeader, batch: inout Batch) {
+        if let previous {
+            let radians = Double.pi / 180
+            let a = previous.coordinate.latitude * radians
+            let b = point.coordinate.latitude * radians
+            let x = sin((b - a) / 2)
+            let y = sin((point.coordinate.longitude * radians - previous.coordinate.longitude * radians) / 2)
+            let chord = x * x + cos(a) * cos(b) * y * y
+            photoOffsetMeters += 2 * 6_371_008.8 * asin(sqrt(min(1, chord)))
+        } else {
+            photoOffsetMeters = 0
+        }
         HikingTrackMetrics.accumulate(point, previous: previous, height: &altitude, header: &header)
         previous = point
         trusted = point.timestamp

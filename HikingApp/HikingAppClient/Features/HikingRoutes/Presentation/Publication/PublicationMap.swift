@@ -94,8 +94,6 @@ struct PublicationPath {
     return best
   }
 
-  var defaultCrop: Int { min(200, Int(length / 10)) }
-
   func cropped(start: Int, end: Int) -> [[CLLocationCoordinate2D]] {
     let low = Double(max(0, start))
     let high = length - Double(max(0, end))
@@ -183,6 +181,9 @@ struct PublicationPrivacy: View {
         Label("虚线部分仅自己可见", systemImage: "line.diagonal").foregroundStyle(.secondary)
       }
       Section {
+        if start > 0 || end > 0 {
+          Button("取消隐藏，显示完整线路") { start = 0; end = 0 }
+        }
         Toggle("两端隐藏相同距离", isOn: $linked).onChange(of: linked) { _, on in if on { end = start } }
         slider(linked ? "起点与终点各隐藏" : "起点隐藏", $start)
           .onChange(of: start) { _, value in if linked { end = value } }
@@ -200,6 +201,9 @@ struct PublicationPrivacy: View {
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("完成", systemImage: "checkmark") {
+            if Int(start) != input.trimStartM || Int(end) != input.trimEndM {
+              input.confirmedUnlocatedPhotoIds = nil
+            }
             input.trimStartM = Int(start)
             input.trimEndM = Int(end)
             dismiss()

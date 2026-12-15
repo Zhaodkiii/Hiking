@@ -122,6 +122,15 @@ struct HikingActivityDeletion: ViewModifier {
                 failure = "账号或活动版本已变化，请重新确认删除范围。"
                 return
             }
+            if current.linked, let account = current.state?.ownerID,
+               account == current.owner, let activity = UUID(uuidString: request.record.id) {
+                do {
+                    try HikingPublicationCoordinator.shared.cancelForActivityDeletion(account: account, activityID: activity)
+                } catch {
+                    failure = "无法保存取消发布请求，活动仍保留在本机。请重试。"
+                    return
+                }
+            }
             if session.delete(request.record) {
                 onDeleted()
             } else {
@@ -144,8 +153,8 @@ struct HikingActivityDeletion: ViewModifier {
             Button("取消", role: .cancel) {}
         } message: { request in
             Text(request.linked
-                 ? "将删除本机和当前账号云端的轨迹、标记、评价及照片，并同步至其他设备。离线时，联网后执行云端删除。"
-                 : "将移除本机的活动、轨迹、标记、评价及照片。尚未备份的内容将无法恢复。")
+                 ? "将删除本机和云端的活动并请求取消待发布任务。离线时，联网后才会生效，期间线路可能发布。已公开的线路仍会保留，需单独下架。"
+                 : "将移除本机的活动、轨迹、标记、评价及照片。尚未备份的内容将无法恢复。已公开的线路仍会保留。")
         }
         .alert("删除失败", isPresented: Binding(
             get: { failure != nil }, set: { if !$0 { failure = nil } }
