@@ -60,6 +60,12 @@ nonisolated final class ChatDatabase {
         case "1": break
         default: throw ChatFailure.storage
         }
+        try script("""
+            CREATE TABLE IF NOT EXISTS image_draft(
+                room TEXT PRIMARY KEY REFERENCES thread ON DELETE CASCADE,
+                selection TEXT NOT NULL, info BLOB NOT NULL, bytes BLOB NOT NULL, expires_ms INTEGER NOT NULL
+            );
+            """)
     }
 
     deinit { sqlite3_close_v2(handle) }

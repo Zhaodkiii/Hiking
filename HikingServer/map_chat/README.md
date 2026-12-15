@@ -28,7 +28,6 @@ python manage.py migrate --plan
 | IM_TEXT_ENABLED | 0。设 1 允许发送。只读阶段保持 0 |
 | IM_BLOCKED_TERMS | 逗号分隔的文本拦截词。默认为空，仅有结构、长度、权限和限频检查。没有接入第三方文本审核 |
 | IM_IMAGES | 0。需同时在地点群配置开启图片。已有入口不随新建房间默认值自动变更 |
-| IM_REVIEWER | 图片审核 Python 路径。服务端调用 `review(image=清除元数据的JPEG字节, text=配文)`，只有返回布尔 True 才能发布，False 拒绝。未配置、超时、异常均不公开，任务到期释放额度。禁止在生产使用测试目录中的模拟函数 |
 | IM_PRESENCE / IM_AVATARS / IM_TEAM_LIVE | 各自默认 0，设 1 后仍要满足房间、成员、范围、同意及会话条件 |
 | IM_PIN_KEY | 留空停用队伍位置卡。启用时由密钥系统注入 Fernet 密钥，密钥必须跨服务一致，切换前需安排旧数据重加密 |
 | IM_AVATAR_RESOLVER | 可选受控头像适配器 Python 路径。接收 User，返回 HTTPS 地址和有效期的二元组，时效不超过 5 分钟。没有正式头像资源时客户端使用默认头像 |
@@ -58,7 +57,6 @@ Daphne 位于 INSTALLED_APPS 首位。PyCharm 沿用 manage.py 的 runserver 参
 
 若脚本已占用端口，先运行 `.venv/bin/python scripts/runtime.py stop backend` 再在 PyCharm 启动。独立 im_worker 包含 IM 专用 Beat，全量启动脚本会停止该进程并切换到统一 Worker 和 Beat。不要同时运行两套调度器。
 
-本地 IM_REVIEWER=manual 时，运行 `.venv/bin/python manage.py review_chat_image` 查看待审 ID 和截止时间。将 ID 追加到命令末尾，检查临时预览和配文后输入 approve 或 reject。过期未审核的图片不会公开。上线前配置正式审核服务。OSS 暂存对象和派生图片均必须使用 private ACL。
 
 以下命令仅用于独立部署示例，同一 Celery 集群只运行一个调度器。
 
@@ -83,10 +81,10 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 ## 上传、运维和回退
 
 1. 设置原有 ALIYUN_OSS_BUCKET、ALIYUN_OSS_ENDPOINT、ALIYUN_OSS_REGION 和服务端凭据。保持私有桶、HTTPS，使用 V4 受限 PUT，有效期至多 300 秒。只接受 JPEG 或 PNG，最大 8 MiB。签发时不用业务 JWT 请求 OSS。
-2. 先申请媒体，再提交带 media_id 的消息，接收 pending 回执。客户端直传后 complete，服务端 HEAD 校验对象，Worker 使用 ETag 或指定版本读回并核实 SHA256、像素和格式。处理审核后只签 display 和 thumb，GET 有效期 60 秒。
-3. 配置桶生命周期清除 staging/ 的迟到写入和旧版本，前缀为 `hiking/im/staging/`，最长 1 天。对 `hiking/im/rendered/` 设置 31 天兜底，包含非当前版本。若已启用版本控制，核实删除标记和历史版本清理。发生上传失败特别是第二份衍生图失败时会尝试删除已发 PUT 的对象，断电、删除重试失败与迟到写入仍需桶策略补偿。
+2. 传入 width 和 height 申请 direct 凭证。客户端压缩去元数据后 PUT，成功直接提交消息，服务端只用 HEAD 确认对象存在，返回 201 published。读图用私有 OSS 图片处理签名，需启用 image/resize 和 format,jpg。
+3. 配置桶生命周期清除 staging/ 的迟到写入和旧版本，前缀为 `hiking/im/staging/`，最长 1 天。对 `hiking/im/direct/` 和 `hiking/im/rendered/` 设置 31 天兜底，包含非当前版本。若已启用版本控制，核实删除标记和历史版本清理。发生上传失败特别是第二份衍生图失败时会尝试删除已发 PUT 的对象，断电、删除重试失败与迟到写入仍需桶策略补偿。
 4. 检查 Beat 的 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
-5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、外部审核、真机弱网和长时续航仍需独立验收。
+5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、真机弱网和长时续航仍需独立验收。
 
 ## 记录中进入附近现场与共享开关
 
@@ -106,6 +104,15 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 ```
 
 专项覆盖重叠范围、内孔、定位误差、中心回退、游标、双账号可见性、跨租约续期、无效样本拒绝、换地点、迟到请求、重复关闭、权限撤回和旧版固定时限。
+
+## HK-24 图片直传与自动发送
+
+- 直传路径不调用 complete。缺少尺寸的旧客户端仍可走原完成接口和异步图像转换。
+- 发送请求先查已有回执，再在同一事务中校验权限并锁定本人当前房间的媒体。未上传返回 409 `OBJECT_NOT_UPLOADED`（旧协议为 `MEDIA_NOT_UPLOADED`），过期返回 410 `MEDIA_EXPIRED`，已绑定返回 409 `MEDIA_BOUND`，其他账号或房间返回 409 `MEDIA_UNAVAILABLE`。取消和发送共用媒体行锁。未绑定附件只能由本人释放。
+- 新图片与消息原子绑定并发布。仅有权查看消息的用户可取图，签名最长有效 60 秒。
+- 新客户端携带 `X-IM-Media-Protocol: 2`。服务端始终严格校验上传状态。灰度时配置 `IM_REQUIRE_MEDIA_V2=1`，旧客户端申请新图或提交新图返回 403 `IMAGE_UPDATE_REQUIRED`。已绑定的旧任务仍可完成确认和回执重放。需要回滚时设置 `IM_IMAGES=0` 关闭图片发送，保留文字及已发布图片的授权读取。
+- 监控过期清理失败数和旧版转图积压。
+- 在 HikingServer 目录执行 `.venv/bin/python manage.py test map_chat --settings=hiking_server.test_settings`。测试使用进程内缓存和模拟存储，覆盖双账号、直接上传、取消、过期、拒审、重放、旧版限制及清理重试。
 
 ## 隔离验收记录
 

@@ -565,6 +565,13 @@
         },
         "parameters": [
           {
+            "name": "X-IM-Media-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+          },
+          {
             "name": "room_id",
             "in": "path",
             "required": true,
@@ -754,7 +761,7 @@
     "/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/": {
       "delete": {
         "operationId": "withdraw",
-        "summary": "取消待审或撤回本人消息",
+        "summary": "取消发送或撤回本人消息",
         "tags": [
           "rooms"
         ],
@@ -1248,6 +1255,13 @@
         },
         "parameters": [
           {
+            "name": "X-IM-Media-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+          },
+          {
             "name": "room_id",
             "in": "path",
             "required": true,
@@ -1442,6 +1456,13 @@
         },
         "parameters": [
           {
+            "name": "X-IM-Media-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+          },
+          {
             "name": "media_id",
             "in": "path",
             "required": true,
@@ -1536,6 +1557,13 @@
           }
         },
         "parameters": [
+          {
+            "name": "X-IM-Media-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+          },
           {
             "name": "media_id",
             "in": "path",
@@ -6672,6 +6700,11 @@
               "expired"
             ]
           },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "媒体有效期，区别于短期上传签名到期时间。phase=direct 时 PUT 成功可直接发送，旧协议需先完成上传确认。"
+          },
           "phase": {
             "type": "string"
           },
@@ -7777,6 +7810,8 @@
             "minimum": 1,
             "maximum": 8388608
           },
+          "width": {"type": "integer", "minimum": 1, "maximum": 16384},
+          "height": {"type": "integer", "minimum": 1, "maximum": 16384},
           "sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"

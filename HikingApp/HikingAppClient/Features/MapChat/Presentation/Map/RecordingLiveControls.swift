@@ -12,7 +12,7 @@ struct RecordingLiveEntry: View {
                 .disabled(live.people.isEmpty)
                 Button("换地点", systemImage: "arrow.left.arrow.right") { live.choosing = true }
                 Button("退出现场", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    if live.sharing.request != nil { live.confirmingExit = true }
+                    if live.sharing.request != nil || live.hasUnsentPhoto { live.confirmingExit = true }
                     else { live.leave() }
                 }
             } label: {
@@ -61,18 +61,21 @@ struct RecordingLiveInput: View {
     @Bindable var live: RecordingLiveSession
     let hideComments: Bool
     @Environment(ChatRuntime.self) private var runtime
-    @State private var reply: ChatMessage?
+    @EnvironmentObject private var recording: HikingRecordingSession
 
     var body: some View {
         if let room = live.room {
             let controls = LiveMapChatControls(showDanmaku: $live.commentsEnabled, composing: $live.composing,
                                                roomID: room.id, open: openChat, recording: true)
             VStack(alignment: .leading, spacing: 8) {
-                if !hideComments {
-                    LiveMapComments(enabled: live.commentsEnabled, composing: live.composing, open: openChat, inset: 0)
-                }
+                LiveMapComments(enabled: live.commentsEnabled, composing: live.composing, open: openChat,
+                                inset: 0, session: live.session, suspended: hideComments, recording: recording,
+                                inspect: { live.member = $0 })
                 if room.chatAllowsSend {
-                    ChatComposer(room: room, sharing: live.sharing, reply: $reply, mention: $live.mention,
+                    ChatComposer(room: room, sharing: live.sharing, reply: Binding(
+                        get: { live.session.draftReply?.roomId == room.id ? live.session.draftReply : nil },
+                        set: { live.session.draftReply = $0 }
+                    ), mention: $live.mention,
                                  mapControls: controls) { live.composing = false }
                 } else {
                     HStack {
@@ -149,9 +152,9 @@ private struct RecordingLiveHost: ViewModifier {
             .sheet(isPresented: $live.choosing) { RecordingLiveChooser(live: live) }
             .confirmationDialog("退出\(live.title)现场？", isPresented: $live.confirmingExit,
                                 titleVisibility: .visible) {
-                Button("退出现场", role: .destructive) { live.leave() }
+                Button("退出现场", role: .destructive) { live.discardPhoto(); live.leave() }
                 Button("取消", role: .cancel) {}
-            } message: { Text("将停止位置共享，跟线和记录继续") }
+            } message: { Text(live.hasUnsentPhoto ? "将放弃未发送的图片并停止位置共享，跟线和记录继续。" : "将停止位置共享，跟线和记录继续") }
             .sheet(isPresented: $live.showingPeople, onDismiss: {
                 live.selection.dismiss()
                 if let room = live.pendingPrivateRoom {
@@ -243,7 +246,7 @@ private struct RecordingLiveHost: ViewModifier {
             }
             .onChange(of: scene) { _, value in if value == .background { live.suspend() } }
             .onDisappear {
-                if !live.showingChat && live.privateRoom == nil { live.leave() }
+                if !live.showingChat && live.privateRoom == nil && !live.session.viewingImage { live.leave() }
             }
             .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? -1)-\(scene == .background)") {
                 if scene != .background, live.joined { await live.monitor() }

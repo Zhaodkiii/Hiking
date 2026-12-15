@@ -74,15 +74,17 @@ struct HikingPublicationProgress: View {
                         Label(value.status, systemImage: value.needsReview ? "exclamationmark.circle" : "clock")
                         if let job = value.job, job.state == "waiting_source" {
                             let progress = job.progress
-                            if progress.total > 0 {
+                            if progress.uploaded < progress.total {
                                 uploadProgress(progress.uploaded, total: progress.total)
                                 Text("服务器已收到 \(progress.uploaded)/\(progress.total) 张照片")
                                     .foregroundStyle(.secondary)
-                            }
-                            if let record = session.records.first(where: { UUID(uuidString: $0.id) == activityID }) {
-                                HikingPhotoSyncStatus(cloud: cloud, record: record)
-                            } else if progress.uploaded < progress.total {
-                                Text("还需原设备继续上传剩余照片。").foregroundStyle(.secondary)
+                                if let record = session.records.first(where: { UUID(uuidString: $0.id) == activityID }) {
+                                    HikingPhotoSyncStatus(cloud: cloud, record: record)
+                                } else {
+                                    Text("还需原设备继续上传剩余照片。").foregroundStyle(.secondary)
+                                }
+                            } else if progress.total > 0 {
+                                Text("全部 \(progress.total) 张照片已上传").foregroundStyle(.secondary)
                             }
                         } else if let p = value.job?.progress, p.publicPhotos > 0, p.readyPublicPhotos < p.publicPhotos {
                             ProgressView(value: Double(p.readyPublicPhotos), total: Double(p.publicPhotos))
@@ -107,7 +109,9 @@ struct HikingPublicationProgress: View {
                     } else if value.needsReview || value.job?.state == "blocked" {
                         Text("本次线路尚未公开。请取消本次发布，检查原记录后重新预览。")
                     } else {
-                        Text("可以离开此页面。联网且所有照片就绪后自动发布。")
+                        Text(value.job?.processingDelayed == true
+                             ? "可以离开此页面，服务器处理完成后自动公开，无需重新提交。"
+                             : "可以离开此页面。联网且所有照片就绪后自动发布。")
                     }
                 }
                 if value.needsReview, value.phase != .cancelling {

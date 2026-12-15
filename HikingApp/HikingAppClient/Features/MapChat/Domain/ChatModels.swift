@@ -315,6 +315,7 @@ nonisolated struct ChatMedia: Codable, Hashable, Sendable, Identifiable {
     var state: String
     var phase: String
     var retryable: Bool
+    var expiresAt: String? = nil
     var upload: ChatUpload? = nil
     var reasonCode: String? = nil
     var messageId: String? = nil
@@ -500,6 +501,8 @@ nonisolated struct ChatAllocateMediaBody: Codable, Hashable, Sendable {
     var bytes: Int
     var sha256: String
     var source: String
+    var width: Int? = nil
+    var height: Int? = nil
 }
 
 nonisolated struct ChatCompleteMediaBody: Codable, Hashable, Sendable {

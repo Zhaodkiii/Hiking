@@ -607,10 +607,11 @@ CACHES = {
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels_redis.core.RedisChannelLayer",
                               "CONFIG": {"hosts": [IM_REDIS_URL], "prefix": "hiking:im:ws:"}}}
 IM_IMAGES = os.getenv("IM_IMAGES","0") == "1"
+IM_REQUIRE_MEDIA_V2 = os.getenv("IM_REQUIRE_MEDIA_V2", "0") == "1"
 IM_PRESENCE = os.getenv("IM_PRESENCE","0") == "1"
 IM_AVATARS = os.getenv("IM_AVATARS","0") == "1"
 IM_PIN_KEY = os.getenv("IM_PIN_KEY","")
-IM_REVIEWER = os.getenv("IM_REVIEWER","")
+
 IM_TEXT_ENABLED = os.getenv("IM_TEXT_ENABLED","0") == "1"
 IM_AVATAR_RESOLVER = os.getenv("IM_AVATAR_RESOLVER","")
 IM_TEAM_LIVE = os.getenv("IM_TEAM_LIVE","0") == "1"

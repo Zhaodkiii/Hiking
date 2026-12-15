@@ -71,6 +71,15 @@ final class RecordingLiveSession {
         }
     }
 
+    var hasUnsentPhoto: Bool {
+        guard let roomID, let draft = runtime?.imageDraft(for: roomID) else { return false }
+        return draft.phase != .sending
+    }
+
+    func discardPhoto() {
+        if let roomID, hasUnsentPhoto { runtime?.removeImage(in: roomID) }
+    }
+
     func leave() {
         choosing = false
         confirmingExit = false
@@ -87,6 +96,8 @@ final class RecordingLiveSession {
         showingChat = false
         composing = false
         commentsEnabled = true
+        session.draftReply = nil
+        session.focusMessage = nil
         mention = nil
         member = nil
         privateRoom = nil

@@ -15,6 +15,9 @@ def main():
             "available on your PYTHONPATH environment variable? Did you "
             "forget to activate a virtual environment?"
         ) from exc
+    if sys.argv[1:2] == ['runserver']:
+        from scripts.runtime import ensure_local_async
+        ensure_local_async(sys.argv[2:])
     execute_from_command_line(sys.argv)
 
 

@@ -9,7 +9,6 @@ from uuid import uuid4
 import oss2
 from django.conf import settings
 from django.db import transaction
-from django.utils.module_loading import import_string
 from django.utils.timezone import now
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -24,16 +23,39 @@ def bucket():
     return bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
 
 
-def source_key():
-    return f"hiking/im/staging/{uuid4().hex}"
+def source_key(direct=False):
+    prefix = "direct" if direct else "staging"
+    return f"hiking/im/{prefix}/{uuid4().hex}"
+
+
+def bind_direct(media):
+    # Never publish a broken link for an abandoned grant. No image download or content inspection.
+    if media.state == "allocated":
+        try:
+            bucket().head_object(media.source_key)
+        except oss2.exceptions.NotFound:
+            fail("OBJECT_NOT_UPLOADED", 409)
+    elif media.state != "uploaded":
+        fail("MEDIA_NOT_UPLOADED", 409)
+    media.display_key = media.thumb_key = media.source_key
+    media.state = media.phase = "ready"
+
+
+def allow_new_image(request, room):
+    if not settings.IM_IMAGES or not room.image_enabled or not settings.IM_TEXT_ENABLED:
+        fail("IMAGE_DISABLED", 403)
+    if settings.IM_REQUIRE_MEDIA_V2 and request.headers.get("X-IM-Media-Protocol") != "2":
+        fail("IMAGE_UPDATE_REQUIRED", 403)
 
 
 def response(media, issue=False):
+    expired = media.message_id is None and media.state in ("allocated", "uploaded") and media.expires_at <= now()
     data = dict(
         media_id=str(media.uuid),
-        state=media.state,
-        phase=media.phase,
-        retryable=media.state in ("allocated", "uploaded", "processing"),
+        state="expired" if expired else media.state,
+        phase="purge" if expired else media.phase,
+        expires_at=media.expires_at,
+        retryable=not expired and media.state in ("allocated", "uploaded", "processing"),
     )
     if media.failure_code:
         data["reason_code"] = media.failure_code
@@ -72,9 +94,13 @@ def link(user, media_id, variant):
         return result
     key = media.thumb_key if variant == "thumb" else media.display_key
     if key:
+        params = {}
+        if key.startswith("hiking/im/direct/"):
+            size = 320 if variant == "thumb" else 2048
+            params["x-oss-process"] = f"image/resize,m_lfit,w_{size},h_{size},limit_1/format,jpg"
         result.update(
             available=True,
-            url=bucket().sign_url("GET", key, 60, slash_safe=True),
+            url=bucket().sign_url("GET", key, 60, slash_safe=True, params=params),
             expires_at=now() + timedelta(seconds=60),
         )
     return result
@@ -88,13 +114,14 @@ def handle(op, request, body, **kwargs):
         return dict(items=[link(user, mid, "thumb") for mid in body["media_ids"]])
     if op == "allocateMedia":
         room = get_room(user, kwargs["room_id"], write=True, lock=True)
-        if not settings.IM_IMAGES or not room.image_enabled:
-            fail("IMAGE_DISABLED", 403)
+        allow_new_image(request, room)
         if body["mime"] not in ("image/jpeg", "image/png"):
             fail("UNSUPPORTED_MEDIA_TYPE", 415)
         existing = Media.objects.filter(owner=user, client_media_id=body["client_media_id"]).first()
         if existing:
-            if existing.room_id != room.pk or existing.sha256 != body["sha256"]:
+            if (existing.room_id != room.pk or existing.sha256 != body["sha256"]
+                    or existing.mime != body["mime"] or existing.source != body["source"]
+                    or existing.byte_count != body["bytes"]):
                 fail("CLIENT_ID_CONFLICT", 409)
             return response(existing, True)
         if room.pair_id and room.pair.friend_state != "friends":
@@ -108,6 +135,7 @@ def handle(op, request, body, **kwargs):
             >= 8
         ):
             fail("TOO_MANY_UPLOADS", 429)
+        direct = "width" in body and "height" in body
         item = Media.objects.create(
             room=room,
             owner=user,
@@ -116,37 +144,42 @@ def handle(op, request, body, **kwargs):
             byte_count=body["bytes"],
             sha256=body["sha256"],
             source=body["source"],
-            source_key=source_key(),
+            source_key=source_key(direct),
+            width=body.get("width"), height=body.get("height"),
             state="allocated",
-            phase="awaiting_upload",
+            phase="direct" if direct else "awaiting_upload",
             expires_at=now() + timedelta(minutes=15),
         )
         return response(item, True)
     media = Media.objects.filter(owner=user, uuid=kwargs["media_id"]).first()
     if not media:
         fail("MEDIA_NOT_FOUND", 404)
-    room = get_room(user, media.room.uuid, write=op in ("renewMedia", "completeMedia"))
-    if op == "mediaStatus":
-        return response(media)
     if op == "abortMedia":
         with transaction.atomic():
             media = Media.objects.select_for_update().get(pk=media.pk)
             if media.message_id:
                 fail("MEDIA_BOUND", 409)
+            if media.state in ("cancelled", "expired"):
+                return response(media)
             media.state = "cancelled"
             media.phase = "purge"
             media.expires_at = now()
             media.generation += 1
             media.save()
             return response(media)
-    if not room.image_enabled or not settings.IM_IMAGES:
+    room = get_room(user, media.room.uuid, write=op in ("renewMedia", "completeMedia"))
+    if op == "mediaStatus":
+        return response(media)
+    if not media.message_id:
+        allow_new_image(request, room)
+    elif not room.image_enabled or not settings.IM_IMAGES:
         fail("IMAGE_DISABLED", 403)
     if op == "completeMedia" and body["checksum"] != media.sha256:
         fail("CHECKSUM_MISMATCH", 422)
+    if media.expires_at <= now() and media.state in ("allocated", "uploaded", "expired"):
+        fail("MEDIA_EXPIRED", 410)
     if media.state != "allocated":
         return response(media)
-    if media.expires_at <= now():
-        fail("MEDIA_EXPIRED", 410)
     generation = media.generation
     try:
         head = bucket().head_object(media.source_key)
@@ -155,11 +188,13 @@ def handle(op, request, body, **kwargs):
     media = Media.objects.select_for_update().get(pk=media.pk)
     if media.state != "allocated" or media.generation != generation:
         return response(media)
+    if media.expires_at <= now():
+        fail("MEDIA_EXPIRED", 410)
     if head is None:
         if op == "completeMedia":
             fail("OBJECT_NOT_UPLOADED", 409)
         if not request.im_replay:
-            media.source_key = source_key()
+            media.source_key = source_key(media.phase == "direct")
             media.generation += 1
             media.save()
         return response(media, True)
@@ -168,7 +203,7 @@ def handle(op, request, body, **kwargs):
     media.etag = head.etag
     media.object_version = head.headers.get("x-oss-version-id")
     media.state = "uploaded"
-    media.phase = "processing"
+    media.phase = "processing" if media.message_id else "uploaded"
     media.save()
     if media.message_id:
         enqueue(media)
@@ -178,8 +213,7 @@ def handle(op, request, body, **kwargs):
 def enqueue(media):
     from .tasks import process_media
 
-    if settings.IM_REVIEWER != "manual":
-        transaction.on_commit(lambda: process_media.delay(media.pk, media.generation), robust=True)
+    transaction.on_commit(lambda: process_media.delay(media.pk, media.generation), robust=True)
 
 
 def verify(media, oss):
@@ -220,17 +254,15 @@ def cleanup_objects(oss, keys):
             logging.getLogger(__name__).warning("IM derivative cleanup deferred to bucket lifecycle")
 
 
-def process(pk, generation, *, manual_review=None):
-    # Only a local operator can pass a decision function; HTTP and Celery never pass it.
-    if (settings.IM_REVIEWER == "manual") != (manual_review is not None):
-        return
+def process(pk, generation):
+    """Drain pre-direct uploads from older clients."""
     with transaction.atomic():
         media = (
             Media.objects.select_for_update()
             .filter(pk=pk, generation=generation, state="uploaded", message__isnull=False)
             .first()
         )
-        if not media or media.expires_at <= now() or not settings.IM_REVIEWER:
+        if not media or media.expires_at <= now():
             return
         media.state = "processing"
         media.save()
@@ -239,12 +271,6 @@ def process(pk, generation, *, manual_review=None):
     error = None
     try:
         display, thumb = verify(media, oss)
-        reviewer = manual_review or import_string(settings.IM_REVIEWER)
-        decision = reviewer(image=display[0], text=media.message.body or "")
-        if decision is False:
-            fail("REVIEW_REJECTED", 422)
-        if decision is not True:
-            return
         for content, _ in (display, thumb):
             key = f"hiking/im/rendered/{uuid4().hex}.jpg"
             # Track before PUT so a lost success response still runs compensating DELETE.
@@ -301,6 +327,7 @@ def process(pk, generation, *, manual_review=None):
                 media.expires_at = message.expires_at
                 media.save()
         keep = not error
+        logging.getLogger(__name__).info("im.media legacy_render=%s", "published" if keep else "rejected")
     finally:
         if not keep:
             cleanup_objects(oss, writes)

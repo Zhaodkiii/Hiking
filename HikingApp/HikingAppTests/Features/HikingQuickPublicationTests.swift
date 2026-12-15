@@ -122,4 +122,26 @@ extension HikingQuickPublicationTests {
         XCTAssertEqual(result.completed, 4)
         XCTAssertEqual(result.label, "等待原设备上传")
     }
+
+    @MainActor func testCompleteUploadsWaitForServerAndRefreshDelayAtSameSequence() {
+        for total in [0, 1] {
+            let id = UUID()
+            var job = HikingPublicationJob(jobId: UUID(), activityId: id, previewId: UUID(), title: "环线",
+                state: "waiting_source", seq: 1,
+                progress: .init(uploaded: total, total: total, publicPhotos: 0, readyPublicPhotos: 0, publicWaypoints: 0),
+                retryAfterS: 3, result: nil, error: nil)
+            var intent = HikingPublicationIntent(account: 1, activityID: id, key: UUID(), title: job.title,
+                                                 phase: .accepted, job: job)
+            XCTAssertEqual(intent.status, "正在确认线路")
+            job.processingDelayed = true
+            XCTAssertTrue(intent.merge(job))
+            XCTAssertFalse(intent.merge(job))
+            let photos = HikingPhotoProgress(total: total, uploaded: total, failed: 0, waitingForNetwork: false)
+            XCTAssertEqual(HikingInlineProgress(intent: intent, photos: photos, wifiOnly: false, retrying: false).label,
+                           "服务器处理延迟")
+            job.processingDelayed = false
+            XCTAssertTrue(intent.merge(job))
+            XCTAssertEqual(intent.status, "正在确认线路")
+        }
+    }
 }

@@ -1,5 +1,6 @@
 """Durable outbox and maintenance scans. Run on Celery beat with a worker."""
 
+import logging
 from datetime import timedelta
 
 from django.conf import settings
@@ -61,12 +62,14 @@ def maintain():
     Media.objects.filter(state="processing", updated_at__lt=stamp - timedelta(minutes=3)).update(
         state="uploaded", generation=F("generation") + 1, updated_at=stamp
     )
-    if settings.IM_ENABLED and settings.IM_IMAGES and settings.IM_REVIEWER not in ("", "manual"):
+    if settings.IM_ENABLED and settings.IM_IMAGES:
         for item in Media.objects.filter(state="uploaded", message__isnull=False, expires_at__gt=stamp)[:100]:
             process_media.delay(item.pk, item.generation)
+    expired_media = Media.objects.filter(expires_at__lte=stamp, message__isnull=False).values("message_id")
     for msg in Message.objects.filter(
         Q(state="published", expires_at__lte=stamp)
         | Q(state="pending", submitted_at__lte=stamp - timedelta(minutes=15))
+        | Q(state="pending", pk__in=expired_media)
     ).order_by("pk")[:300]:
         with transaction.atomic():
             if msg.room.pair_id:
@@ -78,19 +81,28 @@ def maintain():
             elif msg.state == "pending":
                 msg.reason_code = "UPLOAD_EXPIRED"
                 remove(msg, "rejected")
-    for item in Media.objects.filter(expires_at__lte=stamp).exclude(phase="purged")[:100]:
+    purged = failed = 0
+    for item in Media.objects.filter(expires_at__lte=stamp).exclude(phase="purged").order_by("updated_at")[:100]:
         from .media import bucket
 
-        for key in (item.source_key, item.display_key, item.thumb_key):
-            if key:
-                bucket().delete_object(key)
-        Media.objects.filter(pk=item.pk, generation=item.generation).update(
+        try:
+            for key in dict.fromkeys((item.source_key, item.display_key, item.thumb_key)):
+                if key:
+                    bucket().delete_object(key)
+        except Exception:
+            # Retry this object on a later beat without starving the rest.
+            failed += 1
+            Media.objects.filter(pk=item.pk, generation=item.generation).update(updated_at=stamp)
+            continue
+        purged += Media.objects.filter(pk=item.pk, generation=item.generation).update(
             state="expired" if item.state not in ("rejected", "cancelled") else item.state,
             phase="purged",
             source_key="",
             thumb_key="",
             display_key="",
         )
+    backlog = Media.objects.filter(state__in=["uploaded", "processing"], message__isnull=False).count()
+    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d legacy_render_backlog=%d", purged, failed, backlog)
     for pk in (
         Event.objects.filter(created_at__lt=stamp - timedelta(days=7))
         .values_list("room_id", flat=True)

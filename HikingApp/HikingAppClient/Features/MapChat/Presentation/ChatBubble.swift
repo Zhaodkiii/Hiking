@@ -166,7 +166,8 @@ struct ChatBubble: View {
                         if let id = message.clientMessageId, let progress = runtime.uploadProgress[id] {
                             Text("上传 " + progress.formatted(.percent.precision(.fractionLength(0))))
                         } else { Text("上传中") }
-                    case "pending": Text("等待审核")
+                    case "pending": Text("发送中")
+                    case "rejected": Text("图片发送失败")
                     case "cancel_requested": Text("取消中")
                     case "sending": Text("发送中")
                     default: EmptyView()
@@ -186,9 +187,13 @@ struct ChatBubble: View {
             }
             if let topic = message.topic { Label(topic.name, systemImage: "mappin").font(.caption) }
             if let media = message.media, state == nil {
-                ChatImage(attachment: media, hiddenInitially: stranger && !message.mine)
+                ChatImage(attachment: media, hiddenInitially: stranger && !message.mine, message: message)
                     .id(media.id)
                     .padding(.horizontal, onlyImage ? 0 : -3)
+            } else if state != nil, message.mine, let preview = runtime.imagePreview(for: message) {
+                Image(uiImage: preview).resizable().scaledToFit()
+                    .frame(maxWidth: 232, maxHeight: 290)
+                    .clipShape(.rect(cornerRadius: 12)).accessibilityLabel("图片")
             }
             if message.outing == true, let pair, let card = pair.data?.cards.first(where: { $0.id == message.id }) {
                 OutingMessageCard(model: pair, card: card)
@@ -202,7 +207,7 @@ struct ChatBubble: View {
                     Label(pin.label, systemImage: "mappin.circle")
                     Text("静态位置 · " + ChatDate.display(pin.sampledAt)).font(.caption)
                 }
-            } else if message.body != nil || message.media == nil || state != nil {
+            } else if message.body != nil || (message.media == nil && runtime.imagePreview(for: message) == nil) {
                 Text(message.shortText)
                     .lineSpacing(textSize * 0.25)
                     .frame(minHeight: textSize * 1.5, alignment: .leading)
@@ -269,76 +274,5 @@ struct ChatBubble: View {
             do { try await action() }
             catch { notice = error.localizedDescription }
         }
-    }
-}
-
-struct ChatImage: View {
-    let attachment: ChatAttachment
-    let hiddenInitially: Bool
-    @Environment(ChatRuntime.self) private var runtime
-    @State private var expanded = false
-    @State private var failed = false
-    @State private var image: UIImage?
-    @State private var attempt = 0
-    @State private var fullScreen = false
-
-    var body: some View {
-        if hiddenInitially && !expanded {
-            Button("查看陌生人图片", systemImage: "eye.slash") { expanded = true }
-        } else {
-            Group {
-                if let image {
-                    Button { fullScreen = true } label: {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: 237, height: 141)
-                            .clipped()
-                    }.buttonStyle(.plain).accessibilityLabel("查看图片")
-                } else if failed {
-                    Button("重新加载图片", systemImage: "arrow.clockwise") { attempt += 1 }
-                } else { ProgressView() }
-            }
-            .frame(width: 237, height: 141)
-            .background(ChatConversationPalette.canvas)
-            .clipShape(.rect(cornerRadius: 12))
-            .contentShape(.rect(cornerRadius: 12))
-            .task(id: attempt) {
-                failed = false
-                do { image = try await download("thumb") }
-                catch { failed = !Task.isCancelled }
-            }
-            .sheet(isPresented: $fullScreen) {
-                NavigationStack {
-                    ZStack {
-                        Color.black.ignoresSafeArea()
-                        if let image { Image(uiImage: image).resizable().scaledToFit() }
-                    }
-                    .toolbar { Button("关闭") { fullScreen = false } }
-                    .task {
-                        if let display = try? await download("display") { image = display }
-                    }
-                }
-            }
-        }
-    }
-
-    private func download(_ variant: String) async throws -> UIImage {
-        let epoch = runtime.generation
-        let link: ChatLink
-        if variant == "thumb" {
-            link = try await runtime.thumbnails.link(for: attachment.id, api: runtime.api)
-        } else {
-            link = try await runtime.api.post("media/\(attachment.id)/access/", body: ChatGetLinkBody(variant: variant))
-        }
-        try Task.checkCancellation()
-        guard epoch == runtime.generation else { throw ChatFailure.stale }
-        guard link.available, let raw = link.url, let url = URL(string: raw), url.scheme == "https",
-              link.mediaId == attachment.id else { throw ChatFailure.permission }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.data(from: url)
-        try Task.checkCancellation()
-        guard epoch == runtime.generation, (response as? HTTPURLResponse)?.statusCode == 200, let result = UIImage(data: bytes)
-        else { throw ChatFailure.image }
-        return result
     }
 }

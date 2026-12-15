@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import Network
 
 @MainActor @Observable
 final class ChatRuntime {
@@ -31,6 +32,12 @@ final class ChatRuntime {
     private(set) var archiveRevision = 0
 
     func invalidateArchive() { archiveRevision += 1 }
+    var imageDrafts: [String: ChatImageDraft] = [:]
+    var imagePreviews: [String: UIImage] = [:]
+    @ObservationIgnored private var expiredImages = Set<String>()
+    @ObservationIgnored var imageOffline = false
+    @ObservationIgnored var uploadImage: ChatImageUpload = ChatMediaTransfer.put(_:media:bytes:progress:)
+    @ObservationIgnored let imageMonitor = NWPathMonitor()
     var lastError: String?
     var uploadProgress: [String: Double] = [:]
     private var drafts: [String: String] = [:]
@@ -126,6 +133,12 @@ final class ChatRuntime {
         destinationAPI = api
         self.api = ChatAPI(api: api, exchange: exchange)
         self.database = store
+        if exchange == nil {
+            imageMonitor.pathUpdateHandler = { [weak self] path in
+                Task { @MainActor in self?.imageNetworkChanged(offline: path.status != .satisfied) }
+            }
+            imageMonitor.start(queue: DispatchQueue(label: "hiking.chat.image.network"))
+        }
         self.api.availability.onDisable = { [weak self] in
             guard let self, !retired else { return }
             disabled = true
@@ -158,8 +171,9 @@ final class ChatRuntime {
         let epoch = generation
         await flushAvatarStops()
         guard epoch == generation else { return }
-        try? await store().prune()
+        let expired = try? await store().prune()
         guard epoch == generation else { return }
+        expiredImages.formUnion(expired ?? [])
         try? await refreshThreads()
         guard epoch == generation else { return }
         connect()
@@ -189,6 +203,14 @@ final class ChatRuntime {
     }
 
     func stop(logout: Bool = false) {
+        if logout { imageMonitor.cancel() }
+        for draft in imageDrafts.values {
+            draft.cancel()
+            draft.removed = logout
+            if logout && draft.phase != .sending { releaseImage(draft.mediaID) }
+        }
+        imageDrafts = [:]
+        imagePreviews = [:]
         generation = UUID()
         foreground = false
         refreshingInbox?.cancel()
@@ -288,6 +310,7 @@ final class ChatRuntime {
         messages = []
         acknowledgedRead = 0
         pending = [:]
+        imagePreviews = [:]
         cursor = nil
         after = 0
         limit = 100
@@ -323,6 +346,9 @@ final class ChatRuntime {
             guard roomGeneration == token else { throw CancellationError() }
             if drafts[current.id] == nil { drafts[current.id] = saved }
             activeRoom = current
+            await restoreImage(in: current)
+            guard roomGeneration == token else { throw CancellationError() }
+            if expiredImages.remove(current.id) != nil { lastError = "图片已过期，请重新选图。" }
             try await publish(current)
             guard roomGeneration == token else { throw CancellationError() }
             connect()
@@ -343,6 +369,7 @@ final class ChatRuntime {
         guard timelineRequest == request, activeRoom?.id == room.id else { return }
         messages = snapshot.messages
         pending = snapshot.pending
+        imagePreviews = snapshot.previews.compactMapValues { UIImage(data: $0) }
         after = snapshot.after
         cursor = snapshot.cursor
         hasLocalHistory = snapshot.hasLocalHistory
@@ -448,6 +475,7 @@ final class ChatRuntime {
     }
 
     func invalidate(_ id: String) async {
+        removeImage(in: id)
         if activeRoom?.id == id { close() }
         if backgroundRoom?.id == id { backgroundRoom = nil }
         inboxRequest = UUID()
@@ -547,7 +575,10 @@ final class ChatRuntime {
                 let current: ChatRoom = try await api.get("rooms/\(room.id)/")
                 guard roomGeneration == token, current.id == room.id else { return }
                 if current.visibilityRevision != room.visibilityRevision { try await open(room: current) }
-                else { activeRoom = current }
+                else {
+                    activeRoom = current
+                    if !current.chatAllowsSend || !current.capabilities.contains("image") { removeImage(in: current.id) }
+                }
             } catch {
                 if roomGeneration == token && isRevocation(error) { await invalidate(room.id) }
             }

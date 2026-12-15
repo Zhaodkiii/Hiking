@@ -2,6 +2,13 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class OutingCalendarTests: XCTestCase {
+    @MainActor func testRosterDefaultTab() {
+        XCTAssertTrue(OutingRoster.showSingles(teamCount: 0, hasTeam: false, registered: false))
+        XCTAssertTrue(OutingRoster.showSingles(teamCount: 2, hasTeam: false, registered: true))
+        XCTAssertFalse(OutingRoster.showSingles(teamCount: 2, hasTeam: false, registered: false))
+        XCTAssertFalse(OutingRoster.showSingles(teamCount: 0, hasTeam: true, registered: false))
+    }
+
     @MainActor func testMondayFirstAndBoundaryDays() throws {
         let calendar = OutingClock.calendar
         let day = try XCTUnwrap(OutingClock.wire.date(from: "2027-01-01"))

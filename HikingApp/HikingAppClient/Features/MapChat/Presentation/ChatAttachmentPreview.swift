@@ -4,7 +4,7 @@ import SwiftUI
 /// finish writing bytes before the server confirms ownership of the object.
 struct ChatAttachmentPreview: View {
     enum Stage {
-        case preparing
+        case preparing, offline
         case uploading(Double?)
         case uploaded
         case failed(String)
@@ -12,6 +12,7 @@ struct ChatAttachmentPreview: View {
 
     let image: UIImage?
     let stage: Stage
+    let compact: Bool
     let retry: () -> Void
     let remove: () -> Void
     @ScaledMetric private var side: CGFloat = 86
@@ -25,7 +26,7 @@ struct ChatAttachmentPreview: View {
                     Rectangle().fill(.quaternary).overlay { Image(systemName: "photo") }
                 }
             }
-            .frame(width: min(100, side), height: min(100, side))
+            .frame(width: (compact ? 54 : min(100, side)), height: (compact ? 54 : min(100, side)))
             .clipShape(.rect(cornerRadius: 14))
             .accessibilityHidden(true)
             .overlay(alignment: .topTrailing) {
@@ -52,9 +53,9 @@ struct ChatAttachmentPreview: View {
                     if let progress, progress < 1 {
                         ProgressView(value: max(0, progress)).accessibilityHidden(true)
                     }
-                    Text("图片会先上传，发送后才会分享").font(.caption).foregroundStyle(.secondary)
-                case .uploaded, .preparing:
-                    Text("图片会先上传，发送后才会分享").font(.caption).foregroundStyle(.secondary)
+                    if !compact { Text("上传成功后自动发送图片").font(.caption).foregroundStyle(.secondary) }
+                case .uploaded, .preparing, .offline:
+                    if !compact { Text("上传成功后自动发送图片").font(.caption).foregroundStyle(.secondary) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,13 +67,15 @@ struct ChatAttachmentPreview: View {
 
     @ViewBuilder private var status: some View {
         switch stage {
+        case .offline:
+            Label("等待网络", systemImage: "wifi.slash").foregroundStyle(.secondary)
         case .preparing:
             HStack { ProgressView().controlSize(.small); Text("正在准备") }
         case .uploading(let progress):
             HStack {
                 if let progress, progress < 1 {
                     Label("上传中", systemImage: "icloud.and.arrow.up")
-                    Text(max(0, progress), format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
+                    Text("\(Int(max(0, progress) * 100))%")
                         .monospacedDigit()
                 } else {
                     ProgressView().controlSize(.small)

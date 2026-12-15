@@ -137,7 +137,8 @@ def validate_body(body):
         fail("INVALID_MESSAGE", 422)
     text = body.get("body", "")
     if (
-        len(text.encode()) > 8192
+        ("body" in body and not text.strip())
+        or len(text.encode()) > 8192
         or len(text.splitlines()) > 8
         or len(regex.findall(r"\X", text)) > 500
         or "\0" in text
@@ -429,6 +430,26 @@ def send(request, body, room):
         topic = Place.objects.filter(room=room, uuid=body["topic_place_id"], state="active").first()
         if not topic:
             fail("PLACE_NOT_FOUND", 404)
+    # Lock the same row as DELETE/complete before creating any message or
+    # reserving a stranger quota. Legitimate retries returned the receipt above.
+    media = None
+    if "media_id" in body:
+        from .media import allow_new_image
+
+        allow_new_image(request, room)
+        media = Media.objects.select_for_update().filter(uuid=body["media_id"], room=room, owner=user).first()
+        if not media:
+            fail("MEDIA_UNAVAILABLE", 409)
+        if media.message_id:
+            fail("MEDIA_BOUND", 409)
+        if media.state == "expired" or media.expires_at <= now():
+            fail("MEDIA_EXPIRED", 410)
+        if media.source_key.startswith("hiking/im/direct/"):
+            from .media import bind_direct
+
+            bind_direct(media)
+        elif media.state != "uploaded":
+            fail("MEDIA_NOT_UPLOADED", 409)
     message = Message.objects.create(
         room=room,
         author=author_for(room, user),
@@ -448,27 +469,19 @@ def send(request, body, room):
     attach(message, body)
     if room.pair_id:
         reserve(message)
-    if "media_id" in body:
-        media = (
-            Media.objects.select_for_update()
-            .filter(
-                uuid=body["media_id"],
-                room=room,
-                owner=user,
-                message=None,
-                state__in=["allocated", "uploaded"],
-                expires_at__gt=now(),
-            )
-            .first()
-        )
-        if not media or not room.image_enabled or not settings.IM_IMAGES:
-            fail("MEDIA_UNAVAILABLE", 409)
+    if media is not None and media.state == "ready":
+        publish(message)
         media.message = message
+        media.expires_at = message.expires_at
         media.save()
-        if media.state == "uploaded":
-            from .media import enqueue
+        return receipt(message, user), 201
+    if media is not None:
+        from .media import enqueue
 
-            enqueue(media)
+        media.message = message
+        media.phase = "processing"
+        media.save(update_fields=["message", "phase", "updated_at"])
+        enqueue(media)
         return receipt(message, user), 202
     publish(message)
     return receipt(message, user), 201

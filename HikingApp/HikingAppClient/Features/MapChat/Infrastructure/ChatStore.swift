@@ -4,6 +4,8 @@ nonisolated struct ChatJob: Codable, Sendable {
     let room: String
     var command: ChatSend
     var media: ChatAllocateMediaBody? = nil
+    var imageDraftID: String? = nil
+    var preview: Data? = nil
     var phase = "sending"
     var attempts = 0
     var acceptedId: String? = nil
@@ -30,6 +32,7 @@ nonisolated struct ChatJob: Codable, Sendable {
 nonisolated struct ChatTimeline: Sendable {
     let messages: [ChatMessage]
     let pending: [String: String]
+    let previews: [String: Data]
     let after: Int64
     let cursor: String?
     let hasLocalHistory: Bool
@@ -48,12 +51,34 @@ actor ChatStore {
         db.erase()
     }
 
-    func prune() throws {
+    func saveImage(_ record: ChatImageRecord, bytes: Data? = nil) throws {
+        let expiry = String(ChatWire.milliseconds(record.expires))
+        if let bytes {
+            try db.rows("INSERT OR REPLACE INTO image_draft VALUES(?,?,?,?,?)",
+                        [record.room, record.selection, try db.seal(record), try db.seal(bytes), expiry])
+        } else {
+            try db.rows("UPDATE image_draft SET info=?,expires_ms=? WHERE room=? AND selection=?",
+                        [try db.seal(record), expiry, record.room, record.selection])
+        }
+    }
+
+    func image(_ room: String) throws -> (ChatImageRecord, Data)? {
+        guard let row = try db.rows("SELECT info,bytes FROM image_draft WHERE room=?", [room]).first else { return nil }
+        return (try db.unseal(row[0]), try db.unseal(row[1]))
+    }
+
+    func removeImage(_ room: String, selection: String) throws {
+        try db.rows("DELETE FROM image_draft WHERE room=? AND selection=?", [room, selection])
+    }
+
+    func prune() throws -> Set<String> {
+        let expired = Set(try db.rows("SELECT room FROM image_draft WHERE expires_ms<=?", [String(now)]).map { $0[0] })
         try db.transaction {
+            try db.rows("DELETE FROM image_draft WHERE expires_ms<=?", [String(now)])
             try db.rows("DELETE FROM message WHERE expires_ms<=?", [String(now)])
             try db.rows("DELETE FROM tombstone WHERE purge_after_ms<=?", [String(now)])
         }
-        guard let directory = db.directory else { return }
+        guard let directory = db.directory else { return expired }
         let references = Set(try db.rows("SELECT file_rel FROM transfer").map { $0[0] })
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
         for url in files where url.pathExtension == "jpg" && !references.contains(url.lastPathComponent) {
@@ -62,6 +87,7 @@ actor ChatStore {
                 try? FileManager.default.removeItem(at: url)
             }
         }
+        return expired
     }
 
     func refreshPortraits(_ room: String, authors: [ChatAuthor]) {
@@ -220,7 +246,14 @@ actor ChatStore {
         }
         let after = try db.rows("SELECT scanned_seq FROM checkpoint WHERE room=?", [room.id]).first?.first ?? "0"
         let cursor = try db.rows("SELECT cursor FROM history_page WHERE room=? AND filter_hash='all'", [room.id]).first?.first
-        return ChatTimeline(messages: items, pending: states, after: try ChatWire.sequence(after), cursor: cursor == "" ? nil : cursor,
+        var previews = [String: Data]()
+        if !states.isEmpty {
+            for row in try db.rows("SELECT client_id,request_blob FROM outbox WHERE room=?", [room.id]) where states[row[0]] != nil {
+                let job: ChatJob = try db.unseal(row[1])
+                previews[job.id] = job.preview
+            }
+        }
+        return ChatTimeline(messages: items, pending: states, previews: previews, after: try ChatWire.sequence(after), cursor: cursor == "" ? nil : cursor,
                             hasLocalHistory: rows.count > limit)
     }
 
@@ -245,6 +278,14 @@ actor ChatStore {
                     INSERT INTO outbox(client_id,local_id,room,request_blob,request_digest,phase,generation,created_ms)
                     VALUES(?,?,?,?,?,?,1,?)
                     """, [job.id, job.id, room.id, try db.seal(job), try digest(job), job.phase, String(now)])
+                if let selection = job.imageDraftID {
+                    guard let info = try db.rows("SELECT info FROM image_draft WHERE room=? AND selection=? AND expires_ms>?",
+                                                 [room.id, selection, String(now)]).first else { throw ChatFailure.stale }
+                    let record: ChatImageRecord = try db.unseal(info[0])
+                    guard record.mediaID != nil, record.mediaID == job.command.mediaId else { throw ChatFailure.stale }
+                    try removeImage(room.id, selection: selection)
+                    try saveDraft("", room: room.id)
+                }
                 if let media = job.media {
                     try db.rows("INSERT INTO transfer(client_media_id,client_id,file_rel,sha256,byte_count,state) VALUES(?,?,?,?,?,'queued')",
                                 [media.clientMediaId, job.id, job.id + ".jpg", media.sha256, String(media.bytes)])

@@ -22,6 +22,9 @@ struct HikingInlineProgress {
         if needsAction || intent.phase == .cancelling || intent.phase == .uncertain {
             label = intent.status
             symbol = needsAction ? "exclamationmark.circle" : "clock"
+        } else if job?.processingDelayed == true {
+            label = intent.status
+            symbol = "clock"
         } else if !media && photos.failed > 0 && completed < total {
             label = "有 \(photos.failed) 张照片需要处理"
             symbol = "exclamationmark.triangle"

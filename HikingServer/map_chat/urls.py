@@ -6,6 +6,7 @@ import logging
 import re
 from datetime import timedelta
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 from django.conf import settings
@@ -200,6 +201,10 @@ class Endpoint(APIView):
 
     def finalize_response(self, *args, **kwargs):
         response = super().finalize_response(*args, **kwargs)
+        if hasattr(self, "_media_operation"):
+            elapsed_ms = round((monotonic() - self._media_started) * 1000)
+            logger.info("im.media operation=%s status=%d elapsed_ms=%d",
+                        self._media_operation, response.status_code, elapsed_ms)
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -208,6 +213,9 @@ class Endpoint(APIView):
         if not definition:
             fail("METHOD_NOT_ALLOWED", 405)
         op = definition["operationId"]
+        if op in {"allocateMedia", "renewMedia", "completeMedia", "abortMedia", "getLink", "batchLinks"}:
+            self._media_started = monotonic()
+            self._media_operation = op
         privacy_ops = {
             "anonymousStop",
             "avatarStop",

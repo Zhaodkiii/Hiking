@@ -4,11 +4,11 @@ import UniformTypeIdentifiers
 
 nonisolated enum ChatMediaTransfer {
     /// Decode the first frame, orient and re-encode pixels only. No source EXIF/GPS is copied.
-    @concurrent static func jpeg(_ data: Data) async throws -> Data {
+    @concurrent static func jpeg(_ data: Data, sizes: [Int] = [2560, 1600]) async throws -> Data {
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) == 1 else { throw ChatFailure.image }
-        for size in [2560, 1600] {
+        for size in sizes {
             let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                             kCGImageSourceCreateThumbnailWithTransform: true,
                                             kCGImageSourceThumbnailMaxPixelSize: size]
@@ -44,8 +44,13 @@ nonisolated enum ChatMediaTransfer {
 
     @concurrent static func put(_ grant: ChatUpload, media: ChatAllocateMediaBody, file: URL,
                                 progress: @escaping @Sendable (Double) -> Void) async throws {
-        let request = try request(grant, count: media.bytes)
         let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        try await put(grant, media: media, bytes: bytes, progress: progress)
+    }
+
+    @concurrent static func put(_ grant: ChatUpload, media: ChatAllocateMediaBody, bytes: Data,
+                                progress: @escaping @Sendable (Double) -> Void) async throws {
+        let request = try request(grant, count: media.bytes)
         guard media.bytes == bytes.count, media.sha256 == ChatDatabase.fingerprint(bytes) else { throw ChatFailure.image }
         try Task.checkCancellation()
         let configuration = URLSessionConfiguration.ephemeral
@@ -54,7 +59,7 @@ nonisolated enum ChatMediaTransfer {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let delegate = ChatUploadDelegate(progress: progress)
-        let (_, response) = try await session.upload(for: request, fromFile: file, delegate: delegate)
+        let (_, response) = try await session.upload(for: request, from: bytes, delegate: delegate)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { throw ChatFailure.upload }
     }
 }

@@ -120,6 +120,7 @@ struct HikingPublicationJob: Codable, Identifiable {
     }
     let result: Receipt?
     let error: Failure?
+    var processingDelayed: Bool? = nil
     var finished: Bool { state == "published" || state == "cancelled" }
 }
 
@@ -172,13 +173,16 @@ struct HikingPublicationIntent: Codable, Identifiable {
         case .prepared: return "等待提交"
         case .waitingSync: return "已保存在本机，等待同步"
         case .accepted:
+            if job?.processingDelayed == true { return "服务器处理延迟" }
             switch job?.state {
             case "waiting_media": return "正在准备照片"
             case "building": return "正在发布线路"
             case "retry_wait": return "正在自动重试"
             case "blocked": return "发布需要处理"
             case "needs_review": return "请重新核对公开内容"
-            case "waiting_source": return "已受理，等待上传完成"
+            case "waiting_source":
+                guard let p = job?.progress, p.uploaded < p.total else { return "正在确认线路" }
+                return "已受理，等待上传完成"
             default: return "正在确认发布结果"
             }
         }
@@ -198,7 +202,14 @@ struct HikingPublicationIntent: Codable, Identifiable {
         guard activityID == next.activityId else { return false }
         if let job {
             guard job.jobId == next.jobId, job.previewId == next.previewId,
-                  next.seq > job.seq, !job.finished else { return false }
+                  next.seq >= job.seq, !job.finished else { return false }
+            // Delay is derived at read time. Never replace the receipt at equal sequence.
+            if next.seq == job.seq {
+                guard next.state == job.state, let delayed = next.processingDelayed,
+                      delayed != job.processingDelayed else { return false }
+                self.job?.processingDelayed = delayed
+                return true
+            }
         } else {
             guard phase == .uncertain || phase == .cancelling || previewID == next.previewId else { return false }
             previewID = next.previewId
