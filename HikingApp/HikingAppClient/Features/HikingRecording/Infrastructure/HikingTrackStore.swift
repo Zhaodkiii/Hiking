@@ -90,6 +90,7 @@ final class HikingTrackStore {
         try installDestinationStorage()
         try installWaypointStorage()
         try installActivityOutbox()
+        try installPhotoOutbox()
         try installCloudRestoreStorage()
         try installCleanupQueue()
         HikingFixJournal.prune(in: directory)

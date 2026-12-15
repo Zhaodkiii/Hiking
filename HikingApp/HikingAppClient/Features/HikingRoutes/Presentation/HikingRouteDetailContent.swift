@@ -16,14 +16,14 @@ struct HikingRouteDetailContent {
 
     @ViewBuilder var cover: some View {
         if !lines.isEmpty {
-            HikingRouteDetailMap(lines: lines, waypoints: route.waypoints ?? [],
+            HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
                                  isPartial: route.coverage != "complete", isInteractive: false)
                 .safeAreaInset(edge: .top) { Color.clear.frame(height: 86) }
                 .frame(height: 315)
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("线路轨迹地图")
-        } else if let photo = route.photos?.first {
+        } else if let photo = route.publicAlbum.first {
             GeometryReader { proxy in
                 HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
                                            width: proxy.size.width, height: proxy.size.height,
@@ -287,7 +287,7 @@ private struct HikingRouteDetailTrackSection: View {
     }
 
     private func map(interactive: Bool) -> some View {
-        HikingRouteDetailMap(lines: lines, waypoints: route.waypoints ?? [],
+        HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
                              isPartial: route.coverage != "complete", isInteractive: interactive)
     }
 }
@@ -301,8 +301,14 @@ private struct HikingRouteDetailMap: View {
     let isPartial: Bool
     let isInteractive: Bool
 
-    init(lines: [[CLLocationCoordinate2D]], waypoints: [HikingOfflineWaypoints.Waypoint],
+    let route: HikingPublishedRoute
+    let api: DestinationAPI
+    @State private var selectedID: UUID?
+
+    init(route: HikingPublishedRoute, api: DestinationAPI, lines: [[CLLocationCoordinate2D]], waypoints: [HikingOfflineWaypoints.Waypoint],
          isPartial: Bool, isInteractive: Bool) {
+        self.route = route
+        self.api = api
         self.lines = HikingCoordinates.project(lines)
         self.waypoints = waypoints
         self.isPartial = isPartial
@@ -315,7 +321,7 @@ private struct HikingRouteDetailMap: View {
     }
 
     var body: some View {
-        Map(initialPosition: .automatic, interactionModes: isInteractive ? [.pan, .zoom] : []) {
+        Map(initialPosition: .automatic, interactionModes: isInteractive ? [.pan, .zoom] : [], selection: $selectedID) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 if line.count >= 2 {
                     MapPolyline(coordinates: line)
@@ -353,11 +359,37 @@ private struct HikingRouteDetailMap: View {
             if isInteractive {
                 ForEach(waypoints) { point in
                     if let location = point.location {
-                        Marker(point.name, systemImage: "mappin", coordinate: HikingCoordinates.mapPoint(location))
+                        Marker(point.name, systemImage: point.photos.isEmpty ? "mappin" : "camera.fill", coordinate: HikingCoordinates.mapPoint(location))
                             .tint(.indigo)
+                            .tag(point.id)
                     }
                 }
             }
+        }
+        .sheet(item: selectedPoint) { point in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let note = point.description, !note.isEmpty { Text(note) }
+                        if point.photos.isEmpty {
+                            Label("此标记点没有照片", systemImage: "photo").foregroundStyle(.secondary)
+                        } else {
+                            HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: point.name)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                .navigationTitle(point.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭", systemImage: "xmark") { selectedID = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
         .mapControls {
@@ -366,6 +398,10 @@ private struct HikingRouteDetailMap: View {
                 MapScaleView()
             }
         }
+    }
+
+    private var selectedPoint: Binding<HikingOfflineWaypoints.Waypoint?> {
+        Binding(get: { waypoints.first { $0.id == selectedID } }, set: { selectedID = $0?.id })
     }
 
     private var direction: (coordinate: CLLocationCoordinate2D, angle: Double)? {

@@ -6,7 +6,7 @@ import zlib
 
 extension HikingTrackStore {
     /// Collect the initial backup's original bytes. The transfer service freezes them before the first API request.
-    func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true) throws -> [HikingOSSFiles.Source] {
+    func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true, excluding: Set<UUID> = []) throws -> [HikingOSSFiles.Source] {
         guard let activityID = UUID(uuidString: id) else { throw HikingOSSFileError.unavailable }
         try requireFinishedRecord(id)
         var sources: [HikingOSSFiles.Source] = []
@@ -14,19 +14,19 @@ extension HikingTrackStore {
             try exportTrack(activityID: activityID, recordID: id, to: trackURL)
             sources.append(.init(fileID: activityID, url: trackURL, purpose: "activity_track", mimeType: "application/gzip"))
         }
-        for photoID in try album(for: id).photoIDs {
+        for photoID in try album(for: id).photoIDs where !excluding.contains(photoID) {
             guard let url = photoURL(photoID, recordID: id, thumbnail: false) else { throw HikingOSSFileError.unavailable }
-            sources.append(try backupPhoto(photoID, url: url))
+            sources.append(try Self.backupPhoto(photoID, url: url))
         }
         for waypoint in try waypoints(for: id) {
-            if let url = waypoint.photoURL, let photoID = UUID(uuidString: waypoint.id) {
-                sources.append(try backupPhoto(photoID, url: url))
+            if let url = waypoint.photoURL, let photoID = UUID(uuidString: waypoint.id), !excluding.contains(photoID) {
+                sources.append(try Self.backupPhoto(photoID, url: url))
             }
         }
         return sources
     }
 
-    private func backupPhoto(_ id: UUID, url: URL) throws -> HikingOSSFiles.Source {
+    nonisolated static func backupPhoto(_ id: UUID, url: URL) throws -> HikingOSSFiles.Source {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let type = CGImageSourceGetType(source),
               let mime = UTType(type as String)?.preferredMIMEType,

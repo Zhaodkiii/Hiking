@@ -12,7 +12,7 @@ from hiking_records.models import HikingActivity, HikingActivityRevision, Hiking
 
 from .geometry import Track
 from .models import Route, RouteVersion, RouteVersionFile, UserRoutePreview
-from .publication_files import create_package, image_derivatives, read_original
+from .publication_files import create_package, read_original
 from .publication_geometry import (
     activity_segments, crop_track, gpx_waypoints_after_trim, parse_publication_gpx, public_waypoint,
     published_elevation_profile,
@@ -40,18 +40,30 @@ def _check_source(source):
         raise APIError("FINISHED_TRACK_REQUIRED", status_code=422)
 
 
-def _attachments(source, requested, selected_points):
-    available = {item["attachment_id"]: item for item in source.manifest.get("attachments", [])}
-    selected = []
-    for identifier in requested:
-        item = available.get(str(identifier))
-        if item is None:
-            raise APIError("INVALID_ROUTE_ATTACHMENT", status_code=422)
+def _activity_photos(manifest, included, cropped):
+    attachments = manifest.get("attachments", [])
+    photos, seen = [], set()
+    for item in sorted(attachments, key=lambda x: (
+        x.get("captured_at") or "~", x.get("sort_order", 0), x["attachment_id"],
+    )):
+        identifier = item["attachment_id"]
+        if identifier in seen:
+            continue
+        seen.add(identifier)
         waypoint = item.get("waypoint_id")
-        if waypoint and waypoint not in selected_points:
-            raise APIError("SELECT_PHOTO_WAYPOINT", status_code=422, details={"attachment_id": str(identifier)})
-        selected.append({"id": str(identifier), "waypoint_id": waypoint, "source_file_id": item["file_id"]})
-    return selected
+        if waypoint and waypoint not in included:
+            continue
+        if cropped and not waypoint:
+            # Standalone album photos have no verified track position.
+            raise APIError("ROUTE_PHOTO_POSITION_REQUIRED", status_code=422)
+        photos.append({"id": identifier, "waypoint_id": waypoint, "source_file_id": item["file_id"]})
+    return photos, len(seen) - len(photos)
+
+
+def scope_hash(preview):
+    # The stored geometry descriptor is immutable and already content-addressed.
+    return fingerprint([preview.source_revision_id, preview.destination_id, preview.destination_revision,
+                        str(preview.expected_version_uuid), preview.__dict__["payload"]])
 
 
 def _check_update(owner, route_uuid, version_uuid, destination, *, lock=False, status=None):
@@ -95,25 +107,19 @@ def make_preview(owner, values):
     retained = crop_track(segments, values["trim_start_m"], values["trim_end_m"])
     warnings = []
     if source is not None:
-        requested = {str(uid) for uid in values["waypoint_ids"]}
-        available = {item["waypoint_id"]: item for item in source.manifest.get("waypoints", [])}
-        if not requested <= available.keys():
-            raise APIError("INVALID_ROUTE_WAYPOINT", status_code=422)
-        original = crop_track(segments, 0, 0) if requested and (values["trim_start_m"] or values["trim_end_m"]) else retained
-        for identifier in sorted(requested):
-            waypoint = public_waypoint(available[identifier], retained, original)
+        cropped = bool(values["trim_start_m"] or values["trim_end_m"])
+        original = crop_track(segments, 0, 0) if cropped else retained
+        points = source.manifest.get("waypoints", [])
+        for item in points:
+            waypoint = public_waypoint(item, retained, original)
             if waypoint is None:
-                warnings.append(f"标记「{available[identifier]['name']}」在保留轨迹之外，已从预览移除")
-            else:
-                waypoints.append(waypoint)
-        included = {waypoint["id"] for waypoint in waypoints}
-        # Attachments linked to omitted points are never promoted to the gallery.
-        requested_photos = _attachments(source, values["attachment_ids"], requested)
-        for photo in requested_photos:
-            if photo["waypoint_id"] and photo["waypoint_id"] not in included:
-                warnings.append("已移除一个裁剪范围外标记的照片")
-            else:
-                photos.append(photo)
+                if not cropped:
+                    raise APIError("INVALID_ROUTE_WAYPOINT", status_code=422)
+                continue
+            waypoints.append(waypoint)
+        photos, hidden = _activity_photos(source.manifest, {item["id"] for item in waypoints}, cropped)
+        if hidden or len(points) != len(waypoints):
+            warnings.append(f"已隐藏裁剪范围外的 {len(points) - len(waypoints)} 个标记点和 {hidden} 张照片")
     elif waypoints and (values["trim_start_m"] or values["trim_end_m"]):
         waypoints, warnings = gpx_waypoints_after_trim(waypoints, retained, crop_track(segments, 0, 0))
     geometry = {"type": "MultiLineString", "coordinates": [part["points"] for part in retained]}
@@ -123,7 +129,7 @@ def make_preview(owner, values):
         payload={
             **{field: values[field] for field in _FIELDS},
             "ascent_m": values["ascent_m"], "expected_status": expected_status,
-            "_trim": [values["trim_start_m"], values["trim_end_m"]],
+            "_schema": 1, "_trim": [values["trim_start_m"], values["trim_end_m"]],
             "distance_m": round(Track(geometry["coordinates"]).total_m),
             "geometry": geometry, "elevation_profile": published_elevation_profile(retained),
             "waypoints": waypoints, "photos": photos, "warnings": warnings,
@@ -137,6 +143,8 @@ def make_preview(owner, values):
             old = UserRoutePreview.objects.select_for_update().filter(owner=owner, uuid=previous).first()
             if old and old.published_version_id:
                 raise APIError("ROUTE_ALREADY_PUBLISHED", status_code=409)
+            if old and old.publication_jobs.exclude(state__in=["cancelled", "needs_review"]).exists():
+                raise APIError("PUBLICATION_IN_PROGRESS", status_code=409)
             if old:
                 old.expires_at = timezone.now()
                 old.save(update_fields=["expires_at"])
@@ -144,11 +152,11 @@ def make_preview(owner, values):
 
 
 def preview_data(preview):
-    data = {key: value for key, value in preview.payload.items() if key not in ("expected_status", "_trim")}
+    data = {key: value for key, value in preview.payload.items() if key != "expected_status" and not key.startswith("_")}
     data["photos"] = [{key: photo[key] for key in ("id", "waypoint_id")} for photo in data["photos"]]
     source = preview.source_revision
     return {
-        **data, "preview_id": str(preview.uuid), "expires_at": preview.expires_at,
+        **data, "scope_hash": scope_hash(preview), "preview_id": str(preview.uuid), "expires_at": preview.expires_at,
         "source_activity_id": str(source.activity.uuid) if source else None,
         "source_revision": source.revision if source else None,
         "destination_id": str(preview.destination.uuid), "destination_name": preview.destination.name,
@@ -171,29 +179,38 @@ def _result(version):
     return {**route_data(version, include_elevation=True), "route_id": str(version.route.uuid)}
 
 
-def _private_photos(preview, points_by_source):
-    photos = preview.payload["photos"]
+def photo_uploads(preview):
+    photos = preview.__dict__["payload"]["photos"]
     if not photos:
-        return []
+        return {}
     identifiers = {photo["source_file_id"] for photo in photos}
     source = preview.source_revision
     uploads = {
-        str(upload.file_uuid): upload for upload in HikingUploadSession.objects.filter(
-            pk__in=source.revision_files.values("upload_id"),
-            owner_id=preview.owner_id, activity_id=source.activity_id, file_uuid__in=identifiers,
+        str(upload.file_uuid): upload for upload in HikingUploadSession.objects.select_related("photo_asset").filter(
+            pk__in=source.revision_files.values("upload_id"), owner_id=preview.owner_id,
+            activity_id=source.activity_id, file_uuid__in=identifiers,
             purpose=HikingUploadSession.Purpose.PHOTO, file__user_id=preview.owner_id, file__is_deleted=False,
         )
     }
     if uploads.keys() != identifiers:
         raise APIError("FILE_NOT_FOUND", status_code=404)
-    return [
-        (points_by_source.get(photo["waypoint_id"]), *image_derivatives(read_original(uploads[photo["source_file_id"]])))
-        for photo in photos
-    ]
+    return uploads
 
 
-def _validate_preview(preview, destination):
-    if preview.expires_at <= timezone.now():
+def _photo_references(preview, points_by_source, uploads):
+    result = []
+    for photo in preview.payload["photos"]:
+        asset = uploads[photo["source_file_id"]].photo_asset
+        if asset.state != "ready" or not asset.display or not asset.thumbnail:
+            raise APIError("PHOTO_NOT_READY", status_code=409)
+        result.append((points_by_source.get(photo["waypoint_id"]), asset.display, asset.thumbnail))
+    return result
+
+
+def _validate_preview(preview, destination, *, accepted=False):
+    if preview.source_revision_id and preview.__dict__["payload"].get("_schema") != 1:
+        raise APIError("ROUTE_PREVIEW_EXPIRED", status_code=410)
+    if not accepted and preview.expires_at <= timezone.now():
         raise APIError("ROUTE_PREVIEW_EXPIRED", status_code=410)
     if destination.status != destination.Status.PUBLISHED or destination.revision != preview.destination_revision:
         raise APIError("ROUTE_DESTINATION_CHANGED", status_code=409)
@@ -201,7 +218,7 @@ def _validate_preview(preview, destination):
         _check_source(preview.source_revision)
 
 
-def _prepare_assets(preview, version_no):
+def _prepare_assets(preview, version_no, uploads=None):
     payload = preview.payload
     points = [{
         **point, "id": str(uuid5(preview.version_uuid, f"waypoint/{index}")),
@@ -215,7 +232,7 @@ def _prepare_assets(preview, version_no):
     )
     return create_package(
         route_data(version, include_elevation=True), preview.version_uuid, preview.route_uuid, version_no, points,
-        _private_photos(preview, points_by_source),
+        _photo_references(preview, points_by_source, uploads or {}),
     )
 
 
@@ -228,6 +245,8 @@ def publish_preview(owner, preview_uuid, key):
         UserRoutePreview.objects.select_related("destination", "source_revision__activity", "published_version"),
         owner=owner, uuid=preview_uuid,
     )
+    if preview.source_revision_id:
+        raise APIError("PUBLICATION_JOB_REQUIRED", status_code=409)
     if preview.published_version_id:
         return _store_publication(owner, preview_uuid, digest, request_hash, None)
     _validate_preview(preview, preview.destination)
@@ -242,7 +261,7 @@ def publish_preview(owner, preview_uuid, key):
 
 
 @transaction.atomic
-def _store_publication(owner, preview_uuid, digest, request_hash, package):
+def _store_publication(owner, preview_uuid, digest, request_hash, package, *, accepted=False):
     lock_catalog()
     if response := _receipt(owner, digest, request_hash):
         return response
@@ -255,7 +274,7 @@ def _store_publication(owner, preview_uuid, digest, request_hash, package):
             # Serialize with activity deletion or a new private snapshot.
             source = preview.source_revision
             source.activity = HikingActivity.objects.select_for_update().get(pk=source.activity_id)
-        _validate_preview(preview, destination)
+        _validate_preview(preview, destination, accepted=accepted)
         if preview.expected_version_uuid:
             route, version_no = _check_update(
                 owner, preview.route_uuid, preview.expected_version_uuid, destination, lock=True,
@@ -281,6 +300,8 @@ def _store_publication(owner, preview_uuid, digest, request_hash, package):
         preview.published_version = version
         preview.save(update_fields=["published_version"])
     response = _result(version)
+    if accepted:
+        return response
     HikingIdempotencyReceipt.objects.create(
         owner=owner, operation="route.user.publish", key_digest=digest, request_hash=request_hash, response=response,
     )

@@ -58,6 +58,7 @@ extension HikingTrackStore {
             if !draft {
                 try execute("DELETE FROM hike_album WHERE hike=?", [.text(recordID)])
                 try removeDraftRow(recordID)
+                try registerAlbumPhotos(value.photoIDs, hike: recordID)
             }
             try execute("COMMIT")
         } catch {
@@ -112,6 +113,7 @@ extension HikingTrackStore {
                     ON CONFLICT(hike) DO UPDATE SET payload=excluded.payload
                     """, [.text(recordID), .text(payload)])
             }
+            try registerAlbumPhotos(updated.photoIDs, hike: recordID)
             if var draft = try review(for: recordID, draft: true) {
                 let removed = Set(original.photoIDs).subtracting(updated.photoIDs)
                 draft.photoIDs.removeAll { removed.contains($0) }

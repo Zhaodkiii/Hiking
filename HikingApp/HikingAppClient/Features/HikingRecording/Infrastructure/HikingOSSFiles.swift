@@ -95,7 +95,7 @@ nonisolated enum HikingOSSFileError: LocalizedError {
 
 @MainActor
 final class HikingOSSFiles {
-    struct Source {
+    nonisolated struct Source: Sendable {
         let fileID: UUID
         let url: URL
         let purpose: String

@@ -210,9 +210,9 @@ def public_waypoint(item, retained, original):
             "end_offset_m": min(item["end_offset_m"], part["source_end_m"]) - part["source_start_m"],
         }
         # Do not expose a stale marker coordinate from outside the retained section.
-        if _track_distance(point, [part]) > 150:
+        if retained is not original and _track_distance(point, [part]) > 150:
             return None
-    else:
+    elif retained is not original:
         retained_distance = _track_distance(point, retained)
         original_distance = _track_distance(point, original) if original is not retained else retained_distance
         if retained_distance > 150 or retained_distance > original_distance + 0.5:
