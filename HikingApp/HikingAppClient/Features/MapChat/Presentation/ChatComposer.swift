@@ -17,7 +17,10 @@ struct ChatComposer: View {
     @State private var presence: ChatPresenceInput?
     @State private var preview: ChatLocPreview?
     @State private var place: ChatPlace?
-    @State private var text = ""
+    private var text: String {
+        get { runtime.draft(for: room.id) }
+        nonmutating set { runtime.saveDraft(newValue, for: room.id) }
+    }
     @State private var showEmoji = false
     @State private var showAlbum = false
     @State private var showCamera = false
@@ -47,7 +50,7 @@ struct ChatComposer: View {
     }
 
     private func restoreFailedDraft() {
-        guard let body = failedText?.body, trimmed.isEmpty, attachment == nil,
+        guard let body = failedText?.body, trimmed.isEmpty, !hasImage,
               runtime.draft(for: room.id).isEmpty else { return }
         text = body
     }
@@ -57,21 +60,21 @@ struct ChatComposer: View {
     }
 
     private var editingMap: Bool {
-        focused || attachment != nil || place != nil || preview != nil || presence != nil
+        focused || showEmoji
     }
 
     private var controls: some View {
         let isMap = mapControls != nil
         return GlassEffectContainer(spacing: 6) {
             HStack(spacing: isMap ? 10 : 7) {
-                if !isMap || editingMap {
+                if !isMap || editingMap || hasImage {
                     Menu { tools } label: {
                         Label("添加图片或位置", systemImage: "plus")
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
                 }
                 HStack(spacing: 4) {
-                    TextField(placeholder, text: $text,
+                    TextField(placeholder, text: Binding(get: { text }, set: { text = $0 }),
                               prompt: Text(placeholder).foregroundStyle(Color.secondary), axis: .vertical)
                         .textFieldStyle(.plain)
                         .lineLimit(1...(isMap ? 3 : 5))
@@ -80,34 +83,52 @@ struct ChatComposer: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                         .onTapGesture { focused = true }
-                    if !isMap {
+                    if isMap && !editingMap && !hasImage && allowImage {
+                        Button("添加图片", systemImage: "photo") { showAlbum = true }
+                            .buttonStyle(.plain)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                            .accessibilityIdentifier("chat.album")
+                            .contextMenu { tools }
+                    } else if !isMap {
                         Button(showEmoji ? "键盘" : "表情", systemImage: showEmoji ? "keyboard" : "face.smiling") {
                             showEmoji.toggle()
                             focused = !showEmoji
                         }
                         .buttonStyle(.plain)
                         .frame(width: 36, height: 44)
-                    } else if focused && trimmed.isEmpty && attachment == nil {
+                    } else if focused {
                         Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
                             .buttonStyle(.plain)
                             .frame(width: 36, height: 44)
                     }
                 }
-                .padding(.leading, 16).padding(.trailing, isMap ? 14 : 6)
+                .padding(.leading, 16).padding(.trailing, 6)
                 .frame(minHeight: 46)
                 .background(ChatConversationPalette.paper.opacity(isMap ? 0.93 : 0.7),
                             in: RoundedRectangle(cornerRadius: 23))
                 .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
 
-                if let mapControls, !editingMap {
+                if hasImage {
+                    Button("发送") { submit() }
+                        .labelStyle(.titleOnly)
+                        .font(.body.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.regular)
+                        .frame(minHeight: 44)
+                        .fixedSize()
+                        .disabled(!canSendImage)
+                        .accessibilityIdentifier("chat.send")
+                } else if let mapControls, !editingMap {
                     mapControls
-                } else if isMap || !trimmed.isEmpty || attachment != nil || busy {
+                } else if isMap || !trimmed.isEmpty || busy {
                     Button { submit() } label: {
                         if busy { ProgressView() }
                         else { Label("发送", systemImage: "arrow.up").foregroundStyle(.white) }
                     }
                     .buttonStyle(.glassProminent)
-                    .disabled(trimmed.isEmpty && attachment == nil)
+                    .disabled(trimmed.isEmpty)
                     .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
                 }
             }
@@ -119,12 +140,15 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if reply != nil || attachment != nil || place != nil || presence != nil || preview != nil {
+            if reply != nil || hasImage || place != nil || presence != nil || preview != nil {
                 VStack(spacing: 5) { attachments }
                     .padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
             }
             controls
+            if let mapControls, hasImage && !editingMap {
+                HStack { Spacer(); mapControls }
+            }
             if showEmoji {
                 LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
                     ForEach(["👍","❤️","🙏","🥾","🏕️","⛰️","🌄","🧭","☀️","🌧️","❄️","💪","😂","😊","🤝","🎉","👏","👌","👋","🥳","🥶","😅","😮","🤔"], id: \.self) { emoji in
@@ -146,11 +170,9 @@ struct ChatComposer: View {
         .onChange(of: editingMap, initial: true) { _, editing in mapControls?.composing = editing }
         .onDisappear { mapControls?.composing = false }
         .onAppear {
-            text = runtime.draft(for: room.id)
             restoreFailedDraft()
         }
         .onChange(of: failedText?.id) { restoreFailedDraft() }
-        .onChange(of: text) { _, value in runtime.saveDraft(value, for: room.id) }
         .onChange(of: focused) { _, value in if value { showEmoji = false } }
         .onChange(of: reply?.id) { _, value in if value != nil { focused = true } }
         .onChange(of: mention) { _, value in
@@ -215,7 +237,7 @@ struct ChatComposer: View {
                 self.reply = nil
             }
         }
-        if attachment != nil {
+        if hasImage {
             HStack {
                 if let thumbnail {
                     Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 64, height: 64)
@@ -267,7 +289,7 @@ struct ChatComposer: View {
         }
         if room.chatHasPinTool {
             Button("发送静态位置卡", systemImage: "mappin.circle") { showPin = true }
-                .disabled(attachment != nil || !trimmed.isEmpty)
+                .disabled(hasImage || !trimmed.isEmpty)
         }
     }
 
@@ -313,7 +335,7 @@ struct ChatComposer: View {
             notice = "位置预览已过期，请重新预览或移除位置。"
             return
         }
-        let kind = pin != nil ? "team_pin" : attachment == nil ? "text" : trimmed.isEmpty ? "image" : "image_text"
+        let kind = pin != nil ? "team_pin" : !hasImage ? "text" : trimmed.isEmpty ? "image" : "image_text"
         let retry = kind == "text" && failedText?.body == trimmed && reply == nil && place == nil &&
             preview == nil && presence == nil ? failedText : nil
         let publicRoom = room.type == "destination"
@@ -352,7 +374,6 @@ struct ChatComposer: View {
                     try await runtime.send(metadata)
                 }
                 text = ""
-                runtime.saveDraft("", for: room.id)
                 reply = nil
                 attachment = nil
                 thumbnail = nil

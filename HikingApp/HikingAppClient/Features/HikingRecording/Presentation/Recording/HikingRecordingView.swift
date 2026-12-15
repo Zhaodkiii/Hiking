@@ -215,9 +215,7 @@ struct HikingRecordingView: View {
             if live.joined {
                 RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
             }
-            if live.composing {
-                RecordingLiveChatStatus(recording: session).clipShape(Capsule())
-            } else {
+            if !live.composing {
                 HStack(spacing: 12) {
                     Button { sheet = .routes } label: {
                         Label(session.mapReferenceID == nil ? "选线路" : "跟线中",
