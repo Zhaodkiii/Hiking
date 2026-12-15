@@ -110,6 +110,7 @@ final class HikingOSSFiles {
     private let root: URL
     private let sourceAccount: () async throws -> Int64
     private let transferSession: URLSession
+    private let backgroundPhotos: Bool
     private var active = Set<UUID>()
 
     init(
@@ -121,6 +122,7 @@ final class HikingOSSFiles {
         self.api = api
         self.root = root
         self.sourceAccount = sourceAccount
+        self.backgroundPhotos = transferSession == nil && api is HikingOSSBackend
         self.transferSession = transferSession ?? Self.makeTransferSession()
     }
 
@@ -192,7 +194,28 @@ final class HikingOSSFiles {
         return receipts
     }
 
-    private func uploadFile(_ request: HikingOSSUploadRequest, from local: URL, owner: Int64, validate: () throws -> Void = {}) async throws -> HikingOSSFile {
+    func uploadPhoto(_ transfer: HikingPhotoTransfer, owner: Int64, wifiOnly: Bool,
+                     prepared: (String) throws -> Void, validate: () throws -> Void) async throws -> HikingOSSFile {
+        guard let activityID = UUID(uuidString: transfer.activity) else { throw HikingOSSFileError.unavailable }
+        try await requireAccount(owner)
+        try checkOwner(activityID: activityID, accountID: owner)
+        try validate()
+        let request = try await Self.photoRequest(transfer, activityID: activityID)
+        try validate()
+        try prepared(request.sha256)
+        return try await uploadFile(request, from: transfer.file, owner: owner, photoWiFiOnly: wifiOnly, validate: validate)
+    }
+
+    @concurrent private static func photoRequest(_ transfer: HikingPhotoTransfer, activityID: UUID) async throws -> HikingOSSUploadRequest {
+        let source = try HikingTrackStore.backupPhoto(transfer.id, url: transfer.file)
+        let (size, hash) = try digest(transfer.file)
+        guard size > 0, size <= 15 * 1024 * 1024 else { throw HikingOSSFileError.unsupportedPhoto }
+        return .init(activityID: activityID, clientFileUUID: transfer.id, purpose: source.purpose,
+                     mimeType: source.mimeType, sizeBytes: size, sha256: hash)
+    }
+
+    private func uploadFile(_ request: HikingOSSUploadRequest, from local: URL, owner: Int64,
+                            photoWiFiOnly: Bool? = nil, validate: () throws -> Void = {}) async throws -> HikingOSSFile {
         try await requireAccount(owner)
         try validate()
         let upload = try await api.start(request)
@@ -206,8 +229,10 @@ final class HikingOSSFiles {
             } catch HikingOSSFileError.objectNotUploaded, HikingOSSFileError.invalidStagingObject {
                 try await requireAccount(owner)
                 try validate()
-                try Self.verify(local, size: request.sizeBytes, sha256: request.sha256)
-                try await put(local, upload: upload)
+                if photoWiFiOnly == nil {
+                    try Self.verify(local, size: request.sizeBytes, sha256: request.sha256)
+                }
+                try await put(local, upload: upload, owner: owner, id: request.clientFileUUID, photoWiFiOnly: photoWiFiOnly)
                 try await requireAccount(owner)
                 try validate()
                 result = try await api.complete(upload.uploadID)
@@ -313,13 +338,20 @@ final class HikingOSSFiles {
         return requests
     }
 
-    private func put(_ file: URL, upload: HikingOSSUpload) async throws {
+    private func put(_ file: URL, upload: HikingOSSUpload, owner: Int64, id: UUID, photoWiFiOnly: Bool?) async throws {
         guard let url = upload.url else { throw HikingOSSFileError.badResponse }
         var request = try Self.signedRequest(url, method: "PUT")
         let allowedHeaders: Set<String> = ["content-type", "content-md5", "x-oss-object-acl"]
         for (field, value) in upload.headers ?? [:] {
             guard allowedHeaders.contains(field.lowercased()) else { throw HikingOSSFileError.badResponse }
             request.setValue(value, forHTTPHeaderField: field)
+        }
+        if let photoWiFiOnly {
+            request.allowsCellularAccess = !photoWiFiOnly
+            if backgroundPhotos {
+                try await HikingBackgroundPhotos.shared.put(request, file: file, owner: owner, id: id)
+                return
+            }
         }
         do {
             let (_, response) = try await transferSession.upload(for: request, fromFile: file)
