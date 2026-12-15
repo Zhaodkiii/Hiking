@@ -28,15 +28,13 @@ class UserRoutePreviewInput(PublishRouteInput):
     expected_version_id = serializers.UUIDField(required=False)
     trim_start_m = FiniteFloatField(min_value=0, max_value=1_000_000, default=0)
     trim_end_m = FiniteFloatField(min_value=0, max_value=1_000_000, default=0)
-    waypoint_ids = UniqueUUIDList(max_length=100, default=list)
-    attachment_ids = UniqueUUIDList(max_length=12, default=list)
 
     def validate(self, attrs):
         activity = "activity_id" in attrs
         if activity == ("gpx_token" in attrs) or activity != ("source_revision" in attrs):
             raise serializers.ValidationError("SELECT_ONE_ROUTE_SOURCE")
-        if not activity and (attrs["waypoint_ids"] or attrs["attachment_ids"]):
-            raise serializers.ValidationError("GPX_HAS_NO_ACTIVITY_ATTACHMENTS")
+        if "waypoint_ids" in self.initial_data or "attachment_ids" in self.initial_data:
+            raise serializers.ValidationError("ACTIVITY_SELECTION_NOT_SUPPORTED")
         if ("route_id" in attrs) != ("expected_version_id" in attrs):
             raise serializers.ValidationError("EXPECTED_VERSION_REQUIRED")
         return attrs

@@ -276,3 +276,44 @@ class TrackPlace(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["source", "destination"], name="one_place_per_track")]
+
+
+class RoutePublicationJob(models.Model):
+    """One accepted immutable preview. The task survives loss of the broker or HTTP response."""
+
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    activity = models.ForeignKey("hiking_records.HikingActivity", on_delete=models.CASCADE)
+    preview = models.ForeignKey(UserRoutePreview, on_delete=models.CASCADE, related_name="publication_jobs")
+    scope_hash = models.CharField(max_length=64)
+    state = models.CharField(max_length=20, default="waiting_media")
+    seq = models.PositiveBigIntegerField(default=1)
+    attempts = models.PositiveIntegerField(default=0)
+    next_at = models.DateTimeField()
+    token = models.UUIDField(null=True)
+    progress = models.JSONField(default=dict)
+    result = models.JSONField(null=True)
+    error_code = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["state", "next_at"], name="hike_publish_due"),
+            models.Index(fields=["owner", "activity", "id"], name="hike_publish_activity"),
+        ]
+
+
+class RoutePublicationRequest(models.Model):
+    """Aliases for equivalent requests. A null job is a pre-emptive cancellation."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    key_digest = models.CharField(max_length=64)
+    preview_uuid = models.UUIDField(null=True)
+    job = models.ForeignKey(RoutePublicationJob, null=True, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "key_digest"], name="hike_unique_publication_key"),
+        ]

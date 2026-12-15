@@ -72,8 +72,6 @@ extension DestinationAPI {
             includeGpxWaypoints: activity == nil ? input.includeGPXWaypoints : nil,
             trimStartM: input.trimStartM,
             trimEndM: input.trimEndM,
-            waypointIds: input.waypointIDs.sorted { $0.uuidString < $1.uuidString },
-            attachmentIds: input.attachmentIDs.sorted { $0.uuidString < $1.uuidString },
             routeId: published?.routeID,
             expectedVersionId: published?.versionID
         )
@@ -81,7 +79,7 @@ extension DestinationAPI {
                               authenticated: true, timeout: 60)
     }
 
-    func publishRoute(_ submission: HikingRoutePublicationDraft.Submission) async throws -> HikingPublishedRoute {
+    func publishGPX(_ submission: HikingRoutePublicationDraft.Submission) async throws -> HikingPublishedRoute {
         struct Request: Encodable { let previewId: UUID }
         return try await send("route-publications/", method: "POST",
                               body: Request(previewId: submission.previewID), authenticated: true,
@@ -114,8 +112,32 @@ private struct PublicationPreviewRequest: Encodable {
     let includeGpxWaypoints: Bool?
     let trimStartM: Int?
     let trimEndM: Int?
-    let waypointIds: [UUID]
-    let attachmentIds: [UUID]
     let routeId: String?
     let expectedVersionId: String?
+}
+
+extension DestinationAPI {
+    func createPublication(previewID: UUID, key: UUID) async throws -> HikingPublicationJob {
+        struct Request: Encodable { let previewId: UUID }
+        return try await send("route-publications/", method: "POST", body: Request(previewId: previewID),
+                              authenticated: true, key: key.uuidString, timeout: 20)
+    }
+
+    func publicationJob(id: UUID?, key: UUID) async throws -> HikingPublicationJob {
+        let suffix = id?.uuidString.lowercased() ?? "by-key"
+        return try await send("route-publications/\(suffix)/", method: "GET", body: nil as PublicationEmpty?,
+                              authenticated: true, key: key.uuidString)
+    }
+
+    func activePublications(activity: UUID? = nil, cursor: String? = nil) async throws -> HikingPage<HikingPublicationJob> {
+        try await send("route-publications/", method: "GET",
+                       query: ["active": "1", "activity_id": activity?.uuidString, "cursor": cursor],
+                       body: nil as PublicationEmpty?, authenticated: true)
+    }
+
+    func cancelPublication(id: UUID?, key: UUID) async throws -> HikingPublicationJob {
+        let suffix = id.map { "\($0.uuidString.lowercased())/cancel" } ?? "cancel-by-key"
+        return try await send("route-publications/\(suffix)/", method: "POST", body: PublicationEmpty(),
+                              authenticated: true, key: key.uuidString)
+    }
 }

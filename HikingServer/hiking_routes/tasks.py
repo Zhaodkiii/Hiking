@@ -5,3 +5,30 @@ from .place_index import drain
 @shared_task(ignore_result=True)
 def refresh_track_places():
     return drain(limit=100)
+
+
+@shared_task(ignore_result=True)
+def prepare_photo(asset_id):
+    from hiking_records.photo_assets import render_photo
+    render_photo(asset_id)
+
+
+@shared_task(ignore_result=True)
+def execute_publication(job_id):
+    from .publication_jobs import process_job
+    process_job(job_id)
+
+
+@shared_task(ignore_result=True)
+def recover_publications():
+    """Re-enqueue stranded rows after broker loss, worker death or a delayed retry."""
+    from django.utils import timezone
+    from hiking_records.photo_assets import HikingPhotoAsset, RUNNABLE
+    from .publication_jobs import RoutePublicationJob, EXECUTABLE
+    for model, states, task in (
+        (HikingPhotoAsset, RUNNABLE, prepare_photo),
+        (RoutePublicationJob, EXECUTABLE, execute_publication),
+    ):
+        rows = model.objects.filter(state__in=states, next_at__lte=timezone.now()).order_by("next_at")
+        for pk in rows.values_list("pk", flat=True)[:100]:
+            task.delay(pk)

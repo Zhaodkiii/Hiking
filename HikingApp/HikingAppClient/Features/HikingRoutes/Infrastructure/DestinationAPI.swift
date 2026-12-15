@@ -204,6 +204,9 @@ struct DestinationAPI {
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         }
 
+        if method == "GET", path == "route-publications/by-key/" {
+            request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+        }
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
         if avatar && method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         let needsToken = avatar || admin || authenticated

@@ -3,6 +3,8 @@
 import hashlib
 import hmac
 import json
+import logging
+import re
 from datetime import timedelta
 from io import BytesIO
 from uuid import uuid5
@@ -20,6 +22,9 @@ from hiking_records.storage import SIGNED_URL_SECONDS, bucket_for_upload, sign_g
 
 from .models import Destination, RouteVersion, RouteVersionFile
 from .services import published_routes, route_data
+
+
+logger = logging.getLogger(__name__)
 
 
 def visible_versions():
@@ -91,11 +96,15 @@ def _write(route_uuid, version_uuid, path, role, required, content, mime="applic
             "Content-Type": mime, "x-oss-object-acl": "private",
             "x-oss-forbid-overwrite": "true",
         })
-    except (oss2.exceptions.Conflict, oss2.exceptions.ObjectAlreadyExists):
-        # A prior attempt wrote this immutable, content-addressed path.
-        _read_verified(bucket_name, key, len(content), sha256)
     except oss2.exceptions.OssError as exc:
-        raise APIError("OSS_UNAVAILABLE", status_code=503) from exc
+        # Some SDK versions decode 409/FileAlreadyExists as a plain ServerError.
+        if ((exc.status == 409 and exc.code in {"FileAlreadyExists", "ObjectAlreadyExists"})
+                or isinstance(exc, oss2.exceptions.ObjectAlreadyExists)):
+            _read_verified(bucket_name, key, len(content), sha256)
+        else:
+            logger.warning("route package write failed version=%s role=%s status=%s code=%s oss_request=%s",
+                           version_uuid, role, exc.status, exc.code, getattr(exc, "request_id", None))
+            raise APIError("OSS_UNAVAILABLE", status_code=503) from exc
     return {
         "uuid": uuid5(version_uuid, path), "bucket": bucket_name, "final_key": key, "path": path, "role": role,
         "size": len(content), "sha256": sha256, "required": required,
@@ -107,17 +116,35 @@ def _public_file(asset):
             "file_id": str(asset["uuid"])}
 
 
+def _variant_reference(version_uuid, index, role, descriptor):
+    """Only immutable, sanitized media can be bound to a public version."""
+    name = "thumb.jpg" if role == "thumbnail" else "display.jpg"
+    path = f"photos/{index}/{name}"
+    digest = descriptor["sha256"]
+    prefix = f"hiking/{settings.HIKING_OSS_ENV}/media/"
+    if (descriptor["bucket"] != settings.ALIYUN_OSS_BUCKET or descriptor["size"] <= 0
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not re.fullmatch(re.escape(prefix) + r"[0-9]+/[0-9a-fA-F-]{36}/v1/"
+                                + re.escape(f"{digest}/{name}"), descriptor["final_key"])):
+        raise APIError("INVALID_ROUTE_PHOTO", status_code=422)
+    return {
+        "uuid": uuid5(version_uuid, path), "path": path, "role": role, "required": role == "thumbnail",
+        **{field: descriptor[field] for field in ("bucket", "final_key", "size", "sha256")},
+    }
+
+
 def create_package(route, version_uuid, route_uuid, version_no, points, photos):
     """Return database rows only after every blob exists at a server-owned key."""
     assets = []
     gallery = []
     by_waypoint = {point["id"]: {**point, "photos": []} for point in points}
     for index, (waypoint, display, thumbnail) in enumerate(photos, 1):
-        base = f"photos/{index}"
-        photo = _write(route_uuid, version_uuid, f"{base}/display.jpg", "photo", False, display, "image/jpeg")
-        thumb = _write(route_uuid, version_uuid, f"{base}/thumb.jpg", "thumbnail", True, thumbnail, "image/jpeg")
+        photo = _variant_reference(version_uuid, index, "photo", display)
+        thumb = _variant_reference(version_uuid, index, "thumbnail", thumbnail)
+        if photo["final_key"].rsplit("/", 2)[0] != thumb["final_key"].rsplit("/", 2)[0]:
+            raise APIError("INVALID_ROUTE_PHOTO", status_code=422)
         assets.extend((photo, thumb))
-        item = {"file_id": str(photo["uuid"]), "thumbnail_file_id": str(thumb["uuid"])}
+        item = {"file_id": str(photo["uuid"]), "thumbnail_file_id": str(thumb["uuid"]), "sort_order": index}
         if waypoint:
             by_waypoint[waypoint]["photos"].append(item)
         else:
@@ -167,9 +194,13 @@ def _copy_content(version):
         for photo in item.get("photos", []):
             display = files[photo["file_id"]]
             thumbnail = files[photo["thumbnail_file_id"]]
-            photos.append((waypoint, _read_verified(display.bucket, display.final_key, display.size, display.sha256),
-                           _read_verified(thumbnail.bucket, thumbnail.final_key, thumbnail.size, thumbnail.sha256)))
-    return points, photos
+            photos.append((photo["sort_order"], waypoint, display, thumbnail))
+
+    def descriptor(asset):
+        return {key: getattr(asset, key) for key in ("bucket", "final_key", "size", "sha256")}
+
+    photos.sort(key=lambda row: row[0])
+    return points, [(point, descriptor(image), descriptor(thumb)) for _, point, image, thumb in photos]
 
 
 def get_manifest_file(version):
