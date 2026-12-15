@@ -55,14 +55,20 @@ final class HikingActivitySyncUploader {
     }
 
     /// Normally due tasks are retried when reachability returns or the app enters the foreground.
-    func drain(ignoreBackoff: Bool = false) async {
+    func drain(ignoreBackoff: Bool = false, allowed: Set<String>? = nil, waitForPhotos: Bool = false) async {
         guard (try? requireAccount()) != nil,
               let ready = try? store.pendingActivitySync(ownerID: ownerID, dueOnly: !ignoreBackoff) else { return }
         for state in ready where state.deleted || !state.exceedsCapacity {
             if Task.isCancelled { return }
+            if let allowed {
+                guard allowed.contains(state.recordID),
+                      (try? store.publicationSyncIDs(owner: ownerID).contains(state.recordID)) == true else { continue }
+            }
+            if waitForPhotos, !state.deleted,
+               (try? store.photoTransfers(owner: ownerID, activity: state.recordID, pendingOnly: true).isEmpty) != true { continue }
             guard let activityID = UUID(uuidString: state.recordID) else { continue }
             do {
-                try await flush(activityID: activityID)
+                try await flush(activityID: activityID, revisionLimit: allowed != nil ? state.localRevision : nil, waitForPhotos: waitForPhotos)
             } catch {
                 // flush has already stored the failure on the durable row.
             }
@@ -70,7 +76,7 @@ final class HikingActivitySyncUploader {
     }
 
     /// Explicit retry for a specific activity ignores a transient backoff.
-    func flush(activityID: UUID) async throws {
+    func flush(activityID: UUID, revisionLimit: Int? = nil, waitForPhotos: Bool = false) async throws {
         try requireAccount()
         guard active.insert(activityID).inserted else { throw HikingOSSFileError.busy }
         activityChanged?(active)
@@ -82,6 +88,9 @@ final class HikingActivitySyncUploader {
             ownerID: ownerID, recordID: activityID.uuidString, dueOnly: false
         ).first {
             try requireAccount()
+            if let revisionLimit, state.localRevision != revisionLimit { return }
+            if waitForPhotos, !state.deleted,
+               try !store.photoTransfers(owner: ownerID, activity: state.recordID, pendingOnly: true).isEmpty { return }
             guard !state.hasConflict else { throw HikingActivitySyncError.conflict }
             do {
                 try await send(state, activityID: activityID)

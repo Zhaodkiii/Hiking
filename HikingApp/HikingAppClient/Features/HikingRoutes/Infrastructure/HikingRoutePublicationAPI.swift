@@ -135,9 +135,9 @@ extension DestinationAPI {
                        body: nil as PublicationEmpty?, authenticated: true)
     }
 
-    func cancelPublication(id: UUID?, key: UUID) async throws -> HikingPublicationJob {
+    func cancelPublication(id: UUID?, key: UUID) async throws {
         let suffix = id.map { "\($0.uuidString.lowercased())/cancel" } ?? "cancel-by-key"
-        return try await send("route-publications/\(suffix)/", method: "POST", body: PublicationEmpty(),
-                              authenticated: true, key: key.uuidString)
+        let _: PublicationEmpty = try await send("route-publications/\(suffix)/", method: "POST", body: PublicationEmpty(),
+                                                   authenticated: true, key: key.uuidString, noContent: PublicationEmpty())
     }
 }
