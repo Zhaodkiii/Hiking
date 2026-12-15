@@ -3,6 +3,9 @@ import SwiftUI
 struct HikingPublicationLibrary: View {
     let api: DestinationAPI
     var session:HikingRecordingSession?
+    @Environment(\.hikingActivityCloudSync) private var cloud
+    @ObservedObject private var queue = HikingPublicationCoordinator.shared
+    @State private var selectedIntent: HikingPublicationIntent?
     @State private var importGPX=false
     @State private var managing:HikingOwnedRoute?
     @State private var notice:String?
@@ -30,6 +33,18 @@ struct HikingPublicationLibrary: View {
                 Section("待确认") {
                     Text("上次提交仍在等待服务端回执。")
                     Button("重新确认发布结果") { Task { await submit(transaction) } }.disabled(sending)
+                }
+            }
+            if !activeJobs.isEmpty {
+                Section("发布进度") {
+                    ForEach(activeJobs) { item in
+                        Button { selectedIntent = item } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).foregroundStyle(.primary)
+                                Text(item.status).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }.disabled(session == nil || cloud == nil)
+                    }
                 }
             }
             Section("我的公开线路") {
@@ -61,7 +76,7 @@ struct HikingPublicationLibrary: View {
             }
             Section("未发布的预览") {
                 if loaded && previews.isEmpty { Text("没有待确认的预览。").foregroundStyle(.secondary) }
-                ForEach(previews) { item in
+                ForEach(previews.filter { item in !activeJobs.contains { $0.activityID == item.sourceActivityId } }) { item in
                     Button { Task { await review(item.id) } } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)
@@ -76,6 +91,22 @@ struct HikingPublicationLibrary: View {
             }
             if !loaded || sending { ProgressView() }
             if let error { Text(error).foregroundStyle(.red) }
+        }
+        .sheet(item: $selectedIntent) { intent in
+            if let session, let cloud {
+                NavigationStack {
+                    if let record = session.records.first(where: { UUID(uuidString: $0.id) == intent.activityID }) {
+                        HikingRoutePublicationView(initialSource: .activity(record, session, nil),
+                                                   existing: routes.first { $0.sourceActivityId == intent.activityID },
+                                                   presentedAsSheet: true)
+                    } else {
+                        HikingPublicationProgress(activityID: intent.activityID, api: api, cloud: cloud, session: session)
+                    }
+                }
+            }
+        }
+        .task(id: queue.completion) {
+            if loaded { await refresh() }
         }
         .sheet(isPresented:$importGPX,onDismiss:{Task{await refresh()}}){
             NavigationStack {
@@ -122,6 +153,10 @@ struct HikingPublicationLibrary: View {
         }
     }
 
+    private var activeJobs: [HikingPublicationIntent] {
+        queue.intents.values.filter { $0.account == api.accountID }.sorted { $0.title < $1.title }
+    }
+
     private var files: HikingRoutePublicationFiles? {
         api.accountID.map { HikingRoutePublicationFiles(accountID: $0, activityID: nil, isRecoveredPublication: true) }
     }
@@ -136,6 +171,7 @@ struct HikingPublicationLibrary: View {
     }
 
     private func refresh() async {
+        if let session, let cloud { await queue.restore(api: api, cloud: cloud, session: session) }
         await loadRoutes()
         await loadPreviews()
         loaded = true
@@ -164,24 +200,7 @@ struct HikingPublicationLibrary: View {
         defer { sending = false }
         do {
             let preview = try await api.publicationPreview(id: id)
-            photos = []
-            if !preview.photos.isEmpty {
-                guard let activity = preview.sourceActivityId, let revision = preview.sourceRevision else {
-                    throw DestinationAPIError.response
-                }
-                let value = try await api.publicationActivity(activity, revision: revision)
-                let selected = Set(preview.photos.map(\.id))
-                photos = value.attachments.filter { selected.contains($0.id) }.map { photo in
-                    let point = value.waypoints.first { $0.id == photo.waypointID }
-                    return HikingPublicationPhotoChoice(
-                        id: photo.id, waypointID: photo.waypointID,
-                        title: "\(point?.name ?? "活动相册") · 照片 \(photo.sortOrder + 1)",
-                        localURL: nil, activityID: activity, revision: revision, fileID: photo.fileID,
-                        size: photo.size, sha256: photo.sha256
-                    )
-                }
-                guard photos.count == selected.count else { throw DestinationAPIError.response }
-            }
+            photos = preview.thumbnailChoices()
             activePreview = preview
             reviewing = true
         } catch { self.error = error.localizedDescription }
@@ -193,11 +212,21 @@ struct HikingPublicationLibrary: View {
         error = nil
         defer { sending = false }
         do {
+            if let preview = activePreview, let activity = preview.sourceActivityId {
+                guard let session, let cloud, let account = api.accountID else { throw DestinationAPIError.signIn }
+                let item = HikingPublicationIntent(account: account, activityID: activity, key: pending.key,
+                                                   title: preview.title, phase: .prepared, previewID: preview.id)
+                try queue.enqueue(item, api: api, cloud: cloud, session: session)
+                notice = "已提交，可在发布进度中查看。"
+                reviewing = false
+                activePreview = nil
+                return
+            }
             var recovery = HikingRoutePublicationDraft()
             recovery.submission = pending
             try files.write(recovery)
             transaction = pending
-            let route = try await api.publishRoute(pending)
+            let route = try await api.publishGPX(pending)
             if let account=api.accountID {
                 let draftFiles=HikingRoutePublicationFiles(accountID:account,activityID:activePreview?.sourceActivityId)
                 if var local=try draftFiles.read(),local.lastPreviewID==pending.previewID {
@@ -224,7 +253,7 @@ struct HikingPublicationLibrary: View {
                 reviewing = false
                 await refresh()
             }
-            self.error = error.localizedDescription
+            self.error = "无法确认发布，请稍后重试。"
         }
     }
 

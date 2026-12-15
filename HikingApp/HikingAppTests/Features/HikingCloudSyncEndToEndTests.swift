@@ -64,8 +64,7 @@ nonisolated final class HikingCloudSyncEndToEndTests: XCTestCase {
             config.protocolClasses = [OfflineOSS.self]
             transport = URLSession(configuration: config)
         }
-        let files = HikingOSSFiles(api: api, root: store.directory.appendingPathComponent(HikingOSSFiles.directoryName),
-                                   sourceAccount: { account }, transferSession: transport)
+        let files = HikingOSSFiles(api: api, sourceAccount: { account }, transferSession: transport)
         return HikingActivitySyncUploader(store: store, ownerID: account, api: api, files: files, sourceAccount: { account })
     }
 
@@ -112,8 +111,7 @@ nonisolated final class HikingCloudSyncEndToEndTests: XCTestCase {
         let reopened = HikingRecordingSession(locationManager: Locations(), storeDirectory: directory)
         let reopenedStore = try XCTUnwrap(reopened.store)
         let connectedFiles = HikingOSSFiles(
-            api: api, root: reopenedStore.directory.appendingPathComponent(HikingOSSFiles.directoryName),
-            sourceAccount: { account }
+            api: api, sourceAccount: { account }
         )
         let label = "Hiking.SyncAcceptance.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: label))
@@ -121,22 +119,24 @@ nonisolated final class HikingCloudSyncEndToEndTests: XCTestCase {
         defaults.set(true, forKey: "hiking.activityCloudSync.enabled.\(account)")
         let cloud = HikingActivityCloudSync(preferences: defaults)
         cloud.bind(.init(accountID: account, files: connectedFiles, api: api, sourceAccount: { account }), recording: reopened)
-        try await waitForCloud(cloud)
+        try await waitForCloud(cloud, record: record)
         cloud.wake()
-        try await waitForCloud(cloud)
-        let files = try await api.files(activityID: id)
-        XCTAssertEqual(files.count, 3)
-        XCTAssertEqual(Set(files.map(\.fileID)).count, 3)
+        try await waitForCloud(cloud, record: record)
+        let initial = try await api.activityRevision(activityID: id, revision: 1)
+        let trackID = try XCTUnwrap(initial.trackFileID)
+        let photos = Set(initial.attachments.map(\.fileID))
+        XCTAssertEqual(photos.count, 2)
+        XCTAssertFalse(photos.contains(trackID))
 
         let reopenedRecord = try XCTUnwrap(try reopenedStore.records().first)
         var editedReview = try XCTUnwrap(reopened.review(for: reopenedRecord))
         editedReview.notes = Self.updatedNotes
         try reopened.saveReview(editedReview, for: reopenedRecord)
-        try await waitForCloud(cloud)
+        try await waitForCloud(cloud, record: record)
         let revised = try await api.activityRevision(activityID: id, revision: 2)
         XCTAssertEqual(revised.review?.notes, Self.updatedNotes)
-        let repeatedFiles = try await api.files(activityID: id)
-        XCTAssertEqual(Set(repeatedFiles.map(\.fileID)), Set(files.map(\.fileID)))
+        XCTAssertEqual(revised.trackFileID, trackID)
+        XCTAssertEqual(Set(revised.attachments.map(\.fileID)), photos)
         print("HIKING_SYNC_ACCEPTANCE_ACTIVITY=\(id.uuidString.lowercased())")
     }
 
@@ -169,11 +169,19 @@ nonisolated final class HikingCloudSyncEndToEndTests: XCTestCase {
         XCTAssertGreaterThan(try Data(contentsOf: original).count, 0)
     }
 
-    @MainActor private func waitForCloud(_ cloud: HikingActivityCloudSync) async throws {
+    @MainActor private func waitForCloud(_ cloud: HikingActivityCloudSync, record: HikingSavedRecord) async throws {
         let timeout = ContinuousClock.now + .seconds(90)
-        while cloud.isWorking && ContinuousClock.now < timeout {
+        // The upload queue and revision uploader have independent lifetimes. A
+        // brief idle metadata pass does not mean the activity has been committed.
+        func pending() -> Bool {
+            cloud.isWorking || cloud.photoProgress(for: record).isPending ||
+                cloud.activityState(for: record)?.isPending != false
+        }
+        while pending() && ContinuousClock.now < timeout {
             try await Task.sleep(for: .milliseconds(200))
         }
+        XCTAssertFalse(cloud.photoProgress(for: record).isPending, "照片未在验收时限内全部确认")
+        XCTAssertEqual(cloud.activityState(for: record)?.isPending, false, "完整修订未确认")
         XCTAssertFalse(cloud.isWorking, "同步未在验收时限内完成")
         XCTAssertNil(cloud.message)
     }

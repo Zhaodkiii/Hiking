@@ -543,7 +543,6 @@ class AvatarAsset(models.Model):
 
     class Meta:
         permissions = (
-            ("review_avatar", "审核用户头像"),
             ("remove_avatar", "下架用户头像"),
         )
 

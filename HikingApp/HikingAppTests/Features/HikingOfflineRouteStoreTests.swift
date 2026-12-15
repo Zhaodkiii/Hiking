@@ -55,6 +55,39 @@ nonisolated final class HikingOfflineRouteStoreTests: XCTestCase {
         XCTAssertThrowsError(try different.validate(for: key))
     }
 
+    @MainActor func testAlbumIncludesMarkerPhotosOnceAndLargePackagesValidateBothVariants() throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let server = try XCTUnwrap(URL(string: "https://hiking.example"))
+        let base = try installVersion(1, routeID: UUID(), server: server, in: workspace, completed: true).manifest
+        typealias Point = HikingOfflineWaypoints.Waypoint
+        let photos = (0..<1000).map { Point.Photo(fileId: UUID(), thumbnailFileId: UUID(), sortOrder: $0) }
+        var route = base.route
+        let marker = Point(id: UUID(), name: "山顶", lon: 114, lat: 27, category: "scenic",
+                           description: nil, photos: [photos[1]])
+        route.waypoints = [marker]
+        route.photos = photos
+        XCTAssertEqual(route.publicAlbum.map(\.fileId), photos.map(\.fileId))
+        var files = base.files
+        for photo in photos {
+            for thumbnail in [true, false] {
+                let id = thumbnail ? photo.thumbnailFileId : photo.fileId
+                files.append(.init(fileId: id, role: thumbnail ? "thumbnail" : "photo", path: id.uuidString,
+                                   size: thumbnail ? 23000 : 345000, sha256: base.files[0].sha256, required: thumbnail))
+            }
+        }
+        route.photos = photos.filter { $0.id != photos[1].id }
+        let manifest = HikingOfflineManifest(schemaVersion: 1, routeId: base.routeId, versionId: base.versionId,
+                                              versionNo: 1, bbox: base.bbox, totalBytes: files.reduce(0) { $0 + $1.size },
+                                              route: route, files: files)
+        try manifest.validate(for: XCTUnwrap(HikingOfflineRouteKey(route: route)))
+        try HikingOfflineWaypoints(routeId: base.routeId, versionNo: 1, waypoints: [marker],
+                                   photos: route.photos).validate(manifest)
+        route.photos?[0] = .init(fileId: UUID(), thumbnailFileId: photos[0].thumbnailFileId)
+        XCTAssertThrowsError(try HikingOfflineWaypoints(routeId: base.routeId, versionNo: 1, waypoints: [marker],
+                                                       photos: route.photos).validate(manifest))
+    }
+
     @MainActor private func installVersion(
         _ version: Int, routeID: UUID, server: URL, in workspace: URL, completed: Bool
     ) throws -> (manifest: HikingOfflineManifest, trackID: UUID) {

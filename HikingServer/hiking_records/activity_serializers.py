@@ -2,7 +2,6 @@ import math
 
 from rest_framework import serializers
 
-
 MAX_REVISION = 2**63 - 1
 
 
@@ -127,12 +126,9 @@ class RevisionRequest(serializers.Serializer):
         return attrs
 
 
-class StagedObjectRequest(serializers.Serializer):
-    snapshot_id = serializers.UUIDField()
+class PendingWaypoint(serializers.Serializer):
+    waypoint_id = serializers.UUIDField()
     object_revision = revision_field(default=0)
-
-
-class WaypointRequest(StagedObjectRequest):
     category = serializers.CharField(max_length=48)
     condition_codes = labels_field()
     geometry_kind = serializers.ChoiceField(choices=("point", "track_segment"))
@@ -158,28 +154,6 @@ class WaypointRequest(StagedObjectRequest):
         elif keys & attrs.keys():
             raise serializers.ValidationError({"segment_id": "POINT_CANNOT_REFERENCE_SEGMENT_RANGE"})
         return attrs
-
-
-class AttachmentRequest(StagedObjectRequest):
-    file_id = serializers.UUIDField()
-    role = serializers.ChoiceField(choices=("activity_photo", "waypoint_photo", "review_photo"))
-    waypoint_id = serializers.UUIDField(required=False, allow_null=True)
-    sort_order = serializers.IntegerField(min_value=0, max_value=2**31 - 1, default=0)
-    captured_at = serializers.DateTimeField(required=False, allow_null=True)
-
-    def validate(self, attrs):
-        if (attrs["role"] == "waypoint_photo") != (attrs.get("waypoint_id") is not None):
-            raise serializers.ValidationError({"waypoint_id": "WAYPOINT_ROLE_MISMATCH"})
-        return attrs
-
-
-class StagedObjectDeleteRequest(serializers.Serializer):
-    snapshot_id = serializers.UUIDField()
-    object_revision = revision_field()
-
-
-class WaypointDeleteRequest(StagedObjectDeleteRequest):
-    photos_action = serializers.ChoiceField(choices=("keep_in_album", "remove"))
 
 
 class ActivityListRequest(serializers.Serializer):

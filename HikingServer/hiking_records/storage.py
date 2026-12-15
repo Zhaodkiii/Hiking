@@ -1,16 +1,17 @@
 import hashlib
+import hmac
 import zlib
 from tempfile import SpooledTemporaryFile
 from urllib.parse import urlsplit
 
 import oss2
-from PIL import Image
 from django.conf import settings
+from PIL import Image
 
 from common.exceptions import APIError
+
 from .content import process_photo, process_track
 from .models import HikingUploadSession
-
 
 SIGNED_URL_SECONDS = 600
 _CHUNK_SIZE = 256 * 1024
@@ -28,6 +29,25 @@ def bucket_for_upload(bucket_name):
         raise APIError("OSS_CONFIGURATION_ERROR", status_code=503)
     signer = oss2.AuthV4(settings.ALIYUN_ACCESS_KEY_ID, settings.ALIYUN_ACCESS_KEY_SECRET)
     return oss2.Bucket(signer, endpoint, bucket_name, region=settings.ALIYUN_OSS_REGION, connect_timeout=15)
+
+
+def read_original(upload):
+    return read_verified(bucket_for_upload(upload.bucket), upload.final_key, upload.size_bytes, upload.sha256)
+
+
+def read_verified(bucket, key, expected_size, expected_sha256):
+    response = None
+    try:
+        response = bucket.get_object(key)
+        contents = response.read(expected_size + 1)
+    except oss2.exceptions.OssError as exc:
+        raise APIError("OSS_UNAVAILABLE", status_code=503) from exc
+    finally:
+        if response is not None:
+            response.close()
+    if len(contents) != expected_size or not hmac.compare_digest(hashlib.sha256(contents).hexdigest(), expected_sha256):
+        raise APIError("ROUTE_SOURCE_FILE_MISMATCH", status_code=422)
+    return contents
 
 
 def sign_put(upload):
@@ -91,7 +111,7 @@ def verify_and_promote(upload):
             staged = bucket.head_object(upload.staging_key)
         except oss2.exceptions.NotFound:
             raise APIError("OBJECT_NOT_UPLOADED", status_code=409) from None
-        _verify_object(bucket, upload.staging_key, upload, staged)
+        metadata = _verify_object(bucket, upload.staging_key, upload, staged)
         try:
             bucket.copy_object(
                 upload.bucket,
@@ -108,18 +128,16 @@ def verify_and_promote(upload):
         except oss2.exceptions.OssError as exc:
             if not already_exists(exc):
                 raise
+        else:
+            # A successful server-side conditional copy promoted the exact bytes whose
+            # SHA-256 and decoded format were just checked. A collision still needs a GET.
+            return metadata
         final = bucket.head_object(upload.final_key)
         return _verify_object(bucket, upload.final_key, upload, final)
     except oss2.exceptions.PreconditionFailed:
         raise APIError("UPLOADED_OBJECT_CHANGED", status_code=409) from None
     except oss2.exceptions.OssError:
         raise APIError("OSS_UNAVAILABLE", status_code=503) from None
-
-
-def read_ready_metadata(upload):
-    """Reprocess the private original without modifying it or signing a new client link."""
-    bucket = bucket_for_upload(upload.bucket)
-    return _verify_object(bucket, upload.final_key, upload, bucket.head_object(upload.final_key))
 
 
 def remove_staging(upload):

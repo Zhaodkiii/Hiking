@@ -2,6 +2,7 @@
 
 import bisect
 import gzip
+import itertools
 import json
 import math
 import re
@@ -14,7 +15,7 @@ from shapely.geometry import LineString, Point
 from common.exceptions import APIError
 from hiking_records.content import TRACK_EXPANDED_LIMIT
 
-from .geometry import coordinate, distance, MAX_TRACK_POINTS, normalize_segments
+from .geometry import MAX_TRACK_POINTS, coordinate, distance, normalize_segments
 
 _GPX_MAX_BYTES = 2 * 1024 * 1024
 _GPX_MAX_WAYPOINTS = 100
@@ -111,7 +112,7 @@ def crop_track(source, trim_start, trim_end):
             segment = next(normalized)
             end_index = start_index + len(segment)
             offsets = [0.0]
-            for first, second in zip(segment, segment[1:]):
+            for first, second in itertools.pairwise(segment):
                 offsets.append(offsets[-1] + distance(first, second))
             if offsets[-1] > 0:
                 prepared.append((segment_id, segment, offsets, total, offset_in_source, samples[start_index:end_index]))
@@ -190,6 +191,34 @@ def published_elevation_profile(retained):
     return profile
 
 
+def _projection(point, part):
+    # Prepare once per track section. Map the projected position back to travelled
+    # metres along the public trace, never the original uncropped mileage.
+    if "_projection" not in part:
+        line = LineString(part["points"])
+        degrees, metres = [0.0], [0.0]
+        for a, b in itertools.pairwise(part["points"]):
+            degrees.append(degrees[-1] + math.dist(a, b))
+            metres.append(metres[-1] + distance(a, b))
+        part["_projection"] = line, degrees, metres
+    line, degrees, metres = part["_projection"]
+    position = line.project(point)
+    near = line.interpolate(position)
+    i = min(len(metres) - 1, bisect.bisect_right(degrees, position) - 1)
+    along = metres[i] + distance(part["points"][i], (near.x, near.y))
+    return distance((point.x, point.y), (near.x, near.y)), along
+
+
+def _nearest(point, parts):
+    best = (float("inf"), 0.0)
+    before = 0.0
+    for part in parts:
+        gap, along = _projection(point, part)
+        best = min(best, (gap, before + along))
+        before += part["source_end_m"] - part["source_start_m"]
+    return best
+
+
 def public_waypoint(item, retained, original):
     coordinates = (item["lon"], item["lat"])
     point = Point(coordinates)
@@ -210,13 +239,17 @@ def public_waypoint(item, retained, original):
             "end_offset_m": min(item["end_offset_m"], part["source_end_m"]) - part["source_start_m"],
         }
         # Do not expose a stale marker coordinate from outside the retained section.
-        if retained is not original and _track_distance(point, [part]) > 150:
+        along = sum(p["source_end_m"] - p["source_start_m"] for p in retained[:index - 1])
+        along += association["start_offset_m"]
+        if retained is not original:
+            gap, _ = _projection(point, part)
+            if gap > 150 or gap > _nearest(point, original)[0] + 0.5:
+                return None
+    else:
+        gap, along = _nearest(point, retained)
+        if retained is not original and (gap > 150 or gap > _nearest(point, original)[0] + 0.5):
             return None
-    elif retained is not original:
-        retained_distance = _track_distance(point, retained)
-        original_distance = _track_distance(point, original) if original is not retained else retained_distance
-        if retained_distance > 150 or retained_distance > original_distance + 0.5:
-            return None
+    association["distance_from_start_m"] = round(along, 3)
     return {
         "id": item["waypoint_id"], "name": item["name"], "description": item.get("description") or "",
         "lon": item["lon"], "lat": item["lat"], "category": item["category"],
@@ -229,17 +262,8 @@ def gpx_waypoints_after_trim(waypoints, retained, original):
     included, warnings = [], []
     for waypoint in waypoints:
         point = Point(waypoint["lon"], waypoint["lat"])
-        if _track_distance(point, retained) > _track_distance(point, original) + 0.5:
+        if _nearest(point, retained)[0] > _nearest(point, original)[0] + 0.5:
             warnings.append(f"GPX 航点「{waypoint['name']}」对应的轨迹已裁剪，未纳入公开预览")
         else:
             included.append(waypoint)
     return included, warnings
-
-
-def _track_distance(point, parts):
-    best = float("inf")
-    for part in parts:
-        line = LineString(part["points"])
-        near = line.interpolate(line.project(point))
-        best = min(best, distance((point.x, point.y), (near.x, near.y)))
-    return best

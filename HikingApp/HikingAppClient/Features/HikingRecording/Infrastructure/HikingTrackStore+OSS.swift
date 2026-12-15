@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import zlib
 
 extension HikingTrackStore {
-    /// Collect the initial backup's original bytes. The transfer service freezes them before the first API request.
+    /// Export the immutable track and identify photos still awaiting upload receipts.
     func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true, excluding: Set<UUID> = []) throws -> [HikingOSSFiles.Source] {
         guard let activityID = UUID(uuidString: id) else { throw HikingOSSFileError.unavailable }
         try requireFinishedRecord(id)

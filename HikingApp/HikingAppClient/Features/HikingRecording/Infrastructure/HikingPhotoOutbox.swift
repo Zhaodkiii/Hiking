@@ -25,6 +25,12 @@ extension HikingTrackStore {
     // derived from local IDs, never from a server response or an absolute sandbox path.
     func installPhotoOutbox() throws {
         try execute("""
+            CREATE TABLE IF NOT EXISTS hike_registered_snapshot (
+                hike TEXT PRIMARY KEY REFERENCES hike(id) ON DELETE CASCADE,
+                owner INTEGER NOT NULL, local_revision INTEGER NOT NULL, base_revision INTEGER NOT NULL,
+                receipt TEXT NOT NULL)
+            """)
+        try execute("""
             CREATE TABLE IF NOT EXISTS hike_photo_transfer (
                 hike TEXT NOT NULL REFERENCES hike(id) ON DELETE CASCADE,
                 photo_id TEXT NOT NULL, waypoint INTEGER NOT NULL,
@@ -40,9 +46,9 @@ extension HikingTrackStore {
             """)
     }
 
-    func registerWaypointPhoto(hike: String, id: String) throws {
-        try execute("INSERT INTO hike_photo_transfer(hike,photo_id,waypoint) VALUES(?,?,1)",
-                    [.text(hike), .text(id)])
+    func registerWaypointPhoto(hike: String, id: String, digest: String?) throws {
+        try execute("INSERT INTO hike_photo_transfer(hike,photo_id,waypoint,sha256) VALUES(?,?,1,?)",
+                    [.text(hike), .text(id), digest.map(Value.text) ?? .null])
     }
 
     func registerAlbumPhotos(_ ids: [UUID], hike: String) throws {
@@ -56,8 +62,11 @@ extension HikingTrackStore {
                         [.text(hike), .text(id.uuidString)])
         }
         for id in wanted.subtracting(existing) {
-            try execute("INSERT INTO hike_photo_transfer(hike,photo_id,waypoint) VALUES(?,?,0)",
-                        [.text(hike), .text(id.uuidString)])
+            let digest = photoFolder(for: hike).flatMap {
+                try? String(contentsOf: $0.appendingPathComponent(id.uuidString).appendingPathComponent("sha256"), encoding: .utf8)
+            }
+            try execute("INSERT INTO hike_photo_transfer(hike,photo_id,waypoint,sha256) VALUES(?,?,0,?)",
+                        [.text(hike), .text(id.uuidString), digest.map(Value.text) ?? .null])
         }
     }
 
@@ -86,7 +95,26 @@ extension HikingTrackStore {
         return ids
     }
 
-    func photoTransfers(owner: Int64, activity: String? = nil, pendingOnly: Bool = false) throws -> [HikingPhotoTransfer] {
+    func hasPendingPhotos(owner: Int64, activity: String) throws -> Bool {
+        var result = false
+        try query("""
+            SELECT 1 FROM hike_photo_transfer t JOIN hike_sync_activity s ON s.hike_id=t.hike
+            WHERE s.owner_id=? AND s.deleted=0 AND t.hike=? AND t.file_id IS NULL LIMIT 1
+            """, [.text(String(owner)), .text(activity)]) { _ in result = true }
+        return result
+    }
+
+    func unclaimedPhotoCount(_ activity: String) throws -> Int {
+        var count = 0
+        try query("""
+            SELECT count(*) FROM hike_photo_transfer t WHERE t.hike=?
+            AND NOT EXISTS(SELECT 1 FROM hike_sync_activity s WHERE s.hike_id=t.hike)
+            """, [.text(activity)]) { count = Int(sqlite3_column_int64($0, 0)) }
+        return count
+    }
+
+    func photoTransfers(owner: Int64, activity: String? = nil, pendingOnly: Bool = false,
+                        runnable: Bool = false, consentOnly: Bool = false) throws -> [HikingPhotoTransfer] {
         var rows: [HikingPhotoTransfer] = []
         var sql = """
             SELECT t.hike,t.photo_id,t.waypoint,t.file_id,t.attempts,t.next_at,t.blocked,t.sha256
@@ -96,7 +124,30 @@ extension HikingTrackStore {
         var values: [Value] = [.text(String(owner))]
         if let activity { sql += " AND t.hike=?"; values.append(.text(activity)) }
         if pendingOnly { sql += " AND t.file_id IS NULL" }
-        try query(sql + " ORDER BY t.rowid", values) { row in
+        if consentOnly {
+            sql += """
+
+                 AND EXISTS(SELECT 1 FROM hike_publication_consent c WHERE c.hike=t.hike
+                  AND c.owner=s.owner_id AND c.revision=s.local_revision AND s.local_revision>s.acked_revision)
+                """
+        }
+        // Two active slots plus one lookahead to schedule the next retry.
+        if runnable {
+            // A published hike jumps ahead of ordinary backups only when due.
+            // Future retries must never occupy the slots ahead of runnable work.
+            sql += """
+
+                 AND t.blocked=0
+                 ORDER BY CASE WHEN COALESCE(t.next_at,0)<=? AND EXISTS(
+                    SELECT 1 FROM hike_publication_consent c WHERE c.hike=t.hike
+                    AND c.owner=s.owner_id AND c.revision=s.local_revision AND s.local_revision>s.acked_revision
+                 ) THEN 0 ELSE 1 END, COALESCE(t.next_at,0), t.rowid LIMIT 3
+                """
+            values.append(.number(Date().timeIntervalSince1970))
+        } else {
+            sql += " ORDER BY t.rowid"
+        }
+        try query(sql, values) { row in
             let hike = Self.text(row, 0)
             guard let id = UUID(uuidString: Self.text(row, 1)), UUID(uuidString: hike) != nil else {
                 throw HikingOSSFileError.corruptFile
@@ -131,6 +182,16 @@ extension HikingTrackStore {
                     [.text(digest), .text(transfer.activity), .text(transfer.id.uuidString)])
     }
 
+    func restoreOriginal(_ transfer: HikingPhotoTransfer, owner: Int64, verifiedData: Data, digest: String) throws {
+        guard transfer.sha256 == digest, transfer.blocked, try isPending(transfer, owner: owner) else {
+            throw HikingOSSFileError.corruptFile
+        }
+        try FileManager.default.createDirectory(at: transfer.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try verifiedData.write(to: transfer.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try execute("UPDATE hike_photo_transfer SET blocked=0,attempts=0,next_at=NULL WHERE hike=? AND photo_id=?",
+                    [.text(transfer.activity), .text(transfer.id.uuidString)])
+    }
+
     func acknowledgePhoto(_ transfer: HikingPhotoTransfer, owner: Int64, fileID: UUID) throws {
         guard try isPending(transfer, owner: owner) else { return }
         try execute("""
@@ -138,13 +199,13 @@ extension HikingTrackStore {
             """, [.text(fileID.uuidString), .text(transfer.activity), .text(transfer.id.uuidString)])
     }
 
-    func failPhoto(_ transfer: HikingPhotoTransfer, owner: Int64, blocked: Bool, now: Date = .now) throws {
+    func failPhoto(_ transfer: HikingPhotoTransfer, owner: Int64, blocked: Bool, now: Date = .now, retryAfter: TimeInterval? = nil) throws {
         guard try isPending(transfer, owner: owner) else { return }
         let delays = [5.0, 15, 60, 300, 900]
         let delay = delays[min(transfer.attempts, delays.count - 1)] * Double.random(in: 1...1.15)
         try execute("""
             UPDATE hike_photo_transfer SET attempts=attempts+1,next_at=?,blocked=? WHERE hike=? AND photo_id=?
-            """, [.number(now.timeIntervalSince1970 + delay), .number(blocked ? 1 : 0),
+            """, [.number(now.timeIntervalSince1970 + max(delay, retryAfter ?? 0)), .number(blocked ? 1 : 0),
                   .text(transfer.activity), .text(transfer.id.uuidString)])
     }
 }

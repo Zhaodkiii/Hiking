@@ -11,6 +11,7 @@ from django.db.models.query_utils import DeferredAttribute
 
 from common.exceptions import APIError
 from hiking_records.spatial import profile
+
 from .geometry import distance
 
 
@@ -128,6 +129,21 @@ class GeoAttribute(DeferredAttribute):
         return value
 
 
+class PreparedRouteGeometry(dict):
+    """Pass a verified preview geometry through a version transaction without OSS calls."""
+
+    @classmethod
+    def prepare(cls, geometry):
+        prepared = cls.__new__(cls)
+        dict.__init__(prepared, geometry)
+        prepared.ref = store("route", geometry)
+        return prepared
+
+    def __init__(self, preview):
+        super().__init__(preview.payload["geometry"])
+        self.ref = preview.__dict__["payload"]["geometry"]
+
+
 class GeoJSONField(models.JSONField):
     descriptor_class = GeoAttribute
 
@@ -155,6 +171,9 @@ class GeoJSONField(models.JSONField):
             if geometry is not None:
                 if not isinstance(geometry, dict) or "coordinates" not in geometry:
                     raise ValueError("Expected GeoJSON geometry")
-                ref = store(self.kind, geometry)
+                if isinstance(geometry, PreparedRouteGeometry) and _valid_ref(geometry.ref, self.kind):
+                    ref = geometry.ref
+                else:
+                    ref = store(self.kind, geometry)
                 value = {**value, "geometry": ref} if self.nested else ref
         return super().get_db_prep_save(value, connection)

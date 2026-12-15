@@ -7,8 +7,8 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from file_manager.models import ManagedFile
-from .models import HikingActivity, HikingUploadSession
 
+from .models import HikingActivity, HikingUploadSession
 
 BASE = "/api/v1/hiking/"
 START = "2026-12-10T00:00:00Z"
@@ -44,8 +44,11 @@ class HikingActivityHTTPTests(APITestCase):
             **overrides,
         }
 
-    def commit(self, payload, *, url=None, key=None):
-        return self.write("post", (url or self.activity_url) + "revisions/", payload, key)
+    def register(self, payload, *, url=None, waypoints=(), attachments=()):
+        endpoint = (url or self.activity_url) + f"pending-snapshots/{payload['snapshot_id']}/"
+        return self.client.put(endpoint, {
+            "revision": payload, "waypoints": waypoints, "attachments": attachments,
+        }, format="json")
 
     def ready_file(self, activity_id=None):
         """Use a verified file row to exercise revision authorization independently of OSS."""
@@ -71,16 +74,17 @@ class HikingActivityHTTPTests(APITestCase):
         self.assertEqual(self.shell().status_code, 201)
         upload = self.ready_file()
         upload.purpose = HikingUploadSession.Purpose.TRACK
+        upload.mime_type = "application/gzip"
         pair = [[117.0, 31.0], [117.5, 31.5]]
         upload.processed_metadata = {"place_profile": {
             "start": pair[0], "end": pair[1], "samples": [pair], "bounds": pair[0]+pair[1],
         }}
         upload.save()
         payload = self.revision_payload(track_file_id=str(upload.file_uuid))
-        self.assertEqual(self.commit(payload).status_code, 422)
-        self.assertEqual(self.commit({**payload, "track_endpoints": pair[::-1]}).status_code, 422)
+        self.assertEqual(self.register(payload).status_code, 422)
+        self.assertEqual(self.register({**payload, "track_endpoints": pair[::-1]}).status_code, 422)
         with patch("hiking_records.storage.bucket_for_upload", side_effect=AssertionError("OSS read")):
-            self.assertEqual(self.commit({**payload, "track_endpoints": pair}).status_code, 200)
+            self.assertEqual(self.register({**payload, "track_endpoints": pair}).status_code, 201)
             self.assertEqual(drain(), {"indexed": 1, "failed": 0})
             index = TrackIndex.objects.get(activity=upload.activity)
             self.assertEqual([index.start_lon, index.start_lat], pair[0])
@@ -93,9 +97,9 @@ class HikingActivityHTTPTests(APITestCase):
         place = Destination.objects.create(name="合肥市包河区", region_code="340111", status="published")
         self.assertEqual(self.shell().status_code, 201)
         data = self.revision_payload(destination_assignment="manual")
-        self.assertEqual(self.commit(data).status_code, 400)
+        self.assertEqual(self.register(data).status_code, 400)
         data["destination_id"] = str(place.uuid)
-        self.assertEqual(self.commit(data).status_code, 200)
+        self.assertEqual(self.register(data).status_code, 201)
         detail = self.client.get(self.activity_url).json()["data"]
         self.assertEqual(detail["destination_id"], str(place.uuid))
         self.assertEqual(detail["destination_name"], place.name)
@@ -107,7 +111,7 @@ class HikingActivityHTTPTests(APITestCase):
         visible = Destination.objects.create(name="武功山", region_code="3603", status=Destination.Status.PUBLISHED)
         hidden = Destination.objects.create(name="草稿", region_code="3603")
         self.assertEqual(self.shell().status_code, 201)
-        self.assertEqual(self.commit(self.revision_payload()).status_code, 200)
+        self.assertEqual(self.register(self.revision_payload()).status_code, 201)
         url = self.activity_url + "destination/"
         payload = {"base_revision": 1, "assignment": "manual", "destination_id": str(visible.uuid)}
         self.assertEqual(self.write("patch", url, {**payload, "destination_id": str(hidden.uuid)}).status_code, 404)
@@ -135,16 +139,15 @@ class HikingActivityHTTPTests(APITestCase):
         self.assertEqual(self.client.get(BASE + "activities/").json()["data"]["items"], [])
 
         payload = self.revision_payload()
-        key = str(uuid4())
-        first = self.commit(payload, key=key)
-        self.assertEqual(first.status_code, 200, first.data)
+        first = self.register(payload)
+        self.assertEqual(first.status_code, 201, first.data)
         receipt = first.json()["data"]
         self.assertEqual(receipt["server_revision"], 1)
         self.assertEqual(len(receipt["manifest_hash"]), 64)
-        self.assertEqual(self.commit(payload, key=key).json()["data"], receipt)
-        self.assertEqual(self.commit({**payload, "distance_m": 1}, key=key).status_code, 409)
-        self.assertEqual(self.commit(self.revision_payload()).status_code, 409)
-        lookup = self.activity_url + f"revisions/by-snapshot/{payload['snapshot_id']}/"
+        self.assertEqual(self.register(payload).json()["data"], receipt)
+        self.assertEqual(self.register({**payload, "distance_m": 1}).status_code, 409)
+        self.assertEqual(self.register(self.revision_payload()).status_code, 409)
+        lookup = self.activity_url + f"pending-snapshots/{payload['snapshot_id']}/"
         self.assertEqual(self.client.get(lookup).json()["data"], receipt)
         latest = self.client.get(self.activity_url).json()["data"]
         self.assertEqual(latest["server_revision"], 1)
@@ -158,49 +161,42 @@ class HikingActivityHTTPTests(APITestCase):
         self.assertEqual(self.client.get(self.activity_url).status_code, 404)
         self.assertEqual(self.client.get(lookup).status_code, 404)
         self.assertEqual(self.client.get(self.activity_url + "revisions/1/").status_code, 404)
-        self.assertEqual(self.commit(self.revision_payload()).status_code, 404)
+        self.assertEqual(self.register(self.revision_payload()).status_code, 404)
         self.assertEqual(self.client.get(BASE + "changes/").json()["data"]["changes"], [])
 
-    def test_staging_is_scoped_and_committed_revision_limits_file_links(self):
+    def test_snapshot_inventory_controls_attachments_and_revision_file_links(self):
         self.assertEqual(self.shell().status_code, 201)
         selected = self.ready_file()
         review_photo = self.ready_file()
         unselected = self.ready_file()
         waypoint_id, attachment_id, review_photo_id = (str(uuid4()) for _ in range(3))
         first_snapshot = str(uuid4())
-        waypoint_url = self.activity_url + f"waypoints/{waypoint_id}/"
-        attachment_url = self.activity_url + f"attachments/{attachment_id}/"
-
-        waypoint = self.write("put", waypoint_url, {
-            "snapshot_id": first_snapshot, "category": "junction", "geometry_kind": "point",
+        waypoint = {
+            "waypoint_id": waypoint_id, "category": "junction", "geometry_kind": "point",
             "name": "North junction", "lon": 114.0, "lat": 27.0, "location_source": "recorded",
-        })
-        self.assertEqual(waypoint.status_code, 200, waypoint.data)
-        self.assertEqual(waypoint.json()["data"]["object_revision"], 1)
-        attachment = self.write("put", attachment_url, {
-            "snapshot_id": first_snapshot, "file_id": str(selected.file_uuid),
+        }
+        attachment = {
+            "attachment_id": attachment_id, "file_id": str(selected.file_uuid),
             "role": "waypoint_photo", "waypoint_id": waypoint_id,
-        })
-        self.assertEqual(attachment.status_code, 200, attachment.data)
+        }
         self.assertEqual(
-            self.commit(self.revision_payload(waypoint_ids=[waypoint_id], attachment_ids=[attachment_id])).status_code,
+            self.register(self.revision_payload(waypoint_ids=[waypoint_id], attachment_ids=[attachment_id])).status_code,
             422,
         )
-
-        review_attachment = self.write("put", self.activity_url + f"attachments/{review_photo_id}/", {
-            "snapshot_id": first_snapshot, "file_id": str(review_photo.file_uuid), "role": "review_photo",
-        })
-        self.assertEqual(review_attachment.status_code, 200, review_attachment.data)
+        review_attachment = {
+            "attachment_id": review_photo_id, "file_id": str(review_photo.file_uuid), "role": "review_photo",
+        }
         review = {
             "rating": 4, "notes": "以岔口路牌为准",
             "photo_attachment_ids": [review_photo_id], "cover_attachment_id": review_photo_id,
         }
-        first = self.commit(self.revision_payload(
+        first = self.register(self.revision_payload(
             first_snapshot, waypoint_ids=[waypoint_id], attachment_ids=[attachment_id, review_photo_id],
             review=review,
-        ))
-        self.assertEqual(first.status_code, 200, first.data)
+        ), waypoints=[waypoint], attachments=[attachment, review_attachment])
+        self.assertEqual(first.status_code, 201, first.data)
         first_detail = self.client.get(self.activity_url).json()["data"]
+        self.assertEqual(first_detail["waypoints"][0]["object_revision"], 1)
         self.assertEqual(first_detail["waypoint_ids"], [waypoint_id])
         self.assertEqual(first_detail["attachment_ids"], [attachment_id, review_photo_id])
         self.assertEqual(first_detail["review"]["notes"], review["notes"])
@@ -211,31 +207,31 @@ class HikingActivityHTTPTests(APITestCase):
                     "activity_id": str(self.activity_id), "file_ids": [str(upload.file_uuid)], "server_revision": 1,
                 }, format="json")
                 self.assertEqual(response.status_code, status, response.data)
-            # Existing clients can still download their explicitly verified activity files.
-            self.assertEqual(self.client.post(BASE + "file-links/", {
-                "activity_id": str(self.activity_id), "file_ids": [str(unselected.file_uuid)],
-            }, format="json").status_code, 200)
 
         second_snapshot = str(uuid4())
-        deletion = self.write("delete", waypoint_url, {
-            "snapshot_id": second_snapshot, "object_revision": 1, "photos_action": "keep_in_album",
-        })
-        self.assertEqual(deletion.status_code, 204, deletion.data)
-        second = self.commit(self.revision_payload(
+        # Removing a marker keeps its photo only when it is explicitly reassigned.
+        self.assertEqual(self.register(self.revision_payload(
+            second_snapshot, 1, attachment_ids=[attachment_id, review_photo_id], review=review,
+        )).status_code, 422)
+        album_photo = {**attachment, "role": "activity_photo", "waypoint_id": None, "object_revision": 1}
+        edited = self.revision_payload(
             second_snapshot, 1, attachment_ids=[attachment_id, review_photo_id],
             review={**review, "rating": 2, "notes": "改走另一条支路"},
-        ))
-        self.assertEqual(second.status_code, 200, second.data)
+        )
+        stale = self.register(edited, attachments=[{**album_photo, "object_revision": 0}])
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.client.get(self.activity_url).json()["data"], first_detail)
+        second = self.register(edited, attachments=[album_photo])
+        self.assertEqual(second.status_code, 201, second.data)
         detail = self.client.get(self.activity_url).json()["data"]
         self.assertEqual(detail["waypoint_ids"], [])
         self.assertEqual(detail["attachments"][0]["role"], "activity_photo")
+        self.assertEqual(detail["attachments"][0]["object_revision"], 2)
         self.assertEqual(detail["review"]["rating"], 2)
 
         third_snapshot = str(uuid4())
-        deletion = self.write("delete", attachment_url, {"snapshot_id": third_snapshot, "object_revision": 2})
-        self.assertEqual(deletion.status_code, 204, deletion.data)
-        third = self.commit(self.revision_payload(third_snapshot, 2))
-        self.assertEqual(third.status_code, 200, third.data)
+        third = self.register(self.revision_payload(third_snapshot, 2))
+        self.assertEqual(third.status_code, 201, third.data)
         latest = self.client.get(self.activity_url).json()["data"]
         self.assertEqual(latest["attachment_ids"], [])
         self.assertEqual(latest["file_ids"], [])
@@ -253,12 +249,28 @@ class HikingActivityHTTPTests(APITestCase):
             current = self.client.post(BASE + "file-links/", {**links, "server_revision": 3}, format="json")
             self.assertEqual(current.status_code, 404, current.data)
 
+    def test_file_links_require_revision_and_reject_mixed_inventory_before_signing(self):
+        self.assertEqual(self.shell().status_code, 201)
+        visible, unreferenced = self.ready_file(), self.ready_file()
+        attachment_id = str(uuid4())
+        result = self.register(self.revision_payload(attachment_ids=[attachment_id]), attachments=[{
+            "attachment_id": attachment_id, "file_id": str(visible.file_uuid), "role": "activity_photo",
+        }])
+        self.assertEqual(result.status_code, 201, result.data)
+        body = {"activity_id": str(self.activity_id), "file_ids": [str(visible.file_uuid)]}
+        with patch("hiking_records.views.sign_get", return_value="https://oss.example.invalid/private") as sign:
+            self.assertEqual(self.client.post(BASE + "file-links/", body, format="json").status_code, 400)
+            body.update(server_revision=1)
+            body["file_ids"].append(str(unreferenced.file_uuid))
+            self.assertEqual(self.client.post(BASE + "file-links/", body, format="json").status_code, 404)
+            sign.assert_not_called()
+
     def test_fixed_watermark_and_incremental_tombstone(self):
         second_id = uuid4()
         second_url = f"{BASE}activities/{second_id}/"
         for url in (self.activity_url, second_url):
             self.assertEqual(self.shell(url).status_code, 201)
-            self.assertEqual(self.commit(self.revision_payload(), url=url).status_code, 200)
+            self.assertEqual(self.register(self.revision_payload(), url=url).status_code, 201)
         first_page = self.client.get(BASE + "activities/", {"limit": 1}).json()["data"]
         self.assertEqual(len(first_page["items"]), 1)
         self.assertIsNotNone(first_page["next_page_token"])
@@ -296,6 +308,6 @@ class HikingActivityHTTPTests(APITestCase):
     def test_rejects_nonfinite_metrics_and_requires_idempotency_key(self):
         self.assertEqual(self.shell().status_code, 201)
         for invalid in ("NaN", "-Infinity", "Infinity", True):
-            self.assertEqual(self.commit(self.revision_payload(distance_m=invalid)).status_code, 400)
-        self.assertEqual(self.client.post(self.activity_url + "revisions/", self.revision_payload(), format="json").status_code, 400)
+            self.assertEqual(self.register(self.revision_payload(distance_m=invalid)).status_code, 400)
+        self.assertEqual(self.client.delete(self.activity_url, {"base_revision": 0}, format="json").status_code, 400)
         self.assertEqual(self.client.get(BASE + "activities/", {"page_token": "token-without-cursor"}).status_code, 400)

@@ -51,6 +51,8 @@ final class HikingPublicationCoordinator: ObservableObject {
     private var worker: Task<Void, Never>?
     private var generation = UUID()
     private var processing: Set<UUID> = []
+    private var observed: Set<UUID> = []
+    private var polls: [UUID: Int] = [:]
     private var attempts: [UUID: Int] = [:]
     private var due: [UUID: Date] = [:]
 
@@ -64,6 +66,7 @@ final class HikingPublicationCoordinator: ObservableObject {
         worker?.cancel()
         worker = nil
         processing.removeAll()
+        polls.removeAll()
         attempts.removeAll()
         due.removeAll()
     }
@@ -71,6 +74,7 @@ final class HikingPublicationCoordinator: ObservableObject {
     private func bind(_ account: Int64) throws {
         guard owner != account || outbox == nil else { return }
         stop()
+        observed.removeAll()
         owner = account
         intents = [:]
         outbox = nil
@@ -91,6 +95,7 @@ final class HikingPublicationCoordinator: ObservableObject {
         try outbox.remove(activity)
         intents.removeValue(forKey: activity)
         due.removeValue(forKey: activity)
+        polls.removeValue(forKey: activity)
         attempts.removeValue(forKey: activity)
         completion += 1
     }
@@ -104,11 +109,21 @@ final class HikingPublicationCoordinator: ObservableObject {
         wake(api: api, cloud: cloud, session: session)
     }
 
+    func acknowledgePublication(_ value: HikingPublicationIntent, account: Int64?) throws {
+        guard let account, account == value.account, owner == account,
+              let current = intents[value.activityID], current.key == value.key,
+              current.phase == .publishedBeforeCancel else { return }
+        try remove(value.activityID)
+    }
+
     func cancel(_ value: HikingPublicationIntent, api: DestinationAPI, cloud: HikingActivityCloudSync,
                 session: HikingRecordingSession) throws {
         guard let account = api.accountID, account == value.account, owner == account,
-              var current = intents[value.activityID], current.key == value.key else { return }
-        if [.waitingSync, .prepared, .review].contains(current.phase), current.job == nil {
+              var current = intents[value.activityID], current.key == value.key, current.phase != .publishedBeforeCancel else { return }
+        // After any POST, even a subsequent GET 404 cannot exclude a late
+        // arrival. Persist cancel-by-key instead of dropping the intent.
+        if !current.hasAttemptedSubmission, current.job == nil,
+           [.waitingSync, .prepared, .review].contains(current.phase) {
             try remove(current.activityID)
         } else {
             current.phase = .cancelling
@@ -141,6 +156,31 @@ final class HikingPublicationCoordinator: ObservableObject {
         }
     }
 
+    func showProgress(_ id: UUID, visible: Bool) {
+        polls[id] = nil
+        if visible {
+            observed.insert(id)
+            due[id] = nil
+        } else {
+            observed.remove(id)
+            if intents[id]?.phase == .accepted { due[id] = Date().addingTimeInterval(30) }
+        }
+    }
+
+    static func pollDelay(job: HikingPublicationJob, visible: Bool, count: Int) -> TimeInterval {
+        if job.state == "blocked" || job.state == "needs_review" { return 60 }
+        let fallback = [2, 5, 15][min(max(0, count), 2)]
+        let delay = job.retryAfterS.flatMap { $0 > 0 ? $0 : nil } ?? fallback
+        return TimeInterval(max(visible ? 2 : 30, delay))
+    }
+
+    private func schedulePoll(_ job: HikingPublicationJob) {
+        let id = job.activityId
+        let count = polls[id, default: 0]
+        due[id] = Date().addingTimeInterval(Self.pollDelay(job: job, visible: observed.contains(id), count: count))
+        polls[id] = min(2, count + 1)
+    }
+
     func wake(api: DestinationAPI, cloud: HikingActivityCloudSync, session: HikingRecordingSession) {
         guard let account = api.accountID, cloud.accountID == account else { return }
         do { try bind(account) }
@@ -166,14 +206,14 @@ final class HikingPublicationCoordinator: ObservableObject {
         await process(api: api, cloud: cloud, session: session, run: generation)
     }
 
-    private var hasWork: Bool { intents.values.contains { $0.phase != .review } }
+    private var hasWork: Bool { intents.values.contains { $0.needsPolling } }
 
     private func process(api: DestinationAPI, cloud: HikingActivityCloudSync,
                          session: HikingRecordingSession, run: UUID) async {
         for value in Array(intents.values) {
             guard !Task.isCancelled, generation == run, cloud.accountID == owner else { return }
             let id = value.activityID
-            guard value.phase != .review, due[id, default: .distantPast] <= Date(),
+            guard value.needsPolling, due[id, default: .distantPast] <= Date(),
                   intents[id]?.key == value.key, intents[id]?.phase == value.phase,
                   processing.insert(id).inserted else { continue }
             defer { if generation == run { processing.remove(id) } }
@@ -189,6 +229,21 @@ final class HikingPublicationCoordinator: ObservableObject {
                 due[id] = Date().addingTimeInterval([5, 15, 60, 120, 300][index])
                 if case DestinationAPIError.http(let status, let code) = error,
                    [400, 403, 404, 409, 410, 422].contains(status), current.job == nil, current.phase != .cancelling {
+                    if status == 410, code == "ROUTE_PREVIEW_EXPIRED", current.approvedPreviewHash != nil,
+                       current.input != nil, current.localRevision != nil, current.pendingRequest == nil {
+                        // Rebuild only from the approved revision. A replaced preview cannot broaden consent.
+                        current.phase = .waitingSync
+                        current.issue = "正在重新核对公开范围。"
+                        do { try persist(current) } catch { storageError = "无法保存发布进度。" }
+                        continue
+                    }
+                    if code == "SNAPSHOT_NOT_FOUND", current.pendingRequest != nil {
+                        // Preserve the exact request across registration/commit races.
+                        current.phase = .prepared
+                        current.issue = "正在确认活动同步进度，稍后自动继续。"
+                        do { try persist(current) } catch { storageError = "无法保存发布进度。" }
+                        continue
+                    }
                     if code == "PUBLICATION_CANCELLED" {
                         do { try remove(id) } catch { storageError = "无法更新发布状态。" }
                         continue
@@ -232,7 +287,8 @@ final class HikingPublicationCoordinator: ObservableObject {
                 try review("记录已更新，请重新核对标记和照片。")
                 return
             }
-            guard !state.isPending, state.serverRevision > 0, state.trackFileID != nil else {
+            let registered = value.phase == .waitingSync && value.approvedPreviewHash == nil ? cloud.pendingSnapshot(for: record) : nil
+            if state.isPending, registered == nil, value.pendingRequest == nil {
                 if state.exceedsCapacity {
                     try review("轨迹超过可同步容量，请检查徒步记录。")
                 } else if (value.issue == nil) != (state.failureDescription == nil) {
@@ -241,20 +297,47 @@ final class HikingPublicationCoordinator: ObservableObject {
                 }
                 return
             }
+            let target = state.serverRevision + (state.isPending ? 1 : 0)
+            guard state.ownerID == value.account, value.sourceRevision == target,
+                  let store = session.store,
+                  value.trackHash == HikingLocalPublication.digest(try store.segments(for: record.id)) else {
+                try review("轨迹或活动版本已变化，请重新预览。")
+                return
+            }
+            if let registered {
+                guard registered.localRevision == revision, let input = value.input, let scope = value.scope,
+                      (value.approvedPhotoHashes ?? [:]).allSatisfy({ registered.photoSHA256[$0.key] == $0.value }) else {
+                    try review("照片或活动版本已变化，请重新预览。")
+                    return
+                }
+                value.pendingRequest = try HikingPendingPublicationRequest(
+                    activityID: id, snapshotID: registered.snapshotID, trackSHA256: registered.trackSHA256,
+                    photoSHA256: registered.photoSHA256, input: input, previous: value.previous, scope: scope)
+                value.previewID = registered.snapshotID
+                value.phase = .prepared
+                value.issue = nil
+                try persist(value)
+            }
             if value.phase == .waitingSync {
                 guard let input = value.input, let destination = input.destinationId else { throw DestinationAPIError.response }
                 let activity = try await api.publicationActivity(id, revision: Int64(state.serverRevision))
                 guard active() else { return }
+                guard activity.trackFileID == state.trackFileID else {
+                    try review("轨迹版本已变化，请重新预览。")
+                    return
+                }
                 let preview = try await api.publicationPreview(input: input, destinationID: destination,
                                                               activity: activity, published: value.previous)
                 guard active() else { return }
-                guard preview.sourceActivityId == id, preview.sourceRevision == Int64(state.serverRevision),
-                      value.scope == HikingPublicationScope(preview),
-                      cloud.activityState(for: record)?.localRevision == revision else {
+                guard value.matchesApproval(preview),
+                      let latest = cloud.activityState(for: record), !latest.deleted, !latest.hasConflict,
+                      latest.localRevision == revision, latest.serverRevision == state.serverRevision,
+                      latest.trackFileID == state.trackFileID else {
                     try review("云端公开范围与本机预览不一致，请核对后重新发布。")
                     return
                 }
                 value.previewID = preview.id
+                value.approvedPreviewHash = preview.scopeHash
                 value.phase = .prepared
                 try persist(value)
             }
@@ -281,11 +364,21 @@ final class HikingPublicationCoordinator: ObservableObject {
             }
         case .prepared:
             value.phase = .uncertain
+            value.hasAttemptedSubmission = true
             try persist(value)
-            response = try await api.createPublication(previewID: preview, key: value.key)
-        case .review, .waitingSync: return
+            if let request = value.pendingRequest {
+                response = try await api.createPublication(snapshot: request, key: value.key)
+            } else {
+                response = try await api.createPublication(previewID: preview, key: value.key)
+            }
+        case .review, .waitingSync, .publishedBeforeCancel: return
         }
-        guard active(), value.merge(response) else { return }
+        guard active() else { return }
+        guard value.merge(response) else {
+            if let job = value.job { schedulePoll(job) }
+            else { due[id] = Date().addingTimeInterval(5) }
+            return
+        }
         if response.state == "cancelled" {
             try remove(id)
         } else if response.state == "published", let route = response.result {
@@ -295,11 +388,15 @@ final class HikingPublicationCoordinator: ObservableObject {
             draft.submission = nil
             draft.published = .init(routeID: route.id, versionID: route.versionId, versionNo: route.versionNo)
             try files.write(draft)
-            try remove(id)
+            if value.phase == .publishedBeforeCancel {
+                try persist(value)
+                completion += 1
+            } else {
+                try remove(id)
+            }
         } else {
-            let delay = min(60, max(2, response.retryAfterS ?? 5))
-            due[id] = Date().addingTimeInterval(Double(delay))
             try persist(value)
+            schedulePoll(response)
         }
     }
 }

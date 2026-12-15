@@ -117,6 +117,11 @@ private struct PublicationPreviewRequest: Encodable {
 }
 
 extension DestinationAPI {
+    func createPublication(snapshot: HikingPendingPublicationRequest, key: UUID) async throws -> HikingPublicationJob {
+        try await send("route-publications/", method: "POST", body: snapshot,
+                       authenticated: true, key: key.uuidString, timeout: 20)
+    }
+
     func createPublication(previewID: UUID, key: UUID) async throws -> HikingPublicationJob {
         struct Request: Encodable { let previewId: UUID }
         return try await send("route-publications/", method: "POST", body: Request(previewId: previewID),

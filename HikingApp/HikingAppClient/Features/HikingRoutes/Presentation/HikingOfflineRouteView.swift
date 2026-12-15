@@ -63,6 +63,7 @@ struct HikingOfflineRouteView: View {
                         ForEach(content.waypoints) { point in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(point.name).font(.headline)
+                                if let mileage = point.mileage { Text(mileage).font(.subheadline).foregroundStyle(.secondary) }
                                 if let description = point.description, !description.isEmpty {
                                     Text(description).foregroundStyle(.secondary)
                                 }

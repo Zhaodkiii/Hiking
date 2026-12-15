@@ -33,6 +33,28 @@ extension HikingTrackStore {
             .appendingPathComponent(thumbnail ? "preview.jpg" : "original")
     }
 
+    func appendUnlocatedPhoto(_ id: UUID, hike: String) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            var active = false
+            try query("SELECT 1 FROM hike WHERE id=? AND ended IS NULL", [.text(hike)]) { _ in active = true }
+            guard active else { throw HikingWaypointError.inactive }
+            var album = try album(for: hike)
+            album.photoIDs.append(id)
+            if album.coverID == nil { album.coverID = id }
+            let payload = String(decoding: try JSONEncoder().encode(album), as: UTF8.self)
+            try execute("""
+                INSERT INTO hike_album (hike,payload) VALUES (?,?)
+                ON CONFLICT(hike) DO UPDATE SET payload=excluded.payload
+                """, [.text(hike), .text(payload)])
+            try registerAlbumPhotos(album.photoIDs, hike: hike)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     func requireFinishedRecord(_ id: String) throws {
         var exists = false
         try query("SELECT 1 FROM hike WHERE id = ? AND ended IS NOT NULL", [.text(id)]) { _ in exists = true }

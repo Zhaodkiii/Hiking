@@ -40,12 +40,15 @@ class MemoryOSS:
         self.files.pop(key, None)
 
 
-@override_settings(
-    AVATAR_UPLOAD_ENABLED=True, AVATAR_REVIEWER="manual", IM_AVATAR_RESOLVER=""
-)
+@override_settings(AVATAR_UPLOAD_ENABLED=True, IM_AVATAR_RESOLVER="")
 class AvatarTests(Base, TestCase):
     def setUp(self):
         super().setUp()
+        from django.core.cache.backends.locmem import LocMemCache
+        from .avatar_views import AvatarThrottle
+
+        # Each TestCase reuses the same primary keys. Keep real rates, isolate counters.
+        self.enterContext(patch.object(AvatarThrottle, "cache", LocMemCache(self.id(), {})))
         self.a.set_password("test")
         self.a.save()
         self.store = MemoryOSS()
@@ -89,19 +92,22 @@ class AvatarTests(Base, TestCase):
         )
         return AvatarAsset.objects.get(pk=info["upload_id"])
 
-    def verify(self, asset):
+    def submit(self, asset):
         self.store.files[asset.key("source")] = self.data
         path = f"uploads/{asset.pk}/complete/"
         self.write(path, {}, 202)
         self.write(path, {})
+
+    def verify(self, asset):
+        self.submit(asset)
         avatars.process(asset.pk)
         avatars.process(asset.pk)
 
     def publish(self):
         asset = self.allocate()
         self.verify(asset)
-        self.assertEqual(self.profile()["pending"]["state"], "reviewing")
-        avatars.finish(asset, "reviewing", "active", self.b)
+        self.assertIsNone(self.profile()["pending"])
+        self.assertEqual(self.profile()["last_result"]["state"], "active")
         return asset
 
     def test_replay_conflict_and_ownership(self):
@@ -135,20 +141,21 @@ class AvatarTests(Base, TestCase):
 
     def test_reject_preserves_previous(self):
         asset = self.publish()
+        self.meta["sha256"] = "0" * 64
         new = self.allocate()
         self.verify(new)
-        avatars.finish(new, "reviewing", "rejected", self.b, "REVIEW_REJECTED")
+        self.assertEqual(self.profile()["last_result"]["state"], "rejected")
         self.assertIn(asset.pk.hex, self.profile()["current"]["small_url"])
         self.assertEqual(self.profile()["avatar_revision"], "1")
 
     def test_late_callback_after_delete(self):
         self.publish()
         pending = self.allocate()
-        self.verify(pending)
+        self.submit(pending)
         self.write("", method="delete", expected=428)
         self.write("", method="delete", expected=412, HTTP_IF_MATCH='"0"')
         self.write("", method="delete", HTTP_IF_MATCH='"3"')
-        avatars.finish(pending, "reviewing", "active")
+        avatars.process(pending.pk)
         self.assertIsNone(self.profile()["current"])
         self.assertIsNone(self.profile()["pending"])
         AvatarAsset.objects.update(expires_at=now() - timedelta(hours=1))
@@ -157,9 +164,9 @@ class AvatarTests(Base, TestCase):
 
     def test_superseded_and_cancel(self):
         first = self.allocate()
-        self.verify(first)
+        self.submit(first)
         second = self.allocate()
-        avatars.finish(first, "reviewing", "active")
+        avatars.process(first.pk)
         self.assertEqual(self.profile()["pending"]["upload_id"], str(second.pk))
         self.write(f"uploads/{second.pk}/", method="delete")
         self.assertIsNone(self.profile()["pending"])
@@ -204,11 +211,10 @@ class AvatarTests(Base, TestCase):
         self.assertIn(active.key("s128"), self.store.files)
         self.assertEqual(AvatarProfile.objects.get(user=self.a).current, active)
 
-    def test_admin_preview_and_review_permissions(self):
+    def test_admin_preview_and_removal_permissions(self):
         from django.contrib.auth.models import Permission
         from django.test import Client
         from django.urls import reverse
-        from .models import AvatarEvent
 
         asset = self.allocate()
         self.verify(asset)
@@ -218,30 +224,21 @@ class AvatarTests(Base, TestCase):
         reviewer.user_permissions.add(
             *Permission.objects.filter(
                 content_type__app_label="accounts",
-                codename__in=["review_avatar", "view_avatarasset"],
+                codename__in=["view_avatarasset"],
             )
         )
         client = Client()
         client.force_login(reviewer)
         url = reverse("admin:accounts_avatarasset_changelist")
-        self.assertContains(client.get(url), "审核预览")
+        self.assertContains(client.get(url), "头像预览")
+        self.assertNotContains(client.get(url), "通过头像审核")
         self.assertEqual(
             client.get(
                 reverse("admin:accounts_avatarasset_change", args=[asset.pk])
             ).status_code,
             200,
         )
-        command = {
-            "action": "approve",
-            "_selected_action": str(asset.pk),
-            "reason_code": "APPROVED",
-        }
-        self.assertEqual(client.post(url, command).status_code, 302)
-        self.assertTrue(
-            AvatarEvent.objects.filter(
-                asset=asset, actor=reviewer, state="active"
-            ).exists()
-        )
+        command = {"_selected_action": str(asset.pk)}
         client.post(url, dict(command, action="take_down", reason_code="SPAM"))
         self.assertIsNotNone(self.profile()["current"])
         reviewer.user_permissions.add(
@@ -272,12 +269,29 @@ class AvatarTests(Base, TestCase):
             self.write("", method="delete", HTTP_IF_MATCH='"2"')
             self.assertIsNone(self.profile()["current"])
 
-    def test_expiry_and_late_review(self):
+    def test_expiry_and_late_validation(self):
         asset = self.allocate()
-        self.verify(asset)
+        self.submit(asset)
         AvatarAsset.objects.filter(pk=asset.pk).update(
             expires_at=now() - timedelta(seconds=1)
         )
-        avatars.finish(asset, "reviewing", "active")
+        avatars.process(asset.pk)
         self.assertIsNone(self.profile()["current"])
         self.assertEqual(self.profile()["last_result"]["state"], "expired")
+
+    def test_pending_from_old_worker_publishes_once(self):
+        asset = self.allocate()
+        self.submit(asset)
+        AvatarAsset.objects.filter(pk=asset.pk).update(state="reviewing")
+        avatars.publish_legacy_avatars()
+        avatars.publish_legacy_avatars()
+        self.assertEqual(self.profile()["avatar_revision"], "1")
+        self.assertIsNone(self.profile()["pending"])
+
+    def test_replacement_publishes_without_approval(self):
+        first = self.publish()
+        second = self.publish()
+        first.refresh_from_db()
+        self.assertEqual(first.state, "retired")
+        self.assertIn(second.pk.hex, self.profile()["current"]["small_url"])
+        self.assertEqual(self.profile()["avatar_revision"], "2")

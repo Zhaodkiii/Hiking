@@ -157,6 +157,8 @@ nonisolated struct HikingCloudActivityRevision: Codable, Sendable {
         let capturedAt: String?
         let mimeType: String?
         let processedMetadata: ImageMetadata?
+        var segmentID: String?
+        var offsetMM: Int?
 
         struct ImageMetadata: Codable, Sendable {
             let width: Int?
@@ -175,6 +177,8 @@ nonisolated struct HikingCloudActivityRevision: Codable, Sendable {
             case capturedAt = "captured_at"
             case mimeType = "mime_type"
             case processedMetadata = "processed_metadata"
+            case segmentID = "segment_id"
+            case offsetMM = "offset_mm"
         }
     }
 

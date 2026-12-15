@@ -25,7 +25,10 @@ struct HikingWaypointComposer: View {
     @State private var pendingPhoto: Data?
     @State private var processing = false
     @State private var message: String?
-    @State private var savedPhotos = 0
+    @State private var markerPhoto: PhotosPickerItem?
+    @State private var markerData: Data?
+    @State private var markerDigest: String?
+    @State private var confirmLeavingMarker = false
 
     private static let options = [
         ("障碍物", "road.lanes"), ("野生动物", "pawprint"), ("植被茂密", "leaf"),
@@ -44,13 +47,34 @@ struct HikingWaypointComposer: View {
         Group {
             if mode == .camera { cameraView } else { conditions }
         }
-        .interactiveDismissDisabled(processing || pendingPhoto != nil)
+        .interactiveDismissDisabled(processing || pendingPhoto != nil || markerData != nil)
+        .confirmationDialog("放弃这个标记？", isPresented: $confirmLeavingMarker, titleVisibility: .visible) {
+            Button("放弃标记，保留照片") { keepPhotoWithoutMarker() }
+            Button("继续编辑", role: .cancel) {}
+        } message: {
+            Text("照片将保留在本次徒步的私人相册中，不会创建标记。")
+        }
         .alert("地点标记", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             if pendingPhoto != nil { Button("重试保存") { persistPhoto() } }
             Button("好") { message = nil }
         } message: { Text(message ?? "") }
         .onAppear {
             if session.location == nil { session.requestMapLocation() }
+        }
+        .task(id: markerPhoto) {
+            guard let markerPhoto else { markerData = nil; return }
+            processing = true
+            defer { processing = false }
+            do {
+                let data = try await markerPhoto.loadTransferable(type: Data.self)
+                try Task.checkCancellation()
+                guard let data else { throw HikingReviewError.unreadablePhoto }
+                let digest = await HikingReviewPhotos.digest(data)
+                try Task.checkCancellation()
+                markerDigest = digest
+                markerData = data
+            } catch is CancellationError {
+            } catch { self.markerPhoto = nil; message = error.localizedDescription }
         }
         .task(id: scene) {
             guard mode == .camera, scene == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
@@ -70,9 +94,12 @@ struct HikingWaypointComposer: View {
                     Text("在当前位置添加标记").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button { dismiss() } label: {
+                Button {
+                    if markerData != nil { confirmLeavingMarker = true }
+                    else { dismiss() }
+                } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
-                }.accessibilityLabel("关闭")
+                }.accessibilityLabel("关闭").disabled(processing)
             }
             ScrollView {
                 WaypointChipLayout(spacing: 7) {
@@ -94,6 +121,18 @@ struct HikingWaypointComposer: View {
                     TextField("备注（选填）", text: $note, axis: .vertical)
                         .lineLimit(1...4).accessibilityIdentifier("waypoint.note")
                 }.textFieldStyle(.roundedBorder).padding(.vertical, 8)
+                HStack {
+                    let photoLabel = markerData == nil ? "添加照片" : "更换照片"
+                    PhotosPicker(selection: $markerPhoto, matching: .images) {
+                        Label(photoLabel, systemImage: "photo")
+                    }.disabled(processing)
+                    if processing { ProgressView() }
+                    if markerData != nil {
+                        Button("移除照片", role: .destructive) { markerPhoto = nil; markerData = nil; markerDigest = nil }
+                            .disabled(processing)
+                    }
+                    Spacer()
+                }.frame(minHeight: 44)
                 if let warning = session.locationMessage {
                     Text(warning).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -106,15 +145,34 @@ struct HikingWaypointComposer: View {
                 let details = [trimmedName.isEmpty ? "" : labels, note.trimmingCharacters(in: .whitespacesAndNewlines)]
                     .filter { !$0.isEmpty }.joined(separator: "\n")
                 do {
-                    try session.addWaypoint(title: title, note: details, symbol: items.first?.1 ?? "mappin", location: fix, photo: nil)
+                    try session.addWaypoint(title: title, note: details, symbol: items.first?.1 ?? "mappin", location: fix, photo: markerData, photoDigest: markerDigest)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     dismiss()
                 } catch { message = error.localizedDescription }
             } label: {
                 Text("保存").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 48)
                     .background(canSaveCondition ? ink : .gray, in: Capsule())
-            }.disabled(!canSaveCondition).accessibilityIdentifier("waypoint.saveConditions")
+            }.disabled(!canSaveCondition || processing).accessibilityIdentifier("waypoint.saveConditions")
         }.buttonStyle(.plain).foregroundStyle(ink).padding(20).padding(.top, 8)
+    }
+
+    private func keepPhotoWithoutMarker() {
+        guard !processing, let data = markerData else { return }
+        processing = true
+        Task {
+            defer { processing = false }
+            do {
+                // A gallery selection has no verified track position. Do not invent a
+                // marker or attach the location of the user closing the editor.
+                try await session.saveUnlocatedPhoto(data)
+                markerData = nil
+                markerDigest = nil
+                markerPhoto = nil
+                dismiss()
+            } catch {
+                message = "未能保存照片，请检查存储空间后重试。"
+            }
+        }
     }
 
     private var cameraView: some View {
@@ -153,7 +211,7 @@ struct HikingWaypointComposer: View {
                     Spacer()
                 }
                 Spacer()
-                if pendingPhoto != nil {
+                if processing { EmptyView() } else if pendingPhoto != nil {
                     HStack {
                         Button("丢弃这张照片") { pendingPhoto = nil; frozenLocation = nil }
                         Button("重试保存") { persistPhoto() }
@@ -161,18 +219,16 @@ struct HikingWaypointComposer: View {
                 } else {
                     HStack {
                         Button {
-                            guard let fix = captureLocation() else { return }
-                            frozenLocation = fix
+                            frozenLocation = try? HikingWaypointFix.validated(session.location)
                             galleryOpen = true
                         } label: {
                             Image(systemName: "photo.on.rectangle").frame(width: 48, height: 48)
                                 .background(.black.opacity(0.45), in: Circle())
                         }.accessibilityLabel("从相册添加地点照片").accessibilityIdentifier("waypoint.gallery")
                         Spacer()
-                        if savedPhotos > 0 {
-                            Label("\(savedPhotos)", systemImage: "checkmark.circle.fill")
-                                .monospacedDigit().padding(10).background(.black.opacity(0.45), in: Capsule())
-                                .accessibilityLabel("已保存 \(savedPhotos) 张")
+                        if (try? HikingWaypointFix.validated(session.location)) == nil {
+                            Text("暂无定位，将保存到活动相册").font(.caption)
+                                .padding(8).background(.black.opacity(0.5), in: Capsule())
                         }
                     }.frame(height: 72).disabled(processing)
                 }
@@ -214,8 +270,8 @@ struct HikingWaypointComposer: View {
     }
 
     private func beginCapture() -> Bool {
-        guard !processing, pendingPhoto == nil, let fix = captureLocation() else { return false }
-        frozenLocation = fix
+        guard !processing, pendingPhoto == nil else { return false }
+        frozenLocation = try? HikingWaypointFix.validated(session.location)
         captureID = UUID()
         processing = true
         return true
@@ -244,14 +300,23 @@ struct HikingWaypointComposer: View {
     }
 
     private func persistPhoto() {
-        guard let photo = pendingPhoto, let fix = frozenLocation else { return }
-        do {
-            try session.addWaypoint(title: "地点照片", note: "", symbol: "camera.fill", location: fix, photo: photo)
-            savedPhotos += 1
-            frozenLocation = nil
-            pendingPhoto = nil
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        } catch { message = error.localizedDescription }
+        guard let photo = pendingPhoto else { return }
+        processing = true
+        Task {
+            defer { processing = false }
+            do {
+                if let fix = frozenLocation {
+                    let digest = await HikingReviewPhotos.digest(photo)
+                    try session.addWaypoint(title: "地点照片", note: "", symbol: "camera.fill", location: fix, photo: photo, photoDigest: digest)
+                } else {
+                    try await session.saveUnlocatedPhoto(photo)
+                }
+                frozenLocation = nil
+                pendingPhoto = nil
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                dismiss()
+            } catch { message = "未能保存照片。请检查存储空间后重试。" }
+        }
     }
 }
 

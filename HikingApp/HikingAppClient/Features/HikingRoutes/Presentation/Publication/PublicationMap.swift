@@ -1,25 +1,97 @@
 import MapKit
 import SwiftUI
 
-/// Keep recorder gaps separate. This calculation drives the editing overlay only.
-/// Publication always uses the geometry returned by the server.
+/// Keep the private segment offsets in the same coordinate system as crop_track.
+/// Neither recording gaps nor a jump across the date line contributes distance.
 struct PublicationPath {
   let lines: [[CLLocationCoordinate2D]]
   private let offsets: [[Double]]
+  private let ranges: [String: ClosedRange<Double>]
   let length: Double
 
-  init(_ segments: [[CLLocationCoordinate2D]]) {
-    lines = segments.filter { $0.count > 1 }
+  init(_ segments: [[CLLocationCoordinate2D]], segmentIDs: [String] = []) {
+    var pieces: [[CLLocationCoordinate2D]] = []
+    var distances: [[Double]] = []
+    var bounds: [String: ClosedRange<Double>] = [:]
     var sum = 0.0
-    offsets = lines.map { line in
-      var values = [sum]
-      for (a, b) in zip(line, line.dropFirst()) {
-        sum += MKMapPoint(a).distance(to: MKMapPoint(b))
+    for (index, segment) in segments.enumerated() {
+      let start = sum
+      var line: [CLLocationCoordinate2D] = []
+      var values: [Double] = []
+      func finishPart() {
+        if line.count > 1, let first = values.first, let last = values.last, last > first {
+          pieces.append(line)
+          distances.append(values)
+        }
+        line = []
+        values = []
+      }
+      for point in segment {
+        if let last = line.last {
+          if abs(point.longitude - last.longitude) > 180 { finishPart() }
+          else { sum += Self.meters(last, point) }
+        }
+        line.append(point)
         values.append(sum)
       }
-      return values
+      finishPart()
+      if segmentIDs.count == segments.count {
+        bounds[segmentIDs[index]] = start...sum
+      }
     }
+    lines = pieces
+    offsets = distances
+    ranges = bounds
     length = sum
+  }
+
+  private static func meters(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+    let radians = Double.pi / 180
+    let latA = a.latitude * radians
+    let latB = b.latitude * radians
+    let x = sin((latB - latA) / 2)
+    let y = sin((b.longitude * radians - a.longitude * radians) / 2)
+    let h = x * x + cos(latA) * cos(latB) * y * y
+    return 2 * 6_371_008.8 * asin(sqrt(min(1, h)))
+  }
+
+  /// nil means that the position cannot be verified. Never silently drop that photo.
+  func includes(segment: String, offsetMM: Int, start: Int, end: Int) -> Bool? {
+    guard let part = ranges[segment], offsetMM >= 0,
+          offsetMM <= Int(((part.upperBound - part.lowerBound) * 1_000).rounded()) else { return nil }
+    let low = max(Double(start), part.lowerBound)
+    let high = min(length - Double(end), part.upperBound)
+    guard high > low else { return false }
+    let first = Int(((low - part.lowerBound) * 1_000).rounded())
+    let last = Int(((high - part.lowerBound) * 1_000).rounded())
+    return (first...last).contains(offsetMM)
+  }
+
+  // Same nearest longitude/latitude projection and great-circle distance as public_waypoint.
+  func distance(to point: CLLocationCoordinate2D) -> Double {
+    var best = Double.infinity
+    for line in lines {
+      var nearest = Double.infinity
+      var candidate = line[0]
+      for (a, b) in zip(line, line.dropFirst()) {
+        let dx = b.longitude - a.longitude
+        let dy = b.latitude - a.latitude
+        let d2 = dx * dx + dy * dy
+        guard d2 > 0 else { continue }
+        let px = point.longitude - a.longitude
+        let py = point.latitude - a.latitude
+        let t = min(1, max(0, (px * dx + py * dy) / d2))
+        let x = px - t * dx
+        let y = py - t * dy
+        let squared = x * x + y * y
+        if squared < nearest {
+          nearest = squared
+          candidate = .init(latitude: a.latitude + t * dy, longitude: a.longitude + t * dx)
+        }
+      }
+      best = min(best, Self.meters(candidate, point))
+    }
+    return best
   }
 
   var defaultCrop: Int { min(200, Int(length / 10)) }

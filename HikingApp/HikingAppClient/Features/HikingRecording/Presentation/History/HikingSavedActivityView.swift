@@ -13,10 +13,10 @@ struct HikingSavedActivityView: View {
     @Environment(\.destinationAPI) private var destinationAPI
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.hikingActivityCloudSync) private var cloud
+    @ObservedObject private var publicationQueue = HikingPublicationCoordinator.shared
     @State private var showPublisher=false
     @State private var publication:HikingOwnedRoute?
     @State private var publicationNote:String?
-    @State private var ownerChecked=false
     @State private var lookupError=false
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var profile:HikingElevationProfile?
@@ -65,6 +65,9 @@ struct HikingSavedActivityView: View {
                     Label(record.startedAt.formatted(date: .long, time: .shortened), systemImage: "calendar")
                         .font(.subheadline).foregroundStyle(.secondary)
                     keyMetrics
+                    if let cloud, destinationAPI?.accountID != nil {
+                        HikingPhotoSyncStatus(cloud: cloud, record: record)
+                    }
                     if record.pointCount>=2 { publicationCard }
                     if let profile,!profile.samples.isEmpty {
                         VStack(alignment:.leading,spacing:8){
@@ -137,7 +140,7 @@ struct HikingSavedActivityView: View {
             if let onDeleted { onDeleted() } else { dismiss() }
         })
         .task(id: destinationAPI?.accountID) {
-            publication=nil;publicationNote=nil;ownerChecked=false;showPublisher=false
+            publication=nil;publicationNote=nil;showPublisher=false
             places = []
             await checkPublication()
             guard let api = destinationAPI, api.accountID != nil else { return }
@@ -148,6 +151,9 @@ struct HikingSavedActivityView: View {
                 places += page.items
                 cursor = page.nextCursor
             } while cursor != nil
+        }
+        .task(id: publicationQueue.completion) {
+            if publicationQueue.completion > 0 { await checkPublication() }
         }
         .task(id: record.id) {
             profile=try? session.store?.elevationProfile(for:record.id)
@@ -309,38 +315,69 @@ struct HikingSavedActivityView: View {
 
     private func checkPublication() async {
         guard let api=destinationAPI,let account=api.accountID else{return}
-        ownerChecked=false
         lookupError=false
+        if let cloud, let id = UUID(uuidString: record.id) {
+            await publicationQueue.restore(api: api, cloud: cloud, session: session, activity: id)
+        }
         do{
             let result=try await api.ownedRoutes(activity:record.id)
             guard account==destinationAPI?.accountID,!Task.isCancelled else{return}
             publication=result.items.first(where:{$0.status=="published"}) ?? result.items.first
         }catch{lookupError=true}
-        ownerChecked=true
     }
     private var publicationCard: some View {
+        let pending = publicationQueue.intent(owner: destinationAPI?.accountID, activity: record.id)
         let signedIn = destinationAPI?.accountID != nil
-        let live = publication?.status=="published"
-        let local = cloud != nil && cloud?.activityState(for:record)?.trackFileID == nil
-        let status = lookupError ? "无法确认公开状态":live ? "线路已公开":publication != nil ? "线路已下架":local ? "活动保存在本机":"仅自己可见"
-        return VStack(alignment:.leading,spacing:12){
-            let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading)) : AnyLayout(HStackLayout(spacing:8))
-            layout {
-                Image(systemName:live ? "globe.asia.australia.fill":"lock.fill").font(.title3)
-                    .foregroundStyle(.tint).frame(width:38,height:38).background(.tint.opacity(0.1),in:Circle())
-                VStack(alignment:.leading,spacing:4){
-                    Text(signedIn && !ownerChecked ? "正在查询…":status).font(.headline)
-                    Text(publicationNote ?? (live ? "原始活动仅自己可见":local ? "私密同步后可单独发布":"可单独发布线路副本")).font(.caption).foregroundStyle(.secondary)
+        let live = publication?.status == "published"
+        return VStack(alignment: .leading, spacing: 12) {
+            if let pending {
+                Button { showPublisher = true } label: {
+                    HStack {
+                        Label(pending.status, systemImage: pending.needsReview ? "exclamationmark.circle" : "clock")
+                            .font(.headline).foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }.frame(minHeight: 44)
                 }
-                Spacer(minLength:0)
-                Button(!signedIn ? "登录":lookupError ? "重试":publication != nil ? "管理":"发布线路"){
-                    if !signedIn {planning.signIn()}
-                    else if lookupError {Task{await checkPublication()}}
-                    else {showPublisher=true}
-                }.buttonStyle(.glassProminent).controlSize(.large).disabled(signedIn && !ownerChecked)
+                if let issue = pending.issue {
+                    Text(issue).font(.footnote).foregroundStyle(.secondary)
+                } else if pending.job?.state == "blocked" {
+                    Text("照片处理未完成，点按查看详情。").font(.footnote).foregroundStyle(.secondary)
+                } else if pending.phase != .cancelling && !pending.needsReview {
+                    Text(live ? "新版完成前，当前版本仍可查看。" : "照片全部就绪后自动发布，可离开此页面。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if live, let item = publication, let api = destinationAPI {
+                NavigationLink {
+                    HikingPublishedRouteView(api: api, initial: item.route)
+                } label: {
+                    HStack {
+                        Label("已发布", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Spacer()
+                        Text("查看公开线路")
+                        Image(systemName: "chevron.right")
+                    }.frame(minHeight: 44)
+                }
+            }
+            if pending == nil {
+                if let publicationNote { Text(publicationNote).font(.footnote).foregroundStyle(.secondary) }
+                if lookupError {
+                    Text("暂时无法更新公开状态，可先保存到本机。").font(.footnote).foregroundStyle(.secondary)
+                }
+                Button {
+                    if !signedIn { planning.signIn() }
+                    else { showPublisher = true }
+                } label: {
+                    Text(!signedIn ? "登录后发布线路" : publication == nil ? "发布线路" : "管理公开线路")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                }.buttonStyle(.glassProminent).controlSize(.large)
                  .accessibilityIdentifier("hiking.publication.fromActivity")
             }
-        }.padding(14).background(.background,in:.rect(cornerRadius:22))
+            if let message = publicationQueue.storageError {
+                Text(message).font(.footnote).foregroundStyle(.red)
+            }
+        }
     }
 
     @ViewBuilder private var hero: some View {

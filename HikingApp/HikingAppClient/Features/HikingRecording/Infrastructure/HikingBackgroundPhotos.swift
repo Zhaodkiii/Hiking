@@ -11,6 +11,32 @@ final class HikingBackgroundPhotos: NSObject, URLSessionTaskDelegate {
     private var completions: [Int: CheckedContinuation<Void, Error>] = [:]
     private var finishEvents: (() -> Void)?
     private var deliveredEvents = false
+    private var backgroundID: UIBackgroundTaskIdentifier = .invalid
+    private var budgetTimer: Task<Void, Never>?
+    var hasBackgroundBudget: Bool { backgroundID != .invalid }
+
+    /// iOS may suspend the process immediately after delivery of the session events.
+    /// Cover verification, revision and publication with one short, expiring assertion.
+    private func beginBackgroundBudget() {
+        guard backgroundID == .invalid, UIApplication.shared.applicationState != .active else { return }
+        backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Finish hiking photo upload") { [weak self] in
+            Task { @MainActor in self?.endBackgroundBudget() }
+        }
+        guard backgroundID != .invalid else { return }
+        budgetTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(22)) } catch { return }
+            self?.endBackgroundBudget()
+        }
+    }
+
+    func endBackgroundBudget() {
+        budgetTimer?.cancel()
+        budgetTimer = nil
+        guard backgroundID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundID)
+        backgroundID = .invalid
+    }
+
     var needsReconciliation: (() -> Void)?
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
@@ -25,6 +51,7 @@ final class HikingBackgroundPhotos: NSObject, URLSessionTaskDelegate {
     }()
 
     func reconnect(completion: @escaping () -> Void) {
+        beginBackgroundBudget()
         finishEvents = completion
         _ = session
         if deliveredEvents { finish() }
@@ -64,6 +91,7 @@ final class HikingBackgroundPhotos: NSObject, URLSessionTaskDelegate {
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         Task { @MainActor in
+            beginBackgroundBudget()
             guard let continuation = completions.removeValue(forKey: task.taskIdentifier) else {
                 needsReconciliation?()
                 return

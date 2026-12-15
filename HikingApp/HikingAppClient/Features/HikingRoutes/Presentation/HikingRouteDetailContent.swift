@@ -20,8 +20,7 @@ struct HikingRouteDetailContent {
                                  isPartial: route.coverage != "complete", isInteractive: false)
                 .safeAreaInset(edge: .top) { Color.clear.frame(height: 86) }
                 .frame(height: 315)
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("线路轨迹地图")
         } else if let photo = route.publicAlbum.first {
             GeometryReader { proxy in
@@ -356,13 +355,11 @@ private struct HikingRouteDetailMap: View {
                 }
                 .annotationTitles(.hidden)
             }
-            if isInteractive {
-                ForEach(waypoints) { point in
-                    if let location = point.location {
-                        Marker(point.name, systemImage: point.photos.isEmpty ? "mappin" : "camera.fill", coordinate: HikingCoordinates.mapPoint(location))
-                            .tint(.indigo)
-                            .tag(point.id)
-                    }
+            ForEach(waypoints) { point in
+                if let location = point.location {
+                    Marker(point.name, systemImage: point.photos.isEmpty ? "mappin" : "camera.fill", coordinate: HikingCoordinates.mapPoint(location))
+                        .tint(.indigo)
+                        .tag(point.id)
                 }
             }
         }
@@ -370,6 +367,7 @@ private struct HikingRouteDetailMap: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        if let mileage = point.mileage { Text(mileage).font(.subheadline).foregroundStyle(.secondary) }
                         if let note = point.description, !note.isEmpty { Text(note) }
                         if point.photos.isEmpty {
                             Label("此标记点没有照片", systemImage: "photo").foregroundStyle(.secondary)

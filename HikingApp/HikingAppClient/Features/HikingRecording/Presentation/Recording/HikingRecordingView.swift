@@ -69,6 +69,28 @@ struct HikingRecordingView: View {
     @State private var overviewID = 0
     @State private var overviewAfterDismiss = false
     private var inline: Bool { session.phase == .recording && !drawerOpen }
+    @Environment(\.hikingActivityCloudSync) private var photoCloud
+    private var savedMessage: String {
+        let album = savedMarkerID == session.unlocatedPhotoID?.uuidString
+        guard album || session.waypoints.last?.photoURL != nil else { return "已保存到活动地图" }
+        if let photoCloud, photoCloud.isEnabled, photoCloud.waitingForPhotoNetwork {
+            return photoCloud.wifiOnly ? "照片已保存，等待 Wi-Fi" : "照片已保存，等待联网"
+        }
+        return album ? "已保存到活动相册" : "照片已保存"
+    }
+    private var savedFeedback: some View {
+        let url = savedMarkerID == session.unlocatedPhotoID?.uuidString
+            ? session.unlocatedPhotoThumbnail : session.waypoints.last?.photoURL
+        return HStack(spacing: 6) {
+            if let url {
+                HikingWaypointThumbnail(url: url).frame(width: 28, height: 28).clipShape(Circle())
+            } else {
+                Image(systemName: "checkmark.circle.fill")
+            }
+            Text(savedMessage)
+        }
+        .accessibilityElement(children: .combine)
+    }
     @State private var savedMarkerID: String?
     @State private var cameraOpen = false
     @State private var waypointGroup: HikingWaypointGroup?
@@ -122,6 +144,7 @@ struct HikingRecordingView: View {
             if !live.presenting && session.phase == .paused && !closing { drawerOpen = true }
         }
         .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = id }
+        .onChange(of: session.unlocatedPhotoID) { _, id in savedMarkerID = id?.uuidString }
         .task(id: savedMarkerID) {
             guard savedMarkerID != nil else { return }
             try? await Task.sleep(for: .seconds(3))
@@ -226,7 +249,7 @@ struct HikingRecordingView: View {
         .padding(.horizontal, 16).padding(.bottom, 6)
         .overlay(alignment: .top) {
             if savedMarkerID != nil {
-                Label("已保存到活动地图", systemImage: "checkmark.circle.fill")
+                savedFeedback
                     .font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule())
                     .offset(y: -44).allowsHitTesting(false)
             }
@@ -302,7 +325,7 @@ struct HikingRecordingView: View {
         .tint(ink)
         .overlay(alignment: .top) {
             if savedMarkerID != nil {
-                Label("已保存到活动地图", systemImage: "checkmark.circle.fill")
+                savedFeedback
                     .font(.caption.bold()).padding(8)
                     .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
             }

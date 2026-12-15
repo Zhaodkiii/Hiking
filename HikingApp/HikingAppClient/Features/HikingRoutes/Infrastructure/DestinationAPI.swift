@@ -308,11 +308,13 @@ extension DestinationAPI {
         try await get("routes/\(routeID)/versions/\(version)/offline-manifest/")
     }
 
-    func offlineFileLinks(routeID: String, version: Int, fileIDs: [UUID]) async throws -> [HikingOfflineFileLink] {
-        struct Body: Encodable { let routeId: String; let versionNo: Int; let fileIds: [UUID] }
+    func offlineFileLinks(versionID: String, fileIDs: [UUID]) async throws -> [HikingOfflineFileLink] {
+        guard let version = UUID(uuidString: versionID), (1...50).contains(fileIDs.count),
+              Set(fileIDs).count == fileIDs.count else { throw DestinationAPIError.response }
+        struct Body: Encodable { let fileIds: [UUID] }
         struct Result: Decodable { let files: [HikingOfflineFileLink] }
-        let result: Result = try await send("file-links/", method: "POST",
-                                            body: Body(routeId: routeID, versionNo: version, fileIds: fileIDs))
+        let result: Result = try await send("route-versions/\(version.uuidString.lowercased())/file-links/", method: "POST",
+                                            body: Body(fileIds: fileIDs))
         return result.files
     }
 

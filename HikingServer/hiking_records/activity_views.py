@@ -1,21 +1,15 @@
 import re
 
-from rest_framework.response import Response
-
 from common.exceptions import APIError
 from common.response import success_response
+
 from . import activity_services as activity
 from .activity_serializers import (
     ActivityDeleteRequest,
     ActivityDestinationRequest,
     ActivityListRequest,
     ActivityShellRequest,
-    AttachmentRequest,
     ChangeListRequest,
-    RevisionRequest,
-    StagedObjectDeleteRequest,
-    WaypointDeleteRequest,
-    WaypointRequest,
 )
 from .views import PrivateJSONView
 
@@ -62,55 +56,32 @@ class ActivityDestination(PrivateJSONView):
         return success_response(activity.set_activity_destination(request.user, activity_id, payload, key))
 
 
-class ActivityRevisions(PrivateJSONView):
-    def post(self, request, activity_id):
-        key = request_key(request)
-        payload = validated(RevisionRequest, request.data)
-        return success_response(activity.commit_revision(request.user, activity_id, payload, key))
-
-
-class RevisionBySnapshot(PrivateJSONView):
-    def get(self, request, activity_id, snapshot_id):
-        return success_response(activity.get_revision_by_snapshot(request.user, activity_id, snapshot_id))
-
-
 class ActivityRevisionDetail(PrivateJSONView):
     def get(self, request, activity_id, revision):
         return success_response(activity.get_revision(request.user, activity_id, revision))
-
-
-class ActivityWaypoints(PrivateJSONView):
-    def put(self, request, activity_id, waypoint_id):
-        key = request_key(request)
-        payload = validated(WaypointRequest, request.data)
-        return success_response(activity.put_waypoint(request.user, activity_id, waypoint_id, payload, key))
-
-    def delete(self, request, activity_id, waypoint_id):
-        key = request_key(request)
-        payload = validated(WaypointDeleteRequest, request.data)
-        activity.delete_waypoint(
-            request.user, activity_id, waypoint_id, payload["snapshot_id"],
-            payload["object_revision"], key, photos_action=payload["photos_action"],
-        )
-        return Response(status=204)
-
-
-class ActivityAttachments(PrivateJSONView):
-    def put(self, request, activity_id, attachment_id):
-        key = request_key(request)
-        payload = validated(AttachmentRequest, request.data)
-        return success_response(activity.put_attachment(request.user, activity_id, attachment_id, payload, key))
-
-    def delete(self, request, activity_id, attachment_id):
-        key = request_key(request)
-        payload = validated(StagedObjectDeleteRequest, request.data)
-        activity.delete_attachment(
-            request.user, activity_id, attachment_id, payload["snapshot_id"], payload["object_revision"], key,
-        )
-        return Response(status=204)
 
 
 class ActivityChanges(PrivateJSONView):
     def get(self, request):
         params = validated(ChangeListRequest, request.query_params)
         return success_response(activity.list_changes(request.user, **params))
+
+
+class PendingSnapshots(PrivateJSONView):
+    def put(self, request, activity_id, snapshot_id):
+        from . import pending_snapshots as pending
+        payload = validated(pending.PendingRequest, request.data)
+        row, created = pending.register(request.user, activity_id, snapshot_id, payload)
+        return success_response(pending.status(row), status_code=201 if created else 200)
+
+    def get(self, request, activity_id, snapshot_id):
+        from . import pending_snapshots as pending
+        try:
+            offset = int(request.query_params.get("offset", "0"))
+            limit = int(request.query_params.get("limit", "50"))
+        except ValueError as exc:
+            raise APIError("INVALID_PAGE", status_code=400) from exc
+        if offset < 0 or not 1 <= limit <= 100:
+            raise APIError("INVALID_PAGE", status_code=400)
+        row = pending.get_snapshot(request.user, activity_id, snapshot_id)
+        return success_response(pending.status(row, offset, limit))

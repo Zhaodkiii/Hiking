@@ -32,7 +32,7 @@ extension HikingTrackStore {
         }
     }
 
-    func addWaypoint(to hike: String, title: String, note: String, symbol: String, location: CLLocation, photo: Data?) throws -> HikingWaypoint {
+    func addWaypoint(to hike: String, title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil) throws -> HikingWaypoint {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw HikingWaypointError.missingTitle }
         guard CLLocationCoordinate2DIsValid(location.coordinate), location.horizontalAccuracy >= 0 else { throw HikingWaypointError.invalidLocation }
@@ -60,7 +60,7 @@ extension HikingTrackStore {
                 """, [.text(id), .text(hike), .number(point.coordinate.latitude), .number(point.coordinate.longitude),
                       .text(point.title), .text(note), .number(point.createdAt.timeIntervalSince1970), .text(point.symbol),
                       .number(photo == nil ? 0 : 1)])
-            if photo != nil { try registerWaypointPhoto(hike: hike, id: id) }
+            if photo != nil { try registerWaypointPhoto(hike: hike, id: id, digest: photoDigest) }
             try execute("COMMIT")
             return point
         } catch {
