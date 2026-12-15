@@ -1,6 +1,17 @@
 import Foundation
 import SQLite3
 
+struct HikingPhotoCapture {
+    struct Position: Equatable {
+        let segmentID: String
+        let offsetMM: Int
+    }
+
+    let hike: String
+    let capturedAt: Date
+    let position: Position?
+}
+
 struct HikingPhotoProgress: Equatable {
     let total: Int
     let uploaded: Int
@@ -38,12 +49,56 @@ extension HikingTrackStore {
                 next_at REAL, blocked INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (hike,photo_id))
             """)
+        try execute("""
+            CREATE TABLE IF NOT EXISTS hike_photo_capture (
+                hike TEXT NOT NULL, photo_id TEXT NOT NULL, captured_at REAL NOT NULL,
+                segment_id TEXT, offset_mm INTEGER,
+                CHECK ((segment_id IS NULL AND offset_mm IS NULL) OR
+                       (segment_id IS NOT NULL AND offset_mm IS NOT NULL AND offset_mm >= 0)),
+                PRIMARY KEY(hike,photo_id),
+                FOREIGN KEY(hike,photo_id) REFERENCES hike_photo_transfer(hike,photo_id) ON DELETE CASCADE)
+            """)
         try execute("CREATE INDEX IF NOT EXISTS photo_pending ON hike_photo_transfer(file_id,next_at,hike)")
         try execute("""
             CREATE TABLE IF NOT EXISTS hike_publication_consent (
                 hike TEXT PRIMARY KEY REFERENCES hike(id) ON DELETE CASCADE,
                 owner INTEGER NOT NULL, revision INTEGER NOT NULL)
             """)
+    }
+
+    func captureSegmentID(hike: String, segment: Int, sampledAt: Date) throws -> String? {
+        var id: String?
+        try query("""
+            SELECT s.file_id FROM fix f JOIN hike_segment s ON s.hike=f.hike AND s.segment=f.segment
+            WHERE f.hike=? AND f.segment=? AND f.stamp=?
+            """, [.text(hike), .number(Double(segment)), .number(sampledAt.timeIntervalSince1970)]) {
+            id = Self.text($0, 0)
+        }
+        return id
+    }
+
+    /// Called within the attachment transaction. Gallery imports have no shutter event.
+    func recordCapture(_ capture: HikingPhotoCapture?, hike: String, photoID: String) throws {
+        guard let capture else { return }
+        guard capture.hike == hike else { throw HikingWaypointError.inactive }
+        try execute("""
+            INSERT INTO hike_photo_capture(hike,photo_id,captured_at,segment_id,offset_mm) VALUES(?,?,?,?,?)
+            """, [.text(hike), .text(photoID), .number(capture.capturedAt.timeIntervalSince1970),
+                  capture.position.map { .text($0.segmentID) } ?? .null,
+                  capture.position.map { .number(Double($0.offsetMM)) } ?? .null])
+    }
+
+    func photoCaptures(hike: String) throws -> [UUID: HikingPhotoCapture] {
+        var result: [UUID: HikingPhotoCapture] = [:]
+        try query("SELECT photo_id,captured_at,segment_id,offset_mm FROM hike_photo_capture WHERE hike=?", [.text(hike)]) { row in
+            guard let id = UUID(uuidString: Self.text(row, 0)) else { throw HikingOSSFileError.corruptFile }
+            var position: HikingPhotoCapture.Position?
+            if sqlite3_column_type(row, 2) != SQLITE_NULL {
+                position = .init(segmentID: Self.text(row, 2), offsetMM: Int(sqlite3_column_int64(row, 3)))
+            }
+            result[id] = .init(hike: hike, capturedAt: Date(timeIntervalSince1970: sqlite3_column_double(row, 1)), position: position)
+        }
+        return result
     }
 
     func registerWaypointPhoto(hike: String, id: String, digest: String?) throws {

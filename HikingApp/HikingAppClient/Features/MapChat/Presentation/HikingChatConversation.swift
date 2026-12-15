@@ -2,6 +2,8 @@ import SwiftUI
 
 struct HikingChatConversation: View {
     let roomID: String
+    private let outing: OutingPerson?
+    private let invitationID: String?
     private let startsOnMap: Bool
     private let destination: HikingDestination?
     private let routes: [HikingPublishedRoute]
@@ -9,10 +11,12 @@ struct HikingChatConversation: View {
     @State private var session = ConversationSession()
     @State private var showingOtherPage = false
 
-    init(roomID: String, startOnMap: Bool = false,
+    init(roomID: String, outing: OutingPerson? = nil, invitationID: String? = nil, startOnMap: Bool = false,
          destination: HikingDestination? = nil, routes: [HikingPublishedRoute] = [],
          selectRoute: ((HikingPublishedRoute) -> Void)? = nil) {
         self.roomID = roomID
+        self.outing = outing
+        self.invitationID = invitationID
         startsOnMap = startOnMap
         self.destination = destination
         self.routes = routes
@@ -29,7 +33,7 @@ struct HikingChatConversation: View {
     private func page(map: Bool, pushed: Bool) -> some View {
         ConversationPage(roomID: roomID, session: session, map: map, pushed: pushed,
                          destination: destination, routes: routes, selectRoute: selectRoute,
-                         showingOtherPage: $showingOtherPage)
+                         showingOtherPage: $showingOtherPage, outing: outing, invitationID: invitationID)
     }
 }
 
@@ -63,6 +67,9 @@ struct ConversationPage: View {
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     @Binding var showingOtherPage: Bool
+    var outing: OutingPerson? = nil
+    var invitationID: String? = nil
+    @State private var pair = OutingConversation()
     var recording: HikingRecordingSession? = nil
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
@@ -79,6 +86,7 @@ struct ConversationPage: View {
     @State private var mention: String?
     @State private var history: ChatArchiveTarget?
     @State private var direct: ChatRoom?
+    @State private var directTarget: OutingPerson?
     @State private var pendingDirect: ChatRoom?
     @State private var reloadAfterCard = false
     @State private var notice: String?
@@ -104,7 +112,10 @@ struct ConversationPage: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id) }
+        .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id, outing: directTarget) }
+        .onChange(of: direct?.id) { old, new in
+            if old != nil && new == nil { directTarget = nil; attempt = UUID() }
+        }
         .task(id: attempt) { await load() }
         .task(id: phase) {
             guard phase == .active else { return }
@@ -163,6 +174,11 @@ struct ConversationPage: View {
                                                                open: switchPage)),
                               chatBar: AnyView(mapBar(room)), composing: composing,
                               showingChat: !pushed && showingOtherPage, showDanmaku: $showDanmaku)
+                    .environment(\.openOutingChat, { target, person in
+                        sharing.stop()
+                        directTarget = person
+                        direct = target
+                    })
             } else {
                 if let recording {
                     RecordingLiveChatStatus(recording: recording, sharing: sharing)
@@ -183,11 +199,23 @@ struct ConversationPage: View {
                         }.font(.subheadline).padding(10).background(.tint.opacity(0.09))
                     }
                 }
-                ChatTimelineView(room: room, firstUnread: firstUnread, jump: jump,
+                if room.type == "direct" {
+                    OutingChatHeader(model: pair, focus: invitationID)
+                }
+                ChatTimelineView(room: room, firstUnread: firstUnread, focus: invitationID, jump: jump,
                                  canMarkRead: phase == .active && (pushed || !showingOtherPage) &&
                                      member == nil && report == nil && history == nil,
                                  inspect: { member = $0 }, reply: { reply = $0 }, report: { report = $0 },
                                  context: { history = .init(anchor: $0) })
+                .environment(pair)
+                if room.type == "direct", room.chatAllowsSend, let target = pair.invitable {
+                    VStack(spacing: 5) {
+                        Text("发送即表示你同意组队").font(.caption).foregroundStyle(.secondary)
+                        Button { pair.act("invite", id: target.id, revision: target.revision, runtime: runtime) } label: {
+                            Label("邀请同行", systemImage: "person.2")
+                        }.buttonStyle(OutingButton()).disabled(pair.busy)
+                    }.padding(.horizontal).padding(.vertical, 6)
+                }
                 if room.chatAllowsSend {
                     ChatComposer(room: room, sharing: sharing, reply: $reply, mention: $mention) { jump += 1 }
                 } else {
@@ -203,6 +231,11 @@ struct ConversationPage: View {
                 }
             }
         }
+        .task(id: room.type == "direct" ? "\(phase)-\(runtime.messages.filter { $0.outing == true }.map { $0.id + String($0.version) })" : "") {
+            guard room.type == "direct", phase == .active else { return }
+            await pair.refresh(room: room.id, target: outing?.id, runtime: runtime)
+        }
+        .onChange(of: pair.sentID) { jump += 1 }
         .onChange(of: sharing.request, initial: true) {
             sharing.runIfNeeded(room: room, runtime: runtime)
         }
@@ -323,6 +356,7 @@ struct ConversationPage: View {
 private struct ChatTimelineView: View {
     let room: ChatRoom
     let firstUnread: String?
+    let focus: String?
     let jump: Int
     let canMarkRead: Bool
     let inspect: (ChatAuthor) -> Void
@@ -379,7 +413,9 @@ private struct ChatTimelineView: View {
                 }
             }
             .task {
-                if initial, let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }
+                if initial, let focus, runtime.messages.contains(where: { $0.id == focus }) {
+                    proxy.scrollTo(focus, anchor: .center)
+                } else if initial, let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }
                 initial = false
             }
             .onChange(of: jump) { proxy.scrollTo("latest", anchor: .bottom) }

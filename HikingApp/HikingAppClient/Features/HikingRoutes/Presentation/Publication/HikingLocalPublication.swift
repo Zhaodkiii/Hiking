@@ -24,6 +24,7 @@ extension HikingLocalPublication {
         let cloud = try state.map { try store.restoredPublicationPhotos(state: $0) } ?? []
         let byMarker = Dictionary(grouping: cloud, by: { $0.attachment.waypointID })
         let album = Dictionary(cloud.map { ($0.attachment.id, $0.attachment) }, uniquingKeysWith: { first, _ in first })
+        let captures = try store.photoCaptures(hike: record.id)
         var images: [HikingPublicationPhotoChoice] = []
         for point in points {
             guard let marker = UUID(uuidString: point.id) else { throw HikingOSSFileError.unavailable }
@@ -32,14 +33,17 @@ extension HikingLocalPublication {
                     images.append(.init(id: photo.attachment.id, waypointID: marker, title: point.title, localURL: photo.url))
                 }
             } else if let url = point.photoURL {
-                images.append(.init(id: marker, waypointID: marker, title: point.title, localURL: url))
+                images.append(.init(id: marker, waypointID: marker, title: point.title, localURL: url,
+                                    segmentID: captures[marker]?.position?.segmentID,
+                                    offsetMM: captures[marker]?.position?.offsetMM))
             }
         }
         for photo in try store.album(for: record.id).photoIDs {
             let url = session.photoURL(photo, for: record, thumbnail: true)
                 ?? session.photoURL(photo, for: record)
             images.append(.init(id: photo, waypointID: nil, title: "活动照片", localURL: url,
-                                segmentID: album[photo]?.segmentID, offsetMM: album[photo]?.offsetMM))
+                                segmentID: captures[photo]?.position?.segmentID ?? album[photo]?.segmentID,
+                                offsetMM: captures[photo]?.position?.offsetMM ?? album[photo]?.offsetMM))
         }
         photos = Self.uniquePhotos(images)
     }
@@ -65,8 +69,23 @@ extension HikingLocalPublication {
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
+    func unlocatedPhotos(for input: HikingRoutePublicationInput,
+                         activity: HikingCloudActivityRevision? = nil) -> [HikingPublicationPhotoChoice] {
+        guard (input.trimStartM ?? 0) > 0 || (input.trimEndM ?? 0) > 0 else { return [] }
+        if let activity {
+            let urls = Dictionary(photos.map { ($0.id, $0.localURL) }, uniquingKeysWith: { first, _ in first })
+            return activity.attachments.compactMap { item in
+                guard item.waypointID == nil, item.segmentID == nil || item.offsetMM == nil else { return nil }
+                return .init(id: item.id, waypointID: nil, title: "无定位照片", localURL: urls[item.id] ?? nil)
+            }
+        }
+        return photos.filter { $0.waypointID == nil && ($0.segmentID == nil || $0.offsetMM == nil) }
+    }
+
     func preview(_ input: HikingRoutePublicationInput) throws -> HikingRoutePublicationPreview {
-        guard let dest = input.destinationId.flatMap(UUID.init(uuidString:)) else { throw DestinationAPIError.response }
+        // Offline previews can freeze the content before a destination is known.
+        let dest = input.destinationId.flatMap(UUID.init(uuidString:))
+        guard input.destinationId == nil || dest != nil else { throw DestinationAPIError.response }
         let start = input.trimStartM ?? 0
         let end = input.trimEndM ?? 0
         guard points.count <= 1_000, photos.count <= 1_000 else {
@@ -88,10 +107,15 @@ extension HikingLocalPublication {
             throw DestinationAPIError.http(422, "INVALID_ROUTE_WAYPOINT")
         }
         let ids = Set(markers.map(\.id))
+        let unknown = unlocatedPhotos(for: input).map { $0.id.uuidString.lowercased() }.sorted()
+        let confirmed = input.confirmedUnlocatedPhotoIds ?? []
+        guard confirmed.sorted() == unknown else {
+            throw DestinationAPIError.http(422, confirmed.isEmpty ? "ROUTE_PHOTO_POSITION_REQUIRED" : "ROUTE_PHOTO_CONFIRMATION_MISMATCH")
+        }
         let images = try photos.compactMap { item -> HikingRoutePublicationPreview.Photo? in
             if let point = item.waypointID {
                 guard ids.contains(point) else { return nil }
-            } else if start + end > 0 {
+            } else if start + end > 0, item.segmentID != nil && item.offsetMM != nil {
                 guard let segment = item.segmentID, let offset = item.offsetMM,
                       let included = path.includes(segment: segment, offsetMM: offset, start: start, end: end) else {
                     throw DestinationAPIError.http(422, "ROUTE_PHOTO_POSITION_REQUIRED")
@@ -101,7 +125,8 @@ extension HikingLocalPublication {
             return .init(id: item.id, waypointId: item.waypointID)
         }
         let omitted = points.count - markers.count
-        let warnings = omitted == 0 && images.count == photos.count ? [] : ["已隐藏轨迹范围外的 \(omitted) 个标记点和 \(photos.count - images.count) 张照片。"]
+        var warnings = omitted == 0 && images.count == photos.count ? [] : ["已隐藏轨迹范围外的 \(omitted) 个标记点和 \(photos.count - images.count) 张照片。"]
+        if !unknown.isEmpty { warnings.append("已确认随线路公开 \(unknown.count) 张无定位照片。") }
         return .init(previewId: UUID(), expiresAt: "", geometry: .preview(kept),
                      distanceM: path.length - Double(start + end), waypoints: markers,
                      photos: images, title: input.title, destinationId: dest, warnings: warnings,

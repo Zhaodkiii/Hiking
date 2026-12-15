@@ -10,8 +10,9 @@ struct HikingRoutePublicationInput: Codable, Equatable {
     var routeType = "out_and_back"
     var coverage = "partial"
     var estimatedDurationMinutes: Int?
-    var trimStartM: Int?
-    var trimEndM: Int?
+    var trimStartM: Int? = 0
+    var trimEndM: Int? = 0
+    var confirmedUnlocatedPhotoIds: [String]?
     var gpx: String?
     var gpxName: String?
     var includeGPXWaypoints: Bool?
@@ -26,7 +27,7 @@ struct HikingRoutePublicationPreview: Codable, Identifiable {
     let waypoints: [Waypoint]
     let photos: [Photo]
     let title: String
-    let destinationId: UUID
+    let destinationId: UUID?
     let warnings: [String]?
     let destinationName: String?
     let sourceActivityId: UUID?
@@ -144,6 +145,7 @@ struct HikingPublicationIntent: Codable, Identifiable {
     var pendingRequest: HikingPendingPublicationRequest?
     var approvedPhotoHashes: [UUID: String]?
     var approvedPreviewHash: String?
+    var needsDestination: Bool?
     var hasAttemptedSubmission = false
     var job: HikingPublicationJob?
     var issue: String?
@@ -156,6 +158,9 @@ struct HikingPublicationIntent: Codable, Identifiable {
         return server + (older ? 2 : 1)
     }
 
+    var canDiscardLocally: Bool {
+        !hasAttemptedSubmission && job == nil && [.waitingSync, .prepared, .review].contains(phase)
+    }
     var needsPolling: Bool { phase != .review && phase != .publishedBeforeCancel }
     var needsReview: Bool { phase == .review || job?.state == "needs_review" }
     var status: String {
@@ -216,7 +221,7 @@ struct HikingPublicationScope: Codable, Equatable {
         let id: UUID
         let waypoint: UUID?
     }
-    let destination: UUID
+    var destination: UUID?
     let points: [Point]
     let photos: [Photo]
 

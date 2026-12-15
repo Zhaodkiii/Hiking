@@ -166,7 +166,7 @@ struct HikingPhotoSyncStatus: View {
     }
 }
 
-private struct HikingPhotoTransferSheet: View {
+struct HikingPhotoTransferSheet: View {
     @ObservedObject var cloud: HikingActivityCloudSync
     let record: HikingSavedRecord
     @Environment(\.dismiss) private var dismiss

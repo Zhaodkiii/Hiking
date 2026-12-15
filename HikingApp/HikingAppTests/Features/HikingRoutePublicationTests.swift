@@ -36,13 +36,12 @@ extension HikingRoutePublicationTests {
             [.init(latitude:31,longitude:117),.init(latitude:31,longitude:117.012)],
             [.init(latitude:32,longitude:118),.init(latitude:32,longitude:118.012)]
         ])
-        XCTAssertEqual(path.defaultCrop,200)
+        XCTAssertEqual(HikingRoutePublicationInput().trimStartM, 0)
+        XCTAssertEqual(HikingRoutePublicationInput().trimEndM, 0)
         let clipped=path.cropped(start:200,end:200)
         XCTAssertEqual(clipped.count,2)
         XCTAssertEqual( PublicationPath(clipped).length,path.length-400,accuracy:2)
         XCTAssertTrue(path.cropped(start:3000,end:0).isEmpty)
-        XCTAssertEqual(PublicationPath([]).defaultCrop,0)
-        XCTAssertLessThan(PublicationPath([[.init(latitude:31,longitude:117),.init(latitude:31,longitude:117.0003)]]).defaultCrop,4)
     }
 
     @MainActor func testPrivateOwnerMetadataAndDraftIsolation() throws {
@@ -79,6 +78,11 @@ extension HikingRoutePublicationTests {
         XCTAssertEqual(read.key, key)
         XCTAssertEqual(read.input, input)
         XCTAssertEqual(read.sourceRevision, 3)
+        XCTAssertTrue(read.canDiscardLocally)
+        read.phase = .prepared
+        XCTAssertTrue(read.canDiscardLocally)
+        read.hasAttemptedSubmission = true
+        XCTAssertFalse(read.canDiscardLocally)
         read.phase = .cancelling
         try reopened.save(read)
         XCTAssertEqual(try author.all()[activity]?.phase, .cancelling)
@@ -202,6 +206,16 @@ extension HikingRoutePublicationTests {
         XCTAssertNil(json["preview_id"])
         XCTAssertNil(json["attachment_ids"])
         XCTAssertNil(json["waypoint_ids"])
+        XCTAssertNil(json["confirmed_unlocated_photo_ids"])
+        var consent = input
+        consent.trimStartM = 50
+        let before = try payload(consent, hashes)
+        consent.confirmedUnlocatedPhotoIds = [photo.uuidString.lowercased()]
+        let after = try payload(consent, hashes)
+        XCTAssertNotEqual(before.scopeHash, after.scopeHash)
+        XCTAssertEqual(after.scopeHash, "bff89a28d5a530aad09d639b853b76d43991f84e7c62423f39e4137cf9320924")
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(after)) as? [String: Any])
+        XCTAssertEqual(encoded["confirmed_unlocated_photo_ids"] as? [String], consent.confirmedUnlocatedPhotoIds)
         input.destinationRevision = 5
         let revised = try payload(input, hashes)
         XCTAssertNotEqual(revised.scopeHash, request.scopeHash)
@@ -262,6 +276,16 @@ extension HikingRoutePublicationTests {
                 return XCTFail("Unexpected error \(error)")
             }
         }
+        let withUnknown = source(attachments + [unknown])
+        input.confirmedUnlocatedPhotoIds = [UUID().uuidString.lowercased()]
+        XCTAssertThrowsError(try withUnknown.preview(input))
+        input.confirmedUnlocatedPhotoIds = [unknown.id.uuidString.lowercased()]
+        let confirmed = try withUnknown.preview(input)
+        XCTAssertEqual(confirmed.photos.map(\.id), trimmed.photos.map(\.id) + [unknown.id])
+        input.trimStartM = 0
+        XCTAssertThrowsError(try withUnknown.preview(input))
+        input.confirmedUnlocatedPhotoIds = nil
+        XCTAssertEqual(try withUnknown.preview(input).photos.count, 9)
         let tooMany = (0...1_000).map { _ in
             HikingPublicationPhotoChoice(id: UUID(), waypointID: nil, title: "", localURL: nil)
         }

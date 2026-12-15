@@ -109,6 +109,29 @@ final class HikingPublicationCoordinator: ObservableObject {
         wake(api: api, cloud: cloud, session: session)
     }
 
+    func selectDestination(_ destination: HikingActivityDestination, for intent: HikingPublicationIntent,
+                           api: DestinationAPI, cloud: HikingActivityCloudSync, session: HikingRecordingSession) throws {
+        guard let account = api.accountID, account == owner, cloud.accountID == account,
+              var current = intents[intent.activityID], current.key == intent.key,
+              current.needsDestination == true, current.phase == .review, current.canDiscardLocally,
+              var fields = current.input, fields.destinationId == nil, var scope = current.scope,
+              scope.destination == nil, let raw = destination.id, let id = UUID(uuidString: raw) else {
+            throw HikingQuickPublication.Failure.sourceChanged
+        }
+        fields.destinationId = raw
+        fields.destinationName = destination.name
+        fields.destinationRevision = nil
+        scope.destination = id
+        current.input = fields
+        current.scope = scope
+        current.needsDestination = nil
+        current.issue = nil
+        current.phase = .waitingSync
+        try persist(current)
+        due[current.activityID] = nil
+        wake(api: api, cloud: cloud, session: session)
+    }
+
     func acknowledgePublication(_ value: HikingPublicationIntent, account: Int64?) throws {
         guard let account, account == value.account, owner == account,
               let current = intents[value.activityID], current.key == value.key,
@@ -119,18 +142,28 @@ final class HikingPublicationCoordinator: ObservableObject {
     func cancel(_ value: HikingPublicationIntent, api: DestinationAPI, cloud: HikingActivityCloudSync,
                 session: HikingRecordingSession) throws {
         guard let account = api.accountID, account == value.account, owner == account,
-              var current = intents[value.activityID], current.key == value.key, current.phase != .publishedBeforeCancel else { return }
+              let current = intents[value.activityID], current.key == value.key, current.phase != .publishedBeforeCancel else { return }
+        try recordCancellation(current)
+        wake(api: api, cloud: cloud, session: session)
+    }
+
+    func cancelForActivityDeletion(account: Int64, activityID: UUID) throws {
+        try bind(account)
+        guard let current = intents[activityID], current.phase != .publishedBeforeCancel else { return }
+        try recordCancellation(current)
+    }
+
+    private func recordCancellation(_ intent: HikingPublicationIntent) throws {
+        var current = intent
         // After any POST, even a subsequent GET 404 cannot exclude a late
         // arrival. Persist cancel-by-key instead of dropping the intent.
-        if !current.hasAttemptedSubmission, current.job == nil,
-           [.waitingSync, .prepared, .review].contains(current.phase) {
+        if current.canDiscardLocally {
             try remove(current.activityID)
         } else {
             current.phase = .cancelling
             current.issue = nil
             try persist(current)
             due.removeValue(forKey: current.activityID)
-            wake(api: api, cloud: cloud, session: session)
         }
     }
 
@@ -249,7 +282,7 @@ final class HikingPublicationCoordinator: ObservableObject {
                         continue
                     }
                     current.phase = .review
-                    current.issue = code == "ROUTE_PHOTO_POSITION_REQUIRED"
+                    current.issue = code == "ROUTE_PHOTO_POSITION_REQUIRED" || code == "ROUTE_PHOTO_CONFIRMATION_MISMATCH"
                         ? "照片没有位置信息，请核对起终点隐藏范围。"
                         : "记录、地点或公开权限已变化，请重新预览。"
                 } else if current.phase == .cancelling {
@@ -299,9 +332,34 @@ final class HikingPublicationCoordinator: ObservableObject {
             }
             let target = state.serverRevision + (state.isPending ? 1 : 0)
             guard state.ownerID == value.account, value.sourceRevision == target,
-                  let store = session.store,
-                  value.trackHash == HikingLocalPublication.digest(try store.segments(for: record.id)) else {
+                  let store = session.store else {
                 try review("轨迹或活动版本已变化，请重新预览。")
+                return
+            }
+            let lines = try store.segments(for: record.id)
+            guard value.trackHash == HikingLocalPublication.digest(lines) else {
+                try review("轨迹或活动版本已变化，请重新预览。")
+                return
+            }
+            if value.phase == .waitingSync, let input = value.input, input.destinationId == nil {
+                // Match only the visible track. A transport failure leaves the intent queued.
+                let match = try await HikingQuickPublication.candidate(api: api, path: PublicationPath(lines), input: input)
+                guard active() else { return }
+                guard let match, value.bindDestination(match) else {
+                    value.needsDestination = true
+                    try review("未找到明确匹配的地点，请选择所属地点后发布。")
+                    return
+                }
+                let files = HikingRoutePublicationFiles(accountID: value.account, activityID: id)
+                if var draft = try files.read(), draft.input == input, let resolved = value.input {
+                    draft.input = resolved
+                    try files.write(draft)
+                }
+                try persist(value)
+                // Re-read the activity after the network hop before signing anything.
+                // A bound destination skips this branch on the second pass.
+                guard active() else { return }
+                try await advance(value, api: api, cloud: cloud, session: session, run: run)
                 return
             }
             if let registered {

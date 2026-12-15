@@ -33,7 +33,7 @@ extension HikingTrackStore {
             .appendingPathComponent(thumbnail ? "preview.jpg" : "original")
     }
 
-    func appendUnlocatedPhoto(_ id: UUID, hike: String) throws {
+    func appendUnlocatedPhoto(_ id: UUID, hike: String, capture: HikingPhotoCapture? = nil) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             var active = false
@@ -48,6 +48,7 @@ extension HikingTrackStore {
                 ON CONFLICT(hike) DO UPDATE SET payload=excluded.payload
                 """, [.text(hike), .text(payload)])
             try registerAlbumPhotos(album.photoIDs, hike: hike)
+            try recordCapture(capture, hike: hike, photoID: id.uuidString)
             try execute("COMMIT")
         } catch {
             try? execute("ROLLBACK")

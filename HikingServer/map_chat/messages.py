@@ -235,6 +235,9 @@ def remove(message, state="withdrawn"):
     Media.objects.filter(message=message).exclude(state="rejected").update(
         state="cancelled", phase="purge", generation=F("generation") + 1, expires_at=now()
     )
+    if state != "expired" and (message.extension or {}).get("outing"):
+        from hiking_plans.models import OutingInvite
+        OutingInvite.objects.filter(uuid=message.uuid, room=message.room, state="pending").update(state="revoked")
     message.state = state
     message.removed_at = now()
     message.version += 1
@@ -309,6 +312,8 @@ def _project(message, user, targets, attachments, reactions, cutoffs, identities
     )
     if mine:
         result["client_message_id"] = str(message.client_message_id)
+    if (message.extension or {}).get("outing"):
+        result["outing"] = True
     if message.body:
         result["body"] = message.body
     if message.topic_place_id:
@@ -383,19 +388,7 @@ def receipt(message, user):
     return result
 
 
-def send(request, body, room):
-    user = request.user
-    old = Message.objects.filter(author__user=user, client_message_id=body["client_message_id"]).first()
-    if old:
-        if old.room_id != room.pk or old.request_hash != request.im_digest:
-            fail("CLIENT_ID_CONFLICT", 409)
-        return receipt(old, user)
-    if request.im_replay:
-        fail("RECEIPT_EXPIRED", 410)
-    from .core import validate_write
-
-    validate_write(room, user)
-    validate_body(body)
+def check_send_limits(user, room, body):
     if not settings.IM_TEXT_ENABLED:
         fail("ROOM_READ_ONLY", 403)
     if body.get("body"):
@@ -411,6 +404,22 @@ def send(request, body, room):
         or ("media_id" in body and sent.filter(kind__in=["image", "image_text"]).count() >= 3)
     ):
         fail("RATE_LIMITED", 429, retry_after=10)
+
+
+def send(request, body, room):
+    user = request.user
+    old = Message.objects.filter(author__user=user, client_message_id=body["client_message_id"]).first()
+    if old:
+        if old.room_id != room.pk or old.request_hash != request.im_digest:
+            fail("CLIENT_ID_CONFLICT", 409)
+        return receipt(old, user)
+    if request.im_replay:
+        fail("RECEIPT_EXPIRED", 410)
+    from .core import validate_write
+
+    validate_write(room, user)
+    validate_body(body)
+    check_send_limits(user, room, body)
     reply = topic = None
     if "reply_to_id" in body:
         reply = visible_messages(room, user).filter(uuid=body["reply_to_id"]).first()

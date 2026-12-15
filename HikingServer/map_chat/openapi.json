@@ -5525,6 +5525,9 @@
           "kind": {
             "type": "string"
           },
+          "outing": {
+            "type": "boolean"
+          },
           "schema_version": {
             "type": "integer",
             "minimum": 0

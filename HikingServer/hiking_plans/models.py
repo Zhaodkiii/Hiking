@@ -178,11 +178,16 @@ class OutingInvite(models.Model):
     target = models.ForeignKey(Outing, null=True, on_delete=models.SET_NULL)
     destination = models.ForeignKey("hiking_routes.Destination", on_delete=models.CASCADE)
     day = models.DateField()
-    departure = models.TimeField()
+    departure = models.TimeField(null=True)
+    room = models.ForeignKey("map_chat.Room", null=True, on_delete=models.CASCADE)
     plan = models.ForeignKey(Plan, null=True, on_delete=models.CASCADE)
     itinerary_revision = models.PositiveBigIntegerField(null=True)
     state = models.CharField(max_length=12, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        indexes = [models.Index(fields=["recipient", "state", "day"])]
+        indexes = [
+            models.Index(fields=["recipient", "state", "day"]),
+            models.Index(fields=["destination", "state", "day"], name="outing_dest_state_day"),
+            models.Index(fields=["sender", "state", "day"], name="outing_sender_state_day"),
+        ]

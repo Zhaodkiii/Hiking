@@ -9,6 +9,7 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
     nonisolated private final class TestLocations: CLLocationManager {
         var permission = CLAuthorizationStatus.authorizedWhenInUse
         override var authorizationStatus: CLAuthorizationStatus { permission }
+        override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
     }
@@ -98,6 +99,63 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertFalse(restored.consumeLaunchRecovery())
         let checkpoint = try XCTUnwrap(restored.recoveredCheckpoint)
         XCTAssertEqual(restored.finish()?.endedAt, checkpoint)
+    }
+
+    @MainActor func testFinishDirectlyFromRecordingDrainsWriterAndCommitsOnce() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory, backgroundWrites: true)
+        session.start()
+        let id = try XCTUnwrap(session.store?.unfinished()?.id)
+        let now = Date()
+        for i in 0..<2 {
+            let fix = CLLocation(coordinate: .init(latitude: 32 + Double(i) * 0.00006, longitude: 119),
+                                 altitude: 10, horizontalAccuracy: 2, verticalAccuracy: 3,
+                                 timestamp: now.addingTimeInterval(Double(i)))
+            session.locationManager(manager, didUpdateLocations: [fix])
+        }
+        var syncCount = 0
+        session.activitySyncDidChange = { syncCount += 1 }
+        XCTAssertEqual(session.phase, .recording)
+        let saved = try XCTUnwrap(session.finish())
+        XCTAssertEqual(saved.id, id)
+        XCTAssertEqual(saved.pointCount, 2)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertNil(session.finish())
+        XCTAssertEqual(syncCount, 1)
+        let reopened = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        XCTAssertEqual(reopened.records.map(\.id), [id])
+        XCTAssertEqual(reopened.segments(for: saved).first?.count, 2)
+        XCTAssertNil(try reopened.store?.unfinished())
+        XCTAssertNil(try reopened.store?.review(for: id, draft: false))
+    }
+
+    @MainActor func testFinishWithoutTrackRetainsMarkerAndRetriesFailedCommit() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        session.start()
+        let store = try XCTUnwrap(session.store)
+        let id = try XCTUnwrap(store.unfinished()?.id)
+        try session.addWaypoint(title: "集合", note: "", symbol: "mappin",
+                                location: CLLocation(latitude: 31.8, longitude: 117.2), photo: nil)
+        try store.execute("CREATE TRIGGER block_end BEFORE UPDATE OF ended ON hike WHEN NEW.ended IS NOT NULL BEGIN SELECT RAISE(ABORT,'full'); END")
+        var syncCount = 0
+        session.activitySyncDidChange = { syncCount += 1 }
+        XCTAssertNil(session.finish())
+        XCTAssertEqual(session.phase, .paused)
+        XCTAssertEqual(session.pauseReason, .storageError)
+        XCTAssertEqual(try store.unfinished()?.id, id)
+        XCTAssertTrue(session.records.isEmpty)
+        XCTAssertEqual(syncCount, 0)
+        try store.execute("DROP TRIGGER block_end")
+        let saved = try XCTUnwrap(session.finish())
+        XCTAssertEqual(saved.id, id)
+        XCTAssertEqual(saved.pointCount, 0)
+        XCTAssertEqual(try store.waypoints(for: id).map(\.title), ["集合"])
+        XCTAssertEqual(syncCount, 1)
+        XCTAssertNil(try store.unfinished())
     }
 
     @MainActor func testPauseFlushesQueuedLocationsBeforeSaving() throws {
@@ -231,7 +289,9 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         session.livePhotoDidSave = { wakes += 1 }
         let photo = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
             .image { _ in }.jpegData(compressionQuality: 0.8))
-        try await session.saveUnlocatedPhoto(photo)
+        let shutter = try XCTUnwrap(session.photoCapture(at: .now))
+        XCTAssertNil(shutter.position)
+        try await session.saveUnlocatedPhoto(photo, capture: shutter)
         XCTAssertEqual(session.phase, .paused)
         XCTAssertTrue(session.waypoints.isEmpty)
         XCTAssertEqual(wakes, 1)
@@ -242,7 +302,66 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         let restored = try HikingTrackStore(directory: directory)
         XCTAssertEqual(try restored.album(for: record.id).photoIDs, [id])
         XCTAssertEqual(try restored.unclaimedPhotoCount(record.id), 1)
+        let metadata = try XCTUnwrap(restored.photoCaptures(hike: record.id)[id])
+        XCTAssertNil(metadata.position)
+        XCTAssertEqual(metadata.capturedAt.timeIntervalSince1970, shutter.capturedAt.timeIntervalSince1970, accuracy: 0.001)
+        restored.setCloudVisibility(owner: 17)
+        try restored.authorizePublicationSync(record.id, owner: 17)
+        let state = try XCTUnwrap(restored.syncActivityState(recordID: record.id))
+        let job = try restored.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: record.id)),
+                                                         directory: directory, track: directory.appendingPathComponent("track.gz"))
+        let sent = try XCTUnwrap(HikingPendingSnapshotRequest(job: job, trackFileID: nil).attachments.first)
+        XCTAssertNotNil(sent.captured_at)
+        XCTAssertNil(sent.segment_id)
+        XCTAssertNil(sent.offset_mm)
+        XCTAssertEqual(sent.client_file_uuid, id)
         XCTAssertTrue(try restored.waypoints(for: record.id).isEmpty)
+    }
+
+    @MainActor func testShutterUsesCommittedSegmentAndOffsetWhileGalleryKeepsUnknownOrigin() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        let store = try XCTUnwrap(session.store)
+        store.setCloudVisibility(owner: 17)
+        try store.activateSyncOwner(17, includeExisting: false)
+        session.start()
+        let start = Date()
+        func sample(_ lat: Double, _ seconds: TimeInterval) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: lat, longitude: 117), altitude: 0,
+                       horizontalAccuracy: 3, verticalAccuracy: 3, timestamp: start.addingTimeInterval(seconds))
+        }
+        let location = sample(31.00005, 1)
+        session.locationManager(manager, didUpdateLocations: [sample(31, 0), location])
+        let shutter = try XCTUnwrap(session.photoCapture(at: start.addingTimeInterval(1.1)))
+        let position = try XCTUnwrap(shutter.position)
+        XCTAssertEqual(position.offsetMM, 5560)
+        XCTAssertEqual(try store.trackSegmentIDs(recordID: shutter.hike), [position.segmentID])
+        XCTAssertNil(session.photoCapture(at: start.addingTimeInterval(10))?.position)
+        let bytes = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+            .image { _ in }.jpegData(compressionQuality: 0.8))
+        try session.addWaypoint(title: "途中拍摄", note: "", symbol: "camera.fill", location: location, photo: bytes, capture: shutter)
+        let cameraID = try XCTUnwrap(session.waypoints.first.flatMap { UUID(uuidString: $0.id) })
+        try session.addWaypoint(title: "相册选图", note: "", symbol: "mappin", location: location, photo: bytes)
+        session.pause()
+        let record = try XCTUnwrap(session.finish())
+        let captures = try store.photoCaptures(hike: record.id)
+        XCTAssertEqual(captures.count, 1)
+        XCTAssertEqual(captures[cameraID]?.position, position)
+        let state = try XCTUnwrap(store.syncActivityState(recordID: record.id))
+        let job = try store.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: record.id)),
+                                                     directory: directory, track: directory.appendingPathComponent("track.gz"))
+        let request = try HikingPendingSnapshotRequest(job: job, trackFileID: UUID())
+        let camera = try XCTUnwrap(request.attachments.first { $0.attachment_id == cameraID })
+        XCTAssertEqual(camera.waypoint_id, cameraID)
+        XCTAssertEqual(camera.segment_id, position.segmentID)
+        XCTAssertEqual(camera.offset_mm, 5560)
+        XCTAssertNotNil(camera.captured_at)
+        let gallery = try XCTUnwrap(request.attachments.first { $0.attachment_id != cameraID })
+        XCTAssertNil(gallery.captured_at)
+        XCTAssertNil(gallery.segment_id)
+        XCTAssertNil(gallery.offset_mm)
     }
 
     @MainActor func testWaypointRecoveryPhotosAndDeletion() throws {

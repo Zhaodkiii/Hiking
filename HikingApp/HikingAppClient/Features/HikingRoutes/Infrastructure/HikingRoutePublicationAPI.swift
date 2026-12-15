@@ -72,6 +72,7 @@ extension DestinationAPI {
             includeGpxWaypoints: activity == nil ? input.includeGPXWaypoints : nil,
             trimStartM: input.trimStartM,
             trimEndM: input.trimEndM,
+            confirmedUnlocatedPhotoIds: input.confirmedUnlocatedPhotoIds,
             routeId: published?.routeID,
             expectedVersionId: published?.versionID
         )
@@ -112,6 +113,7 @@ private struct PublicationPreviewRequest: Encodable {
     let includeGpxWaypoints: Bool?
     let trimStartM: Int?
     let trimEndM: Int?
+    let confirmedUnlocatedPhotoIds: [String]?
     let routeId: String?
     let expectedVersionId: String?
 }

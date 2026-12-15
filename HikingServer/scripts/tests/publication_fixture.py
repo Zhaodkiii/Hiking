@@ -3,6 +3,7 @@
 Loopback-only iOS acceptance fixture. Uses in-memory Django, OSS and broker.
 Pass the generated values to HikingRoutePublicationEndToEndTests. No live data.
 """
+import base64
 import json
 import os
 import sys
@@ -73,6 +74,33 @@ def benchmark(fixture):
             published.append((end - after) * 1000)
     for label, samples in [("accept", accepted), ("ready_to_publish", published)]:
         print(f"{label} N={len(samples)} p95_ms={sorted(samples)[94]:.2f}")
+
+
+def offline_versions(fixture):
+    """Provide a second, independent route to exercise interrupted offline updates."""
+    from hiking_routes.models import RouteVersionFile
+
+    gpx = ('<gpx><wpt lat="27" lon="114.002"><name>步道</name></wpt><trk>'
+           '<trkseg><trkpt lon="114" lat="27"/><trkpt lon="114.005" lat="27"/></trkseg>'
+           '<trkseg><trkpt lon="114.01" lat="27"/><trkpt lon="114.02" lat="27"/></trkseg>'
+           '</trk></gpx>')
+    first = fixture.data(fixture.publish(fixture.data(fixture.preview(gpx=gpx), 201)), 201)
+    next_preview = fixture.data(fixture.preview(
+        gpx=gpx.replace("114.02", "114.03"), route_id=first["id"], expected_version_id=first["version_id"],
+    ), 201)
+    second = fixture.data(fixture.publish(next_preview), 201)
+    keys = {row.final_key: str(row.uuid) for row in RouteVersionFile.objects.filter(version__route__uuid=first["id"])}
+    data = {uid: base64.b64encode(fixture.storage.objects[key]).decode() for key, uid in keys.items()}
+    sign = fixture.storage.sign_url
+
+    def offline_link(method, key, ttl, **options):
+        if method == "GET" and key in keys:
+            return f"https://hk23-fixture.aliyuncs.com/{keys[key]}"
+        return sign(method, key, ttl, **options)
+
+    fixture.storage.sign_url = offline_link
+    return {"HIKING_ROUTES_E2E_V1": first["version_id"], "HIKING_ROUTES_E2E_V2": second["version_id"],
+            "HK23_OFFLINE_OBJECTS": json.dumps(data)}
 
 
 def main(output):
@@ -170,6 +198,7 @@ def main(output):
             "HIKING_ROUTES_E2E_DESTINATION": str(fixture.destination.uuid),
             "HIKING_ROUTES_E2E_SNAPSHOT": str(snapshot),
             "HIKING_ROUTES_E2E_PREVIEW": json.dumps(preview),
+            **offline_versions(fixture),
         }
         with os.fdopen(os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as fp:
             json.dump(payload, fp)
@@ -191,9 +220,10 @@ def main(output):
                         for op in (reads, writes):
                             assert not any(call.args[0].endswith(".jpg") for call in op.call_args_list)
                     job.refresh_from_db()
-                    assert RouteVersion.objects.count() == int(job.state == "published")
+                    versions = RouteVersion.objects.exclude(route__versions__uuid=payload["HIKING_ROUTES_E2E_V1"])
+                    assert versions.count() == int(job.state == "published")
                     if job.state == "published":
-                        version = RouteVersion.objects.get()
+                        version = versions.get()
                         assert version.offline_files.filter(role="photo").count() == 8
                         assert version.offline_files.filter(role="thumbnail").count() == 8
                         assert job.progress["ready_public_photos"] == 8

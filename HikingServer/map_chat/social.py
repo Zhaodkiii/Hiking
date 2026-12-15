@@ -304,6 +304,8 @@ def handle(op, request, body, **kwargs):
             bump_visibility(target)
         item, new = model.objects.get_or_create(actor=user, target=target)
         if new:
+            from hiking_plans.direct_pairs import disconnect
+            transaction.on_commit(lambda: disconnect(user, target))
             bump_visibility(user)
         return relation_item(item, user)
     outing_id = None
@@ -334,6 +336,8 @@ def handle(op, request, body, **kwargs):
             ),
         )[0]
         author_for(room, user)
+        if outing_id:
+            caches["map_chat"].set(f"outing-thread:{user.pk}:{room.uuid}", outing_id, 86400)
         return detail(get_room(user, room.uuid), user)
     if not prefs(target).allow_requests or pair.friend_state == "friends":
         fail("CONTACT_UNAVAILABLE", 403)

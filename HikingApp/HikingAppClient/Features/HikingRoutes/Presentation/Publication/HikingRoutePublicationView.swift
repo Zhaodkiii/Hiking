@@ -19,6 +19,8 @@ struct HikingRoutePublicationView: View {
   @State private var loadedAccount: Int64?
   @State private var activity: HikingCloudActivityRevision?
   @State private var local: HikingLocalPublication?
+  @State private var unlocated: [HikingPublicationPhotoChoice] = []
+  @State private var confirmPhotos = false
   @State private var confirmAfterUpload = false
   @State private var reopeningKey: UUID?
   @ObservedObject private var queue = HikingPublicationCoordinator.shared
@@ -208,6 +210,26 @@ struct HikingRoutePublicationView: View {
     } message: {
       Text(uploadConfirmation)
     }
+    .confirmationDialog("有 \(unlocated.count) 张照片没有定位", isPresented: $confirmPhotos, titleVisibility: .visible) {
+      Button("保留裁剪，确认随线路公开这些照片") {
+        draft.input.confirmedUnlocatedPhotoIds = unlocated.map { $0.id.uuidString.lowercased() }.sorted()
+        Task { await prepare() }
+      }
+      Button("取消隐藏，预览完整线路") {
+        draft.input.trimStartM = 0
+        draft.input.trimEndM = 0
+        draft.input.confirmedUnlocatedPhotoIds = nil
+        if automaticDestination && draft.published == nil {
+          draft.input.destinationId = nil
+          draft.input.destinationName = nil
+          draft.input.destinationRevision = nil
+        }
+        Task { await prepare() }
+      }
+      Button("返回核对", role: .cancel) {}
+    } message: {
+      Text("这些照片可能拍于隐藏路段，画面可能暴露位置。选择后会自动更新预览，尚不会发布。")
+    }
     .confirmationDialog("下架这条线路？", isPresented: $confirmWithdraw, titleVisibility: .visible) {
       Button("下架线路", role: .destructive) { Task { await withdraw() } }
       Button("取消", role: .cancel) {}
@@ -252,6 +274,18 @@ struct HikingRoutePublicationView: View {
         }
       } else {
         previewSection
+        if !unlocated.isEmpty {
+          Section("请核对 \(unlocated.count) 张无定位照片") {
+            Text("无法判断这些照片是否拍于隐藏路段，请检查画面是否会暴露位置。")
+            ScrollView(.horizontal) {
+              LazyHStack {
+                ForEach(unlocated) { photo in
+                  HikingPublicationPhotoRow(choice: photo, title: "无定位照片", imageOnly: true)
+                }
+              }
+            }
+          }
+        }
         Section {
           entry(.details, "线路信息", "pencil", detailsLabel)
           entry(.destination, "所属地点", "mappin.and.ellipse", draft.input.destinationName ?? "请选择")
@@ -305,6 +339,8 @@ struct HikingRoutePublicationView: View {
         Button {
           if sourceError != nil, initialSource.record != nil {
             Task { await loadActivity(); await prepare() }
+          } else if !unlocated.isEmpty {
+            confirmPhotos = true
           } else if canPublish, let preview {
             if let record = initialSource.record {
               if let cloud, cloud.activityState(for: record)?.trackFileID != nil,
@@ -336,7 +372,8 @@ struct HikingRoutePublicationView: View {
                 canPublish
                   ? (editing ? "公开发布新版" : "公开发布")
                   : sourceError != nil && initialSource.record != nil ? "重新读取活动"
-                  : draft.input.destinationId == nil ? "选择所属地点" : !validInput ? "补充线路信息" : "重新生成预览")
+                  : !unlocated.isEmpty ? "核对无定位照片"
+                  : draft.input.destinationId == nil ? "选择所属地点" : !validInput ? "补充线路信息" : "重试")
             }
           }.font(.headline).frame(maxWidth: .infinity, minHeight: 36)
         }.buttonStyle(.glassProminent).controlSize(.large)
@@ -421,11 +458,9 @@ struct HikingRoutePublicationView: View {
     actionError = nil
     defer { previewing = false }
     if path.lines.isEmpty { path = PublicationPath(sourceLines) }
-    if draft.input.trimStartM == nil && draft.input.trimEndM == nil {
-      let crop = path.defaultCrop
-      draft.input.trimStartM = crop
-      draft.input.trimEndM = crop
-    }
+    unlocated = []
+    if draft.input.trimStartM == nil { draft.input.trimStartM = 0 }
+    if draft.input.trimEndM == nil { draft.input.trimEndM = 0 }
     if draft.input.destinationId == nil {
       let lines = path.cropped(start: draft.input.trimStartM ?? 0, end: draft.input.trimEndM ?? 0)
       let candidates = try? await api.candidates(segments: HikingGeometry.preview(lines).lines)
@@ -443,6 +478,13 @@ struct HikingRoutePublicationView: View {
       }
     }
     guard validInput, let id = draft.input.destinationId else { return }
+    if let local {
+      let photos = local.unlocatedPhotos(for: draft.input, activity: activity)
+      if !photos.isEmpty && photos.map({ $0.id.uuidString.lowercased() }).sorted() != draft.input.confirmedUnlocatedPhotoIds {
+        unlocated = photos
+        return
+      }
+    }
     let snapshot = draft.input
     do {
       let value: HikingRoutePublicationPreview
@@ -650,6 +692,8 @@ struct HikingRoutePublicationView: View {
           let id = UUID(uuidString: record.id), let cloud, !isLoadingSource else { return }
     isLoadingSource = true
     defer { isLoadingSource = false }
+    unlocated = []
+    draft.input.confirmedUnlocatedPhotoIds = nil
     activity = nil
     local = nil
     path = PublicationPath([])
@@ -851,8 +895,9 @@ struct HikingRoutePublicationView: View {
       "单次活动最多可发布 1000 个标记点和 1000 张照片，完整记录已保留在本机。"
     case DestinationAPIError.http(422, "INVALID_ROUTE_WAYPOINT"):
       "部分标记点距离轨迹过远，请返回记录核对位置。"
-    case DestinationAPIError.http(422, "ROUTE_PHOTO_POSITION_REQUIRED"):
-      "有照片没有位置信息，无法判断是否位于隐藏路段。请核对照片或将两端隐藏距离调为 0 后重新预览。"
+    case DestinationAPIError.http(422, "ROUTE_PHOTO_POSITION_REQUIRED"),
+         DestinationAPIError.http(422, "ROUTE_PHOTO_CONFIRMATION_MISMATCH"):
+      "照片位置已变化，请重新读取活动并核对无定位照片。"
     case DestinationAPIError.http(422, "TRIM_REMOVES_ROUTE"):
       "裁剪后没有剩余轨迹，请减少移除的米数。"
     case DestinationAPIError.http(422, "GPX_TOO_MANY_WAYPOINTS"):

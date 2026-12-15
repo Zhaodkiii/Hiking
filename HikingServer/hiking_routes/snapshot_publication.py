@@ -21,13 +21,11 @@ from . import publication as pub
 from . import publication_jobs as jobs
 from .geo_store import PreparedRouteGeometry
 from .models import RoutePublicationJob, RoutePublicationRequest
-from .serializers import PublishRouteInput
+from .publication_inputs import PublicationSourceInput
 from .services import fingerprint, visible_destinations
 
 
-class SnapshotPublicationInput(PublishRouteInput):
-    segments = None
-    reason = None
+class SnapshotPublicationInput(PublicationSourceInput):
     activity_id = serializers.UUIDField()
     snapshot_id = serializers.UUIDField()
     destination_revision = serializers.IntegerField(min_value=0, required=False)
@@ -67,6 +65,8 @@ def confirmation_hash(values, manifest, payload):
     for item in sorted(payload["photos"], key=lambda row: row["id"].lower()):
         uid = item["id"].lower()
         fields.extend((uid, (item.get("waypoint_id") or "").lower(), hashes[uid]))
+    if approved := values.get("confirmed_unlocated_photo_ids"):
+        fields.extend(("unlocated", len(approved), *sorted(str(uid).lower() for uid in approved)))
     result = hashlib.sha256()
     for item in fields:
         data = unicodedata.normalize("NFC", str(item) if item is not None else "").encode()
@@ -79,6 +79,8 @@ def accept_snapshot(owner, values, key):
     _lock_owner(owner)
     digest = fingerprint(key)
     body = {k: str(v) if k.endswith("_id") else v for k, v in values.items()}
+    if not body.get("confirmed_unlocated_photo_ids"):
+        body.pop("confirmed_unlocated_photo_ids", None)
     request_hash = fingerprint(body)
     alias = RoutePublicationRequest.objects.filter(owner=owner, key_digest=digest).first()
     if alias:
@@ -97,6 +99,7 @@ def accept_snapshot(owner, values, key):
         raise APIError("SNAPSHOT_NOT_FOUND", status_code=404)
     if not snapshot.manifest.get("track") or snapshot.manifest["revision"]["status"] != "finished":
         raise APIError("FINISHED_TRACK_REQUIRED", status_code=422)
+    pub.validate_photo_confirmation(snapshot.manifest, values)
     previous = RoutePublicationJob.objects.filter(owner=owner, activity=activity)
     for job in previous.filter(snapshot=snapshot).exclude(state__in=["needs_review", "cancelled"]):
         if job.confirmation.get("request_hash") == request_hash:

@@ -69,7 +69,24 @@ def _photo_ranges(parts):
     return ranges
 
 
-def _activity_photos(manifest, waypoints, retained, original):
+def validate_photo_confirmation(manifest, values):
+    """Only unlocated standalone attachments require the author's explicit consent."""
+    approved = set(values.get("confirmed_unlocated_photo_ids", ()))
+    required = set()
+    if values.get("trim_start_m") or values.get("trim_end_m"):
+        required = {
+            item["attachment_id"] for item in manifest.get("attachments", [])
+            if not item.get("waypoint_id") and item["role"] in ("activity_photo", "review_photo")
+            and item.get("segment_id") is None and item.get("offset_mm") is None
+        }
+    if required and not approved:
+        raise APIError("ROUTE_PHOTO_POSITION_REQUIRED", status_code=422)
+    if approved != required:
+        raise APIError("ROUTE_PHOTO_CONFIRMATION_MISMATCH", status_code=422)
+    return approved
+
+
+def _activity_photos(manifest, waypoints, retained, original, approved):
     included = {point["id"]: point["distance_from_start_m"] for point in waypoints}
     cropped = retained is not original
     visible = _photo_ranges(retained)
@@ -88,11 +105,11 @@ def _activity_photos(manifest, waypoints, retained, original):
         else:
             segment, offset = item.get("segment_id"), item.get("offset_mm")
             located = type(offset) is int and any(a <= offset <= b for a, b, _ in source.get(segment, ()))
-            if cropped and not located:
+            if cropped and not located and identifier not in approved:
                 raise APIError("ROUTE_PHOTO_POSITION_REQUIRED", status_code=422)
             along = next((base + offset - a for a, b, base in visible.get(segment, ())
                           if a <= offset <= b), None) if located else None
-            if cropped and along is None:
+            if cropped and located and along is None:
                 continue
         order = (along is None, along, item.get("captured_at") or "~", item.get("sort_order", 0), identifier)
         ordered.append((order, {"id": identifier, "waypoint_id": waypoint, "source_file_id": item["file_id"]}))
@@ -129,8 +146,10 @@ def preview_fields(owner, values):
     source = None
     waypoints = []
     photos = []
+    approved = set()
     if "activity_id" in values:
         source = _activity_source(owner, values["activity_id"], values["source_revision"])
+        approved = validate_photo_confirmation(source.manifest, values)
         upload = source.track_upload
         if (upload.owner_id != owner.pk or upload.activity_id != source.activity_id
                 or upload.purpose != HikingUploadSession.Purpose.TRACK or not upload.file_id
@@ -154,7 +173,7 @@ def preview_fields(owner, values):
                     raise APIError("INVALID_ROUTE_WAYPOINT", status_code=422)
                 continue
             waypoints.append(waypoint)
-        photos, hidden = _activity_photos(source.manifest, waypoints, retained, original)
+        photos, hidden = _activity_photos(source.manifest, waypoints, retained, original, approved)
         if hidden or len(points) != len(waypoints):
             warnings.append(f"已隐藏裁剪范围外的 {len(points) - len(waypoints)} 个标记点和 {hidden} 张照片")
     elif waypoints and (values["trim_start_m"] or values["trim_end_m"]):
@@ -165,6 +184,7 @@ def preview_fields(owner, values):
         "route_uuid": route_uuid, "expected_version_uuid": expected, "source_revision": source,
         "payload": {
             **{field: values[field] for field in _FIELDS},
+            "_confirmed_unlocated_photo_ids": sorted(approved),
             "ascent_m": values["ascent_m"], "expected_status": expected_status,
             "_schema": 1, "_trim": [values["trim_start_m"], values["trim_end_m"]],
             "distance_m": round(Track(geometry["coordinates"]).total_m),

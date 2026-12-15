@@ -66,6 +66,13 @@ extension HikingTrackStore {
         for (marker, frozen) in zip(markers, waypoints) where marker.photoURL != nil && !photoMarkers.contains(frozen.waypoint_id) {
             attachments.append(frozenAttachment(frozen.waypoint_id, role: "waypoint_photo", waypoint: frozen.waypoint_id, order: 0, state: state))
         }
+        let captures = try photoCaptures(hike: id)
+        for index in attachments.indices {
+            guard let capture = captures[attachments[index].id] else { continue }
+            attachments[index].capturedAt = timestamp.string(from: capture.capturedAt)
+            attachments[index].segmentID = capture.position?.segmentID
+            attachments[index].offsetMM = capture.position?.offsetMM
+        }
         let transfers = Dictionary(uniqueKeysWithValues: try photoTransfers(owner: state.ownerID, activity: id).map { ($0.id, $0) })
         let ready = transfers.compactMapValues(\.remoteID)
         for index in attachments.indices {

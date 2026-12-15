@@ -152,3 +152,87 @@ class OutingTests(TestCase):
             data = dict(id=inv["id"]) if action == "revoke" else dict(id=own, revision=1)
             self.write(self.host_api, "post", f"outings/{action}/", data)
             self.write(self.member_api, "post", "outings/accept/", dict(id=inv["id"]), 409)
+
+    def direct_invite(self, client, uid):
+        token = self.write(client, "post", "outings/contact/", dict(id=uid))["token"]
+        room = self.write(client, "post", "map-chat/direct/", dict(contact_token=token))["room_id"]
+        data = dict(id=uid, revision=1, room_id=room)
+        item = self.write(client, "post", "outings/invite/", data)
+        return room, item["id"]
+
+    def test_chat_pair(self):
+        from map_chat.models import Message
+        from .models import Plan
+        uid = self.register(self.member_api)
+        room, inv = self.direct_invite(self.host_api, uid)
+        path = "outings/chat/?room_id="+room
+        self.get(self.other_api, path, 404)
+        self.assertTrue(self.get(self.member_api, path)["cards"][0]["incoming"])
+        self.assertEqual(self.calendar(self.host_api)["days"][0]["count"], 1)
+        self.write(self.host_api, "post", "outings/accept/", dict(id=inv), 409)
+        self.write(self.member_api, "post", "outings/accept/", dict(id=inv))
+        self.assertFalse(Plan.objects.exists())
+        self.assertEqual(Message.objects.get(uuid=inv).version, 3)
+        self.assertEqual(self.get(self.host_api, path)["cards"][0]["state"], "accepted")
+        self.assertEqual(self.calendar(self.host_api)["days"][0]["my_pair"]["room_id"], room)
+        self.assertEqual(self.calendar(self.other_api)["days"][0]["count"], 2)
+        self.assertIsNone(self.calendar(self.other_api)["days"][0]["my_pair"])
+        self.assertFalse(self.calendar(self.other_api)["people"])
+        self.write(self.member_api, "post", "outings/leave/", dict(id=inv))
+        self.assertEqual(self.calendar(self.other_api)["people"][0]["id"], uid)
+
+    def test_unscheduled_pair_and_reverse(self):
+        from map_chat.models import Message
+        from .models import OutingInvite
+        day = str(today()+timedelta(days=3))
+        data = dict(day=day, destination_id=str(self.place.uuid), visible=True, invites=True)
+        me, peer = [self.write(c, "post", "outings/solo/", data)["id"] for c in (self.host_api, self.member_api)]
+        room, inv = self.direct_invite(self.host_api, peer)
+        self.assertEqual(self.direct_invite(self.member_api, me), (room, inv))
+        self.assertEqual(Message.objects.count(), 1)
+        self.write(self.member_api, "post", "outings/solo/", dict(data, id=peer, revision=1))
+        self.assertEqual(Outing.objects.get(uuid=peer).revision, 1)
+        self.write(self.member_api, "post", "outings/solo/", dict(data, id=peer, revision=1, note="test"))
+        self.write(self.member_api, "post", "outings/accept/", dict(id=inv))
+        self.assertIsNone(OutingInvite.objects.get(uuid=inv).departure)
+        self.assertEqual(self.calendar(self.host_api)["days"][0]["count"], 2)
+        self.write(self.member_api, "post", "outings/accept/", dict(id=inv), 409)
+        self.write(self.host_api, "post", "outings/cancel/", dict(id=me, revision=1), 409)
+
+    def test_direct_card_terminal(self):
+        uid = self.register(self.member_api)
+        for action, client in (("decline", self.member_api), ("revoke", self.host_api)):
+            room, inv = self.direct_invite(self.host_api, uid)
+            self.write(client, "post", "outings/"+action+"/", dict(id=inv))
+            self.write(self.member_api, "post", "outings/accept/", dict(id=inv), 409)
+        room, inv = self.direct_invite(self.host_api, uid)
+        self.register(self.member_api, id=uid, revision=1, visible=False)
+        self.write(self.member_api, "post", "outings/accept/", dict(id=inv), 409)
+
+    def test_pair_conflict_and_events(self):
+        uid = self.register(self.member_api)
+        room, invite = self.direct_invite(self.host_api, uid)
+        other, second = self.direct_invite(self.other_api, uid)
+        self.write(self.member_api, "post", "outings/accept/", dict(id=invite))
+        self.assertEqual(self.get(self.other_api, "outings/chat/?room_id="+other)["cards"][0]["state"], "expired")
+        self.write(self.member_api, "post", "outings/accept/", dict(id=second), 409)
+        history = self.get(self.host_api, f"map-chat/rooms/{room}/messages/?limit=50")
+        self.assertTrue(history["items"][0]["outing"])
+        self.assertEqual(history["items"][0]["id"], invite)
+        self.assertIn("已组成两人小队", history["items"][0]["body"])
+        revision = history["visibility_revision"]
+        events = self.get(self.host_api, f"map-chat/rooms/{room}/events/?after=1&visibility_revision={revision}")
+        self.assertEqual(events["events"][-1]["kind"], "message.updated")
+
+    def test_pair_wrong_recipient_and_block(self):
+        from .direct_pairs import disconnect
+        uid = self.register(self.member_api)
+        other = self.register(self.other_api)
+        room, invite = self.direct_invite(self.host_api, uid)
+        self.write(self.host_api, "post", "outings/invite/", dict(id=other, room_id=room, revision=1), 409)
+        self.write(self.other_api, "post", "outings/accept/", dict(id=invite), 404)
+        PlanBlock.objects.create(blocker=self.reader, blocked=self.host)
+        self.write(self.member_api, "post", "outings/accept/", dict(id=invite), 409)
+        disconnect(self.reader, self.host)
+        PlanBlock.objects.all().delete()
+        self.write(self.member_api, "post", "outings/accept/", dict(id=invite), 409)

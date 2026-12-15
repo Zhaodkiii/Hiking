@@ -47,10 +47,14 @@ struct OutingInboxView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(item.incoming ? "\(item.name) 邀请你同行" : "已邀请 \(item.name)").font(.headline)
                     Text(item.destination + " · " + item.title)
-                    Label(item.day + "  " + item.departure.prefix(5), systemImage: "calendar")
-                    Label(item.route.flatMap { $0.isEmpty ? nil : $0 } ?? "线路待定", systemImage: "map")
+                    Label(item.day + "  " + (item.departure.map { String($0.prefix(5)) } ?? "时间待定"), systemImage: "calendar")
+                    if let route = item.route, !route.isEmpty { Label(route, systemImage: "map") }
                     if let area = item.area { Label(area, systemImage: "mappin") }
-                    if item.state == "pending" && item.incoming {
+                    if let room = item.roomId {
+                        NavigationLink(item.state == "accepted" ? "两人小队 · 继续聊天" : "在私聊中查看邀请") {
+                            HikingChatConversation(roomID: room, invitationID: item.id)
+                        }
+                    } else if item.state == "pending" && item.incoming {
                         Text(item.pair == true ? "接受后将组成两人队伍。" : "接受后将直接加入该队伍。")
                             .foregroundStyle(.secondary).font(.footnote)
                         HStack {
@@ -107,12 +111,22 @@ struct OutingMyTrips: View {
     let api: DestinationAPI
     var firstOnly = false
     @State private var items: [OutingPerson] = []
+    @State private var pairs: [OutingInbox.Invitation] = []
     @State private var selected: OutingPerson?
     @State private var error: String?
     @State private var refresh = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(items.prefix(firstOnly ? 1 : items.count)) { item in
+            ForEach(pairs.prefix(firstOnly ? 1 : pairs.count)) { pair in
+                if let room = pair.roomId {
+                    NavigationLink {
+                        HikingChatConversation(roomID: room, invitationID: pair.id)
+                    } label: {
+                        Label(pair.destination + " · " + pair.day + " · 与" + pair.name + "同行", systemImage: "person.2.fill")
+                    }
+                }
+            }
+            ForEach(items.prefix(firstOnly ? (pairs.isEmpty ? 1 : 0) : items.count)) { item in
                 Button { selected = item } label: {
                     HStack {
                         Image(systemName: "person.crop.circle").font(.title2)
@@ -130,7 +144,9 @@ struct OutingMyTrips: View {
         }
         .task(id: "\(api.accountID ?? 0)-\(refresh)") {
             do {
-                items = try await api.outingInbox().people
+                let result = try await api.outingInbox()
+                items = result.people
+                pairs = result.invitations.filter { $0.roomId != nil && $0.state == "accepted" }
                 error = nil
             } catch { if !Task.isCancelled { self.error = outingError(error) } }
         }
