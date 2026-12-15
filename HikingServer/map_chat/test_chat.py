@@ -38,10 +38,6 @@ def public(body="山顶天气"):
     return dict(**text(body), presence_snapshot={"identity": "unknown"}, location={"state": "omitted"})
 
 
-def approve(image, text):
-    return True
-
-
 class Base:
     def setUp(self):
         self.assertIsInstance(caches["map_chat"], LocMemCache, "请使用 hiking_server.test_settings，避免清空共享 Redis")
@@ -218,7 +214,6 @@ class ChatTests(Base, TestCase):
         self.call("me/blocks/" + block["id"] + "/", method="delete")
         self.assertFalse(self.call("me/blocks/")["items"])
 
-    @override_settings(IM_REVIEWER="map_chat.test_chat.approve")
     @patch("map_chat.media.bucket")
     def test_image_upload_and_links(self, mock_bucket):
         oss = mock_bucket.return_value
@@ -233,15 +228,22 @@ class ChatTests(Base, TestCase):
         )
         command = public()
         command.update(kind="image_text", media_id=media["media_id"])
-        receipt = self.call(self.msg, command, status=202)
-        self.assertEqual(receipt["phase"], "awaiting_upload")
+        self.call(self.msg, command, status=409)
+        self.assertIsNone(Media.objects.get().message_id)
         self.assertFalse(self.call(self.msg)["items"])
         path = "media/" + media["media_id"] + "/"
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
         oss.get_object.return_value = BytesIO(data)
-        self.call(path + "complete/", dict(checksum=digest), status=202)
+        confirmed = self.call(path + "complete/", dict(checksum=digest), status=202)
+        self.assertEqual(confirmed["state"], "uploaded")
+        self.assertNotIn("message_id", confirmed)
+        self.assertFalse(self.call(path + "access/", dict(variant="display"))["available"])
+        receipt = self.call(self.msg, command, status=202)
+        self.assertEqual(receipt["phase"], "processing")
+        self.assertEqual(self.call(self.msg, command)["message_id"], receipt["message_id"])
+        self.call(self.msg, dict(command, client_message_id=uid()), status=409)
         item = Media.objects.get()
         process_media(item.pk, item.generation)
         self.assertEqual(self.call(path)["state"], "ready")
@@ -329,7 +331,6 @@ class ChatTests(Base, TestCase):
         with self.assertRaises(Failure):
             consume_ticket(ticket)
 
-    @override_settings(IM_REVIEWER="map_chat.test_chat.approve")
     @patch("map_chat.media.bucket")
     def test_partial_render_write_retry_then_cancel(self, mock_bucket):
         oss = mock_bucket.return_value
@@ -342,15 +343,15 @@ class ChatTests(Base, TestCase):
             self.r + "media/",
             dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest),
         )
-        receipt = self.call(
-            self.msg, dict(public(), kind="image_text", media_id=media["media_id"]), status=202
-        )
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
         oss.get_object.return_value = BytesIO(data)
         oss.put_object.side_effect = [None, OSError("network interruption")]
         self.call("media/" + media["media_id"] + "/complete/", dict(checksum=digest), status=202)
+        receipt = self.call(
+            self.msg, dict(public(), kind="image_text", media_id=media["media_id"]), status=202
+        )
         item = Media.objects.get()
         process_media(item.pk, item.generation)
         self.assertEqual(oss.delete_object.call_count, 2)

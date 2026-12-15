@@ -1,6 +1,5 @@
 import AVFoundation
 import Combine
-import ImageIO
 import MapKit
 import PhotosUI
 import SwiftUI
@@ -26,10 +25,29 @@ struct ChatComposer: View {
     @State private var showCamera = false
     @State private var showPin = false
     @State private var photo: PhotosPickerItem?
-    @State private var attachment: Data?
-    @State private var thumbnail: UIImage?
-    @State private var source = "album"
+    @State private var readingImage = false
+    private var attachment: ChatImageDraft? { runtime.imageDraft(for: room.id) }
+    private var hasImage: Bool { readingImage || photo != nil || attachment != nil }
+    private var canSendImage: Bool {
+        guard !busy, !readingImage, photo == nil, room.id == runtime.activeRoom?.id,
+              room.chatAllowsSend, allowImage else { return false }
+        return attachment?.canSend == true
+    }
+
+    private var attachmentStage: ChatAttachmentPreview.Stage {
+        guard !readingImage, photo == nil, let attachment else { return .preparing }
+        if attachment.offline { return .offline }
+        switch attachment.phase {
+        case .preparing: return .preparing
+        case .uploading: return .uploading(attachment.progress)
+        case .confirming: return .uploading(nil)
+        case .ready, .sending: return .uploaded
+        case .failed: return .failed(attachment.error ?? "请检查网络后重试")
+        }
+    }
+
     @State private var notice: String?
+    @State private var visible = false
     @State private var busy = false
     @State private var cameraDenied = false
     @FocusState private var focused: Bool
@@ -50,8 +68,7 @@ struct ChatComposer: View {
     }
 
     private func restoreFailedDraft() {
-        guard let body = failedText?.body, trimmed.isEmpty, !hasImage,
-              runtime.draft(for: room.id).isEmpty else { return }
+        guard let body = failedText?.body, text.isEmpty, !hasImage else { return }
         text = body
     }
 
@@ -109,9 +126,12 @@ struct ChatComposer: View {
                             in: RoundedRectangle(cornerRadius: 23))
                 .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
 
-                if hasImage {
+                if hasImage && !canSendImage {
+                    EmptyView()
+                } else if hasImage {
                     Button("发送") { submit() }
                         .labelStyle(.titleOnly)
+                        .foregroundStyle(canSendImage ? Color.white : Color.secondary)
                         .font(.body.weight(.semibold))
                         .buttonStyle(.borderedProminent)
                         .buttonBorderShape(.capsule)
@@ -143,12 +163,9 @@ struct ChatComposer: View {
             if reply != nil || hasImage || place != nil || presence != nil || preview != nil {
                 VStack(spacing: 5) { attachments }
                     .padding(8)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
             }
             controls
-            if let mapControls, hasImage && !editingMap {
-                HStack { Spacer(); mapControls }
-            }
             if showEmoji {
                 LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
                     ForEach(["👍","❤️","🙏","🥾","🏕️","⛰️","🌄","🧭","☀️","🌧️","❄️","💪","😂","😊","🤝","🎉","👏","👌","👋","🥳","🥶","😅","😮","🤔"], id: \.self) { emoji in
@@ -157,50 +174,56 @@ struct ChatComposer: View {
                 }
             }
         }
-        .disabled(busy)
+        .disabled(busy || attachment?.phase == .sending)
         .tint(HikingDiscoveryStyle.forest)
         .padding(.horizontal, mapControls?.recording == true ? 0 : 14)
         .padding(.top, mapControls == nil || editingMap ? 8 : 0)
         .padding(.bottom, focused || showEmoji ? 10 : 4)
         .background {
-            if mapControls == nil || editingMap && mapControls?.recording != true {
+            if mapControls?.recording == true && editingMap && hasImage {
+                RoundedRectangle(cornerRadius: 22).fill(.regularMaterial).padding(-8)
+            } else if mapControls == nil || editingMap && mapControls?.recording != true {
                 Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
         .onChange(of: editingMap, initial: true) { _, editing in mapControls?.composing = editing }
-        .onDisappear { mapControls?.composing = false }
+        .onDisappear { visible = false; mapControls?.composing = false }
         .onAppear {
+            visible = true
             restoreFailedDraft()
         }
         .onChange(of: failedText?.id) { restoreFailedDraft() }
         .onChange(of: focused) { _, value in if value { showEmoji = false } }
-        .onChange(of: reply?.id) { _, value in if value != nil { focused = true } }
+        .onChange(of: reply?.id) { _, value in if visible && value != nil { focused = true } }
         .onChange(of: mention) { _, value in
             if let value { text += "@\(value) "; mention = nil; focused = true }
         }
         .photosPicker(isPresented: $showAlbum, selection: $photo, matching: .images)
         .task(id: photo) {
             guard let selection = photo else { return }
-            busy = true
-            defer { busy = false; photo = nil }
+            readingImage = true
+            defer {
+                if photo == selection {
+                    readingImage = false
+                    photo = nil
+                }
+            }
             do {
                 guard let data = try await selection.loadTransferable(type: Data.self) else { throw ChatFailure.image }
-                let image = try await Self.makeThumbnail(data)
                 try Task.checkCancellation()
-                guard runtime.activeRoom?.id == room.id,
-                      runtime.activeRoom?.capabilities.contains("image") == true else { throw ChatFailure.permission }
-                attachment = data
-                thumbnail = UIImage(cgImage: image)
-                source = "album"
-            } catch { if !Task.isCancelled { notice = error.localizedDescription } }
+                guard photo == selection, runtime.activeRoom?.id == room.id,
+                      runtime.activeRoom?.capabilities.contains("image") == true else { return }
+                runtime.selectImage(data, source: "album", room: room, sendOnUpload: true)
+                focused = false
+            } catch {
+                if !Task.isCancelled { notice = error.localizedDescription }
+            }
         }
         .onChange(of: allowImage) { _, enabled in
             if !enabled {
                 showCamera = false
                 showAlbum = false
-                attachment = nil
-                thumbnail = nil
-                photo = nil
+                removeAttachment()
             }
         }
         .alert("需要相机权限", isPresented: $cameraDenied) {
@@ -218,9 +241,8 @@ struct ChatComposer: View {
                     notice = ChatFailure.image.localizedDescription
                     return
                 }
-                attachment = data
-                thumbnail = image
-                source = "camera"
+                runtime.selectImage(data, source: "camera", room: room, sendOnUpload: true)
+                focused = false
             }.ignoresSafeArea()
         }
         .sheet(isPresented: $showPin) {
@@ -238,12 +260,15 @@ struct ChatComposer: View {
             }
         }
         if hasImage {
-            HStack {
-                if let thumbnail {
-                    Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 64, height: 64)
-                        .clipShape(.rect(cornerRadius: 8))
-                }
-                chip("确认发送后上传", symbol: "photo") { attachment = nil; thumbnail = nil }
+            HStack(spacing: 4) {
+                ChatAttachmentPreview(image: photo == nil ? attachment?.preview : nil,
+                                      stage: attachmentStage, compact: mapControls != nil && !editingMap,
+                                      retry: {
+                                          if attachment?.record == nil { showAlbum = true }
+                                          else { runtime.retryImage(in: room.id) }
+                                      },
+                                      remove: removeAttachment)
+                if let mapControls, !editingMap { mapControls }
             }
         }
         if let place { chip("提到 " + place.name, symbol: "mappin") { self.place = nil } }
@@ -293,17 +318,10 @@ struct ChatComposer: View {
         }
     }
 
-    /// Generate only a small, oriented preview. The send queue encodes the upload
-    /// after the user confirms, so selecting a photo does not create a remote file.
-    @concurrent private static func makeThumbnail(_ data: Data) async throws -> CGImage {
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                        kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: 192]
-        guard let image = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(image) == 1,
-              let preview = CGImageSourceCreateThumbnailAtIndex(image, 0, options as CFDictionary)
-        else { throw ChatFailure.image }
-        return preview
+    private func removeAttachment() {
+        photo = nil
+        readingImage = false
+        runtime.removeImage(in: room.id)
     }
 
     private func locate(_ attach: Bool) {
@@ -320,7 +338,11 @@ struct ChatComposer: View {
     }
 
     private func submit(pin: ChatPin? = nil) {
-        guard !busy, room.id == runtime.activeRoom?.id else { return }
+        guard !busy, room.id == runtime.activeRoom?.id, room.chatAllowsSend else { return }
+        let draftID = attachment?.id
+        if hasImage {
+            guard canSendImage, draftID != nil, pin == nil else { return }
+        } else if pin == nil && trimmed.isEmpty { return }
         guard trimmed.count <= 500, trimmed.utf8.count <= 8192,
               trimmed.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count <= 8,
               !trimmed.contains("\0") else {
@@ -367,16 +389,13 @@ struct ChatComposer: View {
                 }
                 if let retry {
                     try await runtime.retry(retry)
-                } else if let attachment {
-                    guard allowImage else { throw ChatFailure.permission }
-                    try await runtime.sendImage(attachment, source: source, metadata: metadata)
+                } else if let draftID {
+                    try await runtime.sendPreparedImage(metadata: metadata, draftID: draftID)
                 } else {
                     try await runtime.send(metadata)
                 }
-                text = ""
+                if trimmed == (metadata.body ?? "") { text = "" }
                 reply = nil
-                attachment = nil
-                thumbnail = nil
                 preview = nil
                 presence = nil
                 place = nil

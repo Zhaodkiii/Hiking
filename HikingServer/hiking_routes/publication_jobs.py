@@ -80,6 +80,13 @@ def job_data(job):
         "seq": job.seq, "state": job.state, "progress": job.progress,
         "result": job.result,
         "error": _error_data(job),
+        # A missed scheduling deadline is distinct from an incomplete upload.
+        "processing_delayed": (
+            job.state in ("waiting_source", "waiting_media", "building")
+            and not job.error_code
+            and job.progress.get("uploaded", 0) >= job.progress.get("total", 0)
+            and job.next_at <= timezone.now() - timedelta(minutes=2)
+        ),
         "retry_after_s": retry,
     }
 

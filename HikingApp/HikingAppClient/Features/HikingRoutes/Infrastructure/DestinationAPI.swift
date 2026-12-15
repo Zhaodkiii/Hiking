@@ -195,6 +195,7 @@ struct DestinationAPI {
         guard let url = components.url else { throw DestinationAPIError.response }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
+        if path.hasPrefix("map-chat/") { request.setValue("2", forHTTPHeaderField: "X-IM-Media-Protocol") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             let encoder = JSONEncoder()

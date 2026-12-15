@@ -3,24 +3,38 @@ import Foundation
 extension ChatRuntime {
     func send(_ body: ChatSend) async throws {
         guard let room = activeRoom, room.capabilities.contains("send") else { throw ChatFailure.permission }
+        guard body.mediaId == nil, !["image", "image_text"].contains(body.kind),
+              imageDrafts[room.id] == nil else { throw ChatFailure.image }
         var command = body
         command.clientMessageId = command.clientMessageId.lowercased()
         try await queue(ChatJob(room: room.id, command: command), room: room, bytes: nil)
     }
 
-    func sendImage(_ data: Data, source: String = "album",
-                   metadata: ChatSend = ChatSend(clientMessageId: UUID().uuidString, kind: "image")) async throws {
-        guard let room = activeRoom, room.capabilities.contains("image"), room.capabilities.contains("send")
-        else { throw ChatFailure.permission }
-        let epoch = generation
-        let bytes = try await ChatMediaTransfer.jpeg(data)
-        guard epoch == generation, room.id == activeRoom?.id else { throw ChatFailure.stale }
-        let media = ChatAllocateMediaBody(clientMediaId: UUID().uuidString.lowercased(), mime: "image/jpeg",
-                                          bytes: bytes.count, sha256: ChatDatabase.fingerprint(bytes), source: source)
+    func sendPreparedImage(metadata: ChatSend, draftID: String) async throws {
+        guard let room = activeRoom, room.chatAllowsSend, room.capabilities.contains("image"),
+              let draft = imageDrafts[room.id], draft.id == draftID, draft.canSend, !imageOffline,
+              let id = draft.mediaID, metadata.pin == nil, metadata.sticker == nil else { throw ChatFailure.stale }
+        let caption = metadata.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard caption.count <= 500, caption.utf8.count <= 8192, !caption.contains("\0"),
+              caption.components(separatedBy: .newlines).count <= 8 else { throw ChatFailure.protocolMismatch }
         var command = metadata
         command.clientMessageId = command.clientMessageId.lowercased()
-        command.kind = command.body == nil ? "image" : "image_text"
-        try await queue(ChatJob(room: room.id, command: command, media: media), room: room, bytes: bytes)
+        command.mediaId = id
+        command.body = caption.isEmpty ? nil : caption
+        command.kind = caption.isEmpty ? "image" : "image_text"
+        draft.phase = .sending
+        do {
+            try await queue(ChatJob(room: room.id, command: command, imageDraftID: draft.id,
+                                    preview: draft.thumbnail), room: room, bytes: nil)
+            draft.cancel()
+            if imageDrafts[room.id] === draft { imageDrafts[room.id] = nil }
+        } catch {
+            draft.phase = .ready
+            if imageDrafts[room.id] === draft, draft.record?.expires ?? .distantPast <= Date() {
+                removeImage(in: room.id)
+            }
+            throw error
+        }
     }
 
     private func queue(_ original: ChatJob, room: ChatRoom, bytes: Data?) async throws {
@@ -65,6 +79,11 @@ extension ChatRuntime {
             }
             return
         }
+        if job.phase == "rejected" {
+            try await database.discard(job)
+            try await publish(room)
+            return
+        }
         job.phase = "cancel_requested"
         try await database.update(job)
         try await publish(room)
@@ -101,7 +120,7 @@ extension ChatRuntime {
     func resumeJobs() async {
         let epoch = generation
         guard let jobs = try? await store().jobs(), epoch == generation else { return }
-        for job in jobs where job.phase != "failed" && workers.count < 4 {
+        for job in jobs where !["failed", "rejected"].contains(job.phase) && workers.count < 4 {
             schedule(job, recovering: true)
         }
     }
@@ -141,18 +160,22 @@ extension ChatRuntime {
                     return
                 }
                 var receipt = checkReceipt ? try await lookup(job) : nil
-                var grant: ChatUpload?
                 if receipt == nil {
                     if checkReceipt {
                         // A missing receipt never authorizes replay into a revoked room.
                         let room: ChatRoom = try await api.get("rooms/\(job.room)/")
                         try job.verifyReplay(in: room, at: ChatWire.date(room.serverTime))
+                        if job.command.mediaId != nil, !room.capabilities.contains("image") || !room.chatAllowsSend {
+                            throw ChatFailure.permission
+                        }
                     }
-                    if let media = job.media, job.command.mediaId == nil {
-                        let value: ChatMedia = try await api.post("rooms/\(job.room)/media/", body: media, key: media.clientMediaId)
-                        job.command.mediaId = value.mediaId
-                        grant = value.upload
-                        try await store.update(job)
+                    if ["image", "image_text"].contains(job.command.kind) {
+                        guard let id = job.command.mediaId else { throw ChatFailure.image }
+                        if checkReceipt {
+                            let media: ChatMedia = try await api.get("media/\(id)/")
+                            guard media.state == "uploaded" || (media.state == "allocated" && media.phase == "direct") else { throw ChatFailure.upload }
+                            _ = try media.verifiedExpiry(id: id)
+                        }
                     }
                     try Task.checkCancellation()
                     guard epoch == generation else { return }
@@ -164,7 +187,13 @@ extension ChatRuntime {
                     activeRoom?.peer?.canSend = remaining > 0
                 }
                 if receipt.state != "pending" {
-                    try await store.settle(receipt, room: job.room)
+                    if receipt.state == "rejected", job.imageDraftID != nil {
+                        job.phase = "rejected"
+                        job.acceptedId = nil
+                        try await store.update(job)
+                    } else {
+                        try await store.settle(receipt, room: job.room)
+                    }
                     guard epoch == generation else { return }
                     if receipt.state == "rejected" { lastError = receipt.reasonCode ?? ChatFailure.rejected.localizedDescription }
                     if let room = activeRoom, room.id == job.room { try await publish(room) }
@@ -172,12 +201,12 @@ extension ChatRuntime {
                     return
                 }
                 job.acceptedId = receipt.messageId
-                let upload = receipt.phase == "awaiting_upload" || grant != nil
+                let upload = receipt.phase == "awaiting_upload"
                 job.phase = upload ? "uploading" : "pending"
                 try await store.update(job)
                 if let room = activeRoom, room.id == job.room { try await publish(room) }
                 if upload {
-                    try await transfer(job, grant: grant, epoch: epoch)
+                    try await transfer(job, grant: nil, epoch: epoch)
                     job.phase = "pending"
                     try await store.update(job)
                     if let room = activeRoom, room.id == job.room { try await publish(room) }

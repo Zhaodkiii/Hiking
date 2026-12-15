@@ -140,6 +140,35 @@ def start(name):
     print(f'{name}: 已启动，PID={proc.pid}')
 
 
+def ensure_local_async(args):
+    """Direct IDE runserver only. start.sh owns its own service lifecycle."""
+    if (os.environ.get('HIKING_AUTO_ASYNC') == '0'
+            or os.environ.get('DJANGO_SETTINGS_MODULE') != 'hiking_server.settings'
+            or ('--noreload' not in args and os.environ.get('RUN_MAIN') != 'true')
+            or any(arg.startswith('--settings') or arg in ('-h', '--help', '--version') for arg in args)):
+        return
+    from urllib.parse import urlsplit
+    config = settings()
+    db = config.DATABASES['default']
+    local = ('127.0.0.1', 'localhost', '::1')
+    broker = urlsplit(config.CELERY_BROKER_URL)
+    if (db['NAME'] != 'hiking_local' or db['HOST'] not in local
+            or broker.scheme not in ('redis', 'rediss') or broker.hostname not in local):
+        return
+    import fcntl
+    import redis
+    try:
+        RUN.mkdir(exist_ok=True)
+        with (RUN / 'local-async.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with redis.Redis.from_url(config.CELERY_BROKER_URL, socket_connect_timeout=2, socket_timeout=2) as client:
+                client.ping()
+            start('celery_worker')
+            start('celery_beat')
+    except (OSError, RuntimeError, redis.RedisError) as exc:
+        print(f'后台任务启动失败，照片处理和线路发布可能延迟，请检查 Redis 和 Celery 日志。{exc}', file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['start', 'stop', 'status', 'check-broker', 'queues'])

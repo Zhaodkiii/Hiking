@@ -39,7 +39,11 @@ struct HikingChatConversation: View {
 
 /// Keep the socket and the public location lease alive across a native push/pop
 /// between these two pages. An unrelated destination must release both.
-@MainActor final class ConversationSession {
+@MainActor @Observable final class ConversationSession {
+    var draftReply: ChatMessage?
+    var focusMessage: ChatMessage?
+    var viewingImage = false
+
     let sharing = ChatPublicShare()
     var managedByRecording = false
     private var visiblePages = Set<UUID>()
@@ -48,7 +52,7 @@ struct HikingChatConversation: View {
 
     func disappear(_ page: UUID, runtime: ChatRuntime, roomID: String) {
         visiblePages.remove(page)
-        guard !managedByRecording, visiblePages.isEmpty else { return }
+        guard !managedByRecording, !viewingImage, visiblePages.isEmpty else { return }
         Task { @MainActor in
             await Task.yield()
             guard visiblePages.isEmpty else { return }
@@ -82,7 +86,22 @@ struct ConversationPage: View {
     @State private var failure: String?
     @State private var member: ChatAuthor?
     @State private var report: ChatMessage?
-    @State private var reply: ChatMessage?
+    @State private var confirmDiscard = false
+    @State private var pendingSwitch: ChatRoom?
+    @State private var visible = false
+    private var reply: Binding<ChatMessage?> {
+        Binding(get: {
+            guard session.draftReply?.roomId == roomID else { return nil }
+            return session.draftReply
+        }, set: { value in
+            if value == nil || value?.roomId == roomID { session.draftReply = value }
+        })
+    }
+    private var mustConfirmExit: Bool { !pushed && hasUnsentImage }
+    private var hasUnsentImage: Bool {
+        guard let draft = runtime.imageDraft(for: roomID) else { return false }
+        return draft.phase != .sending
+    }
     @State private var mention: String?
     @State private var history: ChatArchiveTarget?
     @State private var direct: ChatRoom?
@@ -111,6 +130,25 @@ struct ConversationPage: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(mustConfirmExit)
+        .toolbar {
+            if mustConfirmExit {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("返回", systemImage: "chevron.backward") { confirmDiscard = true }
+                }
+            }
+        }
+        .confirmationDialog("放弃未发送图片？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("放弃图片并继续", role: .destructive) {
+                runtime.removeImage(in: roomID)
+                if let pendingSwitch {
+                    self.pendingSwitch = nil
+                    openDirect(pendingSwitch)
+                } else { dismiss() }
+            }
+            Button("取消", role: .cancel) { pendingSwitch = nil; directTarget = nil }
+        }
+        .environment(\.chatImageSession, session)
         .toolbar(.hidden, for: .tabBar)
         .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id, outing: directTarget) }
         .onChange(of: direct?.id) { old, new in
@@ -128,8 +166,8 @@ struct ConversationPage: View {
                 try? await Task.sleep(for: .seconds(45))
             }
         }
-        .onAppear { session.appear(pageID) }
-        .onDisappear { session.disappear(pageID, runtime: runtime, roomID: roomID) }
+        .onAppear { visible = true; session.appear(pageID) }
+        .onDisappear { visible = false; session.disappear(pageID, runtime: runtime, roomID: roomID) }
         .onChange(of: runtime.activeRoom?.id) { _, id in
             if id != roomID { sharing.stop() }
         }
@@ -171,13 +209,13 @@ struct ConversationPage: View {
                               more: AnyView(moreActions(room)), destinationContext: destination,
                               routes: routes, selectRoute: selectRoute,
                               comments: AnyView(LiveMapComments(enabled: showDanmaku, composing: composing,
-                                                               open: switchPage)),
+                                                               open: switchPage, session: session,
+                                                               inspect: { member = $0 })),
                               chatBar: AnyView(mapBar(room)), composing: composing,
-                              showingChat: !pushed && showingOtherPage, showDanmaku: $showDanmaku)
+                              showingChat: session.viewingImage || (!pushed && showingOtherPage), showDanmaku: $showDanmaku)
                     .environment(\.openOutingChat, { target, person in
-                        sharing.stop()
                         directTarget = person
-                        direct = target
+                        openDirect(target)
                     })
             } else {
                 if let recording {
@@ -202,12 +240,14 @@ struct ConversationPage: View {
                 if room.type == "direct" {
                     OutingChatHeader(model: pair, focus: invitationID)
                 }
-                ChatTimelineView(room: room, firstUnread: firstUnread, focus: invitationID, jump: jump,
-                                 canMarkRead: phase == .active && (pushed || !showingOtherPage) &&
+                ChatTimelineView(room: room, firstUnread: firstUnread, focus: invitationID, session: session, visible: visible, jump: jump,
+                                 canMarkRead: !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
                                      member == nil && report == nil && history == nil,
-                                 inspect: { member = $0 }, reply: { reply = $0 }, report: { report = $0 },
+                                 inspect: { member = $0 }, reply: { reply.wrappedValue = $0 }, report: { report = $0 },
                                  context: { history = .init(anchor: $0) })
                 .environment(pair)
+                .environment(\.chatImageRecording, recording)
+                .environment(\.chatImageSharing, sharing)
                 if room.type == "direct", room.chatAllowsSend, let target = pair.invitable {
                     VStack(spacing: 5) {
                         Text("发送即表示你同意组队").font(.caption).foregroundStyle(.secondary)
@@ -217,7 +257,7 @@ struct ConversationPage: View {
                     }.padding(.horizontal).padding(.vertical, 6)
                 }
                 if room.chatAllowsSend {
-                    ChatComposer(room: room, sharing: sharing, reply: $reply, mention: $mention) { jump += 1 }
+                    ChatComposer(room: room, sharing: sharing, reply: reply, mention: $mention) { jump += 1 }
                 } else {
                     VStack {
                         if let peer = room.peer, peer.remaining == 0, !room.capabilities.contains("muted") {
@@ -274,21 +314,27 @@ struct ConversationPage: View {
             defer { pendingDirect = nil; reloadAfterCard = false }
             guard runtime.activeRoom?.id == roomID else { return }
             if reloadAfterCard {
-                reply = nil
+                reply.wrappedValue = nil
                 runtime.close()
                 loading = true
                 attempt = UUID()
             } else if let target = pendingDirect, target.type == "direct", target.id != roomID {
-                direct = target
+                openDirect(target)
             }
         }) { author in
             ChatMemberCard(room: room, author: author, onDirect: { pendingDirect = $0 },
                            onBlocked: { reloadAfterCard = true })
         }
         .sheet(item: $report) { ChatReportView(message: $0) }
-        .sheet(item: $history) { ChatArchive(room: room, anchor: $0.anchor) }
+        .sheet(item: $history) { ChatArchive(room: room, anchor: $0.anchor)
+            .environment(\.chatImageRecording, recording)
+            .environment(\.chatImageSharing, sharing)
+        }
         .onChange(of: runtime.messages) { _, messages in
-            if let reply { self.reply = messages.first { $0.id == reply.id } }
+            if let target = reply.wrappedValue, runtime.activeRoom?.id == roomID {
+                let updated = messages.first { $0.id == target.id && $0.kind != "revoked" && $0.kind != "withdrawn" }
+                if updated != target { reply.wrappedValue = updated }
+            }
         }
     }
 
@@ -320,6 +366,16 @@ struct ConversationPage: View {
         return "地点群聊 · 进入地图"
     }
 
+    private func openDirect(_ target: ChatRoom) {
+        if hasUnsentImage {
+            pendingSwitch = target
+            confirmDiscard = true
+        } else {
+            sharing.stop()
+            direct = target
+        }
+    }
+
     private func switchPage() {
         if pushed { dismiss() }
         else { showingOtherPage = true }
@@ -329,7 +385,7 @@ struct ConversationPage: View {
         let controls = LiveMapChatControls(showDanmaku: $showDanmaku, composing: $composing,
                                            roomID: roomID, open: switchPage)
         if room.chatAllowsSend {
-            ChatComposer(room: room, sharing: sharing, reply: $reply, mention: $mention, mapControls: controls) {
+            ChatComposer(room: room, sharing: sharing, reply: reply, mention: $mention, mapControls: controls) {
                 composing = false
             }
         } else {
@@ -357,6 +413,8 @@ private struct ChatTimelineView: View {
     let room: ChatRoom
     let firstUnread: String?
     let focus: String?
+    let session: ConversationSession
+    let visible: Bool
     let jump: Int
     let canMarkRead: Bool
     let inspect: (ChatAuthor) -> Void
@@ -369,6 +427,8 @@ private struct ChatTimelineView: View {
     @State private var notice: String?
     @State private var loading = false
     @State private var unseen = 0
+    @State private var highlighted: String?
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
     private var latestPublished: Int64? {
         runtime.messages.last(where: { $0.publishSeq != "0" }).flatMap { Int64($0.publishSeq) }
@@ -412,7 +472,24 @@ private struct ChatTimelineView: View {
                     }.font(.caption.bold()).buttonStyle(.borderedProminent).padding()
                 }
             }
+            .task(id: visible ? session.focusMessage?.id : nil) {
+                guard visible, let target = session.focusMessage, target.roomId == room.id else { return }
+                initial = false
+                session.focusMessage = nil
+                guard let message = runtime.messages.first(where: { $0.liveKey == target.liveKey || $0.id == target.id }) else {
+                    context(target.id)
+                    return
+                }
+                highlighted = message.id
+                proxy.scrollTo(message.id, anchor: .center)
+            }
+            .task(id: highlighted) {
+                guard highlighted != nil else { return }
+                try? await Task.sleep(for: .seconds(1.6))
+                if !Task.isCancelled { withAnimation(reducedMotion ? nil : .easeOut) { highlighted = nil } }
+            }
             .task {
+                guard session.focusMessage?.roomId != room.id else { return }
                 if initial, let focus, runtime.messages.contains(where: { $0.id == focus }) {
                     proxy.scrollTo(focus, anchor: .center)
                 } else if initial, let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }
@@ -421,7 +498,11 @@ private struct ChatTimelineView: View {
             .onChange(of: jump) { proxy.scrollTo("latest", anchor: .bottom) }
             .onChange(of: latestPublished) { last, current in
                 guard let current, current > (last ?? 0), !initial else { return }
-                if atBottom { proxy.scrollTo("latest", anchor: .bottom) }
+                let sentPhoto = runtime.messages.contains {
+                    $0.roomId == room.id && $0.mine && ($0.kind == "image" || $0.kind == "image_text")
+                        && (Int64($0.publishSeq) ?? 0) > (last ?? 0)
+                }
+                if atBottom || sentPhoto { proxy.scrollTo("latest", anchor: .bottom) }
                 else {
                     unseen += runtime.messages.count {
                         !$0.mine && (Int64($0.publishSeq) ?? 0) > (last ?? 0)
@@ -458,6 +539,8 @@ private struct ChatTimelineView: View {
             ChatBubble(room: room, message: message, grouped: compact,
                        inspect: inspect, reply: reply, report: report, context: context)
                 .padding(.top, message.mine || compact ? 12 : 16)
+                .background(highlighted == message.id ? Color.accentColor.opacity(0.15) : Color.clear,
+                            in: .rect(cornerRadius: 16))
         }
     }
 

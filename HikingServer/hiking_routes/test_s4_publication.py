@@ -814,6 +814,19 @@ class UserRoutePublicationTests(APITestCase):
         self.assertIsNone(receipts[0]["retry_after_s"])
         self.assertEqual(Route.objects.count(), 1)
 
+    def test_overdue_publication_only_reports_delay_after_upload(self):
+        from datetime import timedelta
+        _, _, _, body = self.snapshot_request()
+        self.data(self.client.post(BASE + "route-publications/", body, format="json",
+                                   HTTP_IDEMPOTENCY_KEY=str(uuid4())), 202)
+        job = RoutePublicationJob.objects.get()
+        job.progress = {"uploaded": 1, "total": 1}
+        self.assertFalse(job_data(job)["processing_delayed"])
+        job.next_at = timezone.now() - timedelta(minutes=3)
+        self.assertTrue(job_data(job)["processing_delayed"])
+        job.progress["uploaded"] = 0
+        self.assertFalse(job_data(job)["processing_delayed"])
+
     def test_corrupted_pending_file_waits_for_same_hash_repair(self):
         from .publication_jobs import wake_activity
         snapshot, revision, images, body = self.snapshot_request()

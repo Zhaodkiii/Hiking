@@ -4,6 +4,7 @@ struct OutingCalendar: View {
     let api: DestinationAPI
     let place: OutingPlace
     @Environment(\.scenePhase) private var phase
+    @State private var showingRoster = false
     @State private var monthly = false
     @State private var selected = OutingClock.today
     @State private var totals: [String: OutingDay] = [:]
@@ -54,17 +55,24 @@ struct OutingCalendar: View {
                     shift(value.translation.width < 0 ? 1 : -1)
                 }
             })
-            Divider()
             if let error {
                 Button { refresh += 1 } label: { Label(error + " · 重试", systemImage: "arrow.clockwise").font(.footnote) }
             }
-            OutingRoster(api: api, place: place, day: selected, changed: { date in
-                selected = date
-                refresh += 1
-            })
-            .id("\(place.id)-\(selected)-\(api.accountID ?? 0)")
         }
         .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 34)
+        .sheet(isPresented: $showingRoster) {
+            NavigationStack {
+                OutingRoster(api: api, place: place, day: selected) { date in
+                    selected = date
+                    refresh += 1
+                }
+                .id(selected)
+            }
+            .tint(HikingHomeColor.ink)
+            .presentationDetents([.fraction(0.66), .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Color(uiColor: .systemBackground))
+        }
         .task(id: "\(first)-\(length)-\(refresh)-\(api.accountID ?? 0)") {
             loading = true
             error = nil
@@ -110,6 +118,7 @@ struct OutingCalendar: View {
         let count = value?.count ?? 0
         return Button {
             selected = date
+            showingRoster = true
         } label: {
             VStack(spacing: 2) {
                 Text(date == OutingClock.today ? "今天" : String(OutingClock.calendar.component(.day, from: date)))
@@ -128,6 +137,7 @@ struct OutingCalendar: View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(past)
         .accessibilityLabel("\(OutingClock.label.string(from: date))，\(count)人预计前往")
+        .accessibilityHint("查看当天的队伍和单人名单")
         .accessibilityIdentifier("outing.day." + key)
     }
 }

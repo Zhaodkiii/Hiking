@@ -49,7 +49,7 @@ require_prereqs() {
 }
 
 start_all() {
-  runtime start backend
+  HIKING_AUTO_ASYNC=0 runtime start backend
   if [[ "$START_ASYNC" == 1 ]]; then
     runtime stop im_worker
     runtime start celery_worker

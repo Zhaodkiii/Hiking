@@ -13,6 +13,7 @@ struct RecordingLiveChooser: View {
     @State private var error: String?
     @State private var retry = 0
     @State private var selected: ChatDiscovery?
+    @State private var pendingSwitch: ChatDiscovery?
     @State private var warning: String?
     private var search: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -25,7 +26,10 @@ struct RecordingLiveChooser: View {
                 }
                 if !items.isEmpty {
                     ForEach(items) { place in
-                        Button { selected = place } label: {
+                        Button {
+                            if live.hasUnsentPhoto && place.id != live.roomID { pendingSwitch = place }
+                            else { selected = place }
+                        } label: {
                             row(place)
                         }
                         .accessibilityIdentifier("recording.live.room.\(place.id)")
@@ -58,6 +62,16 @@ struct RecordingLiveChooser: View {
             }
             .searchable(text: $text, prompt: "搜索地点")
             .task(id: "\(search)-\(retry)") { await discover() }
+            .confirmationDialog("放弃未发送图片并切换现场？", isPresented: Binding(
+                get: { pendingSwitch != nil },
+                set: { if !$0 { pendingSwitch = nil } }
+            ), titleVisibility: .visible, presenting: pendingSwitch) { place in
+                Button("放弃并切换", role: .destructive) {
+                    live.discardPhoto()
+                    selected = place
+                }
+                Button("取消", role: .cancel) {}
+            }
             .task(id: selected) {
                 guard let selected else { return }
                 defer { self.selected = nil }

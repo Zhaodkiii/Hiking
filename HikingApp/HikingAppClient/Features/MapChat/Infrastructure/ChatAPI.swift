@@ -104,7 +104,7 @@ nonisolated enum ChatFailure: LocalizedError {
         case .permission: "当前没有此会话的发送权限。"
         case .stale: "会话已变化，请重新进入。"
         case .upload: "图片上传失败，请重试。"
-        case .rejected: "消息未通过审核。"
+        case .rejected: "消息发送失败。"
         }
     }
 }

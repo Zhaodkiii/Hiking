@@ -60,6 +60,7 @@ struct HikingRecordingView: View {
     @State private var detent = middle
     @State private var drawerOpen = false
     @State private var closing = false
+    @State private var confirmClosePhoto = false
     @Environment(\.destinationAPI) private var destinationAPI
     @State private var live = RecordingLiveSession()
     @State private var prepared = false
@@ -344,6 +345,14 @@ struct HikingRecordingView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .confirmationDialog("放弃未发送图片并收起记录页面？",
+                            isPresented: active ? $confirmClosePhoto : .constant(false), titleVisibility: .visible) {
+            Button("放弃并收起", role: .destructive) {
+                live.discardPhoto()
+                finishClose()
+            }
+            Button("取消", role: .cancel) {}
+        }
         .confirmationDialog("放弃本次记录及其沿途标记和照片？",
                             isPresented: active ? $confirmDiscard : .constant(false), titleVisibility: .visible) {
             Button("放弃记录", role: .destructive) {
@@ -378,6 +387,11 @@ struct HikingRecordingView: View {
     }
 
     private func close() {
+        if live.hasUnsentPhoto { confirmClosePhoto = true }
+        else { finishClose() }
+    }
+
+    private func finishClose() {
         live.leave()
         closing = true
         if drawerOpen { drawerOpen = false } else { onClose() }

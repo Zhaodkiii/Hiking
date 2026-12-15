@@ -14,6 +14,29 @@ spec.loader.exec_module(runtime)
 
 
 class RuntimeLifecycleTests(unittest.TestCase):
+    @patch.dict('os.environ', {'DJANGO_SETTINGS_MODULE': 'hiking_server.settings', 'RUN_MAIN': '', 'HIKING_AUTO_ASYNC': '1'})
+    @patch('redis.Redis.from_url')
+    @patch.object(runtime, 'start')
+    @patch.object(runtime, 'settings')
+    def test_direct_local_runserver(self, config, start, redis_url):
+        from unittest.mock import call
+        config.return_value.DATABASES = {'default': {'NAME': 'hiking_local', 'HOST': '127.0.0.1'}}
+        config.return_value.CELERY_BROKER_URL = 'redis://localhost/0'
+        runtime.ensure_local_async([])
+        runtime.ensure_local_async(['--noreload', '--settings=other'])
+        with patch.dict('os.environ', {'HIKING_AUTO_ASYNC': '0'}):
+            runtime.ensure_local_async(['--noreload'])
+        start.assert_not_called()
+        runtime.ensure_local_async(['127.0.0.1:18286', '--noreload'])
+        self.assertEqual(start.call_args_list, [call('celery_worker'), call('celery_beat')])
+        start.reset_mock()
+        config.return_value.CELERY_BROKER_URL = 'redis://remote/0'
+        runtime.ensure_local_async(['--noreload'])
+        config.return_value.CELERY_BROKER_URL = 'redis://localhost/0'
+        config.return_value.DATABASES['default']['HOST'] = 'remote'
+        runtime.ensure_local_async(['--noreload'])
+        start.assert_not_called()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
