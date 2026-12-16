@@ -141,11 +141,13 @@ private struct TrailMap: View {
 }
 
 struct DestinationTrailPreview: View {
-    let destination: HikingDestination
+    let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
+    var previewHeight: CGFloat = 154
+    var showAll = false
 
     var body: some View {
-        let content = TrailMapContent(routes: routes, destination: destination, preview: true)
+        let content = TrailMapContent(routes: routes, destination: destination, preview: !showAll)
         if !content.isEmpty {
             Group {
                 if content.trails.isEmpty {
@@ -156,7 +158,7 @@ struct DestinationTrailPreview: View {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .frame(height: 154)
+            .frame(height: previewHeight)
             .clipShape(.rect(cornerRadius: 13))
         }
     }
@@ -180,6 +182,13 @@ struct DestinationTrailPreview: View {
                     Annotation(trail.route.title, coordinate: start) {
                         Circle().fill(trail.color).frame(width: 10, height: 10)
                             .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                    }.annotationTitles(.hidden)
+                }
+                if let end = trail.lines.last?.last, let start = trail.lines.first?.first,
+                   MKMapPoint(end).distance(to: MKMapPoint(start)) > 15 {
+                    Annotation("终点", coordinate: end) {
+                        Image(systemName: "flag.checkered").font(.caption.bold())
+                            .padding(4).background(.background, in: Circle())
                     }.annotationTitles(.hidden)
                 }
             }

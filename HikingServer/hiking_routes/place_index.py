@@ -127,7 +127,7 @@ def _source(job):
         old.exclude(version=version).delete()
         key = {"version": version}
         data, summary = route_profile(version), {}
-        revision, assigned, infer = version.version_no, route.destination.uuid, False
+        revision, assigned, infer = version.version_no, getattr(route.destination, "uuid", None), False
     digest = fingerprint([data, str(assigned), infer])
     index = TrackIndex.objects.select_for_update().filter(**key).first()
     if index and index.source_hash == digest:

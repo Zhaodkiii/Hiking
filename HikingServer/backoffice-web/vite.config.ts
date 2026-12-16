@@ -5,10 +5,10 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   plugins: [vue()],
   server: {
-    port: 6018,
+    port: Number(process.env.HIKING_ADMIN_PORT || 6018),
     strictPort: true,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:18286', changeOrigin: true },
+      '/api': { target: process.env.HIKING_ADMIN_API || 'http://127.0.0.1:18286', changeOrigin: true },
     },
   },
 })

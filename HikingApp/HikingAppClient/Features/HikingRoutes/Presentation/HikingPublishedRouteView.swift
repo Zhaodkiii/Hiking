@@ -482,7 +482,7 @@ private struct RouteFavoriteScope: Hashable {
     let route: String
 }
 
-private struct HikingRouteFavoriteButton: View {
+struct HikingRouteFavoriteButton: View {
     let api: DestinationAPI
     let routeID: String
     @State private var isFavorite: Bool?

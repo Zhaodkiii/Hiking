@@ -1,5 +1,24 @@
 import SwiftUI
 
+enum HikingHomeDestination: Identifiable, Hashable {
+    static func == (lhs: HikingHomeDestination, rhs: HikingHomeDestination) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    case place(HikingDestination)
+    case route(HikingPublishedRoute)
+    case discover(search: Bool)
+    case favorites
+
+    var id: String {
+        switch self {
+        case .place(let place): "place-" + place.id
+        case .route(let route): "route-" + route.versionId
+        case .discover(let search): search ? "search" : "places"
+        case .favorites: "favorites"
+        }
+    }
+}
+
 struct HikingHomeView: View {
     @ObservedObject var recording: HikingRecordingSession
     let destinationAPI: DestinationAPI
@@ -15,8 +34,12 @@ struct HikingHomeView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var regions: [HikingRegion] = []
     @State private var regionsError = false
-    @State private var destinations = HikingHomeFeed<HikingDestination>()
     @State private var routes = HikingHomeFeed<HikingPublishedRoute>()
+    @State private var places: [HikingDestination] = []
+    @State private var nextCursor: String?
+    @State private var requestID: UUID?
+    @State private var moreFailed = false
+    @State private var selection: String?
     @State private var publicPlans = HikingHomeFeed<HikingPlan>()
     @State private var personalPlans: HikingHomePlanCache.Entry?
     @State private var personalScope: Int64?
@@ -32,33 +55,76 @@ struct HikingHomeView: View {
     private var hasActiveRecording: Bool { recording.canResume && recording.canShowActiveActivity }
     private var draftScope: String { planning.api?.accountID.map(String.init) ?? "device" }
 
+    @State private var detent: HomePanelStop = .map
+    @Namespace private var detailTransition
+    @State private var detail: HikingHomeDestination?
+
+    private func startRecording() { openRecording() }
+    private func useRoute(_ route: HikingPublishedRoute) { selectPublishedRoute(route) }
+
+    @State private var distance = HomeDistance.all
+    @State private var draftDistance = HomeDistance.all
+    @State private var showsDistance = false
+
+    private var loadedRoutes: [HikingPublishedRoute] {
+        if case .ready(let items, _) = routes.content(for: region) { return items }
+        return []
+    }
+
+    private var groups: [HikingHomeGroup] {
+        HikingHomeGroup.make(routes: loadedRoutes.filter { distance.includes($0.distanceM) }, places: places)
+    }
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) {
-                VStack(spacing: 16) {
-                    header
-                    search
-                }
-                itinerary
-                planShortcuts
-                if !hasActiveRecording { discoveryHero }
-                shortcuts
-                destinationSection
-                companionSection
-                routeSection
-                routeLibrary
-                if let downloadedRoute { offlineSummary(downloadedRoute) }
-                if let record = recording.records.first { recentActivity(record) }
+        let visibleGroups = groups
+        HikingHomePanel(stop: $detent) { inset in
+            HikingHomeMap(groups: visibleGroups, selection: $selection, preview: {
+                detent = .preview
+            }, account: onAccountEntryTap, panelHeight: inset)
+            .id(region)
+        } header: {
+            HikingHomeSearchHeader(
+                detent: $detent,
+                regionTitle: region.isEmpty ? "全部地区" : regionName(region),
+                distance: distance,
+                recordingTitle: hasActiveRecording ? (recording.phase == .paused ? "徒步已暂停" : "返回录制地图") : nil,
+                startRecording: startRecording,
+                selectRegion: { showsRegions = true },
+                selectDistance: { draftDistance = distance; showsDistance = true },
+                navigate: { detail = $0 }
+            )
+        } results: {
+            HikingHomeResultList {
+                listSections(visibleGroups)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 22)
-            .frame(maxWidth: 740)
-            .frame(maxWidth: .infinity)
+            .id([selection ?? "", region, distance.rawValue])
         }
-        .background(HikingHomeColor.paper.ignoresSafeArea())
+        .navigationDestination(item: $detail) { item in
+            Group {
+                switch item {
+                case .place, .route:
+                    detailPage(item)
+                        .navigationTransition(.zoom(sourceID: item.id, in: detailTransition))
+                case .discover, .favorites:
+                    detailPage(item)
+                }
+            }
+            .toolbarVisibility(.visible, for: .navigationBar)
+            .toolbarVisibility(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .sheet(isPresented: $showsDistance) { distancePicker }
+        .sheet(isPresented: $showsRegions) { regionPicker }
+        .environment(\.placeOpenRecording, { startRecording() })
+        .onChange(of: region) {
+            selection = nil
+            nextCursor = nil
+            moreFailed = false
+        }
+        .onChange(of: distance) { selection = nil }
+        .onChange(of: detent) { if detent == .map { selection = nil } }
+        .tint(HikingHomeColor.ink)
         .toolbarVisibility(.hidden, for: .navigationBar)
-        .refreshable { await refresh() }
         .onAppear { appearance += 1 }
         .task(id: HomeRefresh(region: region, accountID: personalReadAccount,
                               signedIn: planning.api?.accountID != nil, active: scenePhase == .active,
@@ -66,82 +132,65 @@ struct HikingHomeView: View {
             if scenePhase == .active { await refresh() }
         }
         .task { await loadRegions() }
-        .sheet(isPresented: $showsRegions) { regionPicker }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text("Hiking")
-                .font(.system(.largeTitle, design: .serif, weight: .bold))
-                .foregroundStyle(HikingHomeColor.ink)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 6)
-            Button { showsRegions = true } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "location")
-                    Text(region.isEmpty ? "全部地区" : regionName(region))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
+    @ViewBuilder private func detailPage(_ item: HikingHomeDestination) -> some View {
+        switch item {
+        case .place(let place):
+            HikingDestinationDetailView(api: destinationAPI, initial: place, selectRoute: useRoute)
+        case .route(let route):
+            HikingPublishedRouteView(api: destinationAPI, initial: route, selectRoute: useRoute)
+        case .discover(let search):
+            discover(startSearching: search)
+        case .favorites:
+            HikingSavedRoutesView(api: destinationAPI, selectRoute: useRoute, showFavorites: true)
+        }
+    }
+
+    @ViewBuilder private func listSections(_ groups: [HikingHomeGroup]) -> some View {
+        if hasActiveRecording { itinerary }
+        routeSection(groups)
+        if !hasActiveRecording { itinerary }
+        planShortcuts
+        companionSection
+        shortcuts
+        routeLibrary
+        if let downloadedRoute { offlineSummary(downloadedRoute) }
+        if let record = recording.records.first { recentActivity(record) }
+        Button("刷新首页", systemImage: "arrow.clockwise") { Task { await refresh() } }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .disabled(requestID != nil)
+    }
+
+    private var distancePicker: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("线路距离", selection: $draftDistance) {
+                        ForEach(HomeDistance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.inline).labelsHidden()
+                } footer: {
+                    Text("仅筛选首页已加载的 \(loadedRoutes.count) 条线路")
                 }
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 10)
-                .frame(minHeight: 44)
-                .contentShape(.rect)
-                .foregroundStyle(HikingHomeColor.ink)
-                .background(HikingHomeColor.surface, in: Capsule())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("选择地区")
-            .accessibilityValue(region.isEmpty ? "全部地区" : regionName(region))
-            .accessibilityIdentifier("hiking.home.region")
-            Button(action: onAccountEntryTap) {
-                Image(systemName: session?.isDeviceAccount == false ? "person.crop.circle.fill" : "person.crop.circle")
-                    .font(.system(size: 24))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(HikingHomeColor.ink)
-                    .background(HikingHomeColor.surface, in: Circle())
+            .navigationTitle("线路距离")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showsDistance = false }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("账户")
-            .accessibilityIdentifier("hiking.home.account")
-        }
-    }
-
-    private var search: some View {
-        NavigationLink {
-            discover(startSearching: true)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").fontWeight(.semibold)
-                Text("搜索目的地或线路")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "arrow.up.right")
-                    .font(.caption.weight(.semibold))
-            }
-            .font(.subheadline)
-            .foregroundStyle(HikingHomeColor.muted)
-            .padding(.horizontal, 15)
-            .frame(minHeight: 51)
-            .background(HikingHomeColor.surface, in: RoundedRectangle(cornerRadius: 15))
-            .overlay {
-                RoundedRectangle(cornerRadius: 15)
-                    .strokeBorder(HikingHomeColor.border)
+            .safeAreaInset(edge: .bottom) {
+                let count = loadedRoutes.filter { draftDistance.includes($0.distanceM) }.count
+                Button("显示 \(count) 条线路") {
+                    distance = draftDistance
+                    detent = .list
+                    showsDistance = false
+                }.buttonStyle(.glassProminent).controlSize(.large)
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("hiking.home.search")
-    }
-
-    private var discoveryHero: some View {
-        NavigationLink {
-            discover()
-        } label: {
-            HikingHomeHero()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("探索徒步线路")
-        .accessibilityIdentifier("hiking.home.explore")
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private var currentActivity: some View {
@@ -157,10 +206,10 @@ struct HikingHomeView: View {
                 if recording.phase == .paused {
                     Button("继续记录") {
                         recording.resume()
-                        openRecording()
+                        startRecording()
                     }.accessibilityIdentifier("hiking.home.resume")
                 }
-                Button(action: openRecording) {
+                Button(action: startRecording) {
                     Label(recording.phase == .paused ? "查看活动" : "返回录制地图", systemImage: "arrow.right")
                 }.accessibilityIdentifier("hiking.home.continue")
             }.font(.subheadline.bold()).buttonStyle(.bordered)
@@ -175,7 +224,7 @@ struct HikingHomeView: View {
         let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
             if !hasActiveRecording {
-                Button(action: openRecording) {
+                Button(action: startRecording) {
                     actionRow("记录徒步", symbol: "figure.hiking")
                 }
                 .buttonStyle(.plain)
@@ -213,7 +262,7 @@ struct HikingHomeView: View {
     private var routeLibrary: some View {
         VStack(spacing: 10) {
             NavigationLink {
-                HikingSavedRoutesView(api: destinationAPI, selectRoute: selectPublishedRoute)
+                HikingSavedRoutesView(api: destinationAPI, selectRoute: useRoute)
                     .toolbarVisibility(.visible, for: .navigationBar)
             } label: {
                 actionRow("收藏与离线线路", symbol: "arrow.down.to.line")
@@ -234,77 +283,50 @@ struct HikingHomeView: View {
         }
     }
 
-    private var destinationSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeading("目的地") {
-                NavigationLink("全部地点") { discover() }
+    @ViewBuilder private func routeSection(_ groups: [HikingHomeGroup]) -> some View {
+        switch routes.content(for: region) {
+        case .loading:
+            loadingRow("正在加载线路")
+        case .failed:
+            statusRow("暂时无法加载线路", symbol: "wifi.exclamationmark") {
+                Button("重试") { Task { await loadRoutes(region) } }
             }
-            switch destinations.content(for: region) {
-            case .loading:
-                loadingRow("正在加载目的地")
-            case .failed:
-                statusRow("暂时无法加载目的地", symbol: "wifi.exclamationmark") {
-                    Button("重试") { Task { await loadDestinations(region) } }
-                }
-            case .ready(let items, let cacheDate):
-                if let cacheDate { cacheLabel(cacheDate) }
-                if items.isEmpty {
-                    statusRow("这个地区暂无公开目的地", symbol: "mappin.slash") { EmptyView() }
-                } else {
-                    let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicType.isAccessibilitySize ? 1 : 2)
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(items) { place in
-                            NavigationLink {
-                                HikingDestinationDetailView(api: destinationAPI, initial: place, selectRoute: selectPublishedRoute)
-                                    .toolbarVisibility(.visible, for: .navigationBar)
-                            } label: {
-                                HikingHomeDestinationCard(place: place, regionName: regionName(place.regionCode))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("hiking.home.destination.\(place.id)")
-                        }
+        case .ready(_, let cacheDate):
+            if let cacheDate { cacheLabel(cacheDate) }
+            if let current = groups.first(where: { $0.id == selection }) {
+                groupCard(current)
+                Button("查看全部线路", systemImage: "list.bullet") { selection = nil; detent = .list }
+            } else {
+                if groups.isEmpty {
+                    if distance == .all {
+                        statusRow("这个地区暂无公开线路", symbol: "map") { Button("切换地区") { showsRegions = true } }
+                    } else {
+                        statusRow("暂无符合距离的线路", symbol: "map") { Button("重置") { distance = .all } }
                     }
+                }
+                ForEach(groups) { group in groupCard(group) }
+                if let nextCursor {
+                    Button(moreFailed ? "加载失败，点此重试" : "加载更多线路") {
+                        Task { await loadRoutes(region, cursor: nextCursor) }
+                    }.disabled(requestID != nil)
                 }
             }
         }
     }
 
-    private var routeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeading("可探索的线路") {
-                EmptyView()
-            }
-            switch routes.content(for: region) {
-            case .loading:
-                loadingRow("正在加载线路")
-            case .failed:
-                statusRow("暂时无法加载线路", symbol: "wifi.exclamationmark") {
-                    Button("重试") { Task { await loadRoutes(region) } }
-                }
-            case .ready(let items, let cacheDate):
-                if let cacheDate { cacheLabel(cacheDate) }
-                if items.isEmpty {
-                    statusRow("这个地区暂无公开线路", symbol: "map") { EmptyView() }
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(items) { route in
-                            if route.id != items.first?.id {
-                                Divider().padding(.horizontal, 14)
-                            }
-                            NavigationLink {
-                                HikingPublishedRouteView(api: destinationAPI, initial: route, selectRoute: selectPublishedRoute)
-                            } label: {
-                                HikingHomeRouteRow(route: route)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("hiking.home.route.\(route.id)")
-                        }
-                    }
-                    .background(HikingHomeColor.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(HikingHomeColor.border) }
-                }
-            }
+    @ViewBuilder private func groupCard(_ group: HikingHomeGroup) -> some View {
+        if group.routes.count == 1, let route = group.routes.first {
+            HikingHomeRouteCard(api: destinationAPI, group: group, detailTransition: detailTransition,
+                                navigate: { detail = $0 }, showMap: { focus(group) }, route: route)
+        } else {
+            HikingHomePlaceCard(api: destinationAPI, group: group, detailTransition: detailTransition,
+                                navigate: { detail = $0 }, showMap: { focus(group) })
         }
+    }
+
+    private func focus(_ group: HikingHomeGroup) {
+        selection = group.id
+        detent = .preview
     }
 
     private func recentActivity(_ record: HikingSavedRecord) -> some View {
@@ -313,7 +335,7 @@ struct HikingHomeView: View {
                 NavigationLink("查看历史") { history }
             }
             NavigationLink {
-                HikingSavedActivityView(session: recording, record: record, onOpenRecording: openRecording)
+                HikingSavedActivityView(session: recording, record: record, onOpenRecording: startRecording)
                     .toolbarVisibility(.visible, for: .navigationBar)
             } label: {
                 HStack(spacing: 12) {
@@ -425,13 +447,13 @@ struct HikingHomeView: View {
     }
 
     private func discover(startSearching: Bool = false) -> some View {
-        HikingDestinationDiscoveryView(api: destinationAPI, selectRoute: selectPublishedRoute, initialRegion: region,
+        HikingDestinationDiscoveryView(api: destinationAPI, selectRoute: useRoute, initialRegion: region,
                                        startSearching: startSearching)
             .toolbarVisibility(.visible, for: .navigationBar)
     }
 
     private var history: some View {
-        HikingHistoryView(session: recording, onOpenRecording: openRecording)
+        HikingHistoryView(session: recording, onOpenRecording: startRecording)
             .toolbarVisibility(.visible, for: .navigationBar)
     }
 
@@ -448,35 +470,39 @@ struct HikingHomeView: View {
         localDraftScope = draftScope
         downloadedRoute = HikingOfflineRouteStore.shared.packages(server: destinationAPI.baseURL).first
         recording.reloadVisibleRecords()
-        async let places: Void = loadDestinations(current)
         async let listedRoutes: Void = loadRoutes(current)
         async let companionPlans: Void = loadPublicPlans(current)
         async let myItinerary: Void = loadPersonalPlans(api, offlineAccount: offlineAccountID)
-        _ = await (places, listedRoutes, companionPlans, myItinerary)
+        _ = await (listedRoutes, companionPlans, myItinerary)
     }
 
-    private func loadDestinations(_ current: String) async {
-        let request = destinations.start(region: current)
-        var cacheDate: Date?
-        do {
-            let page = try await destinationAPI.destinations(region: current) { cacheDate = $0 }
-            guard !Task.isCancelled, region == current else { return }
-            destinations.complete(request, items: Array(page.items.filter { $0.publishedRouteCount > 0 }.prefix(4)), cacheDate: cacheDate)
-        } catch {
-            guard !Task.isCancelled, region == current else { return }
-            destinations.fail(request)
-        }
-    }
-
-    private func loadRoutes(_ current: String) async {
+    private func loadRoutes(_ current: String, cursor: String? = nil) async {
+        if let cursor, cursor != nextCursor || requestID != nil { return }
         let request = routes.start(region: current)
+        requestID = request
+        defer { if requestID == request { requestID = nil } }
         var cacheDate: Date?
         do {
-            let page = try await destinationAPI.homeRoutes(region: current, limit: 4) { cacheDate = $0 }
-            guard !Task.isCancelled, region == current else { return }
-            routes.complete(request, items: page.items, cacheDate: cacheDate)
+            let page = try await destinationAPI.homePage(region: current, cursor: cursor) { cacheDate = $0 }
+            var related = page.destinations ?? []
+            // Older servers ignore include_destinations. Keep routes usable even if the index is offline.
+            if page.destinations == nil {
+                related = (try? await destinationAPI.destinations(region: current) { _ in }.items) ?? []
+            }
+            guard !Task.isCancelled, region == current, requestID == request else { return }
+            let previous = cursor == nil ? [] : loadedRoutes
+            var seen = Set(previous.map(\.id))
+            let items = previous + page.items.filter { seen.insert($0.id).inserted }
+            places = (cursor == nil ? [] : places) + related
+            if let selection, !HikingHomeGroup.make(routes: items, places: places).contains(where: { $0.id == selection }) {
+                self.selection = nil
+            }
+            nextCursor = page.nextCursor
+            moreFailed = false
+            routes.complete(request, items: items, cacheDate: cacheDate)
         } catch {
-            guard !Task.isCancelled, region == current else { return }
+            guard !Task.isCancelled, region == current, requestID == request else { return }
+            moreFailed = cursor != nil
             routes.fail(request)
         }
     }
@@ -619,9 +645,7 @@ private extension HikingHomeView {
     var planShortcuts: some View {
         let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            NavigationLink {
-                discover()
-            } label: {
+            Button { detail = .discover(search: false) } label: {
                 HikingHomePlanShortcut(title: "找线路", symbol: "map")
             }
             .accessibilityIdentifier("hiking.home.findRoutes")
@@ -707,7 +731,7 @@ private extension HikingHomeView {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeading("已下载线路") { EmptyView() }
             NavigationLink {
-                HikingOfflineRouteView(api: destinationAPI, package: package, selectRoute: selectPublishedRoute)
+                HikingOfflineRouteView(api: destinationAPI, package: package, selectRoute: useRoute)
                     .toolbarVisibility(.visible, for: .navigationBar)
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -827,6 +851,19 @@ private struct HikingHomeFeed<Item> {
             content = .ready(items, cacheDate: loadedAt)
         } else {
             content = .failed
+        }
+    }
+}
+
+enum HomeDistance: String, CaseIterable {
+    case all = "不限距离", short = "5 公里以内", medium = "5–10 公里", long = "10 公里以上"
+
+    func includes(_ meters: Double) -> Bool {
+        switch self {
+        case .all: true
+        case .short: meters <= 5000
+        case .medium: meters > 5000 && meters <= 10000
+        case .long: meters > 10000
         }
     }
 }

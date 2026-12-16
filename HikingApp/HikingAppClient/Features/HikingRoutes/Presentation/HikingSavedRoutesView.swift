@@ -12,6 +12,12 @@ struct HikingSavedRoutesView: View {
     @State private var loading = false
     @State private var didLoadFavorites = false
 
+    init(api: DestinationAPI, selectRoute: ((HikingPublishedRoute) -> Void)? = nil, showFavorites: Bool = false) {
+        self.api = api
+        self.selectRoute = selectRoute
+        _section = State(initialValue: showFavorites ? .favorites : .downloads)
+    }
+
     private enum Section: String, CaseIterable {
         case downloads = "已下载"
         case favorites = "收藏"

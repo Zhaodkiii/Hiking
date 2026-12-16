@@ -84,3 +84,33 @@ nonisolated final class HikingHomeItineraryTests: XCTestCase {
         return data
     }
 }
+
+nonisolated final class HikingHomeDistanceTests: XCTestCase {
+    @MainActor func testDistanceBandsCoverBoundariesOnce() {
+        let values: [(Double, HomeDistance)] = [
+            (0, .short), (5000, .short), (5000.1, .medium),
+            (10000, .medium), (10000.1, .long)
+        ]
+        for (meters, band) in values {
+            XCTAssertEqual(HomeDistance.allCases.filter { $0.includes(meters) }, [.all, band])
+        }
+    }
+}
+
+nonisolated final class HikingHomeGroupTests: XCTestCase {
+    @MainActor func testMissingPlacesDoNotMergeIndependentRoutes() throws {
+        let json = """
+        [
+          {"id":"a","versionId":"1","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":500},
+          {"id":"b","versionId":"2","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":800,"destinationId":"a"},
+          {"id":"c","versionId":"3","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":900},
+          {"id":"d","versionId":"4","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":1000,"destinationId":"a"}
+        ]
+        """
+        let routes = try JSONDecoder().decode([HikingPublishedRoute].self, from: Data(json.utf8))
+        let groups = HikingHomeGroup.make(routes: routes, places: [])
+        XCTAssertEqual(groups.map { $0.routes.map(\.id) }, [["a"], ["b", "d"], ["c"]])
+        XCTAssertEqual(Set(groups.map(\.id)).count, 3)
+        XCTAssertNil(groups.first?.coordinate)
+    }
+}

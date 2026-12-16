@@ -420,7 +420,7 @@ def withdraw(actor, route_uuid, expected_version, reason, *, operator=False):
     if operator:
         if not version:
             raise APIError("ROUTE_NOT_FOUND", status_code=404)
-        require_region(actor, version.primary_destination.region_code)
+        require_region(actor, getattr(version.primary_destination, "region_code", None))
     if expected_version is not None and (not version or version.uuid != expected_version):
         raise APIError("REVISION_CONFLICT", status_code=409)
     if route.status != Route.Status.WITHDRAWN or (operator and not route.withdrawal_requires_operator):

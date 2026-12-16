@@ -113,68 +113,84 @@ class Calendar(PrivateJSONView):
     def get(self, request):
         v = validated(Range, request.query_params)
         place = get_object_or_404(visible_destinations(), uuid=v["destination_id"])
-        user, start, now = request.user, v["day"], timezone.now()
-        require(today() - timedelta(days=42) <= start <= today() + timedelta(days=366), "DATE_RANGE")
-        end = start + timedelta(days=v["days"])
-        detail = v["days"] == 1
-        hidden = excluded(user)
-        counts = defaultdict(set)
-        totals = defaultdict(int)
-        singles = defaultdict(int)
-        teams, people = [], []
-        my_teams = defaultdict(list)
-        faces = defaultdict(list)
-        accepted = Participant.objects.filter(status="accepted", user__is_active=True)
-        plans = active_teams(place, start, end).exclude(organizer_id__in=hidden).prefetch_related(
-            Prefetch("participants", queryset=accepted, to_attr="enrolled"))
-        for plan in plans:
-            if effective_lifecycle(plan, now) not in ACTIVE_TRIPS:
-                continue
-            day = plan.starts_at.astimezone(ZONE).date()
-            ids = {plan.organizer_id, *(m.user_id for m in plan.enrolled)}
-            counts[day].update(ids)
-            if user.pk in ids:
-                my_teams[day].append(dict(id=str(plan.uuid), title=plan.title, size=len(ids),
-                                          organizer=plan.organizer_id == user.pk))
-            if plan.visibility == "public" or user.pk in ids:
-                totals[day] += 1
-                if user.is_authenticated and len(faces[day]) < 4:
-                    faces[day].append(plan.organizer)
-                if detail:
+        return success_response(calendar_data(v, place, request.user))
+
+
+def calendar_data(v, place, user, *, admin=False):
+    start, now = v["day"], timezone.now()
+    require(today() - timedelta(days=42) <= start <= today() + timedelta(days=366), "DATE_RANGE")
+    end = start + timedelta(days=v["days"])
+    detail = v["days"] == 1
+    hidden = excluded(user)
+    counts = defaultdict(set)
+    totals = defaultdict(int)
+    singles = defaultdict(int)
+    teams, people = [], []
+    my_teams = defaultdict(list)
+    faces = defaultdict(list)
+    accepted = Participant.objects.filter(status="accepted", user__is_active=True)
+    plans = active_teams(place, start, end).exclude(organizer_id__in=hidden).prefetch_related(
+        Prefetch("participants", queryset=accepted, to_attr="enrolled"))
+    for plan in plans:
+        if effective_lifecycle(plan, now) not in ACTIVE_TRIPS:
+            continue
+        day = plan.starts_at.astimezone(ZONE).date()
+        ids = {plan.organizer_id, *(m.user_id for m in plan.enrolled)}
+        counts[day].update(ids)
+        if user.pk in ids:
+            my_teams[day].append(dict(id=str(plan.uuid), title=plan.title, size=len(ids),
+                                      organizer=plan.organizer_id == user.pk))
+        if plan.visibility == "public" or user.pk in ids:
+            totals[day] += 1
+            if user.is_authenticated and len(faces[day]) < 4:
+                faces[day].append(plan.organizer)
+            if detail:
+                if admin:
+                    teams.append(dict(id=str(plan.uuid), title=plan.title, starts_at=plan.starts_at,
+                                      lifecycle=plan.lifecycle, size=len(ids), capacity=plan.max_people))
+                else:
                     teams.append(plan_data(plan, user, now=now))
-        my_pairs = {}
-        for pair in pairs.active().filter(destination=place, day__gte=start, day__lt=end).select_related(
-                "room", "sender", "recipient", "destination"):
-            ids = {pair.sender_id, pair.recipient_id}
-            counts[pair.day].update(ids - hidden)
-            if user.pk in ids:
-                my_pairs[pair.day] = pairs.summary(pair, user)
-        rows = Outing.objects.filter(destination=place, day__gte=start, day__lt=end,
-                                     user__is_active=True).exclude(user_id__in=hidden)
-        if detail:
-            rows = rows.select_related("user", "destination", "route_version").order_by("departure", "pk")
-        else:
-            rows = rows.select_related("user") if user.is_authenticated else rows.only("user_id", "day", "visible")
-        for row in rows:
-            if row.user_id in counts[row.day]:
-                continue
-            counts[row.day].add(row.user_id)
-            if row.visible or row.user_id == user.pk:
-                singles[row.day] += 1
-                if user.is_authenticated and len(faces[row.day]) < 4:
-                    faces[row.day].append(row.user)
-                if detail and user.is_authenticated:
-                    people.append(row)
-        portraits = avatar_page([r.user for r in people] + [u for group in faces.values() for u in group])
-        teams.sort(key=lambda p: "apply" not in p["allowed_actions"])
-        return success_response(dict(
-            days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids, my_teams=my_teams[d], my_pair=my_pairs.get(d),
-                       faces=[dict(initial=profile(u)["display_name"][:1], avatar_url=portraits.get(u.pk, {}).get("avatar_url"))
-                              for u in dict.fromkeys(faces[d])])
-                  for d, ids in sorted(counts.items())],
-            teams=teams, people=[solo_data(r, user, portraits) for r in people],
-            routes=[dict(id=str(r.uuid), title=r.title) for r in routes(place)] if detail else [],
-        ))
+    my_pairs = {}
+    for pair in pairs.active().filter(destination=place, day__gte=start, day__lt=end).select_related(
+            "room", "sender", "recipient", "destination"):
+        ids = {pair.sender_id, pair.recipient_id}
+        counts[pair.day].update(ids - hidden)
+        if user.pk in ids:
+            my_pairs[pair.day] = pairs.summary(pair, user)
+    rows = Outing.objects.filter(destination=place, day__gte=start, day__lt=end,
+                                 user__is_active=True).exclude(user_id__in=hidden)
+    if detail:
+        rows = rows.select_related("user", "destination", "route_version").order_by("departure", "pk")
+    else:
+        rows = rows.select_related("user") if user.is_authenticated else rows.only("user_id", "day", "visible")
+    for row in rows:
+        if row.user_id in counts[row.day]:
+            continue
+        counts[row.day].add(row.user_id)
+        if row.visible or row.user_id == user.pk:
+            singles[row.day] += 1
+            if user.is_authenticated and len(faces[row.day]) < 4:
+                faces[row.day].append(row.user)
+            if detail and (user.is_authenticated or admin):
+                people.append(row)
+    if admin:
+        return dict(
+            days=[dict(day=day, count=len(ids), teams=totals[day], singles=singles[day])
+                  for day, ids in sorted(counts.items())],
+            teams=teams, people=[dict(id=str(row.uuid), name=profile(row.user)["display_name"],
+                                     departure=row.departure, note=row.note,
+                                     route=row.route_version.title if row.route_version else None) for row in people],
+        )
+    portraits = avatar_page([r.user for r in people] + [u for group in faces.values() for u in group])
+    teams.sort(key=lambda p: "apply" not in p["allowed_actions"])
+    return dict(
+        days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids, my_teams=my_teams[d], my_pair=my_pairs.get(d),
+                   faces=[dict(initial=profile(u)["display_name"][:1], avatar_url=portraits.get(u.pk, {}).get("avatar_url"))
+                          for u in dict.fromkeys(faces[d])])
+              for d, ids in sorted(counts.items())],
+        teams=teams, people=[solo_data(r, user, portraits) for r in people],
+        routes=[dict(id=str(r.uuid), title=r.title) for r in routes(place)] if detail else [],
+    )
 
 
 class SoloInput(fields.Serializer):

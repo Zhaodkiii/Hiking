@@ -75,7 +75,7 @@ class DestinationMergeInput(DestinationStatusInput):
 
 
 class PublishRouteInput(serializers.Serializer):
-    destination_id = serializers.UUIDField()
+    destination_id = serializers.UUIDField(allow_null=True)
     title = serializers.CharField(max_length=120)
     description = serializers.CharField(max_length=4000, allow_blank=True, default="")
     difficulty = serializers.ChoiceField(["easy", "moderate", "hard", "expert"])
@@ -114,6 +114,7 @@ class ListInput(serializers.Serializer):
 
 
 class RouteListInput(ListInput):
+    include_destinations = serializers.BooleanField(required=False)
     relation = serializers.ChoiceField(["all", "start", "via", "end"], required=False)
     difficulty = serializers.ChoiceField(["easy", "moderate", "hard", "expert"], required=False)
     min_distance_m = serializers.IntegerField(min_value=0, max_value=1000000, required=False)
