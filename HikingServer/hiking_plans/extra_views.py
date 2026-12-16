@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from common.exceptions import APIError
 from common.response import success_response
+from backoffice.audit import write_audit_log
 from backoffice.rbac import has_permission_code
 from hiking_records.views import PrivateJSONView
 from hiking_routes.serializers import ListInput
@@ -292,6 +293,10 @@ class ReportResolution(serializers.Serializer):
     reason = serializers.CharField(max_length=300)
 
 
+class AdminPlanReportFilters(ListInput):
+    state = serializers.ChoiceField(choices=("open", "resolved", "dismissed"), default="open")
+
+
 class AdminPlanReports(PrivateJSONView):
     def require_moderation(self, user):
         if not (user.is_superuser or has_permission_code(user.pk, "hiking:plans:moderate")):
@@ -302,7 +307,11 @@ class AdminPlanReports(PrivateJSONView):
         rows = PlanReport.objects.select_related("plan")
         if report_id is not None:
             return success_response(self.render(get_object_or_404(rows, uuid=report_id)))
-        return paged(request, rows.filter(state="open").order_by("-id"), self.render)
+        filters = validated(AdminPlanReportFilters, request.query_params)
+        return paged(
+            request, rows.filter(state=filters["state"]).order_by("-id"),
+            self.render, AdminPlanReportFilters,
+        )
 
     @transaction.atomic
     def post(self, request, report_id=None):
@@ -329,9 +338,15 @@ class AdminPlanReports(PrivateJSONView):
         row.handled_by = request.user
         row.handled_at = timezone.now()
         row.save(update_fields=["state", "resolution", "handled_by", "handled_at"])
+        write_audit_log(
+            request, action="hiking.plan_report." + values["action"],
+            resource_type="hiking_plan_report", resource_id=str(row.uuid),
+            response_payload={"state": row.state, "plan_lifecycle": plan.lifecycle},
+        )
         return success_response(self.render(row))
 
     @staticmethod
     def render(row):
         return {**report_data(row), "plan_id": str(row.plan.uuid), "plan_title": row.plan.title,
-                "detail": row.detail, "resolution": row.resolution, "handled_at": row.handled_at}
+                "detail": row.detail, "resolution": row.resolution, "handled_at": row.handled_at,
+                "plan_lifecycle": row.plan.lifecycle}

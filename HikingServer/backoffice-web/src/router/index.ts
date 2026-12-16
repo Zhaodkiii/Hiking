@@ -31,6 +31,11 @@ router.beforeEach(async (to) => {
     return '/dashboard';
   }
 
+  const permissions = to.meta.permissions as string[] | undefined;
+  if (permissions && !permissions.some((code) => auth.hasPermission(code))) {
+    return '/dashboard';
+  }
+
   return true;
 });
 

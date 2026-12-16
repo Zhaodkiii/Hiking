@@ -19,7 +19,7 @@ from . import services as s
 from hiking_records.views import PrivateJSONView
 from .geometry import distance
 from .place_index import ROLES, current_links, roles
-from .models import Destination, RouteVersion
+from .models import Destination
 
 
 def validated(serializer_class, data):
@@ -198,7 +198,15 @@ class RouteList(PublicJSONView):
             if row.published_version_id in by_version:
                 item["place_match"] = by_version[row.published_version_id]
             items.append(item)
-        return success_response({"items": items, "next_cursor": cursor})
+        result = {"items": items, "next_cursor": cursor}
+        if filters.get("include_destinations"):
+            place_ids = {row.destination_id for row in rows if row.destination_id}
+            places = s.destination_query().filter(pk__in=place_ids, status=Destination.Status.PUBLISHED)
+            result["destinations"] = [
+                {**s.destination_data(place), "guide": {"photos": place.guide.get("photos", [])}}
+                for place in places.order_by("id")
+            ]
+        return success_response(result)
 
 
 class MyPlaceActivities(PrivateJSONView):
@@ -254,10 +262,8 @@ class RouteDetail(PublicJSONView):
         if version_id or version_no:
             # A pinned version remains accessible while its parent is public and
             # the destination from that version is still visible.
-            versions = RouteVersion.objects.filter(
-                route_id__in=s.published_routes().values("id"),
-                primary_destination__status=Destination.Status.PUBLISHED,
-            ).select_related("route", "primary_destination")
+            from .publication_files import visible_versions
+            versions = visible_versions()
             lookup = {"uuid": version_id} if version_id else {"route__uuid": route_id, "version_no": version_no}
             version = get_object_or_404(versions, **lookup)
         else:

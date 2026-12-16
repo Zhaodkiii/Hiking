@@ -163,8 +163,9 @@ def destination_data(destination, *, admin_actions=None, review_count=None):
 
 def published_routes():
     return Route.objects.filter(
-        status=Route.Status.PUBLISHED, destination__status=Destination.Status.PUBLISHED,
-        published_version__isnull=False, published_version__primary_destination_id=F("destination_id"),
+        Q(destination__status=Destination.Status.PUBLISHED, published_version__primary_destination_id=F("destination_id"))
+        | Q(destination__isnull=True, published_version__primary_destination__isnull=True),
+        status=Route.Status.PUBLISHED, published_version__isnull=False,
         published_version__route_id=F("id"),
     ).select_related("published_version", "destination").order_by("id")
 
@@ -177,7 +178,8 @@ def route_data(version, *, include_elevation=False, compact=False):
         "title": version.title, "description": version.description, "difficulty": version.difficulty,
         "distance_m": version.distance_m, "ascent_m": version.ascent_m,
         "estimated_duration_s": version.estimated_duration_s, "coverage": version.coverage,
-        "destination_id": str(version.primary_destination.uuid), "destination_name": version.primary_destination.name,
+        "destination_id": str(version.primary_destination.uuid) if version.primary_destination_id else None,
+        "destination_name": version.primary_destination.name if version.primary_destination_id else None,
         "geometry": geometry, "route_type": version.route_type, "demo": version.demo,
         "start": segments[0][0] if segments else None, "end": segments[-1][-1] if segments else None,
         "waypoints": version.public_waypoints, "photos": version.public_photos,
@@ -500,7 +502,7 @@ def reassign(route_uuid, user, values):
     target = get_object_or_404(visible_destinations().select_for_update(), uuid=values["destination_id"])
     route = get_object_or_404(Route.objects.select_for_update(), uuid=route_uuid, status=Route.Status.PUBLISHED)
     current = get_object_or_404(route.versions, pk=route.published_version_id)
-    require_region(user, target.region_code, current.primary_destination.region_code)
+    require_region(user, target.region_code, getattr(current.primary_destination, "region_code", None))
     if current.uuid != values["version_id"]:
         if (current.primary_destination_id == target.pk and current.assignment_note == values["reason"]
                 and current.assignment_confirmed_by_id == user.pk):
@@ -527,8 +529,11 @@ def publish_route(user, values, route_uuid=None, key=None):
     key_digest = fingerprint(key) if key else None
     request_hash = fingerprint([str(route_uuid), {**values, "destination_id": str(values["destination_id"]),
                                                  "version_id": str(values.get("version_id", ""))}])
-    target = get_object_or_404(visible_destinations().select_for_update(), uuid=values["destination_id"])
-    require_region(user, target.region_code)
+    target = None
+    if values["destination_id"] is not None:
+        target = get_object_or_404(visible_destinations().select_for_update(), uuid=values["destination_id"])
+    # A region-scoped operator cannot publish an unassigned route.
+    require_region(user, getattr(target, "region_code", None))
     if key_digest:
         # Concurrent writes from one operator must consult the same receipt.
         type(user).objects.select_for_update().only("pk").get(pk=user.pk)
@@ -544,8 +549,8 @@ def publish_route(user, values, route_uuid=None, key=None):
         current = get_object_or_404(route.versions, pk=route.published_version_id)
         if current.uuid != values["version_id"]:
             raise APIError("REVISION_CONFLICT", status_code=409, details={"current_version_id": str(current.uuid)})
-        require_region(user, current.primary_destination.region_code)
-        if target.pk != current.primary_destination_id:
+        require_region(user, getattr(current.primary_destination, "region_code", None))
+        if getattr(target, "pk", None) != current.primary_destination_id:
             raise APIError("USE_ROUTE_REASSIGNMENT", status_code=422)
         version_no = current.version_no + 1
     else:
@@ -556,8 +561,8 @@ def publish_route(user, values, route_uuid=None, key=None):
     version = RouteVersion.objects.create(
         route=route, version_no=version_no, primary_destination=target,
         distance_m=round(Track(segments).total_m), geometry={"type": "MultiLineString", "coordinates": segments},
-        assignment_boundary=target.active_boundary, assignment_note=values["reason"], assignment_confirmed_by=user,
-        **{name: values[name] for name in fields},
+        assignment_boundary=target.active_boundary if target else None, assignment_note=values["reason"],
+        assignment_confirmed_by=user, **{name: values[name] for name in fields},
     )
     route.destination = target
     route.published_version = version

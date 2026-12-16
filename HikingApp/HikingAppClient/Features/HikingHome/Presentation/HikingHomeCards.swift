@@ -34,122 +34,43 @@ private extension UIColor {
     }
 }
 
-struct HikingHomeHero: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("找徒步线路")
-                .font(.title.weight(.bold))
-                .foregroundStyle(.white)
-                .accessibilityAddTraits(.isHeader)
-            Text("按目的地、难度和距离挑选")
-                .font(.subheadline)
-                .foregroundStyle(HikingHomeColor.cream)
-            HStack(spacing: 7) {
-                Text("开始探索")
-                Image(systemName: "arrow.up.right")
-            }
-            .font(.subheadline.weight(.bold))
-            .foregroundStyle(HikingHomeColor.pine)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .background(HikingHomeColor.cream, in: Capsule())
-            .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, minHeight: 184, alignment: .bottomLeading)
-        .padding(20)
-        .background {
-            GeometryReader { proxy in
-                ZStack {
-                    HikingHomeColor.pine
-                    Image("HikingHomeHero")
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .accessibilityHidden(true)
-                    LinearGradient(stops: [.init(color: .clear, location: 0.05),
-                                           .init(color: .black.opacity(0.09), location: 0.35),
-                                           .init(color: .black.opacity(0.86), location: 1)],
-                                   startPoint: .topTrailing, endPoint: .bottomLeading)
-                }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 23))
-        .contentShape(.rect)
-    }
-}
-
-struct HikingHomeDestinationCard: View {
-    let place: HikingDestination
-    let regionName: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ZStack(alignment: .topTrailing) {
-                HikingHomeGeometrySample(geometry: place.geometry, fallback: "mountain.2", tint: HikingHomeColor.ink)
-                    .frame(height: 72)
-                    .frame(maxWidth: .infinity)
-                    .background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 11))
-                Image(systemName: "arrow.up.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(HikingHomeColor.ink)
-                    .padding(8)
-            }
-            Text(place.name)
-                .font(.headline)
-                .padding(.top, 3)
-            Text(regionName)
-                .font(.caption)
-                .foregroundStyle(HikingHomeColor.muted)
-            Text("\(place.publishedRouteCount) 条线路")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(HikingHomeColor.ink)
-        }
-        .foregroundStyle(HikingHomeColor.ink)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(9)
-        .background(HikingHomeColor.surface, in: RoundedRectangle(cornerRadius: 15))
-        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(HikingHomeColor.border) }
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct HikingHomeRouteRow: View {
     let route: HikingPublishedRoute
+    let index: Int
 
     var body: some View {
-        HStack(spacing: 12) {
-            HikingHomeGeometrySample(geometry: route.geometry, fallback: "point.topleft.down.to.point.bottomright.curvepath",
-                                     tint: HikingHomeColor.ochre)
-                .frame(width: 53, height: 53)
-                .background(HikingHomeColor.sand, in: RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 10) {
+            HikingHomeGeometrySample(geometry: route.geometry, fallback: "figure.hiking",
+                                     tint: HikingTrailPalette.color(at: index))
+                .frame(width: 48, height: 48)
+                .background(.quaternary, in: .rect(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 5) {
                 Text(route.title).font(.headline)
-                if let place = route.destinationName {
-                    Text(place).font(.caption).foregroundStyle(HikingHomeColor.muted)
-                }
-                Text(metrics)
-                    .font(.footnote)
-                    .foregroundStyle(HikingHomeColor.muted)
-                if route.demo == true {
-                    Text("示意线路")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(HikingHomeColor.ochre)
+                Text(route.homeSummary).font(.subheadline).foregroundStyle(.secondary)
+                if route.demo == true && !route.title.contains("演示") {
+                    Text("示意线路").font(.caption).foregroundStyle(HikingHomeColor.ochre)
                 }
             }
-            Spacer(minLength: 3)
-            Image(systemName: "chevron.right").font(.footnote)
         }
-        .foregroundStyle(HikingHomeColor.ink)
-        .padding(13)
-        .frame(minHeight: 75)
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 
-    private var metrics: String {
-        var parts = [route.difficultyTitle, "\((route.distanceM / 1_000).formatted(.number.precision(.fractionLength(1)))) km"]
-        if let ascent = route.ascentM { parts.append("爬升 \(ascent.formatted(.number.precision(.fractionLength(0)))) m") }
+}
+
+extension HikingPublishedRoute {
+    var homeSummary: String {
+        var parts = [difficultyTitle, "\((distanceM / 1_000).formatted(.number.precision(.fractionLength(1)))) km"]
+        if let ascent = ascentM { parts.append("爬升 \(ascent.formatted(.number.precision(.fractionLength(0)))) m") }
+        return parts.joined(separator: " · ")
+    }
+
+    var homeMetrics: String {
+        var parts = [homeSummary]
+        if let seconds = estimatedDurationS, seconds > 0 {
+            parts.append("预计 " + Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+        }
         return parts.joined(separator: " · ")
     }
 }

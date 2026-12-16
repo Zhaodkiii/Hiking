@@ -215,7 +215,12 @@ struct HikingRoutePublicThumbnail: View {
         let retry: Int
     }
 
+    @State private var loadedThumbnail: TaskIdentity?
+
     private func load() async {
+        let identity = TaskIdentity(version: route.versionId, file: fileID, retry: retry)
+        if !fullSize, localURL == nil, loadedThumbnail == identity, image != nil { return }
+        loadedThumbnail = nil
         image = nil
         failed = false
         if let localURL, let thumbnail = UIImage(contentsOfFile: localURL.path) {
@@ -240,6 +245,7 @@ struct HikingRoutePublicThumbnail: View {
                 try Task.checkCancellation()
                 guard let thumbnail = UIImage(contentsOfFile: temporary.path) else { throw HikingOfflineRouteError.response }
                 image = thumbnail
+                if !fullSize, localURL == nil { loadedThumbnail = identity }
                 return
             } catch HikingOSSFileError.ossStatus(let status) where [401, 403].contains(status) && attempt == 0 {
                 continue

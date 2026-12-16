@@ -35,3 +35,16 @@ body,
   opacity: 1;
   pointer-events: auto;
 }
+
+:root {
+  --hiking-canvas: #f5f7f3;
+  --hiking-paper: #fff;
+  --hiking-line: #e2e8e1;
+  --hiking-ink: #1d3029;
+  --hiking-muted: #55675d;
+}
+:focus-visible { outline: 2px solid #19775a; outline-offset: 2px; }
+.spark-table-hover-actions:focus-within { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .spark-table-hover-actions.is-hover { opacity: 1; pointer-events: auto; }
+}

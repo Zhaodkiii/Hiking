@@ -10,6 +10,7 @@ from uuid import uuid5
 import oss2
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -30,8 +31,8 @@ logger = logging.getLogger(__name__)
 
 def visible_versions():
     return RouteVersion.objects.filter(
+        Q(primary_destination__status=Destination.Status.PUBLISHED) | Q(primary_destination__isnull=True),
         route_id__in=published_routes().values("id"),
-        primary_destination__status=Destination.Status.PUBLISHED,
     ).select_related("route", "primary_destination")
 
 

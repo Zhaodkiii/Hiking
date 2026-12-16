@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views as v
+from .admin_catalog import AdminRouteCatalog, AdminRouteVersionDetail, AdminRouteVersions
 from .publication_views import AdminWithdrawRoute
 
 urlpatterns = [
@@ -17,6 +18,9 @@ urlpatterns = [
     path("destinations/<uuid:destination_id>/routes/", v.AdminDestinationRoutes.as_view()),
     path("destinations/<uuid:destination_id>/hide/", v.AdminDestinationVisibility.as_view()),
     path("destinations/<uuid:destination_id>/merge/", v.AdminDestinationVisibility.as_view(merge=True)),
+    path("hiking/route-catalog/", AdminRouteCatalog.as_view()),
+    path("hiking/route-catalog/<uuid:route_id>/versions/", AdminRouteVersions.as_view()),
+    path("hiking/route-catalog/<uuid:route_id>/versions/<uuid:version_id>/", AdminRouteVersionDetail.as_view()),
     path("routes/", v.AdminPublishRoute.as_view()),
     path("routes/<uuid:route_id>/versions/", v.AdminPublishRoute.as_view()),
     path("routes/<uuid:route_id>/reassign/", v.AdminReassign.as_view()),

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import PageHeading from '../features/hiking/PageHeading.vue';
 import { message } from 'ant-design-vue';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -20,7 +22,8 @@ const root = '/api/admin/v1/map-chat/';
 const tabs = ([
   ['rooms', '地点聊天室', 'manage'], ['cases', '举报与申诉', 'moderate'], ['audits', '操作审计', 'audit'],
 ] as const).filter(t => auth.user?.is_superuser || auth.hasPermission('map_chat.' + t[2]));
-const tab = ref<Tab | undefined>(tabs[0]?.[0]);
+const requestedTab = useRoute().query.tab;
+const tab = ref<Tab | undefined>(tabs.find(([key]) => key === requestedTab)?.[0] || tabs[0]?.[0]);
 const rows = ref<Row[]>([]);
 const next = ref<string | null>(null);
 const filter = ref('');
@@ -105,7 +108,8 @@ function revoke(id: string) {
 </script>
 
 <template>
-  <a-card title="即时通讯">
+  <PageHeading title="地图互动" description="管理地点聊天室、现场可见性和聊天治理。" />
+  <a-card>
     <a-empty v-if="!tab" description="当前账号没有聊天室管理权限" />
     <template v-else>
       <a-tabs v-model:activeKey="tab">

@@ -143,7 +143,7 @@ class RouteVersion(models.Model):
     public_photos = models.JSONField(default=list, blank=True)
     content_source = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
     demo = models.BooleanField(default=False)
-    primary_destination = models.ForeignKey(Destination, on_delete=models.PROTECT, related_name="+")
+    primary_destination = models.ForeignKey(Destination, null=True, on_delete=models.PROTECT, related_name="+")
     assignment_boundary = models.ForeignKey(DestinationBoundary, null=True, on_delete=models.PROTECT)
     assignment_origin = models.CharField(max_length=12, default="manual")
     assignment_note = models.CharField(max_length=300, blank=True, default="")

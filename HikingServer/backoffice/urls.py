@@ -43,7 +43,20 @@ from backoffice.system_log_views import (
     AdminSystemLogModuleListView,
 )
 
+from .hiking_views import (
+    HikingDiagnostics,
+    HikingOutingCalendar,
+    HikingPublicationJobs,
+    HikingPublicPlans,
+    HikingWorkbench,
+)
+
 urlpatterns = [
+    path("hiking/workbench/", HikingWorkbench.as_view()),
+    path("hiking/outings/calendar/", HikingOutingCalendar.as_view()),
+    path("hiking/plans/", HikingPublicPlans.as_view()),
+    path("hiking/diagnostics/", HikingDiagnostics.as_view()),
+    path("hiking/publication-jobs/", HikingPublicationJobs.as_view()),
     path("auth/login/", AdminAuthLoginView.as_view(), name="admin-auth-login"),
     path("auth/profile/", AdminAuthProfileView.as_view(), name="admin-auth-profile"),
     path("dashboard/overview/", AdminDashboardOverviewView.as_view(), name="admin-dashboard-overview"),

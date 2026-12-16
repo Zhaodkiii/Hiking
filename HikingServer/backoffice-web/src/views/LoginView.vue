@@ -1,6 +1,6 @@
 <template>
   <div class="login-wrap">
-    <a-card title="SparkService 管理后台登录" :bordered="false" class="login-card">
+    <a-card title="Hiking 运营后台登录" :bordered="false" class="login-card">
       <a-form layout="vertical" :model="form" @finish="onSubmit">
         <a-form-item label="用户名" name="username" :rules="[{ required: true, message: '请输入用户名' }]">
           <a-input v-model:value="form.username" />
