@@ -78,6 +78,7 @@ struct HikingOwnedRoute: Decodable, Identifiable {
     let sourceActivityId: UUID?
     let trim: [Double]?
     let operatorLocked: Bool
+    let updatedAtSeconds: Double?
     var published: HikingRoutePublicationDraft.Published {
         .init(routeID:route.id,versionID:route.versionId,versionNo:route.versionNo,withdrawn:status != "published")
     }
@@ -88,10 +89,11 @@ struct HikingOwnedRoute: Decodable, Identifiable {
         status = try values.decode(String.self, forKey:.status)
         sourceActivityId = try values.decodeIfPresent(UUID.self,forKey:.sourceActivityId)
         trim = try values.decodeIfPresent([Double].self,forKey:.trim)
+        updatedAtSeconds = try values.decodeIfPresent(Double.self, forKey: .updatedAtSeconds)
         operatorLocked = try values.decodeIfPresent(Bool.self,forKey:.operatorLocked) ?? false
     }
 
-    private enum CodingKeys: String, CodingKey { case status, sourceActivityId, trim, operatorLocked }
+    private enum CodingKeys: String, CodingKey { case status, sourceActivityId, trim, operatorLocked, updatedAtSeconds }
 }
 
 struct HikingPublicationJob: Codable, Identifiable {

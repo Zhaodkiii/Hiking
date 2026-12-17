@@ -56,6 +56,7 @@ struct HikingRoutePublicationView: View {
   var existing: HikingOwnedRoute?
   var onChange: ((HikingRoutePublicationDraft.Published) -> Void)?
   var presentedAsSheet = false
+  var libraryEntry: HikingGPXFiles.Entry?
 
   private var managing: Bool { draft.published != nil && !editing && draft.submission == nil }
   private var canPublish: Bool {
@@ -126,7 +127,26 @@ struct HikingRoutePublicationView: View {
       initialized = true
       if draft.submission == nil && !managing && (initialSource.record.flatMap { queue.intent(owner: api?.accountID, activity: $0.id) } == nil) {
         if case .gpx = initialSource, draft.input.gpx == nil {
-          importing = true
+          if let entry = libraryEntry, let owner = loadedAccount {
+            do {
+              let library = HikingGPXFiles.library(owner: owner)
+              let source = try await HikingGPXFiles.open(library.original(entry), entry: entry)
+              let doc = try await source.document.normalized(system: entry.system, routesOnly: source.document.tracks.isEmpty)
+              let clean = try await HikingGPXFiles.activitySource(doc, name: entry.name, id: entry.id.uuidString)
+              guard active(owner), !Task.isCancelled else { return }
+              guard let text = String(data: clean.bytes, encoding: .utf8) else { throw HikingGPXDocument.SourceError.invalid }
+              let gpx = try await HikingPublicationGPX.restore(text)
+              guard active(owner), !Task.isCancelled else { return }
+              showSource(gpx)
+              draft.input.title = entry.name
+              draft.input.routeType = "point_to_point"
+              draft.input.includeGPXWaypoints = false
+              draft.input.gpxName = entry.name + ".gpx"
+              draft.input.gpx = text
+              try files?.write(draft)
+              await prepare()
+            } catch { sourceError = error.localizedDescription }
+          } else { importing = true }
         } else {
           await prepare()
         }
@@ -253,7 +273,7 @@ struct HikingRoutePublicationView: View {
     }
     return .init(
       accountID: loadedAccount, activityID: nil,
-      routeID: existing.flatMap { UUID(uuidString: $0.id) })
+      routeID: existing.flatMap { UUID(uuidString: $0.id) }, libraryID: libraryEntry?.id)
   }
 
   private var composer: some View {
@@ -268,7 +288,11 @@ struct HikingRoutePublicationView: View {
         publishedSection(published)
       } else if initialSource.record == nil && draft.input.gpx == nil {
         Section {
-          Button("选择 GPX 文件", systemImage: "doc.badge.plus") { importing = true }
+          if libraryEntry == nil {
+            Button("选择 GPX 文件", systemImage: "doc.badge.plus") { importing = true }
+          } else if sourceError == nil {
+            ProgressView("正在准备线路…")
+          }
         } footer: {
           Text("支持 UTF-8 GPX，最大 2 MB、12,000 个轨迹点。选择后将私密上传以生成预览。")
         }
@@ -320,7 +344,7 @@ struct HikingRoutePublicationView: View {
         if let preview, readyInput == draft.input {
           ForEach(preview.warnings ?? [], id: \.self) { Text($0).foregroundStyle(.secondary) }
         }
-        if initialSource.record == nil { Button("更换 GPX 文件") { importing = true } }
+        if initialSource.record == nil && libraryEntry == nil { Button("更换 GPX 文件") { importing = true } }
         if let record = initialSource.record, record.seconds > 0,
           record.distanceMeters / Double(record.seconds) > 5
         {
@@ -577,7 +601,7 @@ struct HikingRoutePublicationView: View {
         Button("下架线路", role: .destructive) { confirmWithdraw = true }
           .disabled(sending)
       }
-      if case .gpx = initialSource, existing == nil {
+      if case .gpx = initialSource, existing == nil, libraryEntry == nil {
         Button("从另一份 GPX 创建线路") { confirmNew = true }
       }
     }
@@ -848,7 +872,7 @@ struct HikingRoutePublicationView: View {
       if initialSource.record == nil, let routeID = UUID(uuidString: result.routeID) {
         try HikingRoutePublicationFiles(accountID: account, activityID: nil, routeID: routeID)
           .write(performing)
-        if existing == nil { try files.write(.init()) }
+        if existing == nil && libraryEntry == nil { try files.write(.init()) }
       }
       onChange?(result)
       if presentedAsSheet { dismiss() }

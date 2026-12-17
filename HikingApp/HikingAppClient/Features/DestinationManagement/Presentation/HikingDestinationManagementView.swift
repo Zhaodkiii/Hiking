@@ -1,18 +1,49 @@
 import SwiftUI
 
+@MainActor @Observable
+final class DestinationManagementControls {
+    var query = ""
+    var region = ""
+    var status = ""
+    var boundary = ""
+    var showFilters = false
+    var activeFilters: Int { [region, status, boundary].filter { !$0.isEmpty }.count }
+}
+
+struct DestinationManagementToolbar: ToolbarContent {
+    let api: DestinationAPI
+    let capabilities: [String]
+    let controls: DestinationManagementControls
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                controls.showFilters = true
+            } label: {
+                Image(systemName: controls.activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            }.accessibilityLabel("筛选目的地").accessibilityValue("已选 \(controls.activeFilters) 项")
+            if capabilities.contains("edit") {
+                NavigationLink {
+                    HikingDestinationManageDetail(api: api, initial: nil, capabilities: capabilities)
+                } label: { Label("新增目的地", systemImage: "plus") }
+            }
+        }
+    }
+}
+
 struct HikingDestinationManagementView: View {
     let api: DestinationAPI
     let capabilities: [String]
-    @State private var query = ""
-    @State private var region = ""
-    @State private var status = ""
-    @State private var boundary = ""
+    @Bindable var controls: DestinationManagementControls
+    private var query: String { controls.query }
+    private var region: String { controls.region }
+    private var status: String { controls.status }
+    private var boundary: String { controls.boundary }
     @State private var items: [HikingDestination] = []
     @State private var cursor: String?
     @State private var loading = false
     @State private var error: String?
-    @State private var showFilters = false
-    private var activeFilters: Int { [region, status, boundary].filter { !$0.isEmpty }.count }
+    private var activeFilters: Int { controls.activeFilters }
     private var filter: [String] { [query, region, status, boundary] }
 
     var body: some View {
@@ -52,44 +83,27 @@ struct HikingDestinationManagementView: View {
                 }
             }
         }
-        .navigationTitle("目的地管理")
-        .toolbarVisibility(.visible, for: .navigationBar)
-        .searchable(text: $query, prompt: "目的地或别名")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    showFilters = true
-                } label: {
-                    Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                }.accessibilityLabel("筛选目的地").accessibilityValue("已选 \(activeFilters) 项")
-                if capabilities.contains("edit") {
-                    NavigationLink {
-                        HikingDestinationManageDetail(api: api, initial: nil, capabilities: capabilities)
-                    } label: { Label("新增目的地", systemImage: "plus") }
-                }
-            }
-        }
-        .sheet(isPresented: $showFilters) {
+        .sheet(isPresented: $controls.showFilters) {
             NavigationStack {
                 Form {
                     Section("筛选条件") {
-                        TextField("地区代码", text: $region).autocorrectionDisabled()
-                        Picker("公开状态", selection: $status) {
+                        TextField("地区代码", text: $controls.region).autocorrectionDisabled()
+                        Picker("公开状态", selection: $controls.status) {
                             Text("全部").tag("")
                             Text("草稿").tag("draft")
                             Text("公开").tag("published")
                             Text("隐藏").tag("hidden")
                         }
-                        Picker("地图范围", selection: $boundary) {
+                        Picker("地图范围", selection: $controls.boundary) {
                             Text("全部").tag("")
                             Text("有范围").tag("yes")
                             Text("无范围").tag("no")
                         }
                     }
-                    Button("重置筛选") { region = ""; status = ""; boundary = "" }.disabled(activeFilters == 0)
+                    Button("重置筛选") { controls.region = ""; controls.status = ""; controls.boundary = "" }.disabled(activeFilters == 0)
                 }
                 .navigationTitle("筛选目的地")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showFilters = false } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { controls.showFilters = false } } }
             }.presentationDetents([.medium, .large])
         }
         .task(id: filter) {

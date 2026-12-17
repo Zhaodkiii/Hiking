@@ -1,7 +1,40 @@
 import SwiftUI
 
+enum ChatInboxDestination: Hashable { case contacts, discovery, requests }
+
+@MainActor @Observable
+final class ChatInboxControls {
+    var search = ""
+    let requests = ChatPages<ChatThread>()
+    let invitations = ChatPages<ChatRequest>()
+}
+
+struct ChatInboxMenu: View {
+    let controls: ChatInboxControls
+    private var unreadRequests: Int { controls.requests.items.reduce(0) { $0 + $1.unread } }
+    private var hasInvitation: Bool { controls.invitations.items.contains { $0.state == "pending" } }
+
+    var body: some View {
+        Menu {
+            NavigationLink(value: ChatInboxDestination.contacts) {
+                Label(hasInvitation ? "联系人 · 新的好友申请" : "联系人", systemImage: "person.2")
+            }
+            NavigationLink(value: ChatInboxDestination.discovery) {
+                Label("寻找地点聊天室", systemImage: "map")
+            }
+            NavigationLink(value: ChatInboxDestination.requests) {
+                Label(unreadRequests == 0 ? "陌生人消息" : "陌生人消息（\(unreadRequests)）", systemImage: "tray")
+            }
+        } label: {
+            Label("联系人与消息菜单", systemImage: hasInvitation || unreadRequests > 0 ? "person.badge.plus" : "person")
+        }
+        .accessibilityIdentifier("messages.contacts")
+    }
+}
+
 struct HikingMessagesView: View {
     @Environment(ChatRuntime.self) private var runtime
+    let controls: ChatInboxControls
     let planning: HikingPlanningActions
     let signIn: () -> Void
 
@@ -23,7 +56,7 @@ struct HikingMessagesView: View {
                         }
                     }
                 } else {
-                    ChatInboxList {
+                    ChatInboxList(controls: controls) {
                         HikingPlanNoticesView(api: api, onStart: planning.start, onSignIn: signIn)
                     }
                     .id(account)
@@ -39,27 +72,23 @@ struct HikingMessagesView: View {
                 }
             }
         }
-        .navigationTitle("消息")
-        .navigationBarTitleDisplayMode(.large)
         .accessibilityIdentifier("messages.inbox")
     }
 }
 
 private struct ChatInboxList<Notices: View>: View {
+    let controls: ChatInboxControls
     @ViewBuilder var notices: () -> Notices
     @Environment(ChatRuntime.self) private var runtime
-    private enum Destination: Hashable { case contacts, discovery, requests }
-    @State private var destination: Destination?
     @State private var category = "all"
-    @State private var search = ""
     @State private var notice: String?
-    @State private var requests = ChatPages<ChatThread>()
-    @State private var invitations = ChatPages<ChatRequest>()
+    private var requests: ChatPages<ChatThread> { controls.requests }
+    private var invitations: ChatPages<ChatRequest> { controls.invitations }
     @State private var refreshing = false
     @State private var refreshID = UUID()
 
     private var rows: [ChatThread] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = controls.search.trimmingCharacters(in: .whitespacesAndNewlines)
         return runtime.threads.filter { thread in
             guard thread.matches(category, search: "") else { return false }
             return query.isEmpty || thread.title.localizedStandardContains(query) ||
@@ -67,9 +96,6 @@ private struct ChatInboxList<Notices: View>: View {
                 runtime.draft(for: thread.id).localizedStandardContains(query)
         }
     }
-
-    private var unreadRequests: Int { requests.items.reduce(0) { $0 + $1.unread } }
-    private var hasInvitation: Bool { invitations.items.contains { $0.state == "pending" } }
 
     var body: some View {
         List {
@@ -91,7 +117,7 @@ private struct ChatInboxList<Notices: View>: View {
                 if refreshing {
                     ProgressView().frame(maxWidth: .infinity)
                 } else {
-                    ContentUnavailableView(search.isEmpty ? "暂无对话" : "未找到相关会话",
+                    ContentUnavailableView(controls.search.isEmpty ? "暂无对话" : "未找到相关会话",
                                            systemImage: "bubble.left.and.bubble.right",
                                            description: Text("可从地点、行程或联系人开始聊天。"))
                 }
@@ -103,39 +129,11 @@ private struct ChatInboxList<Notices: View>: View {
         .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh() }
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索会话")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { contactsMenu }
-        }
-        .navigationDestination(item: $destination) { page in
-            switch page {
-            case .contacts: ChatContacts()
-            case .discovery: ChatRoomDiscovery()
-            case .requests: ChatMessageRequests()
-            }
-        }
         .task { await refresh(ifStale: true) }
         .onChange(of: runtime.updateRevision) {
             Task { await refresh(loadInbox: false) }
         }
         .chatNotice($notice)
-    }
-
-    private var contactsMenu: some View {
-        Menu {
-            Button { destination = .contacts } label: {
-                Label(hasInvitation ? "联系人 · 新的好友申请" : "联系人", systemImage: "person.2")
-            }
-            Button { destination = .discovery } label: {
-                Label("寻找地点聊天室", systemImage: "map")
-            }
-            Button { destination = .requests } label: {
-                Label(unreadRequests == 0 ? "陌生人消息" : "陌生人消息（\(unreadRequests)）", systemImage: "tray")
-            }
-        } label: {
-            Label("联系人与消息菜单", systemImage: hasInvitation || unreadRequests > 0 ? "person.badge.plus" : "person")
-        }
-        .accessibilityIdentifier("messages.contacts")
     }
 
     private func refresh(loadInbox: Bool = true, ifStale: Bool = false) async {

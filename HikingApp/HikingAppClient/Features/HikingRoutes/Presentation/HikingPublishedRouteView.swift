@@ -70,7 +70,6 @@ struct HikingPublishedRouteView: View {
         .background(pageBackground.ignoresSafeArea())
         .tint(HikingDiscoveryStyle.forest)
         .toolbarVisibility(.visible, for: .navigationBar)
-        .toolbarVisibility(.hidden, for: .tabBar)
         .task(id: initial.versionId) { await load() }
         .onAppear(perform: refreshBaseMapStatus)
         .onChange(of: downloaded?.directory) { refreshBaseMapStatus() }
@@ -91,7 +90,7 @@ struct HikingPublishedRouteView: View {
             VStack(alignment: .leading, spacing: 0) {
                 content.cover
                 VStack(alignment: .leading, spacing: 0) {
-                    content.overview
+                    content.overview(selectRoute: selectRoute)
                         .routePageOffset(.overview)
                     versionStatus
                     if selectableRoute != nil && selectRoute != nil {

@@ -149,7 +149,6 @@ struct ConversationPage: View {
             Button("取消", role: .cancel) { pendingSwitch = nil; directTarget = nil }
         }
         .environment(\.chatImageSession, session)
-        .toolbar(.hidden, for: .tabBar)
         .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id, outing: directTarget) }
         .onChange(of: direct?.id) { old, new in
             if old != nil && new == nil { directTarget = nil; attempt = UUID() }

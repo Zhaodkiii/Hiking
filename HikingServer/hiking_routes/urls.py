@@ -1,10 +1,16 @@
 from django.urls import path
 
 from . import views as v
+from . import profiles
 from . import publication_views as s4
 from .weather import DestinationForecast
 
 urlpatterns = [
+    path("me/profile/", profiles.MyProfile.as_view()),
+    path("profiles/demo/", profiles.PublicProfile.as_view()),
+    path("profiles/<uuid:public_id>/", profiles.PublicProfile.as_view()),
+    path("profiles/<uuid:public_id>/follow/", profiles.Follow.as_view()),
+    path("route-versions/<uuid:version_id>/publisher/", profiles.Publisher.as_view()),
     path("me/place-activities/", v.MyPlaceActivities.as_view()),
     path("regions/", v.Regions.as_view()),
     path("destinations/", v.DestinationList.as_view()),

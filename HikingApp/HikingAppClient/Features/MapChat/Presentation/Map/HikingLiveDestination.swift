@@ -14,7 +14,6 @@ struct HikingGuestLiveMap: View {
             .navigationTitle(destination?.name ?? routes.first?.title ?? "现场地图")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar(.hidden, for: .tabBar)
     }
 }
 

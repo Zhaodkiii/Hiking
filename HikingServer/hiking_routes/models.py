@@ -319,3 +319,22 @@ class RoutePublicationRequest(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner", "key_digest"], name="hike_unique_publication_key"),
         ]
+
+
+class HikingProfile(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    public_id = models.UUIDField(default=uuid4, unique=True, editable=False)
+    nickname = models.CharField(max_length=24, default="徒步用户")
+    bio = models.CharField(max_length=120, blank=True)
+    is_public = models.BooleanField(default=False)
+
+
+class HikingFollow(models.Model):
+    follower = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    target = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["follower", "target"], name="unique_hiking_follow"),
+            models.CheckConstraint(condition=~models.Q(follower=models.F("target")), name="no_self_hiking_follow"),
+        ]

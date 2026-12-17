@@ -110,6 +110,11 @@ struct HikingSavedActivityView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    if record.pointCount > 1 {
+                        NavigationLink {
+                            ActivityRouteBuilder(session: session, record: record, openRecording: onOpenRecording)
+                        } label: { Label("生成或查看线路", systemImage: "map") }
+                    }
                     Button("编辑活动相册", systemImage: "photo.on.rectangle") { editingPhotos = true }
                         .accessibilityIdentifier("history.addPhotos").disabled(pending != nil)
                     Button(review == nil ? "添加评价" : "编辑评价", systemImage: "star") { editing = true }
@@ -668,9 +673,9 @@ private extension HikingSavedActivityView {
         } else if let publication, let api = destinationAPI {
             if live {
                 NavigationLink {
-                    HikingPublishedRouteView(api: api, initial: publication.route)
+                    ActivityOwnedRouteDetail(owner: api.accountID, route: publication, session: session, onOpenRecording: onOpenRecording)
                 } label: {
-                    Label("查看公开线路", systemImage: "arrow.up.right").font(.headline)
+                    Label("查看线路", systemImage: "map").font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }.buttonStyle(.glassProminent).controlSize(.large).accessibilityIdentifier("hiking.quick.public")
             } else {

@@ -2,6 +2,7 @@ import SwiftUI
 import HealthKit
 
 struct WorkoutImportView: View {
+    var capacity = 20
     let accept: ([HikingWorkout], HikingHealthReader) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -46,7 +47,7 @@ struct WorkoutImportView: View {
                         Label { Text("体能训练路线") } icon: { Image(systemName: "map").foregroundStyle(.blue) }.font(.headline)
                         Text("读取所选训练的 GPS 轨迹").foregroundStyle(.secondary)
                     }.padding().background(.background, in: .rect(cornerRadius: 20))
-                    Label("仅导入你选择的训练", systemImage: "lock").foregroundStyle(.secondary)
+                    Label("仅请求读取权限，不写入健康数据", systemImage: "lock").foregroundStyle(.secondary)
                     if let problem { Text(problem) }
                 }.padding()
             }
@@ -91,14 +92,14 @@ struct WorkoutImportView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                }.disabled(item.routes.isEmpty || (selected.count >= 20 && !selected.contains(item.id)))
+                }.disabled(item.routes.isEmpty || (selected.count >= capacity && !selected.contains(item.id)))
             }
             if loading { ProgressView() }
             else if more && !records.isEmpty { Button("加载更早的训练") { fetch(first: false) } }
         }
         .safeAreaInset(edge: .bottom) {
             Button { accept(records.filter { selected.contains($0.id) }, reader) } label: {
-                Text("查看 \(selected.count) 条线路").frame(maxWidth: .infinity)
+                Text("添加到待导入 · \(selected.count)").frame(maxWidth: .infinity)
             }.buttonStyle(.glassProminent).controlSize(.large).disabled(selected.isEmpty).padding()
         }
     }

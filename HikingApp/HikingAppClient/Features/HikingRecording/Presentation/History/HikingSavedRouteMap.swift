@@ -11,6 +11,7 @@ struct HikingSavedRouteMap: UIViewRepresentable {
     var samples: [[HikingMapSample]] = []
     var mode: HikingMapMode = .normal
     var bottomInset: CGFloat = 0
+    var markerClearance: CGFloat = 0
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -35,6 +36,7 @@ struct HikingSavedRouteMap: UIViewRepresentable {
         }
         if let canvas = map as? SavedRouteCanvas {
             canvas.bottomInset = bottomInset
+            canvas.markerClearance = markerClearance
             if changed || !state.fitted {
                 var extent = MKMapRect.null
                 for line in state.projected.lines {
@@ -251,6 +253,7 @@ struct HikingSavedRouteMap: UIViewRepresentable {
 
 private final class SavedRouteCanvas: MKMapView {
     var bottomInset: CGFloat = 0
+    var markerClearance: CGFloat = 0
     var pendingExtent: MKMapRect?
 
     override func layoutSubviews() {
@@ -258,7 +261,7 @@ private final class SavedRouteCanvas: MKMapView {
         guard let rect = pendingExtent, bounds.width > 0, bounds.height > 0 else { return }
         pendingExtent = nil
         let padding = min(isUserInteractionEnabled ? 48 : 16, min(bounds.width, bounds.height) / 5)
-        setVisibleMapRect(rect, edgePadding: .init(top: padding, left: padding, bottom: min(padding + bottomInset, bounds.height / 2), right: padding),
+        setVisibleMapRect(rect, edgePadding: .init(top: max(padding, min(markerClearance, bounds.height * 0.3)), left: padding, bottom: min(padding + bottomInset, bounds.height / 2), right: padding),
                           animated: false)
     }
 }

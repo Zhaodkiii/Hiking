@@ -16,6 +16,16 @@ nonisolated struct ImportSummary: Codable, Sendable {
     let samples: [[Sample]]
     let origin: String
 
+    init(distance: Double, ascent: Double?, lines: [[CLLocationCoordinate2D]]) {
+        self.distance = distance
+        self.ascent = ascent
+        self.origin = "线路"
+        self.count = lines.reduce(0) { $0 + $1.count }
+        self.samples = lines.filter { $0.count > 1 }.map { line in
+            line.map { Sample(lat: $0.latitude, lon: $0.longitude, altitude: nil, meters: 0) }
+        }
+    }
+
     init(_ doc: HikingGPXDocument, origin: String) {
         self.origin = origin
         let lines = doc.tracks.isEmpty ? doc.routes : doc.tracks
@@ -138,5 +148,47 @@ nonisolated struct HikingHealthReader: Sendable {
         var source = try await HikingGPXFiles.converted(doc, name: workout.name, origin: "健康")
         source.entry.workoutID = workout.id
         return source
+    }
+}
+
+extension HikingGPXFiles {
+    nonisolated struct ImportReceipt: Sendable {
+        var saved: [Entry] = []
+        var retry: [Source] = []
+        var errors: [String] = []
+    }
+
+    static func validateImport(_ source: Source, pending: [Source], known: [Entry]) throws -> Bool {
+        guard let summary = source.entry.summary, summary.distance.isFinite,
+              summary.distance > 0 else { throw HikingImportError.empty }
+        let entry = source.entry
+        if (known + pending.map(\.entry)).contains(where: {
+            $0.digest == entry.digest || (entry.workoutID != nil && $0.workoutID == entry.workoutID)
+        }) { return false }
+        guard pending.count < 20,
+              pending.reduce(source.bytes.count, { $0 + $1.bytes.count }) <= HikingGPXDocument.privateLimit,
+              pending.reduce(summary.count, { $0 + ($1.entry.summary?.count ?? 0) }) <= 200_000 else {
+            throw HikingImportError.limit
+        }
+        return true
+    }
+
+    @concurrent func commitImport(_ sources: [Source]) async -> ImportReceipt {
+        var result = ImportReceipt()
+        for source in sources {
+            if Task.isCancelled { break }
+            do {
+                let entry = try save(source, system: source.entry.system)
+                if entry.id == source.id {
+                    result.saved.append(entry)
+                } else {
+                    result.errors.append("\(source.entry.name) 已存在，已跳过。")
+                }
+            } catch {
+                result.retry.append(source)
+                result.errors.append("\(source.entry.name) · \(error.localizedDescription)")
+            }
+        }
+        return result
     }
 }
