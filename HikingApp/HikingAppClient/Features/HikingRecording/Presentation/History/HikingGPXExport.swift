@@ -119,7 +119,7 @@ struct HikingGPXExport: View {
                             Text("第 \(range(for: i).lowerBound + 1) – \(range(for: i).upperBound) 点").tag(i)
                         }
                     }
-                    Text("公开发布每份最多 12,000 点及 2 MiB。可单独导出分段副本，航点需自行选择。")
+                    Text("公开发布支持 50 MiB、50 万个轨迹点，地图自动简化。可单独导出分段副本，航点需自行选择。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 LabeledContent("原始轨迹段", value: "\(document.tracks.count)")

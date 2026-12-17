@@ -148,6 +148,7 @@ const icons: Record<string, typeof SettingOutlined> = {
 };
 
 const hikingEntries = [
+  { path: '/community/members', name: '用户运营', permissions: ['community:view'] },
   { path: '/dashboard', name: '工作台', permissions: ['menu:dashboard'] },
   { path: '/destinations', name: '目的地管理', permissions: ['hiking:destinations:view'] },
   { path: '/routes', name: '线路管理', permissions: ['hiking:destinations:view'] },

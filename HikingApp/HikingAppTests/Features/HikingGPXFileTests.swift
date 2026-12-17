@@ -1,4 +1,5 @@
 import XCTest
+import zlib
 @testable import HikingApp
 
 nonisolated final class HikingGPXFileTests: XCTestCase {
@@ -41,15 +42,25 @@ nonisolated final class HikingGPXFileTests: XCTestCase {
         XCTAssertEqual(publication.segments.first?.first, [119, 32])
     }
 
-    func testPersonalLimitsAreSeparateFromPublication() async throws {
+    func testPublicationSimplifiesOnlyTheMap() async throws {
         let text = "<gpx><trk><trkseg>" + String(repeating: "<trkpt lat=\"1\" lon=\"2\"/>", count: 12_001) + "</trkseg></trk></gpx>"
         XCTAssertEqual(try HikingGPXDocument.parse(text).tracks.first?.points.count, 12_001)
-        do {
-            _ = try await HikingPublicationGPX.restore(text)
-            XCTFail("Publication should reject more than 12,000 points")
-        } catch HikingGPXDocument.SourceError.tooManyPoints {}
+        let publication = try await HikingPublicationGPX.restore(text)
+        XCTAssertEqual(publication.text, text)
+        XCTAssertLessThanOrEqual(publication.segments[0].count, 12_000)
         XCTAssertThrowsError(try HikingGPXDocument.parse("<!DOCTYPE gpx><gpx/>"))
         XCTAssertThrowsError(try HikingGPXDocument.parse("<gpx><wpt lat=\"91\" lon=\"3\"/></gpx>"))
+    }
+
+    func testPublicationPointBoundary() async throws {
+        let point = "<trkpt lat=\"1\" lon=\"2\"/>"
+        let start = "<gpx><trk><trkseg>" + String(repeating: point, count: 499_999)
+        let end = "<trkpt lat=\"1\" lon=\"3\"/></trkseg></trk></gpx>"
+        let publication = try await HikingPublicationGPX.restore(start + end)
+        XCTAssertEqual(publication.segments.first?.first, [2, 1])
+        XCTAssertEqual(publication.segments.first?.last, [3, 1])
+        XCTAssertLessThanOrEqual(publication.segments[0].count, 12_000)
+        XCTAssertThrowsError(try HikingGPXDocument.parse(start + point + end))
     }
 
     func testOriginalDeduplicationRenameAndRemoval() async throws {
@@ -89,5 +100,57 @@ nonisolated final class HikingGPXFileTests: XCTestCase {
         XCTAssertEqual(restored.tracks.first?.points.first?.date, source.tracks.first?.points.first?.date)
         XCTAssertNil(restored.tracks.first?.points.last?.date)
         XCTAssertEqual(restored.tracks.first?.points.first?.speed, 3)
+    }
+
+    @MainActor func testHistoryIsAtomicPrivateAndIdempotent() async throws {
+        let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try HikingTrackStore(directory: dir)
+        let url = dir.appending(path: "history.gpx")
+        try sample.replacingOccurrences(of: "<extensions>", with: "<time>2026-12-12T06:57:58Z</time><ele>32.8</ele><extensions>")
+            .write(to: url, atomically: true, encoding: .utf8)
+        var source = try await HikingGPXFiles.open(url)
+        XCTAssertFalse(source.entry.automaticHistory)
+        source.entry.workoutID = UUID()
+        source.entry.name = "步行 · 2026年12月12日"
+        XCTAssertTrue(source.entry.automaticHistory)
+        source.entry.importAsHistory = false
+        XCTAssertFalse(source.entry.automaticHistory)
+        source.entry.importAsHistory = true
+        store.setCloudVisibility(owner: 42)
+        for _ in 0..<2 { try await HikingHistoryImport.save(source, in: dir, owner: 42) }
+        XCTAssertEqual(try store.records().count, 1)
+        let record = try XCTUnwrap(store.records().first)
+        XCTAssertEqual(record.seconds, 3600)
+        XCTAssertEqual(record.ascentMeters, 20, accuracy: 0.01)
+        XCTAssertEqual(record.distanceMeters, try XCTUnwrap(source.entry.summary).distance, accuracy: 0.01)
+        XCTAssertEqual(record.pointCount, 3)
+        XCTAssertEqual(try store.waypoints(for: record.id).count, 2)
+        XCTAssertTrue(try store.remainingImports([source.entry]).isEmpty)
+        XCTAssertTrue(try XCTUnwrap(store.syncActivityState(recordID: record.id)).isPending)
+        let output = dir.appending(path: "history.gz")
+        _ = try store.backupSources(recordID: record.id, trackURL: output)
+        let stream = try XCTUnwrap(gzopen(output.path, "rb"))
+        defer { gzclose(stream) }
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        let n = bytes.withUnsafeMutableBytes { gzread(stream, $0.baseAddress, UInt32($0.count)) }
+        XCTAssertGreaterThan(n, 0)
+        let payload = try JSONSerialization.jsonObject(with: Data(bytes.prefix(max(0, Int(n))))) as? [String: Any]
+        XCTAssertEqual(payload?["source"] as? String, "gpx_import")
+        let segments = try XCTUnwrap(payload?["segments"] as? [[String: Any]])
+        XCTAssertEqual(segments.compactMap { ($0["points"] as? [[String: Any]])?.count }, [2, 1])
+        let points = try XCTUnwrap(segments.first?["points"] as? [[String: Any]])
+        XCTAssertEqual(points.first?["time"] as? String, "2026-12-12T05:57:58.000Z")
+        let year = HikingYear(year: 2026, count: 0, activityIds: [], months: Array(repeating: 0, count: 12), ascent: 0, seconds: 0)
+        XCTAssertEqual(year.includingImports([record]).count, 1)
+        var synced = year
+        synced.activityIds = [try XCTUnwrap(UUID(uuidString: record.id))]
+        XCTAssertEqual(synced.includingImports([record]).count, 0)
+        store.setCloudVisibility(owner: 43)
+        XCTAssertTrue(try store.records().isEmpty)
+        store.setCloudVisibility(owner: 42)
+        try store.delete(record.id)
+        try await HikingHistoryImport.save(source, in: dir, owner: 42)
+        XCTAssertTrue(try store.records().isEmpty)
     }
 }

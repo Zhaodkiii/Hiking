@@ -5,7 +5,11 @@ from . import profiles
 from . import publication_views as s4
 from .weather import DestinationForecast
 
+from .community import Report, Recommendations
+
 urlpatterns = [
+    path("reports/", Report.as_view()),
+    path("creators/recommended/", Recommendations.as_view()),
     path("me/profile/", profiles.MyProfile.as_view()),
     path("profiles/demo/", profiles.PublicProfile.as_view()),
     path("profiles/<uuid:public_id>/", profiles.PublicProfile.as_view()),

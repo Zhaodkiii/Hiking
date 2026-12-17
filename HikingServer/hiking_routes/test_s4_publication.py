@@ -189,6 +189,23 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(self.publish(newer).status_code, 201)
         self.assertEqual(self.data(self.client.get(BASE + "route-previews/"))["items"], [])
 
+    def test_large_gpx_measures_before_simplifying(self):
+        from .geometry import distance
+        from .publication_inputs import GPXUploadInput
+
+        limit = 50 * 1024 * 1024
+        for size, valid in [(limit, True), (limit + 1, False)]:
+            self.assertEqual(GPXUploadInput(data={"size_bytes": size, "sha256": "a" * 64}).is_valid(), valid)
+        points = ('<trkpt lon="114" lat="27"><ele>10</ele></trkpt>'
+                  '<trkpt lon="114.00001" lat="27"><ele>11</ele></trkpt>') * 8000
+        gpx = "<gpx><!--" + " " * (2 * 1024 * 1024) + "--><trk><trkseg>" + points + "</trkseg></trk></gpx>"
+        preview = self.data(self.preview(gpx=gpx), 201)
+        self.assertLessEqual(len(preview["geometry"]["coordinates"][0]), 12000)
+        self.assertEqual(preview["distance_m"], round(15999 * distance((114, 27), (114.00001, 27))))
+        self.assertEqual(preview["ascent_m"], 8000)
+        route = self.data(self.publish(preview), 201)
+        self.assertEqual(route["distance_m"], preview["distance_m"])
+
     def test_gpx_upload_bound_to_owner_size_and_digest(self):
         raw = b"<gpx/>"
         signed = self.data(self.client.post(BASE + "route-gpx-uploads/", {

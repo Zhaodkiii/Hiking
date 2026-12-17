@@ -159,7 +159,7 @@ final class HikingActivitySyncUploader {
                         try requireAccount()
                     }
                 }
-                job = try freeze(state, activityID: activityID, directory: directory)
+                job = try await freeze(state, activityID: activityID, directory: directory)
             } else if !state.deleted, existing.localRevision < state.localRevision,
                       let previousID = existing.body?.snapshot_id {
                 // Reconcile an unknown receipt before superseding a stale, unready
@@ -178,12 +178,12 @@ final class HikingActivitySyncUploader {
                       current.ownerID == ownerID, !current.deleted, current.localRevision == state.localRevision else {
                     throw SupersededByDeletion()
                 }
-                job = try freeze(state, activityID: activityID, directory: directory)
+                job = try await freeze(state, activityID: activityID, directory: directory)
             } else {
                 job = existing
             }
         } else {
-            job = try freeze(state, activityID: activityID, directory: directory)
+            job = try await freeze(state, activityID: activityID, directory: directory)
         }
         guard job.baseRevision == state.serverRevision else { throw HikingActivitySyncError.conflict }
 
@@ -321,7 +321,7 @@ final class HikingActivitySyncUploader {
         }
     }
 
-    private func freeze(_ state: HikingActivitySyncState, activityID: UUID, directory: URL) throws -> ActivityFrozenUpload {
+    private func freeze(_ state: HikingActivitySyncState, activityID: UUID, directory: URL) async throws -> ActivityFrozenUpload {
         // A partial directory without the durable index was never sent.
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
@@ -338,7 +338,20 @@ final class HikingActivitySyncUploader {
             )
         } else {
             let source = directory.appendingPathComponent("track.json.gz")
-            job = try store.makeFrozenActivityUpload(state: state, activityID: activityID, directory: directory, track: source)
+            let prepareTrack = try state.trackFileID == nil && (store.records(matching: state.recordID).first?.pointCount ?? 0) > 0
+            if prepareTrack {
+                let root = store.directory
+                let id = state.recordID
+                try await Self.compress(directory: root, activityID: activityID, id: id, target: source)
+                try Task.checkCancellation()
+                try requireAccount()
+                guard let current = try store.syncActivityState(recordID: id), !current.deleted,
+                      current.localRevision == state.localRevision, current.ownerID == ownerID else {
+                    throw SupersededByDeletion()
+                }
+            }
+            job = try store.makeFrozenActivityUpload(state: state, activityID: activityID, directory: directory,
+                                                     track: source, preparedTrack: prepareTrack)
             try? FileManager.default.removeItem(at: source)
         }
         try JSONEncoder().encode(job).write(
@@ -346,6 +359,10 @@ final class HikingActivitySyncUploader {
             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         )
         return job
+    }
+
+    @concurrent private static func compress(directory: URL, activityID: UUID, id: String, target: URL) async throws {
+        try HikingTrackStore.exportTrack(directory: directory, activityID: activityID, recordID: id, to: target)
     }
 
     static func objectKey(_ kind: String, _ objectID: UUID) -> String {

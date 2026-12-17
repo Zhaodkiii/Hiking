@@ -110,6 +110,10 @@ struct HikingPublishedRouteView: View {
                     sectionDivider
                     offlineSection
                         .routePageOffset(.offline)
+                    if route.demo != true {
+                        CommunityReportButton(api: api, target: route.id, photos: route.publicAlbum.map(\.fileId))
+                            .font(.footnote).padding()
+                    }
                     if hasRelatedActions {
                         sectionDivider
                         relatedSection

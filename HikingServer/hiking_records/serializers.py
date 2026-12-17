@@ -25,7 +25,7 @@ class UploadRequest(serializers.Serializer):
         allowed = {"application/gzip"} if track else PHOTO_EXTENSIONS
         if attrs["mime_type"] not in allowed:
             raise serializers.ValidationError({"mime_type": "UNSUPPORTED_MIME_TYPE"})
-        size_limit = (25 if track else 15) * 1024 * 1024
+        size_limit = (50 if track else 15) * 1024 * 1024
         if attrs["size_bytes"] > size_limit:
             raise serializers.ValidationError({"size_bytes": "FILE_TOO_LARGE"})
         return attrs

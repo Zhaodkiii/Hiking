@@ -37,15 +37,15 @@ nonisolated struct HikingGPXDocument: Sendable {
         case timeOrder, continuationCapacity, markerSize
         var errorDescription: String? {
             switch self {
-            case .fileTooLarge: "公开发布限 2 MiB。可在本机 GPX 文件中打开原件。"
+            case .fileTooLarge: "公开发布限 50 MiB。可在本机 GPX 文件中打开原件。"
             case .invalid: "GPX 格式或坐标无效，请使用 UTF-8 编码的 GPX 1.0 或 1.1。"
             case .noTrack: "GPX 内没有至少包含两个坐标的连续轨迹段。"
-            case .tooManyPoints: "公开发布最多 12,000 个轨迹点，请拆分后再试。"
+            case .tooManyPoints: "公开发布最多 500,000 个轨迹点。"
             case .privateSize: "个人 GPX 文件大小上限为 64 MiB。"
-            case .privatePoints: "个人 GPX 文件最多支持 200,000 个定位点和 10,000 个航点。"
+            case .privatePoints: "个人 GPX 文件最多支持 500,000 个定位点和 10,000 个航点。"
             case .noData: "没有可导出的轨迹点或航点。"
             case .timeOrder: "同一轨迹段的时间出现倒序，请修正后续录，或仅设为参考路线。"
-            case .continuationCapacity: "续录文件需少于 200,000 点、4,096 段，最多 1,000 个航点。可改为仅设为参考路线。"
+            case .continuationCapacity: "续录文件需少于 500,000 点、4,096 段，最多 1,000 个航点。可改为仅设为参考路线。"
             case .markerSize: "续录的航点名称最多 160 字，说明最多 4,000 字，请精简后重试。"
             case .unavailable: "活动或文件暂时无法访问，请检查账号或结束当前活动。"
             }
@@ -118,7 +118,7 @@ nonisolated struct HikingGPXDocument: Sendable {
             guard stack == ["gpx","trk","trkseg","trkpt"] || stack == ["gpx","rte","rtept"] ||
                     stack == ["gpx","wpt"] else { return }
             if element != "wpt" { count += 1 }
-            guard count <= 200_000, element != "wpt" || result.markers.count < 10_000 else {
+            guard count <= 500_000, element != "wpt" || result.markers.count < 10_000 else {
                 failure = .privatePoints
                 parser.abortParsing()
                 return
@@ -172,6 +172,19 @@ nonisolated struct HikingGPXDocument: Sendable {
             } else if stack == ["gpx","rte"], !segment.points.isEmpty {
                 result.routes.append(segment)
             }
+        }
+    }
+}
+
+extension Array {
+    /// Thin display copies only. Preserve segment endpoints and do not bridge gaps.
+    nonisolated func mapPreview<Point>() -> [[Point]] where Element == [Point] {
+        let count = reduce(0) { $0 + $1.count }
+        guard count > 12_000 else { return self }
+        let step = (count + 11_999) / 12_000
+        return map { line in
+            guard line.count > 2, let last = line.last else { return line }
+            return stride(from: 0, to: line.count - 1, by: step).map { line[$0] } + [last]
         }
     }
 }

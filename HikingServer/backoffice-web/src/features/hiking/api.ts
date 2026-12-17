@@ -66,6 +66,7 @@ export const adminPut = <T>(path: string, data: object) => http.put<unknown, T>(
 export const destinationPath = (id: string, action = '') => 'destinations/' + id + '/' + action;
 
 export interface CatalogRoute extends RouteSummary {
+  owner_id?: number;
   destination_id: string;
   status: string;
   origin: 'operator' | 'user';

@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from hiking_records.activity_serializers import FiniteFloatField, UniqueUUIDList
 
+from .publication_geometry import GPX_MAX_BYTES
 from .serializers import ListInput, PublishRouteInput
 
 
@@ -11,7 +12,7 @@ class OwnedRouteInput(ListInput):
 
 
 class GPXUploadInput(serializers.Serializer):
-    size_bytes = serializers.IntegerField(min_value=1, max_value=2 * 1024 * 1024)
+    size_bytes = serializers.IntegerField(min_value=1, max_value=GPX_MAX_BYTES)
     sha256 = serializers.RegexField(r"^[0-9a-f]{64}$")
 
 

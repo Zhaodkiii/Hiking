@@ -3,6 +3,7 @@
     <template #actions><RouterLink v-if="auth.hasPermission('hiking:sync:diagnose')" to="/routes/publication-jobs"><a-button>发布任务</a-button></RouterLink><a-button v-if="canPublish" type="primary" @click="router.push('/routes/new')"><PlusOutlined /> 发布运营线路</a-button></template>
   </PageHeading>
   <a-card :body-style="{ padding: 0 }">
+    <a-alert v-if="router.currentRoute.value.query.owner_id" :message="'发布者 #'+router.currentRoute.value.query.owner_id" type="info"><template #action><a-button @click="router.replace('/routes').then(reset)">全部发布者</a-button></template></a-alert>
     <form class="filters" @submit.prevent="load()">
       <a-input v-model:value="search" aria-label="搜索线路" placeholder="标题或线路 ID" allow-clear />
       <a-select v-model:value="status" aria-label="线路状态" :options="statusOptions" placeholder="全部状态" allow-clear />
@@ -13,7 +14,7 @@
     <a-table :columns="columns" :data-source="items" :loading="loading" :pagination="false" row-key="id" :scroll="{ x: 680 }">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'title'"><RouterLink class="name" :to="'/routes/' + record.id">{{ record.title }}</RouterLink></template>
-        <template v-if="column.key === 'version'">V{{ record.version_no }} · {{ record.origin === 'operator' ? '运营' : '用户' }}</template>
+        <template v-if="column.key === 'version'"><RouterLink v-if="record.owner_id" :to="'/community/detail/'+record.owner_id">发布者 #{{ record.owner_id }} · </RouterLink>V{{ record.version_no }} · {{ record.origin === 'operator' ? '运营' : '用户' }}</template>
         <template v-if="column.key === 'length'">{{ (record.distance_m / 1000).toFixed(1) }} km</template>
         <template v-if="column.key === 'status'"><a-tag :color="statusColors[record.status]">{{ statuses[record.status] }}</a-tag></template>
         <template v-if="column.key === 'time'">{{ dateText(record.updated_at) }}</template>
@@ -47,12 +48,12 @@ const columns = [
   { key: 'version', title: '版本与来源' }, { key: 'length', title: '里程' },
   { key: 'status', title: '状态' }, { key: 'time', title: '更新时间' },
 ];
-let params: { q: string; status?: string };
+let params: { owner_id?: string; q: string; status?: string };
 async function load(append = false) {
   if (loading.value) return;
   loading.value = true;
   error.value = '';
-  if (!append) params = { q: search.value.trim(), status: status.value };
+  if (!append) params = { owner_id: router.currentRoute.value.query.owner_id?.toString(), q: search.value.trim(), status: status.value };
   try {
     const result = await adminGet<Page<CatalogRoute>>('hiking/route-catalog/', { ...params, cursor: append ? cursor.value : undefined });
     items.value = append ? [...items.value, ...result.items] : result.items;

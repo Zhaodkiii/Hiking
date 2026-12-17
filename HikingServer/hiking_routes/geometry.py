@@ -80,8 +80,8 @@ def normalize_geometry(value):
     return mapping(orient_polygons(result))
 
 
-def normalize_segments(value):
-    if not isinstance(value, list) or len(value) > MAX_TRACK_POINTS:
+def normalize_segments(value, *, point_limit=MAX_TRACK_POINTS):
+    if not isinstance(value, list) or len(value) > point_limit:
         invalid_geometry("轨迹分段格式无效")
     total = 0
     result = []
@@ -89,8 +89,8 @@ def normalize_segments(value):
         if not isinstance(segment, list) or not segment:
             invalid_geometry("轨迹段需要至少一个坐标")
         total += len(segment)
-        if total > MAX_TRACK_POINTS:
-            invalid_geometry("轨迹匹配请求最多支持 12000 个坐标")
+        if total > point_limit:
+            invalid_geometry(f"轨迹最多支持 {point_limit} 个坐标")
         points = [coordinate(item) for item in segment]
         # Split at the date line. GEOS works in longitude/latitude space.
         part = [points[0]]

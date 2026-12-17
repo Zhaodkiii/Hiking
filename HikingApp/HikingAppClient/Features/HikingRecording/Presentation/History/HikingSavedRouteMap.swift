@@ -28,11 +28,12 @@ struct HikingSavedRouteMap: UIViewRepresentable {
         state.layer.onSelect = onSelect
         state.layer.onCluster = onCluster
         state.layer.draw(waypoints, on: map)
-        let changed = state.projected.update(segments)
+        let display = mode == .normal ? segments.mapPreview() : segments
+        let changed = state.projected.update(display)
         if changed || mode != state.mode || samples != state.samples {
             state.samples = samples
             state.mode = mode
-            state.draw(on: map, original: segments)
+            state.draw(on: map, original: display)
         }
         if let canvas = map as? SavedRouteCanvas {
             canvas.bottomInset = bottomInset

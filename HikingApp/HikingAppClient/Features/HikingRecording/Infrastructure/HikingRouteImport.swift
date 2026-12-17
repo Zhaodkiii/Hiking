@@ -138,7 +138,7 @@ nonisolated struct HikingHealthReader: Sendable {
                 try Task.checkCancellation()
                 guard fix.horizontalAccuracy >= 0, CLLocationCoordinate2DIsValid(fix.coordinate) else { continue }
                 count += 1
-                guard count <= 200_000 else { throw HikingImportError.full }
+                guard count <= 500_000 else { throw HikingImportError.full }
                 segment.points.append(.init(lat: fix.coordinate.latitude, lon: fix.coordinate.longitude,
                     date: fix.timestamp, elevation: fix.verticalAccuracy >= 0 ? fix.altitude : nil))
             }
@@ -167,7 +167,7 @@ extension HikingGPXFiles {
         }) { return false }
         guard pending.count < 20,
               pending.reduce(source.bytes.count, { $0 + $1.bytes.count }) <= HikingGPXDocument.privateLimit,
-              pending.reduce(summary.count, { $0 + ($1.entry.summary?.count ?? 0) }) <= 200_000 else {
+              pending.reduce(summary.count - source.document.markers.count, { $0 + ($1.entry.summary?.count ?? 0) - $1.document.markers.count }) <= 500_000 else {
             throw HikingImportError.limit
         }
         return true

@@ -6,12 +6,14 @@ import zlib
 
 extension HikingTrackStore {
     /// Export the immutable track and identify photos still awaiting upload receipts.
-    func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true, excluding: Set<UUID> = []) throws -> [HikingOSSFiles.Source] {
+    func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true, preparedTrack: Bool = false, excluding: Set<UUID> = []) throws -> [HikingOSSFiles.Source] {
         guard let activityID = UUID(uuidString: id) else { throw HikingOSSFileError.unavailable }
         try requireFinishedRecord(id)
         var sources: [HikingOSSFiles.Source] = []
         if includeTrack {
-            try exportTrack(activityID: activityID, recordID: id, to: trackURL)
+            if !preparedTrack {
+                try Self.exportTrack(directory: directory, activityID: activityID, recordID: id, to: trackURL)
+            }
             sources.append(.init(fileID: activityID, url: trackURL, purpose: "activity_track", mimeType: "application/gzip"))
         }
         for photoID in try album(for: id).photoIDs where !excluding.contains(photoID) {
@@ -36,7 +38,15 @@ extension HikingTrackStore {
         return HikingOSSFiles.Source(fileID: id, url: url, purpose: "activity_photo", mimeType: mime)
     }
 
-    private func exportTrack(activityID: UUID, recordID: String, to url: URL) throws {
+    nonisolated static func exportTrack(directory: URL, activityID: UUID, recordID: String, to url: URL) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close_v2(db) }
+        guard sqlite3_open_v2(directory.appending(path: "tracks.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        else { throw HikingOSSFileError.unavailable }
+        func query(_ sql: String, _ values: [Value], row: (OpaquePointer) throws -> Void) throws {
+            try TrackSQL.query(db, sql, values, row: row)
+        }
+        try query("BEGIN", []) { _ in }
         var imported = false
         try query("SELECT 1 FROM hike_segment WHERE hike=? AND start_reason='imported' LIMIT 1", [.text(recordID)]) { _ in
             imported = true
@@ -65,15 +75,15 @@ extension HikingTrackStore {
             WHERE f.hike=? ORDER BY f.stamp
             """, [.text(recordID)]) { row in
             total += 1
-            guard total <= 200_000 else { throw HikingTrackCapacityError(limit: "20 万个定位点") }
+            guard total <= 500_000 else { throw HikingTrackCapacityError(limit: "50 万个定位点") }
             if total % 512 == 0 { try Task.checkCancellation() }
             let id = Int(sqlite3_column_int(row, 0))
             if previous != id {
                 segmentCount += 1
                 guard segmentCount <= 4096 else { throw HikingTrackCapacityError(limit: "4,096 个轨迹段") }
                 if previous != nil { try writer.append("]},") }
-                let fileID = sqlite3_column_type(row, 7) == SQLITE_NULL ? "segment-\(id)" : Self.text(row, 7)
-                let reason = sqlite3_column_type(row, 8) == SQLITE_NULL ? "legacy_unknown" : Self.text(row, 8)
+                let fileID = sqlite3_column_type(row, 7) == SQLITE_NULL ? "segment-\(id)" : String(cString: sqlite3_column_text(row, 7))
+                let reason = sqlite3_column_type(row, 8) == SQLITE_NULL ? "legacy_unknown" : String(cString: sqlite3_column_text(row, 8))
                 try writer.append("{\"id\":")
                 try writer.append(encoder.encode(fileID))
                 try writer.append(",\"start_reason\":")
@@ -103,7 +113,7 @@ extension HikingTrackStore {
         try writer.append("]}")
         try writer.finish()
         let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 25 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "压缩后 25 MiB") }
+        guard size <= 50 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "压缩后 50 MiB") }
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
         } else {
@@ -117,7 +127,7 @@ nonisolated struct HikingTrackCapacityError: LocalizedError {
     var errorDescription: String? { "轨迹超过云端单文件上限（\(limit)），完整记录已保留在本机，可导出 GPX。" }
 }
 
-private struct HikingExportPoint: Encodable {
+nonisolated private struct HikingExportPoint: Encodable {
     let seq: Int
     let time: String?
     let lon, lat: Double
@@ -125,7 +135,7 @@ private struct HikingExportPoint: Encodable {
     let speed_mps, speed_accuracy_mps, course_deg, course_accuracy_deg: Double?
 }
 
-private final class HikingGzipTrackWriter {
+nonisolated private final class HikingGzipTrackWriter {
     private var stream: gzFile?
     private var expanded = 0
 
@@ -135,7 +145,7 @@ private final class HikingGzipTrackWriter {
         stream = file
     }
 
-    isolated deinit { if let stream { gzclose(stream) } }
+    deinit { if let stream { gzclose(stream) } }
 
     func append(_ text: String) throws {
         try append(Data(text.utf8))
@@ -143,7 +153,7 @@ private final class HikingGzipTrackWriter {
 
     func append(_ data: Data) throws {
         expanded += data.count
-        guard expanded <= 32 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "解压后 32 MiB") }
+        guard expanded <= 160 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "解压后 160 MiB") }
         guard let stream else { throw HikingOSSFileError.unavailable }
         let written = data.withUnsafeBytes { gzwrite(stream, $0.baseAddress, UInt32($0.count)) }
         guard written == data.count else { throw HikingOSSFileError.unavailable }

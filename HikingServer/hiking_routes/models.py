@@ -322,11 +322,14 @@ class RoutePublicationRequest(models.Model):
 
 
 class HikingProfile(models.Model):
+    revision = models.PositiveIntegerField(default=1)
+    verified = models.BooleanField(default=False)
+    recommended = models.BooleanField(default=False)
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     public_id = models.UUIDField(default=uuid4, unique=True, editable=False)
     nickname = models.CharField(max_length=24, default="徒步用户")
     bio = models.CharField(max_length=120, blank=True)
-    is_public = models.BooleanField(default=False)
+    is_public = models.BooleanField(default=True)
 
 
 class HikingFollow(models.Model):
@@ -338,3 +341,36 @@ class HikingFollow(models.Model):
             models.UniqueConstraint(fields=["follower", "target"], name="unique_hiking_follow"),
             models.CheckConstraint(condition=~models.Q(follower=models.F("target")), name="no_self_hiking_follow"),
         ]
+
+
+class CommunityAction(models.Model):
+    subject = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    kind = models.CharField(max_length=24)
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires = models.DateTimeField(null=True)
+    revoked = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["subject", "kind", "expires"])]
+
+
+class CommunityReport(models.Model):
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    subject = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    category = models.CharField(max_length=20)
+    resource = models.CharField(max_length=80)
+    reason = models.CharField(max_length=500)
+    status = models.CharField(max_length=16, default="pending", db_index=True)
+    resolution = models.CharField(max_length=500, blank=True)
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True)
+
+
+class HikingMedal(models.Model):
+    slot = models.PositiveSmallIntegerField(primary_key=True)
+    title = models.CharField(max_length=12)
+    threshold = models.PositiveIntegerField()
+    enabled = models.BooleanField(default=True)

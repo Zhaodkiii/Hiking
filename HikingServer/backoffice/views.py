@@ -734,7 +734,17 @@ class AdminUserListView(APIView):
         )
         query = (request.query_params.get("q") or "").strip()
         if query:
-            queryset = queryset.filter(_build_admin_user_search_filter(query))
+            from hiking_routes.community import allowed, scoped, Route
+            matches = _build_admin_user_search_filter(query)
+            if allowed(request.user, "view"):
+                from hiking_routes.profiles import visible_profiles
+                profile_match = Q(hikingprofile__nickname__icontains=query)
+                from hiking_routes.services import operator_regions
+                if not allowed(request.user, "moderate") or operator_regions(request.user):
+                    profile_match &= Q(pk__in=visible_profiles(request.user).values("user_id"))
+                matches |= profile_match | Q(pk__in=scoped(
+                    request.user, Route.objects.filter(published_version__title__icontains=query)).values("owner_id"))
+            queryset = queryset.filter(matches)
 
         is_active = request.query_params.get("is_active")
         if is_active in {"true", "false"}:
@@ -797,6 +807,10 @@ class AdminUserListView(APIView):
         paginator = Paginator(queryset, page_size)
         page_obj = paginator.get_page(page)
         rows = AdminUserListSerializer(page_obj.object_list, many=True).data
+        from hiking_routes.community import allowed, cards
+        if allowed(request.user, "view"):
+            for item, card in zip(rows, cards(request.user, page_obj.object_list)):
+                item["community"] = card
         payload = {
             "items": rows,
             "pagination": {

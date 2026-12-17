@@ -523,7 +523,7 @@ nonisolated private struct HikingRestoredTrack: Decodable, Sendable {
         while true {
             try Task.checkCancellation()
             let count = gzread(file, &chunk, UInt32(chunkSize))
-            guard count >= 0, decoded.count <= 32 * 1024 * 1024 - Int(count) else {
+            guard count >= 0, decoded.count <= 160 * 1024 * 1024 - Int(count) else {
                 throw HikingOSSFileError.corruptFile
             }
             if count == 0 { break }

@@ -17,6 +17,7 @@ nonisolated struct HikingGPXFiles: Sendable {
         var workoutID: UUID? = nil
         var starred: Bool? = nil
         var sourceActivityID: String? = nil
+        var importAsHistory: Bool? = nil
     }
 
     struct Source: Identifiable, Sendable {
@@ -74,7 +75,7 @@ nonisolated struct HikingGPXFiles: Sendable {
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try local.setResourceValues(flags)
-        let entry = Entry(id: meta.id, name: meta.name, digest: meta.digest, bytes: meta.bytes, date: .now, system: system, summary: meta.summary, workoutID: meta.workoutID, sourceActivityID: meta.sourceActivityID)
+        let entry = Entry(id: meta.id, name: meta.name, digest: meta.digest, bytes: meta.bytes, date: .now, system: system, summary: meta.summary, workoutID: meta.workoutID, sourceActivityID: meta.sourceActivityID, importAsHistory: meta.importAsHistory)
         try source.bytes.write(to: temp.appending(path: "original.gpx"), options: [.atomic, .completeFileProtection])
         try JSONEncoder().encode(entry).write(to: temp.appending(path: "metadata.json"), options: [.atomic, .completeFileProtection])
         try FileManager.default.moveItem(at: temp, to: folder.appending(path: entry.id.uuidString))
@@ -175,7 +176,7 @@ extension HikingTrackStore {
             throw HikingGPXDocument.SourceError.unavailable
         }
         guard gpx.markers.count <= 1_000, gpx.tracks.count < 4_096,
-              gpx.tracks.reduce(0, { $0 + $1.points.count }) < 200_000 else {
+              gpx.tracks.reduce(0, { $0 + $1.points.count }) < 500_000 else {
             throw HikingGPXDocument.SourceError.continuationCapacity
         }
         guard gpx.markers.allSatisfy({ $0.name.unicodeScalars.count <= 160 && $0.note.unicodeScalars.count <= 4_000 }) else {

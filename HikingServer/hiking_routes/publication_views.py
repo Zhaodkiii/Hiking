@@ -94,6 +94,8 @@ def _job_page(rows, filters, owner_id, active):
 
 class RoutePublications(PrivateJSONView):
     def post(self, request):
+        from .community_rules import enforce
+        enforce(request.user, "publish")
         if "snapshot_id" in request.data:
             from .snapshot_publication import SnapshotPublicationInput, accept_snapshot
             job = accept_snapshot(request.user, validated(SnapshotPublicationInput, request.data), _key(request))
