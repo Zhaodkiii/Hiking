@@ -2,43 +2,7 @@ import SwiftUI
 import MapKit
 import Charts
 
-struct ImportTile: View {
-    let entry: HikingGPXFiles.Entry
-    let open: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(entry.summary?.origin ?? "GPX").font(.caption.bold())
-                Text(entry.name).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.7)
-                if let summary = entry.summary {
-                    if summary.samples.isEmpty {
-                        Label("仅含航点", systemImage: "mappin").frame(maxWidth: .infinity, minHeight: 144)
-                    } else {
-                        ImportSketch(lines: summary.lines).padding(10).frame(height: 164)
-                    }
-                    Label(summary.km, systemImage: "point.topleft.down.curvedto.point.bottomright.up.fill")
-                    Label(summary.climb, systemImage: summary.ascent == nil ? "exclamationmark.circle" : "mountain.2")
-                }
-            }
-            .font(.headline).foregroundStyle(.white).padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [.init(red: 0.03, green: 0.39, blue: 0.83),
-                .init(red: 0.01, green: 0.57, blue: 0.64), .init(red: 0.02, green: 0.57, blue: 0.31)],
-                startPoint: .top, endPoint: .bottomTrailing), in: .rect(cornerRadius: 25))
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("查看地图和海拔")
-        .overlay(alignment: .topTrailing) {
-            Button("移除", systemImage: "xmark.circle.fill", action: remove).labelStyle(.iconOnly)
-                .foregroundStyle(.white).font(.title2).frame(width: 48, height: 48).padding(4)
-        }
-        .contextMenu { Button("移除", systemImage: "trash", role: .destructive, action: remove) }
-    }
-}
-
-private struct ImportSketch: View {
+struct ImportSketch: View {
     let lines: [[CLLocationCoordinate2D]]
     var color: Color = .white
     var body: some View {
@@ -62,6 +26,7 @@ private struct ImportSketch: View {
 
 struct ImportLibraryRow: View {
     let entry: HikingGPXFiles.Entry
+    var visibility: String?
     var body: some View {
         HStack(spacing: 12) {
             if let s = entry.summary, !s.samples.isEmpty {
@@ -78,8 +43,8 @@ struct ImportLibraryRow: View {
                 if let s = entry.summary {
                     Text(s.samples.isEmpty ? "仅含航点" : "\(s.km) · \(s.climb)").font(.subheadline).foregroundStyle(.secondary)
                 }
-                Label("\(entry.summary?.origin ?? "GPX") · \(entry.date.formatted(date: .numeric, time: .omitted))",
-                      systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+                Label(visibility ?? "\(entry.summary?.origin ?? "GPX") · \(entry.date.formatted(date: .numeric, time: .omitted))",
+                      systemImage: visibility == "公开" ? "globe" : "lock").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical, 4)
     }
@@ -87,9 +52,14 @@ struct ImportLibraryRow: View {
 
 struct ImportRoutePreview: View {
     let source: HikingGPXFiles.Source
+    let single: Bool
+    let rename: (String) -> Void
+    let save: () -> Void
+    @State private var editing = false
+    @State private var draft = ""
     @Environment(\.dismiss) private var dismiss
     @State private var expanded = false
-    @State private var showMarkers = false
+    @State private var showMarkers = true
     @State private var selected: [HikingWaypoint] = []
 
     private var lines: [[CLLocationCoordinate2D]] {
@@ -115,7 +85,14 @@ struct ImportRoutePreview: View {
                     .labelStyle(.iconOnly).buttonStyle(.glass).padding()
             }
             VStack(alignment: .leading, spacing: 14) {
-                Text(source.entry.name).font(.title.bold())
+                HStack {
+                    Text(source.entry.name).font(.title2.bold())
+                    Spacer()
+                    Button("修改名称", systemImage: "pencil") {
+                        draft = source.entry.name
+                        editing = true
+                    }.labelStyle(.iconOnly).buttonStyle(.glass)
+                }
                 if let s = source.entry.summary {
                     Text("\(s.origin) · \(s.count) 个点").foregroundStyle(.secondary)
                     HStack {
@@ -150,7 +127,13 @@ struct ImportRoutePreview: View {
                 }
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("线路预览").navigationBarTitleDisplayMode(.inline)
+        .alert("修改线路名称", isPresented: $editing) {
+            TextField("线路名称", text: $draft)
+            Button("完成") { rename(draft) }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("取消", role: .cancel) {}
+        }
+        .navigationTitle("核对线路").navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $expanded) {
             ZStack(alignment: .topTrailing) {
                 map.ignoresSafeArea()
@@ -158,9 +141,17 @@ struct ImportRoutePreview: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            Button { dismiss() } label: { Text("返回核对").frame(maxWidth: .infinity) }
-                .buttonStyle(.glassProminent).controlSize(.large).padding()
-                .background(.bar)
+            VStack {
+                if single {
+                    Label("仅保存在本机，不会公开", systemImage: "lock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button {
+                    if single { save() } else { dismiss() }
+                } label: {
+                    Text(single ? "保存到我的线路" : "返回核对").frame(maxWidth: .infinity)
+                }.buttonStyle(.glassProminent).controlSize(.large)
+            }.padding().background(.bar)
         }
     }
 }

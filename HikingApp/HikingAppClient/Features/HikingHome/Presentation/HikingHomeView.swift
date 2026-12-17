@@ -24,6 +24,13 @@ struct HikingHomeView: View {
     let session: UserSession?
     var offlineAccountID: Int64?
     let onAccountEntryTap: () -> Void
+    let detailTransition: Namespace.ID
+    let openDetail: (HikingHomeDestination, Bool) -> Void
+
+    private func navigate(_ item: HikingHomeDestination) {
+        openDetail(item, selection == nil)
+    }
+
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.scenePhase) private var scenePhase
 
@@ -58,8 +65,6 @@ struct HikingHomeView: View {
     private var draftScope: String { planning.api?.accountID.map(String.init) ?? "device" }
 
     @State private var detent: HomePanelStop = .map
-    @Namespace private var detailTransition
-    @State private var detail: HikingHomeDestination?
 
     private func startRecording() { openRecording() }
     private func useRoute(_ route: HikingPublishedRoute) { selectPublishedRoute(route) }
@@ -91,7 +96,7 @@ struct HikingHomeView: View {
                 .overlay(alignment: .bottom) {
                     if previewing {
                         HikingHomeRoutePreview(api: destinationAPI, routes: mapped, selection: $selection) {
-                            detail = .route($0)
+                            navigate(.route($0))
                         }
                         .padding(.bottom, 42)
                     }
@@ -108,7 +113,7 @@ struct HikingHomeView: View {
                     startRecording: startRecording,
                     selectRegion: { showsRegions = true },
                     selectDistance: { draftDistance = distance; showsDistance = true },
-                    navigate: { detail = $0 }
+                    navigate: navigate
                 )
             }
         } results: {
@@ -116,20 +121,6 @@ struct HikingHomeView: View {
                 listSections(visible)
             }
             .id([routeKey, distance.rawValue, order.rawValue])
-        }
-        .navigationDestination(item: $detail) { item in
-            Group {
-                switch item {
-                case .route where selection == nil:
-                    detailPage(item)
-                        .navigationTransition(.zoom(sourceID: item.id, in: detailTransition))
-                case .route, .favorites:
-                    detailPage(item)
-                }
-            }
-            .toolbarVisibility(.visible, for: .navigationBar)
-            .toolbarVisibility(.hidden, for: .tabBar)
-            .navigationBarTitleDisplayMode(.inline)
         }
         .sheet(isPresented: $showsSearch) { searchSheet }
         .sheet(isPresented: $showsDistance) { distancePicker }
@@ -153,15 +144,6 @@ struct HikingHomeView: View {
             if scenePhase == .active { await refresh() }
         }
         .task { await loadRegions() }
-    }
-
-    @ViewBuilder private func detailPage(_ item: HikingHomeDestination) -> some View {
-        switch item {
-        case .route(let route):
-            HikingPublishedRouteView(api: destinationAPI, initial: route, selectRoute: useRoute)
-        case .favorites:
-            HikingSavedRoutesView(api: destinationAPI, selectRoute: useRoute, showFavorites: true)
-        }
     }
 
     @ViewBuilder private func listSections(_ visible: [HikingPublishedRoute]) -> some View {
@@ -287,16 +269,7 @@ struct HikingHomeView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("hiking.home.savedRoutes")
 
-            if session?.isDeviceAccount == false {
-                NavigationLink {
-                    HikingRoutePublicationView(initialSource: .gpx)
-                        .toolbarVisibility(.visible, for: .navigationBar)
-                } label: {
-                    actionRow("导入 GPX 并发布线路", symbol: "square.and.arrow.up")
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("hiking.home.importRoute")
-            }
+
         }
     }
 
@@ -327,7 +300,7 @@ struct HikingHomeView: View {
             }
             ForEach(visible) { route in
                 HikingHomeRouteCard(api: destinationAPI, detailTransition: detailTransition,
-                                    navigate: { detail = $0 }, showMap: { selection = route.id }, route: route)
+                                    navigate: navigate, showMap: { selection = route.id }, route: route)
             }
             if let nextCursor {
                 if moreFailed {

@@ -7,13 +7,33 @@ struct HikingGPXOpenRequest: Hashable {
     let url: URL
 }
 
+struct HikingLibraryPreview: Hashable {
+    let source: HikingGPXFiles.Source
+    let files: HikingGPXFiles
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.files.folder == rhs.files.folder && lhs.source.id == rhs.source.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(files.folder)
+        hasher.combine(source.id)
+    }
+}
+
 struct HikingGPXLibraryView: View {
     @ObservedObject var session: HikingRecordingSession
     let onOpenRecording: () -> Void
     var initialURL: URL?
-    var embedded = false
+    var embeddedSearch = ""
+    var openPreview: ((HikingLibraryPreview) -> Void)?
+    private var embedded: Bool { openPreview != nil }
+    var startImport = false
+    @State private var openReference = false
+    @State private var importedDetail: HikingGPXFiles.Entry?
     @Environment(\.destinationAPI) private var api
     @Environment(\.hikingPlanningActions) private var planning
+    @Environment(\.hikingActivityCloudSync) private var cloud
     @State private var items: [HikingGPXFiles.Entry] = []
     @State private var search = ""
     @State private var importing = false
@@ -27,21 +47,32 @@ struct HikingGPXLibraryView: View {
     @State private var openedInitial = false
 
     private var files: HikingGPXFiles {
-        let owner = api?.accountID.map(String.init) ?? "guest"
-        return HikingGPXFiles(folder: URL.applicationSupportDirectory.appending(path: "HikingGPX/\(owner)"))
+        .library(owner: api?.accountID)
     }
 
-    var body: some View {
+    @State private var remote: [HikingOwnedRoute] = []
+    @State private var index = HikingLibraryIndex(local: [], remote: [], owner: nil, verified: false)
+    @State private var verified = false
+    @State private var message: String?
+    @State private var focused: HikingGPXFiles.Entry?
+    @State private var editingRoute: HikingOwnedRoute?
+    @State private var withdrawing: HikingOwnedRoute?
+    @State private var pending = false
+    @State private var request = UUID()
+    @ObservedObject private var queue = HikingPublicationCoordinator.shared
+    @State private var showMap = false
+    @State private var query = HikingLibraryQuery()
+    @State private var referenceID: UUID?
+    @State private var confirmReference: HikingGPXFiles.Entry?
+
+    private func load(_ item: HikingGPXFiles.Entry, reference: Bool = false) {
+        referenceID = reference ? item.id : nil
+        openEntry = item
+        input = files.original(item)
+    }
+
+    private func embeddedList(search: String) -> some View {
         List {
-            if search.isEmpty {
-                if let api, let account = api.accountID {
-                    NavigationLink {
-                        HikingPublicationLibrary(api: api, session: session).id(account)
-                    } label: { Label("公开线路管理", systemImage: "globe") }
-                } else {
-                    Button("登录后管理公开线路", systemImage: "globe", action: planning.signIn)
-                }
-            }
             if input != nil {
                 HStack {
                     ProgressView("解析轨迹…")
@@ -51,8 +82,7 @@ struct HikingGPXLibraryView: View {
             Section(search.isEmpty ? (api?.accountID == nil ? "访客线路 · 当前设备可见" : "已导入 · 仅本机可见") : "搜索结果") {
                 ForEach(items.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { item in
                     Button {
-                        openEntry = item
-                        input = files.original(item)
+                        load(item)
                     } label: {
                         ImportLibraryRow(entry: item)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -62,47 +92,126 @@ struct HikingGPXLibraryView: View {
                     }
                 }
                 if items.isEmpty {
-                    ContentUnavailableView {
-                        Label("导入第一条线路", systemImage: "map")
-                    } description: {
-                        Text("从文件或健康导入，保存后可以作为参考路线。")
-                    } actions: {
-                        Button("导入线路") { importing = true }.buttonStyle(.glassProminent)
-                    }
+                    ContentUnavailableView("暂无线路", systemImage: "map", description: Text("可在「我的」导入或从最近徒步生成。"))
                 } else if !items.contains(where: { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) {
                     ContentUnavailableView.search(text: search)
                 }
             }
         }
-        .navigationTitle(embedded ? "徒步记录" : "我的线路")
-        .searchable(text: $search, prompt: "搜索线路")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("导入线路", systemImage: "plus") { importing = true }
-                    .accessibilityIdentifier("routes.import")
+    }
+
+    private var gallery: some View {
+        HikingLibraryGallery(index: index, search: $search, query: $query, message: message,
+            loading: input != nil, cancel: { input = nil; openEntry = nil; referenceID = nil },
+            makePrivate: { withdrawing = $0 }, edit: { editingRoute = $0 }, open: { focused = $0 },
+            use: { confirmReference = $0 },
+            star: { item in perform { try files.toggleStar(item) } },
+            rename: { name = $0.name; rename = $0 }, remove: { removing = $0 }, files: files, showMap: $showMap)
+        .refreshable { await refreshRoutes() }
+        .navigationDestination(isPresented: Binding(get: { focused != nil }, set: { if !$0 { focused = nil } })) {
+            if let focused { detail(focused) }
+        }
+        .navigationDestination(isPresented: $showMap) {
+            let routes = query.results(index.entries, search: search).filter { $0.summary?.samples.isEmpty == false }
+            HikingLibraryMap(items: routes, index: index) { item in detail(item) }
+        }
+        .navigationDestination(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil; reload() } })) {
+            if let selection {
+                HikingGPXPreview(session: session, source: selection, files: files,
+                                 existing: items.first { $0.digest == selection.entry.digest }, onOpenRecording: onOpenRecording)
             }
         }
-        .sheet(isPresented: $importing, onDismiss: { openedInitial = true; reload() }) {
-            HikingImportFlow(files: files, initialURL: openedInitial ? nil : initialURL) {
+    }
+
+    var body: some View {
+        Group {
+            if embedded {
+                embeddedList(search: embeddedSearch)
+            } else {
+                gallery
+                    .navigationTitle("我的线路")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $search, prompt: "搜索线路")
+            }
+        }
+        .toolbar {
+            if !embedded, let api, pending || queue.intents.values.contains(where: { $0.account == api.accountID }) {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink { HikingPublicationLibrary(api: api, session: session) } label: {
+                        Label("待处理", systemImage: "clock.badge.exclamationmark")
+                    }
+                }
+            }
+        }
+        .sheet(item: $editingRoute, onDismiss: { Task { await refreshRoutes() } }) { route in
+            NavigationStack { OwnedRouteEditor(route: route, session: session) }
+        }
+        .confirmationDialog("将线路设为私密？", isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
+                            titleVisibility: .visible, presenting: withdrawing) { value in
+            Button("设为私密") {
+                Task {
+                    do {
+                        guard let api, api.accountID != nil else { throw DestinationAPIError.signIn }
+                        try await api.withdrawPublishedRoute(value.published, key: UUID())
+                        await refreshRoutes()
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        } message: { _ in Text("停止公开展示和新的下载。已下载的副本、原活动和私密原件仍保留。") }
+        .sheet(isPresented: $importing, onDismiss: {
+            openedInitial = true
+            reload()
+            if let item = importedDetail, items.contains(where: { $0.id == item.id }) {
+                load(item)
+            }
+            importedDetail = nil
+            if openReference {
+                openReference = false
+                onOpenRecording()
+            }
+        }) {
+            HikingImportFlow(files: files, initialURL: openedInitial ? nil : initialURL,
+                             openDetail: { importedDetail = $0 },
+                             setReference: { reference in
+                try session.selectGPXReference(reference)
+                openReference = true
+            }) {
                 search = ""
+                query = HikingLibraryQuery()
                 reload()
             }.id(files.folder)
         }
         .onChange(of: files.folder) { _, _ in
             openedInitial = true
+            focused = nil
+            showMap = false
+            items = []
+            index = HikingLibraryIndex(local: [], remote: [], owner: nil, verified: false)
+            remote = []
+            verified = false
+            pending = false
+            editingRoute = nil
+            withdrawing = nil
             importing = false
             search = ""
             error = nil
         }
         .task(id: files.folder) {
             selection = nil
+            confirmReference = nil
+            referenceID = nil
             input = nil
             openEntry = nil
             rename = nil
             removing = nil
-            items = []
             reload()
-            if !openedInitial, initialURL != nil { importing = true }
+            if !openedInitial, initialURL != nil || startImport { importing = true }
+            if !embedded {
+                await refreshRoutes()
+                if let api, let cloud, !Task.isCancelled {
+                    await queue.restore(api: api, cloud: cloud, session: session)
+                }
+            }
         }
         .task(id: input) {
             guard let url = input else { return }
@@ -111,42 +220,150 @@ struct HikingGPXLibraryView: View {
             do {
                 let source = try await HikingGPXFiles.open(url, entry: openEntry)
                 guard !Task.isCancelled, folder == files.folder else { return }
-                selection = source
+                if referenceID == source.id {
+                    let normalized = try await source.document.normalized(system: source.entry.system,
+                                                                          routesOnly: source.document.tracks.isEmpty)
+                    guard !Task.isCancelled, folder == files.folder else { return }
+                    try session.selectGPXReference(normalized.reference(name: source.entry.name, libraryID: source.id))
+                    onOpenRecording()
+                } else if let openPreview {
+                    openPreview(HikingLibraryPreview(source: source, files: files))
+                } else {
+                    selection = source
+                }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
-        .navigationDestination(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil; reload() } })) {
-            if let selection {
-                HikingGPXPreview(session: session, source: selection, files: files,
-                                 existing: items.first { $0.digest == selection.entry.digest }, onOpenRecording: onOpenRecording)
-            }
+        .confirmationDialog("设为参考路线？", isPresented: Binding(
+            get: { confirmReference != nil }, set: { if !$0 { confirmReference = nil } }
+        ), titleVisibility: .visible, presenting: confirmReference) { item in
+            Button("设为参考路线") { load(item, reference: true) }
+        } message: { item in
+            Text("使用「\(item.name)」并打开记录地图，已有参考路线会被替换。")
         }
         .alert("重命名", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
             TextField("名称", text: $name)
             Button("确定") { perform { try files.rename(item, to: name) } }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("删除本机原始文件？已有续录活动保留。", isPresented: Binding(
+        .confirmationDialog("删除本机原件？不会撤回公开版本或删除原活动。", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { item in
             Button("删除文件", role: .destructive) { perform { try files.remove(item) } }
         }
-        .alert("文件处理失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert("线路处理失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") {}
         } message: { Text(error ?? "") }
     }
 
+    private func detail(_ item: HikingGPXFiles.Entry) -> some View {
+        HikingLibraryRouteDetail(item: item, files: files, session: session, onOpenRecording: onOpenRecording,
+                               owned: index.owned[item.id], local: index.localIDs.contains(item.id))
+    }
+
+    private func refreshRoutes() async {
+        let token = UUID()
+        request = token
+        guard let api, let account = api.accountID else {
+            remote = []
+            verified = true
+            message = nil
+            reload()
+            return
+        }
+        do {
+            var results: [HikingOwnedRoute] = []
+            var cursor: String?
+            var seen = Set<String>()
+            repeat {
+                let page = try await api.ownedRoutes(cursor: cursor)
+                try Task.checkCancellation()
+                results += page.items
+                cursor = page.nextCursor
+                if let cursor, !seen.insert(cursor).inserted { throw HikingGPXDocument.SourceError.invalid }
+            } while cursor != nil
+            guard token == request, account == self.api?.accountID else { return }
+            remote = results
+            verified = true
+            message = nil
+            reload()
+            let previews = try? await api.savedPublicationPreviews()
+            guard !Task.isCancelled, token == request, account == self.api?.accountID else { return }
+            let recovery = HikingRoutePublicationFiles(accountID: account, activityID: nil, isRecoveredPublication: true)
+            pending = previews?.items.isEmpty == false || (try? recovery.read()?.submission) != nil
+        } catch {
+            guard !Task.isCancelled, token == request, account == self.api?.accountID else { return }
+            verified = false
+            message = "暂时无法核实公开状态，下拉重试。"
+            reload()
+        }
+    }
+
     private func reload() { perform {} }
     private func perform(_ action: () throws -> Void) {
-        do { try action(); items = try files.list() } catch { self.error = error.localizedDescription }
+        do {
+            try action()
+            items = try files.list()
+            index = HikingLibraryIndex(local: items, remote: remote, owner: api?.accountID, verified: verified)
+        } catch { self.error = error.localizedDescription }
     }
 }
 
-private struct HikingGPXPreview: View {
+private struct HikingLibraryRouteDetail: View {
+    let item: HikingGPXFiles.Entry
+    let files: HikingGPXFiles
+    let session: HikingRecordingSession
+    let onOpenRecording: () -> Void
+    var owned: HikingOwnedRoute?
+    var local = true
+    @Environment(\.destinationAPI) private var api
+    @State private var resolved: HikingPublishedRoute?
+    @State private var source: HikingGPXFiles.Source?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let source {
+                HikingGPXPreview(session: session, source: source, files: files, existing: item, onOpenRecording: onOpenRecording, owned: owned, remoteVersion: resolved)
+            } else if let error {
+                ContentUnavailableView("无法读取线路", systemImage: "map", description: Text(error))
+            } else {
+                ProgressView("解析轨迹…")
+            }
+        }.task(id: item.id) {
+            guard source == nil else { return }
+            do {
+                if local {
+                    source = try await HikingGPXFiles.open(files.original(item), entry: item)
+                } else if let owned {
+                    var route = owned.route
+                    if owned.status == "published", let api,
+                       let full = try? await api.routeVersion(route.versionId), full.id == route.id {
+                        route = full
+                    }
+                    try Task.checkCancellation()
+                    let tracks = (route.geometry?.lines ?? []).map { line in
+                        HikingGPXSegment(points: line.map { HikingGPXPoint(lat: $0.latitude, lon: $0.longitude) })
+                    }
+                    let markers = (route.waypoints ?? []).compactMap { point in
+                        point.location.map { HikingGPXPoint(lat: $0.latitude, lon: $0.longitude, name: point.name) }
+                    }
+                    resolved = route
+                    source = .init(entry: item, bytes: Data(), document: .init(tracks: tracks, markers: markers))
+                } else { throw HikingGPXDocument.SourceError.unavailable }
+            }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+}
+
+struct HikingGPXPreview: View {
     @ObservedObject var session: HikingRecordingSession
     let source: HikingGPXFiles.Source
     let files: HikingGPXFiles
     let existing: HikingGPXFiles.Entry?
     let onOpenRecording: () -> Void
+    var owned: HikingOwnedRoute?
+    var remoteVersion: HikingPublishedRoute?
     @State private var saved: HikingGPXFiles.Entry?
     @State private var normalized: HikingGPXDocument?
     @State private var routesOnly = false
@@ -163,8 +380,48 @@ private struct HikingGPXPreview: View {
     private var sourceSegments: [HikingGPXSegment] { routesOnly ? source.document.routes : source.document.tracks }
     private var key: String { "\(system.rawValue)-\(routesOnly)-\(chosenSegment ?? -1)" }
 
+    @State private var fullMap = false
+    @State private var useReference = false
+    @State private var ascent: Double?
+
+    private func metric(_ value: String, _ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value).font(.headline).minimumScaleFactor(0.72)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         List {
+            if normalized != nil {
+                Section {
+                    HikingSavedRouteMap(segments: lines, waypoints: markers, interactive: false,
+                                        onSelect: { _ in }, onCluster: { _ in }, markerClearance: 48)
+                        .id(key).frame(height: 285).listRowInsets(EdgeInsets())
+                        .overlay {
+                            Button { fullMap = true } label: { Color.clear.contentShape(Rectangle()) }
+                                .buttonStyle(.plain).accessibilityLabel("展开地图")
+                        }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(source.entry.name).font(.title2.bold())
+                        if let location = owned?.route.destinationName {
+                            Text(location).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Divider()
+                        HStack {
+                            metric(String(format: "%.2f km", length / 1000), "距离")
+                            Divider()
+                            metric(ascent.map { String(format: "%.0f m", $0) } ?? "—", "累计爬升")
+                            Divider()
+                            metric("\(lines.count)", "分段")
+                        }
+                    }.padding(.vertical, 6)
+                }
+            }
+            if let current {
+                LibraryPublicationActions(item: current, session: session, files: files, openRecording: onOpenRecording, initial: owned)
+            }
+            if remoteVersion == nil && (current == nil || sourceSegments.count > 1 || (!source.document.routes.isEmpty && !source.document.tracks.isEmpty)) {
             Section {
                 Picker("原始坐标系", selection: $system) {
                     Text("WGS84").tag(CoordinateSystem.wgs84)
@@ -185,23 +442,17 @@ private struct HikingGPXPreview: View {
                         }
                     }
                 }
-                if let current {
-                    Text("已保存到本机 · \(current.name)").foregroundStyle(.secondary)
-                    ShareLink(item: files.original(current)) { Label("分享 GPX", systemImage: "square.and.arrow.up") }
-                } else {
+                if current == nil {
                     Button("保存原件到本机") {
                         do { saved = try files.save(source, system: system) }
                         catch { self.error = error.localizedDescription }
                     }
                 }
             }
+            }
             if let normalized {
-                Section {
-                    HikingSavedRouteMap(segments: lines, waypoints: markers, interactive: true,
-                                        onSelect: { selected = $0 }, onCluster: { selected = $0.first })
-                        .id(key).frame(height: 255).listRowInsets(EdgeInsets())
-                    LabeledContent("轨迹长度", value: String(format: "%.2f km", length / 1000))
-                    LabeledContent("分段 / 定位点", value: "\(lines.count) / \(lines.reduce(0) { $0 + $1.count })")
+                Section("轨迹信息") {
+                    LabeledContent("定位点", value: String(lines.reduce(0) { $0 + $1.count }))
                     if let start = normalized.tracks.first?.points.first?.date { LabeledContent("首点时间", value: start.formatted()) }
                     if let end = normalized.tracks.last?.points.last?.date { LabeledContent("末点时间", value: end.formatted()) }
                     if normalized.warnings > 0 { Text("已忽略 \(normalized.warnings) 个无效时间、速度或海拔值。") }
@@ -209,19 +460,50 @@ private struct HikingGPXPreview: View {
                 Section {
                     NavigationLink("导出标准 GPX") { HikingGPXExport(name: source.entry.name, document: normalized) }
                     if lines.contains(where: { $0.count > 1 }) {
-                        Button("设为参考路线") {
-                            do {
-                                try session.selectGPXReference(normalized.reference(name: source.entry.name))
-                                onOpenRecording()
-                            } catch { self.error = error.localizedDescription }
-                        }
                         Button("从这条轨迹继续记录") { confirm = true }.disabled(session.canResume)
                     }
                 }
                 HikingGPXMarkerList(markers: markers)
             } else if error == nil { ProgressView("正在准备轨迹…") }
         }
-        .navigationTitle(source.entry.name)
+        .navigationTitle("线路详情").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let current, remoteVersion == nil {
+                ShareLink(item: files.original(current)) { Label("分享 GPX", systemImage: "square.and.arrow.up") }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if normalized != nil {
+                HStack {
+                    Button { useReference = true } label: {
+                        Label("设为参考路线", systemImage: "location.north.fill").frame(maxWidth: .infinity)
+                    }.buttonStyle(.glassProminent).tint(Color(red: 0, green: 0.4, blue: 0.27))
+                        .disabled(!lines.contains { $0.count > 1 })
+                    Button("地图", systemImage: "map") { fullMap = true }.buttonStyle(.glass)
+                }.controlSize(.large).padding(.horizontal).padding(.vertical, 8)
+            }
+        }
+        .confirmationDialog("使用这条线路并打开记录地图？已有参考路线会被替换。", isPresented: $useReference, titleVisibility: .visible) {
+            Button("设为参考路线") {
+                guard let normalized else { return }
+                do {
+                    if let remoteVersion, owned?.status == "published" {
+                        guard session.selectPublishedReference(remoteVersion) else { throw HikingGPXDocument.SourceError.unavailable }
+                    } else {
+                        try session.selectGPXReference(normalized.reference(name: source.entry.name, libraryID: source.id))
+                    }
+                    onOpenRecording()
+                } catch { self.error = error.localizedDescription }
+            }
+        }
+        .navigationDestination(isPresented: $fullMap) {
+            HikingSavedRouteMap(segments: lines, waypoints: markers, interactive: true,
+                                onSelect: { selected = $0 }, onCluster: { selected = $0.first })
+                .ignoresSafeArea()
+                .sheet(item: $selected) { point in
+                    HikingGPXMarkerDetail(point: point).padding().presentationDetents([.medium, .large])
+                }
+        }
         .onAppear {
             system = current?.system ?? system
             if source.document.tracks.isEmpty { routesOnly = true }
@@ -239,7 +521,8 @@ private struct HikingGPXPreview: View {
                 guard !Task.isCancelled else { return }
                 markers = data.markers.enumerated().map { $0.element.waypoint(index: $0.offset) }
                 lines = data.tracks.map { $0.points.map(\.coordinate) }
-                length = data.length
+                length = remoteVersion?.distanceM ?? data.length
+                ascent = remoteVersion?.ascentM ?? ImportSummary(data, origin: "GPX").ascent
                 normalized = data
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
@@ -257,7 +540,6 @@ private struct HikingGPXPreview: View {
         } message: {
             Text("保留历史路径和航点，从新段开始计时与计算里程。开启自动同步时，保存活动后也会同步这些历史数据。")
         }
-        .sheet(item: $selected) { point in HikingGPXMarkerDetail(point: point) }
         .alert("无法处理轨迹", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") {}
         } message: { Text(error ?? "") }
@@ -284,6 +566,84 @@ struct HikingGPXMarkerDetail: View {
             Text(String(format: "%.6f, %.6f", point.coordinate.latitude, point.coordinate.longitude))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             if point.createdAt != .distantPast { Text(point.createdAt.formatted()).font(.caption) }
+        }
+    }
+}
+
+struct ActivityRouteBuilder: View {
+    let session: HikingRecordingSession
+    let record: HikingSavedRecord
+    let openRecording: () -> Void
+    @Environment(\.destinationAPI) private var api
+    @State private var name = ""
+    @State private var entry: HikingGPXFiles.Entry?
+    @State private var saving = false
+    @State private var error: String?
+    private var files: HikingGPXFiles { .library(owner: api?.accountID) }
+
+    var body: some View {
+        Group {
+            if let entry {
+                HikingLibraryRouteDetail(item: entry, files: files, session: session, onOpenRecording: openRecording)
+            } else {
+                Form {
+                    Section("线路名称") { TextField("输入线路名称", text: $name) }
+                    Section {
+                        LabeledContent("原活动", value: record.activity)
+                        LabeledContent("日期", value: record.startedAt.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent("距离", value: String(format: "%.2f km", record.distanceMeters / 1000))
+                    } footer: {
+                        Text("只保存轨迹和海拔到本机，不含时间、速度、照片、标记或笔记。删除原活动不会删除这条线路。")
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
+                    Button(saving ? "正在生成…" : "保存到我的线路") { saving = true }
+                        .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.navigationTitle("生成线路").navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .task(id: files.folder) {
+            entry = nil
+            name = record.activity + " " + record.startedAt.formatted(date: .numeric, time: .omitted)
+            do { entry = try files.list().first { $0.sourceActivityID == record.id } }
+            catch { self.error = error.localizedDescription }
+        }
+        .task(id: saving) {
+            guard saving else { return }
+            defer { saving = false }
+            let library = files
+            do {
+                guard let doc = try session.store?.gpxDocument(for: record) else { throw HikingGPXDocument.SourceError.unavailable }
+                let source = try await HikingGPXFiles.activitySource(doc, name: name, id: record.id)
+                try Task.checkCancellation()
+                guard library.folder == files.folder, session.records.contains(where: { $0.id == record.id }) else { return }
+                entry = try library.save(source, system: .wgs84)
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+}
+
+/// Enter the same owner detail from a completed hike, including when no GPX has been saved.
+struct ActivityOwnedRouteDetail: View {
+    let owner: Int64?
+    let route: HikingOwnedRoute
+    let session: HikingRecordingSession
+    let onOpenRecording: () -> Void
+    @State private var index: HikingLibraryIndex?
+
+    var body: some View {
+        Group {
+            if let index, let entry = index.entries.first(where: { index.owned[$0.id]?.id == route.id }) {
+                HikingLibraryRouteDetail(item: entry, files: .library(owner: owner), session: session,
+                                         onOpenRecording: onOpenRecording, owned: route,
+                                         local: index.localIDs.contains(entry.id))
+            } else if index == nil {
+                ProgressView("正在读取线路…")
+            } else {
+                ContentUnavailableView("暂时无法读取线路", systemImage: "map")
+            }
+        }.task(id: route.id) {
+            let local = (try? HikingGPXFiles.library(owner: owner).list()) ?? []
+            index = HikingLibraryIndex(local: local, remote: [route], owner: owner, verified: true)
         }
     }
 }

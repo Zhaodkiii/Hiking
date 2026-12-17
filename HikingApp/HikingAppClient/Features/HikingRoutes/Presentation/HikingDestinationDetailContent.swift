@@ -57,7 +57,6 @@ struct HikingDestinationDetailContent: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(compact ? destination.name : "")
         .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
-        .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShareLink(item: shareText) { Label("分享地点", systemImage: "square.and.arrow.up") }

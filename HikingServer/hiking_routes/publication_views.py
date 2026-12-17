@@ -179,6 +179,7 @@ class OwnedRoutes(PrivateJSONView):
         for row in rows:
             activity, trim = metadata.get(row.published_version_id, (None, None))
             items.append({**route_data(row.published_version, compact=True), "status": row.status,
+                          "updated_at_seconds": row.updated_at.timestamp(),
                           "source_activity_id": str(activity) if activity else None,
                           "trim": trim, "operator_locked": row.withdrawal_requires_operator})
         return success_response({"items": items, "next_cursor": cursor})

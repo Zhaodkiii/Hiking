@@ -15,19 +15,19 @@ struct HikingRouteDetailContent {
     }
 
     @ViewBuilder var cover: some View {
-        if !lines.isEmpty {
+        if let photo = route.publicAlbum.first {
+            GeometryReader { proxy in
+                HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
+                                           width: proxy.size.width, height: proxy.size.height,
+                                           showsLoadingStatus: false)
+            }.frame(height: 286).clipped()
+        } else if !lines.isEmpty {
             HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
                                  isPartial: route.coverage != "complete", isInteractive: false)
                 .safeAreaInset(edge: .top) { Color.clear.frame(height: 86) }
                 .frame(height: 315)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("线路轨迹地图")
-        } else if let photo = route.publicAlbum.first {
-            GeometryReader { proxy in
-                HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
-                                           width: proxy.size.width, height: proxy.size.height,
-                                           showsLoadingStatus: false)
-            }.frame(height: 286).clipped()
         } else {
             Color(uiColor: .secondarySystemBackground)
                 .frame(height: 225)
@@ -42,7 +42,7 @@ struct HikingRouteDetailContent {
         }
     }
 
-    var overview: some View {
+    func overview(selectRoute: ((HikingPublishedRoute) -> Void)?) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .firstTextBaseline) {
                 Text(route.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
@@ -52,11 +52,14 @@ struct HikingRouteDetailContent {
                     .background(HikingDiscoveryStyle.muted, in: .capsule)
                     .fixedSize()
             }
-            HikingRouteDetailMetrics(route: route)
-            Divider()
             Text([route.destinationName, routeTypeTitle, versionLine].compactMap { $0 }.joined(separator: " · "))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            Divider()
+            HikingPublisherRow(api: api, versionID: route.versionId, selectRoute: selectRoute)
+                .id(route.versionId)
+            Divider()
+            HikingRouteDetailMetrics(route: route)
         }
         .padding(.horizontal, inset)
         .padding(.vertical, 17)
@@ -153,12 +156,7 @@ struct HikingRouteDetailContent {
     }
 
     private var versionLine: String {
-        let version = "第 \(route.versionNo) 版"
-        guard let dateValue = route.assignmentConfirmedAt,
-              let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(dateValue))
-                ?? (try? Date.ISO8601FormatStyle().parse(dateValue))
-        else { return version }
-        return "\(version) · 归属确认于 \(date.formatted(date: .abbreviated, time: .omitted))"
+        "第 \(route.versionNo) 版"
     }
 
     private func coordinateLabel(_ coordinate: CLLocationCoordinate2D) -> String {
@@ -250,6 +248,12 @@ private struct HikingRouteDetailTrackSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if !route.publicAlbum.isEmpty && !lines.isEmpty {
+                Text("线路轨迹").hikingRouteSectionTitle()
+                HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
+                                     isPartial: route.coverage != "complete", isInteractive: false)
+                    .frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 18))
+            }
             HStack {
                 Text("海拔剖面").hikingRouteSectionTitle()
                 Spacer(minLength: 10)
@@ -275,7 +279,6 @@ private struct HikingRouteDetailTrackSection: View {
                     .ignoresSafeArea(edges: .bottom)
                     .navigationTitle("线路轨迹")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbarVisibility(.hidden, for: .tabBar)
             } label: {
                 Label("查看地图", systemImage: "arrow.up.left.and.arrow.down.right")
                     .font(.subheadline.weight(.medium))

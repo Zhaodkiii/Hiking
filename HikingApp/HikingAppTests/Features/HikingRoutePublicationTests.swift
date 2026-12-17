@@ -44,6 +44,29 @@ extension HikingRoutePublicationTests {
         XCTAssertTrue(path.cropped(start:3000,end:0).isEmpty)
     }
 
+    @MainActor func testLibraryMergesByIdentityNotTitle() throws {
+        let activity = UUID(), route = UUID(), version = UUID()
+        let data = Data("""
+        {"id":"\(route)","version_id":"\(version)","version_no":2,"title":"同名","difficulty":"easy","distance_m":2500,"coverage":"complete","source_activity_id":"\(activity)","status":"published","updated_at_seconds":100}
+        """.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let owned = try decoder.decode(HikingOwnedRoute.self, from: data)
+        let linked = HikingGPXFiles.Entry(id: UUID(), name: "私密原件", digest: "a", bytes: 10, date: .now, system: .wgs84,
+                                          sourceActivityID: activity.uuidString.lowercased())
+        let other = HikingGPXFiles.Entry(id: UUID(), name: "同名", digest: "b", bytes: 10, date: .now, system: .wgs84)
+        let index = HikingLibraryIndex(local: [linked, other], remote: [owned, owned], owner: 42, verified: true)
+        XCTAssertEqual(index.entries.count, 2)
+        XCTAssertEqual(index.visibility(linked.id), "公开")
+        XCTAssertEqual(index.visibility(other.id), "私密")
+        let remote = HikingLibraryIndex(local: [other], remote: [owned], owner: 42, verified: true)
+        XCTAssertEqual(remote.entries.count, 2)
+        XCTAssertEqual(remote.entries.last?.date.timeIntervalSince1970, 100)
+        XCTAssertFalse(remote.localIDs.contains(route))
+        let offline = HikingLibraryIndex(local: [linked], remote: [], owner: 42, verified: false)
+        XCTAssertEqual(offline.visibility(linked.id), "待核实")
+    }
+
     @MainActor func testPrivateOwnerMetadataAndDraftIsolation() throws {
         let activity = UUID(), route = UUID(), version = UUID()
         let data = Data("""

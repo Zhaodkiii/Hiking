@@ -6,7 +6,9 @@ struct HikingRecordingEntry: View {
     @Environment(\.hikingPlanningActions) private var planning
     let onOpen: () -> Void
 
-    @State private var library = false
+    @Binding var library: Bool
+    let librarySearch: String
+    let openPreview: (HikingLibraryPreview) -> Void
     @Environment(\.destinationAPI) private var api
     var body: some View {
         VStack(spacing:0) {
@@ -15,7 +17,8 @@ struct HikingRecordingEntry: View {
                 Text("我的线路").tag(true)
             }.pickerStyle(.segmented).padding(.horizontal,18).padding(.vertical,10)
             if library {
-                HikingGPXLibraryView(session: session, onOpenRecording: onOpen, embedded: true)
+                HikingGPXLibraryView(session: session, onOpenRecording: onOpen, embeddedSearch: librarySearch,
+                                     openPreview: openPreview)
                     .id(api?.accountID)
             } else { activities }
         }.background(Color(uiColor:.systemGroupedBackground))

@@ -15,6 +15,8 @@ nonisolated struct HikingGPXFiles: Sendable {
         let system: CoordinateSystem
         var summary: ImportSummary? = nil
         var workoutID: UUID? = nil
+        var starred: Bool? = nil
+        var sourceActivityID: String? = nil
     }
 
     struct Source: Identifiable, Sendable {
@@ -60,7 +62,10 @@ nonisolated struct HikingGPXFiles: Sendable {
 
     func save(_ source: Source, system: CoordinateSystem) throws -> Entry {
         let meta = source.entry
-        if let match = try list().first(where: { $0.digest == meta.digest || (meta.workoutID != nil && $0.workoutID == meta.workoutID) }) { return match }
+        if let match = try list().first(where: { entry in
+            if let activity = meta.sourceActivityID { return entry.sourceActivityID == activity }
+            return entry.digest == meta.digest || (meta.workoutID != nil && entry.workoutID == meta.workoutID)
+        }) { return match }
         let temp = folder.appending(path: ".pending-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
@@ -69,7 +74,7 @@ nonisolated struct HikingGPXFiles: Sendable {
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try local.setResourceValues(flags)
-        let entry = Entry(id: meta.id, name: meta.name, digest: meta.digest, bytes: meta.bytes, date: .now, system: system, summary: meta.summary, workoutID: meta.workoutID)
+        let entry = Entry(id: meta.id, name: meta.name, digest: meta.digest, bytes: meta.bytes, date: .now, system: system, summary: meta.summary, workoutID: meta.workoutID, sourceActivityID: meta.sourceActivityID)
         try source.bytes.write(to: temp.appending(path: "original.gpx"), options: [.atomic, .completeFileProtection])
         try JSONEncoder().encode(entry).write(to: temp.appending(path: "metadata.json"), options: [.atomic, .completeFileProtection])
         try FileManager.default.moveItem(at: temp, to: folder.appending(path: entry.id.uuidString))
@@ -79,7 +84,17 @@ nonisolated struct HikingGPXFiles: Sendable {
     func rename(_ item: Entry, to name: String) throws {
         var updated = item
         updated.name = Self.safeName(name)
-        try JSONEncoder().encode(updated).write(to: folder.appending(path: item.id.uuidString).appending(path: "metadata.json"),
+        try update(updated)
+    }
+
+    func toggleStar(_ item: Entry) throws {
+        var updated = item
+        updated.starred = item.starred != true
+        try update(updated)
+    }
+
+    private func update(_ updated: Entry) throws {
+        try JSONEncoder().encode(updated).write(to: folder.appending(path: updated.id.uuidString).appending(path: "metadata.json"),
                                                options: [.atomic, .completeFileProtection])
     }
 
@@ -114,10 +129,10 @@ extension HikingGPXDocument {
         }
     }
 
-    @MainActor func reference(name: String) throws -> HikingPublishedReference {
+    @MainActor func reference(name: String, libraryID: UUID? = nil) throws -> HikingPublishedReference {
         let lines = tracks.map { $0.points.map { [$0.lon, $0.lat] } }
         let data = try JSONSerialization.data(withJSONObject: ["type": "MultiLineString", "coordinates": lines])
-        let key = "local-gpx-\(UUID().uuidString)"
+        let key = "local-gpx-\((libraryID ?? UUID()).uuidString)"
         return HikingPublishedReference(id: key, versionId: key, versionNo: 1, title: name,
                                         geometry: try JSONDecoder().decode(HikingGeometry.self, from: data),
                                         markers: markers.enumerated().map { index, point in
@@ -214,5 +229,25 @@ extension HikingTrackStore {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+}
+
+extension HikingGPXFiles {
+    static func library(owner: Int64?) -> Self {
+        let key = owner.map(String.init) ?? "guest"
+        return Self(folder: URL.applicationSupportDirectory.appending(path: "HikingGPX/\(key)"))
+    }
+
+    @concurrent static func activitySource(_ document: HikingGPXDocument, name: String, id: String) async throws -> Source {
+        let tracks = document.tracks.filter { $0.points.count > 1 }.map { segment in
+            HikingGPXSegment(points: segment.points.map {
+                HikingGPXPoint(lat: $0.lat, lon: $0.lon, elevation: $0.elevation)
+            })
+        }
+        guard !tracks.isEmpty else { throw HikingGPXDocument.SourceError.noTrack }
+        var source = try await converted(.init(tracks: tracks), name: safeName(name), origin: "徒步生成")
+        source.entry.sourceActivityID = id
+        source.entry.name = safeName(name)
+        return source
     }
 }

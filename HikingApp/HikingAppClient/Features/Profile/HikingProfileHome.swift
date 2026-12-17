@@ -1,0 +1,287 @@
+import Charts
+import SwiftUI
+
+struct HikingProfileHome: View {
+    let api: DestinationAPI
+    let formal: Bool
+    let recordingSession: HikingRecordingSession
+    let openRecording: () -> Void
+    let selectRoute: (HikingPublishedRoute) -> Void
+    let signIn: () -> Void
+    @Environment(\.hikingPlanningActions) private var planning
+    @Environment(\.hikingActivityCloudSync) private var cloud
+    @State private var data: MyHikingProfile?
+    @State private var editing = false
+    @State private var failed = false
+    @State private var showAwards = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                HikerHeader(profile: data?.profile, counts: data, compact: true) {
+                    if formal {
+                        Button("编辑资料") { editing = true }.disabled(data == nil)
+                    } else {
+                        Button("登录", action: signIn)
+                    }
+                }
+                .overlay(alignment: .top) {
+                    HStack(spacing: 10) {
+                        Text("我的").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        NavigationLink {
+                            HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording, startImport: true)
+                        } label: {
+                            Text("导入线路").font(.subheadline.weight(.medium)).frame(minHeight: 34)
+                        }.buttonBorderShape(.capsule).accessibilityIdentifier("profile.import")
+                        if let profile = data?.profile {
+                            NavigationLink {
+                                HikingUserPage(api: api, id: profile.publicId, selectRoute: selectRoute, preview: profile)
+                            } label: { Label("预览主页", systemImage: "eye").font(.body).frame(width: 34, height: 34) }
+                        }
+                        NavigationLink(value: AccountRoute.settings) {
+                            Label("设置", systemImage: "gearshape").font(.body).frame(width: 34, height: 34)
+                        }
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                    .controlSize(.small).tint(.primary).padding(.horizontal, 20).padding(.top, 63)
+                }
+                if failed {
+                    Button("资料加载失败，轻点重试") { Task { await load() } }
+                } else if api.accountID != nil && data == nil {
+                    ProgressView().padding()
+                }
+                VStack(spacing: 10) {
+                    if let data {
+                        YearCard(year: data.annual)
+                        Divider()
+                    }
+                    shortcuts
+                }.profileCard()
+                RecentHikes(session: recordingSession, openRecording: openRecording)
+                    .id(api.accountID)
+                if let data {
+                    Button { showAwards = true } label: {
+                        HikingAwards(year: data.annual, expanded: false)
+                    }.buttonStyle(.plain).profileCard()
+                }
+            }.padding(.bottom, 24)
+        }
+        .ignoresSafeArea(edges: .top)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .scrollEdgeEffectHidden(true, for: .top)
+        .tint(.hikingPine)
+        .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) {
+            if let data { ProfileEditor(api: api, profile: data.profile) { self.data = $0 } }
+        }
+        .sheet(isPresented: $showAwards) {
+            if let data {
+                ScrollView { HikingAwards(year: data.annual, expanded: true).padding(24) }
+                    .presentationDetents([.height(360), .large]).presentationDragIndicator(.visible)
+            }
+        }
+        .task { await load() }
+        .refreshable {
+            if let cloud, cloud.isEnabled, cloud.accountID == api.accountID { cloud.wake() }
+            await load()
+        }
+    }
+
+    private func load() async {
+        guard api.accountID != nil else { return }
+        do {
+            let result: MyHikingProfile = try await api.profileData("me/profile/")
+            try Task.checkCancellation()
+            data = result
+            failed = false
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+
+    private var shortcuts: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 4)], spacing: 16) {
+            NavigationLink {
+                HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording)
+            } label: { shortcut("我的线路", "map") }
+            NavigationLink {
+                HikingSavedRoutesView(api: api, selectRoute: selectRoute, showFavorites: true)
+            } label: { shortcut("收藏线路", "bookmark") }
+            NavigationLink {
+                HikingSavedRoutesView(api: api, selectRoute: selectRoute)
+            } label: { shortcut("离线下载", "arrow.down.to.line") }
+            if let plans = planning.api {
+                NavigationLink {
+                    HikingMyPlansView(api: plans, onStart: planning.start, onSignIn: planning.signIn)
+                } label: { shortcut("我的计划", "calendar") }
+            } else { Button(action: signIn) { shortcut("我的计划", "calendar") } }
+        }.buttonStyle(.plain)
+    }
+
+    private func shortcut(_ label: String, _ image: String) -> some View {
+        VStack(spacing: 9) {
+            Image(systemName: image).font(.title2).foregroundStyle(Color.hikingPine)
+            Text(label).font(.footnote.weight(.medium))
+        }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+    }
+}
+
+private struct YearCard: View {
+    let year: HikingYear
+    @State private var expanded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("今年的徒步").font(.headline)
+                Spacer()
+                Button {
+                    withAnimation { expanded.toggle() }
+                } label: {
+                    Label("月度趋势", systemImage: expanded ? "chevron.up" : "chart.bar")
+                        .font(.footnote.weight(.medium))
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 4)]) {
+                metric(year.kilometers.formatted(.number.precision(.fractionLength(0...1))), "里程 (km)")
+                metric(String(year.count), "次数")
+                metric(year.ascent.formatted(.number.precision(.fractionLength(0))), "爬升 (m)")
+                metric((year.seconds / 3600).formatted(.number.precision(.fractionLength(0...1))), "时长 (h)")
+            }
+            if expanded {
+            if year.count > 0 {
+                if year.months.filter({ $0 > 0 }).count < 2 {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            ForEach(year.months.indices, id: \.self) { i in
+                                VStack(spacing: 6) {
+                                    Capsule().fill(year.months[i] > 0 ? Color.hikingPine : Color.secondary.opacity(0.17))
+                                        .frame(height: 6)
+                                    Text(String(i + 1)).font(.caption2)
+                                        .foregroundStyle(year.months[i] > 0 ? Color.hikingPine : .secondary)
+                                }.accessibilityLabel("\(i + 1) 月，\(year.months[i] / 1000) 公里")
+                            }
+                        }
+                    }
+                } else {
+                Chart(year.months.indices, id: \.self) { i in
+                    BarMark(x: .value("月", String(i + 1)), y: .value("公里", year.months[i] / 1000))
+                        .foregroundStyle(Color.hikingPine.opacity(0.65)).cornerRadius(4)
+                }
+                .chartYAxis(.hidden).chartXAxis { AxisMarks { AxisValueLabel() } }.frame(height: 68)
+                }
+            } else {
+                Text("今年暂无已同步的徒步数据").font(.footnote).foregroundStyle(.secondary)
+            }
+            }
+        }
+    }
+    private func metric(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.6)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct HikingAwards: View {
+    let year: HikingYear
+    let expanded: Bool
+    var body: some View {
+        let unlocked = [year.count > 0, year.kilometers >= 100, year.ascent >= 10000]
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("我的勋章").font(.headline)
+                Spacer()
+                Text("今年已获得 \(unlocked.filter { $0 }.count) 枚").font(.footnote).foregroundStyle(.secondary)
+                if !expanded { Image(systemName: "chevron.right").font(.caption) }
+            }
+            if expanded {
+                ForEach(0..<3) { i in
+                    let values = [Double(year.count), year.kilometers, year.ascent]
+                    let targets = [1.0, 100.0, 10000.0]
+                    HStack(spacing: 14) {
+                        Image("TrailMedal" + String(i)).resizable().scaledToFit().frame(width: 58, height: 58)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text(["初上山野","百里足迹","云端行者"][i]).font(.headline)
+                                Spacer()
+                                if unlocked[i] { Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.hikingPine) }
+                            }
+                            Text(["完成 1 次徒步","累计徒步 100 公里","累计爬升 1 万米"][i])
+                                .font(.footnote).foregroundStyle(.secondary)
+                            ProgressView(value: min(1, values[i] / targets[i])).tint(Color.hikingPine)
+                        }
+                    }
+                }
+            } else {
+            HStack(alignment: .top) {
+                ForEach(0..<3) { i in
+                    VStack(spacing: 8) {
+                        Image("TrailMedal" + String(i)).resizable().scaledToFit()
+                            .frame(width: 60, height: 60)
+                            .saturation(unlocked[i] ? 1 : 0.55)
+                            .opacity(unlocked[i] ? 1 : 0.74)
+                            .overlay(alignment: .bottomTrailing) {
+                                if !unlocked[i] {
+                                    Image(systemName: "lock.fill").font(.caption2).padding(4)
+                                        .background(.regularMaterial, in: Circle())
+                                }
+                            }
+                        Text(["初上山野","百里足迹","云端行者"][i]).font(.footnote)
+                    }.frame(maxWidth: .infinity).accessibilityValue(unlocked[i] ? "已获得" : "未获得")
+                }
+            }
+            }
+        }
+    }
+}
+
+private struct ProfileEditor: View {
+    let api: DestinationAPI
+    let saved: (MyHikingProfile) -> Void
+    @State private var draft: HikerEdit
+    @State private var busy = false
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(api: DestinationAPI, profile: Hiker, saved: @escaping (MyHikingProfile) -> Void) {
+        self.api = api
+        self.saved = saved
+        _draft = State(initialValue: HikerEdit(nickname: profile.nickname, bio: profile.bio, isPublic: profile.isPublic))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let id = api.accountID {
+                    Section { AccountAvatarEntry(owner: id) } footer: { Text("头像与账号共用，修改后单独保存。") }
+                }
+                Section {
+                    TextField("昵称", text: $draft.nickname)
+                    TextField("个人简介", text: $draft.bio, axis: .vertical).lineLimit(2...5)
+                } footer: { Text("昵称最多 24 字，简介最多 120 字。") }
+                Section {
+                    Toggle("公开主页", isOn: $draft.isPublic)
+                } footer: { Text("开启后，其他人可以从公开线路查看你的头像、昵称、简介和所有已发布线路，并关注你。年度数据仅自己可见。") }
+                if failed { Text("保存失败，请重试").foregroundStyle(.red) }
+            }
+            .navigationTitle("编辑资料").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do {
+                                let result: MyHikingProfile = try await api.send("me/profile/", method: "PUT", body: draft, authenticated: true)
+                                saved(result)
+                                dismiss()
+                            } catch { failed = true }
+                        }
+                    }.disabled(busy || draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                               draft.nickname.count > 24 || draft.bio.count > 120)
+                }
+            }
+        }.interactiveDismissDisabled(busy)
+    }
+}

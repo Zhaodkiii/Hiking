@@ -39,7 +39,7 @@ struct HikingSavedRoutesView: View {
             case .favorites: favoritesList
             }
         }
-        .navigationTitle("我的线路")
+        .navigationTitle(section == .downloads ? "离线下载" : "收藏线路")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: section) {
             if section == .favorites, api.accountID != nil { await loadFavorites() }
@@ -199,7 +199,7 @@ struct HikingRouteSaveActions: View {
             }
             Button("取消", role: .cancel) { prepared = nil }
         } message: {
-            Text("下载完成后，可从「我的线路」断网查看并作为徒步参考。")
+            Text("下载完成后，可从「离线下载」断网查看并作为徒步参考。")
         }
     }
 
