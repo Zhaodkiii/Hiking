@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import XCTest
 @testable import HikingApp
 
@@ -108,9 +109,28 @@ nonisolated final class HikingHomeGroupTests: XCTestCase {
         ]
         """
         let routes = try JSONDecoder().decode([HikingPublishedRoute].self, from: Data(json.utf8))
-        let groups = HikingHomeGroup.make(routes: routes, places: [])
-        XCTAssertEqual(groups.map { $0.routes.map(\.id) }, [["a"], ["b", "d"], ["c"]])
-        XCTAssertEqual(Set(groups.map(\.id)).count, 3)
-        XCTAssertNil(groups.first?.coordinate)
+        let results = HomeRouteResults(routes: routes, area: nil)
+        XCTAssertEqual(results.filtered(.all).map(\.id), ["a", "b", "c", "d"])
+        XCTAssertEqual(results.filtered(.short, order: .longest).map(\.id), ["d", "c", "b", "a"])
+        XCTAssertNil(routes.first?.homeStart)
+    }
+
+    @MainActor func testMapAreaUsesRouteStartAndRespectsDistance() throws {
+        let json = """
+        [
+          {"id":"a","versionId":"1","versionNo":1,"title":"A","difficulty":"easy","coverage":"complete","distanceM":5600,"geometry":{"type":"LineString","coordinates":[[117,31],[117.1,31.1]]}},
+          {"id":"b","versionId":"2","versionNo":1,"title":"B","difficulty":"easy","coverage":"complete","distanceM":800,"geometry":{"type":"LineString","coordinates":[[115,27],[115.1,27.1]]}}
+        ]
+        """
+        let routes = try JSONDecoder().decode([HikingPublishedRoute].self, from: Data(json.utf8))
+        let point = MKMapPoint(try XCTUnwrap(routes.first?.homeStart))
+        let results = HomeRouteResults(routes: routes, area: MKMapRect(origin: point, size: .init(width: 1, height: 1)).insetBy(dx: -20, dy: -20))
+        XCTAssertEqual(results.filtered(.medium).map(\.id), ["a"])
+        XCTAssertTrue(results.filtered(.short).isEmpty)
+        let overview = HomeRouteMarker.make(routes, unitsPerPoint: 100_000, selected: "b")
+        XCTAssertEqual(overview.count, 1)
+        XCTAssertEqual(overview.first?.count, 2)
+        XCTAssertEqual(overview.first?.id, "b")
+        XCTAssertEqual(HomeRouteMarker.make(routes, unitsPerPoint: 1, selected: nil).count, 2)
     }
 }

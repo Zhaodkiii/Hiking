@@ -2,6 +2,8 @@ import SwiftUI
 
 struct HikingHomeSearchHeader: View {
     @Binding var detent: HomePanelStop
+    let searchTitle: String
+    let search: () -> Void
     let regionTitle: String
     let distance: HomeDistance
     let recordingTitle: String?
@@ -19,8 +21,8 @@ struct HikingHomeSearchHeader: View {
                 }.font(.headline)
             }
             HStack(spacing: 8) {
-                Button { navigate(.discover(search: true)) } label: {
-                    Label("搜索目的地或线路", systemImage: "magnifyingglass")
+                Button(action: search) {
+                    Label(searchTitle, systemImage: "magnifyingglass")
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
@@ -48,7 +50,7 @@ struct HikingHomeSearchHeader: View {
                         Button("列表", systemImage: "list.bullet") { detent = .list }
                             .accessibilityIdentifier("hiking.home.explore")
                     } else {
-                        Button { navigate(.discover(search: false)) } label: { Label("地点", systemImage: "mountain.2") }
+                        Button("地图", systemImage: "map") { detent = .map }
                     }
                 }
                 .font(.subheadline.weight(.medium))

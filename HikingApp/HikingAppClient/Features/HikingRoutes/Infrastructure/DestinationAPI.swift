@@ -37,17 +37,6 @@ struct DestinationAPI {
         ], onCache: onCache)
     }
 
-    struct HomePage: Decodable {
-        let items: [HikingPublishedRoute]
-        let destinations: [HikingDestination]?
-        let nextCursor: String?
-    }
-
-    func homePage(region: String, cursor: String?, onCache: @escaping (Date?) -> Void) async throws -> HomePage {
-        try await get("routes/", query: ["region": region, "limit": "12", "cursor": cursor,
-                                         "include_destinations": "true"], onCache: onCache)
-    }
-
     func homeRoutes(query: String = "", region: String = "", limit: Int = 8, cursor: String? = nil,
                     onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
         try await get("routes/", query: ["q": query, "region": region, "limit": String(limit), "cursor": cursor], onCache: onCache)
