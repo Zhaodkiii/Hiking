@@ -17,6 +17,7 @@ struct HikingPublisherRow: View {
                         HikerAvatar(url: author.avatarUrl, size: 46)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
+                                if author.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue) }
                                 Text(author.nickname).font(.headline).lineLimit(1)
                                 Text("发布者").font(.caption).foregroundStyle(.teal)
                             }
@@ -123,6 +124,13 @@ struct HikingUserPage: View {
         .scrollEdgeEffectHidden(true, for: .top)
         .navigationTitle(preview == nil ? "发布者主页" : "主页预览")
         .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.visible, for: .navigationBar)
+        .toolbar {
+            if let author = page?.profile, !author.isSelf, id != "demo" {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CommunityReportButton(api: api, target: id).labelStyle(.iconOnly)
+                }
+            }
+        }
         .navigationDestination(item: $selected) { destination in
             if case let .route(route) = destination {
                 HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)

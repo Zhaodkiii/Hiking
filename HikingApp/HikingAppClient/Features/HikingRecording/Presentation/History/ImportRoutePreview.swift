@@ -52,6 +52,7 @@ struct ImportLibraryRow: View {
 
 struct ImportRoutePreview: View {
     let source: HikingGPXFiles.Source
+    @Binding var history: Bool
     let single: Bool
     let rename: (String) -> Void
     let save: () -> Void
@@ -142,10 +143,7 @@ struct ImportRoutePreview: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack {
-                if single {
-                    Label("仅保存在本机，不会公开", systemImage: "lock")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                HistoryPurposePicker(history: $history)
                 Button {
                     if single { save() } else { dismiss() }
                 } label: {

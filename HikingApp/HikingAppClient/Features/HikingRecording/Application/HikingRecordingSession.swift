@@ -34,6 +34,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
     @Published private(set) var deviationStatus: HikingReferenceDeviation.Status?
     @Published private(set) var waypoints: [HikingWaypoint] = []
+    @Published var historyImportIssues: [String] = []
     @Published private(set) var records: [HikingSavedRecord] = []
     @Published private(set) var location: CLLocation?
     @Published private(set) var mapAuthorization: CLAuthorizationStatus

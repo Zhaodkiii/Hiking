@@ -90,6 +90,9 @@ final class HikingTrackStore {
         try installDestinationStorage()
         try installWaypointStorage()
         try installActivityOutbox()
+        // Keep receipts after deletion so migration never resurrects removed hikes.
+        try execute("CREATE TABLE IF NOT EXISTS hike_import (entry TEXT PRIMARY KEY, activity TEXT NOT NULL, owner TEXT NOT NULL)")
+        try execute("CREATE INDEX IF NOT EXISTS hike_import_activity ON hike_import(activity)")
         try installPhotoOutbox()
         try installCloudRestoreStorage()
         try installCleanupQueue()
@@ -237,17 +240,18 @@ final class HikingTrackStore {
         try query("""
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
             (SELECT count(*) FROM fix WHERE fix.hike=hike.id),
-            moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15), stats_version
+            moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15), stats_version, EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id)
             FROM hike WHERE ended IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id AND i.owner != ?)
             AND NOT EXISTS(SELECT 1 FROM hike_sync_activity sync WHERE sync.hike_id=hike.id COLLATE NOCASE
                 AND (sync.owner_id IS NOT ? OR sync.deleted=1))
             \(scope) ORDER BY ended DESC
-            """, [cloudVisibilityOwner.map { .text(String($0)) } ?? .null] + (id.map { [.text($0)] } ?? [])) { s in
+            """, [.text(cloudVisibilityOwner.map(String.init) ?? "guest"), cloudVisibilityOwner.map { .text(String($0)) } ?? .null] + (id.map { [.text($0)] } ?? [])) { s in
             result.append(HikingSavedRecord(id: Self.text(s,0), activity: Self.text(s,1),
                 startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,2)), endedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: Int(sqlite3_column_double(s,4)), distanceMeters: sqlite3_column_double(s,5),
                 ascentMeters: sqlite3_column_double(s,6), descentMeters: sqlite3_column_double(s,7), pointCount: Int(sqlite3_column_int64(s,8)),
-                hasElevation: sqlite3_column_int(s,10) != 0,
+                importedHistory: sqlite3_column_int(s,12) != 0, hasElevation: sqlite3_column_int(s,10) != 0,
                 movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL || sqlite3_column_int64(s,8) < 2 ? nil : min(Int(sqlite3_column_double(s,4)), Int(sqlite3_column_double(s,9))),
                 statsVersion: Self.text(s,11)))
         }

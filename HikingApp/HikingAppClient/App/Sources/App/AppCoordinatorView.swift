@@ -374,6 +374,18 @@ struct SupportMainCoordinatorView: View {
             }
             hikingCloud.bind(context, recording: recordingSession, offlineOwner: localOfflineOwner)
             boundOwner = activityOwner
+            let files = HikingGPXFiles.library(owner: context?.accountID ?? localOfflineOwner)
+            recordingSession.historyImportIssues = []
+            do {
+                let entries = try await files.historyCandidates()
+                try Task.checkCancellation()
+                if let pending = try recordingSession.store?.remainingImports(entries), !pending.isEmpty {
+                    let issues = await recordingSession.addHistory(pending, files: files)
+                    if !Task.isCancelled { recordingSession.historyImportIssues = issues }
+                }
+            } catch {
+                if !Task.isCancelled { recordingSession.historyImportIssues = [error.localizedDescription] }
+            }
         }
         .task {
             hikingNetwork.start()

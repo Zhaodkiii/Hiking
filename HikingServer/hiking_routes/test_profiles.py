@@ -28,8 +28,8 @@ class ProfileTests(TestCase):
         return self.base + "profiles/" + data.json()["data"]["profile"]["public_id"] + "/"
 
     def test_visibility(self):
-        self.assertFalse(self.client.get(self.mine).json()["data"]["profile"]["is_public"])
-        self.assertIsNone(self.client.get(self.publisher).json()["data"]["profile"])
+        self.assertTrue(self.client.get(self.mine).json()["data"]["profile"]["is_public"])
+        self.assertIsNotNone(self.client.get(self.publisher).json()["data"]["profile"])
         url = self.publish()
         guest = APIClient()
         self.assertEqual(guest.get(self.publisher).json()["data"]["profile"]["nickname"], "林野")
@@ -101,3 +101,11 @@ class ProfileTests(TestCase):
         self.assertTrue(self.client.get(self.publisher).json()["data"]["profile"]["following"])
         self.client.delete(url + "follow/")
         self.assertFalse(self.client.get(url).json()["data"]["profile"]["following"])
+
+    def test_private_choice_survives_edit(self):
+        url = self.publish(False)
+        result = self.client.put(self.mine, {"nickname":"新名称","bio":"简介"}, format="json")
+        self.assertFalse(result.json()["data"]["profile"]["is_public"])
+        self.assertEqual(APIClient().get(url).status_code, 404)
+        self.publish(True)
+        self.assertEqual(APIClient().get(url).status_code, 200)

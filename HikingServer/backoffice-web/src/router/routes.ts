@@ -27,6 +27,7 @@ export const constantRoutes: RouteRecordRaw[] = [
       { path: '/dashboard', name: 'Dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '工作台', keepAlive: true } },
       { path: '/tasks', name: 'Tasks', component: () => import('../views/TasksDashboardView.vue'), meta: { title: '异步任务看板' } },
       { path: '/tasks/manager', name: 'TasksManager', component: () => import('../views/TasksManagerView.vue'), meta: { title: '异步任务管理' } },
+      { path: '/community/:section/:uid?', component: () => import('../views/CommunityView.vue'), meta: { title: '用户运营', permissions: ['community:view'] } },
       { path: '/users', name: 'Users', component: () => import('../views/UsersView.vue'), meta: { title: '用户管理' } },
       { path: '/users/devices', name: 'Devices', component: () => import('../views/DevicesView.vue'), meta: { title: '设备管理' } },
       { path: '/users/deactivations', name: 'Deactivations', component: () => import('../views/DeactivationsView.vue'), meta: { title: '注销管理' } },

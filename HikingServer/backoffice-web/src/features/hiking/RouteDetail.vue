@@ -2,6 +2,7 @@
   <RouterLink to="/routes">‹ 返回线路库</RouterLink>
   <PageHeading :title="creating ? '发布运营线路' : current?.title || '线路详情'">
     <template v-if="current" #actions>
+      <RouterLink v-if="current.owner_id" :to="'/community/detail/'+current.owner_id">发布者 #{{ current.owner_id }}</RouterLink>
       <a-button v-if="canPublish && current.origin === 'operator'" @click="beginRevision">发布新版本</a-button>
       <a-button v-if="auth.hasPermission('hiking:routes:reassign') && current.status === 'published'" @click="openAction('reassign')">修改归属</a-button>
       <a-button v-if="canPublish && current.status === 'published'" danger @click="openAction('withdraw')">撤回</a-button>

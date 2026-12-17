@@ -13,11 +13,11 @@ from xml.etree import ElementTree
 from shapely.geometry import LineString, Point
 
 from common.exceptions import APIError
-from hiking_records.content import TRACK_EXPANDED_LIMIT
+from hiking_records.content import TRACK_EXPANDED_LIMIT, TRACK_POINT_LIMIT
 
 from .geometry import MAX_TRACK_POINTS, coordinate, distance, normalize_segments
 
-_GPX_MAX_BYTES = 2 * 1024 * 1024
+GPX_MAX_BYTES = 50 * 1024 * 1024
 _GPX_MAX_WAYPOINTS = 100
 _MAX_ELEVATION_SAMPLES = 512
 
@@ -46,47 +46,61 @@ def activity_segments(content):
 
 
 def parse_publication_gpx(content, *, include_waypoints=True):
-    if len(content.encode("utf-8")) > _GPX_MAX_BYTES:
+    raw = content.encode("utf-8")
+    if len(raw) > GPX_MAX_BYTES:
         raise APIError("GPX_TOO_LARGE", status_code=413)
     # DTDs and custom entities have no place in a local import. Reject their
     # declarations before the parser sees them, even inside unused extensions.
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", content, flags=re.IGNORECASE):
+    if "\x00" in content or re.search(r"<!\s*(?:DOCTYPE|ENTITY)", content, flags=re.IGNORECASE):
         raise APIError("INVALID_GPX", status_code=422)
     try:
-        root = ElementTree.fromstring(content)
-        if root.tag not in ("gpx", "{http://www.topografix.com/GPX/1/1}gpx", "{http://www.topografix.com/GPX/1/0}gpx"):
-            raise ValueError
-        namespace = root.tag.removesuffix("gpx")
-        segments = []
+        # Discard each parsed point, including extensions, before reading the
+        # next block. A 50 MiB GPX can otherwise build millions of XML nodes.
+        stack, path, tracks, routes, waypoints = [], [], [], [], []
         total_points = 0
-        tracks = [segment.findall(f"{namespace}trkpt") for segment in root.findall(f"{namespace}trk/{namespace}trkseg")]
-        routes = [route.findall(f"{namespace}rtept") for route in root.findall(f"{namespace}rte")]
-        for group in tracks if any(tracks) else routes:
-            points = []
-            for point in group:
+        parser = ElementTree.XMLParser(encoding="utf-8")
+        for event, node in ElementTree.iterparse(BytesIO(raw), events=("start", "end"), parser=parser):
+            if event == "start":
+                if not stack:
+                    if node.tag not in ("gpx", "{http://www.topografix.com/GPX/1/1}gpx",
+                                        "{http://www.topografix.com/GPX/1/0}gpx"):
+                        raise ValueError
+                    namespace = node.tag.removesuffix("gpx")
+                if len(stack) >= 64:
+                    raise ValueError
+                stack.append(node)
+                path.append(node.tag.removeprefix(namespace) if node.tag.startswith(namespace) else "")
+                if path in (["gpx", "trk", "trkseg"], ["gpx", "rte"]):
+                    points = []
+                continue
+            if path in (["gpx", "trk", "trkseg", "trkpt"], ["gpx", "rte", "rtept"]):
                 total_points += 1
-                if total_points > MAX_TRACK_POINTS:
+                if total_points > TRACK_POINT_LIMIT:
                     raise APIError("ROUTE_TOO_MANY_POINTS", status_code=422)
-                position = coordinate((float(point.attrib["lon"]), float(point.attrib["lat"])))
-                points.append((*position, _altitude(point.findtext(f"{namespace}ele"))))
-            if points:
-                segments.append((str(len(segments) + 1), points))
-        waypoints = []
-        if include_waypoints:
-            elements = root.findall(f"{namespace}wpt")
-            if len(elements) > _GPX_MAX_WAYPOINTS:
-                raise APIError("GPX_TOO_MANY_WAYPOINTS", status_code=422,
-                               details={"message": "一条线路最多可公开 100 个 GPX 航点。可关闭公开航点，或精简文件后重试。"})
-            for index, element in enumerate(elements, 1):
-                lon, lat = coordinate((float(element.attrib["lon"]), float(element.attrib["lat"])))
-                name = (element.findtext(f"{namespace}name") or "").strip() or f"航点 {index}"
-                description = (element.findtext(f"{namespace}desc") or "").strip()
+                position = coordinate((float(node.attrib["lon"]), float(node.attrib["lat"])))
+                points.append((*position, _altitude(node.findtext(f"{namespace}ele"))))
+            elif path in (["gpx", "trk", "trkseg"], ["gpx", "rte"]) and points:
+                target = routes if path[-1] == "rte" else tracks
+                target.append((str(len(target) + 1), points))
+            elif path == ["gpx", "wpt"] and include_waypoints:
+                index = len(waypoints) + 1
+                if index > _GPX_MAX_WAYPOINTS:
+                    raise APIError("GPX_TOO_MANY_WAYPOINTS", status_code=422,
+                                   details={"message": "一条线路最多可公开 100 个 GPX 航点。可关闭公开航点，或精简文件后重试。"})
+                lon, lat = coordinate((float(node.attrib["lon"]), float(node.attrib["lat"])))
+                name = (node.findtext(f"{namespace}name") or "").strip() or f"航点 {index}"
+                description = (node.findtext(f"{namespace}desc") or "").strip()
                 waypoints.append({
                     "id": str(uuid5(NAMESPACE_URL, f"hiking/gpx/waypoint/{index}")),
                     "name": name[:160], "description": description[:4000],
                     "lon": lon, "lat": lat, "category": "note", "geometry_kind": "point",
                 })
-        return segments, waypoints
+            stack.pop()
+            tag = path.pop()
+            if stack and tag not in ("ele", "name", "desc"):
+                stack[-1].remove(node)
+                node.clear()
+        return tracks or routes, waypoints
     except (ElementTree.ParseError, KeyError, ValueError, OverflowError, UnicodeError) as exc:
         raise APIError("INVALID_GPX", status_code=422) from exc
 
@@ -101,7 +115,7 @@ def _point_at(segment, offsets, along):
 
 def crop_track(source, trim_start, trim_end):
     """Clip along traveled meters without creating edges across breaks."""
-    normalized = iter(normalize_segments([[point[:2] for point in points] for _, points in source]))
+    normalized = iter(normalize_segments([[point[:2] for point in points] for _, points in source], point_limit=TRACK_POINT_LIMIT))
     prepared = []
     total = 0.0
     for segment_id, samples in source:
@@ -267,3 +281,40 @@ def gpx_waypoints_after_trim(waypoints, retained, original):
         else:
             included.append(waypoint)
     return included, warnings
+
+
+def retained_ascent(parts):
+    gains = (max(0, b["altitude_m"] - a["altitude_m"])
+             for part in parts for run in part["elevation_profile"]
+             for a, b in itertools.pairwise(run))
+    first = next(gains, None)
+    if first is None:
+        return None
+    total = first + sum(gains)
+    return round(total) if 0 <= total <= 2_147_483_647 else None
+
+
+def display_segments(parts, budget=MAX_TRACK_POINTS):
+    """Sample only after clipping and measuring. Never bridge a segment break."""
+    lines = [part["points"] for part in parts]
+    total = sum(map(len, lines))
+    if total <= budget:
+        return lines
+    # Reserve endpoints, then apportion remaining vertices by source density.
+    available = max(0, budget - 2 * len(lines))
+    interior = total - 2 * len(lines)
+    result = []
+    for line in lines:
+        n = len(line) - 2
+        slots = n * available // interior if interior else 0
+        kept = [line[0]]
+        for i in range(slots):
+            left = 1 + i * n // slots
+            right = 1 + (i + 1) * n // slots
+            x, y = kept[-1]
+            dx, dy = line[right][0] - x, line[right][1] - y
+            # Prefer bends over redundant points on straight sections.
+            kept.append(max(line[left:right], key=lambda p: abs((p[0]-x)*dy - (p[1]-y)*dx)))
+        kept.append(line[-1])
+        result.append(kept)
+    return result

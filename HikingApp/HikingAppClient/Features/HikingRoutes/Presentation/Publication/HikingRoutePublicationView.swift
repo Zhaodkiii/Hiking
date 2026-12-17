@@ -294,7 +294,7 @@ struct HikingRoutePublicationView: View {
             ProgressView("正在准备线路…")
           }
         } footer: {
-          Text("支持 UTF-8 GPX，最大 2 MB、12,000 个轨迹点。选择后将私密上传以生成预览。")
+          Text("支持 UTF-8 GPX，最大 50 MiB、50 万个轨迹点。选择后将私密上传以生成预览。")
         }
       } else {
         previewSection

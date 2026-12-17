@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct Hiker: Decodable {
+    let verified: Bool?
     let publicId, nickname, bio: String
     let avatarUrl: String?
     let isSelf, isPublic: Bool
@@ -10,12 +11,33 @@ struct Hiker: Decodable {
 
 struct HikingYear: Decodable {
     let year, count: Int
+    var activityIds: [UUID]? = nil
+
+    func includingImports(_ records: [HikingSavedRecord]) -> Self {
+        guard let activityIds, months.count == 12 else { return self }
+        let counted = Set(activityIds)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        var totals = months, climbs = ascent, duration = seconds, number = count
+        for record in records where record.importedHistory {
+            guard let id = UUID(uuidString: record.id), !counted.contains(id),
+                  calendar.component(.year, from: record.startedAt) == year else { continue }
+            totals[calendar.component(.month, from: record.startedAt) - 1] += record.distanceMeters
+            climbs += record.ascentMeters
+            duration += Double(record.seconds)
+            number += 1
+        }
+        return Self(year: year, count: number, months: totals, ascent: climbs, seconds: duration)
+    }
     let months: [Double]
     let ascent, seconds: Double
     var kilometers: Double { months.reduce(0, +) / 1000 }
 }
 
 struct MyHikingProfile: Decodable {
+    let medals: [CommunityMedal]?
+    let visible: Bool?
+    var rules: [CommunityMedal] { (medals ?? CommunityMedal.defaults).filter(\.enabled) }
     let profile: Hiker
     let annual: HikingYear
     let followingCount, followerCount: Int
@@ -92,7 +114,12 @@ struct HikerHeader<Action: View>: View {
         }.background(Color(uiColor: .secondarySystemGroupedBackground))
     }
 
-    private var name: some View { Text(profile?.nickname ?? "我的").font(.title2.bold()) }
+    private var name: some View {
+        HStack {
+            Text(profile?.nickname ?? "我的").font(.title2.bold())
+            if profile?.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue).accessibilityLabel("认证创作者") }
+        }
+    }
     @ViewBuilder private var totals: some View {
         if let counts {
             HStack(spacing: 5) {

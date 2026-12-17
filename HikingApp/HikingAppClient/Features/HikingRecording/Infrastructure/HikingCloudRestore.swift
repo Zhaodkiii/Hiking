@@ -416,7 +416,7 @@ final class HikingCloudRestore {
                 throw HikingOSSFileError.badResponse
             }
             for link in links {
-                guard link.size > 0, link.size <= 25 * 1024 * 1024,
+                guard link.size > 0, link.size <= 50 * 1024 * 1024,
                       (attachments[link.fileID] ?? []).allSatisfy({
                           $0.size == link.size && $0.sha256 == link.sha256
                       }) else {

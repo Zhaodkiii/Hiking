@@ -1,6 +1,6 @@
 <template>
   <a-space wrap style="margin-bottom: 16px">
-    <a-input-search v-model:value="query.q" placeholder="显示名称 / 账号标识 / 邮箱" enter-button @search="onSearch" style="width: 320px" />
+    <a-input-search v-model:value="query.q" placeholder="名称 / 邮箱 / 徒步昵称 / 线路" enter-button @search="onSearch" style="width: 320px" />
     <a-select v-model:value="query.is_active" style="width: 140px" @change="onSearch">
       <a-select-option value="">全部状态</a-select-option>
       <a-select-option value="true">启用</a-select-option>
@@ -47,6 +47,13 @@
       :sorter="true"
       :sort-order="getColumnSortOrder('id')"
     />
+    <a-table-column v-if="auth.hasPermission('community:view')" title="徒步主页 / 公开线路 / 粉丝" :width="240">
+      <template #default="{ record }">
+        <RouterLink v-if="record.community" :to="'/community/detail/'+record.id">
+          <a-avatar :src="record.community.avatar" size="small" /> {{ record.community.nickname }} · {{ record.community.works }} 条 · {{ record.community.fans }} 人
+        </RouterLink>
+      </template>
+    </a-table-column>
     <a-table-column title="显示名称" data-index="display_name" :width="140">
       <template #default="{ record }">
         {{ record.display_name || '-' }}

@@ -9,9 +9,9 @@ nonisolated enum HikingImportError: LocalizedError {
         case .kml: "KML 格式或坐标无效。"
         case .archive: "KMZ 损坏、加密或没有可读取的 KML。"
         case .empty: "没有包含至少两个有效坐标的线路。"
-        case .limit: "一次最多选 20 条线路，共 64 MiB、20 万个点。请分批导入。"
+        case .limit: "一次最多选 20 条线路，共 64 MiB、50 万个点。请分批导入。"
         case .health: "设备不支持健康数据或无法读取训练路线。请检查健康权限。"
-        case .full: "轨迹点数超过 20 万，请拆分文件。"
+        case .full: "轨迹点数超过 50 万，请拆分文件。"
         }
     }
 }
@@ -136,7 +136,7 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
     private func add(_ tuple: Substring, gx: Bool) throws {
         try Task.checkCancellation()
         count += 1
-        guard count <= 200_000 else { throw HikingImportError.full }
+        guard count <= 500_000 else { throw HikingImportError.full }
         let parts = gx ? tuple.split(whereSeparator: \.isWhitespace) : tuple.split(separator: ",", omittingEmptySubsequences: false)
         guard (2...3).contains(parts.count), let lon = Double(parts[0]), let lat = Double(parts[1]),
               CLLocationCoordinate2DIsValid(.init(latitude: lat, longitude: lon)) else { throw HikingImportError.kml }
@@ -151,7 +151,7 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
             switch (stack.last, element) {
             case ("Placemark", "name"): name = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
             case ("Track", "when"):
-                guard times.count < 200_000 else { throw HikingImportError.full }
+                guard times.count < 500_000 else { throw HikingImportError.full }
                 times.append(clock.date(from: value) ?? fractional.date(from: value))
             case ("Track", "coord"): try add(value[...], gx: true)
             case ("LineString", "coordinates"), ("Point", "coordinates"):

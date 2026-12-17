@@ -4,7 +4,11 @@ from . import views as v
 from .admin_catalog import AdminRouteCatalog, AdminRouteVersionDetail, AdminRouteVersions
 from .publication_views import AdminWithdrawRoute
 
+from .community import CommunityAdmin
+
 urlpatterns = [
+    path("community/<str:section>/", CommunityAdmin.as_view()),
+    path("community/<str:section>/<int:pk>/", CommunityAdmin.as_view()),
     path("hiking-capabilities/", v.Capabilities.as_view()),
     path("hiking-regions/", v.AdminRegions.as_view()),
     path("destinations/", v.AdminDestinations.as_view()),

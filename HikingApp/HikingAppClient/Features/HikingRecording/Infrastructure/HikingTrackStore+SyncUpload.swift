@@ -16,7 +16,7 @@ extension HikingTrackStore {
     }
 
     func makeFrozenActivityUpload(
-        state: HikingActivitySyncState, activityID: UUID, directory: URL, track: URL
+        state: HikingActivitySyncState, activityID: UUID, directory: URL, track: URL, preparedTrack: Bool = false
     ) throws -> ActivityFrozenUpload {
         let id = state.recordID
         guard let record = try records(matching: id).first else { throw HikingOSSFileError.unavailable }
@@ -80,7 +80,7 @@ extension HikingTrackStore {
         }
         let uploadIDs = Set(attachments.filter { $0.existingFileID == nil }.map(\.id))
         let sources: [ActivityFrozenUpload.Source] = try backupSources(
-            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0, excluding: Set(ready.keys).union(photoMarkers)
+            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0, preparedTrack: preparedTrack, excluding: Set(ready.keys).union(photoMarkers)
         ).filter { $0.purpose == "activity_track" || uploadIDs.contains($0.fileID) }.map { source in
             // Photo bytes are already in the durable per-file queue. Freeze their
             // descriptors only. The independently uploaded track owns its own file.

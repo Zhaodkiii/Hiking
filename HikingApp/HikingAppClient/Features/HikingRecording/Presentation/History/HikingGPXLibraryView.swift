@@ -37,6 +37,7 @@ struct HikingGPXLibraryView: View {
     @State private var items: [HikingGPXFiles.Entry] = []
     @State private var search = ""
     @State private var importing = false
+    @State private var converting = false
     @State private var selection: HikingGPXFiles.Source?
     @State private var rename: HikingGPXFiles.Entry?
     @State private var removing: HikingGPXFiles.Entry?
@@ -135,6 +136,11 @@ struct HikingGPXLibraryView: View {
             }
         }
         .toolbar {
+            if !embedded, items.contains(where: { $0.sourceActivityID == nil }) {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("补录徒步") { converting = true }
+                }
+            }
             if !embedded, let api, pending || queue.intents.values.contains(where: { $0.account == api.accountID }) {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink { HikingPublicationLibrary(api: api, session: session) } label: {
@@ -142,6 +148,9 @@ struct HikingGPXLibraryView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $converting) {
+            HistoryConversion(session: session, files: files, entries: items).id(files.folder)
         }
         .sheet(item: $editingRoute, onDismiss: { Task { await refreshRoutes() } }) { route in
             NavigationStack { OwnedRouteEditor(route: route, session: session) }
@@ -170,7 +179,7 @@ struct HikingGPXLibraryView: View {
                 onOpenRecording()
             }
         }) {
-            HikingImportFlow(files: files, initialURL: openedInitial ? nil : initialURL,
+            HikingImportFlow(session: session, files: files, initialURL: openedInitial ? nil : initialURL,
                              openDetail: { importedDetail = $0 },
                              setReference: { reference in
                 try session.selectGPXReference(reference)
@@ -183,6 +192,7 @@ struct HikingGPXLibraryView: View {
         }
         .onChange(of: files.folder) { _, _ in
             openedInitial = true
+            converting = false
             focused = nil
             showMap = false
             items = []

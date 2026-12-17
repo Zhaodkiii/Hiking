@@ -14,6 +14,7 @@ from .views import ManagementJSONView, page, validated
 
 
 class AdminRouteFilters(ListInput):
+    owner_id = serializers.IntegerField(min_value=1, required=False)
     status = serializers.ChoiceField(choices=Route.Status.choices, required=False)
 
 
@@ -30,7 +31,8 @@ def permitted_versions(user):
     return query
 
 
-def summary(version):
+def summary(version, operator=None):
+    from .community import allowed
     route = version.route
     return {
         "id": str(route.uuid),
@@ -45,6 +47,7 @@ def summary(version):
         "ascent_m": version.ascent_m,
         "estimated_duration_s": version.estimated_duration_s,
         "status": route.status,
+        "owner_id": route.owner_id if operator and allowed(operator, "view") else None,
         "origin": "operator" if route.owner_id is None else "user",
         "updated_at": route.updated_at,
     }
@@ -55,6 +58,10 @@ class AdminRouteCatalog(ManagementJSONView):
         self.require(request, "view")
         filters = validated(AdminRouteFilters, request.query_params)
         rows = permitted_versions(request.user).filter(route__published_version_id=F("pk"))
+        if filters.get("owner_id"):
+            from .community import require
+            require(request.user, "view")
+            rows = rows.filter(route__owner_id=filters["owner_id"])
         if filters.get("status"):
             rows = rows.filter(route__status=filters["status"])
         if filters["region"]:
@@ -67,7 +74,7 @@ class AdminRouteCatalog(ManagementJSONView):
                 pass
             rows = rows.filter(matches)
         versions, cursor = page(request, rows.order_by("-route__updated_at", "-pk"), filters)
-        return success_response({"items": [summary(version) for version in versions], "next_cursor": cursor})
+        return success_response({"items": [summary(version, request.user) for version in versions], "next_cursor": cursor})
 
 
 class AdminRouteVersions(ManagementJSONView):
@@ -77,11 +84,11 @@ class AdminRouteVersions(ManagementJSONView):
         rows = permitted_versions(request.user).filter(route__uuid=route_id)
         get_object_or_404(rows, route__published_version_id=F("pk"))
         versions, cursor = page(request, rows.order_by("-version_no"), filters)
-        return success_response({"items": [summary(version) for version in versions], "next_cursor": cursor})
+        return success_response({"items": [summary(version, request.user) for version in versions], "next_cursor": cursor})
 
 
 class AdminRouteVersionDetail(ManagementJSONView):
     def get(self, request, route_id, version_id):
         self.require(request, "view")
         version = get_object_or_404(permitted_versions(request.user), route__uuid=route_id, uuid=version_id)
-        return success_response({**summary(version), "geometry": version.geometry})
+        return success_response({**summary(version, request.user), "geometry": version.geometry})

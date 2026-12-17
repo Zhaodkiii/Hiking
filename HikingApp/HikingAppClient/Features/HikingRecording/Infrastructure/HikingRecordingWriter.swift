@@ -7,11 +7,20 @@ nonisolated enum TrackSQL {
 
     static func query(_ db: OpaquePointer?, _ sql: String, _ values: [Value],
                       row: (OpaquePointer) throws -> Void) throws {
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         func error() -> TrackStoreError { TrackStoreError(message: String(cString: sqlite3_errmsg(db))) }
         var raw: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &raw, nil) == SQLITE_OK, let statement = raw else { throw error() }
         defer { sqlite3_finalize(statement) }
+        try run(statement, values, row: row)
+    }
+
+    static func run(_ statement: OpaquePointer, _ values: [Value],
+                    row: (OpaquePointer) throws -> Void = { _ in }) throws {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        func error() -> TrackStoreError {
+            TrackStoreError(message: String(cString: sqlite3_errmsg(sqlite3_db_handle(statement))))
+        }
+        defer { sqlite3_reset(statement) }
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
             let code: Int32

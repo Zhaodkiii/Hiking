@@ -10,6 +10,7 @@ struct HikingSavedRecord: Identifiable {
     let ascentMeters: Double
     let descentMeters: Double
     let pointCount: Int
+    var importedHistory = false
     var hasElevation = false
     var ascentText: String { hasElevation ? "\(Int(ascentMeters.rounded())) m" : "—" }
     var descentText: String { hasElevation ? "\(Int(descentMeters.rounded())) m" : "—" }

@@ -28,7 +28,7 @@ class FileExpectation(serializers.Serializer):
     file_id = serializers.UUIDField(required=False, allow_null=True)
     client_file_uuid = serializers.UUIDField(required=False, allow_null=True)
     sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z", required=False, allow_null=True)
-    size_bytes = serializers.IntegerField(min_value=1, max_value=25 * 1024 * 1024, required=False, allow_null=True)
+    size_bytes = serializers.IntegerField(min_value=1, max_value=50 * 1024 * 1024, required=False, allow_null=True)
     mime_type = serializers.CharField(max_length=80, required=False, allow_null=True)
 
     def validate(self, attrs):

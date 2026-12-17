@@ -19,12 +19,11 @@ from hiking_records.models import (
 from hiking_records.storage import read_original, sign_get
 
 from .geo_store import PreparedRouteGeometry
-from .geometry import Track
 from .models import Route, RouteVersion, RouteVersionFile, UserRoutePreview
 from .publication_files import create_package
 from .publication_geometry import (
     activity_segments,
-    crop_track,
+    crop_track, display_segments, retained_ascent,
     gpx_waypoints_after_trim,
     parse_publication_gpx,
     public_waypoint,
@@ -178,16 +177,16 @@ def preview_fields(owner, values):
             warnings.append(f"已隐藏裁剪范围外的 {len(points) - len(waypoints)} 个标记点和 {hidden} 张照片")
     elif waypoints and (values["trim_start_m"] or values["trim_end_m"]):
         waypoints, warnings = gpx_waypoints_after_trim(waypoints, retained, crop_track(segments, 0, 0))
-    geometry = {"type": "MultiLineString", "coordinates": [part["points"] for part in retained]}
+    geometry = {"type": "MultiLineString", "coordinates": display_segments(retained)}
     return {
         "owner": owner, "destination": destination, "destination_revision": destination.revision,
         "route_uuid": route_uuid, "expected_version_uuid": expected, "source_revision": source,
         "payload": {
             **{field: values[field] for field in _FIELDS},
             "_confirmed_unlocated_photo_ids": sorted(approved),
-            "ascent_m": values["ascent_m"], "expected_status": expected_status,
+            "ascent_m": values["ascent_m"] if values["ascent_m"] is not None else retained_ascent(retained), "expected_status": expected_status,
             "_schema": 1, "_trim": [values["trim_start_m"], values["trim_end_m"]],
-            "distance_m": round(Track(geometry["coordinates"]).total_m),
+            "distance_m": round(sum(p["source_end_m"] - p["source_start_m"] for p in retained)),
             "geometry": geometry, "elevation_profile": published_elevation_profile(retained),
             "waypoints": waypoints, "photos": photos, "warnings": warnings,
         },
@@ -365,6 +364,8 @@ def _store_publication(owner, preview_uuid, digest, request_hash, package, *, ac
     if preview.published_version_id:
         version = preview.published_version
     else:
+        from .community_rules import enforce
+        enforce(owner, "publish")
         destination = preview.destination
         if preview.source_revision_id:
             # Serialize with activity deletion or a new private snapshot.

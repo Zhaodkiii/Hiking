@@ -11,6 +11,8 @@ struct HikingImportFlow: View {
     @State private var exitPrompt = false
     @State private var guide = false
     @State private var saveErrors = [String]()
+    let session: HikingRecordingSession
+    @Environment(\.hikingActivityCloudSync) private var cloud
     let files: HikingGPXFiles
     let initialURL: URL?
     let openDetail: (HikingGPXFiles.Entry) -> Void
@@ -25,6 +27,7 @@ struct HikingImportFlow: View {
     @State private var health = false
     @State private var busy = false
     @State private var saving = false
+    @State private var added = 0
     @State private var started = false
     @State private var job: Task<Void, Never>?
     @State private var previewID: UUID?
@@ -78,7 +81,7 @@ struct HikingImportFlow: View {
             }
             .navigationDestination(item: $previewID) { id in
                 if let source = sources.first(where: { $0.id == id }) {
-                    ImportRoutePreview(source: source, single: sources.count == 1 && warnings.isEmpty && saveErrors.isEmpty,
+                    ImportRoutePreview(source: source, history: purpose(id), single: sources.count == 1 && warnings.isEmpty && saveErrors.isEmpty,
                                        rename: { value in
                         if let index = sources.firstIndex(where: { $0.id == id }) {
                             sources[index].entry.name = HikingGPXFiles.safeName(value)
@@ -121,7 +124,7 @@ struct HikingImportFlow: View {
         guide = false
         health = false
         previewID = nil
-        if sources.isEmpty { saved = []; warnings = []; saveErrors = [] }
+        if sources.isEmpty { saved = []; added = 0; warnings = []; saveErrors = [] }
         read(urls.map(Input.file))
     }
 
@@ -163,19 +166,28 @@ struct HikingImportFlow: View {
             .font(.footnote).foregroundStyle(.secondary)
     }
 
+    private func purpose(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { sources.first { $0.id == id }?.entry.importAsHistory == true }, set: { value in
+            if let i = sources.firstIndex(where: { $0.id == id }) { sources[i].entry.importAsHistory = value }
+        })
+    }
+
     private var review: some View {
         List {
             Section {
                 ForEach(sources) { source in
-                    HStack {
-                        Button { previewID = source.id } label: {
-                            ImportLibraryRow(entry: source.entry)
-                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Button { sources.removeAll { $0.id == source.id } } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("移除" + source.entry.name)
+                    VStack {
+                        HStack {
+                            Button { previewID = source.id } label: {
+                                ImportLibraryRow(entry: source.entry)
+                                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            Button { sources.removeAll { $0.id == source.id } } label: {
+                                Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel("移除" + source.entry.name)
+                        }
+                        HistoryPurposePicker(history: purpose(source.id))
                     }
                 }
                 Menu {
@@ -224,6 +236,12 @@ struct HikingImportFlow: View {
                 Text("已导入 \(saved.count) 条线路").font(.title.bold())
                 Label(files.folder.lastPathComponent == "guest" ? "已保存到本机访客空间" : "已保存到我的线路，仅自己可见", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            if added > 0 {
+                Label("已计入 \(added) 次历史徒步", systemImage: "figure.hiking")
+                if let cloud, cloud.accountID != nil, !cloud.isEnabled {
+                    NavigationLink("自动同步已暂停，前往设置") { HikingCloudSyncSettings(cloud: cloud) }
+                }
+            }
             if let first = saved.first, let summary = first.summary {
                 Button {
                     openDetail(first)
@@ -261,7 +279,7 @@ struct HikingImportFlow: View {
         .safeAreaInset(edge: .bottom) {
             VStack {
                 Button { dismiss() } label: { Text("查看我的线路").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent)
-                Button { saved = []; warnings = []; saveErrors = [] } label: { Text("继续导入").frame(maxWidth: .infinity) }.buttonStyle(.glass)
+                Button { saved = []; added = 0; warnings = []; saveErrors = [] } label: { Text("继续导入").frame(maxWidth: .infinity) }.buttonStyle(.glass)
             }.controlSize(.large).padding()
         }
     }
@@ -316,7 +334,15 @@ struct HikingImportFlow: View {
                             warnings.append("\(input.title) 已存在，已跳过。")
                             continue
                         }
-                        sources.append(source)
+                        var candidate = source
+                        switch input {
+                        case .workout(let workout, _):
+                            candidate.entry.importAsHistory = ["步行", "徒步"].contains(workout.kind)
+                        case .file:
+                            let lines = source.document.tracks.isEmpty ? source.document.routes : source.document.tracks
+                            candidate.entry.importAsHistory = lines.contains { $0.points.contains { $0.date != nil } }
+                        }
+                        sources.append(candidate)
                     } catch {
                         if Task.isCancelled { return }
                         warnings.append("\(input.title) · \(error.localizedDescription)")
@@ -341,6 +367,16 @@ struct HikingImportFlow: View {
             saved.append(contentsOf: receipt.saved)
             sources = receipt.retry
             saveErrors = receipt.errors
+            let history = receipt.saved.filter(\.automaticHistory)
+            if !history.isEmpty {
+                progress = "正在生成徒步记录"
+                let previous = Set(session.records.map(\.id))
+                let issues = await session.addHistory(history, files: files)
+                let owner = files.folder.lastPathComponent
+                let ids = Set(history.map { HikingHistoryImport.identifier($0, owner: owner) })
+                added += session.records.filter { ids.contains($0.id) && !previous.contains($0.id) }.count
+                saveErrors.append(contentsOf: issues)
+            }
         }
     }
 }

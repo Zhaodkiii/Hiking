@@ -4,7 +4,7 @@ import SwiftUI
 struct HikingProfileHome: View {
     let api: DestinationAPI
     let formal: Bool
-    let recordingSession: HikingRecordingSession
+    @ObservedObject var recordingSession: HikingRecordingSession
     let openRecording: () -> Void
     let selectRoute: (HikingPublishedRoute) -> Void
     let signIn: () -> Void
@@ -46,23 +46,31 @@ struct HikingProfileHome: View {
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                     .controlSize(.small).tint(.primary).padding(.horizontal, 20).padding(.top, 63)
                 }
+                if data?.visible == false && data?.profile.isPublic == true {
+                    Text("管理员已暂时隐藏你的主页。").font(.footnote).foregroundStyle(.secondary)
+                }
                 if failed {
                     Button("资料加载失败，轻点重试") { Task { await load() } }
                 } else if api.accountID != nil && data == nil {
                     ProgressView().padding()
                 }
                 VStack(spacing: 10) {
-                    if let data {
-                        YearCard(year: data.annual)
+                    if let annual = data?.annual {
+                        YearCard(year: annual.includingImports(recordingSession.records))
                         Divider()
+                    }
+                    if !recordingSession.historyImportIssues.isEmpty {
+                        Text("部分历史记录未能自动导入，请在「我的线路」中点「补录徒步」查看。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     shortcuts
                 }.profileCard()
                 RecentHikes(session: recordingSession, openRecording: openRecording)
                     .id(api.accountID)
-                if let data {
+                RecommendedHikers(api: api, selectRoute: selectRoute)
+                if let data, !data.rules.isEmpty {
                     Button { showAwards = true } label: {
-                        HikingAwards(year: data.annual, expanded: false)
+                        HikingAwards(year: data.annual.includingImports(recordingSession.records), rules: data.rules, expanded: false)
                     }.buttonStyle(.plain).profileCard()
                 }
             }.padding(.bottom, 24)
@@ -77,7 +85,7 @@ struct HikingProfileHome: View {
         }
         .sheet(isPresented: $showAwards) {
             if let data {
-                ScrollView { HikingAwards(year: data.annual, expanded: true).padding(24) }
+                ScrollView { HikingAwards(year: data.annual.includingImports(recordingSession.records), rules: data.rules, expanded: true).padding(24) }
                     .presentationDetents([.height(360), .large]).presentationDragIndicator(.visible)
             }
         }
@@ -169,7 +177,7 @@ private struct YearCard: View {
                 .chartYAxis(.hidden).chartXAxis { AxisMarks { AxisValueLabel() } }.frame(height: 68)
                 }
             } else {
-                Text("今年暂无已同步的徒步数据").font(.footnote).foregroundStyle(.secondary)
+                Text("今年暂无徒步数据").font(.footnote).foregroundStyle(.secondary)
             }
             }
         }
@@ -184,9 +192,11 @@ private struct YearCard: View {
 
 private struct HikingAwards: View {
     let year: HikingYear
+    let rules: [CommunityMedal]
     let expanded: Bool
     var body: some View {
-        let unlocked = [year.count > 0, year.kilometers >= 100, year.ascent >= 10000]
+        let values = [Double(year.count), year.kilometers, year.ascent]
+        let unlocked = rules.map { values[$0.slot] >= $0.threshold }
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Text("我的勋章").font(.headline)
@@ -195,28 +205,27 @@ private struct HikingAwards: View {
                 if !expanded { Image(systemName: "chevron.right").font(.caption) }
             }
             if expanded {
-                ForEach(0..<3) { i in
-                    let values = [Double(year.count), year.kilometers, year.ascent]
-                    let targets = [1.0, 100.0, 10000.0]
+                ForEach(rules.indices, id: \.self) { i in
+                    let rule = rules[i]
                     HStack(spacing: 14) {
-                        Image("TrailMedal" + String(i)).resizable().scaledToFit().frame(width: 58, height: 58)
+                        Image("TrailMedal" + String(rules[i].slot)).resizable().scaledToFit().frame(width: 58, height: 58)
                         VStack(alignment: .leading, spacing: 7) {
                             HStack {
-                                Text(["初上山野","百里足迹","云端行者"][i]).font(.headline)
+                                Text(rules[i].title).font(.headline)
                                 Spacer()
                                 if unlocked[i] { Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.hikingPine) }
                             }
-                            Text(["完成 1 次徒步","累计徒步 100 公里","累计爬升 1 万米"][i])
+                            Text(["完成徒步","累计公里","爬升米数"][rule.slot] + " · " + String(Int(rule.threshold)))
                                 .font(.footnote).foregroundStyle(.secondary)
-                            ProgressView(value: min(1, values[i] / targets[i])).tint(Color.hikingPine)
+                            ProgressView(value: min(1, values[rule.slot] / rule.threshold)).tint(Color.hikingPine)
                         }
                     }
                 }
             } else {
             HStack(alignment: .top) {
-                ForEach(0..<3) { i in
+                ForEach(rules.indices, id: \.self) { i in
                     VStack(spacing: 8) {
-                        Image("TrailMedal" + String(i)).resizable().scaledToFit()
+                        Image("TrailMedal" + String(rules[i].slot)).resizable().scaledToFit()
                             .frame(width: 60, height: 60)
                             .saturation(unlocked[i] ? 1 : 0.55)
                             .opacity(unlocked[i] ? 1 : 0.74)
@@ -226,7 +235,7 @@ private struct HikingAwards: View {
                                         .background(.regularMaterial, in: Circle())
                                 }
                             }
-                        Text(["初上山野","百里足迹","云端行者"][i]).font(.footnote)
+                        Text(rules[i].title).font(.footnote)
                     }.frame(maxWidth: .infinity).accessibilityValue(unlocked[i] ? "已获得" : "未获得")
                 }
             }
@@ -261,7 +270,7 @@ private struct ProfileEditor: View {
                 } footer: { Text("昵称最多 24 字，简介最多 120 字。") }
                 Section {
                     Toggle("公开主页", isOn: $draft.isPublic)
-                } footer: { Text("开启后，其他人可以从公开线路查看你的头像、昵称、简介和所有已发布线路，并关注你。年度数据仅自己可见。") }
+                } footer: { Text("主页默认公开。关闭后，其他人无法查看你的主页，已发布的线路仍然公开。年度数据仅自己可见。") }
                 if failed { Text("保存失败，请重试").foregroundStyle(.red) }
             }
             .navigationTitle("编辑资料").navigationBarTitleDisplayMode(.inline)
