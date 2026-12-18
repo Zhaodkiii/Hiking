@@ -73,7 +73,7 @@ struct ChatComposer: View {
     }
 
     private var placeholder: String {
-        mapControls != nil || room.type == "destination" ? "说点什么…" : "发到" + room.title + "…"
+        mapControls != nil || room.type == "team" ? "发到" + room.title + "…" : "说点什么…"
     }
 
     private var editingMap: Bool {
@@ -140,7 +140,7 @@ struct ChatComposer: View {
                         .fixedSize()
                         .disabled(!canSendImage)
                         .accessibilityIdentifier("chat.send")
-                } else if let mapControls, !editingMap {
+                } else if let mapControls, !editingMap && !mapControls.recording {
                     mapControls
                 } else if isMap || !trimmed.isEmpty || busy {
                     Button { submit() } label: {
@@ -165,6 +165,15 @@ struct ChatComposer: View {
                     .padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
             }
+            if let mapControls, mapControls.recording {
+                HStack(spacing: 8) {
+                    Text("发到" + room.title).lineLimit(1).font(.footnote.bold())
+                    Spacer(minLength: 0)
+                    mapControls
+                }
+                .padding(.leading, 14)
+                .background(.regularMaterial, in: Capsule())
+            }
             controls
             if showEmoji {
                 LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
@@ -186,10 +195,11 @@ struct ChatComposer: View {
                 Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
-        .onChange(of: editingMap, initial: true) { _, editing in mapControls?.composing = editing }
+        .onChange(of: editingMap || (mapControls?.recording == true && (showAlbum || showCamera || showPin || readingImage || photo != nil)), initial: true) { _, editing in mapControls?.composing = editing }
         .onDisappear { visible = false; mapControls?.composing = false }
         .onAppear {
             visible = true
+            if mapControls?.recording == true { focused = true }
             restoreFailedDraft()
         }
         .onChange(of: failedText?.id) { restoreFailedDraft() }
@@ -268,7 +278,7 @@ struct ChatComposer: View {
                                           else { runtime.retryImage(in: room.id) }
                                       },
                                       remove: removeAttachment)
-                if let mapControls, !editingMap { mapControls }
+                if let mapControls, !editingMap && !mapControls.recording { mapControls }
             }
         }
         if let place { chip("提到 " + place.name, symbol: "mappin") { self.place = nil } }
@@ -291,7 +301,7 @@ struct ChatComposer: View {
 
     @ViewBuilder private var tools: some View {
         if allowImage {
-            Button("照片", systemImage: "photo") { showAlbum = true }
+            Button("选图即发送到" + room.title, systemImage: "photo") { showAlbum = true }
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 Button("拍照", systemImage: "camera") {
                     Task {

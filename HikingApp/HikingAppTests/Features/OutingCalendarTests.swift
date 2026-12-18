@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import HikingApp
 
 nonisolated final class OutingCalendarTests: XCTestCase {
@@ -21,10 +22,22 @@ nonisolated final class OutingCalendarTests: XCTestCase {
     }
 
     @MainActor func testAuthenticatedOutings() async throws {
+        let folder = URL.documentsDirectory.appendingPathComponent("HK27")
         let env = ProcessInfo.processInfo.environment
-        guard let endpoint = env["HIKING_OUTING_TEST_URL"].flatMap(URL.init(string:)),
-              let placeID = env["HIKING_OUTING_TEST_PLACE"],
-              let a = env["HIKING_OUTING_TEST_A"], let b = env["HIKING_OUTING_TEST_B"] else {
+        var local: [String: Any] = [:]
+        #if targetEnvironment(simulator)
+        if let data = try? Data(contentsOf: folder.appendingPathComponent("info")) {
+            local = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        }
+        #endif
+        func credential(_ name: String) -> String? {
+            try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+        }
+        let isolated = !local.isEmpty
+        guard let endpoint = (isolated ? "http://127.0.0.1:18947" : env["HIKING_OUTING_TEST_URL"]).flatMap(URL.init(string:)),
+              let placeID = isolated ? local["destination"] as? String : env["HIKING_OUTING_TEST_PLACE"],
+              let a = isolated ? credential("token") : env["HIKING_OUTING_TEST_A"],
+              let b = isolated ? credential("peer-token") : env["HIKING_OUTING_TEST_B"] else {
             throw XCTSkip("需要隔离的同行日历服务、地点与两个测试账号")
         }
         func client(_ token: String) async throws -> DestinationAPI {
@@ -32,11 +45,11 @@ nonisolated final class OutingCalendarTests: XCTestCase {
             let provider = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: endpoint,
                                              keychainService: "Hiking.OutingsTest.\(UUID().uuidString)")
             await provider.setTokens(.init(accessToken: token, refreshToken: "", expiresAt: claims.expDate, tokenType: "Bearer"))
-            return DestinationAPI(baseURL: endpoint, accountID: claims.accountID, tokens: provider)
+            return DestinationAPI(baseURL: endpoint, accountID: claims.accountID ?? local[token == a ? "account" : "peer_account"] as? Int64, tokens: provider)
         }
         let host = try await client(a)
         let member = try await client(b)
-        let place = OutingPlace(id: placeID, name: "测试地点")
+        let place = OutingPlace(id: placeID, name: "武功山")
         let date = OutingClock.add(3, to: OutingClock.today)
         let day = OutingClock.wire.string(from: date)
         // The private conversation remains the only room, even without a departure time.
@@ -60,7 +73,7 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         let history: ChatHistory = try await ChatAPI(api: member).get("rooms/\(chat.id)/messages/", query: ["limit": "50"])
         XCTAssertTrue(history.items.contains { $0.id == card.id && $0.outing == true })
         let acceptedPair = try await member.outing("accept", .init(id: card.id))
-        XCTAssertNil(acceptedPair.planId)
+        XCTAssertEqual(acceptedPair.id, card.id)
         let paired = try await host.outingCalendar(place, pairDate)
         XCTAssertEqual(paired.days.first?.myPair?.roomId, chat.id)
         XCTAssertEqual(paired.days.first?.count, 2)
@@ -79,44 +92,69 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         let contact = try await host.outing("contact", .init(id: person.id))
         let direct: ChatRoom = try await ChatAPI(api: host).post("direct/", body: ChatDirectInput(contactToken: contact.token))
         XCTAssertEqual(direct.type, "direct")
-        try await host.outing("invite", .init(id: person.id, revision: person.revision))
-        let inbox = try await member.outingInbox()
-        let item = try XCTUnwrap(inbox.invitations.first)
-        let accepted = try await member.outing("accept", .init(id: item.id))
-        let planID = try XCTUnwrap(accepted.planId)
-        let team = try await member.plan(planID)
-        XCTAssertTrue(team.canStartPersonalRecording)
-        let room: ChatRoom = try await ChatAPI(api: member).get("teams/\(planID)/room/")
-        XCTAssertEqual(room.team?.members.count, 2)
-        let briefing = try await member.planBriefing(planID)
-        XCTAssertEqual(briefing.lifecycle, "confirmed")
-        let after = try await host.outingCalendar(place, date)
-        XCTAssertEqual(after.days.first?.count, 2)
-        XCTAssertEqual(after.teams.first?.id, planID)
-        XCTAssertTrue(after.people.isEmpty)
-        try await member.changePlanApplication(planID, action: "withdraw", itineraryRevision: team.itineraryRevision,
-                                               keepSolo: true, key: UUID().uuidString)
-        let mine = try await member.outingInbox()
-        let solo = try XCTUnwrap(mine.people.first)
-        XCTAssertFalse(solo.visible)
-        var edit = registration
-        edit.id = solo.id
-        edit.revision = solo.revision
-        edit.day = OutingClock.wire.string(from: OutingClock.add(1, to: date))
-        try await member.outing("solo", edit)
-        try await member.outing("cancel", .init(id: solo.id, revision: solo.revision+1))
-        let published = try await host.outing("team", .init(destinationId: placeID, day: edit.day, departure: "06:30",
-                                                            title: "周末徒步", area: "游客中心", capacity: 6, listed: true, review: true))
-        let publicID = try XCTUnwrap(published.planId)
-        let open = try await member.plan(publicID)
-        try await member.applyForPlan(publicID, itineraryRevision: open.itineraryRevision, note: "", key: UUID().uuidString)
-        let pending = try await host.planApplications(publicID, status: "pending", cursor: nil)
-        let application = try XCTUnwrap(pending.items.first)
-        let latest = try await host.plan(publicID)
-        try await host.decidePlanApplication(publicID, applicationID: application.id, decision: "approve",
-                                             revision: latest.revision, reason: nil, key: UUID().uuidString)
-        let approved = try await member.plan(publicID)
-        XCTAssertEqual(approved.applicationStatus, "accepted")
+        try await member.outing("cancel", .init(id: person.id, revision: person.revision))
+        let leaderRuntime = ChatRuntime(api: host, store: try ChatStore(directory: nil))
+        let memberRuntime = ChatRuntime(api: member, store: try ChatStore(directory: nil))
+        defer { leaderRuntime.stop(); memberRuntime.stop() }
+        let owner = TrailTeamSession()
+        owner.bind(leaderRuntime, recording: false)
+        let applicant = TrailTeamSession()
+        applicant.bind(memberRuntime, recording: false)
+        let recording = HikingRecordingSession()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func capture<V: View>(_ name: String, _ view: V) async throws {
+            guard isolated else { return }
+            window.rootViewController = UIHostingController(rootView: view.environment(memberRuntime)
+                .environment(\.destinationAPI, member).environment(\.scenePhase, .active)
+                .environmentObject(recording))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2))
+            let png = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }.pngData()
+            try XCTUnwrap(png).write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        try await capture("form", NavigationStack {
+            UnifiedTeamForm(session: applicant, destinationID: place.id, destinationName: place.name, day: day) { _ in }
+        })
+        let created = try await owner.create(title: "周末徒步队", destinationId: placeID, day: day,
+                                             departure: "08:00", recruiting: true, maxPeople: 6)
+        owner.enter(created)
+        let calendar = try await member.outingCalendar(place, date)
+        XCTAssertTrue(calendar.teams.contains { $0.id == created.id && !$0.member })
+        try await capture("public", NavigationStack { OutingRoster(api: member, place: place, day: date) })
+        _ = try await applicant.join(planID: created.id, action: "apply")
+        let updated = try await owner.fetch(planID: created.id)
+        let request = try XCTUnwrap(updated.requests.first)
+        try await owner.act("approve", targetId: request.id)
+        let joined = try await member.outingCalendar(place, date)
+        XCTAssertTrue(joined.teams.contains { $0.id == created.id && $0.member })
+        XCTAssertEqual(joined.days.first?.count, 2)
+        try await capture("roster", NavigationStack { OutingRoster(api: member, place: place, day: date) })
+        let memberInfo = try await applicant.fetch(planID: created.id)
+        applicant.enter(memberInfo)
+        try await capture("details", TeamPanelView(panel: .details, team: applicant, enter: { _ in },
+                                                  focus: { _ in }, follow: { _ in }, recordingMode: false))
+        let live = recording.liveInteraction
+        live.team.bind(memberRuntime)
+        try await live.team.list()
+        XCTAssertEqual(live.team.items.first { $0.id == created.id }?.roomId, created.roomId)
+        try await capture("directory", TeamPanelView(panel: .join, team: live.team, enter: { _ in },
+                                                      focus: { _ in }, follow: { _ in }))
+        try await live.enterTeam(created.id, runtime: memberRuntime)
+        XCTAssertEqual(live.roomID, created.roomId)
+        XCTAssertEqual(live.team.team?.members.count, 2)
+        try await owner.edit(title: created.title, destinationId: nil, day: nil, departure: nil,
+                             meeting: nil, recruiting: false, maxPeople: 6)
+        let hidden = try await member.outingCalendar(place, date)
+        XCTAssertFalse(hidden.teams.contains { $0.id == created.id })
+        let retained = try await applicant.fetch(planID: created.id)
+        XCTAssertEqual(retained.roomId, created.roomId)
+        XCTAssertEqual(retained.members.count, 2)
+        live.endSession()
+        try await owner.act("end")
         await host.tokens.clearTokens()
         await member.tokens.clearTokens()
     }

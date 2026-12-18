@@ -8,6 +8,7 @@ final class ChatRuntime {
     let thumbnails = ChatThumbnailBatch()
     let api: ChatAPI
     let destinationAPI: DestinationAPI
+    @ObservationIgnored weak var recordingTeam: TrailTeamSession?
     private(set) var threads: [ChatThread] = []
     private(set) var badge = 0
     var activeRoom: ChatRoom?
@@ -203,6 +204,7 @@ final class ChatRuntime {
     }
 
     func stop(logout: Bool = false) {
+        if logout || disabled { recordingTeam?.close() }
         if logout { imageMonitor.cancel() }
         for draft in imageDrafts.values {
             draft.cancel()
@@ -475,6 +477,7 @@ final class ChatRuntime {
     }
 
     func invalidate(_ id: String) async {
+        recordingTeam?.accessRevoked(roomID: id)
         removeImage(in: id)
         if activeRoom?.id == id { close() }
         if backgroundRoom?.id == id { backgroundRoom = nil }
@@ -584,7 +587,11 @@ final class ChatRuntime {
             }
         case "resync_required":
             if let room, frame.roomId == nil || frame.roomId == room.id { try? await open(room: room) }
-        case "presence.changed", "avatar.changed", "team.position_changed": updateRevision += 1
+        case "presence.changed", "avatar.changed", "team.position_changed":
+            if frame.type == "team.position_changed", let id = frame.roomId {
+                recordingTeam?.positionsChanged(roomID: id)
+            }
+            updateRevision += 1
         default: break
         }
     }

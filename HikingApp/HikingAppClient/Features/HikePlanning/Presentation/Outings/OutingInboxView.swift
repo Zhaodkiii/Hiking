@@ -28,12 +28,9 @@ struct OutingInvitationLink: View {
 
 struct OutingInboxView: View {
     let api: DestinationAPI
-    @Environment(\.hikingPlanningActions) private var planning
     @State private var items: [OutingInbox.Invitation] = []
     @State private var loading = true
-    @State private var busy = false
     @State private var error: String?
-    @State private var chat: String?
     var body: some View {
         List {
             if loading { ProgressView() }
@@ -48,37 +45,15 @@ struct OutingInboxView: View {
                     Text(item.incoming ? "\(item.name) 邀请你同行" : "已邀请 \(item.name)").font(.headline)
                     Text(item.destination + " · " + item.title)
                     Label(item.day + "  " + (item.departure.map { String($0.prefix(5)) } ?? "时间待定"), systemImage: "calendar")
-                    if let route = item.route, !route.isEmpty { Label(route, systemImage: "map") }
-                    if let area = item.area { Label(area, systemImage: "mappin") }
                     if let room = item.roomId {
-                        NavigationLink(item.state == "accepted" ? "两人小队 · 继续聊天" : "在私聊中查看邀请") {
+                        NavigationLink(item.state == "accepted" ? "两人同行 · 继续聊天" : "在私聊中查看邀请") {
                             HikingChatConversation(roomID: room, invitationID: item.id)
                         }
-                    } else if item.state == "pending" && item.incoming {
-                        Text(item.pair == true ? "接受后将组成两人队伍。" : "接受后将直接加入该队伍。")
-                            .foregroundStyle(.secondary).font(.footnote)
-                        HStack {
-                            Button("婉拒") { respond(item, false) }.buttonStyle(OutingButton(secondary: true))
-                            Button("接受邀请") { respond(item, true) }.buttonStyle(OutingButton())
-                        }.disabled(busy)
-                    } else if item.state == "pending" {
-                        HStack {
-                            Text("等待回应").foregroundStyle(.secondary)
-                            Spacer()
-                            Button("撤回邀请") { respond(item, false) }.buttonStyle(.borderless).disabled(busy)
-                        }
-                    } else if let id = item.planId {
-                        NavigationLink("查看行程") {
-                            HikingPlanDetailView(api: api, planID: id, onStart: planning.start, onSignIn: planning.signIn)
-                        }
-                    } else {
-                        Text(item.state == "declined" ? "已婉拒" : "等待回应").foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 8)
             }
         }
         .navigationTitle("同行邀请")
-        .navigationDestination(item: $chat) { HikingTeamChatLink(planID: $0) }
         .task { await reload() }
         .refreshable { await reload() }
     }
@@ -90,21 +65,6 @@ struct OutingInboxView: View {
         catch { if !Task.isCancelled { self.error = outingError(error) } }
     }
 
-    private func respond(_ item: OutingInbox.Invitation, _ accept: Bool) {
-        guard !busy else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                let result = try await api.outing(accept ? "accept" : item.incoming ? "decline" : "revoke", .init(id: item.id))
-                await reload()
-                chat = result.planId
-            } catch {
-                await reload()
-                self.error = outingError(error)
-            }
-        }
-    }
 }
 
 struct OutingMyTrips: View {

@@ -92,7 +92,7 @@ struct OutingChatHeader: View {
                             Button {
                                 if card.state == "accepted" { leaving = card } else { selected = card }
                             } label: {
-                                Label(card.summary + (card.state == "accepted" ? " · 两人小队 ›" : " · 同行邀请 ›"),
+                                Label(card.summary + (card.state == "accepted" ? " · 两人同行 ›" : " · 同行邀请 ›"),
                                       systemImage: "person.2.fill")
                                     .font(.subheadline.bold()).padding(10)
                                     .background(Color.outingGreen.opacity(0.1), in: Capsule())
@@ -102,9 +102,9 @@ struct OutingChatHeader: View {
                 }
             }
         }
-        .confirmationDialog("退出后小队将解散，恢复原来的出行登记。", isPresented: .init(
+        .confirmationDialog("取消同行后，恢复原来的出行登记。", isPresented: .init(
             get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible, presenting: leaving) { card in
-            Button("退出小队", role: .destructive) { model.act("leave", id: card.id, runtime: runtime) }
+            Button("取消同行", role: .destructive) { model.act("leave", id: card.id, runtime: runtime) }
         }
         .sheet(item: $selected) { card in
             if let current = model.data?.cards.first(where: { $0.id == card.id }) {
@@ -140,10 +140,10 @@ struct OutingMessageCard: View {
                 }
             case "accepted":
                 Label("已同意同行", systemImage: "checkmark.circle.fill").foregroundStyle(Color.outingGreen)
-                Text("你和\(card.name)已组成两人小队").font(.footnote)
+                Text("你和\(card.name)已确认同行").font(.footnote)
             case "declined": Text("已婉拒")
             case "revoked": Text("已撤回")
-            case "left": Text("小队已解散")
+            case "left": Text("已取消同行")
             default: Text("已失效")
             }
         }.frame(maxWidth: 265, alignment: .leading).tint(Color.outingGreen).disabled(model.busy)

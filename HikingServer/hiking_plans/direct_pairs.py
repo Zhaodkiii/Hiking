@@ -94,8 +94,8 @@ def update(item, state):
     msg = Message.objects.select_for_update().filter(room=room, uuid=item.uuid, state="published").first()
     if msg:
         msg.version += 1
-        label = {"accepted": "已组成两人小队", "declined": "已婉拒", "expired": "已失效",
-                 "revoked": "已撤回", "left": "小队已解散"}[state]
+        label = {"accepted": "已确认同行", "declined": "已婉拒", "expired": "已失效",
+                 "revoked": "已撤回", "left": "已取消同行"}[state]
         msg.body = f"同行邀请 · {item.destination.name} · {item.day} · {label}"
         msg.save(update_fields=["version", "body"])
         core.emit(room, "message.updated", msg.uuid, msg.version)
@@ -113,7 +113,7 @@ def expire_pending(query):
 def send(user, v):
     from .outings import contact, joined, require
     row = contact(user, v["id"], True)
-    require(row.invites and row.revision == v["revision"] and not v.get("plan_id"))
+    require(row.invites and row.revision == v["revision"])
     room, peer = direct(user, v["room_id"], write=True, lock=True)
     require(peer.pk == row.user_id)
     for member in (peer, user):
@@ -161,7 +161,7 @@ def respond(user, uid, action):
         require(not joined(item.destination, item.day, member), "ALREADY_IN_TEAM")
     update(item, "accepted")
     expire_pending(OutingInvite.objects.filter(
-        Q(recipient__in=[user, peer]) | Q(sender__in=[user, peer], plan=None),
+        Q(recipient__in=[user, peer]) | Q(sender__in=[user, peer]),
         destination=item.destination, day=item.day))
     return dict(id=str(item.uuid))
 

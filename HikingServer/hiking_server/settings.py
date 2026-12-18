@@ -614,6 +614,8 @@ IM_PIN_KEY = os.getenv("IM_PIN_KEY","")
 
 IM_TEXT_ENABLED = os.getenv("IM_TEXT_ENABLED","0") == "1"
 IM_AVATAR_RESOLVER = os.getenv("IM_AVATAR_RESOLVER","")
+IM_TRAIL_TEAMS = os.getenv("IM_TRAIL_TEAMS", "1") == "1"
+IM_TRAIL_ROUTES = os.getenv("IM_TRAIL_ROUTES", "1") == "1"
 IM_TEAM_LIVE = os.getenv("IM_TEAM_LIVE","0") == "1"
 IM_MAINTAIN = os.getenv("IM_MAINTAIN", "0") == "1"
 if IM_ENABLED or IM_MAINTAIN:

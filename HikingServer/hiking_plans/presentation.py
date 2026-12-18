@@ -29,7 +29,7 @@ def profile(user):
 
 
 def plan_query():
-    return Plan.objects.select_related(
+    return Plan.objects.filter(trail_session__isnull=True).select_related(
         "organizer", "destination", "route_version__primary_destination", "route_version__route",
     )
 
@@ -82,14 +82,11 @@ def route_available(plan):
 
 
 def itinerary_available(plan):
-    # A destination-only outing has no navigable track.
-    if plan.calendar_team and not plan.route_version_id:
-        return bool(plan.destination_id and plan.destination.status == Destination.Status.PUBLISHED)
     return route_available(plan)
 
 
 def available_route_filter():
-    return Q(calendar_team=True, route_version__isnull=True, destination__status="published") | Q(
+    return Q(
         destination__status=Destination.Status.PUBLISHED,
         route_version__coverage="complete", route_version__demo=False,
         route_version__route__status=Route.Status.PUBLISHED,
@@ -253,7 +250,7 @@ def plan_data(plan, user, *, detail=False, now=None, route_preview=True):
         "requirements": plan.requirements, "equipment": plan.equipment,
         "transport_note": plan.transport_note if detail and owner else "", "cancellation_note": plan.cancellation_note,
         "cost_low_minor": plan.cost_low_minor, "cost_high_minor": plan.cost_high_minor, "currency": plan.currency,
-        "auto_accept": plan.auto_accept, "calendar_team": plan.calendar_team, "role": role, "application_status": status, "route_available": available,
+        "role": role, "application_status": status, "route_available": available,
         "allowed_actions": _actions(plan, user, now, person, lifecycle, join_state, seats_remaining),
         "needs_attention": status == Participant.Status.RECONFIRM,
         "action_due_at": time_value(person.reconfirm_due_at) if status == Participant.Status.RECONFIRM else None,

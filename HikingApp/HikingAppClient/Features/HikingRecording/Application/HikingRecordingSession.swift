@@ -6,6 +6,7 @@ enum TrailPhase { case ready, recording, paused }
 
 @MainActor
 final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
+    let liveInteraction = RecordingLiveSession()
     @Published private(set) var phase: TrailPhase = .ready
     @Published var activity = "徒步" { didSet { savePreferences() } }
     @Published private(set) var publishedReference: HikingPublishedReference?
@@ -360,6 +361,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func clearSession() {
+        liveInteraction.team.finishActivity()
+        liveInteraction.endSession()
         pending = nil
         preparedPlan = nil
         recoveredCheckpoint = nil

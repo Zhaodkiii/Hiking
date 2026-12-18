@@ -78,7 +78,7 @@ def mutate(user, operation, key, request, work):
 
 
 def lock_plan(plan_uuid):
-    return get_object_or_404(Plan.objects.select_for_update(), uuid=plan_uuid)
+    return get_object_or_404(Plan.objects.select_for_update(), uuid=plan_uuid, trail_session__isnull=True)
 
 
 def get_plan(plan_uuid, user):
@@ -386,10 +386,6 @@ def submit_application(plan_uuid, user, values):
     member.decision_reason = ""
     member.save()
     _member_update(plan, user, member, previous)
-    if plan.auto_accept:
-        return decide(plan.uuid, member.uuid, plan.organizer, {
-            "revision": plan.revision, "decision": "approve", "reason": "",
-        })
     _notify(plan, "application_pending", [plan.organizer_id], subject_uuid=member.uuid)
     return application_data(plan, member, now=now)
 

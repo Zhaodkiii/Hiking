@@ -431,7 +431,11 @@ struct SupportMainCoordinatorView: View {
                 path = NavigationPath([link])
                 return
             }
-            guard RecordingActivityLink.matches(url) else { return }
+            if let code = TeamInviteLink.code(from: url) {
+                guard recordingSession.canShowActiveActivity else { return }
+                recordingSession.liveInteraction.pendingInvite = code
+                if showsRecording { return }
+            } else if !RecordingActivityLink.matches(url) { return }
             selectedTab = .recording
             path = NavigationPath()
             pendingRecordingLink = true
