@@ -127,10 +127,39 @@ nonisolated final class HikingHomeGroupTests: XCTestCase {
         let results = HomeRouteResults(routes: routes, area: MKMapRect(origin: point, size: .init(width: 1, height: 1)).insetBy(dx: -20, dy: -20))
         XCTAssertEqual(results.filtered(.medium).map(\.id), ["a"])
         XCTAssertTrue(results.filtered(.short).isEmpty)
-        let overview = HomeRouteMarker.make(routes, unitsPerPoint: 100_000, selected: "b")
+        let groups = routes.map { HomeExploreGroup(place: nil, routes: [$0]) }
+        let overview = HomeMapCluster.make(groups, scale: 100_000)
         XCTAssertEqual(overview.count, 1)
-        XCTAssertEqual(overview.first?.count, 2)
-        XCTAssertEqual(overview.first?.id, "b")
-        XCTAssertEqual(HomeRouteMarker.make(routes, unitsPerPoint: 1, selected: nil).count, 2)
+        XCTAssertEqual(overview.first?.groups.map(\.id), ["a", "b"])
+        XCTAssertEqual(HomeMapCluster.make(groups, scale: 1).count, 2)
+    }
+}
+
+extension HikingHomeGroupTests {
+    @MainActor func testMixedPlacesAndIndependentRoutes() throws {
+        let data = """
+        {"explore":true,"destinations":[
+          {"id":"p","name":"山","aliases":[],"regionCode":"A","status":"published","revision":1,"publishedRouteCount":2,"centerLon":117,"centerLat":31},
+          {"id":"q","name":"湖","aliases":[],"regionCode":"A","status":"published","revision":1,"publishedRouteCount":0,"centerLon":117,"centerLat":31}
+        ],"items":[
+          {"id":"a","versionId":"a1","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":800,"destinationId":"p"},
+          {"id":"b","versionId":"b1","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":900},
+          {"id":"c","versionId":"c1","versionNo":1,"title":"同名","difficulty":"easy","coverage":"complete","distanceM":6800,"destinationId":"p"}
+        ]}
+        """
+        let page = try JSONDecoder().decode(HomeExplorePage.self, from: Data(data.utf8))
+        let places = try XCTUnwrap(page.destinations)
+        let groups = HomeExploreGroup.make(routes: page.items, places: places, layer: .mixed, area: nil, distance: .all)
+        XCTAssertEqual(groups.map(\.id), ["place-p", "b", "place-q"])
+        XCTAssertEqual(groups.map(\.target), ["place-p", "b", "place-q"])
+        XCTAssertEqual(groups[0].routes.map(\.id), ["a", "c"])
+        let clusters = HomeMapCluster.make(groups, scale: 1)
+        XCTAssertEqual(clusters.first?.groups.map(\.id), ["place-p", "place-q"])
+        let trails = HomeExploreGroup.make(routes: page.items, places: places, layer: .routes, area: nil, distance: .all)
+        XCTAssertEqual(trails.map(\.id), ["a", "b", "c"])
+        let short = HomeExploreGroup.make(routes: Array(page.items.prefix(2)), places: places, layer: .places, area: nil, distance: .short)
+        XCTAssertEqual(short.map(\.target), ["a"])
+        let empty = HomeExploreGroup.make(routes: [], places: places, layer: .mixed, area: .null, distance: .all)
+        XCTAssertTrue(empty.isEmpty)
     }
 }

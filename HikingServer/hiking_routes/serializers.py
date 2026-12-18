@@ -114,6 +114,7 @@ class ListInput(serializers.Serializer):
 
 
 class RouteListInput(ListInput):
+    explore = serializers.BooleanField(required=False)
     include_destinations = serializers.BooleanField(required=False)
     relation = serializers.ChoiceField(["all", "start", "via", "end"], required=False)
     difficulty = serializers.ChoiceField(["easy", "moderate", "hard", "expert"], required=False)
@@ -147,3 +148,8 @@ class PlaceActivityInput(ListInput):
         if ("destination_id" in attrs) == ("activity_id" in attrs):
             raise serializers.ValidationError("请选择一个地点或一条活动")
         return attrs
+
+
+class BoundarySearchInput(serializers.Serializer):
+    q = serializers.CharField(min_length=2, max_length=120)
+    online = serializers.BooleanField(default=False)

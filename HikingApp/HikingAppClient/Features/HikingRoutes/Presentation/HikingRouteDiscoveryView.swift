@@ -307,7 +307,7 @@ struct HikingDestinationDetailView: View {
     }
 }
 
-private struct HikingDestinationRouteList: View {
+struct HikingDestinationRouteList: View {
     let api: DestinationAPI
     let destination: HikingDestination
     let selectRoute: ((HikingPublishedRoute) -> Void)?

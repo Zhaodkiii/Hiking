@@ -142,6 +142,11 @@ private struct HikingDestinationManageDetail: View {
     @State private var fields = HikingDestinationFields()
     @State private var baseline = HikingDestinationFields()
     @State private var aliases = ""
+    @State private var importingOSM = false
+    private var osmAction: some View {
+        Button("从 OpenStreetMap 获取范围", systemImage: "globe.asia.australia") { importingOSM = true }
+            .disabled(busy || !loaded)
+    }
     @State private var managingMap = false
     @State private var invalidEdges: [Int] = []
     @State private var geometryError: String?
@@ -254,9 +259,11 @@ private struct HikingDestinationManageDetail: View {
                         HikingDestinationMapPreview(geometry: fields.geometry, center: fields.center)
                     }
                     if canEdit {
+                        osmAction
                         Button(fields.geometry == nil ? "在地图上绘制范围" : "调整地图范围", systemImage: "map") { managingMap = true }.disabled(busy)
                     }
                     if fields.geometry != nil && canEdit {
+                        if fields.sourceKind == "osm" { OSMCredit() }
                         DisclosureGroup("范围来源") {
                             Picker("范围质量", selection: Binding(get: { fields.quality ?? "approximate" }, set: { fields.quality = $0 })) {
                                 Text("估算").tag("approximate")
@@ -281,6 +288,7 @@ private struct HikingDestinationManageDetail: View {
                 }
                 if canEdit {
                     Section("维护地点") {
+                        osmAction
                         Button("调整地图范围", systemImage: "map") { managingMap = true }
                         Button("编辑地点资料", systemImage: "pencil") { editingInfo = true }
                     }
@@ -341,6 +349,16 @@ private struct HikingDestinationManageDetail: View {
             }
         }
         .navigationTitle(record?.name ?? initial?.name ?? "新增目的地")
+        .fullScreenCover(isPresented: $importingOSM) {
+            HikingOSMBoundaryPicker(api: api, original: fields) { edited in
+                fields = edited
+                editingInfo = true
+                invalidEdges = []
+                geometryError = nil
+                message = "范围已应用，请核对后保存草稿。"
+                importingOSM = false
+            }
+        }
         .fullScreenCover(isPresented: $managingMap) {
             HikingBoundaryEditor(fields: fields, issue: geometryError, edges: invalidEdges) {
                 fields = $0

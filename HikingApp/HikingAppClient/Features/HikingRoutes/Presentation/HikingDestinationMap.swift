@@ -146,6 +146,20 @@ struct HikingDestinationMap: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             guard let vertex = annotation as? VertexAnnotation else { return nil }
+            if configuration.vertices.count > 24 && !vertex.selected {
+                let key = "boundary-handle"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: key)
+                    ?? MKAnnotationView(annotation: vertex, reuseIdentifier: key)
+                view.annotation = vertex
+                view.image = UIImage(systemName: "circle.inset.filled",
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))?.withTintColor(.systemTeal, renderingMode: .alwaysOriginal)
+                view.backgroundColor = .white
+                view.layer.cornerRadius = view.bounds.height / 2
+                view.displayPriority = .defaultHigh
+                view.isDraggable = true
+                view.accessibilityLabel = "顶点 \(vertex.index + 1)"
+                return view
+            }
             let view = MKMarkerAnnotationView(annotation: vertex, reuseIdentifier: nil)
             view.markerTintColor = vertex.selected ? .systemOrange : .systemTeal
             view.glyphText = String(vertex.index + 1)

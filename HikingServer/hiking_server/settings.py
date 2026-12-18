@@ -647,3 +647,6 @@ CELERY_BEAT_SCHEDULE["hiking-publication-recovery"] = {
 CELERY_BEAT_SCHEDULE["hiking-deleted-activity-media"] = {
     "task": "hiking_routes.tasks.clean_deleted_activity_media", "schedule": 3600.0,
 }
+
+# Only called on an explicit admin search. Set empty to disable or use a hosted Nominatim endpoint.
+OSM_SEARCH_URL = os.getenv("OSM_SEARCH_URL", "https://nominatim.openstreetmap.org/search")

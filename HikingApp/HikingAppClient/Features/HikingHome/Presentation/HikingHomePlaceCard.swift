@@ -1,0 +1,132 @@
+import SwiftUI
+import MapKit
+
+struct HikingHomePlaceCard: View {
+    let api: DestinationAPI
+    let place: HikingDestination
+    let routes: [HikingPublishedRoute]
+    let region: String
+    let preview: Bool
+    let navigate: (HikingHomeDestination) -> Void
+    let focus: (String) -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if preview { title }
+            if !preview || !place.galleryPhotos.isEmpty || routes.isEmpty {
+                cover
+            }
+            if !preview { title }
+            if routes.isEmpty {
+                if let summary = place.summary, !summary.isEmpty {
+                    Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let center = place.center {
+                    HStack {
+                        Button {
+                            let item = MKMapItem(location: CLLocation(latitude: center.latitude, longitude: center.longitude),
+                                                 address: nil)
+                            item.name = place.name
+                            item.openInMaps()
+                        } label: {
+                            Label("导航前往", systemImage: "location.fill").frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent)
+                        Button { navigate(.nearby(place)) } label: {
+                            Label("附近线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .frame(maxWidth: .infinity)
+                        }.buttonStyle(.bordered)
+                    }.buttonBorderShape(.capsule).controlSize(.large)
+                }
+            } else if preview || expanded {
+                if expanded && !preview && !place.galleryPhotos.isEmpty {
+                    Button { focus("place-" + place.id) } label: {
+                        DestinationTrailPreview(destination: place, routes: routes, showAll: true)
+                    }.buttonStyle(.plain)
+                }
+                ForEach(Array(routes.prefix(preview ? 3 : routes.count).enumerated()), id: \.element.id) { index, route in
+                    if index > 0 { Divider() }
+                    HStack {
+                        Button {
+                            if preview { focus(route.id) } else { navigate(.route(route)) }
+                        } label: {
+                            HikingHomeRouteRow(route: route, index: index).lineLimit(1)
+                        }.buttonStyle(.plain)
+                        HikingRouteFavoriteButton(api: api, routeID: route.id).controlSize(.large)
+                    }
+                }
+                if preview && routes.count > 3 {
+                    Button("查看全部 \(routes.count) 条线路") { navigate(.place(place)) }
+                }
+            }
+        }
+    }
+
+    private var title: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { navigate(.place(place)) } label: {
+                    HStack {
+                        Text(place.name).font(.title3.bold()).lineLimit(2)
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                }.buttonStyle(.plain)
+                Text(region).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !preview && !routes.isEmpty {
+                Button { withAnimation(.snappy) { expanded.toggle() } } label: {
+                    HStack(spacing: 4) {
+                        Text("\(routes.count) 条线路")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    }.font(.subheadline.bold()).frame(minHeight: 44)
+                }
+            }
+            HikingDestinationDetailBookmark(api: api, destination: place)
+                .labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 44)
+        }
+    }
+
+    private var cover: some View {
+        Color.clear.frame(height: preview ? (routes.isEmpty ? 145 : 82) : 205)
+            .overlay {
+                GeometryReader { frame in
+                    let photos = place.galleryPhotos
+                    if photos.isEmpty {
+                        Button { focus("place-" + place.id) } label: {
+                            fallback(frame.size.height).contentShape(.rect)
+                        }.buttonStyle(.plain).accessibilityLabel("地图查看" + place.name)
+                    } else {
+                        TabView {
+                            ForEach(photos, id: \.self) { url in
+                                Button { navigate(.place(place)) } label: {
+                                    AsyncImage(url: url) { phase in
+                                        if let image = phase.image { image.resizable().scaledToFill() }
+                                        else if phase.error != nil { fallback(frame.size.height) }
+                                        else { Color.secondary.opacity(0.1).overlay { ProgressView() } }
+                                    }.frame(width: frame.size.width, height: frame.size.height).clipped()
+                                }.buttonStyle(.plain)
+                            }
+                        }.tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
+                    }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 16))
+            .overlay(alignment: .topLeading) {
+                if !preview {
+                    Button { focus("place-" + place.id) } label: {
+                        Label("地点", systemImage: "mountain.2.fill").font(.caption.bold())
+                            .padding(8).foregroundStyle(.white).background(.black.opacity(0.7), in: Capsule())
+                    }.padding(10)
+                }
+            }
+    }
+
+    @ViewBuilder private func fallback(_ height: CGFloat) -> some View {
+        if place.center != nil || !routes.isEmpty || place.geometry != nil {
+            DestinationTrailPreview(destination: place, routes: routes, previewHeight: height, showAll: true)
+        } else {
+            HikingHomeColor.moss.overlay { Image(systemName: "mountain.2").font(.largeTitle) }
+        }
+    }
+}

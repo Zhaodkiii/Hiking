@@ -102,3 +102,38 @@ private final class PanelTestHost<Content: View>: UIHostingController<Content> {
         appeared = true
     }
 }
+
+extension HikingHomePanelTests {
+    @MainActor func testPlaceAndRoutePreviewFitPhoneDrawer() throws {
+        let base = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base,
+                                     keychainService: "Hiking.HomeLayoutTests")
+        let api = DestinationAPI(baseURL: base, accountID: nil, tokens: auth)
+        let json = """
+        {"id":"p","name":"大蜀山国家森林公园","aliases":[],"regionCode":"A","status":"published",
+         "revision":1,"publishedRouteCount":3,"centerLon":117,"centerLat":31}
+        """
+        let place = try JSONDecoder().decode(HikingDestination.self, from: Data(json.utf8))
+        let routes = try (1...3).map { id in
+            let data = """
+            {"id":"r\(id)","versionId":"v\(id)","versionNo":1,"title":"森林环线","difficulty":"easy",
+             "coverage":"complete","distanceM":800,"destinationId":"p",
+             "geometry":{"type":"LineString","coordinates":[[117,31],[117.1,31.1]]}}
+            """
+            return try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(data.utf8))
+        }
+        let cards = [
+            AnyView(HikingHomePlaceCard(api: api, place: place, routes: routes, region: "合肥",
+                                        preview: true, navigate: { _ in }, focus: { _ in })),
+            AnyView(HikingHomeRoutePreview(api: api, routes: routes, selection: .constant("r1"),
+                                           open: { _ in }, place: place, openPlace: { _ in }))
+        ]
+        for card in cards {
+            let host = UIHostingController(rootView: card)
+            let size = host.sizeThatFits(in: CGSize(width: 390, height: 800))
+            XCTAssertGreaterThan(size.height, 90)
+            XCTAssertLessThan(size.height, 420)
+            XCTAssertLessThanOrEqual(size.width, 391)
+        }
+    }
+}
