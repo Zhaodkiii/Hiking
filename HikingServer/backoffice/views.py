@@ -34,7 +34,7 @@ from accounts.models import (
 )
 from accounts.deactivation.tasks import process_deactivation_task
 from accounts.services.phone_number_service import PhoneNumberService
-from common.permissions import AdminCodePermission, AdminOnlyPermission
+from common.permissions import AdminCodePermission, AdminOnlyPermission, SuperAdminOnlyPermission
 from common.response import error_response, success_response
 from django_celery_beat.models import PeriodicTask
 from django_celery_results.models import TaskResult
@@ -706,7 +706,8 @@ class AdminDashboardOverviewView(APIView):
 
 
 class AdminUserListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:users:list"
 
     def get(self, request):
         try:
@@ -856,7 +857,8 @@ class AdminUserStatusView(APIView):
 
 
 class AdminUserDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:users:list"
 
     def get(self, request, user_id: int):
         user = get_object_or_404(User.objects.all(), pk=user_id)
@@ -884,7 +886,8 @@ class AdminUserDetailView(APIView):
 
 
 class AdminDeviceListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:users:devices"
 
     def get(self, request):
         queryset = TrustedDevice.objects.select_related("user").all().order_by("-last_seen", "-id")
@@ -945,7 +948,8 @@ class AdminDeviceRevokeView(APIView):
 
 
 class AdminDeactivationListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:users:deactivations"
 
     def get(self, request):
         queryset = AccountDeactivation.objects.select_related("user").all().order_by("-requested_at", "-id")
@@ -976,7 +980,8 @@ class AdminDeactivationListView(APIView):
 
 
 class AdminDeactivationAuditListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:users:deactivations"
 
     def get(self, request, deactivation_id: int):
         row = get_object_or_404(AccountDeactivation, pk=deactivation_id)
@@ -1058,7 +1063,8 @@ class AdminDeactivationRetryView(APIView):
 
 
 class AdminNotificationUserListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:users"
 
     def get(self, request):
         query = AdminNotificationUserQuerySerializer(data=request.query_params)
@@ -1102,7 +1108,8 @@ class AdminNotificationSendView(APIView):
 
 
 class AdminNotificationLogListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request, channel: str):
         if channel not in {NotificationMessage.Channel.APNS, NotificationMessage.Channel.EMAIL, NotificationMessage.Channel.SMS}:
@@ -1151,7 +1158,8 @@ class AdminNotificationLogListView(APIView):
 
 
 class AdminNotificationLogDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request, log_id: int):
         row = get_object_or_404(NotificationMessage.objects.select_related("user"), pk=log_id)
@@ -1160,7 +1168,8 @@ class AdminNotificationLogDetailView(APIView):
 
 
 class AdminNotificationTemplateListCreateView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:templates"
 
     def get(self, request):
         rows = NotificationCenterService.list_templates()
@@ -1184,7 +1193,8 @@ class AdminNotificationTemplateListCreateView(APIView):
 
 
 class AdminNotificationTemplateDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:templates"
 
     def patch(self, request, template_id: int):
         row = get_object_or_404(NotificationTemplate, pk=template_id)
@@ -1217,7 +1227,8 @@ class AdminNotificationTemplateDetailView(APIView):
 
 
 class AdminNotificationPreviewView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:templates"
 
     def post(self, request):
         serializer = AdminNotificationTemplatePreviewSerializer(data=request.data)
@@ -1250,7 +1261,8 @@ class AdminNotificationPreviewView(APIView):
 
 
 class AdminNotificationCampaignListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:campaigns"
 
     def get(self, request):
         queryset = NotificationCampaign.objects.select_related("created_by", "template").order_by("-created_at", "-id")
@@ -1326,7 +1338,8 @@ SCENARIO_LABEL_ZH = {
 
 
 class AdminAsyncTaskDashboardView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:tasks:dashboard"
 
     def get(self, request):
         window_hours = int(request.query_params.get("window_hours", "24") or "24")
@@ -1423,7 +1436,8 @@ class AdminAsyncTaskDashboardView(APIView):
 
 
 class AdminAsyncTaskManagerStatusView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:tasks:manager"
 
     def get(self, request):
         payload = _get_celery_runtime_status()
@@ -1512,8 +1526,14 @@ class AdminAsyncTaskManagerControlView(APIView):
         return success_response(payload, msg="success", code=0, status_code=status.HTTP_200_OK)
 
 
-class AdminRoleListCreateView(APIView):
-    permission_classes = [AdminOnlyPermission]
+class AdminRBACView(APIView):
+    def get_permissions(self):
+        if self.request.method in ("GET", "HEAD", "OPTIONS"):
+            return [AdminOnlyPermission()]
+        return [SuperAdminOnlyPermission()]
+
+
+class AdminRoleListCreateView(AdminRBACView):
 
     def get(self, request):
         rows = AdminRole.objects.all().order_by("name", "id")
@@ -1529,8 +1549,7 @@ class AdminRoleListCreateView(APIView):
         return success_response(payload, msg="created", code=0, status_code=status.HTTP_201_CREATED)
 
 
-class AdminRoleDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+class AdminRoleDetailView(AdminRBACView):
 
     def patch(self, request, role_id: int):
         row = get_object_or_404(AdminRole, pk=role_id)
@@ -1542,8 +1561,7 @@ class AdminRoleDetailView(APIView):
         return success_response(payload, msg="updated", code=0, status_code=status.HTTP_200_OK)
 
 
-class AdminPermissionListCreateView(APIView):
-    permission_classes = [AdminOnlyPermission]
+class AdminPermissionListCreateView(AdminRBACView):
 
     def get(self, request):
         rows = AdminPermission.objects.all().order_by("permission_type", "code", "id")
@@ -1565,8 +1583,7 @@ class AdminPermissionListCreateView(APIView):
         return success_response(payload, msg="created", code=0, status_code=status.HTTP_201_CREATED)
 
 
-class AdminRolePermissionAssignView(APIView):
-    permission_classes = [AdminOnlyPermission]
+class AdminRolePermissionAssignView(AdminRBACView):
 
     def get(self, request, role_id: int):
         role = get_object_or_404(AdminRole, pk=role_id)
@@ -1604,13 +1621,14 @@ class AdminRolePermissionAssignView(APIView):
         return success_response(payload, msg="updated", code=0, status_code=status.HTTP_200_OK)
 
 
-class AdminUserRoleAssignView(APIView):
-    permission_classes = [AdminCodePermission]
+class AdminUserRoleAssignView(AdminRBACView):
     required_permission_code = "button:rbac:role:assign"
 
     @transaction.atomic
     def post(self, request, user_id: int):
-        target = get_object_or_404(User, pk=user_id)
+        target = get_object_or_404(User.objects.select_for_update(), pk=user_id)
+        if target.is_superuser or target.pk == request.user.pk:
+            return error_response(msg="不能修改本人或超级管理员", code=40301, status_code=403)
         serializer = AdminUserRoleAssignSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -1638,7 +1656,8 @@ class AdminUserRoleAssignView(APIView):
 
 
 class AdminAuditLogListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "audit:operator:list"
 
     def get(self, request):
         queryset = AdminAuditLog.objects.select_related("user").all().order_by("-created_at", "-id")

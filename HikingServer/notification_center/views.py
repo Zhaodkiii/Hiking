@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.views import APIView
 
-from common.permissions import AdminCodePermission, AdminOnlyPermission
+from common.permissions import AdminCodePermission
 from common.response import error_response, success_response
 from notification_center.models import ChannelDelivery, NotificationBusinessScene, NotificationCampaign, NotificationIntent, NotificationMessage, NotificationSuppression, NotificationTemplate, ProviderEvent
 from notification_center.serializers import (
@@ -29,7 +29,8 @@ User = get_user_model()
 
 
 class AdminNotificationUserListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:users"
 
     def get(self, request):
         serializer = AdminNotificationUserListQuerySerializer(data=request.query_params)
@@ -39,7 +40,8 @@ class AdminNotificationUserListView(APIView):
 
 
 class AdminNotificationOverviewView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:overview"
 
     def get(self, request):
         window_days = int(request.query_params.get("window_days") or 7)
@@ -48,7 +50,8 @@ class AdminNotificationOverviewView(APIView):
 
 
 class AdminNotificationSceneListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request):
         queryset = NotificationBusinessScene.objects.select_related("topic").order_by("domain", "business_type", "event_name")
@@ -88,7 +91,8 @@ class AdminNotificationSceneListView(APIView):
 
 
 class AdminNotificationSceneDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request, scene_key: str):
         row = get_object_or_404(NotificationBusinessScene.objects.select_related("topic"), key=scene_key)
@@ -96,7 +100,8 @@ class AdminNotificationSceneDetailView(APIView):
 
 
 class AdminNotificationIntentListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request):
         queryset = (
@@ -137,7 +142,8 @@ class AdminNotificationIntentListView(APIView):
 
 
 class AdminNotificationIntentDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request, intent_id: int):
         row = get_object_or_404(
@@ -178,7 +184,8 @@ class AdminNotificationSendView(APIView):
 
 
 class AdminNotificationTemplateListCreateView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:templates"
 
     def get(self, request):
         payload = NotificationTemplateSerializer(NotificationCenterService.list_templates(), many=True).data
@@ -193,7 +200,8 @@ class AdminNotificationTemplateListCreateView(APIView):
 
 
 class AdminNotificationTemplateDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:templates"
 
     def patch(self, request, template_id: int):
         row = get_object_or_404(NotificationTemplate, pk=template_id)
@@ -211,7 +219,8 @@ class AdminNotificationTemplateDetailView(APIView):
 
 
 class AdminNotificationPreviewView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:templates"
 
     def post(self, request):
         user = request.user
@@ -241,7 +250,8 @@ class AdminNotificationPreviewView(APIView):
 
 
 class AdminNotificationCampaignListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:campaigns"
 
     def get(self, request):
         queryset = NotificationCampaign.objects.select_related("created_by", "template").order_by("-created_at", "-id")
@@ -268,7 +278,8 @@ class AdminNotificationCampaignListView(APIView):
 
 
 class AdminNotificationRecordListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request, channel: str):
         if channel not in {
@@ -324,7 +335,8 @@ class AdminNotificationLogListView(AdminNotificationRecordListView):
 
 
 class AdminNotificationLogDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:records"
 
     def get(self, request, log_id: int):
         row = get_object_or_404(NotificationMessage.objects.select_related("user", "campaign", "intent"), pk=log_id)
@@ -350,7 +362,8 @@ class AdminSmsSendDetailsQueryView(APIView):
 
 
 class AdminNotificationSuppressionListCreateView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:suppressions"
 
     def get(self, request):
         queryset = NotificationSuppression.objects.select_related("user", "created_by").order_by("-created_at", "-id")
@@ -396,7 +409,8 @@ class AdminNotificationSuppressionListCreateView(APIView):
 
 
 class AdminNotificationSuppressionReleaseView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:suppressions"
 
     def post(self, request, suppression_id: int):
         row = get_object_or_404(NotificationSuppression, pk=suppression_id)
@@ -406,7 +420,8 @@ class AdminNotificationSuppressionReleaseView(APIView):
 
 
 class AdminNotificationAnalyticsView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:analytics"
 
     def get(self, request):
         window_days = max(1, min(int(request.query_params.get("window_days") or 7), 90))
@@ -459,7 +474,8 @@ class AdminNotificationAnalyticsView(APIView):
 
 
 class AdminNotificationChannelSettingsView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "menu:notifications:channel_settings"
 
     def get(self, request):
         payload = {

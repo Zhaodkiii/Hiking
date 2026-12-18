@@ -1,4 +1,5 @@
 from django.urls import include, path
+from backoffice.admin_access import AdminAccessView
 
 from backoffice.blacklist_views import (
     AdminAccessDenyHitListView,
@@ -69,6 +70,7 @@ urlpatterns = [
     path("users/blacklist/<int:entry_id>/revoke/", AdminAccessDenyRevokeView.as_view(), name="admin-user-blacklist-revoke"),
     path("users/<int:user_id>/status/", AdminUserStatusView.as_view(), name="admin-user-status"),
     path("users/<int:user_id>/detail/", AdminUserDetailView.as_view(), name="admin-user-detail"),
+    path("users/<int:user_id>/admin-access/", AdminAccessView.as_view()),
     path("users/<int:user_id>/roles/", AdminUserRoleAssignView.as_view(), name="admin-user-role-assign"),
     path("users/devices/", AdminDeviceListView.as_view(), name="admin-user-device-list"),
     path("users/devices/<int:device_id>/revoke/", AdminDeviceRevokeView.as_view(), name="admin-user-device-revoke"),
