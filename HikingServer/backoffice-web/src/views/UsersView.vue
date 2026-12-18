@@ -1,6 +1,6 @@
 <template>
   <a-space wrap style="margin-bottom: 16px">
-    <a-input-search v-model:value="query.q" placeholder="名称 / 邮箱 / 徒步昵称 / 线路" enter-button @search="onSearch" style="width: 320px" />
+    <a-input-search v-model:value="query.q" placeholder="ID / 手机号 / 名称 / 邮箱 / 线路" enter-button @search="onSearch" style="width: 320px" />
     <a-select v-model:value="query.is_active" style="width: 140px" @change="onSearch">
       <a-select-option value="">全部状态</a-select-option>
       <a-select-option value="true">启用</a-select-option>
@@ -57,6 +57,7 @@
     <a-table-column title="显示名称" data-index="display_name" :width="140">
       <template #default="{ record }">
         {{ record.display_name || '-' }}
+        <a-tag v-if="record.is_staff || record.is_superuser" color="green">{{ record.is_superuser ? '超级管理员' : '管理员' }}</a-tag>
       </template>
     </a-table-column>
     <a-table-column title="账号标识" data-index="username" :width="200" ellipsis />
@@ -98,6 +99,8 @@
       <template #default="{ record }">
         <TableHoverActions>
           <a-button size="small" @click="openUserDetail(record)">详细</a-button>
+          <a-button v-if="auth.user?.is_superuser && !record.is_superuser && record.id !== auth.user.id"
+            size="small" @click="accessUser = record">管理员设置</a-button>
           <a-button v-if="canUpdate" size="small" @click="onStatusAction(record)">
             {{ record.is_active ? '禁用' : '启用' }}
           </a-button>
@@ -114,6 +117,8 @@
     @change="onPageChange"
   />
 
+  <UserAdminSettings v-if="accessUser" :user="accessUser" @close="accessUser = null"
+    @saved="accessUser = null; load()" />
   <AdminDetailModal v-model:open="detailModal.open" title="用户详情" :loading="detailModal.loading" width="1100px">
     <template v-if="detailModal.data">
       <div style="margin-bottom: 12px; display: flex; gap: 8px; justify-content: flex-end">
@@ -305,6 +310,8 @@ import { calcActionsColWidth } from '../utils/tableActionsWidth';
 import { formatDateTime } from '../utils/datetime';
 import { formatAdminDateTimeRangeValue } from '../utils/dateRange';
 
+import UserAdminSettings from './UserAdminSettings.vue';
+const accessUser = ref<AdminUser | null>(null);
 const auth = useAuthStore();
 const loading = ref(false);
 const rows = ref<AdminUser[]>([]);

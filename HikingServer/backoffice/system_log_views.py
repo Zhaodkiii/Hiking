@@ -9,12 +9,13 @@ from backoffice.audit import write_audit_log
 from backoffice.serializers import AdminLoginAuditSerializer
 from backoffice.system_logs.service import SystemLogQuery, SystemLogService
 from common.exceptions import APIError
-from common.permissions import AdminOnlyPermission
+from common.permissions import AdminCodePermission
 from common.response import success_response
 
 
 class AdminSystemLogModuleListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "audit:system:list"
 
     def get(self, request):
         payload = SystemLogService.list_modules()
@@ -23,7 +24,8 @@ class AdminSystemLogModuleListView(APIView):
 
 
 class AdminSystemLogListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "audit:system:list"
 
     def get(self, request):
         date_value = (request.query_params.get("date") or "").strip()
@@ -56,7 +58,8 @@ class AdminSystemLogListView(APIView):
 
 
 class AdminSystemLogDetailView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "audit:system:detail"
 
     def get(self, request):
         date_value = (request.query_params.get("date") or "").strip()
@@ -76,7 +79,8 @@ class AdminSystemLogDetailView(APIView):
 
 
 class AdminLoginAuditListView(APIView):
-    permission_classes = [AdminOnlyPermission]
+    permission_classes = [AdminCodePermission]
+    required_permission_code = "audit:system:login"
 
     def get(self, request):
         queryset = LoginAudit.objects.select_related("user").all().order_by("-created_at", "-id")

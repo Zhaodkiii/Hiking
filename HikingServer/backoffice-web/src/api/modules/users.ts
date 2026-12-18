@@ -269,3 +269,19 @@ export function fetchAccessDenyHits(params: {
 }) {
   return http.get<unknown, AccessDenyHitListResponse>('/api/admin/v1/users/blacklist/hits/', { params });
 }
+
+export interface AccessState {
+  is_staff: boolean;
+  role_codes: string[];
+  scope: 'all' | 'selected' | 'none';
+  region_codes: string[];
+}
+interface AccessResult { current: AccessState; actions: string[] }
+interface AccessOptions extends AccessResult {
+  roles: {code: string; name: string}[];
+  regions: {code: string; name: string}[];
+}
+export const getAccess = (id: number) =>
+  http.get<unknown, AccessOptions>(`/api/admin/v1/users/${id}/admin-access/`);
+export const setAccess = (id: number, next: AccessState, previous: AccessState) =>
+  http.put<unknown, AccessResult>(`/api/admin/v1/users/${id}/admin-access/`, { ...next, previous });
