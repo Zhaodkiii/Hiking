@@ -31,6 +31,10 @@ struct HikingGeometry: Codable, Equatable {
         return Self(type: "Polygon", shape: [[ring + Array(ring.prefix(1))]])
     }
 
+    static func multiPolygon(_ polygons: [[[[Double]]]]) -> Self {
+        Self(type: "MultiPolygon", shape: polygons)
+    }
+
     private init(type: String, shape: [[[[Double]]]]) {
         self.type = type
         self.shape = shape

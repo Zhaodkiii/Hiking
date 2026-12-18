@@ -33,34 +33,3 @@ struct HomeRouteResults {
         }
     }
 }
-
-/// Group by projected screen distance only. Route identity stays independent
-/// even when two routes start at the same trailhead.
-struct HomeRouteMarker: Identifiable {
-    let route: HikingPublishedRoute
-    let coordinate: CLLocationCoordinate2D
-    var count = 1
-    var id: String { route.id }
-    var label: String { count == 1 ? route.homeMapLabel : "\(count) 条线路" }
-
-    static func make(_ routes: [HikingPublishedRoute], unitsPerPoint: Double,
-                     selected: String?) -> [Self] {
-        var markers: [Self] = []
-        for route in routes {
-            guard let start = route.homeStart else { continue }
-            let point = MKMapPoint(start)
-            if let i = markers.firstIndex(where: { marker in
-                let other = MKMapPoint(marker.coordinate)
-                return abs(other.x - point.x) < 80 * unitsPerPoint && abs(other.y - point.y) < 44 * unitsPerPoint
-            }) {
-                if selected == route.id {
-                    markers[i] = Self(route: route, coordinate: start, count: markers[i].count)
-                }
-                markers[i].count += 1
-            } else {
-                markers.append(Self(route: route, coordinate: start))
-            }
-        }
-        return markers
-    }
-}

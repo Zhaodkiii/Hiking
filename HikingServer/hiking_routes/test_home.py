@@ -33,3 +33,31 @@ class HomeTests(TestCase):
         self.assertEqual(self.client.get(detail).status_code, 200)
         Route.objects.filter(uuid=route["id"]).update(destination=Destination.objects.first())
         self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_explore_paginates_places_without_routes_and_trails(self):
+        call_command("seed_hiking_routes", "--demo")
+        place = Destination.objects.create(
+            name="独立公园", region_code="CN-AH-HF", status=Destination.Status.PUBLISHED,
+        )
+        url = "/api/v1/hiking/routes/"
+        params = {"explore": "true", "limit": 1}
+        ids, seen = set(), set()
+        for _ in range(30):
+            data = self.client.get(url, params).json()["data"]
+            self.assertTrue(data["explore"])
+            parents = {d["id"] for d in data["destinations"]}
+            ids.update(parents)
+            for row in data["items"]:
+                self.assertNotIn(row["id"], seen)
+                seen.add(row["id"])
+                if row["destination_id"]:
+                    self.assertIn(row["destination_id"], parents)
+                self.assertTrue(row["geometry"]["coordinates"])
+            if not data["next_cursor"]:
+                break
+            params["cursor"] = data["next_cursor"]
+        self.assertIn(str(place.uuid), ids)
+        self.assertTrue(seen)
+        matched = self.client.get(url, {"explore": "true", "q": place.name}).json()["data"]
+        self.assertEqual(matched["items"], [])
+        self.assertEqual([d["name"] for d in matched["destinations"]], [place.name])

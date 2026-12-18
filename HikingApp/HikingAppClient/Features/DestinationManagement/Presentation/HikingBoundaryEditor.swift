@@ -7,6 +7,8 @@ struct HikingBoundaryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var fields: HikingDestinationFields
     @State private var vertices: [CLLocationCoordinate2D]
+    @State private var part = 0
+    @State private var ring = 0
     @State private var mode = Mode.outline
     @State private var snapshot: [[CLLocationCoordinate2D]] = []
     @State private var redo: [[CLLocationCoordinate2D]] = []
@@ -23,7 +25,7 @@ struct HikingBoundaryEditor: View {
     @State private var confirmClear = false
 
     private enum Mode: String, CaseIterable, Identifiable {
-        case browse = "浏览", center = "中心", outline = "画范围", insert = "插点"
+        case browse = "浏览", center = "中心", adjust = "微调", outline = "画范围", insert = "插点"
         var id: Self { self }
     }
 
@@ -33,8 +35,7 @@ struct HikingBoundaryEditor: View {
         _fields = State(initialValue: fields)
         _warning = State(initialValue: issue)
         _issueEdges = State(initialValue: edges)
-        let polygons = fields.geometry?.polygons ?? []
-        if polygons.count > 1 || (polygons.first?.count ?? 0) > 1 { _mode = State(initialValue: .browse) }
+        if fields.sourceKind == "osm" && fields.geometry != nil { _mode = State(initialValue: .adjust) }
         _searchText = State(initialValue: fields.name)
 
         let ring = fields.geometry?.polygons.first?.first ?? []
@@ -47,8 +48,32 @@ struct HikingBoundaryEditor: View {
     }
 
     private var geometry: HikingGeometry? {
-        if complex { return original.geometry }
+        if complex {
+            var parts = fields.geometry?.polygons ?? []
+            guard vertices.count >= 3 else { return nil }
+            parts[part][ring] = HikingGeometry.polygon(vertices).polygons[0][0]
+            return .multiPolygon(parts)
+        }
         return vertices.count >= 3 ? .polygon(vertices) : nil
+    }
+
+    private func choose(_ p: Int, _ r: Int) {
+        guard let current = geometry, p != part || r != ring else { return }
+        fields.geometry = current
+        part = p
+        ring = r
+        vertices = current.polygons[p][r].dropLast().compactMap(HikingGeometry.coordinate)
+        selected = nil
+        snapshot = []
+        redo = []
+        issueEdges = []
+        warning = nil
+        mode = .adjust
+        fit = UUID()
+    }
+
+    private func ringTitle(_ p: Int, _ r: Int) -> String {
+        "片区 \(p + 1) · " + (r == 0 ? "外边界" : "内孔 \(r)")
     }
 
     var body: some View {
@@ -88,8 +113,8 @@ struct HikingBoundaryEditor: View {
                         }.padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 130)
                 }
-                HikingDestinationMap(boundary: geometry, center: fields.center, vertices: complex ? [] : vertices, issueEdges: issueEdges,
-                                     editing: mode == .outline || mode == .insert, selectedVertex: selected, fitRequest: fit,
+                HikingDestinationMap(boundary: geometry, center: fields.center, vertices: vertices, issueEdges: issueEdges,
+                                     editing: mode == .adjust || mode == .outline || mode == .insert, selectedVertex: selected, fitRequest: fit,
                                      onTap: handleTap, onMove: move, onRegionCenter: { cameraCenter = $0 })
                     .overlay {
                         if mode != .browse { Image(systemName: "scope").font(.title2).allowsHitTesting(false) }
@@ -137,25 +162,34 @@ struct HikingBoundaryEditor: View {
             HStack {
                 Menu {
                     Picker("地图操作", selection: $mode) {
-                        ForEach(Mode.allCases.filter { !complex || $0 == .browse || $0 == .center }) { Text($0.rawValue).tag($0) }
+                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                     }
                 } label: { Label(mode.rawValue, systemImage: "pencil.and.outline").frame(minHeight: 44) }
                 Spacer()
                 Button { fit = UUID() } label: { Image(systemName: "viewfinder").frame(width: 44, height: 44) }
                     .accessibilityLabel("查看全范围")
             }.font(.headline)
-            if mode == .outline {
+            if mode == .adjust {
+                Text("放大后长按拖动圆点，或选中顶点后用准星定位。").foregroundStyle(.secondary)
+            } else if mode == .outline {
                 Text(vertices.count < 3 ? "依次轻点地图上的边界，至少标出 3 个点。" : "长按并拖动顶点微调边界，完成后点右上角“应用”。")
                     .foregroundStyle(.secondary)
             } else if mode == .insert { Text("轻点现有边线附近即可插入顶点。").foregroundStyle(.secondary) }
             if complex {
-                Text("此范围包含多个片区或内孔。可以移动展示中心，原边界会完整保留。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else {
+                let parts = original.geometry?.polygons ?? []
+                Menu(ringTitle(part, ring)) {
+                    ForEach(parts.indices, id: \.self) { p in
+                        ForEach(parts[p].indices, id: \.self) { r in
+                            Button(ringTitle(p, r)) { choose(p, r) }
+                        }
+                    }
+                }
+            }
+            Group {
                 HStack {
                     Text("\(vertices.count) 个顶点")
                     if vertices.count >= 3 {
-                        Text("约 \(areaSquareMeters / 1_000_000, specifier: "%.2f") km²")
+                        Text("当前环约 \(areaSquareMeters / 1_000_000, specifier: "%.2f") km²")
                     } else if !vertices.isEmpty { Text("至少添加三个顶点") }
                     Spacer()
                 }
@@ -164,7 +198,7 @@ struct HikingBoundaryEditor: View {
                         .disabled(snapshot.isEmpty)
                     Button("重做") { if let value = redo.popLast() { snapshot.append(vertices); vertices = value; selected = nil } }
                         .disabled(redo.isEmpty)
-                    if selected != nil {
+                    if selected != nil && (!complex || vertices.count > 3) {
                         Button("移除顶点", role: .destructive) {
                             guard let selected, vertices.indices.contains(selected) else { return }
                             var next = vertices
@@ -173,12 +207,12 @@ struct HikingBoundaryEditor: View {
                         }
                     }
                     Spacer()
-                    Menu("范围工具") {
+                    if !complex { Menu("范围工具") {
                         Button("按半径估算") { showRadius = true }.disabled(fields.center == nil && cameraCenter == nil)
                         Button("清除范围", role: .destructive) { confirmClear = true }.disabled(vertices.isEmpty)
-                    }
+                    } }
                 }
-                if mode == .outline || mode == .insert {
+                if (mode == .adjust && selected != nil) || mode == .outline || mode == .insert {
                     Button(selected == nil ? "使用十字准星位置" : "将顶点移到十字准星") {
                         guard let cameraCenter else { return }
                         if let selected { move(selected, cameraCenter) }
@@ -190,6 +224,7 @@ struct HikingBoundaryEditor: View {
                 Button("将十字准星设为展示中心") { if let cameraCenter { handleTap(cameraCenter, nil) } }
                     .disabled(cameraCenter == nil)
             }
+            if fields.sourceKind == "osm" { OSMCredit() }
             if let warning { Text(warning).foregroundStyle(.secondary) }
         }
         .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
@@ -201,6 +236,7 @@ struct HikingBoundaryEditor: View {
         case .center:
             fields.centerLat = coordinate.latitude
             fields.centerLon = coordinate.longitude
+        case .adjust: selected = vertex
         case .outline:
             if let vertex { selected = vertex }
             else { change(vertices + [coordinate]) }
@@ -242,9 +278,13 @@ struct HikingBoundaryEditor: View {
         issueEdges = []
         warning = nil
         vertices = next
+        if next.isEmpty { mode = .outline }
         selected = nil
         fields.quality = "approximate"
-        fields.sourceKind = "manual"
+        if fields.sourceKind != "osm" || next.isEmpty {
+            fields.sourceKind = "manual"
+            if next.isEmpty { fields.sourceRef = nil }
+        }
     }
 
     private var areaSquareMeters: Double {
@@ -267,6 +307,8 @@ struct HikingBoundaryEditor: View {
             let radians = Double(i) * .pi / 16
             return MKMapPoint(x: origin.x + points * cos(radians), y: origin.y + points * sin(radians)).coordinate
         })
+        fields.sourceKind = "manual"
+        fields.sourceRef = nil
         fit = UUID()
     }
 

@@ -5,6 +5,7 @@ struct HikingHomePhotoCarousel: View {
     let route: HikingPublishedRoute
     let open: () -> Void
     let showMap: () -> Void
+    var preview = false
     @State private var page: Int? = 0
 
     private var photos: [UUID] {
@@ -17,11 +18,11 @@ struct HikingHomePhotoCarousel: View {
         let gallery = photos
         let hasTrack = route.geometry?.lines.contains { $0.count > 1 } == true
         if !gallery.isEmpty || hasTrack {
-            Color.clear.aspectRatio(1.5, contentMode: .fit)
+            Color.clear.aspectRatio(preview ? 2.2 : 1.5, contentMode: .fit)
                 .overlay {
                     GeometryReader { frame in
                         ZStack {
-                            if hasTrack {
+                            if hasTrack && !preview {
                                 DestinationTrailPreview(destination: nil, routes: [route],
                                                         previewHeight: frame.size.height, showAll: true)
                             }
@@ -30,7 +31,7 @@ struct HikingHomePhotoCarousel: View {
                                     .accessibilityLabel("在地图查看" + route.title)
                             } else {
                                 carousel(gallery, size: frame.size)
-                                if hasTrack {
+                                if hasTrack && !preview {
                                     Button(action: showMap) {
                                         DestinationTrailPreview(destination: nil, routes: [route],
                                                                 previewHeight: 62, showAll: true)

@@ -7,6 +7,7 @@ from .publication_views import AdminWithdrawRoute
 from .community import CommunityAdmin
 
 urlpatterns = [
+    path("destinations/boundary-search/", v.AdminBoundarySearch.as_view()),
     path("community/<str:section>/", CommunityAdmin.as_view()),
     path("community/<str:section>/<int:pk>/", CommunityAdmin.as_view()),
     path("hiking-capabilities/", v.Capabilities.as_view()),

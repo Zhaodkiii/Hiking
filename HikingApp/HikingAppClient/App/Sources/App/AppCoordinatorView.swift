@@ -541,6 +541,11 @@ struct SupportMainCoordinatorView: View {
     @ViewBuilder
     private func homeDetail(_ destination: HomeRoute) -> some View {
         switch destination.item {
+        case .place(let place):
+            HikingDestinationDetailView(api: destinationAPI, initial: place, selectRoute: chooseRoute)
+        case .nearby(let place):
+            HikingDestinationRouteList(api: destinationAPI, destination: place, selectRoute: chooseRoute,
+                                       filters: HikingDiscoveryRouteFilters(), nearby: true)
         case .route(let route):
             let page = HikingPublishedRouteView(api: destinationAPI, initial: route, selectRoute: chooseRoute)
             if destination.zoom {

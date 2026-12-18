@@ -20,7 +20,8 @@ struct HikingSavedRoutesView: View {
 
     private enum Section: String, CaseIterable {
         case downloads = "已下载"
-        case favorites = "收藏"
+        case favorites = "收藏线路"
+        case places = "收藏地点"
     }
 
     var body: some View {
@@ -37,9 +38,10 @@ struct HikingSavedRoutesView: View {
             switch section {
             case .downloads: downloads
             case .favorites: favoritesList
+            case .places: HikingDestinationDetailSavedList(api: api, selectRoute: selectRoute)
             }
         }
-        .navigationTitle(section == .downloads ? "离线下载" : "收藏线路")
+        .navigationTitle(section == .downloads ? "离线下载" : section.rawValue)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: section) {
             if section == .favorites, api.accountID != nil { await loadFavorites() }

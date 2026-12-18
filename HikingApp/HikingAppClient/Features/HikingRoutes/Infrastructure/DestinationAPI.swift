@@ -37,6 +37,13 @@ struct DestinationAPI {
         ], onCache: onCache)
     }
 
+    func explore(query: String, region: String, cursor: String?,
+                 onCache: @escaping (Date?) -> Void) async throws -> HomeExplorePage {
+        try await get("routes/", query: ["q": query, "region": region, "limit": "50",
+                                         "explore": "true", "include_destinations": "true",
+                                         "cursor": cursor], onCache: onCache)
+    }
+
     func homeRoutes(query: String = "", region: String = "", limit: Int = 8, cursor: String? = nil,
                     onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
         try await get("routes/", query: ["q": query, "region": region, "limit": String(limit), "cursor": cursor], onCache: onCache)

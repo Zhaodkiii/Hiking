@@ -2,7 +2,8 @@ import MapKit
 import SwiftUI
 
 struct HikingHomeMap: View {
-    let routes: [HikingPublishedRoute]
+    let groups: [HomeExploreGroup]
+    @Binding var layer: HomeLayer
     @Binding var area: MKMapRect?
     @Binding var selection: String?
     let account: () -> Void
@@ -14,54 +15,72 @@ struct HikingHomeMap: View {
     @State private var overview: MapCameraPosition = .automatic
     @State private var mapWidth: CGFloat = 0
     @State private var visibleWidth: Double = 0
+    @State private var fittingCluster = false
     @State private var satellite = false
     @Namespace private var scope
 
     var body: some View {
         Map(position: $camera, scope: scope) {
             UserAnnotation()
-            if let route = routes.first(where: { $0.id == selection }) {
-                ForEach(Array(HikingCoordinates.project(route.geometry?.lines ?? []).enumerated()), id: \.offset) { _, line in
-                    MapPolyline(coordinates: line).stroke(.white, lineWidth: 7)
-                    MapPolyline(coordinates: line).stroke(.green, lineWidth: 4)
+            if let focused {
+                ForEach(Array(focused.routes.enumerated()), id: \.element.id) { index, route in
+                    let color = focused.routes.count == 1 ? Color.green : HikingTrailPalette.color(at: index)
+                    let lines = HikingCoordinates.project(route.geometry?.lines ?? [])
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        MapPolyline(coordinates: line).stroke(.white, lineWidth: 7)
+                        MapPolyline(coordinates: line).stroke(color, lineWidth: 4)
+                    }
+                    if let start = lines.first?.first {
+                        Annotation(route.title, coordinate: start, anchor: .bottom) {
+                            Button(route.homeMapLabel) { selection = route.id }
+                                .font(.caption.bold()).padding(7).background(color, in: Capsule())
+                                .foregroundStyle(.white).shadow(radius: 2)
+                        }.annotationTitles(.hidden)
+                    }
+                    if focused.routes.count == 1, let end = lines.last?.last, let start = lines.first?.first,
+                       MKMapPoint(start).distance(to: MKMapPoint(end)) > 20 {
+                        Annotation("终点", coordinate: end, anchor: .bottom) {
+                            Image(systemName: "flag.checkered").padding(5).background(.background, in: Circle())
+                        }.annotationTitles(.hidden)
+                    }
+                }
+                if focused.routes.isEmpty, let coordinate = focused.coordinate {
+                    Marker(focused.label, systemImage: "tree.fill", coordinate: coordinate).tint(.green)
+                }
+            } else {
+                ForEach(clusters) { cluster in
+                    Annotation(cluster.groups[0].label, coordinate: cluster.coordinate, anchor: .bottom) {
+                        markerButton(cluster)
+                    }.annotationTitles(.hidden)
                 }
             }
-            ForEach(markers) { marker in
-                Annotation(marker.route.title, coordinate: marker.coordinate, anchor: .bottom) {
-                    markerButton(marker)
-                }.annotationTitles(.hidden)
-            }
         }
+        .onTapGesture { if selection != nil { selection = nil } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mapWidth = $0 }
         .onMapCameraChange(frequency: .onEnd) { context in
             visibleWidth = context.rect.width
-            guard camera.positionedByUser, selection == nil else { return }
+            guard camera.positionedByUser || fittingCluster, selection == nil else { return }
+            fittingCluster = false
             area = context.rect
         }
         .onChange(of: area == nil) { _, cleared in
             if cleared && selection == nil { camera = .automatic }
         }
         .onChange(of: selection) { old, id in
-            guard let selected = routes.first(where: { $0.id == id }) else {
+            guard let focused else {
                 camera = overview
                 return
             }
             if old == nil { overview = camera }
-            let points = HikingCoordinates.project(selected.geometry?.lines ?? []).flatMap { $0 }
-            guard !points.isEmpty else { return }
-            let rect = points.reduce(MKMapRect.null) { bounds, coordinate in
-                bounds.union(MKMapRect(origin: MKMapPoint(coordinate), size: MKMapSize(width: 1, height: 1)))
-            }
-            // Preserve nearby distance labels while keeping small tracks legible.
-            let span = max(rect.width, rect.height)
-            let padding = max(200, span * 0.25, min(span * 3, (visibleWidth - span) / 2))
-            camera = .rect(rect.insetBy(dx: -padding, dy: -padding))
+            var points = focused.routes.flatMap { HikingCoordinates.project($0.geometry?.lines ?? []).flatMap { $0 } }
+            if points.isEmpty, let coordinate = focused.coordinate { points = [coordinate] }
+            fit(points)
         }
         .buttonStyle(.plain)
         .mapStyle(satellite ? .hybrid(elevation: .realistic) : .standard(elevation: .realistic, emphasis: .muted))
         .mapControls { MapScaleView() }
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 80).allowsHitTesting(false) }
-        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: overviewInset).allowsHitTesting(false) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: selection == nil ? overviewInset : controlsInset).allowsHitTesting(false) }
         .ignoresSafeArea(edges: .top)
         .overlay(alignment: .top) {
             HStack {
@@ -69,6 +88,9 @@ struct HikingHomeMap: View {
                     .accessibilityIdentifier("hiking.home.account")
                 Spacer()
                 Menu {
+                    Picker("显示内容", selection: $layer) {
+                        ForEach(HomeLayer.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
                     Picker("底图", selection: $satellite) {
                         Text("标准地图").tag(false)
                         Text("卫星地图").tag(true)
@@ -88,23 +110,57 @@ struct HikingHomeMap: View {
         .mapScope(scope)
     }
 
-    private var markers: [HomeRouteMarker] {
-        HomeRouteMarker.make(routes, unitsPerPoint: visibleWidth / max(1, mapWidth), selected: selection)
+    private var focused: HomeExploreGroup? {
+        guard let selection else { return nil }
+        if let group = groups.first(where: { $0.id == selection }) { return group }
+        guard let route = groups.lazy.flatMap(\.routes).first(where: { $0.id == selection }) else { return nil }
+        return HomeExploreGroup(place: nil, routes: [route])
     }
 
-    private func markerButton(_ marker: HomeRouteMarker) -> some View {
-        let active = selection == marker.id
-        let title = active ? marker.route.homeMapLabel : marker.label
-        return Button { selection = marker.id } label: {
-            Text(title)
-                .font(.caption.bold()).fixedSize()
-                .padding(.horizontal, 9).padding(.vertical, 6)
-                .foregroundStyle(active ? Color.white : .black)
-                .background(active ? Color(red: 0.04, green: 0.32, blue: 0.19) : .white, in: Capsule())
-                .overlay { Capsule().stroke(.white, lineWidth: 1) }
-                .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
-                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+    private var clusters: [HomeMapCluster] {
+        HomeMapCluster.make(groups, scale: visibleWidth / max(1, mapWidth))
+    }
+
+    private func fit(_ coordinates: [CLLocationCoordinate2D]) {
+        let rect = coordinates.reduce(MKMapRect.null) { bounds, coordinate in
+            bounds.union(MKMapRect(origin: MKMapPoint(coordinate), size: .init(width: 1, height: 1)))
         }
-        .accessibilityLabel(marker.route.title + " " + title)
+        guard !rect.isNull else { return }
+        let padding = max(fittingCluster ? 250 : 2500, max(rect.width, rect.height) * 0.2)
+        camera = .rect(rect.insetBy(dx: -padding, dy: -padding))
+    }
+
+    @ViewBuilder private func markerButton(_ cluster: HomeMapCluster) -> some View {
+        let group = cluster.groups[0]
+        let many = cluster.groups.count > 1
+        let points = cluster.groups.compactMap(\.coordinate)
+        let badge = HStack(spacing: 4) {
+            if many || group.place != nil {
+                Image(systemName: many ? "square.stack.3d.up.fill" : "mountain.2.fill")
+                    .font(.caption2).foregroundStyle(.white)
+                    .frame(width: 21, height: 21).background(HikingHomeColor.pine, in: Circle())
+            }
+            Text(many ? "\(cluster.groups.count) 处" : group.label)
+                .font(.caption.bold()).lineLimit(1).frame(maxWidth: 136).fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(.black).padding(.vertical, 5).padding(.horizontal, 8)
+        .background(.white, in: Capsule()).shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+        .frame(minHeight: 44).contentShape(.rect)
+        if many && points.allSatisfy({ MKMapPoint($0).distance(to: MKMapPoint(cluster.coordinate)) < 600 }) {
+            Menu {
+                ForEach(cluster.groups) { entry in
+                    Button(entry.place?.name ?? entry.routes.first?.title ?? entry.label) { selection = layer == .places ? entry.id : entry.target }
+                }
+            } label: { badge }
+        } else {
+            Button {
+                if many {
+                    fittingCluster = true
+                    fit(points)
+                } else {
+                    selection = layer == .places ? group.id : group.target
+                }
+            } label: { badge }
+        }
     }
 }

@@ -188,18 +188,36 @@ class RouteList(PublicJSONView):
         else:
             query = s.route_queryset(destination)
         rows, cursor = page(request, s.route_filters(query, filters), filters)
+        explore = filters.get("explore") and destination is None and filters["purpose"] == "browse"
         by_version = {}
         if links is not None:
             by_version = {link.source.version_id: roles(link) for link in links.filter(
                 source__version_id__in=[row.published_version_id for row in rows]).select_related("source")}
         items = []
         for row in rows:
-            item = s.route_data(row.published_version)
+            item = s.route_data(row.published_version, compact=bool(explore))
             if row.published_version_id in by_version:
                 item["place_match"] = by_version[row.published_version_id]
             items.append(item)
         result = {"items": items, "next_cursor": cursor}
-        if filters.get("include_destinations"):
+        if explore:
+            # Both streams use the same signed offset. Include every parent on
+            # its child's page, even for a query matching only the trail name.
+            places = s.destination_query().filter(status=Destination.Status.PUBLISHED)
+            standalone = s.search_destinations(places.filter(published_count=0), filters["q"], filters["region"])
+            extras, extra_cursor = page(request, standalone, filters)
+            parents = places.filter(pk__in={row.destination_id for row in rows if row.destination_id})
+            result.update(explore=True, next_cursor=cursor or extra_cursor, destinations=[
+                {
+                    "id": str(place.uuid), "name": place.name, "region_code": place.region_code,
+                    "center_lon": place.center_lon, "center_lat": place.center_lat,
+                    "status": place.status, "revision": place.revision, "summary": place.summary,
+                    "aliases": [alias.alias for alias in place.aliases.all()],
+                    "published_route_count": place.published_count,
+                    "guide": {"photos": (place.guide or {}).get("photos", [])},
+                } for place in [*parents.order_by("id"), *extras]
+            ])
+        elif filters.get("include_destinations"):
             place_ids = {row.destination_id for row in rows if row.destination_id}
             places = s.destination_query().filter(pk__in=place_ids, status=Destination.Status.PUBLISHED)
             result["destinations"] = [
@@ -408,3 +426,13 @@ class AdminDestinationVisibility(ManagementJSONView):
         self.require(request, "publish")
         serializer = inputs.DestinationMergeInput if self.merge else inputs.DestinationStatusInput
         return success_response(s.change_visibility(destination_id, request.user, validated(serializer, request.data)))
+
+
+class AdminBoundarySearch(ManagementJSONView):
+    def get(self, request):
+        from . import osm
+
+        self.require(request, "edit")
+        filters = validated(inputs.BoundarySearchInput, request.query_params)
+        search = osm.online if filters["online"] else osm.offline
+        return success_response({"items": search(filters["q"])})
