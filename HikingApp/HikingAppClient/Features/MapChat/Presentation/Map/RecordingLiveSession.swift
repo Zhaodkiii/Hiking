@@ -6,6 +6,184 @@ import Observation
 @MainActor @Observable
 final class RecordingLiveSession {
     let session = ConversationSession()
+    let team = TrailTeamSession()
+    // Used for coarse discovery only. Never pass the viewport to the track or sharing APIs.
+    @ObservationIgnored var discoveryCenter: CLLocationCoordinate2D?
+    var nearbySelection: NearbyTeamSelection?
+    var showNearby = true
+    var discoverTeams: Bool { showNearby && !explicitlyOff }
+    var panel: TeamPanel?
+    var pendingInvite: String?
+    var previewInvite: String?
+    var canPreviewInvite: Bool {
+        pendingInvite != nil && !presenting && !entering && !inputOpen && pendingChannel == nil
+    }
+    var placeDetails = false
+    var inputOpen = false
+    var expandedComments = true
+    var focusedMember: HikingMapSearchTarget?
+    var lastPlace: ChatDiscovery?
+    var teamChannel = false
+    var explicitlyOff = false
+    var routeNotice = false
+    var pendingChannel: Channel?
+    enum Channel { case team, place, join, changePlace }
+    private var hiddenComments = Set<String>()
+    private var replies: [String: ChatMessage] = [:]
+    var activeTeam: Bool { teamChannel && joined }
+    var teamOnMap: Bool { activeTeam && room != nil && roomID == team.team?.roomId }
+    var hasUpdate: Bool { team.team?.route != nil && routeNotice }
+    var locationLabel: String? {
+        guard team.sharing else { return nil }
+        if sharing.request != nil { return "两处共享 · 停止队内共享" }
+        return activeTeam ? nil : "停止队内共享"
+    }
+
+    func followTeamRoute(_ id: String, recording: HikingRecordingSession, api: DestinationAPI) async throws {
+        let plan = team.team?.id
+        let store = HikingOfflineRouteStore.shared
+        let route: HikingPublishedRoute
+        if let package = store.packages(server: api.baseURL).first(where: { $0.route.versionId == id }),
+           let offline = try? await store.open(package) {
+            route = offline.route
+        } else {
+            route = try await api.routeVersion(id)
+        }
+        try Task.checkCancellation()
+        guard recording.canResume, activeTeam, let plan, team.team?.id == plan, team.team?.routeVersionId == id,
+              route.versionId == id, recording.selectPublishedReference(route) else {
+            throw TrackStoreError(message: "线路已变更或数据不完整，原跟线已保留。")
+        }
+        routeNotice = false
+        do { try await team.act("adopt", routeVersionId: id) }
+        catch { notice = "已跟线，本次选择暂未同步到队伍。" }
+    }
+
+    func focus(_ id: String) {
+        guard teamOnMap, let point = team.positions.first(where: { $0.author.id == id }) else { return }
+        focusedMember = .init(name: point.author.name,
+                              coordinate: .init(latitude: point.point.lat, longitude: point.point.lon))
+    }
+
+    func select(_ channel: Channel, runtime: ChatRuntime) {
+        guard !entering else { return }
+        guard runtime.destinationAPI.accountID != nil else { notice = "请先登录再加入互动。记录和跟线可继续使用。"; return }
+        if hasUnsentPhoto { pendingChannel = channel; return }
+        switch channel {
+        case .changePlace: choosing = true
+        case .join: panel = .join
+        case .team:
+            guard let plan = team.team else { panel = .join; return }
+            if activeTeam && room != nil { panel = .details; return }
+            Task {
+                do { try await enterTeam(plan.id, runtime: runtime) }
+                catch is CancellationError {}
+                catch { notice = error.localizedDescription }
+            }
+        case .place:
+            guard let place = lastPlace else { choosing = true; return }
+            if !activeTeam && room != nil { placeDetails = true; return }
+            Task {
+                do { try await enter(place, runtime: runtime) }
+                catch is CancellationError {}
+                catch { notice = error.localizedDescription }
+            }
+        }
+    }
+
+    func enterTeam(_ id: String, runtime: ChatRuntime) async throws {
+        guard !entering, runtime.destinationAPI.accountID != nil else { throw DestinationAPIError.signIn }
+        team.bind(runtime)
+        let previous = generation
+        entering = true
+        let info: TrailTeam
+        do { info = try await team.fetch(planID: id) }
+        catch { if previous == generation { entering = false }; throw error }
+        guard previous == generation else { throw CancellationError() }
+        entering = false
+        try Task.checkCancellation()
+        if runtime.disabled { await runtime.retryService() }
+        guard previous == generation else { throw CancellationError() }
+        let prior = room
+        clearRoom()
+        let key = generation
+        self.runtime = runtime
+        entering = true
+        defer { if key == generation { entering = false } }
+        do {
+            try await runtime.open(roomID: info.roomId)
+            guard key == generation, !Task.isCancelled else { throw CancellationError() }
+            guard let chat = runtime.activeRoom, chat.id == info.roomId, chat.type == "team",
+                  chat.team?.planId == info.id else { throw ChatFailure.protocolMismatch }
+            team.enter(info)
+            team.setVisible(true)
+            teamChannel = true
+            activate(chat)
+        } catch {
+            if key == generation, runtime.activeRoom?.id == info.roomId { runtime.close() }
+            await restore(prior, runtime: runtime, key: key)
+            throw error
+        }
+    }
+
+    // A failed switch must never send drafts into the requested room. Fetch
+    // permissions again before restoring the previous conversation.
+    private func restore(_ prior: ChatRoom?, runtime: ChatRuntime, key: UUID) async {
+        guard let prior, generation == key, !Task.isCancelled, runtime.activeRoom == nil else { return }
+        if prior.type == "team", team.team?.roomId != prior.id { return }
+        do {
+            try await runtime.open(roomID: prior.id)
+            guard generation == key, let current = runtime.activeRoom, current.id == prior.id,
+                  current.type == prior.type else { return }
+            teamChannel = current.type == "team"
+            team.setVisible(teamChannel || team.sharing)
+            activate(current)
+        } catch {
+            if generation == key { team.setVisible(team.sharing) }
+        }
+    }
+
+    private func activate(_ opened: ChatRoom) {
+        title = opened.title
+        roomID = opened.id
+        explicitlyOff = false
+        commentsEnabled = !hiddenComments.contains(opened.id)
+        session.draftReply = replies[opened.id]
+    }
+
+    func disableInteraction() {
+        discardPhoto()
+        team.stopSharing()
+        team.setVisible(false)
+        panel = nil
+        previewInvite = nil
+        pendingInvite = nil
+        choosing = false
+        pendingChannel = nil
+        clearRoom()
+        nearbySelection = nil
+        explicitlyOff = true
+    }
+
+    func removeTeamChannel() {
+        routeNotice = false
+        if activeTeam { discardPhoto(); clearRoom() }
+    }
+
+    func endSession() {
+        discoveryCenter = nil
+        disableInteraction()
+        pendingInvite = nil
+        previewInvite = nil
+        team.close()
+        replies.removeAll()
+        hiddenComments.removeAll()
+        lastPlace = nil
+        explicitlyOff = false
+        routeNotice = false
+        runtime = nil
+    }
+
     let selection = LiveAvatarLayer(load: { _ in nil })
     private(set) var roomID: String?
     private(set) var title = ""
@@ -18,7 +196,9 @@ final class RecordingLiveSession {
     @ObservationIgnored private var offset: TimeInterval = 0
     var showingChat = false
     var composing = false
-    var commentsEnabled = true
+    var commentsEnabled = true {
+        didSet { if commentsEnabled { expandedComments = true } }
+    }
     var choosing = false
     var showingPeople = false
     var confirmingExit = false
@@ -30,16 +210,25 @@ final class RecordingLiveSession {
     var pendingPrivateRoom: ChatRoom?
     var joined: Bool { roomID != nil }
     var presenting: Bool {
-        choosing || showingPeople || showingChat || confirmingExit || member != nil ||
+        nearbySelection != nil || panel != nil || placeDetails || choosing || showingPeople || showingChat || confirmingExit || member != nil ||
             privateRoom != nil || pendingPrivateRoom != nil || pendingMember != nil || notice != nil
     }
     var sharing: ChatPublicShare { session.sharing }
     var room: ChatRoom? {
-        guard let room = runtime?.activeRoom, room.id == roomID, room.type == "destination" else { return nil }
+        guard let room = runtime?.activeRoom, room.id == roomID, room.type == (teamChannel ? "team" : "destination") else { return nil }
         return room
     }
     var people: [LivePerson] {
-        guard let room, room.state == "open", room.capabilities.contains("avatar") else { return [] }
+        if teamOnMap {
+            return team.positions.compactMap { point in
+                guard let date = ChatDate.parse(point.sampledAt), let expiry = ChatDate.parse(point.expiresAt) else { return nil }
+                return LivePerson(id: point.id, author: point.author, area: "队内 · 精度约 \(Int(point.accuracyM)) 米",
+                                  coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
+                                  avatarRevision: point.author.avatarRevision ?? point.author.avatarUrl ?? "",
+                                  sampledAt: date, expiresAt: expiry)
+            }
+        }
+        guard !teamChannel, let room, room.state == "open", room.capabilities.contains("avatar") else { return [] }
         return sharing.visible(peers: peers, showPeers: true, now: now)
     }
 
@@ -48,6 +237,7 @@ final class RecordingLiveSession {
     func enter(_ place: ChatDiscovery, runtime: ChatRuntime) async throws {
         guard !entering, runtime.destinationAPI.accountID != nil else { throw DestinationAPIError.signIn }
         if room?.id == place.id { choosing = false; return }
+        let prior = room
         clearRoom()
         self.runtime = runtime
         entering = true
@@ -62,11 +252,13 @@ final class RecordingLiveSession {
                   opened.type == "destination", opened.destinationId == place.destinationId else {
                 throw ChatFailure.protocolMismatch
             }
-            title = opened.title
-            roomID = place.id
+            lastPlace = place
+            activate(opened)
+            team.setVisible(team.sharing)
             choosing = false
         } catch {
             if generation == key, runtime.activeRoom?.id == place.id { runtime.close() }
+            await restore(prior, runtime: runtime, key: key)
             throw error
         }
     }
@@ -81,6 +273,7 @@ final class RecordingLiveSession {
     }
 
     func leave() {
+        lastPlace = nil
         choosing = false
         confirmingExit = false
         clearRoom()
@@ -88,6 +281,15 @@ final class RecordingLiveSession {
     }
 
     private func clearRoom() {
+        if let roomID {
+            if commentsEnabled { hiddenComments.remove(roomID) } else { hiddenComments.insert(roomID) }
+            replies[roomID] = session.draftReply
+        }
+        teamChannel = false
+        placeDetails = false
+        focusedMember = nil
+        inputOpen = false
+        expandedComments = true
         generation = UUID()
         sharing.stop()
         if entering || joined && (runtime?.activeRoom == nil || runtime?.activeRoom?.id == roomID) {
@@ -125,6 +327,11 @@ final class RecordingLiveSession {
         let ids = Set(members.map(\.id))
         let visible = people.filter { ids.contains($0.id) }
         guard !visible.isEmpty else { return }
+        if activeTeam {
+            if let first = visible.first, visible.count == 1 { focus(first.author.id) }
+            panel = .details
+            return
+        }
         selection.show(visible)
         showingPeople = true
     }
@@ -138,6 +345,7 @@ final class RecordingLiveSession {
     }
 
     func monitor() async {
+        guard !teamChannel else { return }
         guard let runtime, let room else { suspend(); return }
         guard room.capabilities.contains("avatar"), room.state == "open" else { suspend(); return }
         let key = generation

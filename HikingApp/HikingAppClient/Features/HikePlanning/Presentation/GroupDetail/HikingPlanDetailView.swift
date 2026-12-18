@@ -108,13 +108,7 @@ struct HikingPlanDetailView: View {
                plan.lifecycle != "draft", (plan.maxPeople ?? 2) > 1 {
                 Section {
                     HikingChatEntry(planID: plan.id)
-                    if let id = plan.destinationId, let name = plan.destinationName {
-                        if plan.role == "organizer", plan.joinState == "open",
-                           (plan.seatsRemaining ?? 0) > 0, let date = plan.startsAt {
-                            NavigationLink("邀请单人") {
-                                OutingRoster(api: api, place: .init(id: id, name: name), day: date, invitingPlan: plan)
-                            }
-                        }
+                    if let id = plan.destinationId {
                         if let date = plan.startsAt, OutingClock.calendar.isDateInToday(date) {
                             HikingChatEntry(destinationID: id)
                         }

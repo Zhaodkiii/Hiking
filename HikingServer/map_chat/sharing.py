@@ -88,6 +88,17 @@ def _owner(kind, uid):
     return f"im:owner:{kind}:{uid}"
 
 
+def revoke_team_lease(room, user_id):
+    # A concurrent switch to another room must keep its own lease.
+    key = _owner("team", user_id)
+    sid = CACHE.get(key)
+    lease = CACHE.get("im:lease:" + sid) if sid else None
+    if lease and lease["room"] == str(room.uuid):
+        CACHE.set(f"im:closed:team:{user_id}:{lease['client']}", True, TTL["team"] * 2)
+        CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
+        _dirty(room, "team", force=True)
+
+
 def _update_index(room, kind, sid, deadline):
     # Callers hold the room row lock. Index values contain no location data.
     index = _index(room, kind)
@@ -238,7 +249,14 @@ def _check(room, kind, user, body):
         if not settings.IM_TEAM_LIVE:
             fail("SHARING_DISABLED", 403)
         plan = room.plan
-        if (
+        if hasattr(plan, "trail_session"):
+            if not settings.IM_TRAIL_TEAMS:
+                fail("SHARING_DISABLED", 403)
+            if body and plan.trail_session.attendance.get(str(user.pk), {}).get("finished"):
+                fail("OUTSIDE_WINDOW", 403)
+            if plan.trail_session.expires_at <= now():
+                fail("OUTSIDE_WINDOW", 403)
+        elif (
             plan.lifecycle not in ("scheduled", "confirmed")
             or not plan.starts_at
             or not plan.ends_eta
@@ -275,6 +293,9 @@ def _check(room, kind, user, body):
 def _snapshot(room, user, kind):
     points = list(_live(room, kind))
     hidden = blocked_ids(user)
+    if kind == "team":
+        from hiking_plans.outings import excluded
+        hidden = excluded(user)
     if kind == "avatar":
         hidden = set(hidden) | set(
             Restriction.objects.filter(kind="avatar", revoked_at=None, ends_at__gt=now()).values_list(
@@ -328,6 +349,12 @@ def _dirty(room, kind, *, force=False):
             notify_room(room, "avatar.changed", revision=int(time.time() * 1000))
 
 
+def ensure_map_nonce(lease):
+    """Bind discovery to this lease, without ever granting public visibility."""
+    if lease["kind"] == "team" and not lease.get("map_nonce"):
+        lease["map_nonce"] = uuid4()
+
+
 @transaction.atomic
 def handle(op, request, body, **kwargs):
     user = request.user
@@ -355,9 +382,12 @@ def handle(op, request, body, **kwargs):
     if not rid or (lease and str(rid) != lease["room"]):
         fail("ROOM_NOT_FOUND", 404)
     if op.endswith("Stop"):
-        if kind == "avatar":
+        if kind in ("avatar", "team"):
             # Suppress out-of-order retransmissions of the stopped start request.
-            CACHE.set(f"im:closed:avatar:{user.pk}:{lease['client']}", True, TTL[kind] * 2)
+            CACHE.set(f"im:closed:{kind}:{user.pk}:{lease['client']}", True, TTL[kind] * 2)
+        if kind == "team":
+            from .discovery import revoke
+            revoke(lease.get("map_nonce"))
         if CACHE.get(owner) == sid:
             CACHE.delete(owner)
         CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
@@ -370,6 +400,7 @@ def handle(op, request, body, **kwargs):
     if read:
         return _snapshot(room, user, kind)
     current = CACHE.get(owner)
+    trail = getattr(room.plan, "trail_session", None) if kind == "team" else None
     if op.endswith("Start"):
         if body["policy_version"] != POLICY:
             fail("POLICY_CHANGED", 409)
@@ -381,13 +412,13 @@ def handle(op, request, body, **kwargs):
             previous = None
         if previous and previous["client"] == str(body["client_session_id"]) and previous["room"] == str(rid):
             return previous["reply"]
-        if kind == "avatar" and CACHE.get(f"im:closed:avatar:{user.pk}:{body['client_session_id']}"):
+        if kind in ("avatar", "team") and CACHE.get(f"im:closed:{kind}:{user.pk}:{body['client_session_id']}"):
             fail("STALE_SESSION", 409)
         if previous and not body["takeover"]:
             fail("SESSION_CONFLICT", 409)
         if current:
-            if previous and kind == "avatar":
-                CACHE.set(f"im:closed:avatar:{user.pk}:{previous['client']}", True, TTL[kind] * 2)
+            if previous and kind in ("avatar", "team"):
+                CACHE.set(f"im:closed:{kind}:{user.pk}:{previous['client']}", True, TTL[kind] * 2)
             CACHE.delete_many(["im:lease:" + current, "im:point:" + current])
         sid = str(uuid4())
         # Old app versions promised a fixed maximum. Only a start without a
@@ -398,7 +429,10 @@ def handle(op, request, body, **kwargs):
         else:
             end = now() + timedelta(minutes=body.get("duration_minutes", 720))
         if kind == "team":
-            end = min(end, room.plan.ends_eta + timedelta(hours=2))
+            if trail and "duration_minutes" not in body:
+                end = trail.expires_at
+            else:
+                end = min(end, room.plan.ends_eta + timedelta(hours=2))
         reply = dict(
             session_id=sid,
             generation=int(time.time() * 1000),
@@ -416,6 +450,10 @@ def handle(op, request, body, **kwargs):
             seq=-1,
             room_rev=room.revision,
         )
+        if trail:
+            ensure_map_nonce(lease)
+            lease["member_epoch"] = room.member.membership_epoch
+            lease["follow_window"] = "duration_minutes" not in body
         # A crashed client cannot monopolize an account until the outer consent deadline.
         seconds = min(TTL[kind], max(1, ceil((end - now()).total_seconds())))
         CACHE.set("im:lease:" + sid, lease, seconds)
@@ -424,7 +462,11 @@ def handle(op, request, body, **kwargs):
     if (
         current != sid
         or body["generation"] != lease["reply"]["generation"]
-        or room.revision != lease["room_rev"]
+        # Team changes invalidate old markers. Existing members may send a NEW fix
+        # after fetching the current member_revision, but re-joining must start a new lease.
+        or (room.revision != lease["room_rev"] and (
+            not trail or lease.get("member_epoch") != room.member.membership_epoch
+        ))
         or int(body["seq"]) <= lease["seq"]
     ):
         fail("STALE_SESSION", 409)
@@ -434,6 +476,8 @@ def handle(op, request, body, **kwargs):
     if "stamp" in lease and stamp <= lease["stamp"]:
         fail("STALE_SAMPLE", 409)
     end = lease["reply"]["lease_until"]
+    if trail and lease.get("follow_window"):
+        end = trail.expires_at
     if end <= now():
         fail("SESSION_EXPIRED", 409)
     if lease.get("renewable"):
@@ -472,7 +516,11 @@ def handle(op, request, body, **kwargs):
         author = author_for(room, user)
     first_avatar = kind == "avatar" and "stamp" not in lease
     lease["reply"]["lease_until"] = end
-    lease.update(seq=int(body["seq"]), stamp=stamp)
+    # Leases can outlive the server process that created them. Repair only
+    # after an authenticated, fresh update passed the normal session checks.
+    if trail:
+        ensure_map_nonce(lease)
+    lease.update(seq=int(body["seq"]), stamp=stamp, room_rev=room.revision)
     remaining = min(TTL[kind], max(1, ceil((end - now()).total_seconds())))
     CACHE.set("im:lease:" + sid, lease, remaining)
     CACHE.set(owner, sid, remaining)

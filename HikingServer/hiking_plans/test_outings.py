@@ -1,15 +1,21 @@
 from datetime import timedelta
+from django.core.cache import caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.test import TestCase, override_settings
-from map_chat.models import TeamMember
+from map_chat.models import Room, TrailTeam
 from . import test_plans
 from .models import Outing, PlanBlock
 from .outings import today
 
 
-@override_settings(IM_ENABLED=True)
+@override_settings(IM_ENABLED=True, IM_TRAIL_TEAMS=True, IM_TEAM_LIVE=True, IM_TEXT_ENABLED=True)
 class OutingTests(TestCase):
     setUpTestData = classmethod(test_plans.PlanWorkflowTests.setUpTestData.__func__)
-    setUp = test_plans.PlanWorkflowTests.setUp
+    def setUp(self):
+        self.assertIsInstance(caches["map_chat"], LocMemCache)
+        caches["map_chat"].clear()
+        test_plans.PlanWorkflowTests.setUp(self)
+
     write = test_plans.PlanWorkflowTests.write
     get = test_plans.PlanWorkflowTests.get
 
@@ -21,94 +27,100 @@ class OutingTests(TestCase):
     def calendar(self, client):
         return self.get(client, f"outings/calendar/?destination_id={self.place.uuid}&day={today()+timedelta(days=3)}")
 
-    def test_pair(self):
-        self.register(self.host_api)
-        uid = self.register(self.member_api)
-        self.write(self.host_api, "post", "outings/invite/", dict(id=uid, revision=1))
-        inv = self.get(self.member_api, "outings/")["invitations"][0]
-        result = self.write(self.member_api, "post", "outings/accept/", dict(id=inv["id"]))
-        self.assertEqual(Outing.objects.count(), 0)
-        self.assertEqual(TeamMember.objects.filter(room__plan__uuid=result["plan_id"]).count(), 2)
-        self.assertEqual(self.calendar(self.member_api)["days"][0]["count"], 2)
-        self.assertFalse(self.calendar(self.other_api)["teams"])
-        self.get(self.member_api, "plans/"+result["plan_id"]+"/")
-        self.write(self.member_api, "post", "outings/accept/", dict(id=inv["id"]), 409)
-
     def test_private_and_change(self):
         uid = self.register(self.member_api, visible=False)
         self.assertFalse(self.calendar(self.host_api)["people"])
         self.assertEqual(self.calendar(self.public_api)["days"][0]["count"], 1)
-        self.write(self.host_api, "post", "outings/invite/", dict(id=uid, revision=1), 404)
+        self.write(self.host_api, "post", "outings/contact/", dict(id=uid), 404)
         self.register(self.member_api, id=uid, revision=1, day=str(today()+timedelta(days=4)))
         self.assertFalse(self.calendar(self.member_api)["days"])
         self.write(self.host_api, "post", "outings/cancel/", dict(id=uid, revision=2), 404)
         self.write(self.member_api, "post", "outings/cancel/", dict(id=uid, revision=2))
         self.assertFalse(Outing.objects.exists())
 
-    def create_team(self, review):
-        return self.write(self.host_api, "post", "outings/team/", dict(
+    def create_team(self, public=True):
+        return self.write(self.host_api, "post", "map-chat/trail-teams/", dict(
             destination_id=str(self.place.uuid), day=str(today()+timedelta(days=3)), title="一起去徒步",
-            departure="06:30", area="门口", capacity=2, review=review))["plan_id"]
+            meeting="仅限队员", max_people=2, recruiting=public))
 
-    def test_calendar_my_teams_are_personal(self):
-        pid = self.create_team(False)
-        url = f"outings/calendar/?destination_id={self.place.uuid}&day={today()}&days=7"
-        host = self.get(self.host_api, url)["days"][0]
-        self.assertEqual(host["my_teams"], [dict(id=pid, title="一起去徒步", size=1, organizer=True)])
-        for client in (self.public_api, self.other_api):
-            self.assertEqual(self.get(client, url)["days"][0]["my_teams"], [])
-        test_plans.PlanWorkflowTests.apply(self, self.member_api, f"plans/{pid}/", 1)
-        self.assertEqual(self.get(self.member_api, url)["days"][0]["my_teams"],
-                         [dict(id=pid, title="一起去徒步", size=2, organizer=False)])
-
-    def test_auto_join(self):
+    def test_public_listing_same_identity_and_room(self):
         self.register(self.member_api)
-        pid = self.create_team(False)
-        test_plans.PlanWorkflowTests.apply(self, self.member_api, f"plans/{pid}/", 1)
-        result = self.calendar(self.member_api)
-        self.assertEqual(result["days"][0]["count"], 2)
-        self.assertFalse(result["people"])
-        self.assertEqual(result["teams"][0]["application_status"], "accepted")
+        created = self.create_team()
+        pid = created["plan_id"]
+        path = "map-chat/trail-teams/" + pid + "/"
+        before = self.calendar(self.member_api)
+        listing = before["teams"][0]
+        self.assertEqual(listing["id"], pid)
+        self.assertIsNone(listing["departure"])
+        self.assertFalse(listing["member"])
+        self.assertFalse({"room_id", "meeting", "code", "members"} & listing.keys())
+        self.assertEqual(before["days"][0]["count"], 2)
+        self.write(self.member_api, "post", "map-chat/trail-teams/join/", dict(action="apply", plan_id=pid))
+        self.assertTrue(self.calendar(self.member_api)["teams"][0]["pending"])
+        application = self.get(self.host_api, path)["requests"][0]
+        self.write(self.host_api, "post", path, dict(action="approve", target_id=application["id"]))
+        joined = self.calendar(self.member_api)
+        self.assertTrue(joined["teams"][0]["member"])
+        self.assertFalse(joined["people"])
+        self.assertEqual(joined["days"][0]["count"], 2)
+        self.assertEqual(joined["days"][0]["my_teams"][0]["id"], pid)
+        self.assertFalse(self.calendar(self.other_api)["days"][0]["my_teams"])
+        self.assertEqual(self.get(self.member_api, "map-chat/trail-teams/")["items"][0]["room_id"], created["room_id"])
+        self.write(self.host_api, "post", path, dict(action="edit", recruiting=False, destination_id=None))
+        self.assertFalse(self.calendar(self.member_api)["teams"])
+        self.assertEqual(self.get(self.member_api, path)["room_id"], created["room_id"])
+        self.assertEqual(TrailTeam.objects.count(), 1)
+        self.assertEqual(Room.objects.filter(plan__isnull=False).count(), 1)
 
-    def test_team_invite_and_block(self):
-        pid = self.create_team(True)
-        uid = self.register(self.member_api)
-        data = dict(plan_id=pid, id=uid, revision=1)
-        self.write(self.host_api, "post", "outings/invite/", data)
-        inv = self.get(self.member_api, "outings/")["invitations"][0]
-        self.write(self.member_api, "post", "outings/accept/", dict(id=inv["id"]))
-        self.assertEqual(self.calendar(self.member_api)["teams"][0]["seats_remaining"], 0)
+    def test_moving_recruitment_keeps_room_but_closes_stale_requests(self):
+        team = self.create_team()
+        path = "map-chat/trail-teams/" + team["plan_id"] + "/"
+        self.write(self.member_api, "post", "map-chat/trail-teams/join/",
+                   dict(plan_id=team["plan_id"], action="apply"))
+        moved = self.write(self.host_api, "post", path, dict(action="edit", day=str(today()+timedelta(days=5))))
+        self.assertEqual(moved["room_id"], team["room_id"])
+        self.assertFalse(moved["requests"])
+        self.assertFalse(self.calendar(self.member_api)["teams"])
+        url = f"outings/calendar/?destination_id={self.place.uuid}&day={today()+timedelta(days=5)}"
+        self.assertEqual(self.get(self.member_api, url)["teams"][0]["id"], team["plan_id"])
+
+    def test_future_team_survives_previous_recording(self):
+        from uuid import uuid4
+        team = self.create_team()
+        path = "map-chat/trail-teams/" + team["plan_id"] + "/"
+        activity = str(uuid4())
+        for action in ("resume_activity", "finish_activity"):
+            current = self.write(self.host_api, "post", path, dict(action=action, activity_id=activity))
+            self.assertEqual(current["lifecycle"], "active")
+        self.assertEqual(self.calendar(self.member_api)["teams"][0]["id"], team["plan_id"])
+
+    def test_private_teams_do_not_affect_counts(self):
+        self.create_team(False)
+        for api in (self.public_api, self.member_api, self.host_api):
+            self.assertFalse(self.calendar(api)["teams"])
+            self.assertFalse(self.calendar(api)["days"])
+
+    def test_calendar_team_block(self):
+        self.create_team()
         PlanBlock.objects.create(blocker=self.other, blocked=self.host)
         self.assertFalse(self.calendar(self.other_api)["teams"])
 
+    def test_calendar_team_withdraw(self):
+        team = self.create_team()
+        for action in ("apply", "withdraw"):
+            self.write(self.member_api, "post", "map-chat/trail-teams/join/",
+                       dict(plan_id=team["plan_id"], action=action))
+        self.assertFalse(self.calendar(self.member_api)["teams"][0]["pending"])
+        self.assertFalse(self.get(self.host_api, "map-chat/trail-teams/" + team["plan_id"] + "/")["requests"])
+
     def test_decline_and_reschedule_invalidate(self):
         uid = self.register(self.member_api)
-        data = dict(id=uid, revision=1)
-        self.write(self.host_api, "post", "outings/invite/", data)
-        self.write(self.host_api, "post", "outings/invite/", data)
-        items = self.get(self.member_api, "outings/")["invitations"]
-        self.assertEqual(len(items), 1)
-        self.write(self.other_api, "post", "outings/accept/", dict(id=items[0]["id"]), 404)
-        self.write(self.member_api, "post", "outings/decline/", dict(id=items[0]["id"]))
-        self.write(self.member_api, "post", "outings/accept/", dict(id=items[0]["id"]), 409)
-        self.write(self.other_api, "post", "outings/invite/", data)
-        new = self.get(self.member_api, "outings/")["invitations"][0]
+        _, inv = self.direct_invite(self.host_api, uid)
+        self.write(self.member_api, "post", "outings/decline/", dict(id=inv))
+        self.write(self.member_api, "post", "outings/accept/", dict(id=inv), 409)
+        _, new = self.direct_invite(self.other_api, uid)
         self.register(self.member_api, id=uid, revision=1, day=str(today()+timedelta(days=4)))
-        self.write(self.member_api, "post", "outings/accept/", dict(id=new["id"]), 409)
-
-    def test_review_and_last_seat(self):
-        pid = self.create_team(True)
-        uid = self.register(self.member_api)
-        self.write(self.host_api, "post", "outings/invite/", dict(id=uid, revision=1, plan_id=pid))
-        inv = self.get(self.member_api, "outings/")["invitations"][0]
-        path = f"plans/{pid}/"
-        application = test_plans.PlanWorkflowTests.apply(self, self.other_api, path, 1)
-        self.assertEqual(self.calendar(self.host_api)["days"][0]["count"], 2)
-        revision = self.get(self.host_api, path)["revision"]
-        self.write(self.host_api, "post", path+"applications/"+application["application_id"]+"/decision/",
-                   dict(revision=revision, decision="approve"))
-        self.write(self.member_api, "post", "outings/accept/", dict(id=inv["id"]), 409)
-        self.assertEqual(self.calendar(self.host_api)["days"][0]["count"], 3)
+        self.write(self.member_api, "post", "outings/accept/", dict(id=new), 409)
 
     def test_calendar_and_route(self):
         self.register(self.host_api, route_id=str(self.version.uuid))
@@ -122,18 +134,6 @@ class OutingTests(TestCase):
         self.write(self.other_api, "post", "outings/solo/", dict(
             destination_id=str(self.place.uuid), day=day, route_id=str(self.version.uuid)), 404)
 
-    def test_keep_solo_after_leaving(self):
-        pid = self.create_team(False)
-        path = f"plans/{pid}/"
-        test_plans.PlanWorkflowTests.apply(self, self.member_api, path, 1)
-        self.write(self.member_api, "post", path+"my-application/withdraw/", {"keep_solo": True})
-        row = Outing.objects.get(user=self.reader)
-        self.assertFalse(row.visible)
-        self.assertEqual(self.calendar(self.host_api)["days"][0]["count"], 2)
-        self.assertFalse(self.calendar(self.host_api)["people"])
-
-    @override_settings(CACHES={"default": {"BACKEND":"django.core.cache.backends.locmem.LocMemCache"},
-                               "map_chat": {"BACKEND":"django.core.cache.backends.locmem.LocMemCache"}})
     def test_chat_requires_current_visibility(self):
         uid = self.register(self.member_api)
         token = self.write(self.host_api, "post", "outings/contact/", dict(id=uid))["token"]
@@ -147,7 +147,7 @@ class OutingTests(TestCase):
         own = self.register(self.host_api)
         uid = self.register(self.member_api)
         for action in ("revoke", "cancel"):
-            self.write(self.host_api, "post", "outings/invite/", dict(id=uid, revision=1))
+            self.direct_invite(self.host_api, uid)
             inv = self.get(self.member_api, "outings/")["invitations"][0]
             data = dict(id=inv["id"]) if action == "revoke" else dict(id=own, revision=1)
             self.write(self.host_api, "post", f"outings/{action}/", data)
@@ -219,7 +219,7 @@ class OutingTests(TestCase):
         history = self.get(self.host_api, f"map-chat/rooms/{room}/messages/?limit=50")
         self.assertTrue(history["items"][0]["outing"])
         self.assertEqual(history["items"][0]["id"], invite)
-        self.assertIn("已组成两人小队", history["items"][0]["body"])
+        self.assertIn("已确认同行", history["items"][0]["body"])
         revision = history["visibility_revision"]
         events = self.get(self.host_api, f"map-chat/rooms/{room}/events/?after=1&visibility_revision={revision}")
         self.assertEqual(events["events"][-1]["kind"], "message.updated")

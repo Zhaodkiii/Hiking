@@ -1,53 +1,5 @@
 import SwiftUI
 
-struct RecordingLiveEntry: View {
-    @Bindable var live: RecordingLiveSession
-
-    var body: some View {
-        if live.joined {
-            Menu {
-                Button("现场人员 · \(live.people.count)", systemImage: "person.2") {
-                    live.showPeople(live.people)
-                }
-                .disabled(live.people.isEmpty)
-                Button("换地点", systemImage: "arrow.left.arrow.right") { live.choosing = true }
-                Button("退出现场", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    if live.sharing.request != nil || live.hasUnsentPhoto { live.confirmingExit = true }
-                    else { live.leave() }
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Circle().fill(live.connectionDelayed || live.room == nil ? Color.orange : Color.green)
-                        .frame(width: 8, height: 8)
-                    VStack(spacing: 1) {
-                        Text(live.title).font(.subheadline.bold()).lineLimit(1)
-                        if live.connectionDelayed || live.room == nil {
-                            Text("现场更新延迟").font(.caption2)
-                        } else {
-                            Text("\(live.people.count) 人共享位置").font(.caption2)
-                        }
-                    }
-                    Image(systemName: "chevron.down").font(.caption.bold())
-                }
-                .padding(.horizontal, 14).frame(minHeight: 44)
-                .glassEffect(.regular.interactive(), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("recording.live.place")
-        } else {
-            Button { live.choosing = true } label: {
-                Label("附近现场", systemImage: "person.2.wave.2")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Capsule())
-                    .glassEffect(.regular.interactive(), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("recording.live.nearby")
-        }
-    }
-}
-
 struct RecordingLiveShareToggle: View {
     let live: RecordingLiveSession
     @EnvironmentObject private var recording: HikingRecordingSession
@@ -68,16 +20,21 @@ struct RecordingLiveInput: View {
             let controls = LiveMapChatControls(showDanmaku: $live.commentsEnabled, composing: $live.composing,
                                                roomID: room.id, open: openChat, recording: true)
             VStack(alignment: .leading, spacing: 8) {
-                LiveMapComments(enabled: live.commentsEnabled, composing: live.composing, open: openChat,
-                                inset: 0, session: live.session, suspended: hideComments, recording: recording,
-                                inspect: { live.member = $0 })
-                if room.chatAllowsSend {
+                if live.expandedComments || live.inputOpen {
+                    LiveMapComments(enabled: live.commentsEnabled, composing: live.composing, open: openChat,
+                                    inset: 0, session: live.session, suspended: hideComments, recording: recording,
+                                    collapse: live.inputOpen ? nil : { live.expandedComments = false },
+                                    inspect: { live.member = $0 })
+                } else if live.commentsEnabled && !hideComments {
+                    RecordingLatestComment(live: live, room: room, recording: recording)
+                }
+                if live.inputOpen && room.chatAllowsSend {
                     ChatComposer(room: room, sharing: live.sharing, reply: Binding(
                         get: { live.session.draftReply?.roomId == room.id ? live.session.draftReply : nil },
                         set: { live.session.draftReply = $0 }
                     ), mention: $live.mention,
-                                 mapControls: controls) { live.composing = false }
-                } else {
+                                 mapControls: controls) { live.composing = false; live.inputOpen = false }
+                } else if !room.chatAllowsSend {
                     HStack {
                         Text(room.chatRestriction)
                             .font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
@@ -87,14 +44,22 @@ struct RecordingLiveInput: View {
                 }
             }
             .id(room.id)
+            .onChange(of: live.composing) { _, editing in
+                if !editing && !live.hasUnsentPhoto { live.inputOpen = false }
+            }
+            .onChange(of: live.mention) { if live.mention != nil { live.inputOpen = true } }
+            .onChange(of: live.hasUnsentPhoto) { _, hasPhoto in
+                if !hasPhoto && !live.composing { live.inputOpen = false }
+            }
         } else if live.joined {
-            Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") { live.choosing = true }
+            Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") { live.select(live.activeTeam ? .team : .place, runtime: runtime) }
                 .buttonStyle(.glass)
         }
     }
 
     private func openChat() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        live.inputOpen = false
         live.showingChat = true
     }
 }
@@ -134,7 +99,7 @@ struct RecordingLiveChatStatus: View {
 
 extension View {
     func recordingLive(_ live: RecordingLiveSession) -> some View {
-        modifier(RecordingLiveHost(live: live))
+        modifier(RecordingLiveHost(live: live)).modifier(RecordingTeamHost(live: live))
     }
 }
 
@@ -227,10 +192,10 @@ private struct RecordingLiveHost: ViewModifier {
                     }
                 }
             }
-            .onChange(of: runtime.destinationAPI.accountID) { live.leave() }
+            .onChange(of: runtime.destinationAPI.accountID) { live.endSession() }
             .onChange(of: recording.phase) { _, phase in
-                if phase != .recording { live.sharing.stop() }
-                if phase == .ready { live.leave() }
+                if phase != .recording { live.sharing.stop(); live.team.stopSharing() }
+                if phase == .ready { live.endSession() }
             }
             .onChange(of: recording.location) { _, fix in
                 guard let fix, live.sharing.request != nil, let geometry = live.sharing.geometry,
@@ -242,14 +207,45 @@ private struct RecordingLiveHost: ViewModifier {
                 }
             }
             .onChange(of: recording.mapAuthorization) { _, value in
-                if value == .restricted || value == .denied { live.sharing.stop() }
+                if value == .restricted || value == .denied { live.sharing.stop(); live.team.stopSharing() }
             }
             .onChange(of: scene) { _, value in if value == .background { live.suspend() } }
             .onDisappear {
-                if !live.showingChat && live.privateRoom == nil && !live.session.viewingImage { live.leave() }
+                if !live.showingChat && live.privateRoom == nil && !live.session.viewingImage { live.disableInteraction() }
             }
             .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? -1)-\(scene == .background)") {
-                if scene != .background, live.joined { await live.monitor() }
+                if scene != .background, live.joined, !live.activeTeam { await live.monitor() }
             }
+    }
+}
+
+private struct RecordingLatestComment: View {
+    let live: RecordingLiveSession
+    let room: ChatRoom
+    let recording: HikingRecordingSession
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var hiddenKey: String?
+
+    var body: some View {
+        let last = runtime.messages.last { $0.roomId == room.id && !["revoked", "withdrawn"].contains($0.kind) }
+        Group {
+            if let last, last.liveKey != hiddenKey || last.clientMessageId.flatMap({ runtime.pending[$0] }) != nil {
+                LiveCommentRow(message: last, inspect: { live.member = $0 }, show: { live.expandedComments = true })
+                    .id(last.liveKey)
+                    .frame(maxWidth: 290, alignment: .leading)
+                    .environment(\.chatImageSession, live.session)
+                    .environment(\.chatImageRecording, recording)
+                    .environment(\.chatImageSharing, live.sharing)
+                    .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduced ? nil : .easeOut(duration: 0.2), value: last?.liveKey)
+        .task(id: last?.liveKey) {
+            guard let last else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            withAnimation(reduced ? nil : .easeOut(duration: 0.2)) { hiddenKey = last.liveKey }
+        }
     }
 }

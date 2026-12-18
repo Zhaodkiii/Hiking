@@ -1,5 +1,5 @@
 /* Privacy permission usage descriptions */
-"NSCameraUsageDescription" = "Use the camera to take photos and videos, including photos you pin to your hike.";
+"NSCameraUsageDescription" = "Scan a team QR code, take photos and videos, or pin photos to your hike.";
 "NSMicrophoneUsageDescription" = "Allow microphone access to record videos with sound.";
 "NSPhotoLibraryUsageDescription" = "Allow photo library access to choose photos and videos for preview and editing.";
 "NSPhotoLibraryAddUsageDescription" = "Allow saving to Photos so captured and edited media can be stored on this device.";

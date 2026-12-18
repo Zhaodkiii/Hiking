@@ -551,3 +551,31 @@ class Audit(models.Model):
             models.Index(fields=["subject_uuid", "id"]),
             models.Index(fields=["request_id"]),
         ]
+
+
+class TrailTeam(models.Model):
+    """Optional schedule and live state for the same team shown on the map and calendar."""
+    plan = models.OneToOneField("hiking_plans.Plan", on_delete=models.CASCADE, related_name="trail_session")
+    day = models.DateField(null=True)
+    departure = models.TimeField(null=True)
+    expires_at = models.DateTimeField(db_index=True)
+    code = models.CharField(max_length=6, null=True, unique=True)
+    code_expires_at = models.DateTimeField(null=True)
+    transfer_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    route_revision = models.PositiveIntegerField(default=0)
+    adopted = models.JSONField(default=list)
+    attendance = models.JSONField(default=dict)
+    map_consent = models.UUIDField(null=True, db_index=True)
+
+
+class TrailRequest(models.Model):
+    via_map = models.BooleanField(default=False)
+    public = models.BooleanField(default=False)
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    team = models.ForeignKey(TrailTeam, on_delete=models.CASCADE, related_name="applications")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    state = models.CharField(max_length=16, default="pending")
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        unique_together = [["team", "user"]]

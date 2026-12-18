@@ -32,8 +32,6 @@ class Plan(models.Model):
     intro = models.CharField(max_length=1000, default="", blank=True)
     visibility = models.CharField(max_length=10, choices=Visibility.choices, default=Visibility.PRIVATE)
     lifecycle = models.CharField(max_length=10, choices=Lifecycle.choices, default=Lifecycle.DRAFT)
-    calendar_team = models.BooleanField(default=False)
-    auto_accept = models.BooleanField(default=False)
     join_state = models.CharField(max_length=8, choices=JoinState.choices, default=JoinState.LOCKED)
     revision = models.PositiveBigIntegerField(default=1)
     itinerary_revision = models.PositiveBigIntegerField(default=1)
@@ -180,8 +178,6 @@ class OutingInvite(models.Model):
     day = models.DateField()
     departure = models.TimeField(null=True)
     room = models.ForeignKey("map_chat.Room", null=True, on_delete=models.CASCADE)
-    plan = models.ForeignKey(Plan, null=True, on_delete=models.CASCADE)
-    itinerary_revision = models.PositiveBigIntegerField(null=True)
     state = models.CharField(max_length=12, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
 

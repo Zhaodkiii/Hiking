@@ -61,7 +61,13 @@ nonisolated struct OutingPerson: Codable, Identifiable, Hashable, Sendable {
 struct OutingData: Decodable {
     struct Route: Decodable, Identifiable { let id, title: String }
     let days: [OutingDay]
-    let teams: [HikingPlan]
+    struct Listing: Decodable, Identifiable {
+        let id, title: String
+        let departure, routeTitle: String?
+        let size, capacity: Int
+        let member, pending: Bool
+    }
+    let teams: [Listing]
     let people: [OutingPerson]
     let routes: [Route]
 }
@@ -70,8 +76,6 @@ struct OutingInbox: Decodable {
     struct Invitation: Decodable, Identifiable {
         let id, title, name, day, destination, state: String
         let roomId, departure: String?
-        let route, planId, area: String?
-        let pair: Bool?
         let incoming: Bool
     }
     let people: [OutingPerson]
@@ -88,18 +92,11 @@ struct OutingRequest: Encodable, Equatable {
     var note: String?
     var visible: Bool?
     var invites: Bool?
-    var title: String?
-    var area: String?
-    var capacity: Int?
-    var listed: Bool?
-    var review: Bool?
-    var hours: Int?
-    var planId: String?
     var roomId: String?
 }
 
 struct OutingResult: Decodable {
-    let planId, token, id: String?
+    let token, id: String?
 }
 
 extension DestinationAPI {
@@ -122,7 +119,7 @@ extension DestinationAPI {
 func outingError(_ error: Error) -> String {
     if case DestinationAPIError.http(let status, let message) = error {
         switch message {
-        case "ALREADY_IN_TEAM": return "这一天已有队伍，请先查看我的计划。"
+        case "ALREADY_IN_TEAM": return "这一天已有队伍，请先查看当天同行。"
         case "STRANGER_LIMIT_REACHED": return "陌生人消息额度已用完，请先加为好友。"
         case "CONTACT_UNAVAILABLE": return "对方目前无法接收邀请。"
         case "DATE_RANGE": return "请选择今天起一年内的日期。"

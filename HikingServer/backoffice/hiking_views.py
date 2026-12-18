@@ -124,7 +124,6 @@ class HikingPublicPlans(ManagementJSONView):
         now = timezone.now()
         plans = public_plans(now).filter(
             destination__in=authorized_places(request.user).filter(status="published"),
-            calendar_team=False,
         )
         if filters.get("upcoming"):
             plans = plans.filter(starts_at__lt=now + timedelta(days=filters["upcoming"]))
@@ -168,7 +167,7 @@ class HikingWorkbench(ManagementJSONView):
             data["publication_reviews"] = jobs.count()
         if allowed("hiking:outings:view"):
             data["upcoming_plans"] = public_plans(now).filter(
-                destination__in=places.filter(status="published"), calendar_team=False,
+                destination__in=places.filter(status="published"),
                 starts_at__lt=now + timedelta(days=7),
             ).count()
         return success_response(data)

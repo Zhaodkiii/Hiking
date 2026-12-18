@@ -1,0 +1,212 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import TestCase
+from django.utils.timezone import now
+
+from hiking_routes.models import Route, RouteVersion
+
+from .discovery import expire_consents
+from .models import Block, TrailTeam
+from .sharing import CACHE
+from .test_chat import Base, uid
+
+ROOT = "trail-teams/"
+NEAR = ROOT + "nearby/?lat=27.45&lon=114.14"
+
+
+class DiscoveryTests(Base, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.team = self.call(ROOT, dict(title="日出队"))
+        self.pid = self.team["plan_id"]
+        self.detail = ROOT + self.pid + "/"
+        self.join = dict(plan_id=self.pid, via_map=True, action="apply")
+        self.show = dict(action="map_visibility", map_visible=True)
+
+    def share(self):
+        path = "teams/" + self.pid + "/live/"
+        rev = self.call(self.detail)["member_revision"]
+        lease = self.call(
+            path,
+            dict(
+                takeover=True,
+                policy_version=1,
+                client_session_id=uid(),
+                member_revision=rev,
+                itinerary_revision=1,
+            ),
+        )
+        url = path + lease["session_id"] + "/"
+        self.call(
+            url,
+            dict(
+                generation=lease["generation"],
+                seq="1",
+                sampled_at=now().isoformat(),
+                member_revision=rev,
+                point=dict(lon=114.142, lat=27.452),
+                accuracy_m=8,
+            ),
+            method="put",
+        )
+        return url
+
+    def test_existing_lease_recovers_after_server_upgrade_without_publishing(self):
+        url = self.share()
+        key = "im:lease:" + url.split("/")[-2]
+        lease = CACHE.get(key)
+        lease.pop("map_nonce")
+        CACHE.set(key, lease, 120)
+        self.call(self.detail, self.show, status=409)
+        revision = self.call(self.detail)["member_revision"]
+
+        def update(seq):
+            self.call(
+                url,
+                dict(
+                    generation=lease["reply"]["generation"],
+                    seq=str(seq),
+                    sampled_at=now().isoformat(),
+                    member_revision=revision,
+                    point=dict(lon=114.142, lat=27.452),
+                    accuracy_m=8,
+                ),
+                method="put",
+            )
+
+        update(2)
+        self.assertFalse(self.call(self.detail)["map_enabled"])
+        self.assertTrue(self.call(self.detail, self.show)["map_visible"])
+        update(3)
+        self.assertTrue(self.call(self.detail)["map_visible"])
+        self.call(url, method="delete")
+        self.assertFalse(self.call(self.detail)["map_enabled"])
+
+    def test_visibility_private_team_application_withdraw_and_approval(self):
+        self.assertFalse(self.team["map_visible"])
+        self.call(self.detail, self.show, status=409)
+        self.share()
+        self.login(self.b)
+        self.assertEqual(self.call(NEAR)["items"], [])
+        self.call(ROOT + "join/", self.join, status=404)
+        self.login(self.a)
+        self.assertTrue(self.call(self.detail, self.show)["map_visible"])
+        self.assertFalse(self.call(NEAR)["items"])
+        self.login(self.b)
+        item = self.call(NEAR)["items"][0]
+        self.assertEqual(
+            set(item),
+            set("plan_id title leader_name count max_people lon lat sampled_at expires_at pending".split()),
+        )
+        self.assertNotEqual(item["lat"], 27.452)
+        self.assertNotEqual(item["lon"], 114.142)
+        self.assertEqual(item, self.call(NEAR)["items"][0])
+        self.assertFalse(self.call(ROOT + "nearby/?lat=28.1&lon=114.14")["items"])
+        self.call(ROOT + "join/", dict(plan_id=self.pid, action="apply"), status=404)
+        self.call(ROOT + "join/", dict(code=self.team["code"], action="apply", via_map=True), status=400)
+        self.assertEqual(self.call(ROOT + "join/", self.join)["status"], "pending")
+        self.assertTrue(self.call(NEAR)["items"][0]["pending"])
+        self.assertEqual(self.call(ROOT + "join/", dict(self.join, action="withdraw"))["status"], "available")
+        self.call(ROOT + "join/", self.join)
+        self.call(self.detail, status=403)
+        self.login(self.a)
+        req = self.call(self.detail, dict(action="revoke_code"))["requests"][0]
+        self.call(self.detail, dict(action="approve", target_id=req["id"]))
+        self.login(self.b)
+        self.assertEqual(self.call(ROOT + "join/", dict(self.join, action="status"))["status"], "member")
+        self.assertEqual(self.call(self.detail)["room_id"], self.team["room_id"])
+        self.call(self.detail, self.show, status=403)
+        self.assertFalse(self.call(NEAR)["items"])
+
+    def test_offline_reset_and_no_stale_approval(self):
+        url = self.share()
+        self.call(self.detail, self.show)
+        self.login(self.b)
+        self.call(ROOT + "join/", self.join)
+        self.login(self.a)
+        req = self.call(self.detail)["requests"][0]
+        with patch("map_chat.discovery.now", return_value=now() + timedelta(seconds=121)):
+            self.assertFalse(self.call(self.detail)["map_visible"])
+            self.call(self.detail, dict(action="approve", target_id=req["id"]), status=409)
+            self.login(self.b)
+            self.assertEqual(self.call(NEAR)["items"], [])
+            self.call(ROOT + "join/", self.join, status=404)
+        self.login(self.a)
+        self.call(url, method="delete")
+        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.share()
+        self.assertFalse(self.call(self.detail)["map_visible"])
+        self.assertFalse(self.call(self.detail, self.show)["requests"])
+        self.call(self.detail, dict(action="approve", target_id=req["id"]), status=409)
+        self.call(self.detail, dict(self.show, map_visible=False))
+        self.login(self.b)
+        self.call(ROOT + "join/", self.join, status=404)
+
+    def test_blocked_or_invalid_search_and_takeover(self):
+        self.share()
+        self.call(self.detail, self.show)
+        self.login(self.b)
+        for query in ["lat=nan&lon=1", "lat=91&lon=1", "lat=31", "lat=1&lon=181", "lat=1&lat=2&lon=1"]:
+            self.call(ROOT + "nearby/?" + query, status=400)
+        Block.objects.create(actor=self.a, target=self.b)
+        self.assertFalse(self.call(NEAR)["items"])
+        self.call(ROOT + "join/", self.join, status=403)
+        self.login(self.a)
+        expire_consents()
+        self.assertIsNotNone(TrailTeam.objects.get().map_consent)
+        self.share()
+        self.assertFalse(self.call(self.detail)["map_visible"])
+        expire_consents()
+        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.call(self.detail, self.show)
+        self.call(self.detail, dict(action="end"))
+        self.assertIsNone(TrailTeam.objects.get().map_consent)
+
+    def test_transfer_clears_map_consent(self):
+        self.login(self.b)
+        self.call(ROOT + "join/", dict(code=self.team["code"], action="apply"))
+        self.login(self.a)
+        req = self.call(self.detail)["requests"][0]
+        result = self.call(self.detail, dict(action="approve", target_id=req["id"]))
+        target = next(m for m in result["members"] if m["role"] == "member")
+        self.share()
+        self.call(self.detail, self.show)
+        self.call(self.detail, dict(action="transfer", target_id=target["id"]))
+        self.login(self.b)
+        self.assertFalse(self.call(self.detail, dict(action="accept_transfer"))["map_visible"])
+        self.assertIsNone(TrailTeam.objects.get().map_consent)
+
+    def test_partial_route_and_hidden_or_empty_geometry(self):
+        route = Route.objects.create(destination=self.dest, status="published")
+
+        def version(number, segments):
+            v = RouteVersion.objects.create(
+                route=route,
+                title="分段",
+                version_no=number,
+                coverage="partial",
+                primary_destination=self.dest,
+                distance_m=1200,
+                geometry=dict(type="MultiLineString", coordinates=segments),
+            )
+            route.published_version = v
+            route.save()
+            return str(v.uuid)
+
+        for i, parts in enumerate([[], [[[110, 30]]], [[[110, 30], [110, 30]]]]):
+            self.call(ROOT, dict(route_version_id=version(i + 1, parts)), status=409)
+        vid = version(4, [[[110, 30], [110, 31]], [[111, 30], [111, 31]]])
+        self.assertEqual(self.call(ROOT, dict(route_version_id=vid))["route_version_id"], vid)
+        body = dict(action="publish", route_version_id=vid, route_revision=0)
+        self.assertEqual(self.call(self.detail, body)["route_title"], "分段")
+        self.share()
+        self.call(self.detail, self.show)
+        self.login(self.b)
+        self.assertEqual(self.call(NEAR)["items"][0]["route_title"], "分段")
+        route.status = "hidden"
+        route.save()
+        self.assertNotIn("route_title", self.call(NEAR)["items"][0])
+        self.login(self.a)
+        self.assertNotIn("route_version_id", self.call(self.detail))
+        self.call(self.detail, dict(body, route_revision=1), status=409)

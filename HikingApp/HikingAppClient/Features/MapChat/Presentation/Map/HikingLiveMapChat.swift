@@ -136,6 +136,7 @@ struct LiveMapComments: View {
     let session: ConversationSession
     var suspended = false
     var recording: HikingRecordingSession?
+    var collapse: (() -> Void)? = nil
     let inspect: (ChatAuthor) -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -157,8 +158,13 @@ struct LiveMapComments: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             if enabled && !feed.rows.isEmpty {
+                if !suspended, let collapse {
+                    Button("收起弹幕", systemImage: "chevron.down", action: collapse)
+                        .buttonStyle(.glass).controlSize(.small)
+                        .accessibilityIdentifier("recording.collapseComments")
+                }
                 list
                     .frame(height: height)
                     .frame(height: suspended ? 0 : nil, alignment: .bottom)
@@ -264,7 +270,7 @@ struct LiveMapComments: View {
     }
 }
 
-private struct LiveCommentRow: View {
+struct LiveCommentRow: View {
     let message: ChatMessage
     let inspect: (ChatAuthor) -> Void
     let show: () -> Void

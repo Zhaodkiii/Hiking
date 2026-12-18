@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import math
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -63,6 +64,13 @@ def parse(request, definition, params):
                     and len(value) < 20
                 ):
                     value = int(value)
+                if schema.get("type") == "number":
+                    try:
+                        value = float(value)
+                    except ValueError:
+                        fail("INVALID_ARGUMENT")
+                    if not math.isfinite(value):
+                        fail("INVALID_ARGUMENT")
                 if schema.get("type") == "boolean":
                     value = {"true": True, "false": False}.get(value, value)
                 arguments[key] = value
@@ -80,6 +88,9 @@ def parse(request, definition, params):
 
 
 def dispatch_operation(op, request, body, **params):
+    if op.startswith("trail"):
+        from .trail import handle
+        return handle(op, request, body, **params)
     if op == "avatarLinks":
         from .social import avatar_links
         return avatar_links(request.user, params["room_id"], body)
@@ -132,6 +143,7 @@ def run(op, request, body, **params):
     if (
         request.method == "GET"
         or not key
+        or (op == "trailJoin" and body["action"] in ("preview", "status"))
         or op in {"ticket", "previewLocation", "getLink", "batchLinks", "avatarLinks", "previewRoom"}
     ):
         return dispatch_operation(op, request, body, **params)
@@ -245,7 +257,7 @@ class Endpoint(APIView):
                 fail("FORMAL_ACCOUNT_REQUIRED", 403)
         if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
             fail("PAYLOAD_TOO_LARGE", 413)
-        if op in {"avatarLinks", "send", "ticket", "allocateMedia", "requestFriend", "report", "card", "direct"}:
+        if op in {"trailNearby", "avatarLinks", "send", "ticket", "allocateMedia", "requestFriend", "report", "card", "direct"}:
             cache = caches["map_chat"]
             key = f"rate:{op}:{request.user.pk}:{int(now().timestamp())//60}"
             cache.add(key, 0, timeout=90)

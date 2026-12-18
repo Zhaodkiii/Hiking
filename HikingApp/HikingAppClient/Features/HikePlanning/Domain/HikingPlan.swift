@@ -45,8 +45,6 @@ struct HikingPlan: Codable, Identifiable {
     let homeAttention: String?
     let homeNoticeId: String?
     @HikingPlanDate var actionDueAt: Date?
-    var autoAccept: Bool? = nil
-    var calendarTeam: Bool? = nil
     let allowedActions: [String]
     @HikingPlanDate var createdAt: Date?
     @HikingPlanDate var updatedAt: Date?

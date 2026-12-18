@@ -124,7 +124,7 @@ python manage.py test --settings=hiking_server.test_settings
 ```
 
 - 临时 MySQL 8.1.0 仅监听 Unix socket，map_chat 从零迁移 27 张表、回退到 zero、重建 0001 均成功。单独的 Redis 8.6.1 实例关闭 TCP、AOF 与快照。结合 MySQL、Redis、Uvicorn 随机回环端口和合成 JWT，实际完成 HTTP 取票、WS 鉴权订阅、另一账号 HTTP 发布和收件人实时接收，确认不泄漏发送端 client_message_id。
-- [im_loadcheck](management/commands/im_loadcheck.py) 使用 Django APIClient 与正式 ORM，跳过 JWT 和外部网络。仅在专用临时配置中运行，配置需继承测试设置，使用全新 MySQL Unix socket 库 im_check、真实迁移、ALLOWED_HOSTS 含 testserver、隔离 Redis，设置 IM_ALLOW_BENCHMARK=True。先执行 `manage.py migrate map_chat` 和 `manage.py migrate accounts`。然后运行 `python manage.py im_loadcheck --settings=<临时设置模块>`。脚本会写入合成样本，不清理原数据库。
+- [im_loadcheck](management/commands/im_loadcheck.py) 使用 Django APIClient 与正式 ORM，跳过 JWT 和外部网络。仅在专用临时配置中运行，配置需继承测试设置，使用全新 MySQL Unix socket 库 im_check、真实迁移、ALLOWED_HOSTS 含 testserver、隔离 Redis，设置 IM_ALLOW_BENCHMARK=True。先执行 `manage.py migrate` 和 `manage.py migrate accounts`。然后运行 `python manage.py im_loadcheck --settings=<临时设置模块>`。脚本会写入合成样本，不清理原数据库。
 - 初次联合并发发现 MySQL 同键唯一冲突后的回执锁升级死锁。已将已提交回执改为不可变读取，复测三轮每轮 148 次请求。下表记录三轮 p95 范围。短时样本不能外推为线上容量。
 
 | 场景 | 每轮线程与请求 | p95 毫秒 | 每轮结果 |
@@ -138,3 +138,31 @@ python manage.py test --settings=hiking_server.test_settings
 部署配置只做本地静态解析和服务端回环验证。没有修改实际环境、启动生产容器、加载 Nginx 或发送真实推送。
 
 最终服务端回归共 310 项，305 项通过。聊天模块 22 项均通过，使用隔离 Redis 复测也全部通过。全仓未通过的 5 项在初始提交 94761af 的副本使用相同设备登录配置时也出现，涉及 accounts.tests_access_deny 的 4 个断言和 common.tests_travel_cleanup 中旧 AI 路由的解析。检查迁移未出现模型漂移。临时数据库与缓存实例均已关闭。
+
+## HK-27 途中组队
+
+- 迁移 `.venv/bin/python manage.py migrate` 后再切换 Web、ASGI、Worker、Beat 进程。每支队伍只有一个 Plan、一份 Participant 成员关系和一个群聊房间。TrailTeam 记录该队伍的日程、位置共享有效期和跟线状态。日历和地图使用同一个 plan_id。
+- 既有总开关 `IM_ENABLED`、文字权限 `IM_TEXT_ENABLED` 与 `IM_TEAM_LIVE` 分别控制聊天、文字及位置。新增 `IM_TRAIL_TEAMS` 和 `IM_TRAIL_ROUTES` 默认 1，分别允许途中组队和推荐线路。关闭组队时保留离队、结束和撤销队伍码的能力。继续运行已有 im-maintain，回收过期队伍。时间到期后即使定时任务未执行，也会阻止新发言和位置查询。读图和上传仍依赖独立的图片开关。
+- 契约见 [OpenAPI](openapi.json) 的 `trail-teams/`。GET 仅列出已参与的有效队伍。POST 空对象即可创建，默认私密、20 人、有效期 24 小时。可选地点、出发日期、时间、集合点、人数上限（2–20 人）和公开线路版本。队长可用 edit 修改资料，字段省略保持原值，选填项传 null 清空。日期使用上海时区，选定日期后有效期至少覆盖当日，手动续期加 24 小时。未定日期及未来日期都能立即聊天和共享。请求写操作使用唯一 Idempotency-Key，重试复用原键。
+- 公开招募需地点和日期。在 `trail-teams/join/` 使用公开队伍 plan_id 或六位 code，两者只能传一个。先 preview 再 apply，status 查看结果，withdraw 撤回。两种入口共用同一条申请和成员权限。队长刷新或撤销六位码时只作废凭该码提交的待审申请，关闭招募时仅撤销待审公开申请。详情接口可见成员、转让和线路状态，队长额外可见未过期的邀请与申请。操作目标使用房间公开作者 UUID 或申请 UUID。发布、撤销、采用只接受当前 route_revision，线路须为公开现行版本，完整线路和分段线路均需有可用轨迹且不属于演示数据。私有本地 GPX 不上传。
+- 标记与聊天使用原 `teams/{plan_id}/`、`rooms/{room_id}/` 契约。新客户端无需传共享时长。成员变更后客户端先获取新 member_revision 再更新位置。退出重入必须领新租约。点位仅存在于短期缓存。iOS 切换频道不应转移共享授权。六位码、签名、位置点和用户正文均不应出现在业务日志中。
+- 隔离测试使用 `.venv/bin/python manage.py test map_chat hiking_plans --settings=hiking_server.test_settings`。上线前单独复测 MySQL 并发最后名额、Redis 回收和真机后台续约。
+- 每名队员使用本人的记录 UUID 作为 `activity_id`。进入队伍时发送 `resume_activity`，个人记录结束发送 `finish_activity`。上次活动迟到请求返回 409 ACTIVITY_CHANGED。单人结束会停止其共享，所有仍在队内的成员均明确结束后才关闭房间；退出和移除也会重新计算。无报告、锁屏、失联和暂停均不视为结束。统一队伍依赖 map_chat 0004。
+
+### 地图公开队伍
+
+- 执行 map_chat 0005 迁移。队长有有效队内共享位置时，向 `trail-teams/{plan_id}/` 发送 `{"action":"map_visibility","map_visible":true}`，传 false 随时关闭。默认关闭，独立于日历招募。位置只保留在共享缓存中，数据库只保存独立随机授权标识。停止共享、退出记录、结束队伍和转让队长会撤销授权。失联最迟 120 秒后从地图消失。重开共享须主动重新公开。
+- 正式账号调用 `GET trail-teams/nearby/?lat=27.45&lon=114.14` 获取约 5 公里内最近的 100 支公开队伍。约 278 米网格中心用于排序、范围判定和展示。结果不包含已加入队伍及互相屏蔽的队长，客户端不应缓存过期标记。网关日志应屏蔽经纬度查询参数。
+- 向 `trail-teams/join/` 发送 plan_id、via_map=true 和 action。预览、申请、查看和撤回分别用 preview、apply、status、withdraw。申请须队长批准，未公开时不能凭 ID 加入。三种渠道共用每人每队一条申请，先提交的有效申请保留其来源。地图授权撤销时单独清理地图申请，失效时禁止审批。
+
+### HK-27 本地模拟器联调
+
+在 HikingServer 根目录执行以下命令。默认端口为 18947，若已占用可替换为其他非特权端口。
+
+```sh
+.venv/bin/python scripts/run_trail_local.py --port 18947
+```
+
+脚本固定监听 127.0.0.1，每次在系统临时目录下新建 `hiking-hk27-随机值/`。控制台仅打印文件路径。测试包从该目录的 `info` 读取 JSON，使用 `base_url`、`account`、`plan`、`room`、`place`、`destination`、`route` 分别作为 API 地址、当前账号、队伍计划、队内聊天房间、地点聊天房间、地点和线路版本 ID。使用同目录 `token` 的内容作为山行的 Bearer 凭据，`peer-token` 对应小溪（`peer_account`），五小时有效，每次重启重新读取。不要将 token 写入项目、截图或日志。
+
+iPhone 18 Pro 模拟定位设为 27.450, 114.140。默认测试账号山行是云海小队的队员，小溪为队长，阿远为另一名队员。默认不公开，两个账号可直接在今天登记单人同行。添加 `--recruiting` 时队伍在武功山当天日历公开招募，此时请改用明天测试单人同行。两名模拟队友每 10 秒更新位置。另有地图公开的「金顶日出队」，队长林间的账号与队伍标识对应 `info.nearby_account` 和 `info.nearby_plan`，可用 `nearby-token` 审批。传入 `--leader` 则山行为队长，便于验收发线和审批。模拟地点武功山及环线坐标仅用于测试，不能用于实际导航。脚本强制使用全新临时 SQLite、内存缓存和测试数据，关闭发图、头像读取与真实网络外连。支持现场和队内文字、定位与跟线。按 Ctrl+C 关闭并自动清除临时数据库、凭据和会话。执行 `.venv/bin/python scripts/verify_map_chat.py` 核对 OpenAPI 副本与接口覆盖情况。

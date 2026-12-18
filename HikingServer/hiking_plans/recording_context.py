@@ -6,7 +6,7 @@ from .models import Participant, Plan
 
 
 def valid_plan_context(owner, plan_uuid, version_uuid, started_at):
-    plan = Plan.objects.filter(uuid=plan_uuid, published_at__isnull=False).select_related("route_version").first()
+    plan = Plan.objects.filter(trail_session__isnull=True, uuid=plan_uuid, published_at__isnull=False).select_related("route_version").first()
     if plan is None or (plan.cancelled_at and started_at >= plan.cancelled_at):
         return False
     if plan.organizer_id != owner.pk:

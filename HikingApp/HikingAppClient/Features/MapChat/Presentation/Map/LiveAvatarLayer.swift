@@ -44,7 +44,7 @@ final class LiveAvatarView: MKAnnotationView {
 
     func bind(_ person: LivePerson, now: Date, load: @escaping Loader) {
         clusteringIdentifier = "im.live.people"
-        displayPriority = .defaultHigh
+        displayPriority = .required
         collisionMode = .rectangle
         canShowCallout = false
         isAccessibilityElement = true

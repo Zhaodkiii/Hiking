@@ -3,7 +3,7 @@ import CoreLocation
 import MapKit
 
 private enum RecordingSheet: String, Identifiable {
-    case teamChat, activity, gps, history, routes, referenceDetail, conditions
+    case activity, gps, history, routes, referenceDetail, conditions
     var id: Self { self }
 }
 
@@ -58,11 +58,12 @@ struct HikingRecordingView: View {
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     @State private var detent = middle
+    @State private var openTeamAfterDrawer = false
     @State private var drawerOpen = false
     @State private var closing = false
     @State private var confirmClosePhoto = false
     @Environment(\.destinationAPI) private var destinationAPI
-    @State private var live = RecordingLiveSession()
+    private var live: RecordingLiveSession { session.liveInteraction }
     @State private var prepared = false
     @State private var dockHeight: CGFloat = 150
     @State private var previewLines: [[CLLocationCoordinate2D]] = []
@@ -118,7 +119,6 @@ struct HikingRecordingView: View {
                 .recordingLive(live)
         }
         .environmentObject(session)
-        .preferredColorScheme(.light)
         .background {
             RecordingPresentationReady {
                 guard !closing, !prepared else { return }
@@ -135,6 +135,10 @@ struct HikingRecordingView: View {
         }
         .sheet(isPresented: $drawerOpen, onDismiss: {
             if closing { onClose() }
+            else if openTeamAfterDrawer {
+                openTeamAfterDrawer = false
+                live.panel = live.activeTeam ? .details : .join
+            }
         }) {
             presentations(recordingDrawer, drawer: true)
         }
@@ -182,6 +186,7 @@ struct HikingRecordingView: View {
                              bottomInset: inset, previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
                              reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
+                             editingComment: live.inputOpen || live.composing,
                              onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
                              onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
                              onWaypointSelect: { waypoint in
@@ -190,8 +195,12 @@ struct HikingRecordingView: View {
                              onWaypointCluster: { members in
                                  waypointGroup = HikingWaypointGroup(members: members)
                              },
-                             liveHeader: inline && live.joined ? AnyView(RecordingLiveEntry(live: live)) : nil,
-                             routeGuidance: inline && previewID == nil ? AnyView(RecordingRouteGuidance(session: session) { overviewID += 1 }) : nil,
+                             liveHeader: inline ? AnyView(RecordingLiveEntry(live: live)) : nil,
+                             routeGuidance: inline && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
+                             focusTarget: live.focusedMember,
+                             onDiscoveryCenter: { [weak live] in live?.discoveryCenter = $0 },
+                             nearbyTeams: inline && live.discoverTeams && !live.inputOpen && previewID == nil ? live.team.nearby : [],
+                             onNearby: { if !live.presenting { live.nearbySelection = .init(teams: $0) } },
                              livePeople: live.people, onLive: live.showPeople, overviewID: overviewID,
                              nextMarker: previewID == nil ? session.recordingRouteMarker(at: .now) : nil,
                              previewID: previewID,
@@ -205,7 +214,6 @@ struct HikingRecordingView: View {
             .overlay(alignment: .bottom) {
                 if inline && sheet != .routes {
                     recordingDock
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
                 }
             }
         }
@@ -217,28 +225,15 @@ struct HikingRecordingView: View {
                 RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
             }
             if !live.composing {
-                HStack(spacing: 12) {
-                    Button { sheet = .routes } label: {
-                        Label(session.mapReferenceID == nil ? "选线路" : "跟线中",
-                              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(session.mapReferenceID == nil ? ink : Color.outingGreen)
-                            .frame(maxWidth: .infinity, minHeight: live.joined ? 50 : 44)
-                            .contentShape(Capsule())
-                            .glassEffect(.regular.interactive(), in: Capsule())
-                    }
-                    .buttonStyle(.plain).accessibilityIdentifier("recording.routes")
-                    if live.joined {
-                        RecordingLiveShareToggle(live: live)
-                    } else {
-                        RecordingLiveEntry(live: live)
-                    }
-                }
-                VStack(spacing: 6) {
-                    Capsule().fill(.quaternary).frame(width: 36, height: 5)
+                VStack(spacing: 3) {
+                    Capsule().fill(.quaternary).frame(width: 34, height: 4)
+                    RecordingRouteRow(session: session, live: live) { sheet = .routes }
+                    Divider().padding(.horizontal, 18)
                     compactCard
                 }
                 .padding(.top, 8).padding(.bottom, 12)
+                // The map tools sit beside the feed. Only the card and its bottom padding reserve space.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height + 6 } action: { dockHeight = $0 }
                 .background(.background, in: RoundedRectangle(cornerRadius: 30))
                 .shadow(color: .black.opacity(0.1), radius: 10, y: 3)
                 .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
@@ -246,7 +241,7 @@ struct HikingRecordingView: View {
                 })
             }
         }
-        .foregroundStyle(ink)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 16).padding(.bottom, 6)
         .overlay(alignment: .top) {
             if savedMarkerID != nil {
@@ -392,7 +387,7 @@ struct HikingRecordingView: View {
     }
 
     private func finishClose() {
-        live.leave()
+        live.disableInteraction()
         closing = true
         if drawerOpen { drawerOpen = false } else { onClose() }
     }
@@ -431,6 +426,12 @@ struct HikingRecordingView: View {
                     Divider().frame(height: 24)
                     Spacer(minLength: 0)
                     inlineStat(distance, "km", size: 20)
+                    if inline && !dynamicType.isAccessibilitySize {
+                        Spacer(minLength: 2)
+                        Divider().frame(height: 22)
+                        Spacer(minLength: 2)
+                        inlineStat("↑ " + climb, "m", size: 18)
+                    }
                 }
                 .lineLimit(1).minimumScaleFactor(0.65)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -447,13 +448,14 @@ struct HikingRecordingView: View {
                         if paused { session.resume() } else { session.pause() }
                     } label: {
                         Image(systemName: paused ? "play.fill" : "pause.fill")
-                            .frame(width: 46, height: 46)
+                            .foregroundStyle(ink)
+                            .frame(width: 52, height: 52)
                             .background(lime, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(paused ? "继续" : "暂停")
                     .accessibilityIdentifier(paused ? "recording.resume" : "recording.pause")
-                    finishButton(compact: true)
+                    if !inline { finishButton(compact: true) }
                 }
             }
         }.padding(.horizontal, 16).frame(minHeight: 48)
@@ -612,8 +614,11 @@ struct HikingRecordingView: View {
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
             } else {
                 Menu {
-                    if session.chatPlanID != nil {
-                        Button("队伍地图与群聊", systemImage: "bubble.left.and.bubble.right") { sheet = .teamChat }
+                    if session.phase == .recording {
+                        Button("我的队伍", systemImage: "person.2") {
+                            openTeamAfterDrawer = true
+                            drawerOpen = false
+                        }
                     }
                     Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
                     Button("标记地点与路况", systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
@@ -656,11 +661,6 @@ struct HikingRecordingView: View {
 
     @ViewBuilder private func sheetContent(_ item: RecordingSheet) -> some View {
         switch item {
-        case .teamChat:
-            if let id = session.chatPlanID {
-                NavigationStack { HikingTeamChatLink(planID: id) }
-                    .presentationDetents([.large])
-            }
         case .activity:
             TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
         case .gps:

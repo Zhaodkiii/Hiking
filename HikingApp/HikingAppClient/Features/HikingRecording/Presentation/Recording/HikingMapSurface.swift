@@ -109,12 +109,17 @@ struct HikingMapSurface: View {
     var referenceID: String? = nil
     var waypoints: [HikingWaypoint] = []
     var deviationStatus: HikingReferenceDeviation.Status?
+    var editingComment = false
     var onCapture: (() -> Void)?
     var onMark: (() -> Void)?
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
     var liveHeader: AnyView? = nil
     var routeGuidance: AnyView? = nil
+    var focusTarget: HikingMapSearchTarget? = nil
+    var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
+    var nearbyTeams: [NearbyTeam] = []
+    var onNearby: (([NearbyTeam]) -> Void)?
     var livePeople: [LivePerson] = []
     var onLive: (([LivePerson]) -> Void)? = nil
     var overviewID = 0
@@ -177,6 +182,8 @@ struct HikingMapSurface: View {
     var body: some View {
         GeometryReader { geo in
             let available = geo.size.height - bottomInset
+            let showShortcuts = isActive && !isPaused && !editingComment && liveHeader != nil &&
+                previewID == nil && available > toolbarHeight + 178
             ZStack(alignment: .top) {
                 TrailMapView(makeCanvas: makeCanvas, paused: isPaused, isRecordingActivity: isActive, toolbarHeight: toolbarHeight, previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
                              tiles: showOffline ? offlineTiles : nil, style: style, showPlaces: showPlaces, showTrack: showTrack,
@@ -184,7 +191,7 @@ struct HikingMapSurface: View {
                              searchTarget: searchTarget, bottomInset: bottomInset,
                              waypoints: waypoints, onWaypointSelect: onWaypointSelect,
                              onWaypointCluster: onWaypointCluster, heading: heading,
-                             livePeople: livePeople, onLive: onLive, overviewID: overviewID,
+                             focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
                              nextMarker: nextMarker, previewID: previewID)
                     .id(showOffline ? offlineTiles?.version : nil)
                     .ignoresSafeArea()
@@ -200,14 +207,24 @@ struct HikingMapSurface: View {
                                 .accessibilityIdentifier("recording.close")
                             Spacer()
                             if isActive {
-                                Button { sheet = .gps } label: {
+                                Menu {
+                                    if !showShortcuts {
+                                        if let onCapture { Button("拍摄沿途照片", systemImage: "camera", action: onCapture) }
+                                        if let onMark { Button("添加路况标记", systemImage: "mappin.and.ellipse", action: onMark) }
+                                        Divider()
+                                    }
+                                    Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
+                                    Button("搜索地点", systemImage: "magnifyingglass") { sheet = .search }
+                                    Button("位置详情", systemImage: "info.circle") { sheet = .gps }
+                                } label: {
                                     TimelineView(.periodic(from: .now, by: 5)) { timeline in
-                                        Label(gpsStatus(at: timeline.date), systemImage: "cellularbars")
-                                    }.font(.caption2.bold())
-                                        .padding(.horizontal, 8).padding(.vertical, 5)
-                                        .foregroundStyle(.white)
-                                        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 5))
-                                }
+                                        let weakGPS = gpsStatus(at: timeline.date) != "GPS"
+                                        Image(systemName: weakGPS ? "location.slash.fill" : "ellipsis")
+                                            .foregroundStyle(weakGPS ? Color.orange : .primary)
+                                            .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
+                                            .accessibilityValue(gpsStatus(at: timeline.date))
+                                    }
+                                }.accessibilityLabel("更多地图工具").accessibilityIdentifier("recording.tools")
                             } else {
                                 Button { sheet = .layers } label: {
                                     HikingMapLayerTile(center: reference.first?.first ?? location?.coordinate,
@@ -216,7 +233,7 @@ struct HikingMapSurface: View {
                                 }.accessibilityLabel("地图图层")
                             }
                         }
-                        .overlay { liveHeader?.frame(maxWidth: max(60, geo.size.width - 194)) }
+                        .overlay { liveHeader?.frame(maxWidth: max(60, geo.size.width - 144)) }
                         .padding(.horizontal, 14)
                         if let routeGuidance {
                             routeGuidance.padding(.horizontal, 14)
@@ -234,45 +251,35 @@ struct HikingMapSurface: View {
                     }
                 }
 
-                if available > 180 {
+                if available > 180 && !editingComment {
                     VStack {
                         Spacer()
                         HStack(alignment: .bottom) {
-                            navigationButton
-                            Spacer()
-                            VStack(spacing: 5) {
-                                let compact = available - toolbarHeight < 172
-                                if isActive, !compact, let onCapture {
-                                    tool("camera", "拍摄沿途照片", action: onCapture)
-                                        .accessibilityIdentifier("recording.capture")
-                                }
-                                if isActive, !compact, let onMark {
-                                    tool("mappin.and.ellipse", "添加路况标记", action: onMark)
-                                        .accessibilityIdentifier("recording.mark")
-                                }
-                                if !isActive {
+                            if !isActive {
+                                navigationButton
+                                Spacer()
+                                VStack(spacing: 5) {
                                     tool("magnifyingglass", "搜索地点") { sheet = .search }
                                     tool("info.circle", "位置详情") { sheet = .gps }
-                                } else {
-                                    if available - toolbarHeight >= 228 {
-                                        tool("square.2.layers.3d", "地图图层") { sheet = .layers }
-                                    }
-                                    Menu {
-                                        if compact, let onCapture { Button("拍摄沿途照片", systemImage: "camera", action: onCapture) }
-                                        if compact, let onMark { Button("添加路况标记", systemImage: "mappin.and.ellipse", action: onMark) }
-                                        if available - toolbarHeight < 228 {
-                                            Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
+                                }
+                            } else {
+                                Spacer()
+                                VStack(spacing: 8) {
+                                    if showShortcuts {
+                                        if let onCapture {
+                                            tool("camera", "拍摄沿途照片", action: onCapture)
+                                                .accessibilityIdentifier("recording.quickCamera")
                                         }
-                                        Button("搜索地点", systemImage: "magnifyingglass") { sheet = .search }
-                                        Button("位置详情", systemImage: "info.circle") { sheet = .gps }
-                                    } label: {
-                                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                                            .background(.regularMaterial, in: Circle())
-                                    }.accessibilityLabel("更多地图工具")
+                                        if let onMark {
+                                            tool("mappin.and.ellipse", "添加路况标记", action: onMark)
+                                                .accessibilityIdentifier("recording.quickMark")
+                                        }
+                                    }
+                                    navigationButton
                                 }
                             }
                         }.padding(.horizontal, 14)
-                    }.padding(.bottom, max(0, bottomInset) + 10)
+                    }.padding(.bottom, max(0, bottomInset) + (showShortcuts ? 20 : 10))
                 }
                 if let item = sheet, available > 130 {
                     VStack {
@@ -407,13 +414,13 @@ struct HikingMapSurface: View {
                     Text("航向跟随").tag(MKUserTrackingMode.followWithHeading)
                 }.pickerStyle(.inline)
             }
-            .overlay(alignment: .leading) {
+            .overlay(alignment: isActive ? .trailing : .leading) {
                 if let navigationFeedback {
                     Text(navigationFeedback)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.regularMaterial, in: Capsule())
-                        .fixedSize().offset(x: 50)
+                        .fixedSize().offset(x: isActive ? -50 : 50)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
@@ -525,6 +532,10 @@ private struct TrailMapView: UIViewRepresentable {
     let onWaypointSelect: ((HikingWaypoint) -> Void)?
     let onWaypointCluster: (([HikingWaypoint]) -> Void)?
     let heading: CLLocationDirection?
+    let focusTarget: HikingMapSearchTarget?
+    let onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
+    let nearbyTeams: [NearbyTeam]
+    let onNearby: (([NearbyTeam]) -> Void)?
     let livePeople: [LivePerson]
     let onLive: (([LivePerson]) -> Void)?
     let overviewID: Int
@@ -570,11 +581,11 @@ private struct TrailMapView: UIViewRepresentable {
             state?.fitReferenceIfVisible(on: view, bottomInset: bottomInset, animated: false)
         }
         state.bottomInset = bottomInset
-        if state.style != style || state.showsPlaces != showPlaces {
+        if state.style != style || state.showsPlaces != showPlaces || state.recordingStyle != isRecordingActivity {
             let poi: MKPointOfInterestFilter = showPlaces ? .includingAll : .excludingAll
             switch style {
             case .standard:
-                let config = MKStandardMapConfiguration(elevationStyle: .realistic)
+                let config = MKStandardMapConfiguration(elevationStyle: isRecordingActivity ? .flat : .realistic, emphasisStyle: isRecordingActivity ? .muted : .default)
                 config.pointOfInterestFilter = poi
                 map.preferredConfiguration = config
             case .hybrid:
@@ -584,6 +595,7 @@ private struct TrailMapView: UIViewRepresentable {
             case .satellite:
                 map.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .realistic)
             }
+            state.recordingStyle = isRecordingActivity
             state.style = style
             state.showsPlaces = showPlaces
         }
@@ -592,6 +604,9 @@ private struct TrailMapView: UIViewRepresentable {
                            paused: paused && isRecordingActivity, preview: previewingRecovery)
         state.fix = location
         state.heading = heading
+        state.onDiscoveryCenter = onDiscoveryCenter
+        state.reportDiscoveryCenter(map)
+        state.updateTeams(nearbyTeams, on: map, select: onNearby)
         state.updateLive(livePeople, on: map, select: onLive)
         state.showMarker(nextMarker, on: map)
         state.waypointLayer.onSelect = onWaypointSelect
@@ -610,6 +625,7 @@ private struct TrailMapView: UIViewRepresentable {
         if map.layoutMargins != margins { map.layoutMargins = margins }
         state.fitReferenceIfVisible(on: map, bottomInset: bottomInset, animated: !reduceMotion)
         state.showSearchTarget(searchTarget, on: map, animated: !reduceMotion)
+        state.focusMember(focusTarget, on: map, animated: !reduceMotion)
     }
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
@@ -626,6 +642,7 @@ private struct TrailMapView: UIViewRepresentable {
             useWGS84 ? point : HikingCoordinates.mapPoint(point)
         }
 
+        var recordingStyle = false
         var style: TrailMapStyle?
         var showsPlaces: Bool?
         weak var tracking: HikingMapTracking?
@@ -640,6 +657,34 @@ private struct TrailMapView: UIViewRepresentable {
         private var onLive: (([LivePerson]) -> Void)?
         private var liveSource: [LivePerson] = []
         private var markerPin: MKPointAnnotation?
+
+        private var teamPins: [String: NearbyTeamPin] = [:]
+        private var onNearby: (([NearbyTeam]) -> Void)?
+
+        func updateTeams(_ teams: [NearbyTeam], on map: MKMapView, select: (([NearbyTeam]) -> Void)?) {
+            onNearby = select
+            guard !teams.isEmpty || !teamPins.isEmpty else { return }
+            // Several leaders can share one public grid cell. Keep one tappable marker for all of them.
+            let groups = Dictionary(grouping: teams) { "\($0.lat),\($0.lon)" }
+            for key in Array(teamPins.keys) where groups[key] == nil {
+                if let pin = teamPins.removeValue(forKey: key) { map.removeAnnotation(pin) }
+            }
+            for (key, group) in groups {
+                guard let first = group.first else { continue }
+                let pin = teamPins[key] ?? NearbyTeamPin()
+                pin.teams = group
+                let title = group.count > 1 ? "\(group.count) 支队伍" : first.title
+                if pin.title != title {
+                    pin.title = title
+                    (map.view(for: pin) as? NearbyTeamMarker)?.configure(title: title)
+                }
+                if teamPins[key] == nil {
+                    pin.coordinate = display(.init(latitude: first.lat, longitude: first.lon))
+                    teamPins[key] = pin
+                    map.addAnnotation(pin)
+                }
+            }
+        }
 
         func updateLive(_ people: [LivePerson], on map: MKMapView, select: (([LivePerson]) -> Void)?) {
             guard !people.isEmpty || !liveSource.isEmpty else { return }
@@ -687,15 +732,36 @@ private struct TrailMapView: UIViewRepresentable {
             updatePosition(on: mapView, animated: false)
         }
 
+        var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
+
+        func reportDiscoveryCenter(_ map: MKMapView) {
+            guard let onDiscoveryCenter else { return }
+            let point = map.centerCoordinate
+            guard !map.bounds.isEmpty, map.region.span.latitudeDelta > 0,
+                  map.region.span.latitudeDelta < 1, CLLocationCoordinate2DIsValid(point) else {
+                onDiscoveryCenter(nil)
+                return
+            }
+            onDiscoveryCenter(useWGS84 ? point : HikingCoordinates.fromMap(point))
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            reportDiscoveryCenter(mapView)
             updateWaypointLayout(on: mapView)
+        }
+
+        // MapKit can reuse a stationary fix with an older timestamp. Identical
+        // coordinates still describe the same point for display projection.
+        private func matchesNativeFix(_ fix: CLLocation, _ native: CLLocation) -> Bool {
+            abs(fix.timestamp.timeIntervalSince(native.timestamp)) < 5 ||
+                fix.distance(from: native) < 1
         }
 
         private func updateWaypointLayout(on map: MKMapView) {
             var user: CLLocationCoordinate2D?
             if map.showsUserLocation, let native = map.userLocation.location {
                 user = map.userLocation.coordinate
-                if let fix, abs(fix.timestamp.timeIntervalSince(native.timestamp)) < 5 {
+                if let fix, matchesNativeFix(fix, native) {
                     user = HikingMapTracking.markerCoordinate(raw: fix.coordinate, native: map.userLocation.coordinate,
                                                              offline: useWGS84)
                 }
@@ -741,7 +807,7 @@ private struct TrailMapView: UIViewRepresentable {
             // uses a different datum. Never feed this display coordinate back to the recorder.
             var offset = CGPoint.zero
             if let fix, let native = map.userLocation.location,
-               abs(fix.timestamp.timeIntervalSince(native.timestamp)) < 5 {
+               matchesNativeFix(fix, native) {
                 let origin = map.userLocation.coordinate
                 let target = HikingMapTracking.markerCoordinate(raw: fix.coordinate, native: origin, offline: useWGS84)
                 if target.latitude != origin.latitude || target.longitude != origin.longitude {
@@ -753,6 +819,15 @@ private struct TrailMapView: UIViewRepresentable {
                 }
             }
             if view.centerOffset != offset { view.centerOffset = offset }
+        }
+
+        private var memberFocusID: UUID?
+        func focusMember(_ target: HikingMapSearchTarget?, on map: MKMapView, animated: Bool) {
+            guard let target, memberFocusID != target.id else { return }
+            memberFocusID = target.id
+            cancelFit()
+            map.setUserTrackingMode(.none, animated: false)
+            map.setRegion(.init(center: display(target.coordinate), latitudinalMeters: 450, longitudinalMeters: 450), animated: animated)
         }
 
         func showSearchTarget(_ target: HikingMapSearchTarget?, on map: MKMapView, animated: Bool) {
@@ -964,6 +1039,12 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            if let pin = view.annotation as? NearbyTeamPin {
+                mapView.deselectAnnotation(pin, animated: false)
+                let current = pin.teams.filter { $0.valid(at: Date()) }
+                if !current.isEmpty { onNearby?(current) }
+                return
+            }
             if let annotation = view.annotation, liveLayer.select(annotation, on: mapView) {
                 let ids = Set(liveLayer.selection.map(\.id))
                 liveLayer.dismiss()
@@ -986,6 +1067,14 @@ private struct TrailMapView: UIViewRepresentable {
                 view.annotation = annotation
                 configure(view, on: map, animated: false)
                 return view
+            }
+            if let pin = annotation as? NearbyTeamPin {
+                let key = "nearby-team"
+                let marker = (map.dequeueReusableAnnotationView(withIdentifier: key) as? NearbyTeamMarker)
+                    ?? NearbyTeamMarker(annotation: pin, reuseIdentifier: key)
+                marker.annotation = pin
+                marker.configure(title: pin.title)
+                return marker
             }
             if let view = liveLayer.view(for: annotation, on: map) { return view }
             if let view = waypointLayer.view(for: annotation, on: map) { return view }
@@ -1042,5 +1131,55 @@ private struct TrailMapView: UIViewRepresentable {
             return renderer
         }
 
+    }
+}
+
+nonisolated final class NearbyTeamPin: MKPointAnnotation {
+    var teams: [NearbyTeam] = []
+}
+
+private final class NearbyTeamMarker: MKAnnotationView {
+    private let label = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        displayPriority = .required
+        collisionMode = .rectangle
+        canShowCallout = false
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        let symbol = UIImageView(image: UIImage(systemName: "person.2.fill"))
+        symbol.tintColor = .white
+        symbol.contentMode = .scaleAspectFit
+        symbol.frame = CGRect(x: 10, y: 8, width: 20, height: 18)
+        label.font = .preferredFont(forTextStyle: .subheadline).withSize(14)
+        label.textColor = .white
+        label.lineBreakMode = .byTruncatingTail
+        bounds.size = CGSize(width: 100, height: 44)
+        let pill = UIView()
+        pill.backgroundColor = .systemIndigo
+        pill.layer.cornerRadius = 17
+        pill.layer.borderColor = UIColor.white.cgColor
+        pill.layer.borderWidth = 1.5
+        pill.isUserInteractionEnabled = false
+        pill.addSubview(symbol)
+        pill.addSubview(label)
+        addSubview(pill)
+        pill.frame = CGRect(x: 0, y: 5, width: 100, height: 34)
+        pill.autoresizingMask = [.flexibleWidth]
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic annotation only") }
+
+    func configure(title: String?) {
+        label.text = title
+        accessibilityLabel = "附近队伍，" + (title ?? "")
+        let width = min(114, ceil(label.intrinsicContentSize.width))
+        bounds.size = CGSize(width: width + 47, height: 44)
+        label.frame = CGRect(x: 35, y: 0, width: width, height: 34)
     }
 }
