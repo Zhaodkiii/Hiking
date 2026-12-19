@@ -1,6 +1,11 @@
 import MapKit
 import SwiftUI
 
+struct HikingHomeMapLocation {
+    let id = UUID()
+    let coordinate: CLLocationCoordinate2D
+}
+
 struct HikingHomeMap: View {
     let groups: [HomeExploreGroup]
     @Binding var layer: HomeLayer
@@ -8,6 +13,7 @@ struct HikingHomeMap: View {
     @Binding var selection: String?
     let account: () -> Void
     let controlsInset: CGFloat
+    let locationTarget: HikingHomeMapLocation?
     // Keep MapKit's fitting rectangle stable across drawer stops. Only
     // overlay controls follow the drawer, so automatic framing stays put.
     private let overviewInset: CGFloat = 144
@@ -65,6 +71,15 @@ struct HikingHomeMap: View {
         }
         .onChange(of: area == nil) { _, cleared in
             if cleared && selection == nil { camera = .automatic }
+        }
+        .onChange(of: locationTarget?.id) {
+            guard let locationTarget else { return }
+            let region = MKCoordinateRegion(center: HikingCoordinates.display(locationTarget.coordinate),
+                                            latitudinalMeters: 8_000, longitudinalMeters: 8_000)
+            overview = .region(region)
+            selection = nil
+            fittingCluster = true
+            camera = overview
         }
         .onChange(of: selection) { old, id in
             guard let focused else {

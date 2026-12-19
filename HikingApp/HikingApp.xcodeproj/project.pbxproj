@@ -47,8 +47,8 @@
 
 /* Begin PBXFileReference section */
 		162C23F356AD6852D2190001 /* HikingLiveWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HikingLiveWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		79FE559A2762B22D2A8BC6CF /* 大蜀山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大蜀山-现场定位.gpx"; path = "../需求/即时通讯/测试/大蜀山-现场定位.gpx"; sourceTree = "<group>"; };
 		1E8C91BD3A0C7177686E1E9E /* 牛王寨-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "牛王寨-现场定位.gpx"; path = "../需求/即时通讯/测试/牛王寨-现场定位.gpx"; sourceTree = "<group>"; };
+		79FE559A2762B22D2A8BC6CF /* 大蜀山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大蜀山-现场定位.gpx"; path = "../需求/即时通讯/测试/大蜀山-现场定位.gpx"; sourceTree = "<group>"; };
 		853D7CE930CE55CA00CD74F6 /* 武功山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "武功山-现场定位.gpx"; path = "../需求/即时通讯/测试/武功山-现场定位.gpx"; sourceTree = "<group>"; };
 		85EA7EF22FFB252D00137E68 /* HikingApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HikingApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		95639678BF58DBB6AA6229BF /* 雨崩村-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "雨崩村-现场定位.gpx"; path = "../需求/即时通讯/测试/雨崩村-现场定位.gpx"; sourceTree = "<group>"; };
@@ -368,6 +368,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				MARKETING_VERSION = 1.6.3;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua.livewidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -392,6 +393,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				MARKETING_VERSION = 1.6.3;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua.livewidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -564,6 +566,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.6.3;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -619,6 +622,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.6.3;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua;
 				PRODUCT_NAME = "$(TARGET_NAME)";

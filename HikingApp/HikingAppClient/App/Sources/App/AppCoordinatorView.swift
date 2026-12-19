@@ -140,6 +140,7 @@ struct SupportMainCoordinatorView: View {
     @State private var planningSignInLink: HikingPlanLink?
     @State private var showsAccountAccess = false
     @State private var path = NavigationPath()
+    @State private var searchingHome = false
     @Namespace private var homeTransition
     @State private var showsLibrary = false
     @State private var librarySearch = ""
@@ -155,7 +156,7 @@ struct SupportMainCoordinatorView: View {
               identityReady || (!hikingNetwork.isSatisfied && offlineIdentityChecked) else { return false }
         return !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
             !pendingRecordingLink && !planRecordingError && !routeSelectionError &&
-            routeToApply == nil && selectedTab == .healthHome && path.isEmpty
+            routeToApply == nil && selectedTab == .healthHome && path.isEmpty && !searchingHome
     }
 
     init(session: UserSession?, offlineAccountID: Int64? = nil, identityReady: Bool, dependencies: AppCoordinatorDependencies) {
@@ -174,6 +175,7 @@ struct SupportMainCoordinatorView: View {
         NavigationStack(path: $path) {
             tabContent
                 .background { tabSearch }
+                .onChange(of: selectedTab) { searchingHome = false }
                 .toolbar { tabToolbar }
                 .navigationTitle(selectedTab.title)
                 .navigationBarTitleDisplayMode(selectedTab == .messages ? .large : .inline)
@@ -248,7 +250,10 @@ struct SupportMainCoordinatorView: View {
         } message: {
             Text("请重新打开线路详情后重试。")
         }
-        .fullScreenCover(isPresented: $showsRecording, onDismiss: recordingSession.clearPreparedPlan) {
+        .fullScreenCover(isPresented: $showsRecording, onDismiss: {
+            recordingSession.liveInteraction.resetSheetPresentation()
+            recordingSession.clearPreparedPlan()
+        }) {
             if recordingSession.canShowActiveActivity {
                 HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
             } else {
@@ -506,6 +511,7 @@ struct SupportMainCoordinatorView: View {
                     offlineAccountID: localOfflineOwner,
                     onAccountEntryTap: { selectedTab = .settings },
                     detailTransition: homeTransition,
+                    searching: $searchingHome,
                     openDetail: { path.append(HomeRoute(item: $0, zoom: $1)) }
                 )
             }

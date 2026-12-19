@@ -12,7 +12,12 @@ final class RecordingLiveSession {
     var nearbySelection: NearbyTeamSelection?
     var showNearby = true
     var discoverTeams: Bool { showNearby && !explicitlyOff }
-    var panel: TeamPanel?
+    private(set) var sheetPresentation: RecordingSheetPresentation?
+    var sheet: RecordingSheet? { sheetPresentation?.sheet }
+    var teamSheetPresented: Bool {
+        if case .team? = sheet { return true }
+        return false
+    }
     var pendingInvite: String?
     var previewInvite: String?
     var canPreviewInvite: Bool {
@@ -37,6 +42,40 @@ final class RecordingLiveSession {
         guard team.sharing else { return nil }
         if sharing.request != nil { return "两处共享 · 停止队内共享" }
         return activeTeam ? nil : "停止队内共享"
+    }
+
+    func present(_ sheet: RecordingSheet) {
+        guard sheetPresentation == nil else { return }
+        sheetPresentation = RecordingSheetPresentation(sheet: sheet)
+    }
+
+    func attachSheet(to host: RecordingSheetPresentation.Host) {
+        guard let presentation = sheetPresentation, presentation.host == nil else { return }
+        sheetPresentation?.host = host
+    }
+
+    func dismissSheet() {
+        if sheetPresentation?.host == nil {
+            resetSheetPresentation()
+        } else {
+            // SwiftUI clears the binding before calling onDismiss.
+            sheetPresentation?.isDismissing = true
+        }
+    }
+
+    func sheetDidDismiss(from host: RecordingSheetPresentation.Host) -> RecordingSheet? {
+        guard let presentation = sheetPresentation, presentation.host == host else { return nil }
+        resetSheetPresentation()
+        return presentation.sheet
+    }
+
+    func dismissTeamSheet() {
+        if teamSheetPresented { dismissSheet() }
+    }
+
+    func resetSheetPresentation() {
+        if teamSheetPresented { previewInvite = nil }
+        sheetPresentation = nil
     }
 
     func followTeamRoute(_ id: String, recording: HikingRecordingSession, api: DestinationAPI) async throws {
@@ -71,10 +110,10 @@ final class RecordingLiveSession {
         if hasUnsentPhoto { pendingChannel = channel; return }
         switch channel {
         case .changePlace: choosing = true
-        case .join: panel = .join
+        case .join: present(.team(.join))
         case .team:
-            guard let plan = team.team else { panel = .join; return }
-            if activeTeam && room != nil { panel = .details; return }
+            guard let plan = team.team else { present(.team(.join)); return }
+            if activeTeam && room != nil { present(.team(.details)); return }
             Task {
                 do { try await enterTeam(plan.id, runtime: runtime) }
                 catch is CancellationError {}
@@ -155,7 +194,7 @@ final class RecordingLiveSession {
         discardPhoto()
         team.stopSharing()
         team.setVisible(false)
-        panel = nil
+        dismissTeamSheet()
         previewInvite = nil
         pendingInvite = nil
         choosing = false
@@ -209,8 +248,9 @@ final class RecordingLiveSession {
     var pendingMember: ChatAuthor?
     var pendingPrivateRoom: ChatRoom?
     var joined: Bool { roomID != nil }
-    var presenting: Bool {
-        nearbySelection != nil || panel != nil || placeDetails || choosing || showingPeople || showingChat || confirmingExit || member != nil ||
+    var presenting: Bool { sheetPresentation != nil || coversRecordingDrawer }
+    var coversRecordingDrawer: Bool {
+        nearbySelection != nil || placeDetails || choosing || showingPeople || showingChat || confirmingExit || member != nil ||
             privateRoom != nil || pendingPrivateRoom != nil || pendingMember != nil || notice != nil
     }
     var sharing: ChatPublicShare { session.sharing }
@@ -329,7 +369,7 @@ final class RecordingLiveSession {
         guard !visible.isEmpty else { return }
         if activeTeam {
             if let first = visible.first, visible.count == 1 { focus(first.author.id) }
-            panel = .details
+            present(.team(.details))
             return
         }
         selection.show(visible)

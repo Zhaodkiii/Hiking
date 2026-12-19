@@ -44,10 +44,10 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         let live = session.liveInteraction
         live.sharing.start()
         live.inputOpen = true
-        live.panel = .join
+        live.present(.team(.join))
         live.disableInteraction()
         XCTAssertNil(live.sharing.request)
-        XCTAssertNil(live.panel)
+        XCTAssertNil(live.sheet)
         XCTAssertFalse(live.inputOpen)
         XCTAssertFalse(live.team.sharing)
         XCTAssertTrue(live.explicitlyOff)
@@ -56,6 +56,29 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         session.pause()
         XCTAssertNotNil(session.finish())
         XCTAssertFalse(live.explicitlyOff)
+    }
+
+    @MainActor func testRecordingSheetKeepsItsHostUntilDismissed() {
+        let live = RecordingLiveSession()
+        live.previewInvite = "123456"
+        live.present(.team(.join))
+        live.attachSheet(to: .drawer)
+        live.attachSheet(to: .map)
+        XCTAssertEqual(live.sheetPresentation?.host, .drawer)
+        XCTAssertFalse(live.coversRecordingDrawer)
+
+        live.dismissTeamSheet()
+        live.present(.routes)
+        XCTAssertEqual(live.sheet?.id, RecordingSheet.team(.join).id)
+        XCTAssertTrue(live.sheetPresentation?.isDismissing == true)
+        XCTAssertEqual(live.previewInvite, "123456")
+        XCTAssertNil(live.sheetDidDismiss(from: .map))
+        XCTAssertEqual(live.sheetDidDismiss(from: .drawer)?.id, RecordingSheet.team(.join).id)
+        XCTAssertNil(live.previewInvite)
+
+        live.present(.routes)
+        live.dismissTeamSheet()
+        XCTAssertEqual(live.sheet?.id, RecordingSheet.routes.id)
     }
 
     #if targetEnvironment(simulator)
@@ -141,9 +164,9 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertFalse(live.team.sharing)
         leader.close()
         guide.stop()
-        live.panel = .join
+        live.present(.team(.join))
         try await snap("join")
-        live.panel = nil
+        live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(600))
         let temporary = try await live.team.create(title: "晨光小队")
         try await live.enterTeam(temporary.id, runtime: chat)
@@ -153,22 +176,22 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         try await live.team.setMapVisible(true)
         XCTAssertTrue(live.team.team?.mapVisible == true)
-        live.panel = .details
+        live.present(.team(.details))
         try await snap("visible")
-        live.panel = nil
+        live.dismissTeamSheet()
         live.team.stopSharing()
         try await Task.sleep(for: .milliseconds(900))
         let stopped = try await live.team.fetch(planID: temporary.id)
         XCTAssertFalse(stopped.mapVisible == true)
-        live.panel = .invite
+        live.present(.team(.invite))
         try await snap("invite")
-        live.panel = nil
+        live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(700))
         let route = try await api.routeVersion(fixture.route)
         XCTAssertTrue(record.selectPublishedReference(route))
-        live.panel = .route
+        live.present(.team(.route))
         try await snap("leader")
-        live.panel = nil
+        live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(700))
         try await live.team.act("publish", routeVersionId: fixture.route)
         XCTAssertEqual(live.team.team?.routeVersionId, fixture.route)
@@ -180,9 +203,9 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertEqual(live.roomID, fixture.room)
         XCTAssertTrue(live.activeTeam)
         XCTAssertTrue(live.team.team?.isLeader == false)
-        live.panel = .route
+        live.present(.team(.route))
         try await snap("route", 2200)
-        live.panel = nil
+        live.dismissTeamSheet()
         try await live.followTeamRoute(fixture.route, recording: record, api: api)
         XCTAssertTrue(live.team.team?.adoptedByMe == true)
         fix()
@@ -208,9 +231,9 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         live.focus(try XCTUnwrap(live.people.first?.author.id))
         try await snap("focus")
         live.focusedMember = nil
-        live.panel = .details
+        live.present(.team(.details))
         try await snap("people")
-        live.panel = nil
+        live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(600))
         live.inputOpen = true
         try await snap("composer")

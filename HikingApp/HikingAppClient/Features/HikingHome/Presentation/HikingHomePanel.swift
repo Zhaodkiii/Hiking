@@ -129,6 +129,7 @@ private struct HomePanelPan: UIGestureRecognizerRepresentable {
 
 struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
     @Binding var stop: HomePanelStop
+    var search: HikingHomeSearchView? = nil
     @ViewBuilder let map: (CGFloat) -> MapContent
     @ViewBuilder let header: () -> Header
     @ViewBuilder let results: () -> Results
@@ -144,6 +145,7 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
                 stops: HomePanelStops(height: height, header: headerHeight),
                 map: map(min(height, inset)),
                 header: panelHeader,
+                search: search,
                 results: (hasOpened || stop != .map) ? results() : nil
             )
         }
@@ -174,6 +176,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     let stops: HomePanelStops
     let map: MapContent
     let header: Header
+    let search: HikingHomeSearchView?
     let results: Results?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = HomeListMotion()
@@ -184,7 +187,8 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
         GeometryReader { proxy in
             let height = proxy.size.height
             let travel = drag ?? stops.y(stop)
-            let top = max(0, stops.list - travel)
+            let searching = search != nil
+            let top = searching ? 0 : max(0, stops.list - travel)
             ZStack(alignment: .bottom) {
                 map
                     .frame(width: proxy.size.width, height: height)
@@ -212,21 +216,29 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                     .accessibilityHidden(travel <= 0)
                 }
                 .frame(width: proxy.size.width, height: height, alignment: .top)
+                .contentShape(.rect)
+                .gesture(panelPan)
+                // Keep the browse list mounted so closing search restores its scroll position.
+                .opacity(searching ? 0 : 1)
+                .accessibilityHidden(searching)
+                .allowsHitTesting(!searching)
+                .overlay { search }
                 .background {
                     let radius = min(28, top)
                     UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
                         .fill(Color(uiColor: .systemBackground))
+                        .ignoresSafeArea(.container, edges: searching ? .bottom : [])
                 }
                 .contentShape(.rect)
-                .gesture(panelPan)
                 .offset(y: top)
+                .animation(reduceMotion ? nil : .snappy, value: searching)
                 .animation(reduceMotion || drag != nil ? nil : .snappy, value: stop)
                 .onChange(of: stop, initial: true) { _, value in
                     if value != .map { hasOpened = true }
                     if value == .map { position.scrollTo(edge: .top) }
                 }
 
-                if stop == .list && drag == nil {
+                if !searching && stop == .list && drag == nil {
                     HikingHomeMapButton { stop = .map }
                 }
             }
