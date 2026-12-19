@@ -3,6 +3,53 @@ import SwiftUI
 struct HikingWaypointGroup: Identifiable {
     let id = UUID()
     let members: [HikingWaypoint]
+
+    var isPhotoGroup: Bool {
+        !members.isEmpty && members.allSatisfy { $0.photoURL != nil }
+    }
+}
+
+struct HikingWaypointClusterDetail: View {
+    let group: HikingWaypointGroup
+
+    var body: some View {
+        if group.isPhotoGroup {
+            HikingWaypointPhotoGrid(waypoints: group.members)
+        } else {
+            HikingWaypointClusterList(waypoints: group.members)
+        }
+    }
+}
+
+private struct HikingWaypointPhotoGrid: View {
+    let waypoints: [HikingWaypoint]
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: HikingWaypoint?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                    ForEach(Array(waypoints.reversed())) { point in
+                        if let url = point.photoURL {
+                            Button { selection = point } label: {
+                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                    .overlay { HikingWaypointThumbnail(url: url) }
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(point.title)
+                        }
+                    }
+                }
+                .padding(12)
+            }
+            .navigationTitle("\(waypoints.count) 张沿途照片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
+            .sheet(item: $selection) { HikingWaypointDetail(waypoint: $0) }
+        }
+    }
 }
 
 struct HikingWaypointClusterList: View {

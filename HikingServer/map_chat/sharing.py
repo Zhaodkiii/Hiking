@@ -373,6 +373,9 @@ def handle(op, request, body, **kwargs):
     lease = CACHE.get("im:lease:" + sid) if sid else None
     owner = _owner(kind, user.pk)
     if sid and not lease and op.endswith("Stop"):
+        if kind == "team":
+            from .discovery import stop_sharing
+            stop_sharing(kwargs["plan_id"], user.pk, sid)
         return {"ok": True}
     if sid and (not lease or lease["uid"] != user.pk or lease["kind"] != kind):
         fail("SESSION_EXPIRED", 404)
@@ -386,8 +389,8 @@ def handle(op, request, body, **kwargs):
             # Suppress out-of-order retransmissions of the stopped start request.
             CACHE.set(f"im:closed:{kind}:{user.pk}:{lease['client']}", True, TTL[kind] * 2)
         if kind == "team":
-            from .discovery import revoke
-            revoke(lease.get("map_nonce"))
+            from .discovery import stop_sharing
+            stop_sharing(kwargs["plan_id"], user.pk, sid)
         if CACHE.get(owner) == sid:
             CACHE.delete(owner)
         CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
@@ -526,6 +529,9 @@ def handle(op, request, body, **kwargs):
     CACHE.set(owner, sid, remaining)
     CACHE.set("im:point:" + sid, point, max(1, ceil((expires - now()).total_seconds())))
     _update_index(room, kind, sid, expires)
+    if trail and trail.map_consent:
+        from .discovery import remember
+        remember(trail, point)
     _dirty(room, kind, force=first_avatar)
     result = dict(accepted=True, expires_at=expires, lease_until=end)
     if kind == "avatar":

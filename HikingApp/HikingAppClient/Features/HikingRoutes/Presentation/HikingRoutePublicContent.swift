@@ -61,28 +61,53 @@ struct HikingRoutePhotoStrip: View {
     let photos: [Photo]
     let title: String
     var package: HikingDownloadedRoute?
+    var showsGrid = false
     @State private var selection: Photo?
 
     var body: some View {
         if !photos.isEmpty {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
-                    ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-                        Button { selection = photo } label: {
-                            HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
-                                                       localURL: package?.file(photo.thumbnailFileId))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(title)，第 \(index + 1) 张照片，共 \(photos.count) 张")
+            Group {
+                if showsGrid {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                        photoButtons
                     }
+                } else {
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 8) { photoButtons }
+                    }
+                    .scrollIndicators(.hidden)
                 }
             }
-            .scrollIndicators(.hidden)
             .fullScreenCover(item: $selection) { photo in
                 HikingPublicPhotoViewer(api: api, route: route, photos: photos, title: title, package: package,
                                         selectedID: photo.id)
             }
         }
+    }
+
+    private var photoButtons: some View {
+        ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+            Button { selection = photo } label: {
+                if showsGrid {
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                        .overlay {
+                            GeometryReader { geometry in
+                                thumbnail(photo, width: geometry.size.width, height: geometry.size.height)
+                            }
+                        }
+                        .clipped()
+                } else {
+                    thumbnail(photo, width: 116, height: 88)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title)，第 \(index + 1) 张照片，共 \(photos.count) 张")
+        }
+    }
+
+    private func thumbnail(_ photo: Photo, width: CGFloat, height: CGFloat) -> some View {
+        HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
+                                   width: width, height: height, localURL: package?.file(photo.thumbnailFileId))
     }
 }
 

@@ -122,12 +122,20 @@ nonisolated struct NearbyTeam: Decodable, Identifiable, Equatable, Sendable {
     let lat, lon: Double
     let sampledAt, expiresAt: String
     var pending: Bool
+    let locationSource: String?
     var id: String { planId }
+
+    var sourceLabel: String { locationSource == "member" ? "队员大致位置" : "队长大致位置" }
+
+    func locationAge(at now: Date) -> String? {
+        guard let sample = try? ChatWire.date(sampledAt), now.timeIntervalSince(sample) >= 120 else { return nil }
+        return "\(Int(now.timeIntervalSince(sample) / 60)) 分钟前更新"
+    }
 
     func valid(at now: Date) -> Bool {
         guard (-90...90).contains(lat), (-180...180).contains(lon),
               let sample = try? ChatWire.date(sampledAt), let end = try? ChatWire.date(expiresAt) else { return false }
-        return end > now && (-10..<120).contains(now.timeIntervalSince(sample))
+        return end > now && (-10..<1800).contains(now.timeIntervalSince(sample))
     }
 }
 

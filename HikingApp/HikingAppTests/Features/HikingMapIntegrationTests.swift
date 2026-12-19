@@ -75,8 +75,7 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         XCTAssertEqual(badge.glyphText, "4")
         XCTAssertFalse(badge.isHidden)
         XCTAssertGreaterThan(badge.alpha, 0.5)
-        let badgeCenter = badge.convert(CGPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: canvas)
-        XCTAssertLessThan(badgeCenter.y, marker.y - 25)
+        XCTAssertEqual(badge.centerOffset, MKMarkerAnnotationView(annotation: nearby, reuseIdentifier: nil).centerOffset)
         canvas.setUserTrackingMode(.none, animated: false)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertFalse(following)
@@ -187,12 +186,23 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
             layer.draw(points, on: map, useWGS84: true)
             let group = try XCTUnwrap(map.annotations.first { ($0.title ?? nil) == "附近 4 个沿途标记" })
             let marker = try XCTUnwrap(layer.view(for: group, on: map) as? MKMarkerAnnotationView)
-            XCTAssertEqual(marker.displayPriority, .required)
+            XCTAssertEqual(marker.displayPriority, .defaultHigh)
+            XCTAssertEqual(marker.clusteringIdentifier, "hiking-waypoints")
             XCTAssertEqual(marker.glyphText, "4")
-            XCTAssertLessThan(marker.centerOffset.y, -40)
+            XCTAssertEqual(marker.centerOffset, MKMarkerAnnotationView(annotation: group, reuseIdentifier: nil).centerOffset)
             selected = []
             layer.selectCluster(group, on: map)
             XCTAssertEqual(selected, ["0", "1", "2", "3"])
+
+            let extra = HikingWaypoint(id: "4", coordinate: center, title: "标记", note: "",
+                                       createdAt: Date(timeIntervalSince1970: 4), photoURL: nil, symbol: "leaf")
+            let extraPin = HikingWaypointAnnotation(extra, useWGS84: true)
+            XCTAssertEqual(layer.view(for: extraPin, on: map)?.clusteringIdentifier, marker.clusteringIdentifier)
+            let merged = MKClusterAnnotation(memberAnnotations: [group, extraPin])
+            let countPin = try XCTUnwrap(layer.view(for: merged, on: map) as? MKMarkerAnnotationView)
+            XCTAssertEqual(countPin.glyphText, "5")
+            layer.selectCluster(merged, on: map)
+            XCTAssertEqual(selected, ["0", "1", "2", "3", "4"])
         }
         layer.separateFromLocation(nil, on: map)
         XCTAssertEqual(map.annotations.compactMap { $0 as? HikingWaypointAnnotation }.count, 4)
@@ -204,6 +214,26 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         layer.draw([], on: map, useWGS84: true)
         layer.separateFromLocation(nil, on: map)
         XCTAssertFalse(map.annotations.contains { ($0.title ?? nil) == "标记" })
+
+        let photos = (0..<3).map { index in
+            HikingWaypoint(id: "photo-\(index)", coordinate: center, title: "照片", note: "",
+                           createdAt: Date(timeIntervalSince1970: Double(index)),
+                           photoURL: URL(fileURLWithPath: "/tmp/waypoint-\(index).jpg"), symbol: "camera")
+        }
+        layer.draw(points + photos, on: map, useWGS84: true)
+        layer.separateFromLocation(center, on: map)
+        let photoPins = map.annotations.compactMap { $0 as? HikingWaypointAnnotation }
+        XCTAssertEqual(Set(photoPins.map(\.waypoint.id)), Set(photos.map(\.id)))
+        for pin in photoPins {
+            XCTAssertEqual(layer.view(for: pin, on: map)?.clusteringIdentifier, "hiking-waypoint-photos")
+        }
+        let photoGroup = MKClusterAnnotation(memberAnnotations: photoPins)
+        let photoMarker = try XCTUnwrap(layer.view(for: photoGroup, on: map) as? MKMarkerAnnotationView)
+        XCTAssertEqual(photoGroup.title, "3 张沿途照片")
+        XCTAssertEqual(photoMarker.glyphText, "3")
+        XCTAssertTrue(map.annotations.contains { ($0.title ?? nil) == "附近 4 个沿途标记" })
+        layer.selectCluster(photoGroup, on: map)
+        XCTAssertEqual(selected, photos.map(\.id))
     }
 
     @MainActor func testResumeDoesNotRequestTwoTrackingAnimations() async throws {

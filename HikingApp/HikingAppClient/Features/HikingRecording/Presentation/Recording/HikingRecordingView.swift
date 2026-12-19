@@ -58,19 +58,20 @@ struct HikingRecordingView: View {
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     @State private var detent = middle
-    @State private var openTeamAfterDrawer = false
+    @State private var actionAfterDrawer: (() -> Void)?
     @State private var drawerOpen = false
     @State private var closing = false
     @State private var confirmClosePhoto = false
     @Environment(\.destinationAPI) private var destinationAPI
     private var live: RecordingLiveSession { session.liveInteraction }
     @State private var prepared = false
-    @State private var dockHeight: CGFloat = 150
     @State private var previewLines: [[CLLocationCoordinate2D]] = []
     @State private var previewID: UUID?
     @State private var overviewID = 0
     @State private var overviewAfterDismiss = false
-    private var inline: Bool { session.phase == .recording && !drawerOpen }
+    private var recordingOnMap: Bool { session.phase == .recording && (!drawerOpen || detent != .large) }
+    private var editingLiveMessage: Bool { live.room != nil && (live.inputOpen || live.composing) }
+    private var liveCoversDrawer: Bool { live.presenting || editingLiveMessage }
     @Environment(\.hikingActivityCloudSync) private var photoCloud
     private var savedMessage: String {
         let album = savedMarkerID == session.unlocatedPhotoID?.uuidString
@@ -124,7 +125,7 @@ struct HikingRecordingView: View {
                 guard !closing, !prepared else { return }
                 prepared = true
                 detent = HikingDrawer.preferred(for: session.phase)
-                drawerOpen = session.phase != .recording
+                drawerOpen = !liveCoversDrawer
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { windowBottomInset = $0 }
@@ -135,18 +136,16 @@ struct HikingRecordingView: View {
         }
         .sheet(isPresented: $drawerOpen, onDismiss: {
             if closing { onClose() }
-            else if openTeamAfterDrawer {
-                openTeamAfterDrawer = false
-                live.panel = live.activeTeam ? .details : .join
+            else if let action = actionAfterDrawer {
+                actionAfterDrawer = nil
+                action()
+                if !liveCoversDrawer { drawerOpen = true }
             }
         }) {
             presentations(recordingDrawer, drawer: true)
         }
-        .onChange(of: detent) {
-            if detent == Self.low && session.phase == .recording { drawerOpen = false }
-        }
-        .onChange(of: live.presenting) {
-            if !live.presenting && session.phase == .paused && !closing { drawerOpen = true }
+        .onChange(of: liveCoversDrawer) { _, covered in
+            if prepared && !closing && actionAfterDrawer == nil { drawerOpen = !covered }
         }
         .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = id }
         .onChange(of: session.unlocatedPhotoID) { _, id in savedMarkerID = id?.uuidString }
@@ -163,7 +162,7 @@ struct HikingRecordingView: View {
             // Keep the current presenter alive while showing the saved detail.
             if new == .ready && savedRecord != nil { return }
             if new != .recording && !drawerOpen { sheet = nil }
-            if !closing { drawerOpen = new != .recording && !live.presenting }
+            if !closing { drawerOpen = !liveCoversDrawer && actionAfterDrawer == nil }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
                 detent = HikingDrawer.preferred(for: new)
             }
@@ -180,13 +179,13 @@ struct HikingRecordingView: View {
 
     private var recordingMap: some View {
         GeometryReader { geo in
-            let inset = inline ? (sheet == .routes ? geo.size.height * 0.52 : dockHeight)
-                : (drawerHeight > 0 ? drawerHeight : geo.size.height * 0.30)
+            let inset = sheet == .routes ? geo.size.height * 0.52
+                : drawerOpen ? (drawerHeight > 0 ? drawerHeight : miniHeight) : 0
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
                              reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
-                             editingComment: live.inputOpen || live.composing,
+                             editingComment: editingLiveMessage,
                              onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
                              onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
                              onWaypointSelect: { waypoint in
@@ -195,11 +194,16 @@ struct HikingRecordingView: View {
                              onWaypointCluster: { members in
                                  waypointGroup = HikingWaypointGroup(members: members)
                              },
-                             liveHeader: inline ? AnyView(RecordingLiveEntry(live: live)) : nil,
-                             routeGuidance: inline && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
+                             waypointClusterPresented: waypointGroup != nil,
+                             recordingTools: recordingOnMap ? AnyView(
+                                RecordingMapTools(session: session, live: live, personal: { sheet = .routes },
+                                                  openLive: afterDismissingDrawer)
+                             ) : nil,
+                             liveHeader: recordingOnMap ? AnyView(RecordingLiveEntry(live: live)) : nil,
+                             routeGuidance: recordingOnMap && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
                              focusTarget: live.focusedMember,
                              onDiscoveryCenter: { [weak live] in live?.discoveryCenter = $0 },
-                             nearbyTeams: inline && live.discoverTeams && !live.inputOpen && previewID == nil ? live.team.nearby : [],
+                             nearbyTeams: recordingOnMap && live.discoverTeams && !live.inputOpen && previewID == nil ? live.team.nearby : [],
                              onNearby: { if !live.presenting { live.nearbySelection = .init(teams: $0) } },
                              livePeople: live.people, onLive: live.showPeople, overviewID: overviewID,
                              nextMarker: previewID == nil ? session.recordingRouteMarker(at: .now) : nil,
@@ -212,42 +216,12 @@ struct HikingRecordingView: View {
                                  session.requestMapLocation()
                              }, onClose: close)
             .overlay(alignment: .bottom) {
-                if inline && sheet != .routes {
-                    recordingDock
+                if recordingOnMap && live.joined && sheet != .routes {
+                    RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
+                        .padding(.horizontal, 16)
+                        .padding(.trailing, drawerOpen ? 58 : 0)
+                        .padding(.bottom, inset + 6)
                 }
-            }
-        }
-    }
-
-    private var recordingDock: some View {
-        VStack(spacing: 10) {
-            if live.joined {
-                RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
-            }
-            if !live.composing {
-                VStack(spacing: 3) {
-                    Capsule().fill(.quaternary).frame(width: 34, height: 4)
-                    RecordingRouteRow(session: session, live: live) { sheet = .routes }
-                    Divider().padding(.horizontal, 18)
-                    compactCard
-                }
-                .padding(.top, 8).padding(.bottom, 12)
-                // The map tools sit beside the feed. Only the card and its bottom padding reserve space.
-                .onGeometryChange(for: CGFloat.self) { $0.size.height + 6 } action: { dockHeight = $0 }
-                .background(.background, in: RoundedRectangle(cornerRadius: 30))
-                .shadow(color: .black.opacity(0.1), radius: 10, y: 3)
-                .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { value in
-                    if value.translation.height < -24 { detent = Self.middle; drawerOpen = true }
-                })
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16).padding(.bottom, 6)
-        .overlay(alignment: .top) {
-            if savedMarkerID != nil {
-                savedFeedback
-                    .font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule())
-                    .offset(y: -44).allowsHitTesting(false)
             }
         }
     }
@@ -256,6 +230,15 @@ struct HikingRecordingView: View {
     @State private var containerHeight: CGFloat = 0
     private var miniHeight: CGFloat { max(dynamicType.isAccessibilitySize ? 104 : 72, containerHeight * 0.12) }
     private var standardHeight: CGFloat { containerHeight * 0.30 }
+
+    private func afterDismissingDrawer(_ action: @escaping () -> Void) {
+        if drawerOpen {
+            actionAfterDrawer = action
+            drawerOpen = false
+        } else {
+            action()
+        }
+    }
 
     private func publishedCard(_ reference: HikingPublishedReference) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -277,7 +260,7 @@ struct HikingRecordingView: View {
     private var recordingDrawer: some View {
         GeometryReader { proxy in
             let height = proxy.size.height
-            let compact = height < (miniHeight + 36)
+            let compact = detent == Self.low
             let expanded = height > max(320, standardHeight + 50)
             // A floating sheet may already sit above the home indicator. Apply only
             // missing bottom clearance on the full-height sheet.
@@ -314,8 +297,6 @@ struct HikingRecordingView: View {
         .presentationContentInteraction(.resizes)
         .presentationBackgroundInteraction(.enabled(upThrough: Self.middle))
         .interactiveDismissDisabled()
-        .presentationCornerRadius(28)
-        .presentationBackground(.white)
         .preferredColorScheme(.light)
         .foregroundStyle(ink)
         .tint(ink)
@@ -359,7 +340,7 @@ struct HikingRecordingView: View {
             HikingWaypointComposer(session: session, mode: .camera)
         }
         .sheet(item: active ? $selectedWaypoint : .constant(nil)) { HikingWaypointDetail(waypoint: $0).presentationDetents([.medium, .large]) }
-        .sheet(item: active ? $waypointGroup : .constant(nil)) { HikingWaypointClusterList(waypoints: $0.members).presentationDetents([.medium, .large]) }
+        .sheet(item: active ? $waypointGroup : .constant(nil)) { HikingWaypointClusterDetail(group: $0).presentationDetents([.medium, .large]) }
         .sheet(isPresented: active ? $showingAllWaypoints : .constant(false)) {
             HikingWaypointClusterList(waypoints: session.waypoints, title: "沿途标记").presentationDetents([.medium, .large])
         }
@@ -417,7 +398,6 @@ struct HikingRecordingView: View {
     private var compactCard: some View {
         HStack(spacing: 8) {
             Button {
-                drawerOpen = true
                 withAnimation { detent = session.phase == .paused ? .large : Self.middle }
             } label: {
                 HStack(spacing: 6) {
@@ -426,12 +406,6 @@ struct HikingRecordingView: View {
                     Divider().frame(height: 24)
                     Spacer(minLength: 0)
                     inlineStat(distance, "km", size: 20)
-                    if inline && !dynamicType.isAccessibilitySize {
-                        Spacer(minLength: 2)
-                        Divider().frame(height: 22)
-                        Spacer(minLength: 2)
-                        inlineStat("↑ " + climb, "m", size: 18)
-                    }
                 }
                 .lineLimit(1).minimumScaleFactor(0.65)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -455,7 +429,7 @@ struct HikingRecordingView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(paused ? "继续" : "暂停")
                     .accessibilityIdentifier(paused ? "recording.resume" : "recording.pause")
-                    if !inline { finishButton(compact: true) }
+                    finishButton(compact: true)
                 }
             }
         }.padding(.horizontal, 16).frame(minHeight: 48)
@@ -616,8 +590,7 @@ struct HikingRecordingView: View {
                 Menu {
                     if session.phase == .recording {
                         Button("我的队伍", systemImage: "person.2") {
-                            openTeamAfterDrawer = true
-                            drawerOpen = false
+                            afterDismissingDrawer { live.panel = live.activeTeam ? .details : .join }
                         }
                     }
                     Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
@@ -701,7 +674,7 @@ struct HikingRecordingView: View {
                         previewLines = lines
                         previewID = lines.isEmpty ? nil : UUID()
                     })
-                    if inline { RecordingLiveChatStatus(recording: session) }
+                    if session.canResume { RecordingLiveChatStatus(recording: session) }
                 }
                 .tint(.outingGreen)
             }

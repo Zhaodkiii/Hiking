@@ -114,6 +114,8 @@ struct HikingMapSurface: View {
     var onMark: (() -> Void)?
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
+    var waypointClusterPresented: Bool? = nil
+    var recordingTools: AnyView? = nil
     var liveHeader: AnyView? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
@@ -190,7 +192,8 @@ struct HikingMapSurface: View {
                              tracking: tracking, authorization: authorization, reduceMotion: reduceMotion,
                              searchTarget: searchTarget, bottomInset: bottomInset,
                              waypoints: waypoints, onWaypointSelect: onWaypointSelect,
-                             onWaypointCluster: onWaypointCluster, heading: heading,
+                             onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
+                             heading: heading,
                              focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
                              nextMarker: nextMarker, previewID: previewID)
                     .id(showOffline ? offlineTiles?.version : nil)
@@ -264,7 +267,8 @@ struct HikingMapSurface: View {
                                 }
                             } else {
                                 Spacer()
-                                VStack(spacing: 8) {
+                                VStack(alignment: .trailing, spacing: 8) {
+                                    recordingTools
                                     if showShortcuts {
                                         if let onCapture {
                                             tool("camera", "拍摄沿途照片", action: onCapture)
@@ -458,6 +462,7 @@ private final class HikingPositionView: MKAnnotationView {
         bounds.size = CGSize(width: 18, height: 18)
         clipsToBounds = false
         displayPriority = .required
+        collisionMode = .none
         isEnabled = false
         isAccessibilityElement = true
         accessibilityLabel = "当前位置"
@@ -531,6 +536,7 @@ private struct TrailMapView: UIViewRepresentable {
     let waypoints: [HikingWaypoint]
     let onWaypointSelect: ((HikingWaypoint) -> Void)?
     let onWaypointCluster: (([HikingWaypoint]) -> Void)?
+    let waypointClusterPresented: Bool?
     let heading: CLLocationDirection?
     let focusTarget: HikingMapSearchTarget?
     let onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -611,6 +617,10 @@ private struct TrailMapView: UIViewRepresentable {
         state.showMarker(nextMarker, on: map)
         state.waypointLayer.onSelect = onWaypointSelect
         state.waypointLayer.onCluster = onWaypointCluster
+        if state.waypointClusterPresented == true, waypointClusterPresented != true {
+            state.waypointLayer.clearGroupSelection(on: map)
+        }
+        state.waypointClusterPresented = waypointClusterPresented
         state.waypointLayer.draw(waypoints, on: map, useWGS84: state.useWGS84)
         state.updatePosition(on: map, animated: !reduceMotion)
         state.drawTracks(showTrack ? segments : [], on: map)
@@ -653,6 +663,7 @@ private struct TrailMapView: UIViewRepresentable {
         private var searchID: UUID?
         private var searchPin: MKPointAnnotation?
         let waypointLayer = HikingMapWaypoints()
+        var waypointClusterPresented: Bool?
         private let liveLayer = LiveAvatarLayer { await AvatarImages.load($0.author.avatarUrl) }
         private var onLive: (([LivePerson]) -> Void)?
         private var liveSource: [LivePerson] = []
@@ -673,11 +684,12 @@ private struct TrailMapView: UIViewRepresentable {
                 guard let first = group.first else { continue }
                 let pin = teamPins[key] ?? NearbyTeamPin()
                 pin.teams = group
+                let suffix = first.locationAge(at: Date()) ?? (first.locationSource == "member" ? "队员位置" : nil)
                 let title = group.count > 1 ? "\(group.count) 支队伍" : first.title
                 if pin.title != title {
                     pin.title = title
-                    (map.view(for: pin) as? NearbyTeamMarker)?.configure(title: title)
                 }
+                (map.view(for: pin) as? NearbyTeamMarker)?.configure(title: title, detail: group.count == 1 ? suffix : nil)
                 if teamPins[key] == nil {
                     pin.coordinate = display(.init(latitude: first.lat, longitude: first.lon))
                     teamPins[key] = pin
@@ -1052,7 +1064,7 @@ private struct TrailMapView: UIViewRepresentable {
                 if !members.isEmpty { onLive?(members) }
                 return
             }
-            waypointLayer.selectCluster(view.annotation, on: mapView)
+            waypointLayer.selectCluster(view.annotation, on: mapView, keepSelected: waypointClusterPresented != nil)
         }
 
         func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView,
@@ -1073,7 +1085,9 @@ private struct TrailMapView: UIViewRepresentable {
                 let marker = (map.dequeueReusableAnnotationView(withIdentifier: key) as? NearbyTeamMarker)
                     ?? NearbyTeamMarker(annotation: pin, reuseIdentifier: key)
                 marker.annotation = pin
-                marker.configure(title: pin.title)
+                let first = pin.teams.count == 1 ? pin.teams.first : nil
+                let detail = first?.locationAge(at: Date()) ?? (first?.locationSource == "member" ? "队员位置" : nil)
+                marker.configure(title: pin.title, detail: detail)
                 return marker
             }
             if let view = liveLayer.view(for: annotation, on: map) { return view }
@@ -1175,9 +1189,10 @@ private final class NearbyTeamMarker: MKAnnotationView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic annotation only") }
 
-    func configure(title: String?) {
-        label.text = title
-        accessibilityLabel = "附近队伍，" + (title ?? "")
+    func configure(title: String?, detail: String?) {
+        label.numberOfLines = detail == nil ? 1 : 2
+        label.text = [title, detail].compactMap { $0 }.joined(separator: "\n")
+        accessibilityLabel = ["附近队伍", title, detail].compactMap { $0 }.joined(separator: "，")
         let width = min(114, ceil(label.intrinsicContentSize.width))
         bounds.size = CGSize(width: width + 47, height: 44)
         label.frame = CGRect(x: 35, y: 0, width: width, height: 34)

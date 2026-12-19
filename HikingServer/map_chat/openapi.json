@@ -9388,6 +9388,10 @@
             "minimum": -180,
             "maximum": 180
           },
+          "location_source": {
+            "type": "string",
+            "enum": ["leader", "member"]
+          },
           "sampled_at": {
             "type": "string",
             "format": "date-time"

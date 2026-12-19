@@ -306,6 +306,24 @@ private struct HikingRouteDetailMap: View {
     let route: HikingPublishedRoute
     let api: DestinationAPI
     @State private var selectedID: UUID?
+    @State private var selectedGroup: WaypointGroup?
+    @State private var visibleWidth: Double?
+
+    private struct WaypointGroup: Identifiable {
+        var points: [HikingOfflineWaypoints.Waypoint]
+        let coordinate: CLLocationCoordinate2D
+
+        var id: UUID { points[0].id }
+        var hasPhotos: Bool { !points[0].photos.isEmpty }
+        var photos: [HikingOfflineWaypoints.Waypoint.Photo] {
+            var seen = Set<UUID>()
+            return points.flatMap(\.photos).filter { seen.insert($0.id).inserted }
+        }
+        var title: String {
+            if points.count == 1 { return points[0].name }
+            return hasPhotos ? "\(photos.count) 张照片" : "\(points.count) 个标记"
+        }
+    }
 
     init(route: HikingPublishedRoute, api: DestinationAPI, lines: [[CLLocationCoordinate2D]], waypoints: [HikingOfflineWaypoints.Waypoint],
          isPartial: Bool, isInteractive: Bool) {
@@ -323,6 +341,12 @@ private struct HikingRouteDetailMap: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            routeMap(groups: groups(for: geometry.size.width))
+        }
+    }
+
+    private func routeMap(groups: [WaypointGroup]) -> some View {
         Map(initialPosition: .automatic, interactionModes: isInteractive ? [.pan, .zoom] : [], selection: $selectedID) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 if line.count >= 2 {
@@ -358,39 +382,25 @@ private struct HikingRouteDetailMap: View {
                 }
                 .annotationTitles(.hidden)
             }
-            ForEach(waypoints) { point in
-                if let location = point.location {
-                    Marker(point.name, systemImage: point.photos.isEmpty ? "mappin" : "camera.fill", coordinate: HikingCoordinates.mapPoint(location))
-                        .tint(.indigo)
-                        .tag(point.id)
-                }
+            ForEach(groups) { group in
+                Marker(group.title, systemImage: group.hasPhotos ? "camera.fill" : "mappin",
+                       coordinate: group.coordinate)
+                    .tint(group.hasPhotos ? .indigo : .orange)
+                    .annotationTitles(group.points.count > 1 ? .visible : .hidden)
+                    .tag(group.id)
             }
         }
-        .sheet(item: selectedPoint) { point in
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let mileage = point.mileage { Text(mileage).font(.subheadline).foregroundStyle(.secondary) }
-                        if let note = point.description, !note.isEmpty { Text(note) }
-                        if point.photos.isEmpty {
-                            Label("此标记点没有照片", systemImage: "photo").foregroundStyle(.secondary)
-                        } else {
-                            HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: point.name)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                }
-                .navigationTitle(point.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭", systemImage: "xmark") { selectedID = nil }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+        .onMapCameraChange(frequency: .onEnd) { context in
+            visibleWidth = context.rect.width
+        }
+        .onChange(of: selectedID) { _, id in
+            guard let id else { return }
+            selectedGroup = groups.first { $0.id == id }
+        }
+        .sheet(item: $selectedGroup, onDismiss: { selectedID = nil }) { group in
+            groupDetails(group)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
         .mapControls {
@@ -401,8 +411,66 @@ private struct HikingRouteDetailMap: View {
         }
     }
 
-    private var selectedPoint: Binding<HikingOfflineWaypoints.Waypoint?> {
-        Binding(get: { waypoints.first { $0.id == selectedID } }, set: { selectedID = $0?.id })
+    private func groups(for width: CGFloat) -> [WaypointGroup] {
+        let radius = width > 0 ? (visibleWidth ?? 0) / Double(width) * 44 : 0
+        let worldWidth = MKMapRect.world.width
+        var groups: [WaypointGroup] = []
+        for point in waypoints {
+            guard let location = point.location else { continue }
+            let coordinate = HikingCoordinates.mapPoint(location)
+            let position = MKMapPoint(coordinate)
+            let index = groups.firstIndex { group in
+                guard group.hasPhotos == !point.photos.isEmpty else { return false }
+                let anchor = MKMapPoint(group.coordinate)
+                let dx = abs(position.x - anchor.x)
+                return hypot(min(dx, worldWidth - dx), position.y - anchor.y) <= radius
+            }
+            if let index {
+                groups[index].points.append(point)
+            } else {
+                groups.append(WaypointGroup(points: [point], coordinate: coordinate))
+            }
+        }
+        return groups
+    }
+
+    private func groupDetails(_ group: WaypointGroup) -> some View {
+        NavigationStack {
+            Group {
+                if group.hasPhotos {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if group.points.count == 1, let point = group.points.first {
+                                if let mileage = point.mileage {
+                                    Text(mileage).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                if let note = point.description, !note.isEmpty { Text(note) }
+                            }
+                            HikingRoutePhotoStrip(api: api, route: route, photos: group.photos,
+                                                  title: group.title, showsGrid: true)
+                        }
+                        .padding(12)
+                    }
+                } else {
+                    List(group.points) { point in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(point.name).font(.headline)
+                            if let mileage = point.mileage {
+                                Text(mileage).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if let note = point.description, !note.isEmpty { Text(note) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(group.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭", systemImage: "xmark") { selectedGroup = nil }
+                }
+            }
+        }
     }
 
     private var direction: (coordinate: CLLocationCoordinate2D, angle: Double)? {
