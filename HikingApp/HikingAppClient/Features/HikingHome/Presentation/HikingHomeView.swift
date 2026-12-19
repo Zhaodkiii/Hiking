@@ -29,6 +29,8 @@ struct HikingHomeView: View {
     var offlineAccountID: Int64?
     let onAccountEntryTap: () -> Void
     let detailTransition: Namespace.ID
+    @Binding var searching: Bool
+    @State private var locationTarget: HikingHomeMapLocation?
     let openDetail: (HikingHomeDestination, Bool) -> Void
 
     private func navigate(_ item: HikingHomeDestination) {
@@ -54,10 +56,7 @@ struct HikingHomeView: View {
     @State private var layer = HomeLayer.mixed
     @State private var area: MKMapRect?
     @State private var order = HomeRouteOrder.recommended
-    @State private var query = ""
-    @State private var draftQuery = ""
-    @State private var showsSearch = false
-    private var routeKey: String { region + "|" + query }
+    private var routeKey: String { region }
     @State private var nextCursor: String?
     @State private var requestID: UUID?
     @State private var moreFailed = false
@@ -79,6 +78,18 @@ struct HikingHomeView: View {
 
     @State private var detent: HomePanelStop = .map
 
+    private func beginSearch() { searching = true }
+
+    private var drawerSearch: HikingHomeSearchView? {
+        guard searching else { return nil }
+        return HikingHomeSearchView(api: destinationAPI, region: region, close: { searching = false }) { item in
+            openDetail(item, false)
+        } showLocation: { coordinate in
+            detent = .map
+            locationTarget = HikingHomeMapLocation(coordinate: coordinate)
+            searching = false
+        }
+    }
     private func startRecording() { openRecording() }
     private func useRoute(_ route: HikingPublishedRoute) { selectPublishedRoute(route) }
 
@@ -97,19 +108,14 @@ struct HikingHomeView: View {
                                      layer: layer, area: area, distance: distance)
     }
 
-    private func beginSearch() {
-        draftQuery = query
-        showsSearch = true
-    }
-
     var body: some View {
         let groups = exploreGroups(distance)
         let selected = groups.first { group in
             group.id == selection || group.routes.contains { $0.id == selection }
         }
-        HikingHomePanel(stop: $detent) { inset in
+        HikingHomePanel(stop: $detent, search: drawerSearch) { inset in
             HikingHomeMap(groups: groups, layer: $layer, area: $area, selection: $selection,
-                          account: onAccountEntryTap, controlsInset: inset)
+                          account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget)
                 .id(routeKey)
                 .overlay(alignment: .top) {
                     if !isReady && detent == .map {
@@ -128,7 +134,7 @@ struct HikingHomeView: View {
             } else {
                 HikingHomeSearchHeader(
                     detent: $detent,
-                    searchTitle: query.isEmpty ? (area == nil ? "搜索地点或线路" : "当前地图范围") : query,
+                    searchTitle: area == nil ? "搜索地点或线路" : "当前地图范围",
                     search: beginSearch,
                     regionTitle: region.isEmpty ? "全部地区" : regionName(region),
                     distance: distance,
@@ -145,7 +151,6 @@ struct HikingHomeView: View {
             }
             .id([routeKey, distance.rawValue, order.rawValue, layer.rawValue])
         }
-        .sheet(isPresented: $showsSearch) { searchSheet }
         .sheet(isPresented: $showsDistance) { distancePicker }
         .sheet(isPresented: $showsRegions) { regionPicker }
         .environment(\.placeOpenRecording, { startRecording() })
@@ -155,12 +160,12 @@ struct HikingHomeView: View {
             nextCursor = nil
             moreFailed = false
         }
+        .toolbarVisibility(searching ? .hidden : .automatic, for: .tabBar)
         .onChange(of: layer) { selection = nil }
         .onChange(of: distance) { selection = nil }
         .onChange(of: selection) { if selection != nil { detent = .map } }
         .onChange(of: detent) { if detent != .map { selection = nil } }
         .tint(HikingHomeColor.ink)
-        .toolbarVisibility(.hidden, for: .navigationBar)
         .onAppear { appearance += 1 }
         .task(id: HomeRefresh(region: routeKey, accountID: personalReadAccount,
                               signedIn: planning.api?.accountID != nil, active: scenePhase == .active,
@@ -357,7 +362,7 @@ struct HikingHomeView: View {
                 } description: {
                     Text("试试放大搜索范围或调整筛选")
                 } actions: {
-                    Button("清除筛选") { distance = .all; area = nil; query = ""; region = ""; layer = .mixed }
+                    Button("清除筛选") { distance = .all; area = nil; region = ""; layer = .mixed }
                 }
             }
             ForEach(visible) { group in
@@ -498,30 +503,6 @@ struct HikingHomeView: View {
         regions.first { $0.regionCode == code }?.name ?? code
     }
 
-    private var searchSheet: some View {
-        NavigationStack {
-            Form {
-                TextField("输入地点或线路名称", text: $draftQuery)
-                    .submitLabel(.search).onSubmit { applySearch() }
-                if !draftQuery.isEmpty { Button("清空") { draftQuery = "" } }
-            }
-            .navigationTitle("搜索地点或线路")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { showsSearch = false } }
-                ToolbarItem(placement: .confirmationAction) { Button("搜索") { applySearch() } }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func applySearch() {
-        query = String(draftQuery.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
-        area = nil
-        showsSearch = false
-        detent = .list
-    }
-
     private var history: some View {
         HikingHistoryView(session: recording, onOpenRecording: startRecording)
             .toolbarVisibility(.visible, for: .navigationBar)
@@ -561,7 +542,7 @@ struct HikingHomeView: View {
             var ids = Set(destinations.map(\.id))
             var cursors = Set<String>()
             repeat {
-                let page = try await destinationAPI.explore(query: query, region: current, cursor: token) {
+                let page = try await destinationAPI.explore(query: "", region: current, cursor: token) {
                     if let date = $0 { cacheDate = date }
                 }
                 guard !Task.isCancelled, routeKey == key, requestID == request else { return }
@@ -576,7 +557,7 @@ struct HikingHomeView: View {
                     // Compatibility with servers which only attach parents of listed routes.
                     var placeCursor: String?
                     repeat {
-                        guard let extra = try? await destinationAPI.destinations(query: query, region: current, cursor: placeCursor) else { break }
+                        guard let extra = try? await destinationAPI.destinations(region: current, cursor: placeCursor) else { break }
                         destinations += extra.items.filter { ids.insert($0.id).inserted }
                         placeCursor = extra.nextCursor == placeCursor ? nil : extra.nextCursor
                     } while placeCursor != nil && !Task.isCancelled

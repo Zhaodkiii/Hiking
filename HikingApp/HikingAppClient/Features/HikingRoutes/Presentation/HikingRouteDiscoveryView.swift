@@ -2,7 +2,7 @@ import MapKit
 import SwiftUI
 
 @MainActor @Observable
-private final class DiscoveryResults<Item: Decodable> {
+final class DiscoveryResults<Item: Decodable> {
     var items: [Item] = []
     var cursor: String?
     var cachedAt: Date?

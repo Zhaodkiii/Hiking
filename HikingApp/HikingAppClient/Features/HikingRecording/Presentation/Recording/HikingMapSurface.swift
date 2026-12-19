@@ -116,7 +116,7 @@ struct HikingMapSurface: View {
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
     var waypointClusterPresented: Bool? = nil
     var recordingTools: AnyView? = nil
-    var liveHeader: AnyView? = nil
+    var interactionActions: RecordingInteractionActions? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
     var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -184,7 +184,7 @@ struct HikingMapSurface: View {
     var body: some View {
         GeometryReader { geo in
             let available = geo.size.height - bottomInset
-            let showShortcuts = isActive && !isPaused && !editingComment && liveHeader != nil &&
+            let showShortcuts = isActive && !isPaused && !editingComment && recordingTools != nil &&
                 previewID == nil && available > toolbarHeight + 178
             ZStack(alignment: .top) {
                 TrailMapView(makeCanvas: makeCanvas, paused: isPaused, isRecordingActivity: isActive, toolbarHeight: toolbarHeight, previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
@@ -219,6 +219,9 @@ struct HikingMapSurface: View {
                                     Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
                                     Button("搜索地点", systemImage: "magnifyingglass") { sheet = .search }
                                     Button("位置详情", systemImage: "info.circle") { sheet = .gps }
+                                    if let interactionActions {
+                                        Section("互动") { interactionActions }
+                                    }
                                 } label: {
                                     TimelineView(.periodic(from: .now, by: 5)) { timeline in
                                         let weakGPS = gpsStatus(at: timeline.date) != "GPS"
@@ -236,7 +239,6 @@ struct HikingMapSurface: View {
                                 }.accessibilityLabel("地图图层")
                             }
                         }
-                        .overlay { liveHeader?.frame(maxWidth: max(60, geo.size.width - 144)) }
                         .padding(.horizontal, 14)
                         if let routeGuidance {
                             routeGuidance.padding(.horizontal, 14)
@@ -267,20 +269,14 @@ struct HikingMapSurface: View {
                                 }
                             } else {
                                 Spacer()
-                                VStack(alignment: .trailing, spacing: 8) {
-                                    recordingTools
-                                    if showShortcuts {
-                                        if let onCapture {
-                                            tool("camera", "拍摄沿途照片", action: onCapture)
-                                                .accessibilityIdentifier("recording.quickCamera")
-                                        }
-                                        if let onMark {
-                                            tool("mappin.and.ellipse", "添加路况标记", action: onMark)
-                                                .accessibilityIdentifier("recording.quickMark")
-                                        }
+                                ViewThatFits(in: .vertical) {
+                                    recordingToolStack(showShortcuts: showShortcuts)
+                                    ScrollView(.vertical, showsIndicators: false) {
+                                        recordingToolStack(showShortcuts: showShortcuts)
                                     }
-                                    navigationButton
+                                    .fixedSize(horizontal: true, vertical: false)
                                 }
+                                .padding(.top, toolbarHeight)
                             }
                         }.padding(.horizontal, 14)
                     }.padding(.bottom, max(0, bottomInset) + (showShortcuts ? 20 : 10))
@@ -334,6 +330,23 @@ struct HikingMapSurface: View {
             if !Task.isCancelled { navigationFeedback = nil }
         }
         .foregroundStyle(.primary)
+    }
+
+    private func recordingToolStack(showShortcuts: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            recordingTools
+            if showShortcuts {
+                if let onCapture {
+                    tool("camera", "拍摄沿途照片", action: onCapture)
+                        .accessibilityIdentifier("recording.quickCamera")
+                }
+                if let onMark {
+                    tool("mappin.and.ellipse", "添加路况标记", action: onMark)
+                        .accessibilityIdentifier("recording.quickMark")
+                }
+            }
+            navigationButton
+        }
     }
 
     @ViewBuilder private func inspector(_ item: Inspector) -> some View {
