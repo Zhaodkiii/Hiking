@@ -89,7 +89,8 @@ final class RecordingLiveSession {
             route = try await api.routeVersion(id)
         }
         try Task.checkCancellation()
-        guard recording.canResume, activeTeam, let plan, team.team?.id == plan, team.team?.routeVersionId == id,
+        // Team membership persists while the destination chat is in the foreground.
+        guard recording.canResume, let plan, team.team?.id == plan, team.team?.routeVersionId == id,
               route.versionId == id, recording.selectPublishedReference(route) else {
             throw TrackStoreError(message: "线路已变更或数据不完整，原跟线已保留。")
         }
@@ -102,6 +103,64 @@ final class RecordingLiveSession {
         guard teamOnMap, let point = team.positions.first(where: { $0.author.id == id }) else { return }
         focusedMember = .init(name: point.author.name,
                               coordinate: .init(latitude: point.point.lat, longitude: point.point.lon))
+    }
+
+    private var skippedPlace = false
+    private var automaticTeamRoom: String?
+
+    var canAutoEnter: Bool {
+        guard !explicitlyOff, !entering, !presenting, !inputOpen, !composing,
+              !hasUnsentPhoto, pendingChannel == nil, pendingInvite == nil,
+              !session.viewingImage, !skippedPlace else { return false }
+        return !joined || (activeTeam && roomID == automaticTeamRoom && room != nil)
+    }
+
+    func autoEnter(recording: HikingRecordingSession, runtime: ChatRuntime) async {
+        let api = runtime.destinationAPI
+        guard let account = api.accountID else { return }
+        team.bind(runtime)
+        var nextTeamCheck = Date.distantPast
+        var nextDiscovery = Date.distantPast
+        func ready() -> Bool {
+            !Task.isCancelled && recording.phase == .recording && api.accountID == runtime.destinationAPI.accountID &&
+                canAutoEnter && runtime.activeRoom?.id == roomID
+        }
+        while !Task.isCancelled, recording.phase == .recording, runtime.destinationAPI.accountID == account {
+            if ready(), !joined, Date() >= nextTeamCheck {
+                let key = generation
+                do {
+                    if team.team == nil { try await team.list() }
+                    guard ready(), !joined, generation == key else { continue }
+                    let preferred = team.items.first { $0.id == recording.chatPlanID }
+                    if let current = team.team ?? preferred ?? team.items.first {
+                        try await enterTeam(current.id, runtime: runtime)
+                        automaticTeamRoom = roomID
+                    }
+                    nextTeamCheck = .distantFuture
+                } catch {
+                    nextTeamCheck = Date().addingTimeInterval(30)
+                }
+            }
+            if ready(), Date() >= nextDiscovery,
+               let fix = recording.reliableRecordingFix(at: .now),
+               let near = ChatDiscovery.nearbyQuery(fix) {
+                nextDiscovery = Date().addingTimeInterval(20)
+                let key = generation
+                do {
+                    let page: ChatDiscoveryPage = try await api.send("map-chat/rooms/", method: "GET",
+                        query: ["near": near], body: nil as [String: String]?, authenticated: true)
+                    if ready(), key == generation, let place = page.insidePlace,
+                       let latest = recording.reliableRecordingFix(at: .now), latest.distance(from: fix) < 30 {
+                        try await enter(place, runtime: runtime)
+                        return
+                    }
+                } catch {
+                    // Retry without interrupting track recording.
+                }
+            }
+            if (joined && !activeTeam) || explicitlyOff || skippedPlace { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        }
     }
 
     func select(_ channel: Channel, runtime: ChatRuntime) {
@@ -191,6 +250,11 @@ final class RecordingLiveSession {
     }
 
     func disableInteraction() {
+        explicitlyOff = true
+        closeMapInteraction()
+    }
+
+    func closeMapInteraction() {
         discardPhoto()
         team.stopSharing()
         team.setVisible(false)
@@ -201,7 +265,6 @@ final class RecordingLiveSession {
         pendingChannel = nil
         clearRoom()
         nearbySelection = nil
-        explicitlyOff = true
     }
 
     func removeTeamChannel() {
@@ -210,8 +273,9 @@ final class RecordingLiveSession {
     }
 
     func endSession() {
+        skippedPlace = false
         discoveryCenter = nil
-        disableInteraction()
+        closeMapInteraction()
         pendingInvite = nil
         previewInvite = nil
         team.close()
@@ -313,6 +377,7 @@ final class RecordingLiveSession {
     }
 
     func leave() {
+        skippedPlace = true
         lastPlace = nil
         choosing = false
         confirmingExit = false
@@ -321,6 +386,7 @@ final class RecordingLiveSession {
     }
 
     private func clearRoom() {
+        automaticTeamRoom = nil
         if let roomID {
             if commentsEnabled { hiddenComments.remove(roomID) } else { hiddenComments.insert(roomID) }
             replies[roomID] = session.draftReply
@@ -430,5 +496,11 @@ extension ChatDiscovery {
         return String(format: "%.4f,%.4f,%.0f", locale: Locale(identifier: "en_US_POSIX"),
                       location.coordinate.longitude, location.coordinate.latitude,
                       ceil(location.horizontalAccuracy))
+    }
+}
+
+extension ChatDiscoveryPage {
+    nonisolated var insidePlace: ChatDiscovery? {
+        items.first { $0.match == "inside" && $0.state == "open" }
     }
 }

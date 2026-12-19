@@ -480,8 +480,17 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         }
     }
 
+    private var hasPreciseLocation: Bool {
+        !lostFix && !needsLocationSettings && manager.accuracyAuthorization == .fullAccuracy
+    }
+
+    func photoWaypointFix(at now: Date = .now) -> CLLocation? {
+        guard hasPreciseLocation else { return nil }
+        return try? HikingWaypointFix.validated(location, at: now)
+    }
+
     func reliableRecordingFix(at now: Date) -> CLLocation? {
-        guard !lostFix, !needsLocationSettings, manager.accuracyAuthorization == .fullAccuracy,
+        guard hasPreciseLocation,
               let location, (0...30).contains(location.horizontalAccuracy),
               (-2...12).contains(now.timeIntervalSince(location.timestamp)) else { return nil }
         return location
@@ -555,7 +564,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let header, canResume, canShowActiveActivity else { return nil }
         var position: HikingPhotoCapture.Position?
         if phase == .recording, let store,
-           let location = try? HikingWaypointFix.validated(reliableRecordingFix(at: time), at: time),
+           let location = photoWaypointFix(at: time),
            let sample = try? HikingWaypointFix.validated(filter.previous, at: time),
            sample.timestamp <= time, location.distance(from: sample) <= 20,
            let segmentID = try? store.captureSegmentID(hike: header.id, segment: header.segment, sampledAt: sample.timestamp) {

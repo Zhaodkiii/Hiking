@@ -1,52 +1,6 @@
 import SwiftUI
 import CoreLocation
 
-struct RecordingInteractionActions: View {
-    @Bindable var live: RecordingLiveSession
-    @Environment(ChatRuntime.self) private var runtime
-
-    @EnvironmentObject private var recording: HikingRecordingSession
-
-    private func changeSharing(_ enabled: Bool) {
-        guard enabled else { live.team.stopSharing(); return }
-        guard live.activeTeam, recording.phase == .recording else { return }
-        switch recording.mapAuthorization {
-        case .authorizedAlways, .authorizedWhenInUse:
-            Task {
-                do { try await live.team.startSharing() }
-                catch DestinationAPIError.http(409, "SESSION_CONFLICT") { live.present(.team(.details)) }
-                catch is CancellationError {}
-                catch { live.notice = error.localizedDescription }
-            }
-        case .notDetermined: recording.requestMapLocation()
-        default: live.notice = "请在系统设置中允许定位后再开启队内共享。"
-        }
-    }
-
-    var body: some View {
-        if runtime.destinationAPI.accountID != nil && live.discoverTeams {
-            Button(live.team.nearbyStatus, systemImage: "person.2") {
-                if !live.team.nearby.isEmpty { live.nearbySelection = .init(teams: live.team.nearby) }
-            }.disabled(live.team.nearby.isEmpty)
-        }
-        if live.joined || live.team.sharing || live.entering {
-            Button("全部关闭", systemImage: "power") { live.disableInteraction() }
-                .accessibilityIdentifier("recording.channel.off")
-        }
-        if live.joined {
-            if live.activeTeam {
-                Toggle("向队友共享我的位置", systemImage: "location.fill",
-                       isOn: Binding(get: { live.team.sharing }, set: changeSharing))
-                    .disabled(!live.team.sharing && (live.team.starting || live.team.offline))
-                Button("切换队伍", systemImage: "arrow.left.arrow.right") { live.select(.join, runtime: runtime) }
-            } else {
-                Button("换地点", systemImage: "arrow.left.arrow.right") { live.select(.changePlace, runtime: runtime) }
-            }
-            Toggle("显示弹幕", systemImage: "text.bubble", isOn: $live.commentsEnabled)
-        }
-    }
-}
-
 struct RecordingChannelNotice: View {
     @Bindable var live: RecordingLiveSession
     @ObservedObject var session: HikingRecordingSession
@@ -65,15 +19,6 @@ struct RecordingChannelNotice: View {
             }
             if session.recordingRouteOffCourse(at: Date()) {
                 RecordingRouteGuidance(session: session, onOverview: overview)
-            } else if live.activeTeam && live.hasUpdate {
-                Button {
-                    live.present(.team(.route))
-                } label: {
-                    Label("队长更新了线路 · 查看", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                        .font(.subheadline.bold()).frame(minHeight: 44).padding(.horizontal, 14)
-                        .background(.regularMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
             } else if live.joined && (live.activeTeam ? live.team.offline : live.connectionDelayed) {
                 Label("位置更新延迟，记录继续", systemImage: "wifi.exclamationmark")
                     .font(.footnote).padding(8).background(.regularMaterial, in: Capsule())
@@ -110,6 +55,10 @@ struct RecordingTeamHost: ViewModifier {
                 live.team.bind(runtime)
                 live.team.updateLocation(recording.location)
                 await live.team.run()
+            }
+            .task(id: scene == .active && recording.phase == .recording ? runtime.destinationAPI.accountID : nil) {
+                guard scene == .active, recording.phase == .recording else { return }
+                await live.autoEnter(recording: recording, runtime: runtime)
             }
             .onChange(of: recording.location) { _, fix in live.team.updateLocation(fix) }
             .onChange(of: live.team.team?.id) { old, new in
@@ -186,118 +135,17 @@ struct RecordingMapTools: View {
     let openLive: (@escaping () -> Void) -> Void
     @Environment(ChatRuntime.self) private var runtime
 
-    private var teamRoute: Bool {
-        guard live.teamOnMap, let info = live.team.team else { return false }
-        return info.isLeader || info.route != nil
-    }
-
-    private var title: String {
-        if session.mapReferenceID != nil { return session.recordingRouteName }
-        if teamRoute { return live.team.team?.isLeader == true ? "设置队伍线路" : "查看队伍线路" }
-        return "选线路"
-    }
-
-    private var nearbyTeamsEnabled: Binding<Bool> {
-        Binding {
-            runtime.destinationAPI.accountID != nil && live.discoverTeams
-        } set: { enabled in
-            live.showNearby = enabled
-            if enabled { live.explicitlyOff = false }
-        }
-    }
-
-    private func channelLabel(_ title: String, icon: String, room: String?) -> some View {
-        let unread = runtime.threads.first { $0.id == room }?.unread ?? 0
-        return HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(Color.outingGreen).frame(width: 22)
-            Text(title).lineLimit(1)
-            if unread > 0 && room != live.roomID {
-                Text(unread > 99 ? "99+" : String(unread))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("未读消息")
-                    .accessibilityValue(String(unread))
-            }
-        }
-    }
-
-    private func channelCapsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(.capsule)
-            .glassEffect(.regular.interactive(), in: Capsule())
-    }
-
-    private var interactionControls: some View {
-        VStack(spacing: 6) {
-            Button {
-                live.select(live.teamOnMap ? .team : .join, runtime: runtime)
-            } label: {
-                channelCapsule {
-                    HStack(spacing: 6) {
-                        channelLabel("我的队伍", icon: live.activeTeam ? "person.2.fill" : "person.2",
-                                     room: live.team.team?.roomId)
-                        if !live.explicitlyOff && (live.team.team?.requests.isEmpty == false || live.hasUpdate) {
-                            Circle().fill(.orange).frame(width: 7, height: 7)
-                                .accessibilityLabel("队伍有更新")
-                        }
-                        if live.team.sharing {
-                            Image(systemName: "location.fill")
-                                .font(.caption)
-                                .foregroundStyle(Color.outingGreen)
-                                .accessibilityLabel("队内位置共享已开")
-                        }
-                    }
-                }
-            }
-            .disabled(live.entering)
-            .accessibilityIdentifier("recording.channel.team")
-
-            Button {
-                live.select(.place, runtime: runtime)
-            } label: {
-                channelCapsule {
-                    HStack(spacing: 6) {
-                        channelLabel(live.lastPlace?.title ?? "附近地点",
-                                     icon: live.sharing.request == nil ? "mappin" : "location.fill",
-                                     room: live.lastPlace?.id)
-                        if live.entering { ProgressView().controlSize(.small) }
-                    }
-                }
-            }
-            .disabled(live.entering)
-            .accessibilityIdentifier("recording.live.nearby")
-
-            channelCapsule {
-                Toggle(isOn: nearbyTeamsEnabled) {
-                    channelLabel("附近队伍", icon: "person.2.wave.2", room: nil)
-                }
-                .controlSize(.small)
-                .tint(.outingGreen)
-                .disabled(runtime.destinationAPI.accountID == nil)
-                .accessibilityIdentifier("recording.channel.nearbyTeams")
-            }
-        }
-        .frame(width: 176)
-    }
-
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            interactionControls
-            Button {
-                if teamRoute { openTeamRoute() }
-                else { personal() }
-            } label: {
+            Button(action: personal) {
                 HStack(spacing: 7) {
                     Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(Color.outingGreen)
-                    Text(title).lineLimit(1).truncationMode(.tail)
+                    Text(session.mapReferenceID == nil ? "选线路" : session.recordingRouteName)
+                        .lineLimit(1).truncationMode(.tail)
                     if let progress = session.recordingRouteProgress(at: .now), session.mapReferenceID != nil {
                         Text((progress.segmented ? "本段 " : "剩余 ") + RecordingRouteDistance.text(progress.remaining))
                             .font(.footnote).foregroundStyle(.secondary).fixedSize()
                     }
-                    if live.hasUpdate && live.joined { Circle().fill(.orange).frame(width: 7, height: 7) }
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                 }
                 .font(.subheadline.weight(.semibold))
@@ -307,10 +155,6 @@ struct RecordingMapTools: View {
                 .glassEffect(.regular.interactive(), in: Capsule())
             }
             .accessibilityIdentifier("recording.routes")
-            .contextMenu {
-                Button("个人跟线", systemImage: "map", action: personal)
-                if teamRoute { Button("队伍线路", systemImage: "person.2", action: openTeamRoute) }
-            }
             if let room = live.room {
                 Button {
                     openLive {
@@ -338,9 +182,169 @@ struct RecordingMapTools: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    private func openTeamRoute() {
-        live.routeNotice = false
-        live.present(.team(.route))
+struct RecordingChannelMenus: View {
+    @Bindable var live: RecordingLiveSession
+    @Environment(ChatRuntime.self) private var runtime
+
+    @EnvironmentObject private var recording: HikingRecordingSession
+
+    private func changeSharing(_ enabled: Bool) {
+        guard enabled else { live.team.stopSharing(); return }
+        guard live.team.team != nil, !live.explicitlyOff, recording.phase == .recording else { return }
+        switch recording.mapAuthorization {
+        case .authorizedAlways, .authorizedWhenInUse:
+            Task {
+                do { try await live.team.startSharing() }
+                catch DestinationAPIError.http(409, "SESSION_CONFLICT") { live.present(.team(.details)) }
+                catch is CancellationError {}
+                catch { live.notice = error.localizedDescription }
+            }
+        case .notDetermined: recording.requestMapLocation()
+        default: live.notice = "请在系统设置中允许定位后再开启队内共享。"
+        }
+    }
+
+    private var chatActions: some View {
+        Section {
+            if live.joined {
+                Toggle("显示弹幕", systemImage: "text.bubble", isOn: $live.commentsEnabled)
+                    .menuActionDismissBehavior(.disabled)
+            }
+            Button("关闭全部互动", systemImage: "power", role: .destructive) {
+                live.disableInteraction()
+            }
+            .accessibilityIdentifier("recording.channel.off")
+        }
+    }
+
+    private var nearbyTeamsEnabled: Binding<Bool> {
+        Binding {
+            runtime.destinationAPI.accountID != nil && live.discoverTeams
+        } set: { enabled in
+            live.showNearby = enabled
+            if enabled { live.explicitlyOff = false }
+        }
+    }
+
+    private var teamUpdates: Bool {
+        !live.explicitlyOff && (live.team.team?.requests.isEmpty == false || live.hasUpdate)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            placeMenu
+            teamMenu
+        }
+        .disabled(live.entering)
+    }
+
+    private var teamMenu: some View {
+        Menu {
+            Section("队伍") {
+                if let team = live.team.team {
+                    Button(live.teamOnMap ? "队伍详情 · " + team.title : "进入 · " + team.title,
+                           systemImage: "person.2.fill") {
+                        live.select(.team, runtime: runtime)
+                    }
+                    .accessibilityIdentifier("recording.channel.team")
+                    Button {
+                        live.routeNotice = false
+                        live.present(.team(.route))
+                    } label: {
+                        Label(team.isLeader ? "设置队伍线路" : "队伍线路",
+                              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        if let route = team.route {
+                            Text((live.hasUpdate ? "有更新 · " : "") + route.title)
+                        } else if !team.isLeader {
+                            Text("队长暂未设置")
+                        }
+                    }
+                    .disabled(!team.isLeader && team.route == nil)
+                    .accessibilityIdentifier("recording.channel.teamRoute")
+                    Button("切换队伍", systemImage: "arrow.left.arrow.right") {
+                        live.select(.join, runtime: runtime)
+                    }
+                } else {
+                    Button("加入或创建队伍", systemImage: "person.2.badge.plus") {
+                        live.select(.join, runtime: runtime)
+                    }
+                    .accessibilityIdentifier("recording.channel.team")
+                }
+            }
+            Section {
+                if live.team.team != nil && !live.explicitlyOff {
+                    Toggle("向队友共享我的位置", systemImage: "location.fill",
+                           isOn: Binding(get: { live.team.sharing }, set: changeSharing))
+                        .disabled(!live.team.sharing && (live.team.starting || live.team.offline))
+                }
+                Toggle("显示附近队伍", systemImage: "person.2.wave.2", isOn: nearbyTeamsEnabled)
+                    .menuActionDismissBehavior(.disabled)
+                    .disabled(runtime.destinationAPI.accountID == nil)
+                    .accessibilityIdentifier("recording.channel.nearbyTeams")
+                if nearbyTeamsEnabled.wrappedValue {
+                    Button(live.team.nearbyStatus, systemImage: "list.bullet") {
+                        guard !live.team.nearby.isEmpty else { return }
+                        live.nearbySelection = .init(teams: live.team.nearby)
+                    }
+                    .disabled(live.team.nearby.isEmpty)
+                }
+            }
+            if live.activeTeam || (!live.joined && (live.team.sharing || nearbyTeamsEnabled.wrappedValue)) {
+                chatActions
+            }
+        } label: {
+            icon(live.teamOnMap ? "person.2.fill" : "person.2", room: live.team.team?.roomId,
+                 sharing: live.team.sharing, updates: teamUpdates)
+        }
+        .accessibilityLabel("队伍")
+        .accessibilityValue(live.team.team?.title ?? "未选择队伍")
+        .accessibilityIdentifier("recording.channel.teamMenu")
+    }
+
+    private var placeMenu: some View {
+        Menu {
+            Section("地点") {
+                if let place = live.lastPlace {
+                    Button(live.room?.id == place.id ? "现场详情 · " + place.title : "进入 · " + place.title,
+                           systemImage: "mappin.circle.fill") {
+                        live.select(.place, runtime: runtime)
+                    }
+                }
+                Button(live.lastPlace == nil ? "附近地点" : "切换地点", systemImage: "map") {
+                    live.select(.changePlace, runtime: runtime)
+                }
+                .accessibilityIdentifier("recording.live.nearby")
+            }
+            if live.joined && !live.activeTeam {
+                chatActions
+            }
+        } label: {
+            icon(live.room?.type == "destination" ? "mappin.circle.fill" : "mappin.circle",
+                 room: live.lastPlace?.id, sharing: live.sharing.request != nil)
+        }
+        .accessibilityLabel("地点")
+        .accessibilityValue(live.lastPlace?.title ?? "附近地点")
+        .accessibilityIdentifier("recording.channel.placeMenu")
+    }
+
+    private func icon(_ symbol: String, room: String?, sharing: Bool, updates: Bool = false) -> some View {
+        let unread = room != live.roomID && runtime.threads.contains { $0.id == room && $0.unread > 0 }
+        return Image(systemName: symbol)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(Color.outingGreen)
+            .frame(width: 44, height: 44)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .overlay(alignment: .topTrailing) {
+                if updates || unread { Circle().fill(.orange).frame(width: 8, height: 8).padding(3) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if sharing {
+                    Image(systemName: "location.fill").font(.caption2).foregroundStyle(.white)
+                        .padding(3).background(Color.outingGreen, in: Circle())
+                        .accessibilityLabel("位置共享已开")
+                }
+            }
     }
 }

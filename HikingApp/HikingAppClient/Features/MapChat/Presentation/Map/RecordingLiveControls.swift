@@ -211,7 +211,7 @@ private struct RecordingLiveHost: ViewModifier {
             }
             .onChange(of: scene) { _, value in if value == .background { live.suspend() } }
             .onDisappear {
-                if !live.showingChat && live.privateRoom == nil && !live.session.viewingImage { live.disableInteraction() }
+                if !live.showingChat && live.privateRoom == nil && !live.session.viewingImage { live.closeMapInteraction() }
             }
             .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? -1)-\(scene == .background)") {
                 if scene != .background, live.joined, !live.activeTeam { await live.monitor() }

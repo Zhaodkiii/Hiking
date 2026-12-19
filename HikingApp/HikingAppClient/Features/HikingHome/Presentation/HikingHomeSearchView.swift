@@ -280,8 +280,21 @@ private struct HikingHomeSearchResults: View {
                 Section("地点") {
                     ForEach(places.items) { place in
                         Button { open(.place(place)) } label: {
-                            SearchRow(title: place.name, subtitle: "\(place.publishedRouteCount) 条线路",
-                                      symbol: RecentSearch.Kind.place.symbol, term: term)
+                            SearchResultCard(title: place.name, term: term) {
+                                DestinationPhotoImage(url: place.galleryPhotos.first) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        HikingHomeGeometrySample(geometry: place.geometry, fallback: "mountain.2.fill",
+                                                                 tint: HikingHomeColor.ink)
+                                    }
+                                }
+                            } details: {
+                                Text("\(place.publishedRouteCount) 条线路")
+                                if let summary = place.summary, !summary.isEmpty {
+                                    Text(summary).lineLimit(1)
+                                }
+                            }
                         }
                     }
                     footer(places) { await loadPlaces(more: $0) }
@@ -291,14 +304,14 @@ private struct HikingHomeSearchResults: View {
                 Section("线路") {
                     ForEach(routes.items) { route in
                         Button { open(.route(route)) } label: {
-                            SearchRow(title: route.title, subtitle: route.homeSummary,
-                                      symbol: RecentSearch.Kind.route.symbol, term: term)
+                            SearchRouteCard(route: route, term: term)
                         }
                     }
                     footer(routes) { await loadRoutes(more: $0) }
                 }
             }
         }
+        .listSectionSpacing(.compact)
         .task {
             guard !initialLoadFinished else { return }
             do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
@@ -333,12 +346,11 @@ private struct HikingHomeSearchResults: View {
     }
 }
 
-private struct SearchRow: View {
+private struct SearchResultCard<Preview: View, Details: View>: View {
     let title: String
-    let subtitle: String
-    let symbol: String
-    var loading = false
-    var term = ""
+    let term: String
+    @ViewBuilder let preview: () -> Preview
+    @ViewBuilder let details: () -> Details
 
     private var highlightedTitle: AttributedString {
         var result = AttributedString(title)
@@ -353,6 +365,75 @@ private struct SearchRow: View {
     }
 
     var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            HikingHomeColor.moss
+                .frame(width: 76, height: 76)
+                .overlay { preview() }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(highlightedTitle)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                details()
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 3)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct SearchRouteCard: View {
+    let route: HikingPublishedRoute
+    let term: String
+
+    var body: some View {
+        SearchResultCard(title: route.title, term: term) {
+            HikingTrailThumbnail(geometry: route.geometry, color: HikingHomeColor.ink,
+                                 size: CGSize(width: 76, height: 76), background: .clear)
+        } details: {
+            Text(route.searchMetrics)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+            difficulty
+        }
+    }
+
+    private var difficultyColor: Color {
+        switch HikingRouteDifficulty(rawValue: route.difficulty) {
+        case .easy: HikingHomeColor.ink
+        case .moderate: HikingHomeColor.ochre
+        case .hard, .expert: .red
+        case nil: .secondary
+        }
+    }
+
+    private var difficulty: some View {
+        HStack(spacing: 8) {
+            Text(route.difficultyTitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(difficultyColor)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(difficultyColor.opacity(0.1), in: Capsule())
+            if let place = route.destinationName, !place.isEmpty, !route.title.contains(place) {
+                Text(place).font(.caption).lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct SearchRow: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    var loading = false
+    var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(HikingHomeColor.ink)
@@ -360,7 +441,7 @@ private struct SearchRow: View {
                 .background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(highlightedTitle).font(.body.weight(.medium)).foregroundStyle(.primary)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)

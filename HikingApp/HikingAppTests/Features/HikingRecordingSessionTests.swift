@@ -271,12 +271,14 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
                        verticalAccuracy: 4, timestamp: now.addingTimeInterval(-age))
         }
 
-        let mapLocation = fix(age: 5, accuracy: 20)
+        let mapLocation = fix(age: 5, accuracy: 100)
         XCTAssertTrue(try HikingWaypointFix.validated(mapLocation, at: now) === mapLocation)
         XCTAssertThrowsError(try HikingWaypointFix.validated(nil, at: now))
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 6, accuracy: 3), at: now))
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: -2, accuracy: 3), at: now))
-        XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: 21), at: now))
+        XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: 100.1), at: now)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("100 米"))
+        }
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: -1), at: now))
     }
 
@@ -317,6 +319,20 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertNil(sent.offset_mm)
         XCTAssertEqual(sent.client_file_uuid, id)
         XCTAssertTrue(try restored.waypoints(for: record.id).isEmpty)
+    }
+
+    @MainActor func testPhotoAcceptsHundredMeterFixWithoutRelaxingRecordingAccuracy() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        let now = Date()
+        let fix = CLLocation(coordinate: .init(latitude: 31, longitude: 117), altitude: 0,
+                             horizontalAccuracy: 100, verticalAccuracy: 3, timestamp: now)
+        session.locationManager(manager, didUpdateLocations: [fix])
+        XCTAssertTrue(session.photoWaypointFix(at: now) === fix)
+        XCTAssertNil(session.reliableRecordingFix(at: now))
+        XCTAssertNil(session.photoWaypointFix(at: now.addingTimeInterval(6)))
     }
 
     @MainActor func testShutterUsesCommittedSegmentAndOffsetWhileGalleryKeepsUnknownOrigin() throws {

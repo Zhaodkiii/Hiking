@@ -116,7 +116,7 @@ struct HikingMapSurface: View {
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
     var waypointClusterPresented: Bool? = nil
     var recordingTools: AnyView? = nil
-    var interactionActions: RecordingInteractionActions? = nil
+    var channelMenus: RecordingChannelMenus? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
     var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -208,8 +208,11 @@ struct HikingMapSurface: View {
                         HStack(alignment: .top) {
                             tool("chevron.down", "收起记录页面", action: onClose)
                                 .accessibilityIdentifier("recording.close")
-                            Spacer()
+                            Spacer(minLength: 0)
                             if isActive {
+                                if let channelMenus, previewID == nil {
+                                    channelMenus
+                                }
                                 Menu {
                                     if !showShortcuts {
                                         if let onCapture { Button("拍摄沿途照片", systemImage: "camera", action: onCapture) }
@@ -219,9 +222,6 @@ struct HikingMapSurface: View {
                                     Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
                                     Button("搜索地点", systemImage: "magnifyingglass") { sheet = .search }
                                     Button("位置详情", systemImage: "info.circle") { sheet = .gps }
-                                    if let interactionActions {
-                                        Section("互动") { interactionActions }
-                                    }
                                 } label: {
                                     TimelineView(.periodic(from: .now, by: 5)) { timeline in
                                         let weakGPS = gpsStatus(at: timeline.date) != "GPS"

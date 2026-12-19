@@ -61,13 +61,21 @@ struct HikingHomeRouteRow: View {
 
 extension HikingPublishedRoute {
     var homeSummary: String {
-        var parts = [difficultyTitle, "\((distanceM / 1_000).formatted(.number.precision(.fractionLength(1)))) km"]
+        difficultyTitle + " · " + distanceAndAscent
+    }
+
+    private var distanceAndAscent: String {
+        var parts = [homeMapLabel]
         if let ascent = ascentM { parts.append("爬升 \(ascent.formatted(.number.precision(.fractionLength(0)))) m") }
         return parts.joined(separator: " · ")
     }
 
     var homeMetrics: String {
-        var parts = [homeSummary]
+        difficultyTitle + " · " + searchMetrics
+    }
+
+    var searchMetrics: String {
+        var parts = [distanceAndAscent]
         if let seconds = estimatedDurationS, seconds > 0 {
             parts.append("预计 " + Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
         }
@@ -75,7 +83,7 @@ extension HikingPublishedRoute {
     }
 }
 
-private struct HikingHomeGeometrySample: View {
+struct HikingHomeGeometrySample: View {
     let geometry: HikingGeometry?
     let fallback: String
     let tint: Color

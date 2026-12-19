@@ -245,7 +245,7 @@ struct HikingRecordingView: View {
                                 RecordingMapTools(session: session, live: live, personal: { live.present(.routes) },
                                                   openLive: afterDismissingDrawer)
                              ) : nil,
-                             interactionActions: recordingOnMap ? RecordingInteractionActions(live: live) : nil,
+                             channelMenus: recordingOnMap ? RecordingChannelMenus(live: live) : nil,
                              routeGuidance: recordingOnMap && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
                              focusTarget: live.focusedMember,
                              onDiscoveryCenter: { [weak live] in live?.discoveryCenter = $0 },
@@ -450,7 +450,7 @@ struct HikingRecordingView: View {
     }
 
     private func finishClose() {
-        live.disableInteraction()
+        live.closeMapInteraction()
         closing = true
         if drawerOpen { drawerOpen = false } else { onClose() }
     }

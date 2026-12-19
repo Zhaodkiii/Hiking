@@ -104,6 +104,29 @@ private final class PanelTestHost<Content: View>: UIHostingController<Content> {
 }
 
 extension HikingHomePanelTests {
+    @MainActor func testSearchRouteCardFitsPhoneWithOnlyDistance() throws {
+        let json = """
+        {"id":"r","versionId":"v","versionNo":1,"title":"武功山反穿","difficulty":"hard",
+         "coverage":"complete","distanceM":22800}
+        """
+        let route = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        let card = Button {} label: {
+            SearchRouteCard(route: route, term: "武功山")
+        }
+        .buttonStyle(.plain)
+        .frame(width: 370)
+        .environment(\.dynamicTypeSize, .large)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.uiImage)
+        XCTAssertLessThan(image.size.height, 105)
+        XCTAssertGreaterThanOrEqual(image.size.height, 76)
+        let preview = XCTAttachment(image: image)
+        preview.name = "武功山反穿"
+        preview.lifetime = .keepAlways
+        add(preview)
+    }
+
     @MainActor func testPlaceAndRoutePreviewFitPhoneDrawer() throws {
         let base = try XCTUnwrap(URL(string: "https://example.invalid"))
         let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base,

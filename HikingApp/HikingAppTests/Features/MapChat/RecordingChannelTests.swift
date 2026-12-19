@@ -12,6 +12,32 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         override func stopUpdatingLocation() {}
     }
 
+    @MainActor func testAutomaticEntryRespectsManualExitAndClose() {
+        let live = RecordingLiveSession()
+        XCTAssertTrue(live.canAutoEnter)
+        live.closeMapInteraction()
+        XCTAssertTrue(live.canAutoEnter)
+        live.choosing = true
+        XCTAssertFalse(live.canAutoEnter)
+        live.leave()
+        XCTAssertFalse(live.canAutoEnter)
+        live.endSession()
+        XCTAssertTrue(live.canAutoEnter)
+        live.disableInteraction()
+        live.closeMapInteraction()
+        XCTAssertFalse(live.canAutoEnter)
+    }
+
+    func testAutomaticPlaceRequiresOpenRoomInsideBoundary() {
+        func place(_ match: String, _ state: String) -> ChatDiscovery {
+            ChatDiscovery(roomId: match + state, destinationId: "d", title: "山", region: "", state: state, match: match)
+        }
+        var page = ChatDiscoveryPage(items: [place("nearby", "open"), place("inside", "read_only")], serverTime: "")
+        XCTAssertNil(page.insidePlace)
+        page.items.append(place("inside", "open"))
+        XCTAssertEqual(page.insidePlace?.id, "insideopen")
+    }
+
     func testInviteParsing() throws {
         let code = "012345"
         let link = TeamInviteLink.string(code)
@@ -107,7 +133,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: HikingRecordingView(session: record, onClose: {})
             // A standalone UIKit hosting window does not inherit the app's SwiftUI Scene.
             .environment(\.scenePhase, scene.activationState == .foregroundActive ? .active : .inactive)
-            .environment(chat).environment(\.destinationAPI, api))
+            .environmentObject(record).environment(chat).environment(\.destinationAPI, api))
         window.makeKeyAndVisible()
         defer { live.endSession(); chat.stop(); window.isHidden = true; window.rootViewController = nil }
         var weakFix = true
@@ -125,12 +151,18 @@ nonisolated final class RecordingChannelTests: XCTestCase {
             try XCTUnwrap(png).write(to: folder.appendingPathComponent(name + ".png"))
             try await Task.sleep(for: .milliseconds(550))
         }
+        // Weak GPS does not center MapKit. Simulate panning to the fixture area.
+        try await Task.sleep(for: .seconds(1))
+        let nearbyMap = try XCTUnwrap(canvas(window))
+        nearbyMap.setRegion(MKCoordinateRegion(center: .init(latitude: 27.45, longitude: 114.14),
+                                             latitudinalMeters: 5000, longitudinalMeters: 5000), animated: false)
         try await snap("start", 4300)
+        XCTAssertEqual(live.roomID, fixture.room)
+        XCTAssertTrue(live.activeTeam)
         XCTAssertNil(record.reliableRecordingFix(at: .now))
         XCTAssertTrue(live.team.nearbyStatus.contains("地图中心"))
         XCTAssertFalse(live.team.sharing)
         let publicTeam = try XCTUnwrap(live.team.nearby.first { $0.id == fixture.nearby_plan })
-        let nearbyMap = try XCTUnwrap(canvas(window))
         let marker = try XCTUnwrap(nearbyMap.annotations.compactMap { $0 as? NearbyTeamPin }.first)
         XCTAssertTrue(marker.teams.contains(publicTeam))
         let markerView = try XCTUnwrap(nearbyMap.view(for: marker))
@@ -164,6 +196,11 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertFalse(live.team.sharing)
         leader.close()
         guide.stop()
+        try await snap("automatic-place", 4500)
+        XCTAssertEqual(live.roomID, fixture.place)
+        XCTAssertEqual(live.team.team?.id, fixture.plan)
+        XCTAssertFalse(live.team.sharing)
+        XCTAssertNil(live.sharing.request)
         live.present(.team(.join))
         try await snap("join")
         live.dismissTeamSheet()
@@ -256,6 +293,10 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await snap("place")
         XCTAssertTrue(live.team.sharing)
         XCTAssertFalse(live.activeTeam)
+        try record.applySavedReference(nil)
+        try await live.followTeamRoute(fixture.route, recording: record, api: api)
+        XCTAssertEqual(record.mapReferenceID, fixture.route)
+        XCTAssertEqual(live.roomID, fixture.place)
         XCTAssertFalse(chat.messages.contains { $0.clientMessageId == text.id })
         XCTAssertNil(live.sharing.request)
         live.disableInteraction()
