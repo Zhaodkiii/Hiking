@@ -73,11 +73,16 @@ private struct NearbyTeamCard: View {
             if let route = info.routeTitle { Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
             if let fix = recording.location, (-2...30).contains(-fix.timestamp.timeIntervalSinceNow), fix.horizontalAccuracy <= 100 {
                 let meters = fix.distance(from: CLLocation(latitude: info.lat, longitude: info.lon))
-                Label("约 \(max(1, Int((meters / 100).rounded())) * 100) 米 · 队长大致位置", systemImage: "location.circle")
+                Label("约 \(max(1, Int((meters / 100).rounded())) * 100) 米 · \(info.sourceLabel)", systemImage: "location.circle")
                     .foregroundStyle(.secondary)
             }
             else {
-                Label("队长大致位置", systemImage: "location.circle").foregroundStyle(.secondary)
+                Label(info.sourceLabel, systemImage: "location.circle").foregroundStyle(.secondary)
+            }
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                if let age = info.locationAge(at: context.date) {
+                    Label(age, systemImage: "clock").foregroundStyle(.secondary)
+                }
             }
             Text("入队后可查看队友共享的位置。你的位置默认不共享。")
                 .font(.footnote).foregroundStyle(.secondary)

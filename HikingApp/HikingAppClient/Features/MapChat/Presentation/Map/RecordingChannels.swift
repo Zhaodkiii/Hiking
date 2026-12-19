@@ -252,10 +252,11 @@ struct RecordingTeamHost: ViewModifier {
     }
 }
 
-struct RecordingRouteRow: View {
+struct RecordingMapTools: View {
     @ObservedObject var session: HikingRecordingSession
     @Bindable var live: RecordingLiveSession
     let personal: () -> Void
+    let openLive: (@escaping () -> Void) -> Void
     @Environment(ChatRuntime.self) private var runtime
 
     private var teamRoute: Bool {
@@ -270,9 +271,9 @@ struct RecordingRouteRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .trailing, spacing: 8) {
             Button {
-                if teamRoute { live.routeNotice = false; live.panel = .route }
+                if teamRoute { openTeamRoute() }
                 else { personal() }
             } label: {
                 HStack(spacing: 7) {
@@ -284,23 +285,29 @@ struct RecordingRouteRow: View {
                     }
                     if live.hasUpdate && live.joined { Circle().fill(.orange).frame(width: 7, height: 7) }
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                    Spacer(minLength: 0)
                 }
                 .font(.subheadline.weight(.semibold))
-                .frame(minHeight: 44).contentShape(Rectangle())
+                .padding(.horizontal, 12)
+                .frame(maxWidth: 200, minHeight: 44)
+                .fixedSize(horizontal: true, vertical: false)
+                .glassEffect(.regular.interactive(), in: Capsule())
             }
             .accessibilityIdentifier("recording.routes")
             .contextMenu {
                 Button("个人跟线", systemImage: "map", action: personal)
-                if teamRoute { Button("队伍线路", systemImage: "person.2") { live.panel = .route } }
+                if teamRoute { Button("队伍线路", systemImage: "person.2", action: openTeamRoute) }
             }
             if let room = live.room {
                 Button {
-                    if room.chatAllowsSend { live.inputOpen = true }
-                    else { live.showingChat = true }
+                    openLive {
+                        guard let currentRoom = live.room, currentRoom.id == room.id else { return }
+                        if currentRoom.chatAllowsSend { live.inputOpen = true }
+                        else { live.showingChat = true }
+                    }
                 } label: {
                     Image(systemName: "bubble.left").font(.title3.weight(.medium))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular.interactive(), in: .circle)
                         .overlay(alignment: .topTrailing) {
                             if runtime.liveUnread(in: room.id) > 0 {
                                 Circle().fill(.red).frame(width: 9, height: 9).padding(6)
@@ -310,11 +317,18 @@ struct RecordingRouteRow: View {
                 .accessibilityIdentifier("recording.chat")
                 .accessibilityLabel("发到" + room.title)
                 .contextMenu {
-                    Button("完整群聊", systemImage: "bubble.left.and.bubble.right") { live.showingChat = true }
+                    Button("完整群聊", systemImage: "bubble.left.and.bubble.right") { openLive { live.showingChat = true } }
                     Toggle("显示弹幕", isOn: $live.commentsEnabled)
                 }
             }
         }
-        .buttonStyle(.plain).padding(.leading, 18).padding(.trailing, 10)
+        .buttonStyle(.plain)
+    }
+
+    private func openTeamRoute() {
+        openLive {
+            live.routeNotice = false
+            live.panel = .route
+        }
     }
 }

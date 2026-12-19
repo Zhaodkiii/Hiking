@@ -537,6 +537,15 @@ final class TrailTeamSession {
                 case DestinationAPIError.http(_, "MEMBERSHIP_CHANGED"):
                     nextPoll = .distantPast
                 case DestinationAPIError.http(_, "STALE_SAMPLE"): break
+                case DestinationAPIError.http(_, "SESSION_EXPIRED"):
+                    // The server's short position lease can expire during loss of signal.
+                    // Start without takeover so another device's sharing is respected.
+                    self.lease = nil
+                    uploadedUntil = nil
+                    upload = nil
+                    do { try await startSharing() }
+                    catch is CancellationError {}
+                    catch { notice = "队内共享未恢复。请检查网络后重新开启。" }
                 case DestinationAPIError.http(400..<500, _), ChatFailure.disabled:
                     stopSharing()
                     notice = "共享已停止，请重新检查队伍和位置权限。"

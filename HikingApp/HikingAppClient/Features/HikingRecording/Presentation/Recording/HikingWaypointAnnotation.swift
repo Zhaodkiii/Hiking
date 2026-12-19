@@ -1,6 +1,9 @@
 import MapKit
 
 nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
+    var clusterIdentifier: String {
+        waypoint.photoURL == nil ? "hiking-waypoints" : "hiking-waypoint-photos"
+    }
     let waypoint: HikingWaypoint
 
     @MainActor init(_ waypoint: HikingWaypoint, useWGS84: Bool = false) {
@@ -45,7 +48,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
         }
         view.displayPriority = .defaultHigh
         view.canShowCallout = true
-        view.clusteringIdentifier = "hiking-waypoints"
+        view.clusteringIdentifier = clusterIdentifier
         view.accessibilityLabel = waypoint.title
         let details = UIButton(type: .detailDisclosure)
         details.accessibilityLabel = "查看\(waypoint.title)详情"
@@ -54,19 +57,25 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
     }
 
     @MainActor static func members(of cluster: MKClusterAnnotation) -> [HikingWaypoint] {
-        cluster.memberAnnotations.compactMap { ($0 as? HikingWaypointAnnotation)?.waypoint }
-            .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        cluster.memberAnnotations.flatMap { annotation -> [HikingWaypoint] in
+            if let pin = annotation as? HikingWaypointAnnotation { return [pin.waypoint] }
+            if let group = annotation as? NearbyWaypointPin { return group.members.map(\.waypoint) }
+            return []
+        }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 
-    @MainActor static func clusterView(_ cluster: MKClusterAnnotation, in map: MKMapView) -> MKAnnotationView {
+    @MainActor static func clusterView(_ cluster: MKClusterAnnotation, in map: MKMapView) -> MKAnnotationView? {
+        let members = members(of: cluster)
+        guard !members.isEmpty else { return nil }
         let marker = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-group") as? MKMarkerAnnotationView
             ?? MKMarkerAnnotationView(annotation: cluster, reuseIdentifier: "waypoint-group")
-        let members = members(of: cluster)
         marker.annotation = cluster
         let colors = Dictionary(grouping: members, by: { tint(for: $0.symbol) })
         marker.markerTintColor = members.map { tint(for: $0.symbol) }
             .max { colors[$0, default: []].count < colors[$1, default: []].count }
-        cluster.title = "\(members.count) 个沿途标记"
+        let isPhotoGroup = members[0].photoURL != nil
+        cluster.title = isPhotoGroup ? "\(members.count) 张沿途照片" : "\(members.count) 个沿途标记"
+        if isPhotoGroup { marker.markerTintColor = .systemBlue }
         marker.accessibilityLabel = cluster.title
         marker.displayPriority = .required
         marker.glyphText = String(members.count)
@@ -86,12 +95,15 @@ private final class WaypointPhotoPin: MKAnnotationView {
         let tail: CGFloat = 8
         frame.size = CGSize(width: side, height: side + tail)
         centerOffset = CGPoint(x: 0, y: -bounds.height / 2)
+        collisionMode = .rectangle
         let pointer = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
         pointer.isUserInteractionEnabled = false
         pointer.backgroundColor = .white
-        pointer.layer.cornerRadius = 2
+        let cornerRadius: CGFloat = 2
+        pointer.layer.cornerRadius = cornerRadius
         pointer.transform = CGAffineTransform(rotationAngle: .pi / 4)
-        pointer.center = CGPoint(x: side / 2, y: side + tail - 8 * sqrt(2))
+        let tipDistance = (pointer.bounds.width / 2 - cornerRadius) * sqrt(2) + cornerRadius
+        pointer.center = CGPoint(x: side / 2, y: bounds.height - tipDistance)
         addSubview(pointer)
         let frameView = UIView(frame: CGRect(x: 0, y: 0, width: side, height: side))
         frameView.isUserInteractionEnabled = false
@@ -129,8 +141,7 @@ private final class WaypointPhotoPin: MKAnnotationView {
     }
 }
 
-// Keep the original waypoint coordinates intact. A nearby group is displayed
-// separately from MapKit clustering so it cannot be suppressed by MKUserLocation.
+// Use a compact marker near the user location, anchored to the first waypoint.
 nonisolated private final class NearbyWaypointPin: MKPointAnnotation {
     let members: [HikingWaypointAnnotation]
 
@@ -148,6 +159,7 @@ final class HikingMapWaypoints {
     var onCluster: (([HikingWaypoint]) -> Void)?
     private var pins: [String: HikingWaypointAnnotation] = [:]
     private var nearby: NearbyWaypointPin?
+    private var selectedGroup: MKAnnotation?
 
     func separateFromLocation(_ coordinate: CLLocationCoordinate2D?, on map: MKMapView) {
         guard !pins.isEmpty || nearby != nil else { return }
@@ -160,6 +172,8 @@ final class HikingMapWaypoints {
                 let area = map.convert(CGRect(x: center.x - 40, y: center.y - 40, width: 80, height: 80),
                                        toRegionFrom: map)
                 close = pins.values.filter { pin in
+                    // Photo pins stay on the map so MapKit can cluster them at every zoom level.
+                    guard pin.waypoint.photoURL == nil else { return false }
                     guard abs(pin.coordinate.latitude - area.center.latitude) <= area.span.latitudeDelta / 2 else { return false }
                     let point = map.convert(pin.coordinate, toPointTo: map)
                     let radius: CGFloat = oldIDs.contains(pin.waypoint.id) ? 40 : 32
@@ -170,14 +184,10 @@ final class HikingMapWaypoints {
         guard !previous.elementsEqual(close, by: { $0 === $1 }) else { return }
         let nextIDs = Set(close.map { $0.waypoint.id })
         if let nearby { map.removeAnnotation(nearby) }
-        nearby = nil
         map.addAnnotations(oldIDs.subtracting(nextIDs).compactMap { pins[$0] })
         map.removeAnnotations(close.filter { !oldIDs.contains($0.waypoint.id) })
-        if !close.isEmpty {
-            let pin = NearbyWaypointPin(close)
-            nearby = pin
-            map.addAnnotation(pin)
-        }
+        nearby = close.isEmpty ? nil : NearbyWaypointPin(close)
+        if let nearby { map.addAnnotation(nearby) }
     }
 
     func draw(_ points: [HikingWaypoint], on map: MKMapView, useWGS84: Bool = false) {
@@ -207,8 +217,8 @@ final class HikingMapWaypoints {
             let marker = map.dequeueReusableAnnotationView(withIdentifier: "nearby-waypoints") as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: group, reuseIdentifier: "nearby-waypoints")
             marker.annotation = group
-            marker.displayPriority = .required
-            marker.centerOffset = CGPoint(x: 0, y: -55)
+            marker.displayPriority = .defaultHigh
+            marker.clusteringIdentifier = group.members[0].clusterIdentifier
             marker.titleVisibility = .hidden
             marker.accessibilityLabel = group.title
             let first = group.members[0].waypoint
@@ -224,18 +234,35 @@ final class HikingMapWaypoints {
         return nil
     }
 
-    func selectCluster(_ annotation: MKAnnotation?, on map: MKMapView) {
+    func selectCluster(_ annotation: MKAnnotation?, on map: MKMapView, keepSelected: Bool = false) {
         if let pin = annotation as? NearbyWaypointPin {
-            map.deselectAnnotation(pin, animated: false)
-            if pin.members.count == 1 { onSelect?(pin.members[0].waypoint) }
-            else { onCluster?(pin.members.map(\.waypoint)) }
+            if pin.members.count == 1 {
+                map.deselectAnnotation(pin, animated: false)
+                onSelect?(pin.members[0].waypoint)
+            } else if let onCluster {
+                finishGroupSelection(pin, on: map, keepSelected: keepSelected)
+                onCluster(pin.members.map(\.waypoint))
+            } else {
+                map.deselectAnnotation(pin, animated: false)
+            }
             return
         }
         guard let cluster = annotation as? MKClusterAnnotation, let onCluster else { return }
         let members = HikingWaypointAnnotation.members(of: cluster)
         guard !members.isEmpty else { return }
-        map.deselectAnnotation(cluster, animated: false)
+        finishGroupSelection(cluster, on: map, keepSelected: keepSelected)
         onCluster(members)
+    }
+
+    private func finishGroupSelection(_ annotation: MKAnnotation, on map: MKMapView, keepSelected: Bool) {
+        if keepSelected { selectedGroup = annotation }
+        else { map.deselectAnnotation(annotation, animated: false) }
+    }
+
+    func clearGroupSelection(on map: MKMapView) {
+        guard let selectedGroup else { return }
+        self.selectedGroup = nil
+        map.deselectAnnotation(selectedGroup, animated: true)
     }
 
     func open(_ annotation: MKAnnotation?) {

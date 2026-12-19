@@ -287,7 +287,7 @@ struct HikingSavedActivityView: View {
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled()
                 .sheet(item: $selectedMapWaypoint) { HikingWaypointDetail(waypoint: $0) }
-                .sheet(item: $selectedCluster) { HikingWaypointClusterList(waypoints: $0.members) }
+                .sheet(item: $selectedCluster) { HikingWaypointClusterDetail(group: $0) }
                 .alert("无法设置参考线路", isPresented: Binding(get: { replayError != nil }, set: { if !$0 { replayError = nil } })) {
                     Button("好") {}
                 } message: { Text(replayError ?? "") }

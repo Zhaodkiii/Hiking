@@ -6,7 +6,7 @@ from django.utils.timezone import now
 
 from hiking_routes.models import Route, RouteVersion
 
-from .discovery import expire_consents
+from .discovery import marker_key
 from .models import Block, TrailTeam
 from .sharing import CACHE
 from .test_chat import Base, uid
@@ -97,7 +97,7 @@ class DiscoveryTests(Base, TestCase):
         item = self.call(NEAR)["items"][0]
         self.assertEqual(
             set(item),
-            set("plan_id title leader_name count max_people lon lat sampled_at expires_at pending".split()),
+            set("plan_id title leader_name count max_people lon lat sampled_at expires_at pending location_source".split()),
         )
         self.assertNotEqual(item["lat"], 27.452)
         self.assertNotEqual(item["lon"], 114.142)
@@ -119,29 +119,57 @@ class DiscoveryTests(Base, TestCase):
         self.call(self.detail, self.show, status=403)
         self.assertFalse(self.call(NEAR)["items"])
 
-    def test_offline_reset_and_no_stale_approval(self):
-        url = self.share()
-        self.call(self.detail, self.show)
+    def test_leader_disconnect_falls_back_then_restores_leader(self):
         self.login(self.b)
-        self.call(ROOT + "join/", self.join)
+        self.call(ROOT + "join/", dict(code=self.team["code"], action="apply"))
         self.login(self.a)
         req = self.call(self.detail)["requests"][0]
-        with patch("map_chat.discovery.now", return_value=now() + timedelta(seconds=121)):
-            self.assertFalse(self.call(self.detail)["map_visible"])
-            self.call(self.detail, dict(action="approve", target_id=req["id"]), status=409)
-            self.login(self.b)
-            self.assertEqual(self.call(NEAR)["items"], [])
-            self.call(ROOT + "join/", self.join, status=404)
+        self.call(self.detail, dict(action="approve", target_id=req["id"]))
+        leader_url = self.share()
+        self.call(self.detail, self.show)
+        consent = TrailTeam.objects.get().map_consent
+        leader_sid = leader_url.split("/")[-2]
+        CACHE.delete_many(["im:lease:" + leader_sid, "im:point:" + leader_sid])
+        self.login(self.c)
+        for age in (119, 121, 1799):
+            with patch("map_chat.discovery.now", return_value=now() + timedelta(seconds=age)):
+                marker = self.call(NEAR)["items"][0]
+                self.assertEqual(marker["location_source"], "leader")
+        with patch("map_chat.discovery.now", return_value=now() + timedelta(seconds=1801)):
+            self.assertFalse(self.call(NEAR)["items"])
+        self.assertEqual(self.call(ROOT + "join/", self.join)["status"], "pending")
+        self.login(self.b)
+        member_url = self.share()
+        leader_key = marker_key(consent, self.a.pk)
+        CACHE.delete(leader_key)
+        self.login(self.c)
+        self.assertEqual(self.call(NEAR)["items"][0]["location_source"], "member")
+        member_sid = member_url.split("/")[-2]
+        CACHE.delete_many(["im:lease:" + member_sid, "im:point:" + member_sid])
+        self.assertEqual(self.call(NEAR)["items"][0]["location_source"], "member")
+        with patch("map_chat.discovery.now", return_value=now() + timedelta(minutes=30, seconds=1)):
+            self.assertFalse(self.call(NEAR)["items"])
+        self.login(self.a)
+        restored = self.share()
+        self.login(self.c)
+        self.assertEqual(self.call(NEAR)["items"][0]["location_source"], "leader")
+        self.login(self.a)
+        self.call(restored, method="delete")
+        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.login(self.c)
+        self.assertFalse(self.call(NEAR)["items"])
+
+    def test_stop_after_live_lease_expires_hides_cached_marker(self):
+        url = self.share()
+        self.call(self.detail, self.show)
+        sid = url.split("/")[-2]
+        CACHE.delete_many(["im:owner:team:" + str(self.a.pk), "im:lease:" + sid, "im:point:" + sid])
+        self.login(self.b)
+        self.assertTrue(self.call(NEAR)["items"])
         self.login(self.a)
         self.call(url, method="delete")
-        self.assertIsNone(TrailTeam.objects.get().map_consent)
-        self.share()
-        self.assertFalse(self.call(self.detail)["map_visible"])
-        self.assertFalse(self.call(self.detail, self.show)["requests"])
-        self.call(self.detail, dict(action="approve", target_id=req["id"]), status=409)
-        self.call(self.detail, dict(self.show, map_visible=False))
         self.login(self.b)
-        self.call(ROOT + "join/", self.join, status=404)
+        self.assertFalse(self.call(NEAR)["items"])
 
     def test_blocked_or_invalid_search_and_takeover(self):
         self.share()
@@ -153,12 +181,9 @@ class DiscoveryTests(Base, TestCase):
         self.assertFalse(self.call(NEAR)["items"])
         self.call(ROOT + "join/", self.join, status=403)
         self.login(self.a)
-        expire_consents()
         self.assertIsNotNone(TrailTeam.objects.get().map_consent)
         self.share()
-        self.assertFalse(self.call(self.detail)["map_visible"])
-        expire_consents()
-        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.assertTrue(self.call(self.detail)["map_visible"])
         self.call(self.detail, self.show)
         self.call(self.detail, dict(action="end"))
         self.assertIsNone(TrailTeam.objects.get().map_consent)

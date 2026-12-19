@@ -142,7 +142,12 @@ private struct TeamDetailsView: View {
                     if session.sharing && recording.reliableRecordingFix(at: .now) == nil {
                         Label("定位较弱，等待有效位置", systemImage: "location.slash").font(.footnote).foregroundStyle(.secondary)
                     }
-                    if value.isLeader { mapVisibility }
+                    if value.isLeader {
+                        mapVisibility
+                    } else if (session.team ?? value).mapEnabled == true {
+                        Text("队伍已开启地图展示。队长断网超过 30 分钟后，正在共享的队员大致位置可能用于队伍标记。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                     if session.offline { Label("网络中断，轨迹仍在记录", systemImage: "wifi.slash").font(.footnote) }
                 }
@@ -259,13 +264,13 @@ private struct TeamDetailsView: View {
         })) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("在附近地图显示队伍").font(.headline)
-                Text("附近的人可看到队长昵称和大致位置（约 278 米网格），并可申请入队。停止队内共享后自动关闭。")
+                Text("附近的人可看到队长昵称和大致位置（约 278 米网格），并可申请入队。断网时保留最后位置。30 分钟后可改用队内共享位置的队员。主动关闭共享会停止展示。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if enabled && session.team?.mapVisible != true {
                     Text("位置暂未更新，队伍已隐藏。定位恢复后会重新显示。")
                         .font(.footnote).foregroundStyle(.secondary)
                 } else if enabled {
-                    Text("已对附近非队员显示。自己的地图不显示本队标记。")
+                    Text("已对附近非队员显示。")
                         .font(.footnote).foregroundStyle(Color.outingGreen)
                 } else if !session.sharing {
                     Text("请先开启队内共享。").font(.footnote).foregroundStyle(.secondary)
