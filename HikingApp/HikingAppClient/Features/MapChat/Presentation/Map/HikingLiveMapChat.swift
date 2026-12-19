@@ -128,6 +128,47 @@ nonisolated struct LiveCommentFeed {
     }
 }
 
+// A transparent ScrollView still captures pans across its entire viewport.
+// Measure in viewport coordinates so each visible control follows the scroll.
+private nonisolated struct CommentFrames: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+private struct CommentHitRegion: ViewModifier {
+    let enabled: Bool
+    var tapOnly = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content.background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: CommentFrames.self, value: [proxy.frame(in: .scrollView)])
+                }
+            }
+            // Avatar and photo buttons still accept taps, but should win a
+            // drag before the enclosing scroll view starts reviewing messages.
+            .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in }, isEnabled: tapOnly)
+        } else {
+            content
+        }
+    }
+}
+
+struct CommentHitMask: ViewModifier {
+    @State private var frames: [CGRect] = []
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(CommentFrames.self) { frames = $0 }
+            .contentShape(.interaction, Path { path in
+                for frame in frames { path.addRect(frame) }
+            })
+    }
+}
+
 struct LiveMapComments: View {
     let enabled: Bool
     let composing: Bool
@@ -206,7 +247,7 @@ struct LiveMapComments: View {
                         LiveCommentRow(message: message, inspect: inspect, show: {
                             session.focusMessage = message
                             open()
-                        })
+                        }, scrollable: true)
                         .accessibilityFocused($reading, equals: message.liveKey)
                         .transition(reduceMotion ? .identity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
                                                                           removal: .opacity))
@@ -214,6 +255,7 @@ struct LiveMapComments: View {
                 }
                 .padding(.top, 12)
             }
+            .modifier(CommentHitMask())
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(feed.reviewing ? nil : .bottom, for: .sizeChanges)
@@ -274,6 +316,7 @@ struct LiveCommentRow: View {
     let message: ChatMessage
     let inspect: (ChatAuthor) -> Void
     let show: () -> Void
+    var scrollable = false
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -304,8 +347,9 @@ struct LiveCommentRow: View {
             } label: {
                 ChatPortrait(name: name, url: message.author?.avatarUrl, size: 20, live: true)
                     .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.7))
-                    .contentShape(Circle().inset(by: -12))
+                    .contentShape(Circle().inset(by: scrollable ? 0 : -12))
             }
+            .modifier(CommentHitRegion(enabled: scrollable, tapOnly: true))
             .accessibilityLabel(message.mine ? "我的消息" : "查看\(name)的资料")
             Button(action: show) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -315,17 +359,20 @@ struct LiveCommentRow: View {
                     if let progress { Text(progress).font(.caption.bold()).foregroundStyle(.yellow) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .contentShape(Rectangle().inset(by: -8))
+                .contentShape(Rectangle().inset(by: scrollable ? 0 : -8))
             }
+            .modifier(CommentHitRegion(enabled: scrollable))
             .accessibilityHint("在群聊中定位此消息")
             if let media = message.media, state == nil {
                 ChatImage(attachment: media, hiddenInitially: false, message: message, compact: true)
                     .id(media.id).layoutPriority(1)
+                    .modifier(CommentHitRegion(enabled: scrollable, tapOnly: true))
             } else if state != nil, message.mine, let preview = runtime.imagePreview(for: message) {
                 Button(action: show) {
                     Image(uiImage: preview).resizable().scaledToFill().frame(width: 76, height: 56)
                         .clipShape(.rect(cornerRadius: 9))
                 }.accessibilityLabel("图片").layoutPriority(1)
+                    .modifier(CommentHitRegion(enabled: scrollable, tapOnly: true))
             }
         }
         .buttonStyle(.plain)

@@ -228,7 +228,7 @@ struct HikingWaypointComposer: View {
                                 .background(.black.opacity(0.45), in: Circle())
                         }.accessibilityLabel("从相册添加活动照片").accessibilityIdentifier("waypoint.gallery")
                         Spacer()
-                        if (try? HikingWaypointFix.validated(session.location)) == nil {
+                        if session.photoWaypointFix() == nil {
                             Text("暂无定位，将保存到活动相册").font(.caption)
                                 .padding(8).background(.black.opacity(0.5), in: Capsule())
                         }
@@ -279,7 +279,7 @@ struct HikingWaypointComposer: View {
             return false
         }
         shutter = capture
-        frozenLocation = try? HikingWaypointFix.validated(session.reliableRecordingFix(at: now), at: now)
+        frozenLocation = session.photoWaypointFix(at: now)
         captureID = UUID()
         processing = true
         return true
