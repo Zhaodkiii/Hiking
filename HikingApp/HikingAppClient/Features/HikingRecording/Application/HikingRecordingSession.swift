@@ -7,7 +7,11 @@ enum TrailPhase { case ready, recording, paused }
 @MainActor
 final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     let liveInteraction = RecordingLiveSession()
-    @Published private(set) var phase: TrailPhase = .ready
+    @Published private(set) var phase: TrailPhase = .ready {
+        didSet {
+            if phase != .recording { liveInteraction.team.stopSharing() }
+        }
+    }
     @Published var activity = "徒步" { didSet { savePreferences() } }
     @Published private(set) var publishedReference: HikingPublishedReference?
     var mapReferenceID: String? { publishedReference?.versionId ?? referenceRecordID }
@@ -662,6 +666,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
            location.map({ latest.timestamp >= $0.timestamp }) ?? true {
             if lostFix { lostFix = false }
             location = latest
+            if phase == .recording { liveInteraction.team.updateLocation(latest) }
             referenceProgress = referencePath.progress(at: latest)
             scheduleReferenceExpiry()
             locationMessage = latest.horizontalAccuracy > 50 ? "定位精度较低，暂不写入轨迹。" : nil

@@ -293,6 +293,8 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await snap("place")
         XCTAssertTrue(live.team.sharing)
         XCTAssertFalse(live.activeTeam)
+        XCTAssertFalse(live.team.positions.isEmpty)
+        XCTAssertTrue(Set(live.team.positions.map(\.id)).isSubset(of: Set(live.people.map(\.id))))
         try record.applySavedReference(nil)
         try await live.followTeamRoute(fixture.route, recording: record, api: api)
         XCTAssertEqual(record.mapReferenceID, fixture.route)

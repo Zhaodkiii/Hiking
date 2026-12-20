@@ -23,7 +23,7 @@ struct HikingTrackAuditView: View {
                         LabeledContent(TrackAudit.labels[key] ?? key, value: String(preview.counts[key] ?? 0))
                     }
                 }
-                Section("按已保存点重算 · 版本 2") {
+                Section("按已保存点重算 · 版本 \(HikingTrackHeader.currentStatsVersion)") {
                     comparison("里程", record.distanceMeters, preview.header.distance)
                     if record.hasElevation {
                         comparison("爬升", record.ascentMeters, preview.header.ascent)
@@ -44,6 +44,14 @@ struct HikingTrackAuditView: View {
             }
             if let diagnostic {
                 Section("原始定位诊断 · 仅本机") {
+                    if diagnostic.replayCount > 1 {
+                        LabeledContent("原始点回放 · 保留点数", value: String(diagnostic.replayCount))
+                        comparison("里程", record.distanceMeters, diagnostic.replayDistance)
+                        if record.hasElevation { comparison("爬升", record.ascentMeters, diagnostic.replayAscent) }
+                        LabeledContent("回放移动时间", value: Duration.seconds(Int(diagnostic.replayMoving)).formatted(.time(pattern: .hourMinuteSecond)))
+                        Text("仅预览本机日志覆盖的时段，缺失批次可能影响结果。不会修改活动、航点或照片位置。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     LabeledContent("回调批次", value: String(diagnostic.batches))
                     LabeledContent("定位输入", value: String(diagnostic.inputs))
                     LabeledContent("最长回调延迟", value: String(format: "%.1f 秒", diagnostic.maxDelay))
@@ -102,7 +110,7 @@ private extension HikingTrackStore {
         guard try records(matching: record.id).first != nil else { throw HikingOSSFileError.unavailable }
         var report = TrackAudit(header: HikingTrackHeader(activity: record.activity))
         var previous: CLLocation?
-        var height = HikingHeightAccumulator()
+        var metrics = HikingSegmentMetrics()
         var segment: Int?
         var imported = false
         var points = 0
@@ -117,7 +125,7 @@ private extension HikingTrackStore {
             if segment != next {
                 segment = next
                 previous = nil
-                height = HikingHeightAccumulator()
+                metrics = HikingSegmentMetrics()
                 report.segmentCount += 1
             }
             if sqlite3_column_type(row, 7) != SQLITE_NULL && Self.text(row, 7) == "imported" { imported = true }
@@ -132,7 +140,7 @@ private extension HikingTrackStore {
                 report.maxGap = max(report.maxGap, gap)
                 if gap >= 30 { report.gaps += 1 }
             }
-            HikingTrackMetrics.accumulate(point, previous: previous, height: &height, header: &report.header)
+            HikingTrackMetrics.accumulate(point, previous: previous, metrics: &metrics, header: &report.header)
             points += 1
             previous = point
         }
@@ -157,12 +165,12 @@ private extension HikingTrackStore {
             try execute("""
                 INSERT INTO hike_stats_history(hike,updated_at,version,distance,moving_s,ascent,descent)
                 SELECT id,?,stats_version,distance,moving_s,ascent,descent FROM hike WHERE id=?
-                AND (distance!=? OR moving_s IS NOT ? OR ascent!=? OR descent!=? OR stats_version!='2')
+                AND (distance!=? OR moving_s IS NOT ? OR ascent!=? OR descent!=? OR stats_version!=?)
                 """, [.number(Date().timeIntervalSince1970), .text(record.id), .number(h.distance),
-                      h.movingSeconds.map(Value.number) ?? .null, .number(h.ascent), .number(h.descent)])
-            try execute("UPDATE hike SET distance=?, moving_s=?, ascent=?, descent=?, stats_version='2' WHERE id=?",
+                      h.movingSeconds.map(Value.number) ?? .null, .number(h.ascent), .number(h.descent), .text(h.statsVersion)])
+            try execute("UPDATE hike SET distance=?, moving_s=?, ascent=?, descent=?, stats_version=? WHERE id=?",
                         [.number(h.distance), h.movingSeconds.map(Value.number) ?? .null, .number(h.ascent),
-                         .number(h.descent), .text(record.id)])
+                         .number(h.descent), .text(h.statsVersion), .text(record.id)])
             try execute("COMMIT")
         } catch {
             try? execute("ROLLBACK")

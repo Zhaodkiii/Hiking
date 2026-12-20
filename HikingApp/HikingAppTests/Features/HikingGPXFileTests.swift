@@ -154,3 +154,77 @@ nonisolated final class HikingGPXFileTests: XCTestCase {
         XCTAssertTrue(try store.records().isEmpty)
     }
 }
+
+extension HikingGPXFileTests {
+    @MainActor func testWorkoutTotalsSurviveLibraryAndHistoryImport() async throws {
+        let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try HikingTrackStore(directory: dir)
+        let library = HikingGPXFiles(folder: dir.appending(path: "library"))
+        let url = dir.appending(path: "workout.gpx")
+        try sample.write(to: url, atomically: true, encoding: .utf8)
+        var source = try await HikingGPXFiles.open(url)
+        let start = try XCTUnwrap(source.document.tracks.first?.points.first?.date)
+        source.entry.workoutID = UUID()
+        source.entry.summary?.distance = 8180
+        source.entry.summary?.ascent = 609
+        source.entry.summary?.workoutStart = start
+        source.entry.summary?.workoutEnd = start.addingTimeInterval(12508)
+        source.entry.summary?.workoutDuration = 12507
+        _ = try library.save(source, system: .wgs84)
+        let item = try XCTUnwrap(library.list().first)
+        let reopened = try await HikingGPXFiles.open(library.original(item), entry: item)
+        try await HikingHistoryImport.save(reopened, in: dir, owner: nil)
+        let record = try XCTUnwrap(store.records().first)
+        XCTAssertEqual(record.distanceMeters, 8180)
+        XCTAssertEqual(record.ascentMeters, 609)
+        XCTAssertEqual(record.seconds, 12507)
+        XCTAssertEqual(record.endedAt.timeIntervalSince(record.startedAt), 12508)
+        XCTAssertEqual(record.statsVersion, "healthkit")
+    }
+
+    func testDenseGPXDoesNotCountUnobservedGapOrBridgeSparseRoutes() async throws {
+        var doc = HikingGPXDocument()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let points = (0...40).map { index -> HikingGPXPoint in
+            let offset = Double(index + (index >= 30 ? 100 : 0))
+            let date = start.addingTimeInterval(Double(index + (index >= 30 ? 60 : 0)))
+            return .init(lat: 0, lon: offset / 111_319.49, date: date, elevation: 100 + Double(index) / 10)
+        }
+        doc.tracks = [.init(points: points)]
+        let summary = ImportSummary(doc, origin: "GPX")
+        XCTAssertEqual(summary.distance, 39, accuracy: 0.1)
+        XCTAssertEqual(summary.ascent ?? 0, 4, accuracy: 0.01)
+        let clean = try doc.optimizedRecording()
+        let url = try await clean.export(name: "定位中断", selected: [])
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let reopened = try await HikingGPXFiles.open(url)
+        XCTAssertEqual(reopened.document.tracks.map(\.points.count), [30, 11])
+        XCTAssertEqual(reopened.entry.summary?.ascent ?? 0, 4, accuracy: 0.01)
+        XCTAssertEqual(reopened.entry.summary?.distance ?? 0, 39, accuracy: 0.1)
+        doc.tracks[0].points = points.map { var point = $0; point.date = nil; return point }
+        XCTAssertEqual(ImportSummary(doc, origin: "GPX").distance, 140, accuracy: 0.1)
+    }
+}
+
+extension HikingGPXFileTests {
+    func testOptimizedExportRemovesOnlyConfirmedDriftAndKeepsSegmentTimes() async throws {
+        var doc = HikingGPXDocument()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func point(_ t: Double, _ offset: Double) -> HikingGPXPoint {
+            .init(lat: 0, lon: offset / 111_319.49, date: start.addingTimeInterval(t), elevation: 110, speed: 1.25)
+        }
+        doc.tracks = [.init(points: [point(0, 0), point(1, 32), point(2, 30), point(3, 3), point(4, 4),
+                                      point(150, 170), point(151, 171)])]
+        let clean = try doc.optimizedRecording()
+        XCTAssertEqual(doc.tracks[0].points.count, 7)
+        XCTAssertEqual(clean.tracks.map(\.points.count), [3, 2])
+        let file = try await clean.export(name: "徒步", selected: [])
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let reopened = try await HikingGPXFiles.open(file)
+        XCTAssertEqual(reopened.document.tracks.map(\.points.count), [3, 2])
+        XCTAssertEqual(reopened.document.tracks[0].points[1].date, start.addingTimeInterval(3))
+        XCTAssertEqual(reopened.document.tracks[0].points[1].speed, 1.25)
+        XCTAssertEqual(reopened.entry.summary?.distance ?? 0, 5, accuracy: 0.01)
+    }
+}

@@ -50,6 +50,44 @@ nonisolated final class HikingFixJournal {
         var failed = 0
         var dropped = 0
         var maxDelay: TimeInterval = 0
+        var replayDistance = 0.0
+        var replayAscent = 0.0
+        var replayMoving = 0.0
+        var replayCount = 0
+    }
+
+    // Recreate filtering without writing points or changing waypoint offsets.
+    @MainActor private final class Replay {
+        private var filter = HikingFixFilter()
+        private var header = HikingTrackHeader(activity: "徒步")
+        private var segment: Int?
+        private var count = 0
+
+        func ingest(_ batch: Batch) {
+            if segment != batch.segment {
+                filter = HikingFixFilter()
+                segment = batch.segment
+            }
+            let locations = batch.samples.compactMap { sample -> CLLocation? in
+                guard sample.timestamp.isFinite, sample.result != "timestamp",
+                      sample.latitude.isFinite, sample.longitude.isFinite else { return nil }
+                return CLLocation(coordinate: .init(latitude: sample.latitude, longitude: sample.longitude),
+                                  altitude: sample.altitude, horizontalAccuracy: sample.horizontalAccuracy,
+                                  verticalAccuracy: sample.verticalAccuracy, course: sample.course, speed: sample.speed,
+                                  timestamp: Date(timeIntervalSince1970: sample.timestamp))
+            }
+            let accepted = filter.ingest(locations, from: .distantPast, now: batch.received, header: &header)
+            count += accepted.fixes.count
+        }
+
+        func finish(_ summary: Summary) -> Summary {
+            var result = summary
+            result.replayDistance = header.distance
+            result.replayAscent = header.ascent
+            result.replayMoving = header.movingSeconds ?? 0
+            result.replayCount = count
+            return result
+        }
     }
 
     /// Read one batch at a time without exposing raw positions to the UI.
@@ -60,12 +98,14 @@ nonisolated final class HikingFixJournal {
         let decoder = JSONDecoder()
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
         var result = Summary()
+        let replay = await Replay()
         for try await line in url.lines {
             try Task.checkCancellation()
             let batch = try decoder.decode(Batch.self, from: Data(line.utf8))
             result.dropped = max(result.dropped, batch.dropped)
             if batch.outcome == "failed" { result.failed += 1 }
             if batch.outcome == "retried" { continue }
+            await replay.ingest(batch)
             result.batches += 1
             result.inputs += batch.samples.count
             for point in batch.samples {
@@ -73,7 +113,7 @@ nonisolated final class HikingFixJournal {
                 if delay.isFinite { result.maxDelay = max(result.maxDelay, delay) }
             }
         }
-        return result
+        return await replay.finish(result)
     }
 
     private struct Sample: Codable {

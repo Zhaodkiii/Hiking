@@ -58,7 +58,7 @@ struct UnifiedTeamForm: View {
         _departure = State(initialValue: time ?? .now)
         _meeting = State(initialValue: editing?.meeting ?? "")
         _recruiting = State(initialValue: editing?.recruiting ?? false)
-        _capacity = State(initialValue: min(20, max(2, editing?.maxPeople ?? 20)))
+        _capacity = State(initialValue: min(1000, max(2, editing?.maxPeople ?? 20)))
     }
 
     private var today: Date {
@@ -73,6 +73,7 @@ struct UnifiedTeamForm: View {
         if meeting.trimmingCharacters(in: .whitespacesAndNewlines).count > 160 { return "集合点最多 160 个字。" }
         if recruiting && (destinationID == nil || !dayEnabled) { return "公开招募需要选择地点和出发日期。" }
         if dayEnabled && dayDate < today { return "出发日期不能早于今天。" }
+        if !(2...1000).contains(capacity) { return "人数上限应为 2 至 1000 人。" }
         if capacity < (editing?.members.count ?? 1) { return "人数上限不能少于现有队员数。" }
         return nil
     }
@@ -120,8 +121,11 @@ struct UnifiedTeamForm: View {
             }
             Section {
                 DisclosureGroup("更多设置") {
-                    Stepper("人数上限 · \(capacity) 人", value: $capacity, in: 2...20)
-                        .accessibilityIdentifier("team.form.capacity")
+                    LabeledContent("人数上限（2–1000 人）") {
+                        TextField("人数", value: $capacity, format: .number.grouping(.never))
+                            .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                            .accessibilityIdentifier("team.form.capacity")
+                    }
                     Toggle("设置集合时间", isOn: $timeEnabled)
                     if timeEnabled { DatePicker("集合时间", selection: $departure, displayedComponents: .hourAndMinute) }
                     TextField("集合点（仅队员可见）", text: $meeting).accessibilityIdentifier("team.form.meeting")

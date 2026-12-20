@@ -553,7 +553,7 @@ extension HikingRecordingSessionTests {
         session.pause()
         let saved = try XCTUnwrap(session.finish())
         XCTAssertEqual(saved.pointCount, 2)
-        XCTAssertEqual(saved.statsVersion, "2")
+        XCTAssertEqual(saved.statsVersion, "3")
         XCTAssertEqual(saved.distanceMeters, 0)
         var reasons: [String] = []
         try store.query("SELECT start_reason FROM hike_segment WHERE hike=? ORDER BY segment", [.text(saved.id)]) {
@@ -574,5 +574,89 @@ extension HikingRecordingSessionTests {
         XCTAssertEqual(segments.compactMap { $0["start_reason"] as? String }, reasons)
         XCTAssertEqual(Set(segments.compactMap { $0["id"] as? String }).count, 2)
         XCTAssertTrue(segments.allSatisfy { ($0["points"] as? [[String: Any]])?.count == 1 })
+    }
+}
+
+extension HikingRecordingSessionTests {
+    @MainActor func testJumpClusterReturningToTrailAcrossCallbacks() {
+        let offsets: [Double] = [0, 32, 29, 26, 23, 21, 5, 9]
+        for size in [1, 3, offsets.count] {
+            var filter = HikingFixFilter()
+            var header = HikingTrackHeader(activity: "徒步")
+            let points = offsets.enumerated().map { sample(Double($0.offset), east: $0.element) }
+            for i in stride(from: 0, to: points.count, by: size) {
+                _ = filter.ingest(Array(points.dropFirst(i).prefix(size)), from: .distantPast,
+                                  now: .distantFuture, header: &header)
+            }
+            XCTAssertEqual(header.segment, 0)
+            XCTAssertEqual(header.distance, 9, accuracy: 0.01)
+            XCTAssertEqual(filter.pendingCounts[0]?["jump"], 5)
+        }
+    }
+
+    @MainActor func testSlowProgressRequiresDirectionAndDoesNotBridgeRest() {
+        for end in [0.0, 8.0] {
+            var filter = HikingFixFilter()
+            var header = HikingTrackHeader(activity: "徒步")
+            let points = [sample(0, east: 0), sample(16, east: 4), sample(32, east: end),
+                          sample(90, east: end + 4), sample(106, east: end + 8)]
+            _ = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &header)
+            XCTAssertEqual(header.movingSeconds, end == 0 ? 0 : 16)
+        }
+    }
+
+    @MainActor func testHeightRetainsSummitRemainderAndIgnoresSmallReversal() {
+        var header = HikingTrackHeader(activity: "徒步")
+        var filter = HikingFixFilter()
+        let heights = Array(100...108) + [107, 106, 107, 108, 107, 106, 105, 104]
+        let points = heights.enumerated().map {
+            sample(Double($0.offset), east: Double($0.offset * 4), altitude: Double($0.element))
+        }
+        _ = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &header)
+        XCTAssertEqual(header.ascent, 8)
+        XCTAssertEqual(header.descent, 4)
+    }
+}
+
+extension HikingRecordingSessionTests {
+    @MainActor func testAccurateSlowStepAndSupportedHairpinAreRetained() {
+        func fix(_ seconds: Double, _ east: Double, _ speed: Double) -> CLLocation {
+            let base = sample(seconds, east: east)
+            return CLLocation(coordinate: base.coordinate, altitude: 10, horizontalAccuracy: 4,
+                              verticalAccuracy: 2, course: -1, speed: speed, timestamp: base.timestamp)
+        }
+        var filter = HikingFixFilter()
+        var header = HikingTrackHeader(activity: "徒步")
+        let points = [fix(0, 0, 0), fix(10, 2.2, 0.22), fix(12, 4, 0.9), fix(14, 2.2, 0.9)]
+        let result = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &header)
+        XCTAssertEqual(result.fixes.map { $0.1.timestamp }, points.prefix(3).map(\.timestamp))
+        XCTAssertEqual(header.distance, 4, accuracy: 0.01)
+    }
+
+    @MainActor func testRawReplayDoesNotCountRetryOrJoinPause() async throws {
+        let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let activity = UUID().uuidString
+        let journal = HikingFixJournal(directory: dir, activity: activity)
+        let origin = Date()
+        func recent(_ seconds: Double, east: Double) -> CLLocation {
+            let base = sample(seconds, east: east)
+            return CLLocation(coordinate: base.coordinate, altitude: 10, horizontalAccuracy: 5, verticalAccuracy: 2,
+                              timestamp: origin.addingTimeInterval(seconds - 60))
+        }
+        let now = Date()
+        journal.record([recent(0, east: 0), recent(5, east: 5)], decisions: [:], segment: 0, outcome: "committed", at: now)
+        journal.record([], decisions: [:], segment: 0, outcome: "retried", at: now)
+        journal.record([recent(10, east: 100), recent(15, east: 105)], decisions: [:], segment: 1, outcome: "committed", at: now)
+        for _ in 0..<100 {
+            try await Task.sleep(for: .milliseconds(20))
+            if let result = try await HikingFixJournal.summary(in: dir, activity: activity), result.batches == 2 {
+                XCTAssertEqual(result.replayDistance, 10, accuracy: 0.01)
+                XCTAssertEqual(result.replayCount, 4)
+                XCTAssertEqual(result.replayMoving, 10)
+                return
+            }
+        }
+        XCTFail("未收到完整的本机定位日志")
     }
 }

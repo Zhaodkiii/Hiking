@@ -147,7 +147,7 @@ final class ChatPublicShare {
                     for: token, until: end)
                 revision = version
                 geometry = shape
-                let delay = min(Double(max(5, session.intervalSeconds)), end.timeIntervalSinceNow)
+                let delay = min(Double(LocationSharingService.interval(session)), end.timeIntervalSinceNow)
                 guard delay > 0 else { throw ChatMapError.changed }
                 try await Task.sleep(for: .seconds(delay))
             }

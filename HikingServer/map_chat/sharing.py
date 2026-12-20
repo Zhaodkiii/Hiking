@@ -31,7 +31,7 @@ from .models import Area, Author, Restriction, Room
 
 CACHE = caches["map_chat"]
 TTL = {"avatar": 90, "anonymous": 120, "team": 120}
-INTERVAL = {"avatar": 15, "anonymous": 30, "team": 10}
+INTERVAL = {"avatar": 60, "anonymous": 30, "team": 60}
 POLICY = 1
 
 
@@ -96,7 +96,7 @@ def revoke_team_lease(room, user_id):
     if lease and lease["room"] == str(room.uuid):
         CACHE.set(f"im:closed:team:{user_id}:{lease['client']}", True, TTL["team"] * 2)
         CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
-        _dirty(room, "team", force=True)
+        _remove_point(room, "team", sid)
 
 
 def _update_index(room, kind, sid, deadline):
@@ -105,10 +105,22 @@ def _update_index(room, kind, sid, deadline):
     ids = {k: v for k, v in CACHE.get(index, {}).items() if v > time.time()}
     ids[sid] = deadline.timestamp()
     CACHE.set(index, ids, TTL[kind] + 10)
+    return len(ids)
 
 
-def _live(room, kind):
-    ids = CACHE.get(_index(room, kind), {})
+def _remove_point(room, kind, sid):
+    # The point has already been destroyed. Serialize the index with other writers.
+    Room.objects.select_for_update().get(pk=room.pk)
+    key = _index(room, kind)
+    ids = CACHE.get(key, {})
+    ids.pop(sid, None)
+    CACHE.set(key, ids, TTL[kind] + 10)
+    _dirty(room, kind, count=len(ids))
+
+
+def _live(room, kind, ids=None):
+    if ids is None:
+        ids = CACHE.get(_index(room, kind), {})
     points = CACHE.get_many([f"im:point:{key}" for key in ids]).values()
     owners = CACHE.get_many([_owner(kind, p["uid"]) for p in points])
     version = room.member_revision if kind == "team" else room.destination.active_boundary_id
@@ -290,12 +302,13 @@ def _check(room, kind, user, body):
             fail("RESTRICTED", 403)
 
 
-def _snapshot(room, user, kind):
-    points = list(_live(room, kind))
-    hidden = blocked_ids(user)
+def _snapshot(room, user, kind, ids=None):
+    points = list(_live(room, kind, ids))
     if kind == "team":
         from hiking_plans.outings import excluded
         hidden = excluded(user)
+    else:
+        hidden = blocked_ids(user)
     if kind == "avatar":
         hidden = set(hidden) | set(
             Restriction.objects.filter(kind="avatar", revoked_at=None, ends_at__gt=now()).values_list(
@@ -339,14 +352,38 @@ def _snapshot(room, user, kind):
     return dict(items=items, server_time=now(), **version)
 
 
-def _dirty(room, kind, *, force=False):
+def _dirty(room, kind, *, count):
     if kind == "anonymous":
         return
-    if force or CACHE.add(f"im:dirty:{room.pk}:{kind}", 1, 5 if kind == "avatar" else 2):
-        if kind == "team":
-            notify_room(room, "team.position_changed", member_revision=room.member_revision)
-        else:
-            notify_room(room, "avatar.changed", revision=int(time.time() * 1000))
+    # One wake-up per window across workers. Clients read the latest index
+    # at the trailing edge, so simultaneous uploads cannot mask one another.
+    delay = 5 if count > 32 else 0
+    if delay and not CACHE.add(f"im:batch:{room.pk}:{kind}", 1, delay):
+        return
+    if kind == "team":
+        notify_room(room, "team.position_changed", member_revision=room.member_revision, batch_delay=delay)
+    else:
+        notify_room(room, "avatar.changed", revision=int(time.time() * 1000), batch_delay=delay)
+
+
+def position_changes(room, user, previous):
+    kind = {"team": "team", "destination": "avatar"}.get(room.type)
+    if not kind:
+        fail("ROOM_UNAVAILABLE", 403)
+    _check(room, kind, user, None)
+    revision = (room.revision, room.member_revision if kind == "team" else room.destination.active_boundary_id)
+    reset = previous is None or previous[0] != revision
+    before = {} if reset else previous[1]
+    # Monotone per-lease sample deadline acts as a version. No coordinates or
+    # author details are retained by the subscription between sends.
+    stamp = time.time()
+    index = {sid: end for sid, end in CACHE.get(_index(room, kind), {}).items() if end > stamp}
+    changed = {sid for sid, end in index.items() if before.get(sid) != end}
+    visible = set() if reset else previous[2]
+    page = _snapshot(room, user, kind, changed)
+    sent = {row["session_id"] for row in page["items"]}
+    removed = (visible - index.keys()) | ((visible & changed) - sent)
+    return kind, page, reset, sorted(removed), (revision, index, (visible - removed) | sent)
 
 
 def ensure_map_nonce(lease):
@@ -396,7 +433,7 @@ def handle(op, request, body, **kwargs):
         CACHE.delete_many(["im:lease:" + sid, "im:point:" + sid])
         room = Room.objects.filter(uuid=rid).first()
         if room:
-            _dirty(room, kind, force=True)
+            _remove_point(room, kind, sid)
         return {"ok": True}
     room = get_room(user, rid, lock=not read)
     _check(room, kind, user, body if not read else None)
@@ -423,6 +460,10 @@ def handle(op, request, body, **kwargs):
             if previous and kind in ("avatar", "team"):
                 CACHE.set(f"im:closed:{kind}:{user.pk}:{previous['client']}", True, TTL[kind] * 2)
             CACHE.delete_many(["im:lease:" + current, "im:point:" + current])
+            if previous:
+                prior = Room.objects.filter(uuid=previous["room"]).first()
+                if prior:
+                    _remove_point(prior, kind, current)
         sid = str(uuid4())
         # Old app versions promised a fixed maximum. Only a start without a
         # duration opts in to sliding renewal; no fresh sample means no renewal.
@@ -517,7 +558,6 @@ def handle(op, request, body, **kwargs):
         )
     if kind != "anonymous":
         author = author_for(room, user)
-    first_avatar = kind == "avatar" and "stamp" not in lease
     lease["reply"]["lease_until"] = end
     # Leases can outlive the server process that created them. Repair only
     # after an authenticated, fresh update passed the normal session checks.
@@ -528,11 +568,11 @@ def handle(op, request, body, **kwargs):
     CACHE.set("im:lease:" + sid, lease, remaining)
     CACHE.set(owner, sid, remaining)
     CACHE.set("im:point:" + sid, point, max(1, ceil((expires - now()).total_seconds())))
-    _update_index(room, kind, sid, expires)
+    count = _update_index(room, kind, sid, stamp + timedelta(seconds=TTL[kind]))
     if trail and trail.map_consent:
         from .discovery import remember
         remember(trail, point)
-    _dirty(room, kind, force=first_avatar)
+    _dirty(room, kind, count=count)
     result = dict(accepted=True, expires_at=expires, lease_until=end)
     if kind == "avatar":
         result["own_avatar"] = dict(

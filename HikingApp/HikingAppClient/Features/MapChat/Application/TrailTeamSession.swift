@@ -7,7 +7,18 @@ final class TrailTeamSession {
     private(set) var team: TrailTeam?
     private(set) var items: [TrailTeam] = []
     private(set) var recording = true
-    private(set) var positions: [ChatTeamPoint] = []
+    private(set) var mapPeople: [LivePerson] = []
+    private(set) var positions: [ChatTeamPoint] = [] {
+        didSet {
+            mapPeople = positions.compactMap { point -> LivePerson? in
+                guard let date = ChatDate.parse(point.sampledAt), let expiry = ChatDate.parse(point.expiresAt) else { return nil }
+                return LivePerson(id: point.id, author: point.author, area: "队内 · 精度约 \(Int(point.accuracyM)) 米",
+                                  coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
+                                  avatarRevision: point.author.avatarRevision ?? point.author.avatarUrl ?? "",
+                                  sampledAt: date, expiresAt: expiry)
+            }
+        }
+    }
     private(set) var expiredMemberIDs = Set<String>()
     private(set) var starting = false
     private(set) var offline = false
@@ -20,6 +31,9 @@ final class TrailTeamSession {
     }
 
     @ObservationIgnored private weak var runtime: ChatRuntime?
+    @ObservationIgnored private let locationService = LocationSharingService()
+    @ObservationIgnored private var monitoring: Task<Void, Never>?
+    @ObservationIgnored private var monitoringEnabled = false
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var binding = UUID()
     @ObservationIgnored private var revision = UUID()
@@ -28,13 +42,9 @@ final class TrailTeamSession {
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var upload: Task<Void, Never>?
     @ObservationIgnored private var nextPoll = Date.distantPast
-    @ObservationIgnored private var nextUpload = Date.distantPast
     @ObservationIgnored private var offset: TimeInterval = 0
     @ObservationIgnored private var remindedExpiry: String?
-    @ObservationIgnored private var lastPoll = Date.distantPast
     @ObservationIgnored private var sequence = 0
-    @ObservationIgnored private var sample: CLLocation?
-    @ObservationIgnored private var lastSample = Date.distantPast
     @ObservationIgnored private var createRetry: (body: TrailTeamForm, key: String)?
     // Per-team correlation IDs keep a late completion from ending another recording.
     @ObservationIgnored private var activities: [String: (id: String, start: Task<Void, Never>)] = [:]
@@ -75,6 +85,7 @@ final class TrailTeamSession {
     func enter(_ info: TrailTeam) {
         guard info.lifecycle == "active" else { return }
         if team?.id != info.id {
+            setVisible(false)
             stopSharing()
             positions = []
             expiredMemberIDs = []
@@ -129,16 +140,54 @@ final class TrailTeamSession {
         if roomID == team?.roomId { invalidate() }
     }
 
-    func positionsChanged(roomID: String) {
-        guard visible, roomID == team?.roomId else { return }
-        nextPoll = min(nextPoll, lastPoll.addingTimeInterval(3))
+    func startMonitoring() {
+        monitoringEnabled = true
+        if visible { setVisible(true) }
     }
 
     func setVisible(_ visible: Bool) {
+        if visible && self.visible && monitoring != nil { return }
         self.visible = visible
         display = UUID()
-        if !visible { positions = [] }
         nextPoll = .distantPast
+        if !visible {
+            monitoring?.cancel()
+            monitoring = nil
+            locationService.stop()
+            positions = []
+            return
+        }
+        guard monitoringEnabled, recording, let current = team, let runtime else { return }
+        locationService.subscribe(api: runtime.api, roomID: current.roomId) { [weak self] page in
+            self?.receivePositions(page)
+        } revoked: { [weak self] in
+            self?.positions = []
+            self?.nextPoll = .distantPast
+            self?.stopSharing()
+        }
+        nextPoll = Date().addingTimeInterval(5)
+        monitoring = Task { [weak self] in
+            while !Task.isCancelled, self != nil {
+                self?.tick()
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+    }
+
+    func receivePositions(_ page: ChatPositions) {
+        guard visible, recording, let current = team, page.memberRevision >= current.memberRevision,
+              let now = locationService.accept(page) else { return }
+        guard page.memberRevision == current.memberRevision else {
+            positions = []
+            nextPoll = .distantPast
+            return
+        }
+        offset = now.timeIntervalSinceNow
+        let allowed = Set(current.members.map(\.id))
+        let next = Self.fresh(page.items, at: now, excluding: current.myId)
+            .filter { allowed.contains($0.author.id) }
+        expiredMemberIDs.subtract(next.map(\.author.id))
+        if positions != next { positions = next }
     }
 
     func close(onlyCurrent: Bool = false) {
@@ -160,13 +209,13 @@ final class TrailTeamSession {
         expiredMemberIDs = []
         offline = false
         offset = 0
-        sample = nil
+        locationService.observe(nil)
         createRetry = nil
         notice = nil
     }
 
     private func checkForm(_ form: TrailTeamForm) throws {
-        guard (2...20).contains(form.maxPeople) else { throw TeamError("队伍人数上限应为 2 至 20 人。") }
+        guard (2...1000).contains(form.maxPeople) else { throw TeamError("队伍人数上限应为 2 至 1000 人。") }
         if form.recruiting && (form.destinationId?.isEmpty != false || form.day?.isEmpty != false) {
             throw TeamError("公开招募需要选择地点和日期。")
         }
@@ -342,14 +391,16 @@ final class TrailTeamSession {
         if old != info { team = info }
     }
 
-    /// Expire stale points independently of hung network requests. No background GPS manager.
+    /// The non-recording roster only refreshes membership while its panel is open.
     func run() async {
+        guard !recording else { return }
         while !Task.isCancelled {
             tick()
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
         }
     }
 
+    /// Expire stale points independently of hung network requests. No background GPS manager.
     private func tick() {
         guard let current = team else { return }
         let now = Date().addingTimeInterval(offset)
@@ -366,10 +417,14 @@ final class TrailTeamSession {
             }
         }
         if let uploadedUntil, uploadedUntil <= now { self.uploadedUntil = nil }
-        let valid = Self.fresh(positions, at: now, excluding: current.myId)
-        if positions != valid {
-            expiredMemberIDs.formUnion(Set(positions.map(\.author.id)).subtracting(valid.map(\.author.id)))
-            positions = valid
+        // The recording clock ticks every second. Only reparse dates on a new
+        // snapshot, not every time the recording view redraws.
+        let expired = Set(mapPeople.lazy.filter {
+            $0.expiresAt <= now || now.timeIntervalSince($0.sampledAt) >= 120
+        }.map(\.id))
+        if !expired.isEmpty {
+            expiredMemberIDs.formUnion(positions.filter { expired.contains($0.id) }.map(\.author.id))
+            positions.removeAll { expired.contains($0.id) }
         }
         if let lease, let end = try? ChatWire.date(lease.leaseUntil), end <= now {
             stopSharing()
@@ -377,8 +432,7 @@ final class TrailTeamSession {
         }
         sendLocation()
         guard snapshotTask == nil, Date() >= nextPoll else { return }
-        lastPoll = Date()
-        nextPoll = lastPoll.addingTimeInterval(visible || sharing ? 8 : 30)
+        nextPoll = Date().addingTimeInterval(recording ? 60 : 8)
         snapshotTask = Task { [weak self] in
             await self?.poll(current)
             self?.snapshotTask = nil
@@ -402,23 +456,13 @@ final class TrailTeamSession {
             let updated: TrailTeam = try await api.get("trail-teams/\(current.id)/")
             guard revision == token else { return }
             guard updated.lifecycle == "active" else { invalidate(); return }
+            let membershipChanged = team?.memberRevision != updated.memberRevision
             apply(updated)
             offline = false
-            guard recording, visible, screen == display else { return }
+            guard recording, visible, screen == display, membershipChanged || locationService.needsSnapshot else { return }
             let page: ChatPositions = try await api.get("teams/\(updated.id)/positions/")
             guard revision == token, screen == display, visible else { return }
-            guard page.memberRevision == team?.memberRevision else {
-                positions = []
-                nextPoll = .distantPast
-                return
-            }
-            let now = try ChatWire.date(page.serverTime)
-            offset = now.timeIntervalSinceNow
-            let allowed = Set(updated.members.map(\.id))
-            let next = Self.fresh(page.items, at: now, excluding: current.myId)
-                .filter { allowed.contains($0.author.id) }
-            expiredMemberIDs.subtract(next.map(\.author.id))
-            if positions != next { positions = next }
+            receivePositions(page)
         } catch {
             guard revision == token, !Task.isCancelled else { return }
             switch error {
@@ -459,8 +503,7 @@ final class TrailTeamSession {
         }
         self.lease = lease
         sequence = 0
-        nextUpload = .distantPast
-        lastSample = .distantPast
+        locationService.beginUploads()
         sendLocation()
     }
 
@@ -501,22 +544,15 @@ final class TrailTeamSession {
     }
 
     func updateLocation(_ location: CLLocation?) {
-        guard recording, let location else { sample = nil; return }
-        guard location.timestamp > (sample?.timestamp ?? .distantPast),
-              CLLocationCoordinate2DIsValid(location.coordinate),
-              location.horizontalAccuracy > 0, location.horizontalAccuracy <= 100 else { return }
-        sample = location
+        locationService.observe(recording ? location : nil)
         sendLocation()
     }
 
     private func sendLocation() {
-        guard let sample, let current = team, let lease, let client = runtime?.api, upload == nil,
-              Date() >= nextUpload, sample.timestamp > lastSample,
-              (-10...30).contains(-sample.timestamp.timeIntervalSinceNow) else { return }
+        guard let current = team, let lease, let client = runtime?.api, upload == nil,
+              let sample = locationService.takeSample(for: lease) else { return }
         let token = shareID
-        nextUpload = Date().addingTimeInterval(Double(max(10, lease.intervalSeconds)))
         sequence += 1
-        lastSample = sample.timestamp
         let body = ChatTeamUpdateBody(generation: lease.generation, seq: String(sequence),
             sampledAt: sample.timestamp.ISO8601Format(), memberRevision: current.memberRevision,
             point: ChatPoint(lon: sample.coordinate.longitude, lat: sample.coordinate.latitude),

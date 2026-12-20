@@ -58,6 +58,76 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         model.stopSharing()
     }
 
+    @MainActor func testThousandPinsAssembleAtomicallyAndMergeDeltas() throws {
+        var buffer = PositionBuffer<ChatTeamPoint>()
+        func pin(_ i: Int, latitude: Double = 27) -> ChatTeamPoint {
+            ChatTeamPoint(sessionId: String(i), author: .init(id: String(i), name: "队员"),
+                          point: .init(lon: 114, lat: latitude), sampledAt: "", expiresAt: "", accuracyM: 5)
+        }
+        for chunk in 0..<10 {
+            let rows = (0..<100).map { pin(100 * chunk + $0) }
+            let frame = ChatFrame(type: "team.positions", reset: chunk == 0, more: chunk < 9)
+            let result = buffer.apply(frame, items: rows)
+            if chunk < 9 { XCTAssertNil(result) } else { XCTAssertEqual(result?.count, 1000) }
+        }
+        let delta = ChatFrame(type: "team.positions", reset: false, more: false, removed: ["17"])
+        let updated = try XCTUnwrap(buffer.apply(delta, items: [pin(18, latitude: 28)]))
+        XCTAssertEqual(updated.count, 999)
+        XCTAssertNil(updated.first { $0.id == "17" })
+        XCTAssertEqual(updated.first { $0.id == "18" }?.point.lat, 28)
+        let reset = ChatFrame(type: "team.positions", reset: true, more: false)
+        XCTAssertEqual(buffer.apply(reset, items: [])?.count, 0)
+    }
+
+    @MainActor func testOneMinuteCadenceWithLegacyServerAndFreshFixes() {
+        let service = LocationSharingService()
+        let lease = ChatSession(sessionId: "s", generation: 1, leaseUntil: "", intervalSeconds: 10)
+        let start = Date()
+        func update(_ seconds: Double, accuracy: Double = 6) -> CLLocation? {
+            let time = start.addingTimeInterval(seconds)
+            service.observe(CLLocation(coordinate: .init(latitude: 27, longitude: 114), altitude: 0,
+                                       horizontalAccuracy: accuracy, verticalAccuracy: 5, timestamp: time))
+            return service.takeSample(for: lease, at: time)
+        }
+        XCTAssertNotNil(update(0))
+        XCTAssertNil(update(10))
+        XCTAssertNil(update(59))
+        XCTAssertNotNil(update(60))
+        XCTAssertNil(update(120, accuracy: 150))
+        XCTAssertNotNil(update(121))
+        XCTAssertNil(service.takeSample(for: lease, at: start.addingTimeInterval(190)))
+    }
+
+    @MainActor func testTeamPinsWithoutActiveChatAndOutOfOrderRemoval() throws {
+        let live = RecordingLiveSession()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        live.team.enter(try decoder.decode(TrailTeam.self, from: info))
+        let now = Date()
+        func snapshot(_ seconds: Double, _ ids: [String], revision: Int = 2) -> ChatPositions {
+            let rows = ids.map { id in
+                ChatTeamPoint(sessionId: "pin-" + id, author: .init(id: id, name: id),
+                    point: .init(lon: 114, lat: 27), sampledAt: now.ISO8601Format(),
+                    expiresAt: now.addingTimeInterval(120).ISO8601Format(), accuracyM: 5)
+            }
+            return ChatPositions(items: rows, memberRevision: revision,
+                                 serverTime: now.addingTimeInterval(seconds).ISO8601Format())
+        }
+        live.team.receivePositions(snapshot(0, ["me", "b", "unknown"]))
+        XCTAssertFalse(live.activeTeam)
+        XCTAssertEqual(live.people.map(\.id), ["pin-b"])
+        live.focus("b")
+        XCTAssertNotNil(live.focusedMember)
+        live.team.receivePositions(snapshot(2, []))
+        live.team.receivePositions(snapshot(1, ["b"]))
+        XCTAssertTrue(live.people.isEmpty)
+        live.team.receivePositions(snapshot(3, ["b"], revision: 3))
+        XCTAssertTrue(live.people.isEmpty)
+        live.disableInteraction()
+        live.team.receivePositions(snapshot(4, ["b"]))
+        XCTAssertTrue(live.people.isEmpty)
+    }
+
     @MainActor func testPositionExpirationAndSelfFilter() throws {
         let now = try ChatWire.date("2026-12-18T10:00:00Z")
         func point(_ id: String, _ age: Double, _ accuracy: Double = 20) -> ChatTeamPoint {
