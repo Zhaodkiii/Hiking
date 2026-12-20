@@ -10,19 +10,27 @@ nonisolated struct ChatFrame: Codable, Sendable {
     var heartbeatSeconds: Int? = nil
     var watermark: String? = nil
     var event: ChatEvent? = nil
+    var positionsOnly: Bool? = nil
+    var positions: ChatPositions? = nil
+    var avatars: ChatAvatars? = nil
+    var reset: Bool? = nil
+    var more: Bool? = nil
+    var removed: [String]? = nil
 }
 
 @MainActor
 final class ChatSocket {
     private let api: ChatAPI
     private let room: ChatRoom?
+    private let positionRoom: String?
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
     private var heartbeat: Task<Void, Never>?
     private var lastResponse = Date()
     var after: String
 
-    init(api: ChatAPI, room: ChatRoom?, after: String) {
+    init(api: ChatAPI, room: ChatRoom?, after: String, positionRoom: String? = nil) {
+        self.positionRoom = positionRoom
         self.api = api
         self.room = room
         self.after = after
@@ -67,14 +75,14 @@ final class ChatSocket {
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    let ticket: ChatTicket = try await api.post("realtime-tickets/", body: ChatTicketBody(roomId: room?.id))
+                    let ticket: ChatTicket = try await api.post("realtime-tickets/", body: ChatTicketBody(roomId: positionRoom ?? room?.id))
                     try Task.checkCancellation()
                     let url = try Self.endpoint(baseURL: api.client.baseURL, socketPath: ticket.socketPath)
                     let task = URLSession.shared.webSocketTask(with: url)
                     task.maximumMessageSize = 1_048_576
                     socket = task
                     task.resume()
-                    try await send(ChatFrame(type: "auth", ticket: ticket.ticket), to: task)
+                    try await send(ChatFrame(type: "auth", ticket: ticket.ticket, positionsOnly: positionRoom == nil ? nil : true), to: task)
                     watch(task, interval: 10)
                     while !Task.isCancelled {
                         let frame = try await read(task)
@@ -113,7 +121,7 @@ final class ChatSocket {
                     try await Task.sleep(for: .seconds(interval))
                     guard let self else { return }
                     guard Date().timeIntervalSince(lastResponse) < Double(interval * 2) else { throw URLError(.timedOut) }
-                    try await send(ChatFrame(type: "ping", roomId: room?.id, after: room == nil ? nil : after), to: task)
+                    try await send(ChatFrame(type: "ping", roomId: positionRoom ?? room?.id, after: room == nil ? nil : after), to: task)
                 }
             } catch {
                 if !Task.isCancelled { task.cancel(with: .goingAway, reason: nil) }

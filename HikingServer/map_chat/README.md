@@ -143,7 +143,7 @@ python manage.py test --settings=hiking_server.test_settings
 
 - 迁移 `.venv/bin/python manage.py migrate` 后再切换 Web、ASGI、Worker、Beat 进程。每支队伍只有一个 Plan、一份 Participant 成员关系和一个群聊房间。TrailTeam 记录该队伍的日程、位置共享有效期和跟线状态。日历和地图使用同一个 plan_id。
 - 既有总开关 `IM_ENABLED`、文字权限 `IM_TEXT_ENABLED` 与 `IM_TEAM_LIVE` 分别控制聊天、文字及位置。新增 `IM_TRAIL_TEAMS` 和 `IM_TRAIL_ROUTES` 默认 1，分别允许途中组队和推荐线路。关闭组队时保留离队、结束和撤销队伍码的能力。继续运行已有 im-maintain，回收过期队伍。时间到期后即使定时任务未执行，也会阻止新发言和位置查询。读图和上传仍依赖独立的图片开关。
-- 契约见 [OpenAPI](openapi.json) 的 `trail-teams/`。GET 仅列出已参与的有效队伍。POST 空对象即可创建，默认私密、20 人、有效期 24 小时。可选地点、出发日期、时间、集合点、人数上限（2–20 人）和公开线路版本。队长可用 edit 修改资料，字段省略保持原值，选填项传 null 清空。日期使用上海时区，选定日期后有效期至少覆盖当日，手动续期加 24 小时。未定日期及未来日期都能立即聊天和共享。请求写操作使用唯一 Idempotency-Key，重试复用原键。
+- 契约见 [OpenAPI](openapi.json) 的 `trail-teams/`。GET 仅列出已参与的有效队伍。POST 空对象即可创建，默认私密、20 人、有效期 24 小时。可选地点、出发日期、时间、集合点、人数上限（2–1000 人）和公开线路版本。队长可用 edit 修改资料，字段省略保持原值，选填项传 null 清空。日期使用上海时区，选定日期后有效期至少覆盖当日，手动续期加 24 小时。未定日期及未来日期都能立即聊天和共享。请求写操作使用唯一 Idempotency-Key，重试复用原键。
 - 公开招募需地点和日期。在 `trail-teams/join/` 使用公开队伍 plan_id 或六位 code，两者只能传一个。先 preview 再 apply，status 查看结果，withdraw 撤回。两种入口共用同一条申请和成员权限。队长刷新或撤销六位码时只作废凭该码提交的待审申请，关闭招募时仅撤销待审公开申请。详情接口可见成员、转让和线路状态，队长额外可见未过期的邀请与申请。操作目标使用房间公开作者 UUID 或申请 UUID。发布、撤销、采用只接受当前 route_revision，线路须为公开现行版本，完整线路和分段线路均需有可用轨迹且不属于演示数据。私有本地 GPX 不上传。
 - 标记与聊天使用原 `teams/{plan_id}/`、`rooms/{room_id}/` 契约。新客户端无需传共享时长。成员变更后客户端先获取新 member_revision 再更新位置。退出重入必须领新租约。点位仅存在于短期缓存。iOS 切换频道不应转移共享授权。六位码、签名、位置点和用户正文均不应出现在业务日志中。
 - 隔离测试使用 `.venv/bin/python manage.py test map_chat hiking_plans --settings=hiking_server.test_settings`。上线前单独复测 MySQL 并发最后名额、Redis 回收和真机后台续约。
@@ -154,6 +154,14 @@ python manage.py test --settings=hiking_server.test_settings
 - 执行 map_chat 0005 迁移。队长有有效队内共享位置时，向 `trail-teams/{plan_id}/` 发送 `{"action":"map_visibility","map_visible":true}`，传 false 随时关闭。默认关闭，独立于日历招募。位置只保留在共享缓存中，数据库只保存独立随机授权标识。停止共享、退出记录、结束队伍和转让队长会撤销授权。失联最迟 120 秒后从地图消失。重开共享须主动重新公开。
 - 正式账号调用 `GET trail-teams/nearby/?lat=27.45&lon=114.14` 获取约 5 公里内最近的 100 支公开队伍。约 278 米网格中心用于排序、范围判定和展示。结果不包含已加入队伍及互相屏蔽的队长，客户端不应缓存过期标记。网关日志应屏蔽经纬度查询参数。
 - 向 `trail-teams/join/` 发送 plan_id、via_map=true 和 action。预览、申请、查看和撤回分别用 preview、apply、status、withdraw。申请须队长批准，未公开时不能凭 ID 加入。三种渠道共用每人每队一条申请，先提交的有效申请保留其来源。地图授权撤销时单独清理地图申请，失效时禁止审批。
+
+### 队伍和地点位置订阅
+
+- 先发布服务端，再发布 iOS。以队伍或地点的 room_id 获取一次性票据，在独立 WebSocket 的 auth 帧中设置 positions_only 为 true，用相同 room_id 发送 ping。队伍位置订阅跟随记录会话，切换聊天不会切换队伍授权。关闭互动、停止共享、退出队伍和停止记录各自执行相应的撤回逻辑。
+- 服务端逐个接收者校验会话、访问权限、共享窗口和屏蔽关系。team.positions 携带 positions，对应队内 GPS。avatar.positions 携带 avatars，只含地点网格的模糊中心。普通聊天连接继续使用旧版变更通知。
+- 首次、重连或权限变化后 reset 为 true，清除旧列表。后续按 session_id 覆盖变化项，removed 列出移除的会话。more 为 true 表示尚有分帧，等最后一帧到达再刷新地图。每帧上限 64 KiB，连接中断后重新获取快照。订阅异常时由 HTTP 补偿。
+- 有效点首次立即上报，此后至少间隔 60 秒。队内点 120 秒过期，地点点 90 秒过期，不续传旧坐标。超过 32 个活跃位置时合并 5 秒内的更新。队伍默认 20 人，允许 2–1000 人。
+- 执行 `.venv/bin/python scripts/verify_map_chat.py` 核对契约和常规测试。设置 `HK_POSITION_FANOUT=1` 同时运行千连接测试。测试在 SQLite 和进程内通道执行，分别验证千点分帧、单点增量和千连接分发。生产容量需使用实际 Redis、数据库及网关另测。
 
 ### HK-27 本地模拟器联调
 

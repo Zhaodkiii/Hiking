@@ -227,7 +227,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                     let radius = min(28, top)
                     UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
                         .fill(Color(uiColor: .systemBackground))
-                        .ignoresSafeArea(.container, edges: searching ? .bottom : [])
+                        .ignoresSafeArea(.container, edges: .bottom)
                 }
                 .contentShape(.rect)
                 .offset(y: top)

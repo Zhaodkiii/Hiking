@@ -587,10 +587,7 @@ final class ChatRuntime {
             }
         case "resync_required":
             if let room, frame.roomId == nil || frame.roomId == room.id { try? await open(room: room) }
-        case "presence.changed", "avatar.changed", "team.position_changed":
-            if frame.type == "team.position_changed", let id = frame.roomId {
-                recordingTeam?.positionsChanged(roomID: id)
-            }
+        case "presence.changed", "avatar.changed":
             updateRevision += 1
         default: break
         }

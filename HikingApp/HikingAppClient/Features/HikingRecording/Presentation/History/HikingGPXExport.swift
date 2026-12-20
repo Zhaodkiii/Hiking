@@ -42,22 +42,26 @@ extension HikingGPXDocument {
                 return String(valid).replacingOccurrences(of: "&", with: "&amp;")
                     .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             }
+            func decimal(_ number: Double) -> String {
+                let text = String(number)
+                return text.contains("e") ? String(format: "%.10f", number) : text
+            }
             func emit(_ p: HikingGPXPoint, tag: String) throws {
                 let lat = String(format: "%.10f", p.lat)
                 let lon = String(format: "%.10f", p.lon)
                 var xml = "<\(tag) lat=\"\(lat)\" lon=\"\(lon)\">"
-                if let h = p.elevation, h.isFinite { xml += "<ele>\(h)</ele>" }
+                if let h = p.elevation, h.isFinite { xml += "<ele>\(decimal(h))</ele>" }
                 if let time = p.date { xml += "<time>\(format.string(from: time))</time>" }
                 if !p.name.isEmpty { xml += "<name>\(escape(p.name))</name>" }
                 if !p.note.isEmpty { xml += "<desc>\(escape(p.note))</desc>" }
                 if let speed = p.speed, speed.isFinite, speed >= 0 {
-                    xml += "<extensions><h:speed>\(speed)</h:speed></extensions>"
+                    xml += "<extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>\(decimal(speed))</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions>"
                 }
                 try append(xml + "</\(tag)>\n")
             }
             try append("""
                 <?xml version="1.0" encoding="UTF-8"?>
-                <gpx version="1.1" creator="Hiking" xmlns="http://www.topografix.com/GPX/1/1" xmlns:h="https://hiking.local/gpx/1">
+                <gpx version="1.1" creator="Hiking" xmlns="http://www.topografix.com/GPX/1/1" xmlns:h="https://hiking.local/gpx/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">
                 <metadata><name>\(escape(name))</name></metadata>
 
                 """)
@@ -67,6 +71,9 @@ extension HikingGPXDocument {
                 for segment in tracks where !segment.points.isEmpty {
                     try append("<trkseg>\n")
                     for point in segment.points { try emit(point, tag: "trkpt") }
+                    if segment.continuesElevation {
+                        try append("<extensions><h:continuesElevation>true</h:continuesElevation></extensions>\n")
+                    }
                     try append("</trkseg>\n")
                 }
                 try append("</trk>\n")
@@ -94,6 +101,9 @@ private struct HikingGPXShare: UIViewControllerRepresentable {
 struct HikingGPXExport: View {
     let name: String
     let document: HikingGPXDocument
+    var optimized: HikingGPXDocument? = nil
+    @State private var useOptimized = true
+    private var output: HikingGPXDocument { useOptimized ? optimized ?? document : document }
     @State private var selected = Set<Int>()
     @State private var url: URL?
     @State private var sharing = false
@@ -101,7 +111,7 @@ struct HikingGPXExport: View {
     @State private var exporting = false
     @State private var part = -1
 
-    private var count: Int { document.tracks.reduce(0) { $0 + $1.points.count } }
+    private var count: Int { output.tracks.reduce(0) { $0 + $1.points.count } }
     // Keep the boundary point in both adjacent files so no traversed edge disappears.
     private var parts: Int { max(1, (count - 1 + 11_998) / 11_999) }
     private func range(for index: Int) -> Range<Int> {
@@ -112,6 +122,12 @@ struct HikingGPXExport: View {
     var body: some View {
         Form {
             Section("导出范围") {
+                if optimized != nil {
+                    Toggle("优化轨迹副本", isOn: $useOptimized)
+                        .onChange(of: useOptimized) { part = -1 }
+                    Text("去除短时跳出又返回的异常点，在长距离信号中断处分段。保留活动原件、时间和海拔。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if parts > 1 {
                     Picker("导出范围", selection: $part) {
                         Text("完整轨迹").tag(-1)
@@ -122,7 +138,7 @@ struct HikingGPXExport: View {
                     Text("公开发布支持 50 MiB、50 万个轨迹点，地图自动简化。可单独导出分段副本，航点需自行选择。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                LabeledContent("原始轨迹段", value: "\(document.tracks.count)")
+                LabeledContent("导出轨迹段", value: "\(output.tracks.count)")
                 LabeledContent("导出定位点", value: "\(part < 0 ? count : range(for: part).count)")
                 Text("文件包含原始 WGS84 位置和可用的时间、海拔与速度。仅所选航点的坐标、名称和说明会写入文件。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -150,9 +166,9 @@ struct HikingGPXExport: View {
             guard exporting else { return }
             defer { exporting = false }
             do {
-                var copy = document
+                var copy = output
                 if part >= 0 {
-                    copy.tracks = document.segments(in: range(for: part))
+                    copy.tracks = output.segments(in: range(for: part))
                 }
                 let filename = part >= 0 ? "\(name)-\(part + 1)" : name
                 let result = try await copy.export(name: filename, selected: selected)
@@ -177,18 +193,25 @@ struct HikingActivityGPXExport: View {
     let session: HikingRecordingSession
     let record: HikingSavedRecord
     @State private var document: HikingGPXDocument?
+    @State private var optimized: HikingGPXDocument?
     @State private var error: String?
+
+    @concurrent private static func prepare(_ source: HikingGPXDocument) async throws -> HikingGPXDocument {
+        try source.optimizedRecording()
+    }
 
     var body: some View {
         Group {
             if let error { ContentUnavailableView(error, systemImage: "exclamationmark.triangle") }
-            else if let document { HikingGPXExport(name: "\(record.activity)-\(record.startedAt.ISO8601Format())", document: document) }
+            else if let document { HikingGPXExport(name: "\(record.activity)-\(record.startedAt.ISO8601Format())", document: document, optimized: optimized) }
             else { ProgressView("读取活动…") }
         }
         .task(id: record.id) {
             do {
                 guard let store = session.store else { throw HikingGPXDocument.SourceError.unavailable }
-                document = try store.gpxDocument(for: record)
+                let source = try store.gpxDocument(for: record)
+                optimized = try await Self.prepare(source)
+                document = source
             } catch { self.error = error.localizedDescription }
         }
     }

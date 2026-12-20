@@ -23,6 +23,8 @@ nonisolated struct HikingGPXSegment: Sendable {
     var name = ""
     var note = ""
     var points: [HikingGPXPoint] = []
+    // An export-only horizontal gap can still have valid altitude measurements.
+    var continuesElevation = false
 }
 
 nonisolated struct HikingGPXDocument: Sendable {
@@ -114,6 +116,7 @@ nonisolated struct HikingGPXDocument: Sendable {
             guard validRoot, stack.count < 64 else { failure = .invalid; parser.abortParsing(); return }
             stack.append((namespaceURI ?? "") == namespace ? element : "")
             value = ""
+            if stack == ["gpx","trk","trkseg"] { segment.continuesElevation = false }
             if stack == ["gpx","trk"] || stack == ["gpx","rte"] { segment = HikingGPXSegment() }
             guard stack == ["gpx","trk","trkseg","trkpt"] || stack == ["gpx","rte","rtept"] ||
                     stack == ["gpx","wpt"] else { return }
@@ -139,7 +142,10 @@ nonisolated struct HikingGPXDocument: Sendable {
         func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
             defer { _ = stack.popLast(); value = "" }
             let field = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let point = sample, stack.count == sampleDepth {
+            if stack == ["gpx","trk","trkseg","extensions",""], element == "continuesElevation",
+               namespaceURI == "https://hiking.local/gpx/1", field == "true" {
+                segment.continuesElevation = true
+            } else if let point = sample, stack.count == sampleDepth {
                 if element == "wpt" { result.markers.append(point) }
                 else { segment.points.append(point) }
                 sample = nil
@@ -186,5 +192,67 @@ extension Array {
             guard line.count > 2, let last = line.last else { return line }
             return stride(from: 0, to: line.count - 1, by: step).map { line[$0] } + [last]
         }
+    }
+}
+
+extension HikingGPXDocument {
+    /// Offline look-ahead only for activity exports. Never thin an existing track
+    /// a second time or alter the saved fixes used by photos and waypoints.
+    nonisolated func optimizedRecording() throws -> Self {
+        var copy = self
+        copy.tracks = []
+        for source in tracks {
+            let points = source.points
+            guard let first = points.first else { continue }
+            var part = HikingGPXSegment(name: source.name, note: source.note, points: [first], continuesElevation: source.continuesElevation)
+            var cadence = HikingHeightAccumulator()
+            _ = cadence.add(first.elevation, at: first.date)
+            var index = 1
+            while index < points.count {
+                try Task.checkCancellation()
+                let point = points[index]
+                guard let previous = part.points.last, let start = previous.date, let end = point.date,
+                      end > start else {
+                    _ = cadence.add(point.elevation, at: point.date)
+                    part.points.append(point)
+                    index += 1
+                    continue
+                }
+                let seconds = end.timeIntervalSince(start)
+                let anchor = CLLocation(latitude: previous.lat, longitude: previous.lon)
+                let distance = anchor.distance(from: CLLocation(latitude: point.lat, longitude: point.lon))
+                let gap = cadence.isGap(seconds: seconds, meters: distance)
+                if gap || (seconds > 120 && distance > 10) || (seconds > 30 && distance > max(100, seconds * 2)) {
+                    copy.tracks.append(part)
+                    part = HikingGPXSegment(name: source.name, note: source.note,
+                                            continuesElevation: gap && seconds <= 120)
+                } else if seconds <= 5, distance >= 8,
+                          distance / seconds > max(8, (point.speed ?? 0) + 2) {
+                    // Require a prompt return near the anchor. Preserve sustained
+                    // running, missing timestamps, and both segment endpoints.
+                    var resume: Int?
+                    var last = end
+                    for next in (index + 1)..<min(points.count, index + 13) {
+                        let candidate = points[next]
+                        guard let time = candidate.date, time > last, time.timeIntervalSince(start) <= 10 else { break }
+                        last = time
+                        let offset = anchor.distance(from: CLLocation(latitude: candidate.lat, longitude: candidate.lon))
+                        if offset <= max(3, distance * 0.55) {
+                            resume = next
+                            break
+                        }
+                    }
+                    if let resume {
+                        index = resume
+                        continue
+                    }
+                }
+                _ = cadence.add(point.elevation, at: point.date)
+                part.points.append(point)
+                index += 1
+            }
+            copy.tracks.append(part)
+        }
+        return copy
     }
 }

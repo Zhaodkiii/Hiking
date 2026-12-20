@@ -48,7 +48,7 @@ final class LiveAvatarView: MKAnnotationView {
         collisionMode = .rectangle
         canShowCallout = false
         isAccessibilityElement = true
-        let delayed = now.timeIntervalSince(person.sampledAt) > 30
+        let delayed = now.timeIntervalSince(person.sampledAt) > 75
         alpha = delayed ? 0.62 : 1
         accessibilityLabel = person.name + "，" + person.area + (delayed ? "，更新延迟" : "")
         guard boundID != person.id || revision != person.avatarRevision else { return }
@@ -122,9 +122,9 @@ final class LiveAvatarLayer: ObservableObject {
                 }
             }
         }
-        for id in Set(pins.keys).subtracting(people.keys) {
-            if let pin = pins.removeValue(forKey: id) { map.removeAnnotation(pin) }
-        }
+        let removed = Set(pins.keys).subtracting(people.keys).compactMap { pins.removeValue(forKey: $0) }
+        if !removed.isEmpty { map.removeAnnotations(removed) }
+        var added: [LivePersonPin] = []
         for person in people.values {
             if let pin = pins[person.id] {
                 let point = person.coordinate
@@ -135,9 +135,10 @@ final class LiveAvatarLayer: ObservableObject {
             } else {
                 let pin = LivePersonPin(person)
                 pins[person.id] = pin
-                map.addAnnotation(pin)
+                added.append(pin)
             }
         }
+        if !added.isEmpty { map.addAnnotations(added) }
     }
 
     private func members(_ cluster: MKClusterAnnotation) -> [LivePersonPin]? {
@@ -224,5 +225,15 @@ struct LivePeopleSheet: View {
         .onChange(of: layer.selection.isEmpty) { _, empty in
             if empty { dismiss() }
         }
+    }
+}
+
+extension LivePerson {
+    init(avatar row: ChatAvatar) throws {
+        self.init(id: row.id, author: row.author, area: row.label,
+                  coordinate: .init(latitude: row.center.lat, longitude: row.center.lon),
+                  avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
+                  sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt),
+                  outing: row.outing)
     }
 }

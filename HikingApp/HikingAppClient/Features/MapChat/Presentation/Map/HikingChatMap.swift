@@ -38,7 +38,7 @@ struct HikingChatMap: View {
     @State private var anonymous = false
     @State private var confirm = false
     @State private var notice: String?
-    @State private var dirty = true
+    @State private var retry = UUID()
     @State private var now = Date()
     @State private var offset = 0.0
     @State private var generation = UUID()
@@ -94,12 +94,11 @@ struct HikingChatMap: View {
                 Button("向队员共享") { duration = 1 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("队员可以查看你的实时坐标、方向和线路进度。离开地图或进入后台将停止共享。")
+                Text("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。")
             }
             .alert("地图共享", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button("知道了") { notice = nil }
             } message: { Text(notice ?? "") }
-            .onChange(of: runtime.updateRevision) { dirty = true }
             .onChange(of: phase) { _, value in if value == .background { clear() } }
             .onChange(of: recordingHere) { _, active in
                 if !active {
@@ -112,7 +111,7 @@ struct HikingChatMap: View {
             .task(id: "\(room.id)-\(room.revision)-\(phase == .background)") {
                 if phase != .background { await monitor() }
             }
-            .task(id: "\(generation)-\(showPeople)-\(canShare)-\(phase == .background)") {
+            .task(id: "\(generation)-\(retry)-\(showPeople)-\(canShare)-\(phase == .background)") {
                 if phase != .background && showPeople && canShare { await monitorPeople() }
             }
             .task {
@@ -214,7 +213,7 @@ struct HikingChatMap: View {
         VStack(alignment: .trailing, spacing: 8) {
             if !runtime.connected || refreshFailed {
                 Button {
-                    dirty = true
+                    retry = UUID()
                     runtime.reconnectIfNeeded()
                 } label: {
                     Label("现场更新延迟 · 重试", systemImage: "wifi.exclamationmark")
@@ -242,7 +241,6 @@ struct HikingChatMap: View {
         .padding(.horizontal, 12)
         .onChange(of: showPeople) { _, value in
             if !value { people = []; layer.dismiss() }
-            dirty = true
         }
     }
 
@@ -288,58 +286,80 @@ struct HikingChatMap: View {
 
     private func monitorPeople() async {
         let epoch = generation
-        var next = Date.distantPast
+        if let info = room.team {
+            await monitorTeam(info, epoch: epoch)
+            return
+        }
         loading = true
-        while !Task.isCancelled && generation == epoch {
-            let date = Date()
-            if dirty || date >= next {
-                dirty = false
-                next = date.addingTimeInterval(team ? 10 : 5)
-                do {
-                    let snapshot = try await loadPeople()
-                    guard !Task.isCancelled, generation == epoch else { return }
-                    people = snapshot
-                    refreshFailed = false
-                    loading = false
-                } catch {
-                    guard !Task.isCancelled, generation == epoch else { return }
-                    loading = false
-                    refreshFailed = true
-                    if case ChatMapError.changed = error { clear(); notice = error.localizedDescription; return }
-                }
-            }
-            try? await Task.sleep(for: .seconds(1))
+        let service = LocationSharingService()
+        await service.monitorAvatars(api: runtime.api, roomID: room.id) { page in
+            guard generation == epoch, showPeople, canShare else { return }
+            do {
+                offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
+                people = try page.items.map { try LivePerson(avatar: $0) }
+                refreshFailed = false
+            } catch { refreshFailed = true }
+            loading = false
+        } failed: { revoked in
+            guard generation == epoch else { return }
+            if revoked { people = []; layer.dismiss() }
+            loading = false
+            refreshFailed = true
         }
     }
 
-    private func loadPeople() async throws -> [LivePerson] {
-        func person(_ id: String, _ author: ChatAuthor, _ area: String, _ p: ChatPoint,
-                    _ sampled: String, _ expires: String) throws -> LivePerson {
-            LivePerson(id: id, author: author, area: area, coordinate: .init(latitude: p.lat, longitude: p.lon),
-                       avatarRevision: author.avatarRevision ?? author.avatarUrl ?? "", sampledAt: try ChatWire.date(sampled),
-                       expiresAt: try ChatWire.date(expires))
-        }
-        if let info = room.team {
-            let page: ChatPositions = try await runtime.api.get("teams/\(info.planId)/positions/")
-            guard page.memberRevision == info.memberRevision else { throw ChatMapError.changed }
-            offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
-            return try page.items.map { row in
-                var parts = [row.stationary == true ? "已停留" : "队员"]
-                if let progress = row.progress { parts.append("线路 \(Int(progress * 100))%") }
-                if let heading = row.headingDeg { parts.append("朝向 \(Int(heading))°") }
-                if let fix = recording.location, abs(fix.timestamp.timeIntervalSinceNow) < 30 {
-                    let distance = fix.distance(from: CLLocation(latitude: row.point.lat, longitude: row.point.lon))
-                    parts.append("距你 \(Int(distance)) 米")
-                }
-                return try person(row.id, row.author, parts.joined(separator: " · "), row.point, row.sampledAt, row.expiresAt)
+    private func monitorTeam(_ info: ChatPlanInfo, epoch: UUID) async {
+        let service = LocationSharingService()
+        defer { service.stop() }
+        loading = true
+        func receive(_ page: ChatPositions) {
+            guard epoch == generation, showPeople, canShare, let time = service.accept(page) else { return }
+            guard page.memberRevision == info.memberRevision else {
+                people = []
+                refreshFailed = true
+                loading = false
+                return
             }
+            offset = time.timeIntervalSinceNow
+            do {
+                people = try page.items.map { row in
+                    var parts = [row.stationary == true ? "已停留" : "队员"]
+                    if let progress = row.progress { parts.append("线路 \(Int(progress * 100))%") }
+                    if let heading = row.headingDeg { parts.append("朝向 \(Int(heading))°") }
+                    if let fix = recording.location, abs(fix.timestamp.timeIntervalSinceNow) < 30 {
+                        let distance = fix.distance(from: CLLocation(latitude: row.point.lat, longitude: row.point.lon))
+                        parts.append("距你 \(Int(distance)) 米")
+                    }
+                    return LivePerson(id: row.id, author: row.author, area: parts.joined(separator: " · "),
+                        coordinate: .init(latitude: row.point.lat, longitude: row.point.lon),
+                        avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
+                        sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt))
+                }
+                refreshFailed = false
+            } catch { refreshFailed = true }
+            loading = false
         }
-        let page: ChatAvatars = try await runtime.api.get(prefix + "avatar-shares/")
-        offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
-        return try page.items.map { row in
-            var peer = try person(row.id, row.author, row.label, row.center, row.sampledAt, row.expiresAt)
-            peer.outing = row.outing
-            return peer
+        service.subscribe(api: runtime.api, roomID: room.id, receive: receive) {
+            guard epoch == generation else { return }
+            people = []
+            refreshFailed = true
+            loading = false
+        }
+        try? await Task.sleep(for: .seconds(5))
+        while !Task.isCancelled, generation == epoch {
+            if service.needsSnapshot {
+                do {
+                    let page: ChatPositions = try await runtime.api.get("teams/\(info.planId)/positions/")
+                    guard !Task.isCancelled else { return }
+                    receive(page)
+                } catch {
+                    guard !Task.isCancelled, epoch == generation else { return }
+                    if runtime.isRevocation(error) { people = []; return }
+                    refreshFailed = true
+                    loading = false
+                }
+            }
+            try? await Task.sleep(for: .seconds(60))
         }
     }
 
@@ -397,8 +417,9 @@ struct HikingChatMap: View {
                 }
                 let remaining = try ChatWire.date(result.leaseUntil).timeIntervalSinceNow - offset
                 if remaining <= 0 { break }
-                try await Task.sleep(for: .seconds(min(remaining, Double(max(5, session.intervalSeconds)))))
-                if remaining <= Double(session.intervalSeconds) { break }
+                let interval = team ? LocationSharingService.interval(session) : max(5, session.intervalSeconds)
+                try await Task.sleep(for: .seconds(min(remaining, Double(interval))))
+                if remaining <= Double(interval) { break }
             }
         } catch {
             if !Task.isCancelled, epoch == generation { notice = error.localizedDescription }

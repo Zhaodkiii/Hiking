@@ -516,7 +516,6 @@ struct HikingSavedActivityView: View {
         Divider().padding(.vertical, 4)
         LabeledContent("开始", value: record.startedAt.formatted())
         LabeledContent("结束", value: record.endedAt.formatted())
-        LabeledContent("累计下降", value: record.descentText)
         LabeledContent("有效轨迹点", value: String(record.pointCount))
         if !waypoints.isEmpty { waypointList }
         if pending == nil, let cloud {
@@ -529,15 +528,20 @@ struct HikingSavedActivityView: View {
         let elapsed = max(record.seconds, Int(record.endedAt.timeIntervalSince(record.startedAt)))
         let total = Duration.seconds(elapsed).formatted(.time(pattern: .hourMinuteSecond))
         let moving = record.movingSeconds.map { Duration.seconds($0).formatted(.time(pattern: .hourMinuteSecond)) }
-        let pace: String
-        if let seconds = record.movingSeconds, seconds > 0, record.distanceMeters > 0 {
-            pace = Duration.seconds(Int(Double(seconds) * 1000 / record.distanceMeters)).formatted(.time(pattern: .minuteSecond))
-        } else {
-            pace = "—"
+        func pace(_ seconds: Int?) -> String {
+            guard let seconds, seconds > 0, record.distanceMeters > 0 else { return "—" }
+            let perKilometer = Double(seconds) * 1000 / record.distanceMeters
+            return Duration.seconds(Int(perKilometer.rounded())).formatted(.time(pattern: .minuteSecond))
         }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 20) {
+        let rest = record.movingSeconds.map {
+            Duration.seconds(max(0, record.seconds - $0)).formatted(.time(pattern: .hourMinuteSecond))
+        }
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicType.isAccessibilitySize ? 1 : 3), spacing: 20) {
+            metric(pace(record.seconds), "平均配速 / km")
+            metric(pace(record.movingSeconds), "移动配速 / km")
             metric(moving ?? "—", "估算移动用时")
-            metric(pace, "移动配速 / km")
+            metric(record.descentText, "累计下降")
+            metric(rest ?? "—", "估算休息")
             metric(total, "总历时")
         }.padding(.vertical, 4)
     }

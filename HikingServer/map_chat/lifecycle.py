@@ -100,6 +100,7 @@ def sync_plan(plan):
         changed = True
     if changed:
         room.member_revision += 1
+        notify_room(room, "team.position_changed", member_revision=room.member_revision)
         room.state = state
         room.revision += 1
         room.save()

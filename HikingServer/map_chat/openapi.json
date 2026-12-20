@@ -5619,7 +5619,7 @@
           "max_people": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 20
+            "maximum": 1000
           },
           "destination_name": {
             "type": [
@@ -5761,7 +5761,7 @@
           "max_people": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 20
+            "maximum": 1000
           },
           "route_version_id": {
             "type": [
@@ -5959,7 +5959,7 @@
           "max_people": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 20
+            "maximum": 1000
           },
           "map_visible": {
             "type": "boolean"
@@ -9376,7 +9376,7 @@
           "max_people": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 20
+            "maximum": 1000
           },
           "lat": {
             "type": "number",

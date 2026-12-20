@@ -10,8 +10,12 @@ nonisolated struct ImportSummary: Codable, Sendable {
         let altitude: Double?
         let meters: Double
     }
-    let distance: Double
-    let ascent: Double?
+    var distance: Double
+    var ascent: Double?
+    var descent: Double?
+    var workoutStart: Date?
+    var workoutEnd: Date?
+    var workoutDuration: Double?
     let count: Int
     let samples: [[Sample]]
     let origin: String
@@ -32,17 +36,33 @@ nonisolated struct ImportSummary: Codable, Sendable {
         count = (doc.tracks + doc.routes).reduce(doc.markers.count) { $0 + $1.points.count }
         let step = max(1, count / 180)
         var meters = 0.0, gain: Double?
+        var loss = 0.0
         var preview = [[Sample]]()
+        var elevation = HikingHeightAccumulator()
         for line in lines where line.points.count > 1 {
             var part = [Sample]()
+            if !line.continuesElevation { elevation = HikingHeightAccumulator() }
+            // Keep geometry-only routes unchanged. Recorded tracks benefit from
+            // noise filtering, while tiny segments may contain only two endpoints.
+            let recorded = line.points.count >= 5 && line.points.first?.date != nil && !doc.tracks.isEmpty
             for (index, point) in line.points.enumerated() {
                 if index > 0 {
                     let previous = line.points[index-1]
-                    meters += CLLocation(latitude: point.lat, longitude: point.lon)
+                    let stepMeters = CLLocation(latitude: point.lat, longitude: point.lon)
                         .distance(from: CLLocation(latitude: previous.lat, longitude: previous.lon))
-                    if let a = previous.elevation, let b = point.elevation {
-                        gain = (gain ?? 0) + max(0, b - a)
+                    let seconds = point.date.flatMap { end in previous.date.map { end.timeIntervalSince($0) } } ?? 0
+                    if !recorded || !elevation.isGap(seconds: seconds, meters: stepMeters) {
+                        meters += stepMeters
                     }
+                    if let a = previous.elevation, let b = point.elevation {
+                        gain = (gain ?? 0) + (recorded ? 0 : max(0, b - a))
+                        if !recorded { loss += max(0, a - b) }
+                    }
+                }
+                if recorded {
+                    let delta = elevation.add(point.elevation, at: point.date)
+                    if let current = gain { gain = current + delta.up }
+                    loss += delta.down
                 }
                 if index % step == 0 || index == line.points.count - 1 {
                     part.append(Sample(lat: point.lat, lon: point.lon, altitude: point.elevation, meters: meters))
@@ -53,6 +73,7 @@ nonisolated struct ImportSummary: Codable, Sendable {
         samples = preview
         distance = meters
         ascent = gain
+        descent = gain == nil ? nil : loss
     }
 
     var lines: [[CLLocationCoordinate2D]] {
@@ -147,6 +168,16 @@ nonisolated struct HikingHealthReader: Sendable {
         guard !doc.tracks.isEmpty else { throw HikingImportError.empty }
         var source = try await HikingGPXFiles.converted(doc, name: workout.name, origin: "健康")
         source.entry.workoutID = workout.id
+        let activity = workout.activity
+        if workout.meters.isFinite, workout.meters > 0 { source.entry.summary?.distance = workout.meters }
+        if let quantity = activity.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity,
+           quantity.is(compatibleWith: .meter()) {
+            let meters = quantity.doubleValue(for: .meter())
+            if meters.isFinite, meters >= 0 { source.entry.summary?.ascent = meters }
+        }
+        source.entry.summary?.workoutStart = activity.startDate
+        source.entry.summary?.workoutEnd = activity.endDate
+        source.entry.summary?.workoutDuration = activity.duration
         return source
     }
 }

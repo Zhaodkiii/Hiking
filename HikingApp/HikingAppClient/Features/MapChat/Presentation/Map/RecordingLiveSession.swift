@@ -100,7 +100,7 @@ final class RecordingLiveSession {
     }
 
     func focus(_ id: String) {
-        guard teamOnMap, let point = team.positions.first(where: { $0.author.id == id }) else { return }
+        guard let point = team.positions.first(where: { $0.author.id == id }) else { return }
         focusedMember = .init(name: point.author.name,
                               coordinate: .init(latitude: point.point.lat, longitude: point.point.lon))
     }
@@ -234,10 +234,10 @@ final class RecordingLiveSession {
             guard generation == key, let current = runtime.activeRoom, current.id == prior.id,
                   current.type == prior.type else { return }
             teamChannel = current.type == "team"
-            team.setVisible(teamChannel || team.sharing)
+            team.setVisible(team.team != nil)
             activate(current)
         } catch {
-            if generation == key { team.setVisible(team.sharing) }
+            if generation == key { team.setVisible(team.team != nil) }
         }
     }
 
@@ -323,17 +323,9 @@ final class RecordingLiveSession {
         return room
     }
     var people: [LivePerson] {
-        if teamOnMap {
-            return team.positions.compactMap { point in
-                guard let date = ChatDate.parse(point.sampledAt), let expiry = ChatDate.parse(point.expiresAt) else { return nil }
-                return LivePerson(id: point.id, author: point.author, area: "队内 · 精度约 \(Int(point.accuracyM)) 米",
-                                  coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
-                                  avatarRevision: point.author.avatarRevision ?? point.author.avatarUrl ?? "",
-                                  sampledAt: date, expiresAt: expiry)
-            }
-        }
-        guard !teamChannel, let room, room.state == "open", room.capabilities.contains("avatar") else { return [] }
-        return sharing.visible(peers: peers, showPeers: true, now: now)
+        let teammates = team.mapPeople
+        guard !teamChannel, let room, room.state == "open", room.capabilities.contains("avatar") else { return teammates }
+        return teammates + sharing.visible(peers: peers, showPeers: true, now: now)
     }
 
     init() { session.managedByRecording = true }
@@ -358,7 +350,7 @@ final class RecordingLiveSession {
             }
             lastPlace = place
             activate(opened)
-            team.setVisible(team.sharing)
+            team.setVisible(team.team != nil)
             choosing = false
         } catch {
             if generation == key, runtime.activeRoom?.id == place.id { runtime.close() }
@@ -433,8 +425,9 @@ final class RecordingLiveSession {
         let ids = Set(members.map(\.id))
         let visible = people.filter { ids.contains($0.id) }
         guard !visible.isEmpty else { return }
-        if activeTeam {
-            if let first = visible.first, visible.count == 1 { focus(first.author.id) }
+        let teammates = visible.filter { person in team.positions.contains { $0.id == person.id } }
+        if !teammates.isEmpty {
+            if let first = teammates.first, teammates.count == 1 { focus(first.author.id) }
             present(.team(.details))
             return
         }
@@ -445,7 +438,7 @@ final class RecordingLiveSession {
     private func refreshSelection() {
         guard showingPeople else { return }
         let ids = Set(selection.selection.map(\.id))
-        let visible = people.filter { ids.contains($0.id) }
+        let visible = peers.filter { ids.contains($0.id) }
         if visible.isEmpty { showingPeople = false }
         else { selection.show(visible) }
     }
@@ -455,30 +448,23 @@ final class RecordingLiveSession {
         guard let runtime, let room else { suspend(); return }
         guard room.capabilities.contains("avatar"), room.state == "open" else { suspend(); return }
         let key = generation
-        var revision = -1
-        var nextPoll = Date.distantPast
-        while !Task.isCancelled, generation == key, runtime.activeRoom?.id == room.id {
-            if Date() >= nextPoll || revision != runtime.updateRevision {
-                nextPoll = Date.now.addingTimeInterval(5)
-                revision = runtime.updateRevision
+        let service = LocationSharingService()
+        let feed = Task {
+            await service.monitorAvatars(api: runtime.api, roomID: room.id) { [self] page in
+                guard generation == key, runtime.activeRoom?.id == room.id else { return }
                 do {
-                    let page: ChatAvatars = try await runtime.api.get("rooms/\(room.id)/avatar-shares/")
-                    guard generation == key, !Task.isCancelled, runtime.activeRoom?.id == room.id else { return }
                     offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
-                    peers = try page.items.map { row in
-                        LivePerson(id: row.id, author: row.author, area: row.label,
-                                   coordinate: .init(latitude: row.center.lat, longitude: row.center.lon),
-                                   avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
-                                   sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt),
-                                   outing: row.outing)
-                    }
+                    peers = try page.items.map { try LivePerson(avatar: $0) }
                     connectionDelayed = false
-                } catch {
-                    guard generation == key, !Task.isCancelled else { return }
-                    connectionDelayed = true
-                    if runtime.isRevocation(error) { suspend(); return }
-                }
+                } catch { connectionDelayed = true }
+            } failed: { [self] revoked in
+                guard generation == key else { return }
+                connectionDelayed = true
+                if revoked { suspend() }
             }
+        }
+        defer { feed.cancel(); service.stop() }
+        while !Task.isCancelled, generation == key, runtime.activeRoom?.id == room.id {
             now = Date().addingTimeInterval(offset)
             peers.removeAll { $0.expiresAt <= now }
             refreshSelection()

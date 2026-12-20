@@ -12,6 +12,7 @@
           "type": "string",
           "format": "uuid"
         },
+        "positions_only": { "type": "boolean" },
         "ticket": {
           "type": "string"
         }
@@ -510,6 +511,38 @@
         "room_id",
         "revision"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "team.positions"
+        },
+        "id": { "type": "string", "format": "uuid" },
+        "room_id": { "type": "string", "format": "uuid" },
+        "reset": { "type": "boolean" },
+        "more": { "type": "boolean" },
+        "removed": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+        "positions": { "$ref": "#/components/schemas/Positions" }
+      },
+      "additionalProperties": false,
+      "required": ["type", "id", "room_id", "reset", "more", "removed", "positions"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "avatar.positions"
+        },
+        "id": { "type": "string", "format": "uuid" },
+        "room_id": { "type": "string", "format": "uuid" },
+        "reset": { "type": "boolean" },
+        "more": { "type": "boolean" },
+        "removed": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+        "avatars": { "$ref": "#/components/schemas/Avatars" }
+      },
+      "additionalProperties": false,
+      "required": ["type", "id", "room_id", "reset", "more", "removed", "avatars"]
     },
     {
       "type": "object",

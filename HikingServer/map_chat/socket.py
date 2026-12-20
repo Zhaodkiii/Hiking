@@ -77,11 +77,32 @@ def consume_ticket(raw):
     return data
 
 
+def position_frames(page, reset, removed, field):
+    """Keep each frame below the 64 KiB transport limit, even for long avatar URLs."""
+    base = {k: v for k, v in page.items() if k != "items"}
+    renderer = JSONRenderer()
+    size, rows = 0, []
+    while len(removed) > 1000 or (removed and page["items"]):
+        yield {field: dict(base, items=[]), "reset": reset, "more": True, "removed": removed[:1000]}
+        reset, removed = False, removed[1000:]
+    for row in page["items"]:
+        length = len(renderer.render(row)) + 1
+        if rows and size + length > 60000:
+            yield {field: dict(base, items=rows), "reset": reset, "more": True, "removed": []}
+            reset, size, rows = False, 0, []
+        rows.append(row)
+        size += length
+    yield {field: dict(base, items=rows), "reset": reset, "more": False, "removed": removed}
+
+
 class Socket(AsyncWebsocketConsumer):
     async def connect(self):
         if self.scope.get("query_string") or not settings.IM_ENABLED:
             await self.close(code=4400)
             return
+        self.positions_only = False
+        self.position_state = None
+        self.pending_batches = set()
         self.inboxes = set()
         self.uid = self.rid = self.version = None
         self.expiry = now() + timedelta(seconds=5)
@@ -105,6 +126,8 @@ class Socket(AsyncWebsocketConsumer):
         if not hasattr(self,"timer"):
             return
         self.timer.cancel()
+        for pending in self.pending_batches:
+            pending.cancel()
         for group in self.inboxes:
             await self.channel_layer.group_discard(group, self.channel_name)
         if self.uid:
@@ -134,7 +157,9 @@ class Socket(AsyncWebsocketConsumer):
             self.rid = None
 
     async def revoke(self, exc):
-        if self.rid:
+        # Expiry of a socket ticket is not a room-membership revocation.
+        # Closing alone lets clients refresh credentials and resume the feed.
+        if self.rid and not (exc.status == 401 and self.expiry <= now()):
             await self.frame("access.revoked", room_id=self.rid)
         await self.close(code={401: 4401, 410: 4409}.get(exc.status, 4403))
 
@@ -147,7 +172,7 @@ class Socket(AsyncWebsocketConsumer):
         await self.send(text_data=payload.decode())
 
     @database_sync_to_async
-    def check(self, rid=None, version=None, after=None, seq=None):
+    def check(self, rid=None, version=None, after=None, seq=None, *, positions=False):
         account = get_user_model().objects.filter(pk=self.uid, is_active=True).first()
         if not settings.IM_ENABLED or not account or self.expiry <= now():
             fail("AUTH_REQUIRED", 401)
@@ -165,6 +190,9 @@ class Socket(AsyncWebsocketConsumer):
         if self.bound and self.bound != rid:
             fail("ROOM_UNAVAILABLE", 403)
         room = get_room(account, rid)
+        if positions:
+            from .sharing import position_changes
+            return position_changes(room, account, self.position_state)
         revision = prefs(account).visibility_revision
         if (version is not None and revision != version) or (
             after is not None and not room.min_after <= int(after) <= room.last_seq
@@ -202,14 +230,27 @@ class Socket(AsyncWebsocketConsumer):
                 )
                 await self.check()
                 await self.channel_layer.group_add(f"u.{self.uid}", self.channel_name)
-                await self.join_inboxes()
-                return await self.frame(
+                self.positions_only = data.get("positions_only", False)
+                if self.positions_only:
+                    if not self.bound:
+                        fail("ROOM_UNAVAILABLE", 403)
+                    await self.check(self.bound)
+                    self.rid = self.bound
+                    await self.channel_layer.group_add(f"r.{self.rid}", self.channel_name)
+                else:
+                    await self.join_inboxes()
+                await self.frame(
                     "ready",
                     id=data["id"],
                     connection_id=str(uuid4()),
                     expires_at=self.expiry,
                     heartbeat_seconds=25,
                 )
+                if self.positions_only:
+                    await self.send_positions()
+                return
+            if self.positions_only and kind != "ping":
+                return await self.close(code=4400)
             if kind == "subscribe":
                 await self.leave()
                 await self.check(rid, data["visibility_revision"], data["after"])
@@ -231,11 +272,45 @@ class Socket(AsyncWebsocketConsumer):
         except Failure as exc:
             await self.revoke(exc)
 
+    async def send_positions(self):
+        kind, page, reset, removed, state = await self.check(self.rid, positions=True)
+        name, field = ("team.positions", "positions") if kind == "team" else ("avatar.positions", "avatars")
+        for part in position_frames(page, reset, removed, field):
+            await self.frame(name, room_id=self.rid, **part)
+        self.position_state = state
+
+    async def flush_positions(self, event):
+        # Dispatch on the normal consumer queue to serialize deltas with revocations.
+        try:
+            await self.send_positions()
+        except Failure as exc:
+            await self.revoke(exc)
+
+    async def wake_positions(self, delay):
+        await asyncio.sleep(delay)
+        await self.channel_layer.send(self.channel_name, {"type": "flush.positions"})
+
     async def im_frame(self, event):
         data = event["payload"].copy()
         kind = data.pop("type")
         rid = data.get("room_id")
+        delay = data.pop("batch_delay", 0)
         try:
+            if self.positions_only:
+                if rid == self.rid and kind in {"team.position_changed", "avatar.changed"}:
+                    if delay:
+                        # Adjacent windows may overlap due to delivery jitter.
+                        pending = asyncio.create_task(self.wake_positions(delay))
+                        self.pending_batches.add(pending)
+                        pending.add_done_callback(self.pending_batches.discard)
+                    else:
+                        await self.send_positions()
+                elif (rid == self.rid and kind in {"room.closed", "access.revoked"}) or kind in {
+                    "permission.changed", "relationship.changed"
+                }:
+                    self.position_state = None
+                    await self.send_positions()
+                return
             if kind == "room.event":
                 if self.rid != rid:
                     return

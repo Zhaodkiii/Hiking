@@ -191,7 +191,7 @@ class TrailTests(Base, TestCase):
             dict(day="2027-02-30"),
             dict(departure="24:10"),
             dict(max_people=1),
-            dict(max_people=21),
+            dict(max_people=1001),
             dict(destination_id=uid()),
             dict(recruiting=True, day=today().isoformat()),
             dict(recruiting=True, destination_id=str(self.dest.uuid)),

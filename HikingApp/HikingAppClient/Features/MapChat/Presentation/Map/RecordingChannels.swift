@@ -54,13 +54,12 @@ struct RecordingTeamHost: ViewModifier {
             .task(id: runtime.destinationAPI.accountID) {
                 live.team.bind(runtime)
                 live.team.updateLocation(recording.location)
-                await live.team.run()
+                live.team.startMonitoring()
             }
             .task(id: scene == .active && recording.phase == .recording ? runtime.destinationAPI.accountID : nil) {
                 guard scene == .active, recording.phase == .recording else { return }
                 await live.autoEnter(recording: recording, runtime: runtime)
             }
-            .onChange(of: recording.location) { _, fix in live.team.updateLocation(fix) }
             .onChange(of: live.team.team?.id) { old, new in
                 if old != nil && new == nil {
                     live.removeTeamChannel()

@@ -133,7 +133,7 @@ private struct TeamDetailsView: View {
                     })) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("队内共享").font(.headline)
-                            Text("仅队员可见实时位置。系统允许时锁屏继续共享。")
+                            Text("仅队员可见，约每分钟更新一次。系统允许时锁屏继续共享。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }

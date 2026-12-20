@@ -76,7 +76,7 @@ class SharingTests(TestCase):
         origin = now().replace(microsecond=0)
         with patch("map_chat.sharing.now", return_value=origin):
             lease = self.call("post", self.path, **body)
-            self.assertEqual(lease["interval_seconds"], 15)
+            self.assertEqual(lease["interval_seconds"], 60)
             self.assertEqual(parse_datetime(lease["lease_until"]), origin + timedelta(seconds=90))
             path = self.path + lease["session_id"] + "/"
             self.client.force_authenticate(self.b)

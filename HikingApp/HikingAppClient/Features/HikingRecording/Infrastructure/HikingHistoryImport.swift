@@ -72,15 +72,16 @@ nonisolated enum HikingHistoryImport {
         let entry = source.entry
         guard entry.sourceActivityID == nil else { return }
         let doc = try await source.document.normalized(system: entry.system, routesOnly: source.document.tracks.isEmpty)
-        let summary = ImportSummary(doc, origin: "GPX")
+        let workout = entry.workoutID == nil ? nil : entry.summary
+        let summary = workout.flatMap { $0.workoutDuration == nil ? nil : $0 } ?? ImportSummary(doc, origin: "GPX")
         guard summary.distance.isFinite, summary.distance > 0 else { throw HikingImportError.empty }
         guard doc.tracks.count <= 4096, doc.markers.count <= 1000 else {
             throw TrackStoreError(message: "历史活动最多支持 4,096 段、1,000 个航点，原线路已保留。")
         }
         var first: Date?, last: Date?
-        var descent = 0.0
+        let descent = summary.descent ?? 0
         for segment in doc.tracks {
-            var prior: Date?, height: Double?
+            var prior: Date?
             for point in segment.points {
                 if let date = point.date {
                     if let prior, date < prior { throw HikingGPXDocument.SourceError.timeOrder }
@@ -88,14 +89,14 @@ nonisolated enum HikingHistoryImport {
                     first = min(first ?? date, date)
                     last = max(last ?? date, date)
                 }
-                if let height, let next = point.elevation { descent += max(0, height - next) }
-                height = point.elevation
             }
         }
         guard descent.isFinite, (summary.ascent ?? 0).isFinite else { throw HikingGPXDocument.SourceError.invalid }
-        guard let first, let last, first < last else {
+        guard let first = workout?.workoutStart ?? first, let last = workout?.workoutEnd ?? last, first < last else {
             throw TrackStoreError(message: "缺少有效起止时间，已保留线路，未计入徒步。")
         }
+        let elapsed = last.timeIntervalSince(first)
+        let duration = workout?.workoutDuration.flatMap { $0 > 0 && $0 <= elapsed ? $0 : nil } ?? elapsed
         let start = first.timeIntervalSince1970
         let key = owner.map(String.init) ?? "guest"
         let id = identifier(entry, owner: key)
@@ -126,9 +127,10 @@ nonisolated enum HikingHistoryImport {
         if !exists {
             try execute("""
                 INSERT INTO hike(id,activity,route,started,ended,seconds,distance,ascent,descent,segment,stats_version)
-                VALUES(?,'徒步',0,?,?,?,?,?,?,?,'2')
-                """, [.text(id), .number(start), .number(last.timeIntervalSince1970), .number(last.timeIntervalSince(first)),
-                      .number(summary.distance), .number(summary.ascent ?? 0), .number(descent), .number(Double(doc.tracks.count - 1))])
+                VALUES(?,'徒步',0,?,?,?,?,?,?,?,?)
+                """, [.text(id), .number(start), .number(last.timeIntervalSince1970), .number(duration),
+                      .number(summary.distance), .number(summary.ascent ?? 0), .number(descent), .number(Double(doc.tracks.count - 1)),
+                      .text(workout?.workoutDuration == nil ? HikingTrackHeader.currentStatsVersion : "healthkit")])
             if owner != nil {
                 // Bind even while paused. The existing queue enforces the account's sync switch.
                 try execute("INSERT OR IGNORE INTO hike_sync_activity(hike_id,owner_id,local_revision) VALUES(?,?,1)",
