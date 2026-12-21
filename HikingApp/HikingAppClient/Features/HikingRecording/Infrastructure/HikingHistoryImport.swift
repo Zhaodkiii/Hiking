@@ -157,7 +157,7 @@ nonisolated enum HikingHistoryImport {
     private static func insertPoints(_ doc: HikingGPXDocument, id: String, start: Double, db: OpaquePointer?) throws {
         var fix: OpaquePointer?, measurement: OpaquePointer?
         defer { sqlite3_finalize(fix); sqlite3_finalize(measurement) }
-        let a = "INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc) VALUES(?,?,?,?,?,?,-1,?)"
+        let a = "INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc) VALUES(?,?,?,?,?,?,?,?)"
         let b = "INSERT INTO fix_measurement(hike,stamp,raw_stamp,speed) VALUES(?,?,?,?)"
         guard sqlite3_prepare_v2(db, a, -1, &fix, nil) == SQLITE_OK, let fix,
               sqlite3_prepare_v2(db, b, -1, &measurement, nil) == SQLITE_OK, let measurement else {
@@ -165,14 +165,16 @@ nonisolated enum HikingHistoryImport {
         }
         var order = start - 0.001
         for (index, segment) in doc.tracks.enumerated() {
-            try TrackSQL.query(db, "INSERT INTO hike_segment(hike,segment,file_id,start_reason) VALUES(?,?,?,'imported')",
-                               [.text(id), .number(Double(index)), .text("segment-\(index)")]) { _ in }
+            try TrackSQL.query(db, "INSERT INTO hike_segment(hike,segment,file_id,start_reason,signal_gap,continues_elevation) VALUES(?,?,?,'imported',?,?)",
+                               [.text(id), .number(Double(index)), .text("segment-\(index)"),
+                                .number(segment.startsAfterGap ? 1 : 0), .number(segment.continuesElevation ? 1 : 0)]) { _ in }
             for point in segment.points {
                 try Task.checkCancellation()
                 let raw = point.date?.timeIntervalSince1970
                 order = max(order + 0.001, raw ?? start)
                 try TrackSQL.run(fix, [.text(id), .number(Double(index)), .number(order), .number(point.lat),
-                                       .number(point.lon), .number(point.elevation ?? 0), .number(point.elevation == nil ? -1 : 0)])
+                                       .number(point.lon), .number(point.elevation ?? 0), .number(point.horizontalAccuracy ?? -1),
+                                       .number(point.elevation == nil ? -1 : point.verticalAccuracy ?? 0)])
                 try TrackSQL.run(measurement, [.text(id), .number(order), raw.map(Value.number) ?? .null,
                                               point.speed.map(Value.number) ?? .null])
             }

@@ -72,6 +72,11 @@ final class HikingTrackStore {
                 segment INTEGER NOT NULL, file_id TEXT NOT NULL, start_reason TEXT NOT NULL,
                 PRIMARY KEY(hike, segment), UNIQUE(hike, file_id))
             """)
+        var segmentColumns = Set<String>()
+        try query("PRAGMA table_info(hike_segment)") { segmentColumns.insert(Self.text($0, 1)) }
+        for column in ["signal_gap", "continues_elevation"] where !segmentColumns.contains(column) {
+            try execute("ALTER TABLE hike_segment ADD COLUMN \(column) INTEGER NOT NULL DEFAULT 0")
+        }
         try execute("""
             CREATE TABLE IF NOT EXISTS fix_measurement (
                 hike TEXT NOT NULL, stamp REAL NOT NULL, raw_stamp REAL, speed REAL, speed_accuracy REAL,
@@ -248,26 +253,62 @@ final class HikingTrackStore {
         return date
     }
 
+    /// Read the same display boundaries for the map, its color samples and elevation chart.
+    /// Legacy imports may have a long interruption inside a single stored segment.
+    /// Never renumber persisted segments or move photo/waypoint anchors.
+    func forEachDisplayFix(_ id: String, _ visit: (CLLocation, Date?, Int, String?) -> Void) throws {
+        var previousSegment: Int?
+        var previous: CLLocation?
+        var cadence = HikingHeightAccumulator()
+        var display = -1
+        try query("""
+            SELECT f.segment,f.lat,f.lon,f.altitude,f.hacc,f.vacc,
+                   CASE WHEN m.hike IS NULL THEN f.stamp ELSE m.raw_stamp END,
+                   s.start_reason,s.signal_gap,h.stats_version,h.ended
+            FROM fix f JOIN hike h ON f.hike=h.id
+            LEFT JOIN fix_measurement m ON f.hike=m.hike AND f.stamp=m.stamp
+            LEFT JOIN hike_segment s ON f.hike=s.hike AND f.segment=s.segment
+            WHERE f.hike=? ORDER BY f.stamp
+            """, [.text(id)]) { row in
+            let segment = Int(sqlite3_column_int(row, 0))
+            let date = sqlite3_column_type(row, 6) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 6))
+            let fix = CLLocation(coordinate: .init(latitude: sqlite3_column_double(row, 1), longitude: sqlite3_column_double(row, 2)),
+                                 altitude: sqlite3_column_double(row, 3), horizontalAccuracy: sqlite3_column_double(row, 4),
+                                 verticalAccuracy: sqlite3_column_double(row, 5), timestamp: date ?? .distantPast)
+            var reason: String?
+            if segment != previousSegment {
+                display += 1
+                cadence = HikingHeightAccumulator()
+                if sqlite3_column_type(row, 7) != SQLITE_NULL { reason = Self.text(row, 7) }
+                if sqlite3_column_int(row, 8) != 0 { reason = "signal_recovered" }
+            } else if let previous, let date, previous.timestamp != .distantPast,
+                      sqlite3_column_type(row, 10) != SQLITE_NULL, Self.text(row, 9) != HikingTrackHeader.currentStatsVersion {
+                let gap = date.timeIntervalSince(previous.timestamp)
+                if gap > 120 || (gap > 30 && cadence.isGap(seconds: gap, meters: fix.distance(from: previous))) {
+                    display += 1
+                    reason = "signal_recovered"
+                    cadence = HikingHeightAccumulator()
+                }
+            }
+            _ = cadence.add(nil, at: date)
+            previousSegment = segment
+            previous = fix
+            visit(fix, date, display, reason)
+        }
+    }
+
     func segments(for id: String) throws -> [[CLLocationCoordinate2D]] {
         var result: [[CLLocationCoordinate2D]] = []
-        var previous: Int?
-        try query("SELECT segment,lat,lon FROM fix WHERE hike=? ORDER BY stamp", [.text(id)]) { s in
-            let segment = Int(sqlite3_column_int(s,0))
-            if previous != segment { result.append([]); previous = segment }
-            result[result.count - 1].append(CLLocationCoordinate2D(latitude: sqlite3_column_double(s,1), longitude: sqlite3_column_double(s,2)))
+        try forEachDisplayFix(id) { fix, _, segment, _ in
+            if result.count == segment { result.append([]) }
+            result[segment].append(fix.coordinate)
         }
         return result
     }
 
     func elevationProfile(for id: String) throws -> HikingElevationProfile {
         var profile = HikingElevationProfile()
-        try query("SELECT segment,lat,lon,altitude,hacc,vacc,stamp FROM fix WHERE hike=? ORDER BY stamp", [.text(id)]) { row in
-            let coordinate = CLLocationCoordinate2D(latitude: sqlite3_column_double(row, 1), longitude: sqlite3_column_double(row, 2))
-            let fix = CLLocation(coordinate: coordinate, altitude: sqlite3_column_double(row, 3),
-                                 horizontalAccuracy: sqlite3_column_double(row, 4), verticalAccuracy: sqlite3_column_double(row, 5),
-                                 timestamp: Date(timeIntervalSince1970: sqlite3_column_double(row, 6)))
-            profile.append(fix, segment: Int(sqlite3_column_int(row, 0)))
-        }
+        try forEachDisplayFix(id) { fix, _, segment, _ in profile.append(fix, segment: segment) }
         return profile
     }
 
@@ -309,7 +350,7 @@ final class HikingTrackStore {
                 startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,2)), endedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: Int(sqlite3_column_double(s,4)), distanceMeters: sqlite3_column_double(s,5),
                 ascentMeters: sqlite3_column_double(s,6), descentMeters: sqlite3_column_double(s,7), pointCount: Int(sqlite3_column_int64(s,8)),
-                importedHistory: sqlite3_column_int(s,12) != 0, hasElevation: sqlite3_column_int(s,10) != 0,
+                importedHistory: sqlite3_column_int(s,12) != 0, hasElevation: sqlite3_column_int(s,10) != 0 || (Self.text(s,11) == "healthkit" && sqlite3_column_double(s,6) > 0),
                 movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL || sqlite3_column_int64(s,8) < 2 ? nil : min(Int(sqlite3_column_double(s,4)), Int(sqlite3_column_double(s,9))),
                 statsVersion: Self.text(s,11)))
         }

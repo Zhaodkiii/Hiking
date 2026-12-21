@@ -61,22 +61,30 @@ nonisolated final class HikingFixJournal {
         private var filter = HikingFixFilter()
         private var header = HikingTrackHeader(activity: "徒步")
         private var segment: Int?
+        private var runStart: Date?
         private var count = 0
 
         func ingest(_ batch: Batch) {
-            if segment != batch.segment {
+            // One callback can itself cause a signal-recovery split. Replay the
+            // full batch with its original state, and reset only at a resume.
+            if batch.runStart.map({ $0 != runStart }) ?? (segment != batch.segment) {
                 filter = HikingFixFilter()
+                runStart = batch.runStart
                 segment = batch.segment
             }
+            var motion: [Date: HikingMotionEvidence] = [:]
             let locations = batch.samples.compactMap { sample -> CLLocation? in
                 guard sample.timestamp.isFinite, sample.result != "timestamp",
                       sample.latitude.isFinite, sample.longitude.isFinite else { return nil }
+                let date = Date(timeIntervalSince1970: sample.timestamp)
+                motion[date] = sample.motion
                 return CLLocation(coordinate: .init(latitude: sample.latitude, longitude: sample.longitude),
                                   altitude: sample.altitude, horizontalAccuracy: sample.horizontalAccuracy,
-                                  verticalAccuracy: sample.verticalAccuracy, course: sample.course, speed: sample.speed,
-                                  timestamp: Date(timeIntervalSince1970: sample.timestamp))
+                                  verticalAccuracy: sample.verticalAccuracy, course: sample.course,
+                                  courseAccuracy: sample.courseAccuracy, speed: sample.speed, speedAccuracy: sample.speedAccuracy,
+                                  timestamp: date)
             }
-            let accepted = filter.ingest(locations, from: .distantPast, now: batch.received, header: &header)
+            let accepted = filter.ingest(locations, from: .distantPast, now: batch.received, header: &header, motion: motion)
             count += accepted.fixes.count
         }
 
@@ -94,6 +102,11 @@ nonisolated final class HikingFixJournal {
     @concurrent static func summary(in directory: URL, activity: String) async throws -> Summary? {
         guard UUID(uuidString: activity) != nil else { return nil }
         let url = file(in: directory, activity: activity)
+        // Recording writes asynchronously. Wait for already queued writes so an
+        // immediate preview after finishing also sees the last GPS callback.
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume() }
+        }
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let decoder = JSONDecoder()
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
@@ -121,18 +134,21 @@ nonisolated final class HikingFixJournal {
         let latitude, longitude, altitude, horizontalAccuracy, verticalAccuracy: Double
         let speed, speedAccuracy, course, courseAccuracy: Double
         let result: String
+        let motion: HikingMotionEvidence?
     }
 
     private struct Batch: Codable {
         let version: Int
         let received: Date
+        let runStart: Date?
         let sequence, segment, dropped: Int
         let outcome: String
         let samples: [Sample]
         let resolved: [String: String]
     }
 
-    func record(_ samples: [CLLocation], decisions: [Double: String], segment: Int, outcome: String, at now: Date) {
+    func record(_ samples: [CLLocation], decisions: [Double: String], segment: Int, outcome: String,
+                at now: Date, motion: [Date: HikingMotionEvidence] = [:], runStart: Date? = nil) {
         guard now.timeIntervalSince(started) < Self.lifetime else { return }
         sequence += 1
         guard Self.slots.wait(timeout: .now()) == .success else {
@@ -146,9 +162,9 @@ nonisolated final class HikingFixJournal {
                        longitude: fix.coordinate.longitude, altitude: fix.altitude, horizontalAccuracy: fix.horizontalAccuracy,
                        verticalAccuracy: fix.verticalAccuracy, speed: fix.speed, speedAccuracy: fix.speedAccuracy,
                        course: fix.course, courseAccuracy: fix.courseAccuracy,
-                       result: decisions[fix.timestamp.timeIntervalSince1970] ?? "unknown")
+                       result: decisions[fix.timestamp.timeIntervalSince1970] ?? "unknown", motion: motion[fix.timestamp])
             }
-            let batch = Batch(version: 2, received: now, sequence: sequence, segment: segment, dropped: dropped,
+            let batch = Batch(version: 3, received: now, runStart: runStart, sequence: sequence, segment: segment, dropped: dropped,
                               outcome: outcome, samples: values,
                               resolved: Dictionary(uniqueKeysWithValues: decisions.map { (String($0.key), $0.value) }))
             do {

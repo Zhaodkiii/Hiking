@@ -214,7 +214,8 @@ struct HikingGPXLibraryView: View {
             openEntry = nil
             rename = nil
             removing = nil
-            reload()
+            await refreshLocal()
+            guard !Task.isCancelled else { return }
             if !openedInitial, initialURL != nil || startImport { importing = true }
             if !embedded {
                 await refreshRoutes()
@@ -308,12 +309,28 @@ struct HikingGPXLibraryView: View {
         }
     }
 
+    private func refreshLocal() async {
+        let library = files
+        do {
+            let updated = try await library.refreshedEntries()
+            guard !Task.isCancelled, library.folder == files.folder else { return }
+            showLocal(updated)
+        } catch {
+            guard !Task.isCancelled, library.folder == files.folder else { return }
+            reload()
+        }
+    }
+
+    private func showLocal(_ entries: [HikingGPXFiles.Entry]) {
+        items = HikingLibraryIndex.applyingActivityTotals(entries, records: session.records)
+        index = HikingLibraryIndex(local: items, remote: remote, owner: api?.accountID, verified: verified)
+    }
+
     private func reload() { perform {} }
     private func perform(_ action: () throws -> Void) {
         do {
             try action()
-            items = try files.list()
-            index = HikingLibraryIndex(local: items, remote: remote, owner: api?.accountID, verified: verified)
+            showLocal(try files.list())
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -384,7 +401,7 @@ struct HikingGPXPreview: View {
     @State private var markers: [HikingWaypoint] = []
     @State private var lines: [[CLLocationCoordinate2D]] = []
     @State private var selected: HikingWaypoint?
-    @State private var length = 0.0
+    @State private var summary: ImportSummary?
 
     private var current: HikingGPXFiles.Entry? { saved ?? existing }
     private var sourceSegments: [HikingGPXSegment] { routesOnly ? source.document.routes : source.document.tracks }
@@ -392,7 +409,10 @@ struct HikingGPXPreview: View {
 
     @State private var fullMap = false
     @State private var useReference = false
-    @State private var ascent: Double?
+
+    @concurrent private static func geometrySummary(_ doc: HikingGPXDocument) async -> ImportSummary {
+        ImportSummary(doc, origin: "GPX")
+    }
 
     private func metric(_ value: String, _ title: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -403,7 +423,7 @@ struct HikingGPXPreview: View {
 
     var body: some View {
         List {
-            if normalized != nil {
+            if normalized != nil, let summary {
                 Section {
                     HikingSavedRouteMap(segments: lines, waypoints: markers, interactive: false,
                                         onSelect: { _ in }, onCluster: { _ in }, markerClearance: 48)
@@ -419,11 +439,16 @@ struct HikingGPXPreview: View {
                         }
                         Divider()
                         HStack {
-                            metric(String(format: "%.2f km", length / 1000), "距离")
+                            metric(summary.km, "距离")
                             Divider()
-                            metric(ascent.map { String(format: "%.0f m", $0) } ?? "—", "累计爬升")
+                            metric(summary.ascent == nil ? "—" : summary.climb, "累计爬升")
                             Divider()
                             metric("\(lines.count)", "分段")
+                        }
+                        HikingTrackQualityNotice(gaps: summary.gapCount ?? 0, health: source.entry.workoutID != nil)
+                        if let duration = summary.workoutDuration, duration.isFinite, duration > 0 {
+                            LabeledContent("训练时间", value: Duration.seconds(duration).formatted(.time(pattern: .hourMinuteSecond)))
+                                .font(.subheadline)
                         }
                     }.padding(.vertical, 6)
                 }
@@ -465,7 +490,7 @@ struct HikingGPXPreview: View {
                     LabeledContent("定位点", value: String(lines.reduce(0) { $0 + $1.count }))
                     if let start = normalized.tracks.first?.points.first?.date { LabeledContent("首点时间", value: start.formatted()) }
                     if let end = normalized.tracks.last?.points.last?.date { LabeledContent("末点时间", value: end.formatted()) }
-                    if normalized.warnings > 0 { Text("已忽略 \(normalized.warnings) 个无效时间、速度或海拔值。") }
+                    if normalized.warnings > 0 { Text("已忽略 \(normalized.warnings) 个无效时间、速度、海拔或精度值。") }
                 }
                 Section {
                     NavigationLink("导出标准 GPX") { HikingGPXExport(name: source.entry.name, document: normalized) }
@@ -525,14 +550,29 @@ struct HikingGPXPreview: View {
                 var input = source.document
                 if let chosenSegment, sourceSegments.indices.contains(chosenSegment) {
                     if routesOnly { input.routes = [sourceSegments[chosenSegment]] }
-                    else { input.tracks = [sourceSegments[chosenSegment]] }
+                    else {
+                        var selected = sourceSegments[chosenSegment]
+                        selected.startsAfterGap = false
+                        input.tracks = [selected]
+                    }
                 }
                 let data = try await input.normalized(system: system, routesOnly: routesOnly)
                 guard !Task.isCancelled else { return }
+                let geometry = await Self.geometrySummary(data)
+                guard !Task.isCancelled else { return }
                 markers = data.markers.enumerated().map { $0.element.waypoint(index: $0.offset) }
                 lines = data.tracks.map { $0.points.map(\.coordinate) }
-                length = remoteVersion?.distanceM ?? data.length
-                ascent = remoteVersion?.ascentM ?? ImportSummary(data, origin: "GPX").ascent
+                if let remoteVersion {
+                    var totals = geometry
+                    totals.distance = remoteVersion.distanceM
+                    totals.ascent = remoteVersion.ascentM ?? geometry.ascent
+                    summary = totals
+                } else {
+                    let entry = current ?? source.entry
+                    let resolved = HikingLibraryIndex.applyingActivityTotals([entry], records: session.records)
+                    summary = HikingLibraryIndex.displaySummary(entry: resolved.first ?? entry, geometry: geometry,
+                                                                wholeTrack: !routesOnly && chosenSegment == nil)
+                }
                 normalized = data
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
@@ -623,7 +663,7 @@ struct ActivityRouteBuilder: View {
             let library = files
             do {
                 guard let doc = try session.store?.gpxDocument(for: record) else { throw HikingGPXDocument.SourceError.unavailable }
-                let source = try await HikingGPXFiles.activitySource(doc, name: name, id: record.id)
+                let source = try await HikingGPXFiles.activitySource(doc, name: name, id: record.id, record: record)
                 try Task.checkCancellation()
                 guard library.folder == files.folder, session.records.contains(where: { $0.id == record.id }) else { return }
                 entry = try library.save(source, system: .wgs84)
@@ -652,7 +692,8 @@ struct ActivityOwnedRouteDetail: View {
                 ContentUnavailableView("暂时无法读取线路", systemImage: "map")
             }
         }.task(id: route.id) {
-            let local = (try? HikingGPXFiles.library(owner: owner).list()) ?? []
+            let entries = (try? await HikingGPXFiles.library(owner: owner).refreshedEntries()) ?? []
+            let local = HikingLibraryIndex.applyingActivityTotals(entries, records: session.records)
             index = HikingLibraryIndex(local: local, remote: [route], owner: owner, verified: true)
         }
     }

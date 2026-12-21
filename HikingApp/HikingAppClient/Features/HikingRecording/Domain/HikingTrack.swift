@@ -48,7 +48,7 @@ struct HikingTrackHeader {
     var descent = 0.0
     var movingSeconds: Double? = 0
     var segment = 0
-    nonisolated static let currentStatsVersion = "3"
+    nonisolated static let currentStatsVersion = "4"
     var statsVersion = HikingTrackHeader.currentStatsVersion
     // ended marks completion. For open activities nil means recording.
     var pauseReason: HikingPauseReason?

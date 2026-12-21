@@ -16,6 +16,8 @@ nonisolated struct ImportSummary: Codable, Sendable {
     var workoutStart: Date?
     var workoutEnd: Date?
     var workoutDuration: Double?
+    var gapCount: Int?
+    var processingVersion: String?
     let count: Int
     let samples: [[Sample]]
     let origin: String
@@ -32,6 +34,8 @@ nonisolated struct ImportSummary: Codable, Sendable {
 
     init(_ doc: HikingGPXDocument, origin: String) {
         self.origin = origin
+        gapCount = doc.tracks.filter(\.startsAfterGap).count
+        processingVersion = HikingTrackHeader.currentStatsVersion
         let lines = doc.tracks.isEmpty ? doc.routes : doc.tracks
         count = (doc.tracks + doc.routes).reduce(doc.markers.count) { $0 + $1.points.count }
         let step = max(1, count / 180)
@@ -54,18 +58,18 @@ nonisolated struct ImportSummary: Codable, Sendable {
                     if !recorded || !elevation.isGap(seconds: seconds, meters: stepMeters) {
                         meters += stepMeters
                     }
-                    if let a = previous.elevation, let b = point.elevation {
+                    if let a = previous.validElevation, let b = point.validElevation {
                         gain = (gain ?? 0) + (recorded ? 0 : max(0, b - a))
                         if !recorded { loss += max(0, a - b) }
                     }
                 }
                 if recorded {
-                    let delta = elevation.add(point.elevation, at: point.date)
+                    let delta = elevation.add(point.validElevation, at: point.date)
                     if let current = gain { gain = current + delta.up }
                     loss += delta.down
                 }
                 if index % step == 0 || index == line.points.count - 1 {
-                    part.append(Sample(lat: point.lat, lon: point.lon, altitude: point.elevation, meters: meters))
+                    part.append(Sample(lat: point.lat, lon: point.lon, altitude: point.validElevation, meters: meters))
                 }
             }
             preview.append(part)
@@ -74,6 +78,17 @@ nonisolated struct ImportSummary: Codable, Sendable {
         distance = meters
         ascent = gain
         descent = gain == nil ? nil : loss
+    }
+
+    // The workout is authoritative for totals. Samples and gap information
+    // always come from the geometry being displayed.
+    mutating func retainTotals(from saved: ImportSummary) {
+        if saved.distance.isFinite, saved.distance > 0 { distance = saved.distance }
+        if let up = saved.ascent, up.isFinite, up >= 0 { ascent = up }
+        if let down = saved.descent, down.isFinite, down >= 0 { descent = down }
+        workoutStart = saved.workoutStart
+        workoutEnd = saved.workoutEnd
+        workoutDuration = saved.workoutDuration
     }
 
     var lines: [[CLLocationCoordinate2D]] {
@@ -161,7 +176,9 @@ nonisolated struct HikingHealthReader: Sendable {
                 count += 1
                 guard count <= 500_000 else { throw HikingImportError.full }
                 segment.points.append(.init(lat: fix.coordinate.latitude, lon: fix.coordinate.longitude,
-                    date: fix.timestamp, elevation: fix.verticalAccuracy >= 0 ? fix.altitude : nil))
+                    date: fix.timestamp, elevation: fix.verticalAccuracy >= 0 ? fix.altitude : nil,
+                    speed: fix.speed >= 0 ? fix.speed : nil, horizontalAccuracy: fix.horizontalAccuracy,
+                    verticalAccuracy: fix.verticalAccuracy >= 0 ? fix.verticalAccuracy : nil))
             }
             if segment.points.count > 1 { doc.tracks.append(segment) }
         }

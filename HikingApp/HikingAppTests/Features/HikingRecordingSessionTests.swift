@@ -645,7 +645,7 @@ extension HikingRecordingSessionTests {
         session.pause()
         let saved = try XCTUnwrap(session.finish())
         XCTAssertEqual(saved.pointCount, 2)
-        XCTAssertEqual(saved.statsVersion, "3")
+        XCTAssertEqual(saved.statsVersion, HikingTrackHeader.currentStatsVersion)
         XCTAssertEqual(saved.distanceMeters, 0)
         var reasons: [String] = []
         try store.query("SELECT start_reason FROM hike_segment WHERE hike=? ORDER BY segment", [.text(saved.id)]) {
@@ -750,5 +750,64 @@ extension HikingRecordingSessionTests {
             }
         }
         XCTFail("未收到完整的本机定位日志")
+    }
+}
+
+extension HikingRecordingSessionTests {
+    @MainActor func testWeakStationaryClusterDoesNotBecomeDistanceOrBridgeRecovery() throws {
+        let offsets: [Double] = [0, 14, -8, 1, 10, -6, 5, -3, 2, 9, 1, -3, 2, 9, 1, 42, 47]
+        let fixes = offsets.enumerated().map { sample(Double($0.offset * 10), east: $0.element, precision: 22) }
+        let cleaned = try HikingTrackCleanup.segments(fixes)
+        XCTAssertEqual(cleaned.map(\.count), [1, 2])
+        let again = try cleaned.flatMap { try HikingTrackCleanup.segments($0) }
+        XCTAssertEqual(again, cleaned)
+        var filter = HikingFixFilter()
+        var h = HikingTrackHeader(activity: "徒步")
+        let hints = Dictionary(uniqueKeysWithValues: fixes.map { ($0.timestamp, HikingMotionEvidence(steps: 0, relativeAltitude: 0)) })
+        let batch = filter.ingest(fixes, from: .distantPast, now: .distantFuture, header: &h, motion: hints)
+        XCTAssertLessThan(batch.fixes.count, 6)
+    }
+
+    @MainActor func testConflictingSpeedRecoverySkipsBurstAndSplitsAtStablePosition() throws {
+        let fixes = [0.0, 8, 42, 43, 45, 48, 51].enumerated().map { index, east -> CLLocation in
+            let input = sample(Double(index), east: east)
+            return CLLocation(coordinate: input.coordinate, altitude: 12, horizontalAccuracy: 4,
+                              verticalAccuracy: 3, course: -1, speed: 0.5, timestamp: input.timestamp)
+        }
+        let clean = try HikingTrackCleanup.segments(fixes)
+        XCTAssertEqual(clean.map(\.count), [1, 5])
+        var filter = HikingFixFilter()
+        var h = HikingTrackHeader(activity: "徒步")
+        let batch = filter.ingest(fixes, from: .distantPast, now: .distantFuture, header: &h)
+        XCTAssertEqual(h.segment, 1)
+        XCTAssertEqual(batch.fixes.first(where: { $0.0 == 1 })?.1.timestamp, fixes[2].timestamp)
+        XCTAssertEqual(h.distance, 9, accuracy: 0.05)
+    }
+
+    @MainActor func testMissingHeightDoesNotProvideFalseStationaryEvidence() throws {
+        let fixes = [0.0, 14, -8, 1, 10, -6].enumerated().map { index, east -> CLLocation in
+            let input = sample(Double(index * 10), east: east)
+            return CLLocation(coordinate: input.coordinate, altitude: 0, horizontalAccuracy: -1,
+                              verticalAccuracy: -1, timestamp: input.timestamp)
+        }
+        XCTAssertEqual(try HikingTrackCleanup.segments(fixes), [fixes])
+    }
+
+    @MainActor func testAltitudeSourceChangesAndBarometricClimb() {
+        let points = [20.0, 20, 49, 49, 49, 21, 21].enumerated().map {
+            sample(Double($0.offset * 4), east: Double($0.offset * 4), altitude: $0.element)
+        }
+        var filter = HikingFixFilter()
+        var h = HikingTrackHeader(activity: "徒步")
+        _ = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &h)
+        XCTAssertEqual(h.ascent, 0)
+        XCTAssertEqual(h.descent, 0)
+        let hints = Dictionary(uniqueKeysWithValues: points.enumerated().map {
+            ($0.element.timestamp, HikingMotionEvidence(steps: $0.offset * 4, relativeAltitude: Double($0.offset)))
+        })
+        filter = HikingFixFilter()
+        h = HikingTrackHeader(activity: "徒步")
+        _ = filter.ingest(points, from: .distantPast, now: .distantFuture, header: &h, motion: hints)
+        XCTAssertEqual(h.ascent, 6, accuracy: 0.5)
     }
 }

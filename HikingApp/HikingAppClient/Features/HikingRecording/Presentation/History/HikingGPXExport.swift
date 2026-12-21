@@ -54,8 +54,18 @@ extension HikingGPXDocument {
                 if let time = p.date { xml += "<time>\(format.string(from: time))</time>" }
                 if !p.name.isEmpty { xml += "<name>\(escape(p.name))</name>" }
                 if !p.note.isEmpty { xml += "<desc>\(escape(p.note))</desc>" }
+                var extensions = ""
                 if let speed = p.speed, speed.isFinite, speed >= 0 {
-                    xml += "<extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>\(decimal(speed))</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions>"
+                    extensions += "<gpxtpx:TrackPointExtension><gpxtpx:speed>\(decimal(speed))</gpxtpx:speed></gpxtpx:TrackPointExtension>"
+                }
+                if let h = p.horizontalAccuracy, h.isFinite, h >= 0 {
+                    extensions += "<h:horizontalAccuracy>\(decimal(h))</h:horizontalAccuracy>"
+                }
+                if let v = p.verticalAccuracy, v.isFinite, v >= 0 {
+                    extensions += "<h:verticalAccuracy>\(decimal(v))</h:verticalAccuracy>"
+                }
+                if !extensions.isEmpty {
+                    xml += "<extensions>\(extensions)</extensions>"
                 }
                 try append(xml + "</\(tag)>\n")
             }
@@ -71,8 +81,11 @@ extension HikingGPXDocument {
                 for segment in tracks where !segment.points.isEmpty {
                     try append("<trkseg>\n")
                     for point in segment.points { try emit(point, tag: "trkpt") }
-                    if segment.continuesElevation {
-                        try append("<extensions><h:continuesElevation>true</h:continuesElevation></extensions>\n")
+                    if segment.continuesElevation || segment.startsAfterGap {
+                        try append("<extensions>")
+                        if segment.continuesElevation { try append("<h:continuesElevation>true</h:continuesElevation>") }
+                        if segment.startsAfterGap { try append("<h:signalGap>true</h:signalGap>") }
+                        try append("</extensions>\n")
                     }
                     try append("</trkseg>\n")
                 }
@@ -125,7 +138,7 @@ struct HikingGPXExport: View {
                 if optimized != nil {
                     Toggle("优化轨迹副本", isOn: $useOptimized)
                         .onChange(of: useOptimized) { part = -1 }
-                    Text("去除短时跳出又返回的异常点，在长距离信号中断处分段。保留活动原件、时间和海拔。")
+                    Text("过滤疑似静止漂移和跳点，在定位中断处断开。保留原始活动。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if parts > 1 {
@@ -140,7 +153,7 @@ struct HikingGPXExport: View {
                 }
                 LabeledContent("导出轨迹段", value: "\(output.tracks.count)")
                 LabeledContent("导出定位点", value: "\(part < 0 ? count : range(for: part).count)")
-                Text("文件包含原始 WGS84 位置和可用的时间、海拔与速度。仅所选航点的坐标、名称和说明会写入文件。")
+                Text("文件包含原始 WGS84 位置和可用的时间、海拔、速度和定位精度。仅所选航点的坐标、名称和说明会写入文件。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if !document.markers.isEmpty {

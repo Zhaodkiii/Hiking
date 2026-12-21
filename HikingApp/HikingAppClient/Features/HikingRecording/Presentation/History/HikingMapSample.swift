@@ -1,5 +1,4 @@
 import MapKit
-import SQLite3
 import SwiftUI
 
 struct HikingMapSample: Equatable {
@@ -17,21 +16,11 @@ struct HikingMapSample: Equatable {
 extension HikingTrackStore {
     func mapSamples(for id: String) throws -> [[HikingMapSample]] {
         var result: [[HikingMapSample]] = []
-        var previous: Int32?
-        try query("""
-            SELECT f.segment, CASE WHEN m.hike IS NULL THEN f.stamp ELSE m.raw_stamp END,
-                   CASE WHEN f.vacc BETWEEN 0 AND 15 THEN f.altitude END, s.start_reason
-            FROM fix AS f LEFT JOIN fix_measurement AS m ON f.hike=m.hike AND f.stamp=m.stamp
-            LEFT JOIN hike_segment s ON f.hike=s.hike AND f.segment=s.segment
-            WHERE f.hike=? ORDER BY f.stamp
-            """, [.text(id)]) { row in
-            let segment = sqlite3_column_int(row, 0)
-            if previous != segment { result.append([]); previous = segment }
-            let timestamp = sqlite3_column_type(row, 1) == SQLITE_NULL ? nil : sqlite3_column_double(row, 1)
-            let altitude = sqlite3_column_type(row, 2) == SQLITE_NULL ? nil : sqlite3_column_double(row, 2)
-            let reason = result[result.count - 1].isEmpty && sqlite3_column_type(row, 3) != SQLITE_NULL
-                ? Self.text(row, 3) : nil
-            result[result.count - 1].append(HikingMapSample(timestamp: timestamp, altitude: altitude, segmentReason: reason))
+        try forEachDisplayFix(id) { fix, date, segment, reason in
+            if result.count == segment { result.append([]) }
+            let altitude = (0...15).contains(fix.verticalAccuracy) ? fix.altitude : nil
+            result[segment].append(HikingMapSample(timestamp: date?.timeIntervalSince1970,
+                                                    altitude: altitude, segmentReason: reason))
         }
         return result
     }

@@ -258,6 +258,7 @@ struct HikingImportFlow: View {
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(green)
                         }
                         Text("\(summary.km) · \(summary.climb)").font(.subheadline).foregroundStyle(.secondary)
+                        HikingTrackQualityNotice(gaps: summary.gapCount ?? 0, health: first.workoutID != nil)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }

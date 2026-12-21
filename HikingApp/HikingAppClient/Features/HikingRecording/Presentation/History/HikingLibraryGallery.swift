@@ -152,6 +152,10 @@ struct HikingLibraryGallery: View {
                         Text(summary.samples.isEmpty && local ? "仅含航点" : summary.km + (summary.ascent == nil ? "" : " · ↑ " + summary.climb))
                             .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
+                    if (item.summary?.gapCount ?? 0) > 0 {
+                        Label("轨迹不完整", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Label(index.visibility(item.id), systemImage: index.unverified.contains(item.id) ? "icloud.slash" : visible ? "globe" : "lock")
                         .font(.caption.weight(.medium)).foregroundStyle(visible ? Color.hikingPine : .secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 44)
@@ -209,7 +213,7 @@ struct LibraryTrackImage: View {
         Color.hikingPine.opacity(0.11).overlay {
             GeometryReader { proxy in
                 let size = proxy.size
-                let key = "\(item.id)-\(item.digest)-\(Int(size.width))-\(Int(size.height))-\(scheme)"
+                let key = "\(item.id)-\(item.digest)-\(item.summary?.gapCount ?? -1)-\(Int(size.width))-\(Int(size.height))-\(scheme)"
                 Group {
                     if let image {
                         Image(uiImage: image).resizable()
