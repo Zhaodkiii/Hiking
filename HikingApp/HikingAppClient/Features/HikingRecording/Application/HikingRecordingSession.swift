@@ -54,8 +54,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     var canShowActiveActivity: Bool {
         guard let header, let store else { return true }
         do {
-            guard let state = try store.syncActivityState(recordID: header.id) else { return true }
-            return store.isCloudVisible(to: state.ownerID)
+            guard try store.ownsOpenDraft(header.id) else { return false }
+            try store.requireVisibleRecord(header.id)
+            return true
         } catch { return false }
     }
     var lastActivity: String? {
@@ -134,35 +135,37 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             store = database
             if backgroundWrites { writer = HikingRecordingWriter(directory: database.directory) }
             records = try database.records()
-            if let open = try database.recoverUnfinished() {
-                activity = open.activity
-                publishedReference = open.publishedReference
-                referenceRecordID = open.referenceID
-                referenceReversed = open.referenceReversed
-                referenceMarkers = open.publishedReference?.markers ?? []
-                var lines = open.publishedReference?.geometry.lines ?? []
-                if let ref = open.referenceID {
-                    lines = try database.segments(for: ref)
-                    referenceMarkers = (try? database.waypoints(for: ref).map {
-                        HikingReferenceMarker($0.title, at: $0.coordinate)
-                    }) ?? []
-                }
-                referenceSegments = HikingReferencePath.oriented(lines, reversed: referenceReversed)
-                segments = try database.segments(for: open.id)
-                pointCount = segments.reduce(0) { $0 + $1.count }
-                elevationProfile = try database.elevationProfile(for: open.id)
-                waypoints = try database.waypoints(for: open.id)
-                recoveredCheckpoint = try database.lastCheckpoint(for: open.id)
-                restoredOnLaunch = true
-                pendingRecovery = true
-                header = open
-                baselineSeconds = open.seconds
-                updateMetrics(open)
-                phase = .paused
-
-            }
-            liveActivity.restore(header)
+            try restoreDraft(from: database)
+            liveActivity.restore(canShowActiveActivity ? header : nil)
         } catch { store = nil; storageError(error) }
+    }
+
+    private func restoreDraft(from database: HikingTrackStore) throws {
+        guard let open = try database.recoverUnfinished() else { return }
+        activity = open.activity
+        publishedReference = open.publishedReference
+        referenceRecordID = open.referenceID
+        referenceReversed = open.referenceReversed
+        referenceMarkers = open.publishedReference?.markers ?? []
+        var lines = open.publishedReference?.geometry.lines ?? []
+        if let ref = open.referenceID {
+            lines = try database.segments(for: ref)
+            referenceMarkers = (try? database.waypoints(for: ref).map {
+                HikingReferenceMarker($0.title, at: $0.coordinate)
+            }) ?? []
+        }
+        referenceSegments = HikingReferencePath.oriented(lines, reversed: referenceReversed)
+        segments = try database.segments(for: open.id)
+        pointCount = segments.reduce(0) { $0 + $1.count }
+        elevationProfile = try database.elevationProfile(for: open.id)
+        waypoints = try database.waypoints(for: open.id)
+        recoveredCheckpoint = try database.lastCheckpoint(for: open.id)
+        restoredOnLaunch = true
+        pendingRecovery = true
+        header = open
+        baselineSeconds = open.seconds
+        updateMetrics(open)
+        phase = .paused
     }
 
     func setMapVisible(_ visible: Bool) {
@@ -364,8 +367,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         } catch { storageError(error); return false }
     }
 
-    private func clearSession() {
-        liveInteraction.team.finishActivity()
+    private func clearSession(finished: Bool = true) {
+        if finished { liveInteraction.team.finishActivity() }
         liveInteraction.endSession()
         pending = nil
         preparedPlan = nil
@@ -377,6 +380,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         pointCount = 0
         capacityNotice = nil
         journal = nil
+        unlocatedPhotoID = nil
         recordsDiagnostics = false
         header = nil
         baselineSeconds = 0
@@ -605,11 +609,11 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func waypoints(for record: HikingSavedRecord) -> [HikingWaypoint] {
-        do { return try store?.waypoints(for: record.id) ?? [] } catch { storageError(error); return [] }
+        do { try store?.requireVisibleRecord(record.id); return try store?.waypoints(for: record.id) ?? [] } catch { storageError(error); return [] }
     }
 
     func segments(for record: HikingSavedRecord) -> [[CLLocationCoordinate2D]] {
-        do { return try store?.segments(for: record.id) ?? [] } catch { storageError(error); return [] }
+        do { try store?.requireVisibleRecord(record.id); return try store?.segments(for: record.id) ?? [] } catch { storageError(error); return [] }
     }
 
     @discardableResult func delete(_ record: HikingSavedRecord) -> Bool {
@@ -627,9 +631,55 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         } catch { storageError(error); return false }
     }
 
+    /// A change of network authorization for the same person must not pause GPS.
+    /// On a real account transition, drain the writer before hiding the draft.
+    func bindActivityOwner(_ owner: Int64?) {
+        guard let store else { records = []; return }
+        if store.cloudVisibilityOwner != owner {
+            pending = nil
+            if phase == .recording { pause() }
+            records = []
+            liveActivity.restore(nil)
+            liveInteraction.endSession()
+            // Never drop a failed batch. If storage is still unavailable keep
+            // this in-memory draft locked until its owner can retry.
+            if let current = header, canShowActiveActivity {
+                do {
+                    guard retryFailedBatch() else {
+                        store.setCloudVisibility(owner: owner)
+                        reloadVisibleRecords()
+                        return
+                    }
+                    if current.pauseReason == .storageError, let header {
+                        try store.save(header, counts: filter.pendingCounts, updateCheckpoint: false)
+                    }
+                } catch {
+                    store.setCloudVisibility(owner: owner)
+                    reloadVisibleRecords()
+                    storageError(error)
+                    return
+                }
+            } else if header != nil {
+                store.setCloudVisibility(owner: owner)
+                pendingRecovery = canShowActiveActivity
+                reloadVisibleRecords()
+                return
+            }
+            clearSession(finished: false)
+            activity = "徒步"
+            store.setCloudVisibility(owner: owner)
+            do { try restoreDraft(from: store) }
+            catch {
+                clearSession(finished: false)
+                storageError(error)
+            }
+        }
+        reloadVisibleRecords()
+    }
+
     func reloadVisibleRecords() {
         guard let store else { return }
-        do { records = try store.records() } catch { storageError(error) }
+        do { records = try store.records() } catch { records = []; storageError(error) }
     }
 
     private func checkpoint() {

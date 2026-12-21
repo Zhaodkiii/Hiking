@@ -184,6 +184,7 @@ nonisolated struct SupportNetworkRequest: Sendable {
     /// 覆盖默认超时；`nil` 使用客户端全局配置。
     var timeoutInterval: TimeInterval?
     var strategy: NetworkStrategy
+    var expectedGeneration: UUID?
 
     init(
         method: SupportHTTPMethod,
@@ -192,7 +193,8 @@ nonisolated struct SupportNetworkRequest: Sendable {
         headers: [String: String] = [:],
         body: SupportBody = .none,
         timeoutInterval: TimeInterval? = nil,
-        strategy: NetworkStrategy = NetworkStrategy()
+        strategy: NetworkStrategy = NetworkStrategy(),
+        expectedGeneration: UUID? = nil
     ) {
         self.method = method
         self.path = path
@@ -201,6 +203,7 @@ nonisolated struct SupportNetworkRequest: Sendable {
         self.body = body
         self.timeoutInterval = timeoutInterval
         self.strategy = strategy
+        self.expectedGeneration = expectedGeneration
     }
 }
 
@@ -498,49 +501,34 @@ extension SupportNetworkError: LocalizedError {
 nonisolated enum SupportAuthSessionInvalidation {
     static let notificationName = Notification.Name("Support.Auth.SessionInvalidatedByServer")
 
-    static func shouldInvalidate(statusCode: Int, backendCode: Int?, message: String) -> Bool {
-        if statusCode == 403 {
-            return false
-        }
-        if statusCode == 401 {
+    /// 普通接口的 401 可能只是 access 过期；只有明确的设备/用户状态或刷新凭证失效才终止会话。
+    static func shouldInvalidate(statusCode: Int, backendCode: Int?, message: String, isRefresh: Bool = false) -> Bool {
+        guard statusCode == 401 || statusCode == 200 else { return false }
+        let reason = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let backendCode, (40103...40107).contains(backendCode) { return true }
+        switch reason {
+        case "user_inactive", "device_session_revoked", "device_session_replaced",
+             "device_session_not_found", "device_mismatch":
             return true
+        default:
+            return isRefresh && (backendCode == 40102 || reason == "token_not_valid")
         }
-        if isAuthFailureMessage(message) {
-            return true
-        }
-        guard let backendCode else { return false }
-        return (40100...40199).contains(backendCode)
-    }
-
-    private static func isAuthFailureMessage(_ message: String) -> Bool {
-        let normalized = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalized.isEmpty == false else { return false }
-        let authFailureTokens = [
-            "token_not_valid",
-            "device_session_revoked",
-            "device_session_replaced",
-            "device_session_not_found",
-            "device_mismatch",
-            "authentication_failed",
-            "not_authenticated",
-            "invalid_token",
-            "token_expired",
-            "given token not valid",
-        ]
-        return authFailureTokens.contains { normalized == $0 || normalized.contains($0) }
     }
 
     static func postIfNeeded(
         statusCode: Int,
         backendCode: Int?,
         message: String,
-        source: String
+        source: String,
+        generation: UUID,
+        isRefresh: Bool = false
     ) {
-        guard shouldInvalidate(statusCode: statusCode, backendCode: backendCode, message: message) else { return }
+        guard shouldInvalidate(statusCode: statusCode, backendCode: backendCode, message: message, isRefresh: isRefresh) else { return }
         let userInfo: [AnyHashable: Any] = [
             "statusCode": statusCode,
             "backendCode": backendCode ?? -1,
             "message": message,
+            "generation": generation,
             "source": source
         ]
         NotificationCenter.default.post(

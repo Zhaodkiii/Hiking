@@ -196,9 +196,9 @@ extension HikingTrackStore {
         try execute("BEGIN IMMEDIATE")
         do {
             try execute("""
-                INSERT INTO hike(id,activity,route,started,seconds,distance,ascent,descent,segment,moving_s,checkpoint_at,stats_version,pause_reason)
-                VALUES(?,?,0,?,0,0,0,0,?,0,?,?,'imported')
-                """, [.text(header.id), .text(header.activity), .number(start), .number(Double(header.segment)), .number(start), .text(header.statsVersion)])
+                INSERT INTO hike(id,activity,route,started,seconds,distance,ascent,descent,segment,moving_s,checkpoint_at,stats_version,pause_reason,local_owner)
+                VALUES(?,?,0,?,0,0,0,0,?,0,?,?,'imported',?)
+                """, [.text(header.id), .text(header.activity), .number(start), .number(Double(header.segment)), .number(start), .text(header.statsVersion), localOwnerValue])
             for index in gpx.tracks.indices {
                 try execute("INSERT INTO hike_segment(hike,segment,file_id,start_reason) VALUES(?,?,?,'imported')",
                             [.text(header.id), .number(Double(index)), .text("segment-\(index)")])

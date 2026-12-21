@@ -1,7 +1,5 @@
 import SwiftUI
 import ImageIO
-import QuickLook
-import UniformTypeIdentifiers
 
 private actor WaypointImages {
     static let shared = WaypointImages()
@@ -60,8 +58,7 @@ struct HikingWaypointThumbnail: View {
 struct HikingWaypointDetail: View {
     let waypoint: HikingWaypoint
     @Environment(\.dismiss) private var dismiss
-    @State private var original: URL?
-    @State private var previewFailed = false
+    @State private var showPhoto = false
 
     var body: some View {
         NavigationStack {
@@ -69,7 +66,7 @@ struct HikingWaypointDetail: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if let url = waypoint.photoURL {
                         if FileManager.default.fileExists(atPath: url.path) {
-                            Button { showOriginal(url) } label: {
+                            Button { showPhoto = true } label: {
                                 HikingWaypointThumbnail(url: url, fit: true)
                                     .frame(height: 260)
                                     .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -94,28 +91,13 @@ struct HikingWaypointDetail: View {
             }
             .navigationTitle("沿途标记").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .quickLookPreview($original)
-            .onChange(of: original) { previous, next in
-                if let previous, next == nil { try? FileManager.default.removeItem(at: previous.deletingLastPathComponent()) }
+            .imagePreviewPresentation(isPresented: $showPhoto) {
+                if let url = waypoint.photoURL {
+                    UnifiedFilePreview(count: 1) { _, files in
+                        try await files.image(at: url, title: "沿途照片")
+                    }
+                }
             }
-            .alert("无法打开这张原图", isPresented: $previewFailed) { Button("好") {} }
-        }
-    }
-
-    private func showOriginal(_ url: URL) {
-        // The store preserves the original bytes under a UUID. Quick Look needs a typed filename.
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let type = CGImageSourceGetType(source),
-              let ext = UTType(type as String)?.preferredFilenameExtension else { previewFailed = true; return }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-            let preview = directory.appendingPathComponent("沿途照片").appendingPathExtension(ext)
-            try FileManager.default.linkItem(at: url, to: preview)
-            original = preview
-        } catch {
-            try? FileManager.default.removeItem(at: directory)
-            previewFailed = true
         }
     }
 }

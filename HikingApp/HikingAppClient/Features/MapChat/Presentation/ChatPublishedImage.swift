@@ -21,7 +21,7 @@ enum ChatPublishedImage {
         return true
     }
 
-    static func load(_ variant: String, id: String, runtime: ChatRuntime) async throws -> UIImage {
+    static func load(_ variant: String, id: String, runtime: ChatRuntime) async throws -> Data {
         let epoch = runtime.generation
         let room = runtime.activeRoom?.id
         guard room != nil, ["thumb", "display"].contains(variant) else { throw ChatFailure.stale }
@@ -52,8 +52,8 @@ enum ChatPublishedImage {
                 if attempt == 0 { continue }
                 throw ChatFailure.permission
             }
-            guard status == 200, bytes.count <= 8_388_608, let result = UIImage(data: bytes) else { throw ChatFailure.image }
-            return result
+            guard status == 200, bytes.count <= 8_388_608 else { throw ChatFailure.image }
+            return bytes
         }
         throw ChatFailure.permission
     }
@@ -70,7 +70,7 @@ struct ChatImage: View {
     @State private var failed = false
     @State private var image: UIImage?
     @State private var attempt = 0
-    @State private var fullScreen = false
+    @State private var showPreview = false
 
     var body: some View {
         if hiddenInitially && !expanded {
@@ -91,13 +91,15 @@ struct ChatImage: View {
             .task(id: attempt) {
                 guard image == nil else { return }
                 failed = false
-                do { image = try await ChatPublishedImage.load("thumb", id: attachment.id, runtime: runtime) }
+                do {
+                    let data = try await ChatPublishedImage.load("thumb", id: attachment.id, runtime: runtime)
+                    guard let thumbnail = UIImage(data: data) else { throw ChatFailure.image }
+                    image = thumbnail
+                }
                 catch { failed = !Task.isCancelled }
             }
-            .fullScreenCover(isPresented: $fullScreen, onDismiss: { session?.viewingImage = false }) {
-                if let image {
-                    ChatPhotoViewer(attachment: attachment, message: message, thumb: image)
-                }
+            .imagePreviewPresentation(isPresented: $showPreview, onDismiss: { session?.viewingImage = false }) {
+                ChatPhotoPreview(attachment: attachment, message: message)
             }
         }
     }
@@ -107,7 +109,7 @@ struct ChatImage: View {
             if let image {
                 Button {
                     session?.viewingImage = true
-                    fullScreen = true
+                    showPreview = true
                 } label: {
                     Color.clear.overlay {
                         Image(uiImage: image).resizable().scaledToFill()
@@ -128,18 +130,14 @@ struct ChatImage: View {
     }
 }
 
-private struct ChatPhotoViewer: View {
+private struct ChatPhotoPreview: View {
     let attachment: ChatAttachment
     let message: ChatMessage?
-    let thumb: UIImage
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatImageRecording) private var recording
     @Environment(\.chatImageSharing) private var sharing
-    @State private var display: UIImage?
-    @State private var failed = false
     @State private var unavailable = false
-    @State private var attempt = 0
 
     private var valid: Bool {
         guard let message else { return true }
@@ -151,96 +149,27 @@ private struct ChatPhotoViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             if let recording { RecordingLiveChatStatus(recording: recording, sharing: sharing) }
-            HStack {
-                Text(message?.mine == true ? "我" : message?.author?.name ?? "图片").font(.headline)
-                Spacer()
-                Button("关闭", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.glass)
-            }.padding(.horizontal)
             if unavailable || !valid {
                 ContentUnavailableView("图片已不可用", systemImage: "photo.badge.exclamationmark")
+                Button("完成") { dismiss() }
             } else {
-                ZoomableChatPhoto(image: display ?? thumb, close: { dismiss() })
-                    .overlay(alignment: .bottom) {
-                        if failed {
-                            Button("图片加载失败，重试") { attempt += 1 }.buttonStyle(.glass)
-                        } else if display == nil { ProgressView().tint(.white) }
+                UnifiedFilePreview(count: 1) { _, files in
+                    do {
+                        let bytes = try await ChatPublishedImage.load("display", id: attachment.id, runtime: runtime)
+                        try Task.checkCancellation()
+                        guard valid else { throw CancellationError() }
+                        return try await files.image(data: bytes, title: message?.mine == true ? "我" : message?.author?.name ?? "图片")
+                    } catch ChatFailure.permission {
+                        unavailable = true
+                        throw ChatFailure.permission
+                    } catch DestinationAPIError.http(let status, _) where [401, 403, 404, 410].contains(status) {
+                        unavailable = true
+                        throw ChatFailure.permission
                     }
-                if let caption = message?.body {
-                    Text(caption).lineLimit(4).padding()
                 }
+                if let caption = message?.body { Text(caption).lineLimit(4).padding() }
             }
         }
-        .background(Color.black.ignoresSafeArea()).preferredColorScheme(.dark)
-        .onChange(of: valid, initial: true) { if !valid { display = nil; dismiss() } }
-        .task(id: attempt) {
-            failed = false
-            guard valid else { return }
-            do { display = try await ChatPublishedImage.load("display", id: attachment.id, runtime: runtime) }
-            catch ChatFailure.permission { unavailable = true }
-            catch DestinationAPIError.http(let status, _) where [401, 403, 404, 410].contains(status) { unavailable = true }
-            catch { failed = !Task.isCancelled }
-        }
-    }
-}
-
-private struct ZoomableChatPhoto: UIViewRepresentable {
-    let image: UIImage
-    let close: () -> Void
-
-    func makeUIView(context: Context) -> PhotoScrollView {
-        let scroll = PhotoScrollView()
-        scroll.close = close
-        return scroll
-    }
-
-    func updateUIView(_ view: PhotoScrollView, context: Context) {
-        view.photo.image = image
-    }
-
-    final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
-        let photo = UIImageView()
-        var close: (() -> Void)?
-        private var lastSize = CGSize.zero
-
-        init() {
-            super.init(frame: .zero)
-            delegate = self
-            maximumZoomScale = 5
-            showsHorizontalScrollIndicator = false
-            showsVerticalScrollIndicator = false
-            photo.contentMode = .scaleAspectFit
-            addSubview(photo)
-            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom))
-            doubleTap.numberOfTapsRequired = 2
-            addGestureRecognizer(doubleTap)
-            let down = UISwipeGestureRecognizer(target: self, action: #selector(closePhoto))
-            down.direction = .down
-            addGestureRecognizer(down)
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard lastSize != bounds.size else { return }
-            lastSize = bounds.size
-            zoomScale = 1
-            photo.frame = CGRect(origin: .zero, size: bounds.size)
-            contentSize = bounds.size
-        }
-
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
-
-        @objc private func closePhoto() { if zoomScale == 1 { close?() } }
-
-        @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
-            let animate = !UIAccessibility.isReduceMotionEnabled
-            if zoomScale > 1 { setZoomScale(1, animated: animate); return }
-            let center = tap.location(in: photo)
-            let size = CGSize(width: bounds.width / 2.5, height: bounds.height / 2.5)
-            zoom(to: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
-                            width: size.width, height: size.height), animated: animate)
-        }
+        .onChange(of: valid, initial: true) { if !valid { dismiss() } }
     }
 }

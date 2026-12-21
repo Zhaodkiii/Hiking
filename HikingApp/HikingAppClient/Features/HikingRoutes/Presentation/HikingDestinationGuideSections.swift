@@ -69,7 +69,7 @@ struct HikingDestinationSights: View {
             }
         }
         .guideSection()
-        .navigationDestination(isPresented: $showingPhotos) {
+        .imagePreviewPresentation(isPresented: $showingPhotos) {
             DestinationGallery(destination: destination, selection: $selectedPhoto)
         }
     }

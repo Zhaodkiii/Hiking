@@ -21,6 +21,10 @@ class RequestLoggingSensitiveAuthTests(unittest.TestCase):
         self.assertEqual(redacted["nested"]["refresh_token"], "<redacted>")
         self.assertEqual(redacted["service_id"], body["service_id"])
 
+    def test_token_aliases_are_redacted(self):
+        values = _redact_sensitive_auth_body({"refresh": "one", "access": "two"})
+        self.assertEqual(values, {"refresh": "<redacted>", "access": "<redacted>"})
+
     def test_auth_headers_redact_cookie_and_authorization(self):
         redacted = _headers_for_log(
             {"Cookie": "session=secret", "Authorization": "Bearer secret", "Content-Type": "application/json"},

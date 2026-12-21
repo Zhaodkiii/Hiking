@@ -88,6 +88,7 @@ struct HikerHeader<Action: View>: View {
     let profile: Hiker?
     var counts: MyHikingProfile?
     var compact = false
+    var localName: String?
     @ViewBuilder let action: () -> Action
 
     var body: some View {
@@ -116,7 +117,7 @@ struct HikerHeader<Action: View>: View {
 
     private var name: some View {
         HStack {
-            Text(profile?.nickname ?? "我的").font(.title2.bold())
+            Text(profile?.nickname ?? localName ?? "我的").font(.title2.bold())
             if profile?.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue).accessibilityLabel("认证创作者") }
         }
     }

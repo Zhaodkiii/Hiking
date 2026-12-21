@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 enum AppSessionState: Equatable, Sendable {
     case loading
@@ -11,11 +12,16 @@ enum AppSessionState: Equatable, Sendable {
 final class AppSessionStore: ObservableObject {
     @Published private(set) var state: AppSessionState = .loading
 
+    @Published private(set) var isSigningOut = false
+
+    func beginSignOut() { isSigningOut = true }
+    func cancelSignOut() { isSigningOut = false }
+
     private var restoreSessionUseCase: RestoreSessionUseCase?
     private let snapshotStore: SessionSnapshotStore
     private let tokenProvider: AuthTokenProvider
     private let logger: Logger
-    private var didRestore = false
+    private var restoreTask: Task<Void, Never>?
 
     init(
         snapshotStore: SessionSnapshotStore,
@@ -34,40 +40,54 @@ final class AppSessionStore: ObservableObject {
         restoreSessionUseCase = useCase
     }
 
-    func offlineAccountID() async -> Int64? {
-        guard case .loading = state, let snapshot = await snapshotStore.load(), !snapshot.isDeviceAccount,
-              await tokenProvider.hasStoredCredential(for: snapshot.accountID),
-              case .loading = state else { return nil }
-        return snapshot.accountID
-    }
-
-    /// App 冷启动仅恢复一次；恢复逻辑由仓储负责校验 token 与合并远端 session。
+    /// Local-only. Expired credentials can identify the local owner, never authorize requests.
     func restoreIfNeeded() async {
-        guard !didRestore else { return }
-        didRestore = true
-
-        guard let restoreSessionUseCase else {
-            logger.error("AppSessionStore：restoreSessionUseCase 未绑定，进入 signedOut", module: .auth)
-            state = .signedOut
+        // Before the first unlock a Keychain miss is not evidence that the user signed out.
+        guard case .loading = state, UIApplication.shared.isProtectedDataAvailable else { return }
+        if let restoreTask {
+            await restoreTask.value
             return
         }
-
-        if let session = await restoreSessionUseCase.execute() {
-            state = .signedIn(session)
-            await verifyPersistedSnapshotMatchesMemory(session, context: "restoreIfNeeded")
-            logger.info(
-                "AppSessionStore：冷启动会话已恢复 accountID=\(session.accountID) isPro=\(session.isPro)",
-                module: .auth
-            )
-        } else {
-            logger.info("AppSessionStore：冷启动无可用会话，进入 signedOut", module: .auth)
-            state = .signedOut
+        let task = Task {
+            let snapshot = await snapshotStore.load()
+            let restored: AppSessionState
+            if let snapshot, snapshot.accountID > 0,
+               await tokenProvider.hasMatchingIdentity(for: snapshot.accountID) {
+                restored = .signedIn(snapshot)
+            } else {
+                restored = .signedOut
+            }
+            guard case .loading = state else { return }
+            state = restored
         }
+        restoreTask = task
+        await task.value
+        restoreTask = nil
+    }
+
+    func validate() async -> SessionValidation {
+        guard case .signedIn(let owner) = state, let restoreSessionUseCase else { return .superseded }
+        let result = await restoreSessionUseCase.execute()
+        guard !Task.isCancelled, state == .signedIn(owner) else { return .superseded }
+        if case .verified(let latest) = result {
+            guard latest.accountID == owner.accountID else { return .superseded }
+            if latest != owner {
+                // ISO-8601 snapshot encoding can round the local login time to whole seconds.
+                // Keep the in-memory login identity stable when merging a profile refresh.
+                state = .signedIn(UserSession(
+                    accountID: owner.accountID, email: latest.email, displayName: latest.displayName,
+                    signedInAt: owner.signedInAt, signInMethod: latest.signInMethod,
+                    isPro: latest.isPro, isNewUser: latest.isNewUser, isDeviceAccount: latest.isDeviceAccount
+                ))
+            }
+        }
+        return result
     }
 
     /// 登录成功后仅切换 UI 状态。快照与 Keychain token 已由认证仓储写入。
     func setAuthenticated(_ session: UserSession) {
         state = .signedIn(session)
+        isSigningOut = false
         logger.info(
             "AppSessionStore：设置已登录状态 accountID=\(session.accountID) isPro=\(session.isPro)",
             module: .auth
@@ -75,17 +95,21 @@ final class AppSessionStore: ObservableObject {
         Task { await verifyPersistedSnapshotMatchesMemory(session, context: "setAuthenticated") }
     }
 
-    /// 完整登出清理（鉴权失效等路径）：清 snapshot + token + UI 状态。
-    func signOut() async {
-        await snapshotStore.clear()
-        await tokenProvider.clearTokens()
-        state = .signedOut
-        logger.info("AppSessionStore：已登出并清理本地会话", module: .auth)
+    /// Ignore a previous request's notification after a login (including same-account login).
+    func invalidate(generation: UUID) async -> Bool {
+        guard !isSigningOut, case .signedIn(let current) = state else { return false }
+        let revision = await snapshotStore.revision
+        guard await tokenProvider.clearTokens(ifGeneration: generation),
+              await snapshotStore.clear(ifRevision: revision),
+              !isSigningOut, state == .signedIn(current) else { return false }
+        setSignedOut()
+        return true
     }
 
     /// 仓储已清理 token/snapshot 后，仅切换内存 UI 为未登录。
     func setSignedOut() {
         state = .signedOut
+        isSigningOut = false
         logger.info("AppSessionStore：设置未登录状态", module: .auth)
     }
 

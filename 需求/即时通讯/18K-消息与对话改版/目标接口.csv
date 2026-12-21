@@ -1,0 +1,75 @@
+﻿operationId,方法,目标路径,处置,任务,验证要求
+trailList,GET,/api/v1/hiking/map-chat/trail-teams/,回归,B09 N5,建队、找队与入队申请独立于互关，不自动开启共享
+trailCreate,POST,/api/v1/hiking/map-chat/trail-teams/,回归,B09 N5,建队、找队与入队申请独立于互关，不自动开启共享
+trailJoin,POST,/api/v1/hiking/map-chat/trail-teams/join/,回归,B09 N5,建队、找队与入队申请独立于互关，不自动开启共享
+trailDetail,GET,/api/v1/hiking/map-chat/trail-teams/{plan_id}/,调整,B09 N5,统一队伍计划归属、角色、成员及线路版本与终态
+trailChange,POST,/api/v1/hiking/map-chat/trail-teams/{plan_id}/,调整,B09 N5,统一队伍计划归属、角色、成员及线路版本与终态
+discoverRooms,GET,/api/v1/hiking/map-chat/rooms/,复用,B05 N5,发现已发布地点，导航不自动关注
+getRoom,GET,/api/v1/hiking/map-chat/rooms/{room_id}/,重构,B05 N3 N5,Peer、成员可见范围、群类型与终态能力
+inbox,GET,/api/v1/hiking/map-chat/inbox/,重构,B05 N1,稳定分页、聚合、主列表角标、陌生人分桶及隐私过滤
+setThread,PATCH,/api/v1/hiking/map-chat/rooms/{room_id}/me/,调整,B05 N1,已读单调、显式静音、隐藏水位和偏好冲突
+history,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,调整,B06 N4,首未读、位置筛选、可见性与失效锚点
+send,POST,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,重构,B06 N3 N4,幂等、普通回复解锁、邀请防绕过、回执不重复扣额
+messageContext,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/context/,调整,B06 N4,首未读、位置筛选、可见性与失效锚点
+lookupReceipt,GET,/api/v1/hiking/map-chat/rooms/{room_id}/receipts/{client_message_id}/,重构,B06 N3 N4,幂等、普通回复解锁、邀请防绕过、回执不重复扣额
+withdraw,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
+removeLocation,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/location/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
+events,GET,/api/v1/hiking/map-chat/rooms/{room_id}/events/,调整,B11 N3,关系变更、禁用与撤权补偿，事件不可跨账户
+ticket,POST,/api/v1/hiking/map-chat/realtime-tickets/,调整,B11 N3,关系变更、禁用与撤权补偿，事件不可跨账户
+react,PUT,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/{key}/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
+unreact,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/{key}/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
+allocateMedia,POST,/api/v1/hiking/map-chat/rooms/{room_id}/media/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
+mediaStatus,GET,/api/v1/hiking/map-chat/media/{media_id}/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
+abortMedia,DELETE,/api/v1/hiking/map-chat/media/{media_id}/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
+renewMedia,POST,/api/v1/hiking/map-chat/media/{media_id}/renew/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
+completeMedia,POST,/api/v1/hiking/map-chat/media/{media_id}/complete/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
+getLink,POST,/api/v1/hiking/map-chat/media/{media_id}/access/,调整,B07 N5,兜住陌生人折叠、消息撤权与缩略图越权
+batchLinks,POST,/api/v1/hiking/map-chat/media/access-batch/,调整,B07 N5,兜住陌生人折叠、消息撤权与缩略图越权
+presence,GET,/api/v1/hiking/map-chat/rooms/{room_id}/presence/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+previewLocation,POST,/api/v1/hiking/map-chat/rooms/{room_id}/location-preview/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+anonymousStart,POST,/api/v1/hiking/map-chat/presence/sessions/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+anonymousUpdate,PUT,/api/v1/hiking/map-chat/presence/sessions/{session_id}/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+anonymousStop,DELETE,/api/v1/hiking/map-chat/presence/sessions/{session_id}/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+avatarStart,POST,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+avatars,GET,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/,调整,B10 N2,仅主动公开且仍有效的可见人物，匿名统计不解析身份
+avatarUpdate,PUT,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/{session_id}/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+avatarStop,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-shares/{session_id}/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+teamStart,POST,/api/v1/hiking/map-chat/teams/{plan_id}/live/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+teamUpdate,PUT,/api/v1/hiking/map-chat/teams/{plan_id}/live/{session_id}/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+teamStop,DELETE,/api/v1/hiking/map-chat/teams/{plan_id}/live/{session_id}/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+positions,GET,/api/v1/hiking/map-chat/teams/{plan_id}/positions/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
+teamRoom,GET,/api/v1/hiking/map-chat/teams/{plan_id}/room/,重构,B05 N3 N5,Peer、成员可见范围、群类型与终态能力
+cleanupPreview,GET,/api/v1/hiking/map-chat/me/location-cleanups/preview/,回归,B06 B10,预览本人范围，确认后异步清理并使引用图缓存失效
+startCleanup,POST,/api/v1/hiking/map-chat/me/location-cleanups/,回归,B06 B10,预览本人范围，确认后异步清理并使引用图缓存失效
+cleanupStatus,GET,/api/v1/hiking/map-chat/me/location-cleanups/{job_id}/,回归,B06 B10,预览本人范围，确认后异步清理并使引用图缓存失效
+card,GET,/api/v1/hiking/map-chat/rooms/{room_id}/authors/{author_id}/card/,重构,B03 N2,来源资格与公开主页解析分离，禁止 request_friend 动作
+direct,POST,/api/v1/hiking/map-chat/direct/,重构,B03 N3,互关或已有配对校验联系资格，账号对唯一房间
+friends,GET,/api/v1/hiking/map-chat/friends/,重构,B02 B03 N3,从双向 HikingFollow 列举，覆盖无聊天的好友
+listBlocks,GET,/api/v1/hiking/map-chat/me/blocks/,调整,B03 N2 N3,保持内容屏蔽和拉黑语义分离，重算权限，不写好友字段
+createBlocks,POST,/api/v1/hiking/map-chat/me/blocks/,调整,B03 N2 N3,保持内容屏蔽和拉黑语义分离，重算权限，不写好友字段
+removeBlocks,DELETE,/api/v1/hiking/map-chat/me/blocks/{relation_id}/,调整,B03 N2 N3,保持内容屏蔽和拉黑语义分离，重算权限，不写好友字段
+listDenies,GET,/api/v1/hiking/map-chat/me/denies/,调整,B03 N2 N3,保持内容屏蔽和拉黑语义分离，重算权限，不写好友字段
+createDenies,POST,/api/v1/hiking/map-chat/me/denies/,调整,B03 N2 N3,保持内容屏蔽和拉黑语义分离，重算权限，不写好友字段
+removeDenies,DELETE,/api/v1/hiking/map-chat/me/denies/{relation_id}/,调整,B03 N2 N3,保持内容屏蔽和拉黑语义分离，重算权限，不写好友字段
+contactPrefs,GET,/api/v1/hiking/map-chat/me/contact-settings/,重构,B03 N3,删除 allow_requests，关闭陌生联系不影响已回复对话
+updatePrefs,PATCH,/api/v1/hiking/map-chat/me/contact-settings/,重构,B03 N3,删除 allow_requests，关闭陌生联系不影响已回复对话
+report,POST,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reports/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+cases,GET,/api/v1/hiking/map-chat/me/cases/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+appeal,POST,/api/v1/hiking/map-chat/me/appeals/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+adminRooms,GET,/api/admin/v1/map-chat/rooms/,回归,B13,后台房间与地点配置、权限、预览和恢复，用户端及时失效
+adminCases,GET,/api/admin/v1/map-chat/cases/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+adminAudits,GET,/api/admin/v1/map-chat/audits/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+configure,PATCH,/api/admin/v1/map-chat/rooms/{room_id}/,回归,B13,后台房间与地点配置、权限、预览和恢复，用户端及时失效
+previewRoom,POST,/api/admin/v1/map-chat/rooms/{room_id}/preview/,回归,B13,后台房间与地点配置、权限、预览和恢复，用户端及时失效
+resume,POST,/api/admin/v1/map-chat/rooms/{room_id}/resume/,回归,B13,后台房间与地点配置、权限、预览和恢复，用户端及时失效
+placeCreate,POST,/api/admin/v1/map-chat/rooms/{room_id}/places/,回归,B13,后台房间与地点配置、权限、预览和恢复，用户端及时失效
+placeUpdate,PATCH,/api/admin/v1/map-chat/places/{place_id}/,回归,B13,后台房间与地点配置、权限、预览和恢复，用户端及时失效
+claim,POST,/api/admin/v1/map-chat/cases/{case_id}/claim/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+resolve,POST,/api/admin/v1/map-chat/cases/{case_id}/resolve/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+restrict,POST,/api/admin/v1/map-chat/restrictions/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+revoke,POST,/api/admin/v1/map-chat/restrictions/{restriction_id}/revoke/,回归,B13,案件归属、举报去重、申诉、限制和撤销联动
+avatarLinks,POST,/api/v1/hiking/map-chat/rooms/{room_id}/avatar-links/,调整,B10 N2,仅主动公开且仍有效的可见人物，匿名统计不解析身份
+trailNearby,GET,/api/v1/hiking/map-chat/trail-teams/nearby/,回归,B09 N5,建队、找队与入队申请独立于互关，不自动开启共享
+inboxServices,GET,/api/v1/hiking/map-chat/inbox/services/,新增,B05 B08 N1,两类业务事件聚合、局部失败
+contactProfile,GET,/api/v1/hiking/map-chat/contacts/{contact_id}/profile/,新增,B03 N2,本人联系来源解析、主页权限
+searchMessages,POST,/api/v1/hiking/map-chat/rooms/{room_id}/message-search/,新增,B06 N4,房内搜索、分页脱敏、组合筛选

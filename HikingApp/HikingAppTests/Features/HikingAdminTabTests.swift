@@ -38,7 +38,7 @@ nonisolated final class HikingAdminTabTests: XCTestCase {
             makeHikingOSSContext: { _ in nil }, makeAccountManagementViewModel: live.makeAccountManagementViewModel,
             notificationStore: live.notificationStore)
         let session = UserSession(accountID: 38, email: "", displayName: "测试", signedInAt: Date(), signInMethod: .phone)
-        let view = SupportMainCoordinatorView(session: session, identityReady: true, dependencies: deps)
+        let view = SupportMainCoordinatorView(session: session, identityReady: true, cloudReady: true, dependencies: deps)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }

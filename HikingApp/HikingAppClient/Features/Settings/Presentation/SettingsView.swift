@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @ObservedObject var accountManagementViewModel: AccountManagementViewModel
     let session: UserSession?
     let onAccountEntryTap: () -> Void
     let retryManagementPermissions: (() -> Void)?
@@ -50,9 +49,6 @@ struct SettingsView: View {
         guard let session, !session.isDeviceAccount else {
             return L10n.text("settings.account.device_not_linked", fallback: "未登录")
         }
-        if session.displayName.isEmpty == false {
-            return session.displayName
-        }
-        return session.email
+        return session.accountLabel
     }
 }

@@ -2,8 +2,21 @@ import AuthenticationServices
 import SwiftUI
 
 struct AccountManagementView: View {
-    @ObservedObject var viewModel: AccountManagementViewModel
+    @StateObject var viewModel: AccountManagementViewModel
     let session: UserSession
+    let cloudReady: Bool
+    let offline: Bool
+    let pendingCount: Int
+    let hasActivity: Bool
+
+    private var signOutExplanation: String {
+        var lines = ["退出后，需重新登录此账号才能查看本机保留的个人记录。"]
+        if hasActivity { lines.append("当前徒步将暂停，草稿保留在本机。") }
+        if pendingCount > 0 { lines.append("另有 \(pendingCount) 条轨迹变更等待同步。") }
+        if offline { lines.append("当前离线，仅退出本机，无法通知服务器。") }
+        return lines.joined(separator: "\n")
+    }
+
     @State private var showSignOutConfirm = false
     @State private var showAdvancedOptions = false
 
@@ -11,7 +24,10 @@ struct AccountManagementView: View {
         ZStack {
             ScrollView {
                 VStack(spacing: 24) {
-                    if let profile = viewModel.profile {
+                    if !cloudReady {
+                        Label("暂时无法连接账户服务，仍可退出本机登录。", systemImage: "icloud.slash")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else if let profile = viewModel.profile {
                         AccountProfileCard(profile: profile)
                         accountInfoSection(profile)
                     } else if viewModel.isLoadingProfile {
@@ -19,7 +35,7 @@ struct AccountManagementView: View {
                             .padding(.top, 48)
                     }
 
-                    if let identityList = viewModel.identityList {
+                    if cloudReady, let identityList = viewModel.identityList {
                         identitySection(identityList)
                     } else if viewModel.isLoadingIdentities {
                         ProgressView(L10n.text("account_management.identity.loading"))
@@ -27,7 +43,7 @@ struct AccountManagementView: View {
                     }
 
                     sessionSection
-                    dangerSection
+                    if cloudReady { dangerSection }
                 }
                 .padding(16)
                 .padding(.bottom, 48)
@@ -44,7 +60,10 @@ struct AccountManagementView: View {
         }
         .navigationTitle(L10n.text("settings.account_management"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .disabled(viewModel.isSigningOut)
+        .navigationBarBackButtonHidden(viewModel.isSigningOut)
+        .task(id: cloudReady) {
+            guard cloudReady else { return }
             await viewModel.load(session: session)
         }
         .alert(L10n.text("common.operation_failed"), isPresented: Binding(
@@ -61,11 +80,11 @@ struct AccountManagementView: View {
         }
         .alert(L10n.text("account_management.sign_out.confirm.title"), isPresented: $showSignOutConfirm) {
             Button(L10n.text("settings.sign_out"), role: .destructive) {
-                Task { await viewModel.signOut() }
+                Task { await viewModel.signOut(session: session, notifyServer: !offline) }
             }
             Button(L10n.text("common.cancel"), role: .cancel) {}
         } message: {
-            Text(L10n.text("account_management.sign_out.confirm.message"))
+            Text(signOutExplanation)
         }
         .onChange(of: viewModel.otpCode) { _ in
             viewModel.completeOTPIfReady()

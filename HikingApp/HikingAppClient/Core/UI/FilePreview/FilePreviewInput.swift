@@ -2,8 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Generic input model for unified file preview.
-/// This type is intentionally feature-agnostic so chat/medical can reuse it.
-struct FilePreviewInput: Identifiable, Equatable, Sendable {
+nonisolated struct FilePreviewInput: Identifiable, Equatable, Sendable {
     let id: UUID
     let fileURL: URL
     let displayName: String?
@@ -53,7 +52,7 @@ struct FilePreviewInput: Identifiable, Equatable, Sendable {
     }
 
     var isLocalFileAvailable: Bool {
-        guard fileURL.isFileURL else { return true }
+        guard fileURL.isFileURL else { return false }
         return FileManager.default.fileExists(atPath: fileURL.path)
     }
 }

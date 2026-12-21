@@ -39,7 +39,8 @@ final class SupportBackendConfiguration: @unchecked Sendable {
             module: .network
         )
 
-        if let key = operation.callbackCacheKey {
+        // Callback keys contain the URL only. Authenticated GETs must never join another login’s request.
+        if !operation.request.strategy.requiresAuth, let key = operation.callbackCacheKey {
             return try await callbackCache.execute(
                 key: key,
                 operationName: operation.name,

@@ -128,12 +128,17 @@ final class AppContainer {
                         )
                     },
                     makeDestinationAPI: { accountID in
-                        DestinationAPI(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider)
+                        DestinationAPI(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider) {
+                            guard let accountID else { return true }
+                            guard case let .signedIn(active) = sessionStore.state else { return false }
+                            return lifecycle.canUseCloud && active.accountID == accountID
+                        }
                     },
                     makeHikingOSSContext: { accountID in
                         let api = HikingOSSBackend(baseURL: backend.baseURL, accountID: accountID, tokens: tokenProvider)
                         let sourceAccount: () throws -> Int64 = {
-                            guard case let .signedIn(activeSession) = sessionStore.state else {
+                            guard lifecycle.canUseCloud, case let .signedIn(activeSession) = sessionStore.state,
+                                  activeSession.accountID == accountID else {
                                 throw HikingOSSFileError.accountChanged
                             }
                             return activeSession.accountID

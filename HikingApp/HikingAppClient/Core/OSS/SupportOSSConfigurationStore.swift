@@ -11,6 +11,7 @@ final class SupportOSSConfigurationStore {
     private(set) var snapshot: AliyunOSSRuntimeConfig?
 
     private let logger: Logger
+    private var generation = UUID()
 
     init(logger: Logger = ConsoleLogger()) {
         self.logger = logger
@@ -23,7 +24,9 @@ final class SupportOSSConfigurationStore {
         phase: String = "bootstrapIfNeeded"
     ) async {
         do {
+            let owner = generation
             let response = try await api.getSTSCredentials()
+            guard !Task.isCancelled, owner == generation else { return }
             guard let cfg = AliyunOSSRuntimeConfig(response: response) else {
                 let diagnostics = AliyunOSSRuntimeConfig.incompleteFieldDiagnostics(for: response)
                 logger.warning(
@@ -54,6 +57,7 @@ final class SupportOSSConfigurationStore {
     }
 
     func clear() {
+        generation = UUID()
         snapshot = nil
         logger.debug("OSS STS 缓存已清理", module: .oss)
     }
@@ -67,7 +71,9 @@ final class SupportOSSConfigurationStore {
             )
             return s
         }
+        let owner = generation
         let response = try await api.getSTSCredentials()
+        guard !Task.isCancelled, owner == generation else { throw CancellationError() }
         guard let cfg = AliyunOSSRuntimeConfig(response: response) else {
             throw SupportOSSConfigurationError.incompleteSTSResponse
         }

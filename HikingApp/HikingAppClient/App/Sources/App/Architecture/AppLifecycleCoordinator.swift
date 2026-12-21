@@ -1,11 +1,21 @@
 import Combine
 import Foundation
 
+enum CloudAuthorization: Equatable {
+    case pending, checking, verified, retrying, requiresLogin
+}
+
 @MainActor
 final class AppLifecycleCoordinator: ObservableObject {
     @Published private(set) var sessionState: AppSessionState = .loading
     @Published private(set) var preparedAccountID: Int64?
-    @Published private(set) var offlineAccountID: Int64?
+    @Published private(set) var authorization: CloudAuthorization = .pending
+    @Published private(set) var invalidationMessage: String?
+
+    var canUseCloud: Bool {
+        guard case .signedIn(let session) = sessionState else { return false }
+        return authorization == .verified && preparedAccountID == session.accountID
+    }
 
     private let sessionStore: AppSessionStore
     private let appBootstrapper: AppBootstrapper
@@ -13,11 +23,13 @@ final class AppLifecycleCoordinator: ObservableObject {
     private let accountSessionRuntime: AccountSessionRuntime
     private let logger: Logger
     private var cancellables = Set<AnyCancellable>()
-    private var didRunSignedOutTask = false
-    private var isColdLaunchBootstrapInProgress = false
-    private var isHandlingServerAuthInvalidation = false
-    private var lastObservedSessionState: AppSessionState = .loading
-    private let signedInPreparationRegistry = SignedInSessionPreparationRegistry()
+    private var runtimeTask: Task<Void, Never>?
+    private var validationTask: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var signingOut = false
+    private var online = false
+    private var active = true
+    private var failureCount = 0
 
     init(
         sessionStore: AppSessionStore,
@@ -31,207 +43,183 @@ final class AppLifecycleCoordinator: ObservableObject {
         self.deviceRegistration = deviceRegistration
         self.accountSessionRuntime = accountSessionRuntime
         self.logger = logger
-        self.sessionState = sessionStore.state
-        self.lastObservedSessionState = sessionStore.state
-        self.preparedAccountID = signedInPreparationRegistry.preparedAccountID
 
-        sessionStore.$state
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
+        sessionStore.$isSigningOut.removeDuplicates()
+            .sink { [weak self] signingOut in
                 guard let self else { return }
-                let previous = self.lastObservedSessionState
-                self.lastObservedSessionState = state
-                self.sessionState = state
-                self.logger.debug("根生命周期：会话状态已同步到根视图 state=\(state.logValue)", module: .lifecycle)
-                Task { await self.handleSessionStateTransition(from: previous, to: state) }
+                self.signingOut = signingOut
+                if signingOut {
+                    self.stopValidation()
+                    self.authorization = .pending
+                } else {
+                    self.startValidation()
+                }
             }
             .store(in: &cancellables)
-        logger.info("AppLifecycleCoordinator 已初始化", module: .lifecycle)
+        sessionStore.$state.removeDuplicates()
+            .sink { [weak self] state in self?.transition(to: state) }
+            .store(in: &cancellables)
     }
 
     func bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: Bool, networkSatisfied: Bool) async {
-        guard networkHasEvaluated else { return }
-        guard networkSatisfied else {
-            let identity = await sessionStore.offlineAccountID()
-            guard !Task.isCancelled, case .loading = sessionStore.state else { return }
-            offlineAccountID = identity
-            return
+        active = true
+        online = networkHasEvaluated && networkSatisfied
+        if !online {
+            stopValidation()
+            if authorization != .requiresLogin { authorization = .pending }
         }
-        offlineAccountID = nil
-        logger.info("启动流程：网络路径已评估且可用，开始会话恢复与应用级引导", module: .lifecycle)
-
-        isColdLaunchBootstrapInProgress = true
-        defer { isColdLaunchBootstrapInProgress = false }
-
         await sessionStore.restoreIfNeeded()
-        await appBootstrapper.bootstrapAppLaunchIfNeeded()
+        guard !Task.isCancelled else { return }
+        startValidation()
+    }
 
-        switch sessionStore.state {
-        case .signedIn(let session):
-            await enqueueSignedInPreparation(session: session, reason: .signedInColdLaunch)
-        case .signedOut:
-            await deviceRegistration.registerGuestDevice(reason: .guestColdLaunch)
-        case .loading:
-            break
-        }
+    func suspendValidation() {
+        active = false
+        stopValidation()
+    }
+
+    func dismissInvalidationMessage() {
+        invalidationMessage = nil
     }
 
     func handleSignedOutTask() async {
-        guard !didRunSignedOutTask else {
-            logger.debug("会话流程：已处理未登录态，跳过重复清理", module: .auth)
-            return
+        guard case .signedOut = sessionState else { return }
+        await runtimeTask?.value
+    }
+
+    func handleServerAuthInvalidationIfNeeded(generation: UUID, code: Int?, message: String) async {
+        guard await sessionStore.invalidate(generation: generation) else { return }
+        showReauthentication(code: code, message: message)
+    }
+
+    private func showReauthentication(code: Int?, message: String) {
+        guard case .signedOut = sessionState else { return }
+        authorization = .requiresLogin
+        invalidationMessage = Self.reauthenticationMessage(code: code, message: message)
+    }
+
+    static func reauthenticationMessage(code: Int?, message: String) -> String {
+        if code == 40105 || message == "device_session_replaced" {
+            return "此账号已在其他设备登录。如果不是你本人操作，请检查账号安全。"
         }
-        didRunSignedOutTask = true
-        logger.info("会话流程：进入未登录态，清理账号运行时", module: .auth)
-        signedInPreparationRegistry.reset()
+        if code == 40103 || message == "user_inactive" {
+            return "此账号暂不可用，请联系支持人员。"
+        }
+        return "登录已失效，请重新登录原账号后继续同步。"
+    }
+
+    private func transition(to state: AppSessionState) {
+        let previous = sessionState
+        sessionState = state
+        guard previous != state else { return }
+        // A refreshed profile is not an account switch.
+        if case .signedIn(let old) = previous, case .signedIn(let new) = state,
+           old.accountID == new.accountID, old.signedInAt == new.signedInAt { return }
+
+        stopValidation()
+        authorization = .pending
+        invalidationMessage = nil
         preparedAccountID = nil
-        offlineAccountID = nil
         deviceRegistration.reset()
-        await appBootstrapper.resetLaunchBootstrap()
-        await accountSessionRuntime.activateGuest()
-        await deviceRegistration.registerGuestDevice(reason: .guestColdLaunch)
-        logger.info("Signed-out session cleanup complete", module: .auth)
-    }
-
-    func handleServerAuthInvalidationIfNeeded(invalidationMessage: String = "") async {
-        guard isHandlingServerAuthInvalidation == false else { return }
-
-        switch sessionStore.state {
-        case .signedOut:
-            return
-        case .loading, .signedIn:
-            break
+        if case .signedOut = state {
+            deviceRegistration.clearAuthenticatedDeviceState()
         }
+        logger.info("会话身份切换 state=\(state.logValue)", module: .lifecycle)
 
-        logger.warning(
-            "认证流程：收到服务端鉴权失效通知，准备强制回到登录态 message=\(invalidationMessage)",
-            module: .auth
-        )
-        isHandlingServerAuthInvalidation = true
-        deviceRegistration.suspendPendingSubmissions()
-        signedInPreparationRegistry.reset()
-        preparedAccountID = nil
-        offlineAccountID = nil
-        defer { isHandlingServerAuthInvalidation = false }
-
-        await sessionStore.signOut()
-        await appBootstrapper.resetLaunchBootstrap()
-        await accountSessionRuntime.activateGuest()
-        deviceRegistration.reset()
-        logger.info("认证流程：服务端鉴权失效处理完成，已回到未登录态", module: .auth)
+        // Keep cache namespace switches ordered. Remote requests never delay local identity.
+        let prior = runtimeTask
+        runtimeTask = Task { [accountSessionRuntime, appBootstrapper] in
+            await prior?.value
+            await appBootstrapper.resetLaunchBootstrap()
+            switch state {
+            case .signedIn(let session):
+                await accountSessionRuntime.activateUser(accountID: session.accountID)
+            case .signedOut:
+                await accountSessionRuntime.activateGuest()
+            case .loading:
+                break
+            }
+        }
+        startValidation()
     }
 
-    /// 兼容旧调用点；正式路径由会话状态迁移统一调度，避免 SwiftUI `.task` 取消。
-    func prepareSignedInSession(_ session: UserSession, reason: DeviceRegistrationReason) async {
-        await enqueueSignedInPreparation(session: session, reason: reason)
+    private func stopValidation() {
+        timer?.cancel()
+        timer = nil
+        validationTask?.cancel()
+        validationTask = nil
+        failureCount = 0
     }
 
-    // MARK: - 已登录准备（单一入口，不经过 SwiftUI .task）
+    private func startValidation() {
+        guard !signingOut, online, active, validationTask == nil, sessionState != .loading else { return }
+        timer?.cancel()
+        timer = nil
+        validationTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runtimeTask?.value
+            guard !Task.isCancelled else { return }
+            await self.appBootstrapper.bootstrapAppLaunchIfNeeded()
+            guard !Task.isCancelled else { return }
 
-    private func handleSessionStateTransition(
-        from previous: AppSessionState,
-        to current: AppSessionState
-    ) async {
-        guard case .signedIn(let session) = current else { return }
-        guard isColdLaunchBootstrapInProgress == false else { return }
-        guard isHandlingServerAuthInvalidation == false else { return }
-
-        switch previous {
-        case .signedOut:
-            await enqueueSignedInPreparation(session: session, reason: .signedInColdLaunch)
-        case .signedIn(let previousSession) where previousSession.accountID != session.accountID:
-            await enqueueSignedInPreparation(session: session, reason: .signedInColdLaunch)
-        case .loading:
-            break
-        default:
-            break
+            switch self.sessionState {
+            case .signedIn:
+                await self.validateAndPrepare()
+            case .signedOut:
+                await self.deviceRegistration.registerGuestDevice(reason: .guestColdLaunch)
+            case .loading:
+                break
+            }
+            if !Task.isCancelled { self.validationTask = nil }
         }
     }
 
-    private func enqueueSignedInPreparation(
-        session: UserSession,
-        reason: DeviceRegistrationReason
-    ) async {
-        await signedInPreparationRegistry.runPreparationIfNeeded(accountID: session.accountID) {
-            await self.runSignedInPreparation(session: session, reason: reason)
+    private func validateAndPrepare() async {
+        if !canUseCloud { authorization = .checking }
+        let result = await sessionStore.validate()
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .verified(let session):
+            if preparedAccountID != session.accountID {
+                let outcome = await deviceRegistration.requestRegisterWithLimitedRetry(
+                    reason: .signedInColdLaunch, session: session
+                )
+                guard !Task.isCancelled else { return }
+                guard outcome.allowsAccountBootstrap else {
+                    retryLater()
+                    return
+                }
+                await appBootstrapper.bootstrapAccountIfNeeded(accountID: session.accountID)
+                guard !Task.isCancelled else { return }
+                preparedAccountID = session.accountID
+            }
+            authorization = .verified
+            failureCount = 0
+            scheduleValidation(after: 300)
+        case .retry:
+            retryLater()
+        case .superseded:
+            // A concurrent snapshot write can supersede validation without changing the account.
+            if case .signedIn = sessionState { retryLater() }
+        case .rejected(let code, let message):
+            sessionStore.setSignedOut()
+            showReauthentication(code: code, message: message)
         }
-        preparedAccountID = signedInPreparationRegistry.preparedAccountID
     }
 
-    private func runSignedInPreparation(
-        session: UserSession,
-        reason: DeviceRegistrationReason
-    ) async {
-        logger.info("会话流程：准备账号运行时 accountID=\(session.accountID)", module: .auth)
-        didRunSignedOutTask = false
+    private func retryLater() {
+        if !canUseCloud { authorization = .retrying }
+        let delays = [3, 10, 30, 60, 120, 300]
+        scheduleValidation(after: delays[min(failureCount, delays.count - 1)])
+        failureCount += 1
+    }
 
-        logger.debug(
-            "会话流程：准备步骤 activateUser 开始 accountID=\(session.accountID)",
-            module: .auth
-        )
-        await accountSessionRuntime.activateUser(accountID: session.accountID)
-
-        logger.debug(
-            "会话流程：准备步骤 signedInDeviceRegistration 开始 accountID=\(session.accountID) reason=\(reason.rawValue)",
-            module: .auth
-        )
-        let registrationOutcome = await deviceRegistration.requestRegisterWithLimitedRetry(
-            reason: reason,
-            session: session
-        )
-        switch registrationOutcome {
-        case .authSessionInvalidated:
-            logger.warning(
-                "会话流程：设备登记鉴权失效，中止账号级引导 accountID=\(session.accountID)",
-                module: .auth
-            )
-            signedInPreparationRegistry.rollbackPreparingIfNeeded(accountID: session.accountID)
-            return
-        case .failedRetryable:
-            logger.warning(
-                "会话流程：设备登记失败且重试已用尽，中止账号级引导 accountID=\(session.accountID)",
-                module: .auth
-            )
-            signedInPreparationRegistry.rollbackPreparingIfNeeded(accountID: session.accountID)
-            return
-        case .submitted, .skippedSameLaunchSubmission:
-            break
+    private func scheduleValidation(after seconds: Int) {
+        timer?.cancel()
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            self?.startValidation()
         }
-
-        guard registrationOutcome.allowsAccountBootstrap else {
-            signedInPreparationRegistry.rollbackPreparingIfNeeded(accountID: session.accountID)
-            return
-        }
-
-        guard case .signedIn = sessionStore.state, isHandlingServerAuthInvalidation == false else {
-            logger.warning(
-                "会话流程：设备登记后鉴权失效，跳过后续账号级引导 accountID=\(session.accountID)",
-                module: .auth
-            )
-            signedInPreparationRegistry.rollbackPreparingIfNeeded(accountID: session.accountID)
-            return
-        }
-
-        logger.debug(
-            "会话流程：准备步骤 bootstrapIfNeeded 开始 accountID=\(session.accountID)",
-            module: .auth
-        )
-        await appBootstrapper.bootstrapAccountIfNeeded(accountID: session.accountID)
-
-        guard case .signedIn = sessionStore.state, isHandlingServerAuthInvalidation == false else {
-            logger.warning(
-                "会话流程：账号引导后鉴权失效，跳过标记 prepared accountID=\(session.accountID)",
-                module: .auth
-            )
-            signedInPreparationRegistry.rollbackPreparingIfNeeded(accountID: session.accountID)
-            return
-        }
-
-        signedInPreparationRegistry.markPrepared(accountID: session.accountID)
-        preparedAccountID = session.accountID
-        logger.info("Prepared signed-in account \(session.accountID)", module: .auth)
-        logger.info("会话流程：账号运行时准备完成 accountID=\(session.accountID)", module: .auth)
     }
 }
 

@@ -140,10 +140,13 @@ final class AccountManagementViewModel: ObservableObject {
         async let profileTask = loadAccountProfileUseCase.execute(session: session)
         async let identitiesTask = loadAccountIdentitiesUseCase.execute(session: session)
         do {
-            profile = try await profileTask
-            identityList = try await identitiesTask
+            let (loadedProfile, identities) = try await (profileTask, identitiesTask)
+            guard !Task.isCancelled else { return }
+            profile = loadedProfile
+            identityList = identities
             errorMessage = nil
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = localizedErrorMessage(for: error)
         }
     }
@@ -409,24 +412,30 @@ final class AccountManagementViewModel: ObservableObject {
             flowState = .failed(AccountManagementError.missingVerificationProof.localizedDescription)
             return
         }
+        let original = sessionStore.state
         flowState = .submitting
         do {
             let result = try await submitAccountDeactivationUseCase.execute(options: options, verification: verification)
+            guard sessionStore.state == original, case .signedIn(let session) = original else { return }
             flowState = .completed(result)
-            try await signOutUseCase.execute()
-            sessionStore.setSignedOut()
+            await signOut(session: session)
         } catch {
             flowState = .failed(localizedErrorMessage(for: error))
         }
     }
 
-    func signOut() async {
+    func signOut(session: UserSession, notifyServer: Bool = true) async {
+        guard !isSigningOut, !sessionStore.isSigningOut, case .signedIn(let active) = sessionStore.state,
+              active.accountID == session.accountID, active.signedInAt == session.signedInAt else { return }
+        sessionStore.beginSignOut()
         isSigningOut = true
         defer { isSigningOut = false }
         do {
-            try await signOutUseCase.execute()
+            try await signOutUseCase.execute(notifyServer: notifyServer)
+            guard sessionStore.isSigningOut else { return }
             sessionStore.setSignedOut()
         } catch {
+            sessionStore.cancelSignOut()
             errorMessage = localizedErrorMessage(for: error)
         }
     }

@@ -113,6 +113,57 @@ class DeviceSessionServiceTests(TestCase):
             ("device_session_revoked", "device_session_replaced", "token_not_valid"),
         )
 
+    def test_replacement_reason_survives_blacklist(self):
+        first = self._login_phone(device_id=self.device_a1)
+        self._login_phone(device_id=self.device_a2)
+        response = APIClient().post("/api/v1/auth/token/refresh/", {
+            "refresh": first["refresh_token"], "bundle_id": self.bundle_a, "device_id": self.device_a1,
+        }, format="json")
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(response.data["code"], 40105)
+
+    def test_session_and_logout_report_replacement_without_touching_new_device(self):
+        first = self._login_phone(device_id=self.device_a1)
+        second = self._login_phone(device_id=self.device_a2)
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {first['access_token']}")
+        for response in (client.get("/api/v1/auth/session/"), client.post("/api/v1/auth/logout/")):
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.data["code"], 40105)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {second['access_token']}")
+        self.assertEqual(client.get("/api/v1/auth/session/").status_code, 200)
+
+    def test_disabled_account_has_specific_rejection(self):
+        tokens = self._login_phone(device_id=self.device_a1)
+        get_user_model().objects.filter(pk=tokens["user_id"]).update(is_active=False)
+        response = APIClient().get("/api/v1/auth/session/", HTTP_AUTHORIZATION=f"Bearer {tokens['access_token']}")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.data["code"], 40103)
+
+    def test_unscoped_logout_never_selects_another_device(self):
+        tokens = self._login_phone(device_id=self.device_a1)
+        user = get_user_model().objects.get(pk=tokens["user_id"])
+        DeviceSessionService.logout_current_session(user=user, claims=None)
+        DeviceSessionService.validate_access_claims(user=user, validated_token=AccessToken(tokens["access_token"]))
+
+    def test_late_logout_cannot_revoke_relogin(self):
+        first = self._login_phone(device_id=self.device_a1)
+        second = self._login_phone(device_id=self.device_a1)
+        user = get_user_model().objects.get(pk=first["user_id"])
+        DeviceSessionService.logout_current_session(user=user, claims=AccessToken(first["access_token"]).payload)
+        DeviceSessionService.validate_access_claims(user=user, validated_token=AccessToken(second["access_token"]))
+        self.assertFalse(DeviceSessionService.get_active_session(user=user).trusted_device.is_revoked)
+
+    def test_stale_rotation_cannot_replace_newer_refresh(self):
+        first = self._login_phone(device_id=self.device_a1)
+        user, session, _ = DeviceSessionService.validate_refresh_request(refresh_token_str=first["refresh_token"])
+        args = dict(user=user, session=session, old_refresh_str=first["refresh_token"],
+                    bundle_id=self.bundle_a, device_id=self.device_a1)
+        rotated = DeviceSessionService.rotate_tokens_after_refresh(**args)
+        with self.assertRaises(APIError):
+            DeviceSessionService.rotate_tokens_after_refresh(**args)
+        DeviceSessionService.validate_refresh_request(refresh_token_str=rotated["refresh_token"])
+
     def test_active_device_refresh_succeeds(self):
         tokens = self._login_phone(device_id=self.device_a1)
         user = get_user_model().objects.get(id=tokens["user_id"])

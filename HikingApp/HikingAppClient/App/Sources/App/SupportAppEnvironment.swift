@@ -7,6 +7,9 @@ enum SupportAppEnvironment: String, CaseIterable, Sendable {
     case staging
     case production
 
+    /// 图片预览开关：.quickLook 系统弹窗，.secondCamera 相机风格全屏。修改后重新运行。
+    static let imagePreviewStyle: ImagePreviewStyle = .secondCamera
+
     static let current: SupportAppEnvironment = {
         #if DEBUG
         return .debug

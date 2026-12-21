@@ -78,7 +78,7 @@ struct HikingDestinationDetailCover: View {
             photo = 0
             viewing = false
         }
-        .navigationDestination(isPresented: $viewing) {
+        .imagePreviewPresentation(isPresented: $viewing) {
             DestinationGallery(destination: destination, selection: $photo)
         }
     }
@@ -94,14 +94,22 @@ struct HikingDestinationDetailCover: View {
     }()
     static var requests: [URL: Task<UIImage, Error>] = [:]
 
+    static func data(_ url: URL) async throws -> Data {
+        guard url.scheme == "https" else { throw URLError(.unsupportedURL) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard response.url?.scheme == "https", (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
     static func load(_ url: URL) async throws -> UIImage {
         guard url.scheme == "https" else { throw URLError(.unsupportedURL) }
         if let cached = cache.object(forKey: url as NSURL) { return cached }
         if let pending = requests[url] { return try await pending.value }
         let request = Task<UIImage, Error> {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard response.url?.scheme == "https", (response as? HTTPURLResponse)?.statusCode == 200,
-                  let source = UIImage(data: data),
+            let data = try await Self.data(url)
+            guard let source = UIImage(data: data),
                   let image = await source.byPreparingThumbnail(ofSize: CGSize(width: 1800, height: 1800))
             else { throw URLError(.cannotDecodeContentData) }
             cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height) * 4)
@@ -163,62 +171,29 @@ struct DestinationGallery: View {
 
     var body: some View {
         let photos = destination.galleryPhotos
-        VStack(spacing: 14) {
-            TabView(selection: $selection) {
-                ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
-                    DestinationPhotoImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFit()
-                        } else if phase.error != nil {
-                            ContentUnavailableView("照片暂时无法加载", systemImage: "photo")
-                        } else { ProgressView() }
-                    }
-                    .tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            if photos.indices.contains(selection),
-               let sight = destination.guide?.sights.first(where: { $0.photoUrl == photos[selection].absoluteString }) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(sight.name).font(.title3.bold())
-                    if let description = sight.description {
-                        Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
-            }
-            ScrollViewReader { reader in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
-                            Button { selection = index } label: {
-                                DestinationPhoto(url: url)
-                                    .frame(width: 62, height: 52)
-                                    .clipShape(.rect(cornerRadius: 9))
-                                    .overlay {
-                                        if selection == index {
-                                            RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2)
-                                        }
-                                    }
-                            }
-                            .id(index)
-                            .accessibilityLabel("第 \(index + 1) 张照片")
-                            .accessibilityAddTraits(index == selection ? .isSelected : [])
-                        }
-                    }.padding(.horizontal, 16)
-                }
-                .scrollIndicators(.hidden)
-                .onChange(of: selection, initial: true) { reader.scrollTo(selection, anchor: .center) }
-            }
+        UnifiedFilePreview(count: photos.count, startIndex: selection, onSelection: { selection = $0 },
+                           thumbnail: { index in
+            let image = try? await DestinationPhotos.load(photos[index])
+            return await image?.byPreparingThumbnail(ofSize: CGSize(width: 144, height: 144))
+        }) { index, files in
+            let url = photos[index]
+            let bytes = try await DestinationPhotos.data(url)
+            let sight = destination.guide?.sights.first { $0.photoUrl == url.absoluteString }
+            return try await files.image(data: bytes, title: sight?.name ?? destination.name)
         }
-        .padding(.bottom, 12)
-        .background(Color.black.ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .navigationTitle("\(selection + 1) / \(photos.count)")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        .safeAreaInset(edge: .bottom) {
             if photos.indices.contains(selection) {
-                ShareLink(item: photos[selection]) { Label("分享照片", systemImage: "square.and.arrow.up") }
+                let url = photos[selection]
+                HStack {
+                    if let sight = destination.guide?.sights.first(where: { $0.photoUrl == url.absoluteString }) {
+                        VStack(alignment: .leading) {
+                            Text(sight.name).font(.headline)
+                            if let description = sight.description { Text(description).font(.subheadline).lineLimit(3) }
+                        }
+                    }
+                    Spacer()
+                    ShareLink(item: url) { Label("分享照片", systemImage: "square.and.arrow.up").labelStyle(.iconOnly) }
+                }.padding()
             }
         }
     }

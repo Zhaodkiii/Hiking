@@ -1,77 +1,64 @@
 import QuickLook
 import SwiftUI
 
-/// Thin SwiftUI bridge for QLPreviewController.
 struct QuickLookPreviewBridge: UIViewControllerRepresentable {
-    let inputs: [FilePreviewInput]
+    let inputs: [FilePreviewInput?]
     let startIndex: Int
-    var onDismiss: (() -> Void)?
-
-    init(
-        inputs: [FilePreviewInput],
-        startIndex: Int = 0,
-        onDismiss: (() -> Void)? = nil
-    ) {
-        self.inputs = inputs
-        self.startIndex = startIndex
-        self.onDismiss = onDismiss
-    }
+    let onSelect: (Int) -> Void
+    let onDismiss: () -> Void
 
     func makeUIViewController(context: Context) -> QLPreviewController {
         let controller = QLPreviewController()
-        controller.dataSource = context.coordinator
-        controller.delegate = context.coordinator
-        controller.currentPreviewItemIndex = safeStartIndex
+        let coordinator = context.coordinator
+        controller.dataSource = coordinator
+        controller.delegate = coordinator
+        controller.currentPreviewItemIndex = startIndex
+        coordinator.observation = controller.observe(\.currentPreviewItemIndex, options: [.new]) { [weak coordinator] controller, _ in
+            Task { @MainActor [weak controller, weak coordinator] in
+                guard let index = controller?.currentPreviewItemIndex,
+                      let coordinator, coordinator.items.indices.contains(index) else { return }
+                coordinator.onSelect(index)
+            }
+        }
         return controller
     }
 
-    func updateUIViewController(_ uiViewController: QLPreviewController, context: Context) {
-        if uiViewController.currentPreviewItemIndex != safeStartIndex {
-            uiViewController.currentPreviewItemIndex = safeStartIndex
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {
+        // Never reset the user's swipe position when a download finishes.
+        let items = context.coordinator.items
+        for index in inputs.indices where items[index].input != inputs[index] {
+            items[index].input = inputs[index]
+            if index == controller.currentPreviewItemIndex { controller.refreshCurrentPreviewItem() }
         }
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(items: inputs.map { PreviewItem(url: $0.fileURL, title: $0.resolvedDisplayName) }, onDismiss: onDismiss)
-    }
-
-    private var safeStartIndex: Int {
-        guard inputs.isEmpty == false else { return 0 }
-        return min(max(0, startIndex), inputs.count - 1)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
-        fileprivate let items: [PreviewItem]
-        let onDismiss: (() -> Void)?
+        let items: [PreviewItem]
+        let onSelect: (Int) -> Void
+        let onDismiss: () -> Void
+        var observation: NSKeyValueObservation?
 
-        fileprivate init(items: [PreviewItem], onDismiss: (() -> Void)?) {
-            self.items = items
-            self.onDismiss = onDismiss
+        init(_ preview: QuickLookPreviewBridge) {
+            items = preview.inputs.map(PreviewItem.init)
+            onSelect = preview.onSelect
+            onDismiss = preview.onDismiss
         }
 
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
-            items.count
-        }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { items.count }
 
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
             items[index]
         }
 
-        func previewControllerWillDismiss(_ controller: QLPreviewController) {
-            onDismiss?()
-        }
-    }
-}
-
-private final class PreviewItem: NSObject, QLPreviewItem {
-    let url: URL
-    let title: String
-
-    init(url: URL, title: String) {
-        self.url = url
-        self.title = title
+        func previewControllerWillDismiss(_ controller: QLPreviewController) { onDismiss() }
     }
 
-    var previewItemURL: URL? { url }
-    var previewItemTitle: String? { title }
+    final class PreviewItem: NSObject, QLPreviewItem {
+        var input: FilePreviewInput?
+        init(_ input: FilePreviewInput?) { self.input = input }
+        var previewItemURL: URL? { input?.fileURL }
+        var previewItemTitle: String? { input?.resolvedDisplayName }
+    }
 }

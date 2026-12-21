@@ -5,6 +5,7 @@ import Foundation
 final class HikingActivityCloudSync: ObservableObject {
     @Published private(set) var accountID: Int64?
     @Published private(set) var isEnabled = false
+    @Published private(set) var pendingCount = 0
     @Published private(set) var isWorking = false
     @Published private(set) var message: String?
 
@@ -33,6 +34,8 @@ final class HikingActivityCloudSync: ObservableObject {
     private var commitCheck: Task<Void, Never>?
     private var commitCheckAttempt = 0
     private var retryTimer: Task<Void, Never>?
+    private var restoreRetry: Task<Void, Never>?
+    private var restoreRetryAttempt = 0
     private var generation = UUID()
     private var needsAnotherPass = false
     private var ignoreBackoffOnNextPass = false
@@ -44,7 +47,8 @@ final class HikingActivityCloudSync: ObservableObject {
     func bind(_ context: HikingOSSContext?, recording: HikingRecordingSession, offlineOwner: Int64? = nil) {
         message = nil
         if let offlineSyncOwner {
-            try? self.recording?.store?.deactivateSyncOwner(offlineSyncOwner)
+            do { try self.recording?.store?.deactivateSyncOwner(offlineSyncOwner) }
+            catch { message = error.localizedDescription }
             self.offlineSyncOwner = nil
         }
         if let uploader {
@@ -53,6 +57,8 @@ final class HikingActivityCloudSync: ObservableObject {
         photoUploader?.stop()
         photoUploader = nil
         cancelWork()
+        pendingCount = 0
+        wifiOnly = false
         accountID = context?.accountID
         isEnabled = false
         uploader = nil
@@ -66,14 +72,15 @@ final class HikingActivityCloudSync: ObservableObject {
             if context != nil { message = "无法打开本机徒步记录。" }
             return
         }
-        store.setCloudVisibility(owner: context?.accountID ?? offlineOwner)
-        recording.reloadVisibleRecords()
+        recording.bindActivityOwner(context?.accountID ?? offlineOwner)
+        defer { updatePendingCount() }
         guard let context else {
             // Offline launch with a remembered owner may record now and transfer only
             // after authenticated rebinding. Never claim an unowned hike on login.
+            offlineSyncOwner = offlineOwner
             if let offlineOwner, preferences.bool(forKey: consentKey(offlineOwner)) {
-                try? store.activateSyncOwner(offlineOwner, includeExisting: false)
-                offlineSyncOwner = offlineOwner
+                do { try store.activateSyncOwner(offlineOwner, includeExisting: false) }
+                catch { message = error.localizedDescription }
             }
             return
         }
@@ -84,7 +91,10 @@ final class HikingActivityCloudSync: ObservableObject {
             sourceAccount: context.sourceAccount
         )
         self.uploader = uploader
-        uploader.awaitingCommit = { [weak self] in self?.scheduleCommitCheck() }
+        uploader.awaitingCommit = { [weak self, weak uploader] in
+            guard let self, self.uploader === uploader else { return }
+            self.scheduleCommitCheck()
+        }
         uploader.activityChanged = { [weak self, weak uploader] active in
             guard let self, self.uploader === uploader else { return }
             self.uploading = active
@@ -106,6 +116,15 @@ final class HikingActivityCloudSync: ObservableObject {
             }
         )
         retry()
+    }
+
+    private func updatePendingCount() {
+        guard let owner = accountID ?? offlineSyncOwner, let store = recording?.store else { return }
+        do {
+            let all = accountID == nil ? preferences.bool(forKey: consentKey(owner)) : isEnabled
+            let count = try store.pendingActivityCount(owner: owner, all: all)
+            if pendingCount != count { pendingCount = count }
+        } catch { message = error.localizedDescription }
     }
 
     func enable() {
@@ -240,6 +259,7 @@ final class HikingActivityCloudSync: ObservableObject {
     }
 
     private func requestSync(ignoreBackoff: Bool) {
+        updatePendingCount()
         objectWillChange.send()
         guard let host = accountID, let uploader, let restorer, let store = recording?.store else { return }
         if ignoreBackoff { commitCheckAttempt = 0 }
@@ -254,7 +274,7 @@ final class HikingActivityCloudSync: ObservableObject {
         let run = generation
         isWorking = true
         task = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, run == generation, accountID == host else { return }
             repeat {
                 let shouldIgnoreBackoff = ignoreBackoffOnNextPass
                 ignoreBackoffOnNextPass = false
@@ -267,29 +287,34 @@ final class HikingActivityCloudSync: ObservableObject {
                 }
                 guard !Task.isCancelled, run == generation, accountID == host else { return }
                 if retryID == nil {
+                    updatePendingCount()
                     await resumePublication?()
                     guard !Task.isCancelled, run == generation, accountID == host else { return }
                 }
                 // Once the upload and any authorized publication are committed,
                 // remote restoration can wait for the next foreground pass.
-                guard isEnabled, !HikingBackgroundPhotos.shared.hasBackgroundBudget else {
+                guard isEnabled, !HikingBackgroundPhotos.shared.hasBackgroundBudget,
+                      restoreRetry == nil || retryID != nil || shouldIgnoreBackoff else {
                     objectWillChange.send()
                     continue
                 }
                 do {
                     let restored = try await restorer.restore(retrying: retryID)
                     guard !Task.isCancelled, run == generation else { return }
+                    resetRestoreRetry()
                     recording?.reloadVisibleRecords()
                     if restored.pendingAcknowledgments > 0 { needsAnotherPass = true }
                     let conflicts = (try? recording?.store?.cloudRestoreConflicts(owner: host).count) ?? 0
                     message = conflicts > 0 ? "有 \(conflicts) 条活动需要核对。本机改动已保留。" : nil
                 } catch {
                     guard !Task.isCancelled, run == generation else { return }
+                    scheduleRestoreRetry(error)
                     message = error.localizedDescription
                 }
                 restoreFailures = (try? recording?.store?.restoreFailures(owner: host)) ?? restoreFailures
                 objectWillChange.send()
             } while needsAnotherPass
+            updatePendingCount()
             task = nil
             isWorking = false
             scheduleActivityRetry(owner: host, store: store)
@@ -310,7 +335,41 @@ final class HikingActivityCloudSync: ObservableObject {
         }
     }
 
+    private func resetRestoreRetry() {
+        restoreRetry?.cancel()
+        restoreRetry = nil
+        restoreRetryAttempt = 0
+    }
+
+    // Pull failures have no activity outbox row. Retry only transport/server
+    // failures, scoped to this binding, without overriding per-upload backoff.
+    private func scheduleRestoreRetry(_ error: Error) {
+        guard restoreRetry == nil else { return }
+        switch error {
+        case let api as HikingActivitySyncAPIError where api.status >= 500 || [408, 425, 429].contains(api.status):
+            break
+        case HikingOSSFileError.apiStatus(let status) where status >= 500 || [408, 425, 429].contains(status):
+            break
+        case let url as URLError where url.code != .cancelled:
+            break
+        case HikingOSSFileError.connectionInterrupted, HikingOSSFileError.retryAfter:
+            break
+        default: return
+        }
+        let delays = [5, 15, 45, 120, 300]
+        let delay = max(Double(delays[restoreRetryAttempt]), (error as? HikingOSSFileError)?.retryDelay ?? 0)
+        restoreRetryAttempt = min(restoreRetryAttempt + 1, delays.count - 1)
+        let run = generation
+        restoreRetry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, self.generation == run else { return }
+            self.restoreRetry = nil
+            self.wake()
+        }
+    }
+
     private func cancelWork() {
+        resetRestoreRetry()
         restoreFailures = []
         selectedRetry = nil
         uploading = []

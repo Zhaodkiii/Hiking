@@ -40,7 +40,21 @@ class OTPService:
         now = timezone.now()
         email = email.strip().lower()
 
+        # Resolve the same scoped identity (or legacy account) as verification
+        # before sending mail, including bans without expanded email entries.
+        owner = None
+        if scene == "login":
+            identities = SocialIdentity.objects.filter(bundle_id=IdentityScopeService.resolve(bundle_id))
+            owner = identities.filter(
+                provider=SocialIdentity.Provider.EMAIL, provider_uid=email,
+            ).values_list("user_id", flat=True).first()
+            if owner is None and not (device_id and identities.filter(
+                provider=SocialIdentity.Provider.DEVICE, provider_uid=device_id.strip(),
+            ).exists()):
+                owner = get_user_model().objects.filter(email__iexact=email).values_list("pk", flat=True).first()
+
         AccessControlService.check(
+            user_id=owner,
             email=email,
             provider=LoginAudit.LoginProvider.EMAIL_OTP,
             bundle_id=bundle_id or "",

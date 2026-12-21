@@ -14,6 +14,97 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         override func stopUpdatingLocation() {}
     }
 
+    @MainActor func testOfflineWithoutBackupOwnsDraftAcrossSignOutAndRelaunch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cloud = HikingActivityCloudSync(preferences: defaults)
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        cloud.bind(nil, recording: session, offlineOwner: 11)
+        session.start()
+        cloud.bind(nil, recording: session, offlineOwner: 11)
+        XCTAssertEqual(session.phase, .recording)
+        cloud.bind(nil, recording: session)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertNil(try session.store?.unfinished())
+        XCTAssertNil(session.finish())
+
+        let reopened = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        cloud.bind(nil, recording: reopened, offlineOwner: 22)
+        XCTAssertEqual(reopened.phase, .ready)
+        reopened.start()
+        XCTAssertEqual(reopened.phase, .recording)
+        let secondID = try XCTUnwrap(reopened.store?.unfinished()?.id)
+        cloud.bind(nil, recording: reopened, offlineOwner: 11)
+        XCTAssertEqual(reopened.phase, .paused)
+        XCTAssertNotEqual(try reopened.store?.unfinished()?.id, secondID)
+        XCTAssertTrue(reopened.consumeLaunchRecovery())
+        let record = try XCTUnwrap(reopened.finish())
+        let store = try XCTUnwrap(reopened.store)
+        XCTAssertNil(try store.syncActivityState(recordID: record.id))
+        XCTAssertEqual(cloud.pendingCount, 0)
+        cloud.bind(nil, recording: reopened, offlineOwner: 22)
+        XCTAssertTrue(reopened.records.isEmpty)
+        XCTAssertEqual(reopened.phase, .paused)
+        XCTAssertEqual(reopened.finish()?.id, secondID)
+        XCTAssertThrowsError(try reopened.review(for: record))
+        XCTAssertThrowsError(try reopened.saveReview(.init(rating: 3), for: record))
+        XCTAssertThrowsError(try store.claimActivityForSync(record.id, ownerID: 22))
+        XCTAssertThrowsError(try store.delete(record.id))
+        cloud.bind(nil, recording: reopened, offlineOwner: 11)
+        XCTAssertEqual(reopened.records.map(\.id), [record.id])
+    }
+
+    @MainActor func testUpgradeRecoversLegacySyncOwnerAndKeepsOneDraftPerAccount() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let legacy = HikingTrackHeader(activity: "旧草稿")
+        let guest = HikingTrackHeader(activity: "游客")
+        do {
+            let store = try HikingTrackStore(directory: directory)
+            try store.execute("DROP INDEX one_open_hike_per_owner")
+            try store.execute("CREATE UNIQUE INDEX one_open_hike ON hike ((1)) WHERE ended IS NULL")
+            try store.activateSyncOwner(23, includeExisting: false)
+            try store.save(legacy)
+        }
+        let store = try HikingTrackStore(directory: directory)
+        XCTAssertNil(try store.unfinished())
+        try store.save(guest)
+        XCTAssertThrowsError(try store.save(HikingTrackHeader(activity: "另一次游客记录")))
+        store.setCloudVisibility(owner: 23)
+        XCTAssertEqual(try store.unfinished()?.id, legacy.id)
+        XCTAssertThrowsError(try store.save(HikingTrackHeader(activity: "另一条记录")))
+        let reopened = try HikingTrackStore(directory: directory)
+        XCTAssertEqual(try reopened.unfinished()?.id, guest.id)
+        reopened.setCloudVisibility(owner: 23)
+        XCTAssertEqual(try reopened.unfinished()?.id, legacy.id)
+    }
+
+    @MainActor func testOfflinePendingCountTracksOnlyBoundAccount() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "hiking.activityCloudSync.enabled.11")
+        let cloud = HikingActivityCloudSync(preferences: defaults)
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        cloud.bind(nil, recording: session, offlineOwner: 11)
+        session.start()
+        XCTAssertEqual(cloud.pendingCount, 0)
+        _ = try XCTUnwrap(session.finish())
+        XCTAssertEqual(cloud.pendingCount, 1)
+        XCTAssertFalse(cloud.isWorking)
+        cloud.bind(nil, recording: session)
+        XCTAssertEqual(cloud.pendingCount, 0)
+        cloud.bind(nil, recording: session, offlineOwner: 22)
+        XCTAssertEqual(cloud.pendingCount, 0)
+        cloud.bind(nil, recording: session, offlineOwner: 11)
+        XCTAssertEqual(cloud.pendingCount, 1)
+    }
+
     @MainActor func testDrawerFollowsSuccessfulPhaseTransitions() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -88,13 +179,14 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         session.start()
         session.pause()
         let restored = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
-        XCTAssertEqual(restored.pauseReason, .user)
-        restored.store?.setCloudVisibility(owner: 43)
+        XCTAssertEqual(restored.phase, .ready)
+        restored.bindActivityOwner(43)
         XCTAssertFalse(restored.consumeLaunchRecovery())
         restored.resume()
-        XCTAssertEqual(restored.phase, .paused)
+        XCTAssertEqual(restored.phase, .ready)
         XCTAssertNil(restored.finish())
-        restored.store?.setCloudVisibility(owner: 42)
+        restored.bindActivityOwner(42)
+        XCTAssertEqual(restored.pauseReason, .user)
         XCTAssertTrue(restored.consumeLaunchRecovery())
         restored.dismissLaunchRecovery()
         XCTAssertFalse(restored.consumeLaunchRecovery())

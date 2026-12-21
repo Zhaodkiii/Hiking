@@ -26,12 +26,6 @@ enum SupportAPIResponseDecoder {
 
         guard wrapped.code == 0 else {
             let backendData: JSONValue? = (try? decoder.decode(BackendWrappedResponse<JSONValue>.self, from: response.data))?.data
-            SupportAuthSessionInvalidation.postIfNeeded(
-                statusCode: response.httpResponse.statusCode,
-                backendCode: wrapped.code,
-                message: wrapped.msg,
-                source: "SupportAPIResponseDecoder.decodeWrappedData"
-            )
             throw SupportNetworkError.http(
                 statusCode: response.httpResponse.statusCode,
                 backend: BackendError(code: wrapped.code, msg: wrapped.msg, data: backendData),

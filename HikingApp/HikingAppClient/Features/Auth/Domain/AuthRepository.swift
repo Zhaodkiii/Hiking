@@ -14,11 +14,18 @@ struct PhoneOTPRequestContext: Sendable {
     let expiresIn: Int
 }
 
+nonisolated enum SessionValidation: Sendable, Equatable {
+    case verified(UserSession)
+    case retry
+    case rejected(code: Int?, message: String)
+    case superseded
+}
+
 protocol AuthRepository: Sendable {
-    func restoreSession() async -> UserSession?
+    func validateSession() async -> SessionValidation
     func signInWithApple(payload: AppleSignInPayload) async throws -> UserSession
     func signInWithDevice() async throws -> UserSession
     func requestPhoneOTP(phoneNumber: String) async throws -> PhoneOTPRequestContext
     func signInWithPhoneOTP(phoneNumber: String, verificationCode: String, otpID: String) async throws -> UserSession
-    func signOut() async throws
+    func signOut(notifyServer: Bool) async throws
 }

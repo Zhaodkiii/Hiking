@@ -104,6 +104,8 @@ def _redact_chat_ai_body(value):
         "healthkit_raw_samples",
         "ticket",
         "access_token",
+        "refresh",
+        "access",
         "refresh_token",
     }
     if isinstance(value, dict):
@@ -137,6 +139,8 @@ def _redact_sensitive_auth_body(value):
         "identity_token",
         "nonce",
         "password",
+        "refresh",
+        "access",
         "refresh_token",
         "access_token",
         "token",

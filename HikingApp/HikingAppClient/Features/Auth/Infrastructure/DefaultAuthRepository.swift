@@ -32,88 +32,49 @@ final class DefaultAuthRepository: AuthRepository {
         self.logger = logger
     }
 
-    func restoreSession() async -> UserSession? {
-        guard let cachedSession = await snapshotStore.load() else {
-            await logMissingSnapshotWithTokenHint(context: "restoreSession")
-            return nil
-        }
+    /// Only the remote session endpoint can grant cloud access. A cached profile is never proof.
+    func validateSession() async -> SessionValidation {
+        let revision = await snapshotStore.revision
+        let provider = backend.tokenProvider()
+        let generation = await provider.sessionGeneration()
+        guard let cached = await snapshotStore.load() else { return .superseded }
 
         do {
-            _ = try await backend.tokenProvider().authorizationHeaderValue()
-            logger.info("会话恢复：认证令牌已就绪，开始拉取服务端最新 UserSession", module: .auth)
-        } catch let authError as AuthTokenProviderError {
-            switch authError {
-            case .refreshTemporarilyUnavailable:
-                logger.warning("会话恢复时 token 刷新暂不可用（降级保留会话）：\(authError.localizedDescription)", module: .auth)
-                return cachedSession
-            case .missingTokens, .invalidRefreshResponse:
-                logger.warning(
-                    "会话恢复：令牌刷新明确失败，清空本地会话 error=\(authError.localizedDescription)",
-                    module: .auth
-                )
-                await backend.tokenProvider().clearTokens()
-                backend.deviceCache.clearAuthenticatedDeviceState()
-                await snapshotStore.clear()
-                SupportAuthSessionInvalidation.postIfNeeded(
-                    statusCode: 401,
-                    backendCode: nil,
-                    message: "token_not_valid",
-                    source: "DefaultAuthRepository.restoreSession"
-                )
-                return nil
-            case .refreshFailed(let message, let code):
-                logger.warning(
-                    "会话恢复：令牌刷新明确失败，清空本地会话 msg=\(message)",
-                    module: .auth
-                )
-                await backend.tokenProvider().clearTokens()
-                backend.deviceCache.clearAuthenticatedDeviceState()
-                await snapshotStore.clear()
-                SupportAuthSessionInvalidation.postIfNeeded(
-                    statusCode: 401,
-                    backendCode: code,
-                    message: message,
-                    source: "DefaultAuthRepository.restoreSession"
-                )
-                return nil
-            }
-        } catch {
-            logger.warning("会话恢复时 token 预热失败（降级保留会话）：\(error.localizedDescription)", module: .auth)
-            return cachedSession
-        }
-
-        do {
+            _ = try await provider.authorizationHeaderValue(for: generation)
+            try Task.checkCancellation()
             let remote = try await backend.auth.fetchCurrentSession()
-            let latestSession = mergeCurrentSession(remote, into: cachedSession)
-            try await snapshotStore.save(latestSession)
-            if latestSession.isPro != cachedSession.isPro {
-                logger.info(
-                    "会话恢复：Pro 状态已更新 accountID=\(latestSession.accountID) cached=\(cachedSession.isPro) latest=\(latestSession.isPro)",
-                    module: .auth
-                )
+            guard !Task.isCancelled, await provider.sessionGeneration() == generation else { return .superseded }
+            guard Int64(remote.userId) == cached.accountID else {
+                // A new login commits its tokens before persisting its snapshot.
+                // A stale snapshot must never revoke that new account.
+                guard await provider.hasMatchingIdentity(for: cached.accountID) else { return .superseded }
+                throw AuthTokenProviderError.refreshFailed(message: "account_mismatch", code: nil)
             }
-            logger.info(
-                "会话恢复成功：已使用服务端最新 UserSession accountID=\(latestSession.accountID) isPro=\(latestSession.isPro)",
-                module: .auth
-            )
-            return latestSession
+            let updated = mergeCurrentSession(remote, into: cached)
+            guard try await snapshotStore.replace(updated, ifRevision: revision) else { return .superseded }
+            return .verified(updated)
         } catch {
-            if shouldSignOutOnSessionRefreshFailure(error) {
-                logger.warning(
-                    "会话恢复：服务端鉴权失效，清空本地会话 error=\(error.localizedDescription)",
-                    module: .auth
-                )
-                await backend.tokenProvider().clearTokens()
-                backend.deviceCache.clearAuthenticatedDeviceState()
-                await snapshotStore.clear()
-                return nil
+            guard !Task.isCancelled else { return .superseded }
+            let rejection: (Int?, String)
+            switch error {
+            case AuthTokenProviderError.missingTokens:
+                rejection = (nil, "missing_tokens")
+            case let AuthTokenProviderError.refreshFailed(message, code):
+                rejection = (code, message)
+            case let SupportNetworkError.http(status, backend, _)
+                where SupportAuthSessionInvalidation.shouldInvalidate(
+                    statusCode: status, backendCode: backend?.code, message: backend?.msg ?? ""
+                ):
+                rejection = (backend?.code, backend?.msg ?? "")
+            default:
+                // Transport, HTTP gateways and malformed responses do not revoke the login.
+                return .retry
             }
-
-            logger.warning(
-                "会话恢复：拉取最新 UserSession 失败，使用 SessionSnapshotStore 兜底 cachedIsPro=\(cachedSession.isPro) error=\(error.localizedDescription)",
-                module: .auth
-            )
-            return cachedSession
+            guard await snapshotStore.clear(ifRevision: revision) else { return .superseded }
+            if await provider.clearTokens(ifGeneration: generation) {
+                backend.deviceCache.clearAuthenticatedDeviceState()
+            }
+            return .rejected(code: rejection.0, message: rejection.1)
         }
     }
 
@@ -161,7 +122,7 @@ final class DefaultAuthRepository: AuthRepository {
             )
         }
         logger.info(
-            "认证仓储：Apple 登录远端上下文已返回 userId=\(context.userId) email=\(context.email ?? "-") isPro=\(context.isPro) isNewUser=\(context.isNewUser)",
+            "认证仓储：Apple 登录远端上下文已返回 userId=\(context.userId) isPro=\(context.isPro) isNewUser=\(context.isNewUser)",
             module: .auth
         )
 
@@ -269,7 +230,7 @@ final class DefaultAuthRepository: AuthRepository {
             deviceSecret: deviceSecret
         )
         logger.info(
-            "认证仓储：手机号 OTP 远端响应已返回 userId=\(result.userId) phone=\(result.phoneNumber) isPro=\(result.isPro ?? false) isNewUser=\(result.isNewUser ?? false)",
+            "认证仓储：手机号 OTP 远端响应已返回 userId=\(result.userId) isPro=\(result.isPro ?? false) isNewUser=\(result.isNewUser ?? false)",
             module: .auth
         )
 
@@ -299,16 +260,20 @@ final class DefaultAuthRepository: AuthRepository {
         return session
     }
 
-    func signOut() async throws {
-        logger.info("认证仓储：开始登出，将通知服务端并清除 Keychain token 与 SessionSnapshot", module: .auth)
-        do {
-            try await backend.auth.logout()
-        } catch {
-            logger.warning("认证仓储：服务端登出失败（继续清理本地会话）：\(error.localizedDescription)", module: .auth)
-        }
-        await backend.tokenProvider().clearTokens()
-        backend.deviceCache.clearAuthenticatedDeviceState()
+    func signOut(notifyServer: Bool) async throws {
+        logger.info("认证仓储：开始登出，清理当前设备会话", module: .auth)
+        let provider = backend.tokenProvider()
+        let generation = await provider.sessionGeneration()
+        // Persist local intent before waiting for the network, even when killed during logout.
         await snapshotStore.clear()
+        do {
+            if notifyServer { try await backend.auth.logout(generation: generation) }
+        } catch {
+            logger.warning("认证仓储：服务端登出失败，继续清理本地会话", module: .auth)
+        }
+        if await provider.clearTokens(ifGeneration: generation) {
+            backend.deviceCache.clearAuthenticatedDeviceState()
+        }
         logger.info("用户已登出（保留 lastLoggedInAccountID）", module: .auth)
     }
 
@@ -327,22 +292,6 @@ final class DefaultAuthRepository: AuthRepository {
                 module: .auth
             )
             return
-        }
-    }
-
-    /// 无 UserDefaults 会话但 Keychain 仍有 token 时打 warning，便于定位「能调鉴权 API 但解析不到 accountID」。
-    private func logMissingSnapshotWithTokenHint(context: String) async {
-        do {
-            _ = try await backend.tokenProvider().authorizationHeaderValue()
-            logger.warning(
-                "认证仓储：\(context) 无可用 SessionSnapshot，但 Keychain 中仍有 access token（鉴权与 accountID 可能分裂）",
-                module: .auth
-            )
-        } catch {
-            logger.debug(
-                "认证仓储：\(context) 无可用 SessionSnapshot，且无可用 access token",
-                module: .auth
-            )
         }
     }
 
@@ -393,35 +342,5 @@ final class DefaultAuthRepository: AuthRepository {
         default:
             return nil
         }
-    }
-
-    private func shouldSignOutOnSessionRefreshFailure(_ error: Error) -> Bool {
-        if let authError = error as? AuthTokenProviderError {
-            switch authError {
-            case .refreshFailed, .missingTokens, .invalidRefreshResponse:
-                return true
-            case .refreshTemporarilyUnavailable:
-                return false
-            }
-        }
-
-        if let networkError = error as? SupportNetworkError {
-            switch networkError {
-            case .refreshFailed:
-                return true
-            case .http(let statusCode, let backend, _):
-                let backendCode = backend?.code
-                let message = backend?.msg ?? ""
-                return SupportAuthSessionInvalidation.shouldInvalidate(
-                    statusCode: statusCode,
-                    backendCode: backendCode,
-                    message: message
-                )
-            case .cancelled, .transport, .invalidResponse, .decoding, .timeout:
-                return false
-            }
-        }
-
-        return false
     }
 }

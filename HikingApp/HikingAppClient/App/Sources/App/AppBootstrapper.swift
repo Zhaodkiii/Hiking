@@ -53,6 +53,7 @@ actor AppBootstrapper {
             phase: "bootstrapIfNeeded"
         )
 
+        guard !Task.isCancelled else { return }
         bootstrappedAccountIDs.insert(accountID)
         logger.info("Account \(accountID) bootstrap complete", module: .lifecycle)
     }
