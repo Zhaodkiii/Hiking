@@ -399,6 +399,10 @@ def mutate(team, user, body):
             "cancel_transfer",
         ),
     )
+    if body.get("expected_member_revision", room.member_revision) != room.member_revision:
+        fail("REVISION_CONFLICT", 409, current_revision=room.member_revision)
+    if body.get("expected_itinerary_revision", plan.itinerary_revision) != plan.itinerary_revision:
+        fail("ITINERARY_CHANGED", 409, current_revision=plan.itinerary_revision)
     if team.expires_at <= now():
         if action == "finish_activity":
             return

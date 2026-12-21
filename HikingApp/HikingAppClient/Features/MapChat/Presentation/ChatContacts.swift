@@ -3,204 +3,246 @@ import SwiftUI
 struct ChatContacts: View {
     @Environment(ChatRuntime.self) private var runtime
     @State private var friends = ChatPages<ChatFriend>()
-    @State private var incoming = ChatPages<ChatRequest>()
-    @State private var outgoing = ChatPages<ChatRequest>()
-    @State private var selection: ChatRoom?
-    @State private var removing: ChatFriend?
+    @State private var query = ""
+    @State private var selected: ChatRoom?
+    @State private var opening = false
     @State private var notice: String?
 
     var body: some View {
         List {
             NavigationLink { ChatMessageRequests() } label: {
-                Label("陌生人消息", systemImage: "tray")
+                Label("陌生人消息", systemImage: "tray").badge(runtime.requestUnread)
             }
             NavigationLink { ChatPrivacySettings() } label: {
                 Label("隐私与举报", systemImage: "hand.raised")
             }
-            requests("收到的申请", "incoming", incoming)
-            requests("发出的申请", "outgoing", outgoing)
-            Section("好友") {
-                if friends.items.isEmpty && !friends.loading {
-                    Text("点击群聊头像即可申请加好友").foregroundStyle(.secondary)
+            NavigationLink { ChatStoragePanel() } label: {
+                Label("存储空间", systemImage: "internaldrive")
+            }
+            Section {
+                if friends.items.isEmpty && !friends.loading && friends.errorMessage == nil {
+                    Text("互相关注后会自动成为好友").foregroundStyle(.secondary)
                 }
-                ForEach(friends.items) { person in
-                    Button {
-                        Task {
-                            do {
-                                selection = try await runtime.api.post("direct/", body: ChatDirectInput(contactId: person.id))
-                            } catch { notice = error.localizedDescription }
-                        }
-                    } label: {
-                        HStack {
+                ForEach(friends.items.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { person in
+                    HStack {
+                        NavigationLink { ChatProfilePage(contactID: person.id) } label: {
                             ChatPortrait(name: person.name, url: person.avatarUrl)
-                            Text(person.name).foregroundStyle(.primary)
-                            Spacer()
-                            Image(systemName: "bubble.left")
+                            Text(person.name)
                         }
-                    }
-                    .swipeActions(allowsFullSwipe: false) {
-                        Button("删除好友", role: .destructive) { removing = person }
+                        Button("私聊", systemImage: "message") {
+                            opening = true
+                            Task {
+                                defer { opening = false }
+                                do { selected = try await runtime.api.post("direct/", body: ChatDirectInput(contactId: person.id)) }
+                                catch { notice = error.localizedDescription }
+                            }
+                        }.buttonStyle(.borderless).labelStyle(.iconOnly).frame(width: 44, height: 44).disabled(opening)
                     }
                 }
                 ChatPageFooter(pages: friends) { await friends.load(runtime.api, "friends/", more: $0) }
-            }
+            } header: { Text("好友") } footer: { Text("取消关注后不再是好友，已经互相聊过仍可继续私聊。") }
         }
         .navigationTitle("联系人")
-        .navigationDestination(item: $selection) { room in HikingChatConversation(roomID: room.id) }
-        .task { await load() }.refreshable { await load() }
-        .confirmationDialog("删除好友后将恢复陌生人限制", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), titleVisibility: .visible, presenting: removing) { friend in
-            Button("删除「\(friend.name)」", role: .destructive) {
-                Task {
-                    do {
-                        let _: ChatAck = try await runtime.api.delete("friends/\(friend.id)/")
-                        await load()
-                    } catch { notice = error.localizedDescription }
-                }
-            }
-        }
+        .navigationDestination(item: $selected) { HikingChatConversation(roomID: $0.id) }
         .chatNotice($notice)
-    }
-
-    @ViewBuilder
-    private func requests(_ title: String, _ direction: String, _ pages: ChatPages<ChatRequest>) -> some View {
-        Section(title) {
-            ForEach(pages.items) { request in
-                HStack {
-                    Text(request.name)
-                    Spacer()
-                    if request.state == "pending" {
-                        if direction == "incoming" {
-                            Button("拒绝") { resolve(request, "reject") }.buttonStyle(.bordered)
-                            Button("接受") { resolve(request, "accept") }.buttonStyle(.borderedProminent)
-                        } else {
-                            Button("撤销") { resolve(request, "cancel") }.buttonStyle(.bordered)
-                        }
-                    } else {
-                        Text(["accepted": "已通过", "rejected": "已拒绝", "expired": "已过期",
-                              "cancelled": "已撤销"][request.state] ?? "已处理")
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            ChatPageFooter(pages: pages) {
-                await pages.load(runtime.api, "friend-requests/", query: ["direction": direction], more: $0)
-            }
-        }
-    }
-
-    private func resolve(_ request: ChatRequest, _ action: String) {
-        Task {
-            do {
-                let _: ChatRequest = try await runtime.api.post("friend-requests/\(request.id)/resolve/",
-                    body: ChatResolveFriendBody(action: action, expectedRevision: request.revision))
-            } catch { notice = error.localizedDescription }
-            await load()
-        }
-    }
-
-    private func load() async {
-        await friends.load(runtime.api, "friends/")
-        await incoming.load(runtime.api, "friend-requests/", query: ["direction": "incoming"])
-        await outgoing.load(runtime.api, "friend-requests/", query: ["direction": "outgoing"])
+        .searchable(text: $query, prompt: "搜索好友")
+        .task { await friends.load(runtime.api, "friends/") }
+        .refreshable { await friends.load(runtime.api, "friends/") }
     }
 }
 
-struct ChatMemberCard: View {
-    let room: ChatRoom
-    let author: ChatAuthor
-    let onDirect: (ChatRoom) -> Void
-    let onBlocked: () -> Void
+struct ChatStoragePanel: View {
+    var room: String?
     @Environment(ChatRuntime.self) private var runtime
-    @Environment(\.dismiss) private var dismiss
-    @State private var card: ChatCard?
-    @State private var notice: String?
-    @State private var confirming: String?
-    @State private var busy = false
-    @State private var requestID = UUID().uuidString
+    @State private var usage: ChatStorageUsage?
+    @State private var selection: String?
+    @State private var working = false
+    @State private var failure: String?
 
     var body: some View {
-        NavigationStack {
-            List {
-                HStack {
-                    ChatPortrait(name: author.name, url: author.avatarUrl, size: 52)
-                    Text(author.name).font(.headline)
+        Form {
+            Section {
+                if let usage {
+                    category("缩略图", usage.thumbnails, "thumb")
+                    category("大图", usage.pictures, "display")
+                    LabeledContent("待发送文件", value: size(usage.pending))
+                    Button("清理全部缓存 · " + size(usage.total), role: .destructive) { selection = "all" }
+                        .disabled(usage.total == 0)
                 }
-                if let card {
-                    if room.type != "direct", card.actions.contains("direct") {
-                        Button("发送私聊", systemImage: "bubble.left") { perform("direct", card) }
+                if working { ProgressView() }
+                if let failure {
+                    Button(failure + " · 重试") { Task { await update() } }
+                }
+            } footer: {
+                Text("不会删除聊天记录、草稿或待发送的文件。已清理的图片需要联网重新加载。")
+            }.disabled(working)
+            if room == nil {
+                Section("按会话管理") {
+                    ForEach(runtime.threads) { thread in
+                        NavigationLink(thread.title) { ChatStoragePanel(room: thread.id) }
                     }
-                    if card.actions.contains("request_friend") {
-                        Button("申请加为好友", systemImage: "person.badge.plus") { perform("request_friend", card) }
-                    }
-                    if card.actions.contains("block") {
-                        Button("屏蔽此人的消息", role: .destructive) { confirming = "block" }
-                    }
-                    if card.actions.contains("deny") {
-                        Button("拉黑此人", role: .destructive) { confirming = "deny" }
-                    }
-                } else if loadFailed {
-                    Button("重新加载资料", systemImage: "arrow.clockwise") { Task { await loadCard() } }
-                } else { ProgressView() }
-            }
-            .disabled(busy)
-            .interactiveDismissDisabled(busy)
-            .navigationTitle("成员资料").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("关闭") { dismiss() }.disabled(busy) }
-            .confirmationDialog("可在联系人隐私设置中解除", isPresented: Binding(
-                get: { confirming != nil }, set: { if !$0 { confirming = nil } }
-            ), titleVisibility: .visible, presenting: confirming) { action in
-                Button(action == "block" ? "确认屏蔽" : "确认拉黑", role: .destructive) {
-                    if let card { perform(action, card) }
                 }
             }
-            .task { await loadCard() }
-            .chatNotice($notice)
-        }.presentationDetents([.medium, .large])
+        }
+        .navigationTitle(room == nil ? "存储空间" : "会话存储空间")
+        .task { await update() }
+        .confirmationDialog("确认清理所选图片缓存？", isPresented: Binding(
+            get: { selection != nil }, set: { if !$0 { selection = nil } }
+        ), titleVisibility: .visible, presenting: selection) { key in
+            Button("确认清理", role: .destructive) { Task { await update(clear: key) } }
+        }
+    }
+    private func size(_ value: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+    }
+    private func category(_ title: String, _ bytes: Int64, _ key: String) -> some View {
+        Button { selection = key } label: {
+            LabeledContent(title, value: size(bytes))
+        }.disabled(bytes == 0).accessibilityHint("清理" + title)
+    }
+    private func update(clear: String? = nil) async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        do {
+            if let clear { try await runtime.clearCache(room: room, variant: clear == "all" ? nil : clear) }
+            usage = try await runtime.storageUsage(room: room)
+            failure = nil
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+/// Resolve the scoped identity inside the pushed destination. No contact data sheet.
+struct ChatProfilePage: View {
+    var room: ChatRoom?
+    var author: ChatAuthor?
+    var contactID: String?
+    var selectRoute: ((HikingPublishedRoute) -> Void)?
+    var onBlocked: (() -> Void)?
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.dismiss) private var dismiss
+    @State private var target: ChatCard?
+    @State private var selfProfile: MyHikingProfile?
+    @State private var direct: ChatRoom?
+    @State private var error: String?
+    @State private var notice: String?
+    @State private var confirm: String?
+    @State private var busy = false
+
+    var body: some View {
+        Group {
+            if let selfProfile {
+                ScrollView {
+                    HikerHeader(profile: selfProfile.profile, counts: selfProfile) { EmptyView() }
+                    if selfProfile.profile.isPublic {
+                        NavigationLink("查看公开主页") {
+                            HikingUserPage(api: runtime.destinationAPI, id: selfProfile.profile.publicId,
+                                           selectRoute: selectRoute, preview: selfProfile.profile)
+                        }
+                    }
+                }.ignoresSafeArea(edges: .top).navigationTitle("我的主页")
+            } else if let target, target.profileState == "public", let id = target.publicId {
+                HikingUserPage(api: runtime.destinationAPI, id: id, selectRoute: selectRoute,
+                               startChat: target.actions.contains("direct") ? { startChat() } : nil,
+                               relationChanged: { Task { try? await runtime.refreshThreads() } })
+            } else if let error {
+                ContentUnavailableView {
+                    Label("暂时无法查看主页", systemImage: "person.crop.circle.badge.exclamationmark")
+                } description: { Text(error) } actions: {
+                    Button("重新加载") { Task { await resolve() } }
+                }
+            } else if let target {
+                ContentUnavailableView {
+                    Label("主页暂不可见", systemImage: "lock")
+                } actions: {
+                    if target.actions.contains("direct") { Button("私聊") { startChat() } }
+                }
+            } else { ProgressView("正在打开主页") }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .toolbar {
+            if let target, target.actions.contains("deny") || target.actions.contains("block") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("更多", systemImage: "ellipsis") {
+                        if target.actions.contains("block"), room != nil {
+                            Button("屏蔽此人的消息", role: .destructive) { confirm = "block" }
+                        }
+                        if target.actions.contains("deny") {
+                            Button("拉黑此人", role: .destructive) { confirm = "deny" }
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(busy)
+        .confirmationDialog(confirm == "direct" ? "放弃未发送的图片并进入私聊？" : "可在联系人隐私设置中解除",
+                            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+                            titleVisibility: .visible, presenting: confirm) { action in
+            Button(action == "direct" ? "放弃图片并继续" : action == "block" ? "确认屏蔽" : "确认拉黑",
+                   role: .destructive) { perform(action) }
+            Button("取消", role: .cancel) {}
+        }
+        .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id) }
+        .task { await resolve() }
+        .chatNotice($notice)
     }
 
-    @State private var loadFailed = false
-
-    private func loadCard() async {
-        loadFailed = false
+    private func resolve() async {
         do {
-            let response: ChatCard = try await runtime.api.get("rooms/\(room.id)/authors/\(author.id)/card/")
-            guard response.author.id == author.id, runtime.activeRoom?.id == room.id else { throw ChatFailure.stale }
-            card = response
+            let card: ChatCard
+            if let room, let author {
+                card = try await runtime.api.get("rooms/\(room.id)/authors/\(author.id)/card/")
+                if let resolved = card.author, resolved.id != author.id { throw ChatFailure.stale }
+            } else if let contactID {
+                card = try await runtime.api.get("contacts/\(contactID)/profile/")
+            } else { throw ChatFailure.stale }
+            try Task.checkCancellation()
+            if card.profileState == "self" {
+                let data: MyHikingProfile = try await runtime.destinationAPI.profileData("me/profile/")
+                try Task.checkCancellation()
+                selfProfile = data
+            }
+            target = card
+            error = nil
         } catch {
-            if !Task.isCancelled { notice = error.localizedDescription; loadFailed = true }
+            if !Task.isCancelled { target = nil; selfProfile = nil; self.error = error.localizedDescription }
         }
     }
 
-    private func perform(_ action: String, _ card: ChatCard) {
+    private func startChat() {
+        if room?.type == "direct" { dismiss(); return }
+        if let room, let image = runtime.imageDraft(for: room.id), image.phase != .sending {
+            confirm = "direct"
+        } else { perform("direct") }
+    }
+
+    private func perform(_ action: String) {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
-                switch action {
-                case "direct":
-                    let target: ChatRoom = try await runtime.api.post("direct/",
-                        body: ChatDirectInput(contactToken: card.contactToken))
-                    guard runtime.activeRoom?.id == room.id, target.type == "direct" else { throw ChatFailure.stale }
-                    onDirect(target)
-                    dismiss()
-                case "request_friend":
-                    let _: ChatRequest = try await runtime.api.post("friend-requests/",
-                        body: ChatRequestFriendBody(contactToken: card.contactToken, clientRequestId: requestID))
-                    notice = "已发送好友申请"
-                    self.card?.actions.removeAll { $0 == action }
-                default:
-                    if action == "block" {
+                if let date = ChatDate.parse(target?.expiresAt), date.timeIntervalSinceNow < 10 { await resolve() }
+                guard let target, target.actions.contains(action) else { throw ChatFailure.stale }
+                let token = target.contactId == nil ? target.contactToken : nil
+                if action == "direct" {
+                    let result: ChatRoom = try await runtime.api.post("direct/",
+                        body: ChatDirectInput(contactId: target.contactId, contactToken: token))
+                    guard result.type == "direct" else { throw ChatFailure.protocolMismatch }
+                    if let room { runtime.removeImage(in: room.id) }
+                    direct = result
+                } else {
+                    if action == "block", let room, let author {
                         let _: ChatRelation = try await runtime.api.post("me/blocks/",
                             body: ChatCreateBlocksBody(roomId: room.id, publicAuthorId: author.id))
-                    } else {
+                    } else if action == "deny" {
                         let _: ChatRelation = try await runtime.api.post("me/denies/",
-                            body: ChatCreateDeniesBody(contactToken: card.contactToken))
-                    }
-                    onBlocked()
+                            body: ChatCreateDeniesBody(contactId: target.contactId, contactToken: token))
+                    } else { throw ChatFailure.stale }
+                    onBlocked?()
                     dismiss()
+                    try? await runtime.refreshThreads()
                 }
             } catch { notice = error.localizedDescription }
         }

@@ -179,10 +179,11 @@ struct SupportMainCoordinatorView: View {
                 }
             }
                 .background { tabSearch }
-                .onChange(of: selectedTab) { searchingHome = false }
+                .onChange(of: selectedTab) { searchingHome = false; inbox.searching = false }
+                .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
                 .toolbar { tabToolbar }
                 .navigationTitle(selectedTab.title)
-                .navigationBarTitleDisplayMode(selectedTab == .messages ? .large : .inline)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbarVisibility(selectedTab.title.isEmpty ? .hidden : .visible, for: .navigationBar)
                 .navigationDestination(for: HomeRoute.self) { item in
                     homeDetail(item)
@@ -194,6 +195,9 @@ struct SupportMainCoordinatorView: View {
                     case .contacts: ChatContacts()
                     case .discovery: ChatRoomDiscovery()
                     case .requests: ChatMessageRequests()
+                    case .notices:
+                        HikingPlanNoticesView(api: destinationAPI, onStart: planningActions.start, onSignIn: handleAccountEntryTap)
+                    case .outings: OutingInboxView(api: destinationAPI)
                     }
                 }
                 .navigationDestination(for: HikingLibraryPreview.self) { preview in
@@ -309,6 +313,13 @@ struct SupportMainCoordinatorView: View {
         .environment(\.hikingActivityCloudSync, hikingCloud)
         .environment(importInbox)
         .environment(\.destinationAPI, destinationAPI)
+        .overlay {
+            if scenePhase != .active && (selectedTab == .messages || chatRuntime.activeRoom != nil) {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                    .overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary))
+                    .accessibilityLabel("聊天内容已隐藏")
+            }
+        }
         .environment(chatRuntime)
         .environmentObject(recordingSession)
         .environment(\.placeOpenRecording, { showsRecording = true })
@@ -321,9 +332,10 @@ struct SupportMainCoordinatorView: View {
                 chatRuntime.stop(logout: true)
                 chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))
             }
-            if scenePhase == .active, cloudReady, account != nil {
-                await chatRuntime.start()
-            } else if scenePhase == .background || !cloudReady {
+            if scenePhase == .active, account != nil {
+                // A restored formal account may read unexpired local data while launch validation is offline.
+                await chatRuntime.start(localOnly: !cloudReady)
+            } else if scenePhase == .background {
                 chatRuntime.stop()
             }
         }
@@ -518,16 +530,17 @@ struct SupportMainCoordinatorView: View {
     @ViewBuilder private var tabSearch: some View {
         if selectedTab == .recording && showsLibrary {
             Color.clear.searchable(text: $librarySearch, prompt: "搜索线路")
-        } else if showsInbox {
-            Color.clear.searchable(text: $inbox.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索会话")
+        } else if showsInbox && inbox.searching {
+            Color.clear.searchable(text: $inbox.search, isPresented: $inbox.searching, prompt: "搜索会话")
+                .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
         } else if selectedTab == .management && allowedToManage {
             Color.clear.searchable(text: $management.query, prompt: "目的地或别名")
         }
     }
 
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
-        if showsInbox {
-            ToolbarItem(placement: .topBarTrailing) { ChatInboxMenu(controls: inbox) }
+        if showsInbox && !inbox.searching {
+            ChatInboxToolbar(inbox: inbox)
         } else if selectedTab == .management && allowedToManage {
             DestinationManagementToolbar(api: destinationAPI, capabilities: adminCapabilities, controls: management)
         }
@@ -558,9 +571,10 @@ struct SupportMainCoordinatorView: View {
 
             Tab("消息", systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
                 HikingMessagesView(controls: inbox, planning: planningActions, signIn: handleAccountEntryTap)
+                    .toolbarVisibility(inbox.searching ? .hidden : .visible, for: .tabBar)
                     .id(session?.accountID)
             }
-            .badge(chatRuntime.badge)
+            .badge(chatRuntime.badge > 0 ? Text(chatRuntime.badge > 99 ? "99+" : String(chatRuntime.badge)) : nil)
 
             if allowedToManage {
                 Tab("地点管理", systemImage: "map", value: SupportRootTab.management) {

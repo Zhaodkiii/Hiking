@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>徒步 · 消息与对话 · iOS 实测</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f6;--ink:#132023;--hint:#536568;--green:#006955;--rule:#14252626}
+@media(prefers-color-scheme:dark){:root{--bg:#111516;--ink:#ecf3f4;--hint:#b0c1c5;--green:#7bdcc4;--rule:#ffffff33}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);margin:auto;max-width:1340px;padding:clamp(18px,5vw,70px);font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+header,footer{padding:18px 0;border-bottom:1px solid var(--rule)}
+footer{border-top:1px solid var(--rule);border-bottom:0;margin:48px 0}
+small{color:var(--green);font-weight:650;letter-spacing:.1em}
+h1{font-size:clamp(32px,5vw,54px);letter-spacing:-.04em;margin:8px 0 0}
+p,footer{color:var(--hint);font-size:15px}
+nav{display:flex;gap:24px;flex-wrap:wrap;margin-top:24px}
+a{color:var(--green);text-underline-offset:5px}
+section{margin-top:44px}h2{font-size:23px;margin:0 0 20px}
+.grid{display:grid;gap:clamp(18px,3vw,40px);grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+figure{margin:0;max-width:400px}
+figure>a{display:block;border-radius:20px;overflow:hidden;box-shadow:0 8px 22px #10252812,0 0 0 1px var(--rule);cursor:zoom-in}
+figure a:focus-visible{outline:3px solid var(--green);outline-offset:5px}
+img{display:block;width:100%}
+figcaption{margin-top:18px;font-size:17px;font-weight:600}
+figcaption p{margin:4px 0 10px;font-size:14px;font-weight:400}
+
+button{font:inherit;font-size:14px;color:var(--green);border:1px solid var(--rule);padding:6px 12px;border-radius:24px;background:var(--bg);cursor:pointer}
+dialog{background:var(--bg);color:var(--ink);border:none;border-radius:18px;width:min(95vw,1480px);padding:22px;max-height:93dvh}
+dialog::backdrop{background:#0009}dialog h2{margin-bottom:4px}dialog form{float:right}dialog a{display:block}
+.pair{display:grid;grid-template-columns:1fr 3fr;gap:18px;align-items:start}
+.pair img{max-height:64dvh;object-fit:contain;object-position:top;margin-top:10px}
+@media(max-width:650px){.pair{grid-template-columns:1fr}.pair img{max-height:48vh}}
+</style>
+<header><small>徒步　/　HK-18K　 V1.3</small>
+<h1>消息与对话</h1>
+<p>iOS 模拟器 · 11 张应用截图　点按任意画面查看原图</p>
+<nav><a href="../../设计原型/消息与对话/index.html">全部原型</a><a href="#dm">私聊与消息</a><a href="#group">地点与队伍</a><a href="#me">好友与设置</a></nav></header>
+<main>
+<section id="dm"><h2>01　私聊与消息</h2><div class="grid">
+<figure><a href="inbox.png"><img src="inbox.png" style="height:auto" width="1206" height="2622" alt="消息列表界面"></a><figcaption>消息列表<p>筛选、搜索、服务消息和会话摘要。</p><button data-proto="../../设计原型/消息与对话/01-消息首页.png" data-title="S01　首页有各类会话" data-rule="默认紧凑标题，置顶在前，最新可见内容排序，底栏只算主列表非静音。边界情况包括无封面仍能识别类型。">对照 S01 原型</button></figcaption></figure>
+<figure><a href="waiting.png"><img src="waiting.png" style="height:auto" width="1206" height="2622" alt="等待对方回复界面"></a><figcaption>等待对方回复<p>发出三条消息后，输入区展示等待提示。</p><button data-proto="../../设计原型/消息与对话/12-陌生人保护.png" data-title="S46　等待回复" data-rule="甲禁止第 4 条，乙仍有普通回复框。边界情况包括无申请好友、无倒计时。">对照 S46 原型</button></figcaption></figure>
+<figure><a href="direct.png"><img src="direct.png" style="height:auto" width="1206" height="2622" alt="收到回复界面"></a><figcaption>收到回复<p>对方回应后，在当前会话继续发送。</p><button data-proto="../../设计原型/消息与对话/12-陌生人保护.png" data-title="S48　已对话非好友" data-rule="两边正常投递，不显示好友，不再限累计数。边界情况包括取关也保留已回复事实。">对照 S48 原型</button></figcaption></figure>
+<figure><a href="history.png"><img src="history.png" style="height:auto" width="1206" height="2622" alt="聊天记录界面"></a><figcaption>聊天记录<p>在当前会话内查看消息和筛选条件。</p><button data-proto="../../设计原型/消息与对话/21-地点群详情.png" data-title="S84　历史组合搜索" data-rule="按时区分日，进入上下文。边界情况包括无权限清除缓存。">对照 S84 原型</button></figcaption></figure>
+</div></section>
+<section id="group"><h2>02　地点与队伍</h2><div class="grid">
+<figure><a href="team.png"><img src="team.png" style="height:auto" width="1206" height="2622" alt="队伍对话 · 深色模式界面"></a><figcaption>队伍对话 · 深色模式<p>查看群消息、成员和地图入口。</p><button data-proto="../../设计原型/消息与对话/08-群聊与私聊.png" data-title="S30　队伍群聊" data-rule="成员数与权限一致，集合点按能力打开。边界情况包括无线路隐藏发点。">对照 S30 原型</button></figcaption></figure>
+<figure><a href="team-details.png"><img src="team-details.png" style="height:auto" width="1206" height="2622" alt="队伍详情界面"></a><figcaption>队伍详情<p>从对话查看路线与队伍信息。</p><button data-proto="../../设计原型/消息与对话/22-队伍详情.png" data-title="S85　队伍详情" data-rule="同 plan 的路线、人数、共享与群聊。边界情况包括普通计划不展示统一队伍管理。">对照 S85 原型</button></figcaption></figure>
+<figure><a href="place-details.png"><img src="place-details.png" style="height:auto" width="1206" height="2622" alt="地点详情界面"></a><figcaption>地点详情<p>地点封面缺失时的默认展示。</p><button data-proto="../../设计原型/消息与对话/21-地点群详情.png" data-title="S81　地点群详情" data-rule="关注、地图、地点、历史、公开徒友、提醒独立。边界情况包括无公开人员不列匿名用户。">对照 S81 原型</button></figcaption></figure>
+</div></section>
+<section id="me"><h2>03　好友与设置</h2><div class="grid">
+<figure><a href="profile.png"><img src="profile.png" style="height:auto" width="1206" height="2622" alt="个人主页界面"></a><figcaption>个人主页<p>从对话头像直接进入已有主页。</p><button data-proto="../../设计原型/消息与对话/23-用户主页直达.png" data-title="S90　主页线路" data-rule="展示可见线路与真实关注状态。边界情况包括无来源授权不得凭 ID 新建私聊。">对照 S90 原型</button></figcaption></figure>
+<figure><a href="contacts.png"><img src="contacts.png" style="height:auto" width="1206" height="2622" alt="好友列表界面"></a><figcaption>好友列表<p>两人互相关注后自动出现在列表中。</p><button data-proto="../../设计原型/消息与对话/07-通知与邀请.png" data-title="S27　互关好友" data-rule="仅展示互相关注，姓名去主页，消息键进私聊。边界情况包括无申请、审批或删除好友动作。">对照 S27 原型</button></figcaption></figure>
+<figure><a href="privacy.png"><img src="privacy.png" style="height:auto" width="1206" height="2622" alt="聊天隐私界面"></a><figcaption>聊天隐私<p>管理消息接收与隐私选项。</p></figcaption></figure>
+<figure><a href="storage.png"><img src="storage.png" style="height:auto" width="1206" height="2622" alt="存储管理界面"></a><figcaption>存储管理<p>查看当前账号的本地空间占用。</p></figcaption></figure>
+</div></section>
+</main>
+<dialog aria-labelledby="state">
+<form method="dialog"><button>关闭</button></form>
+<h2 id="state"></h2><p id="rule"></p>
+<div class="pair"><a>iOS 运行画面<img alt="运行截图"></a><a>原型所在组 · 旧图中的好友申请已取消<img alt="原型布局"></a></div>
+<p>点按图片可查看原图。运行画面展示相关页面，验收条件以 V1.3 文档为准。</p>
+</dialog>
+<script>
+const panel=document.querySelector('dialog');
+for (const item of document.querySelectorAll('[data-proto]')) {
+ item.addEventListener('click',()=>{
+  panel.querySelector('#state').textContent=item.dataset.title;
+  panel.querySelector('#rule').textContent=item.dataset.rule;
+  const paths=[item.closest('figure').querySelector('a').href,item.dataset.proto];
+  panel.querySelectorAll('a').forEach((link,i)=>{link.href=paths[i];link.querySelector('img').src=paths[i]});
+  panel.showModal();
+  panel.scrollTop=0;
+ });
+}
+</script><footer>使用隔离的本地 Django 服务与测试账号。截图来自独立导航容器中的 SwiftUI 页面，未包含主应用的全局标签栏。<br><a href="#top">返回顶部 ↑</a></footer></html>

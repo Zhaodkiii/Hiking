@@ -47,8 +47,14 @@ def announcements_data(plan):
 def record_event(plan, kind, recipient_ids, *, subject_uuid=None):
     # Both the event and its in-app delivery live in the same transaction as
     # the plan mutation. Network push may consume these rows separately.
+    from map_chat.core import notify_user
+    recipients = set(recipient_ids) - {None}
     PlanNotification.objects.bulk_create([
         PlanNotification(plan=plan, recipient_id=recipient_id, kind=kind,
                          subject=str(subject_uuid or ""), plan_revision=plan.revision)
-        for recipient_id in set(recipient_ids) if recipient_id is not None
+        for recipient_id in recipients
     ], ignore_conflicts=True)
+    from map_chat.journal import collect
+    with collect():
+        for uid in recipients:
+            notify_user(uid, "services.changed", kind="plan")

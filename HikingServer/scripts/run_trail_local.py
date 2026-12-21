@@ -102,6 +102,9 @@ def seed(directory, port, as_leader, recruiting=False):
             provider=SocialIdentity.Provider.EMAIL,
             provider_uid=f"{user.username}@example.invalid",
         )
+    from hiking_routes.models import HikingProfile
+    for member in (a, b, c, guide):
+        HikingProfile.objects.update_or_create(user=member, defaults={"nickname": member.first_name})
     d = Destination.objects.create(
         name="武功山", region_code="CN", center_lon=114.14, center_lat=27.45, status="published"
     )
@@ -175,6 +178,8 @@ def seed(directory, port, as_leader, recruiting=False):
     )
     join(team.plan, other)
     join(team.plan, c)
+    from hiking_plans.extras_models import PlanNotification
+    PlanNotification.objects.create(recipient=a, plan=team.plan, kind="updated", plan_revision=team.plan.revision)
     room = Room.objects.get(plan=team.plan)
     for u, msg in [(b, "我在观景台"), (c, "马上到"), (b, "在岔路等你")]:
         post(u, f"rooms/{room.uuid}/messages/", dict(kind="text", client_message_id=str(uuid4()), body=msg))

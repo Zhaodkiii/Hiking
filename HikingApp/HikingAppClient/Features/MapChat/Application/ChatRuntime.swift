@@ -2,10 +2,70 @@ import Foundation
 import Observation
 import UIKit
 import Network
+import OSLog
 
 @MainActor @Observable
 final class ChatRuntime {
+    // Intentionally static labels only. Never attach search terms, IDs, text or signed URLs.
+    private let performance = OSSignposter(subsystem: "cn.zhaodk.DreamHua", category: "MapChat")
     let thumbnails = ChatThumbnailBatch()
+    private(set) var services: ChatServices?
+    private(set) var requestUnread = 0
+    private(set) var hasMoreThreads = false
+    var offline: Bool { imageOffline }
+    @ObservationIgnored private var localInbox: LocalInbox?
+    @ObservationIgnored private var threadLimit = 30
+    @ObservationIgnored private var roomLoad: (id: String, token: UUID, task: Task<Void, Error>)?
+    @ObservationIgnored private var anchors = [String: String]()
+    @ObservationIgnored private var anchorOffsets = [String: Double]()
+    @ObservationIgnored private var accessExpires = Date.distantPast
+    @ObservationIgnored private var mediaEpoch = UUID()
+    @ObservationIgnored var mediaRequests: [String:Task<Data, Error>] = [:]
+    @ObservationIgnored private var inboxDirty = false
+    @ObservationIgnored private var refreshAccess: Task<Void, Never>?
+
+    func cacheBytes() async throws -> Int64 { try await store().cacheBytes() }
+    func storageUsage(room: String? = nil) async throws -> ChatStorageUsage {
+        try await store().usage(room: room)
+    }
+    func clearCache(room: String? = nil, variant: String? = nil) async throws {
+        cancelMedia()
+        try await store().clearCache(room: room, variant: variant)
+    }
+    private func cancelMedia() {
+        mediaEpoch = UUID()
+        mediaRequests.values.forEach { $0.cancel() }
+        mediaRequests.removeAll()
+    }
+
+    func mediaData(key: String, loader: @escaping @MainActor () async throws -> Data) async throws -> Data {
+        if let request = mediaRequests[key] {
+            performance.emitEvent("media_coalesced")
+            let epoch = mediaEpoch
+            let value = try await request.value
+            guard epoch == mediaEpoch else { throw CancellationError() }
+            return value
+        }
+        let epoch = mediaEpoch
+        let request = Task { try await loader() }
+        mediaRequests[key] = request
+        defer { if epoch == mediaEpoch { mediaRequests[key] = nil } }
+        let data = try await request.value
+        guard mediaEpoch == epoch else { throw CancellationError() }
+        return data
+    }
+
+    func anchor(for room: String) -> String? { anchors[room] }
+    func anchorOffset(for room: String) -> Double { anchorOffsets[room] ?? 0 }
+    func saveAnchor(room: String, messageID: String?, offset: Double = 0) {
+        guard !retired, offset.isFinite, anchors[room] != messageID || anchorOffsets[room] != offset else { return }
+        anchors[room] = messageID
+        anchorOffsets[room] = offset
+        Task {
+            guard anchors[room] == messageID, anchorOffsets[room] == offset else { return }
+            try? await store().saveAnchor(room, messageID: messageID, offset: offset)
+        }
+    }
     let api: ChatAPI
     let destinationAPI: DestinationAPI
     @ObservationIgnored weak var recordingTeam: TrailTeamSession?
@@ -36,7 +96,12 @@ final class ChatRuntime {
     var imageDrafts: [String: ChatImageDraft] = [:]
     var imagePreviews: [String: UIImage] = [:]
     @ObservationIgnored private var expiredImages = Set<String>()
-    @ObservationIgnored var imageOffline = false
+    private var localOnly = false
+    var transportOffline = false
+    var imageOffline: Bool {
+        get { transportOffline || localOnly }
+        set { transportOffline = newValue }
+    }
     @ObservationIgnored var uploadImage: ChatImageUpload = ChatMediaTransfer.put(_:media:bytes:progress:)
     @ObservationIgnored let imageMonitor = NWPathMonitor()
     var lastError: String?
@@ -44,10 +109,13 @@ final class ChatRuntime {
     private var drafts: [String: String] = [:]
 
     @ObservationIgnored private var database: ChatStore?
+    @ObservationIgnored private var opening: Task<ChatStore, Error>?
+    private static var erasures: [URL: (UUID, Task<Void, Never>)] = [:]
     @ObservationIgnored private var cursor: String?
-    @ObservationIgnored private var hasLocalHistory = false
+    private(set) var hasLocalHistory = false
+    private(set) var hasLocalThreads = false
     @ObservationIgnored private var after: Int64 = 0
-    @ObservationIgnored private var limit = 100
+    @ObservationIgnored private var limit = 50
     @ObservationIgnored private var foreground = false
     @ObservationIgnored private weak var publicShare: ChatPublicShare?
     @ObservationIgnored private var releaseTime: UIBackgroundTaskIdentifier = .invalid
@@ -148,12 +216,47 @@ final class ChatRuntime {
         }
     }
 
-    func store() throws -> ChatStore {
+    func store() async throws -> ChatStore {
         guard let account = destinationAPI.accountID, !retired else { throw DestinationAPIError.signIn }
         if let database { return database }
-        let instance = try ChatStore(directory: ChatDatabase.root(server: destinationAPI.baseURL, account: account))
+        if opening == nil {
+            let path = ChatDatabase.root(server: destinationAPI.baseURL, account: account)
+            let cleanup = Self.erasures[path]?.1
+            opening = Task.detached(priority: .userInitiated) {
+                await cleanup?.value
+                return try ChatStore(directory: path)
+            }
+        }
+        guard let opening else { throw ChatFailure.storage }
+        defer { self.opening = nil }
+        let instance = try await opening.value
+        guard !retired else { throw CancellationError() }
         database = instance
         return instance
+    }
+
+    private func retireStore() {
+        retired = true
+        guard let account = destinationAPI.accountID else { return }
+        let path = ChatDatabase.root(server: destinationAPI.baseURL, account: account)
+        let previous = database
+        let initializing = opening
+        let token = UUID()
+        let earlier = Self.erasures[path]?.1
+        database = nil
+        opening = nil
+        let cleanup = Task {
+            await earlier?.value
+            if let previous {
+                await previous.erase()
+            } else if let initializing, let opened = try? await initializing.value {
+                await opened.erase()
+            } else {
+                await Task.detached { ChatDatabase.removeAccount(at: path) }.value
+            }
+            if Self.erasures[path]?.0 == token { Self.erasures[path] = nil }
+        }
+        Self.erasures[path] = (token,cleanup)
     }
 
     func retryService() async {
@@ -161,20 +264,57 @@ final class ChatRuntime {
         api.availability.epoch = UUID()
         api.availability.disabled = false
         disabled = false
-        await start()
+        await start(localOnly: localOnly)
     }
 
-    func start() async {
+    func connectivityRestored() async {
+        guard foreground, !imageOffline, !retired, !disabled else { return }
+        connect()
+        try? await refreshThreads()
+        if activeRoom != nil { await pull() }
+        await resumeJobs()
+        try? await flushReads()
+    }
+
+    func start(localOnly: Bool = false) async {
         guard !disabled else { return }
         guard !retired, destinationAPI.accountID != nil else { return }
-        guard !foreground else { return }
+        let changed = self.localOnly != localOnly
+        self.localOnly = localOnly
+        api.availability.localOnly = localOnly
+        if foreground {
+            guard changed else { return }
+            if localOnly {
+                feedGeneration = UUID()
+                socket?.stop()
+                socket = nil
+                connected = false
+            } else {
+                await connectivityRestored()
+            }
+            return
+        }
         foreground = true
         let epoch = generation
-        await flushAvatarStops()
+        if let local = try? await store().inbox(limit: threadLimit), epoch == generation {
+            show(local)
+        }
         guard epoch == generation else { return }
-        let expired = try? await store().prune()
-        guard epoch == generation else { return }
-        expiredImages.formUnion(expired ?? [])
+        if let room = backgroundRoom {
+            backgroundRoom = nil
+            Task { [weak self] in
+                guard let self, generation == epoch else { return }
+                do { try await open(room: room) }
+                catch { if epoch == generation { lastError = error.localizedDescription } }
+            }
+        }
+        Task { [weak self] in
+            guard let self, epoch == generation else { return }
+            await flushAvatarStops()
+            guard epoch == generation else { return }
+            let expired = try? await store().prune()
+            if epoch == generation { expiredImages.formUnion(expired ?? []) }
+        }
         try? await refreshThreads()
         guard epoch == generation else { return }
         connect()
@@ -184,21 +324,27 @@ final class ChatRuntime {
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
                 guard let self, generation == epoch else { return }
                 tick += 1
-                if !connected || tick.isMultiple(of: 5) {
-                    await pull()
-                    try? await refreshThreads()
-                    try? await flushReads()
+                if let activeRoom {
+                    if accessExpires <= Date() {
+                        do { try await open(room: activeRoom) }
+                        catch { lastError = "联网后可继续查看" }
+                    } else if messages.contains(where: { message in
+                        guard message.publishSeq != "0", let expiry = try? ChatWire.date(message.expiresAt) else { return false }
+                        return expiry <= Date()
+                    }) { try? await publish(activeRoom) }
                 }
-                if let activeRoom { try? await publish(activeRoom) }
-                await resumeJobs()
+                let interval = hasMoreThreads || threads.count > 50 ? 10 : 50
+                if !imageOffline {
+                    if !connected { await pull() }
+                    if !connected || tick.isMultiple(of: interval) { try? await refreshThreads() }
+                    if tick.isMultiple(of: 5) {
+                        await resumeJobs()
+                        try? await flushReads()
+                    }
+                }
             }
         }
-        if let room = backgroundRoom {
-            backgroundRoom = nil
-            do { try await open(room: room) }
-            catch { if epoch == generation { lastError = error.localizedDescription } }
-        }
-        guard epoch == generation else { return }
+        guard epoch == generation, !imageOffline else { return }
         await resumeJobs()
         try? await flushReads()
     }
@@ -223,6 +369,7 @@ final class ChatRuntime {
         resetRoom()
         maintenance?.cancel()
         maintenance = nil
+        feedGeneration = UUID()
         socket?.stop()
         socket = nil
         connected = false
@@ -230,6 +377,16 @@ final class ChatRuntime {
         workers = [:]
         workerRooms = [:]
         threads = []
+        requestUnread = 0
+        services = nil
+        hasMoreThreads = false
+        hasLocalThreads = false
+        localInbox = nil
+        threadLimit = 30
+        anchors.removeAll()
+        anchorOffsets.removeAll()
+        inboxDirty = false
+        if let database { Task { await database.purgeMemory() } }
         lastError = nil
         flushingReads = false
         drafts = [:]
@@ -240,10 +397,7 @@ final class ChatRuntime {
             avatarRetry = nil
             backgroundRoom = nil
             draftVersions = [:]
-            let previous = try? store()
-            retired = true
-            database = nil
-            Task { await previous?.erase() }
+            retireStore()
         }
     }
 
@@ -251,41 +405,114 @@ final class ChatRuntime {
         guard !disabled else { throw ChatFailure.disabled }
         if let refreshingInbox { return try await refreshingInbox.value }
         if ifStale, let lastInboxSync, Date().timeIntervalSince(lastInboxSync) < 3 { return }
+        try await runInbox(more: false)
+    }
+
+    func loadMoreThreads() async throws {
+        if let refreshingInbox { try await refreshingInbox.value }
+        guard hasMoreThreads, refreshingInbox == nil else { return }
+        threadLimit += 30
+        try await runInbox(more: true)
+    }
+
+    private func runInbox(more: Bool) async throws {
         let epoch = generation
-        let task = Task { try await self.loadThreads() }
+        let task = Task { @MainActor in
+            var pageOnly = more
+            repeat {
+                inboxDirty = false
+                try await loadThreads(more: pageOnly)
+                pageOnly = false
+            } while inboxDirty && generation == epoch
+        }
         refreshingInbox = task
         defer { if epoch == generation { refreshingInbox = nil } }
         try await task.value
         if epoch == generation { lastInboxSync = Date() }
     }
 
-    private func loadThreads() async throws {
+    private func show(_ local: LocalInbox) {
+        localInbox = local
+        if threads != local.threads { threads = local.threads }
+        badge = local.counters?.badge ?? 0
+        requestUnread = local.counters?.requestUnread ?? 0
+        services = local.services
+        hasMoreThreads = local.more || local.bootstrap != nil
+        hasLocalThreads = local.more
+        for (id,text) in local.drafts where drafts[id] == nil { drafts[id] = text }
+    }
+
+    private func loadThreads(more: Bool) async throws {
+        let span = performance.beginInterval("inbox_sync", id: performance.makeSignpostID())
+        defer { performance.endInterval("inbox_sync", span) }
         try Task.checkCancellation()
         guard !retired else { throw DestinationAPIError.signIn }
         let epoch = generation
         let request = UUID()
         inboxRequest = request
-        let store = try store()
-        var next: String?
-        var result = [ChatThread]()
-        var seen = Set<String>()
-        var cursors = Set<String>()
-        repeat {
-            let page: ChatInbox = try await api.get("inbox/", query: ["folder": "main", "limit": "50", "cursor": next])
+        let store = try await store()
+        if localInbox == nil || (more && localInbox?.more == true) {
+            let local = try await store.inbox(limit: threadLimit)
             guard epoch == generation, inboxRequest == request else { return }
-            for item in page.items where seen.insert(item.id).inserted {
-                result.append(item)
-                if drafts[item.id] == nil {
-                    let text = try await store.draft(item.id)
-                    guard epoch == generation, inboxRequest == request else { return }
-                    if drafts[item.id] == nil { drafts[item.id] = text }
+            show(local)
+            if more { return }
+        }
+        guard !imageOffline else { return }
+        var initial = localInbox?.token == nil
+        var stream = initial || more ? "bootstrap" : "delta"
+        var cursor = more ? localInbox?.bootstrap : localInbox?.delta
+        var seen = Set<String>()
+        var retried = false
+        repeat {
+            let page: ChatInboxSync
+            do {
+                page = try await api.syncInbox(mode: cursor == nil ? stream : "continue",
+                    token: cursor == nil && !initial ? localInbox?.token : nil, cursor: cursor)
+            } catch DestinationAPIError.http(410, _) where !retried {
+                guard epoch == generation, inboxRequest == request else { return }
+                stream = "bootstrap"
+                cursor = nil
+                initial = true
+                retried = true
+                continue
+            }
+            guard epoch == generation, inboxRequest == request else { return }
+            try Task.checkCancellation()
+            if let next = page.nextCursor, next == cursor || !seen.insert(next).inserted { throw ChatFailure.protocolMismatch }
+            for removal in page.removals where removal.reason == "revoked" {
+                hideRevoked(removal.roomId)
+            }
+            var revalidate: ChatRoom?
+            if let room = activeRoom {
+                let relevant = page.invalidations.filter {
+                    $0.scope == "all" || $0.targetId == room.id ||
+                    ($0.scope == "relationship" && $0.targetId == nil && room.type == "direct")
+                }
+                if relevant.contains(where: { $0.action == "drop" }) {
+                    close()
+                } else if !relevant.isEmpty || page.upserts.contains(where: {
+                    $0.id == room.id && ($0.visibilityRevision != room.visibilityRevision ||
+                        (room.type == "team" && $0.membershipEpoch != nil && $0.membershipEpoch != room.team?.membershipEpoch))
+                }) {
+                    revalidate = room
+                }
+                if page.invalidations.contains(where: { $0.scope == "media" }) {
+                    cancelMedia()
+                    invalidateArchive()
                 }
             }
-            badge = page.badge
-            next = page.nextCursor
-            if let next, !cursors.insert(next).inserted { throw ChatFailure.protocolMismatch }
-        } while next != nil
-        threads = result
+            if !initial, page.state == "unchanged", page.nextToken == localInbox?.token,
+               page.upserts.isEmpty, page.removals.isEmpty, page.invalidations.isEmpty,
+               page.counters == nil, page.services == nil, !page.hasMore, cursor == nil,
+               let verified = localInbox?.verifiedAt, Date().timeIntervalSince(verified) < 600,
+               localInbox?.counters != nil { return }
+            let local = try await store.apply(page, stream: stream, initial: initial, limit: threadLimit)
+            guard epoch == generation, inboxRequest == request else { return }
+            show(local)
+            if let revalidate { await refreshRoom(revalidate) }
+            cursor = page.nextCursor
+            if stream == "bootstrap" || !page.hasMore { break }
+        } while true
     }
 
     func draft(for roomID: String) -> String { drafts[roomID] ?? "" }
@@ -305,8 +532,12 @@ final class ChatRuntime {
     private func resetRoom() {
         publicShare?.stop()
         publicShare = nil
+        refreshAccess?.cancel()
+        refreshAccess = nil
+        roomLoad?.task.cancel()
+        roomLoad = nil
+        cancelMedia()
         roomGeneration = UUID()
-        feedGeneration = UUID()
         timelineRequest = UUID()
         activeRoom = nil
         messages = []
@@ -315,7 +546,7 @@ final class ChatRuntime {
         imagePreviews = [:]
         cursor = nil
         after = 0
-        limit = 100
+        limit = 50
         hasEarlier = false
         hasLocalHistory = false
         pulling = false
@@ -334,26 +565,60 @@ final class ChatRuntime {
     }
 
     func open(roomID: String) async throws {
+        if let loading = roomLoad, loading.id == roomID { return try await loading.task.value }
+        if activeRoom?.id == roomID && accessExpires > Date() { return }
         resetRoom()
         let token = roomGeneration
-        let store = try store()
+        let task = Task { try await enter(roomID: roomID, token: token) }
+        roomLoad = (roomID,token,task)
+        defer { if token == roomGeneration { roomLoad = nil } }
+        try await task.value
+    }
+
+    private func enter(roomID: String, token: UUID) async throws {
+        let span = performance.beginInterval("thread_open", id: performance.makeSignpostID())
+        defer { performance.endInterval("thread_open", span) }
+        let store = try await store()
         do {
-            let current: ChatRoom = try await api.get("rooms/\(roomID)/")
+            let current: ChatRoom
+            if let cached = try await store.room(roomID) {
+                performance.emitEvent("room_local_hit")
+                current = cached
+            } else {
+                guard !imageOffline else { throw URLError(.notConnectedToInternet) }
+                current = try await api.get("rooms/\(roomID)/")
+                guard roomGeneration == token else { throw CancellationError() }
+                guard current.id == roomID, current.capabilities.contains("read") else { throw ChatFailure.permission }
+                if try await store.renew(current) == false {
+                    guard roomGeneration == token else { throw CancellationError() }
+                    performance.emitEvent("room_history_fetch")
+                    let first: ChatHistory = try await api.get("rooms/\(roomID)/messages/", query: ["limit": "30"])
+                    guard roomGeneration == token else { throw CancellationError() }
+                    try await store.history(first, in: current)
+                }
+            }
+            let saved = try await store.draft(roomID)
+            let anchor = try await store.anchor(roomID)
+            let restoredLimit = try await store.restoreLimit(roomID, anchor: anchor?.id)
             guard roomGeneration == token else { throw CancellationError() }
-            guard current.id == roomID, current.capabilities.contains("read") else { throw ChatFailure.permission }
-            let first: ChatHistory = try await api.get("rooms/\(roomID)/messages/", query: ["limit": "50"])
-            guard roomGeneration == token else { throw CancellationError() }
-            try await store.history(first, in: current)
-            let saved = try await store.draft(current.id)
-            guard roomGeneration == token else { throw CancellationError() }
-            if drafts[current.id] == nil { drafts[current.id] = saved }
+            if drafts[roomID] == nil { drafts[roomID] = saved }
+            anchors[roomID] = anchor?.id
+            anchorOffsets[roomID] = anchor?.offset
+            limit = restoredLimit
             activeRoom = current
-            await restoreImage(in: current)
-            guard roomGeneration == token else { throw CancellationError() }
-            if expiredImages.remove(current.id) != nil { lastError = "图片已过期，请重新选图。" }
+            accessExpires = try current.readValidUntil.map(ChatWire.date)
+                ?? Date().addingTimeInterval(current.type == "destination" ? 86400 : 7200)
             try await publish(current)
             guard roomGeneration == token else { throw CancellationError() }
             connect()
+            if let target = current.eventWatermark.flatMap(Int64.init), target > after, !imageOffline {
+                Task {
+                    guard roomGeneration == token, after < target else { return }
+                    await pull()
+                }
+            }
+            await restoreImage(in: current)
+            if expiredImages.remove(current.id) != nil { lastError = "图片已过期，请重新选图。" }
         } catch {
             if roomGeneration == token {
                 if isRevocation(error) { await invalidate(roomID) }
@@ -363,15 +628,29 @@ final class ChatRuntime {
         }
     }
 
+    private func resync(_ room: ChatRoom) async {
+        guard room.id == activeRoom?.id else { return }
+        resetRoom()
+        let token = roomGeneration
+        do {
+            try await store().resetCoverage(room.id)
+            guard token == roomGeneration else { return }
+            try await open(roomID: room.id)
+        } catch { lastError = error.localizedDescription }
+    }
+
     func publish(_ room: ChatRoom) async throws {
+        let span = performance.beginInterval("timeline_projection", id: performance.makeSignpostID())
+        defer { performance.endInterval("timeline_projection", span) }
         guard activeRoom?.id == room.id else { return }
         let request = UUID()
         timelineRequest = request
         let snapshot = try await store().timeline(room, limit: limit)
         guard timelineRequest == request, activeRoom?.id == room.id else { return }
-        messages = snapshot.messages
-        pending = snapshot.pending
-        imagePreviews = snapshot.previews.compactMapValues { UIImage(data: $0) }
+        if messages != snapshot.messages { messages = snapshot.messages }
+        if pending != snapshot.pending { pending = snapshot.pending }
+        imagePreviews = imagePreviews.filter { snapshot.previews[$0.key] != nil }
+        for (id, bytes) in snapshot.previews where imagePreviews[id] == nil { imagePreviews[id] = UIImage(data: bytes) }
         after = snapshot.after
         cursor = snapshot.cursor
         hasLocalHistory = snapshot.hasLocalHistory
@@ -393,7 +672,10 @@ final class ChatRuntime {
         let token = roomGeneration
         let authors = Dictionary(messages.suffix(150).compactMap { $0.author }.map { ($0.id, $0) },
                                  uniquingKeysWith: { _, latest in latest })
-        let ids = authors.keys.sorted()
+        let ids = authors.values.filter {
+            guard let stamp = $0.avatarExpiresAt, let expiry = try? ChatWire.date(stamp) else { return true }
+            return $0.avatarUrl == nil || expiry.timeIntervalSinceNow < 30
+        }.map(\.id).sorted()
         for start in stride(from: 0, to: ids.count, by: 50) {
             let query = PortraitQuery(authorIds: Array(ids.dropFirst(start).prefix(50)))
             guard let page: PortraitPage = try? await api.post("rooms/\(room.id)/avatar-links/", body: query),
@@ -411,24 +693,33 @@ final class ChatRuntime {
     }
 
     func loadEarlier() async throws {
+        let span = performance.beginInterval("thread_earlier", id: performance.makeSignpostID())
+        defer { performance.endInterval("thread_earlier", span) }
         guard let room = activeRoom, !loadingEarlier, hasEarlier else { return }
         let token = roomGeneration
         loadingEarlier = true
         defer { if token == roomGeneration { loadingEarlier = false } }
         if hasLocalHistory {
-            limit += 50
+            limit += 30
             try await publish(room)
             return
         }
         guard let cursor else { return }
         do {
-            let page: ChatHistory = try await api.get("rooms/\(room.id)/messages/", query: ["cursor": cursor, "limit": "50"])
+            let page: ChatHistory
+            do {
+                page = try await api.get("rooms/\(room.id)/messages/", query: ["cursor": cursor, "limit": "30"])
+            } catch DestinationAPIError.http(410, _) {
+                guard let before = try await store().before(room.id) else { throw ChatFailure.stale }
+                page = try await api.get("rooms/\(room.id)/messages/", query: ["before_seq": before, "limit": "30"])
+            }
             guard token == roomGeneration else { return }
             try await store().history(page, in: room, earlier: true)
             guard token == roomGeneration else { return }
             limit += page.items.count
             try await publish(room)
         } catch {
+            if case DestinationAPIError.http(410, _) = error { throw ChatFailure.stale }
             if token == roomGeneration, isRevocation(error) { await invalidate(room.id) }
             throw error
         }
@@ -438,20 +729,21 @@ final class ChatRuntime {
         guard let room = activeRoom, let last = messages.last(where: { $0.publishSeq != "0" }) else { return }
         let seq = try ChatWire.sequence(last.publishSeq)
         if let thread = threads.first(where: { $0.id == room.id }), (Int64(thread.lastReadSeq) ?? 0) >= seq { return }
+        guard acknowledgedRead < seq else { return }
         try await store().markRead(seq, room: room.id)
         try await flushReads()
     }
 
     private func flushReads() async throws {
-        guard !flushingReads else { return }
+        guard !flushingReads, !imageOffline else { return }
         let epoch = generation
         flushingReads = true
         defer { if generation == epoch { flushingReads = false } }
-        let store = try store()
-        for (room, seq) in try await store.reads() {
+        let store = try await store()
+        for (room, seq, requestID) in try await store.reads() {
             guard epoch == generation else { return }
             let value: ChatThread
-            do { value = try await api.patch("rooms/\(room)/me/", body: ChatSetThreadBody(readThrough: seq)) }
+            do { value = try await api.patch("rooms/\(room)/me/", body: ChatSetThreadBody(readThrough: seq), key: requestID) }
             catch {
                 if epoch == generation, isRevocation(error) { await invalidate(room); continue }
                 throw error
@@ -476,16 +768,23 @@ final class ChatRuntime {
         }
     }
 
-    func invalidate(_ id: String) async {
+    private func hideRevoked(_ id: String) {
         recordingTeam?.accessRevoked(roomID: id)
         removeImage(in: id)
         if activeRoom?.id == id { close() }
         if backgroundRoom?.id == id { backgroundRoom = nil }
-        inboxRequest = UUID()
+        if roomLoad?.id == id { resetRoom() }
+        anchors[id] = nil
+        anchorOffsets[id] = nil
         for (key, room) in workerRooms where room == id { workers[key]?.cancel() }
         draftVersions[id] = nil
         drafts[id] = nil
         threads.removeAll { $0.id == id }
+    }
+
+    func invalidate(_ id: String) async {
+        inboxRequest = UUID()
+        hideRevoked(id)
         try? await store().forget(id)
     }
 
@@ -497,34 +796,45 @@ final class ChatRuntime {
     }
 
     private func pull() async {
+        let span = performance.beginInterval("thread_delta", id: performance.makeSignpostID())
+        defer { performance.endInterval("thread_delta", span) }
         guard let room = activeRoom else { return }
         guard !pulling else { needsPull = true; return }
         let token = roomGeneration
         pulling = true
         defer { if roomGeneration == token { pulling = false } }
         do {
-            let store = try store()
+            let store = try await store()
             var start = after
+            var through: String?
             repeat {
                 needsPull = false
                 let page: ChatEvents = try await api.get("rooms/\(room.id)/events/", query: [
-                    "after": String(start), "visibility_revision": String(room.visibilityRevision), "limit": "200"
+                    "after": String(start), "through": through, "visibility_revision": String(room.visibilityRevision), "limit": "200"
                 ])
                 guard roomGeneration == token else { return }
+                if through == nil { through = page.watermark }
+                if page.scannedThrough == String(start), page.events.isEmpty, !page.hasMore { return }
                 try await store.events(page, in: room, after: start)
                 guard roomGeneration == token else { return }
                 if page.events.contains(where: { ["message.updated", "message.removed", "message.location_removed"].contains($0.kind) }) {
                     invalidateArchive()
                 }
                 start = try ChatWire.sequence(page.scannedThrough)
-                try await publish(room)
-                if !page.hasMore && !needsPull { break }
+                if page.events.isEmpty {
+                    after = start
+                    socket?.after = String(start)
+                } else { try await publish(room) }
+                if !page.hasMore {
+                    through = nil
+                    if !needsPull { break }
+                }
             } while roomGeneration == token
         } catch {
             guard roomGeneration == token else { return }
             switch error {
             case ChatFailure.stale, DestinationAPIError.http(409, _), DestinationAPIError.http(410, _):
-                try? await open(room: room)
+                await resync(room)
             default:
                 if isRevocation(error) { await invalidate(room.id) }
             }
@@ -537,8 +847,11 @@ final class ChatRuntime {
     }
 
     private func connect() {
-        guard foreground else { return }
-        socket?.stop()
+        guard foreground, !imageOffline else { return }
+        if let socket {
+            socket.select(activeRoom, after: String(after))
+            return
+        }
         connected = false
         let feed = UUID()
         feedGeneration = feed
@@ -550,6 +863,32 @@ final class ChatRuntime {
         }
     }
 
+    private func refreshRoom(_ room: ChatRoom) async {
+        if let refreshAccess { return await refreshAccess.value }
+        let token = roomGeneration
+        let task = Task { @MainActor in
+            do {
+                let current: ChatRoom = try await api.get("rooms/\(room.id)/")
+                guard roomGeneration == token, current.id == room.id else { return }
+                guard current.capabilities.contains("read") else { throw ChatFailure.permission }
+                if current.visibilityRevision != room.visibilityRevision ||
+                    current.team?.membershipEpoch != room.team?.membershipEpoch {
+                    await resync(current)
+                } else {
+                    activeRoom = current
+                    if !current.chatAllowsSend || !current.capabilities.contains("image") { removeImage(in: current.id) }
+                    try await store().updateAccess(current)
+                    if let expiry = current.readValidUntil { accessExpires = try ChatWire.date(expiry) }
+                }
+            } catch {
+                if roomGeneration == token, isRevocation(error) { await invalidate(room.id) }
+            }
+        }
+        refreshAccess = task
+        defer { if roomGeneration == token { refreshAccess = nil } }
+        await task.value
+    }
+
     private func handle(_ frame: ChatFrame) async {
         let room = activeRoom
         switch frame.type {
@@ -557,13 +896,16 @@ final class ChatRuntime {
             connected = true
             await flushAvatarStops()
             try? await refreshThreads(ifStale: true)
+            await resumeJobs()
+            try? await flushReads()
         case "disconnected": connected = false
         case "subscribed", "room.event", "pong":
             guard let room, frame.roomId == room.id else { return }
-            if let revision = frame.visibilityRevision, revision != room.visibilityRevision { try? await open(room: room) }
+            if let revision = frame.visibilityRevision, revision != room.visibilityRevision { await resync(room) }
             else if let seq = frame.event?.seq, let number = Int64(seq), number <= after { return }
-            else if frame.type != "pong" || frame.watermark != String(after) { await pull() }
-        case "inbox.changed", "friend.requested":
+            else if frame.watermark != String(after) { await pull() }
+        case "inbox.changed", "services.changed":
+            inboxDirty = true
             updateRevision += 1
             try? await refreshThreads()
         case "receipt.changed": await resumeJobs()
@@ -573,20 +915,9 @@ final class ChatRuntime {
         case "quota.changed", "relationship.changed", "room.changed":
             updateRevision += 1
             guard let room, frame.roomId == nil || frame.roomId == room.id else { return }
-            let token = roomGeneration
-            do {
-                let current: ChatRoom = try await api.get("rooms/\(room.id)/")
-                guard roomGeneration == token, current.id == room.id else { return }
-                if current.visibilityRevision != room.visibilityRevision { try await open(room: current) }
-                else {
-                    activeRoom = current
-                    if !current.chatAllowsSend || !current.capabilities.contains("image") { removeImage(in: current.id) }
-                }
-            } catch {
-                if roomGeneration == token && isRevocation(error) { await invalidate(room.id) }
-            }
+            await refreshRoom(room)
         case "resync_required":
-            if let room, frame.roomId == nil || frame.roomId == room.id { try? await open(room: room) }
+            if let room, frame.roomId == nil || frame.roomId == room.id { await resync(room) }
         case "presence.changed", "avatar.changed":
             updateRevision += 1
         default: break

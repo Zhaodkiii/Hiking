@@ -9,16 +9,15 @@ class Pair(models.Model):
     uuid = models.UUIDField(unique=True, default=uuid4)
     user_low = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     user_high = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    friend_state = models.CharField(max_length=16, default="none")
-    friend_since = models.DateTimeField(null=True)
+    dialogue_opened_at = models.DateTimeField(null=True)
     revision = models.BigIntegerField(default=1)
 
     class Meta:
         db_table = "map_chat_pair"
         unique_together = [["user_low", "user_high"]]
         indexes = [
-            models.Index(fields=["user_high", "friend_state", "id"]),
-            models.Index(fields=["user_low", "friend_state", "id"]),
+            models.Index(fields=["user_high", "id"], name="im_pair_high_id"),
+            models.Index(fields=["user_low", "id"], name="im_pair_low_id"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -107,6 +106,7 @@ class Inbox(models.Model):
     last_read_seq = models.BigIntegerField(default=0)
     hidden_until_seq = models.BigIntegerField(null=True)
     muted = models.BooleanField(default=False)
+    mute_preference = models.CharField(max_length=8, default="default")
     pinned = models.BooleanField(default=False)
     followed = models.BooleanField(default=False)
     folder = models.CharField(max_length=16)
@@ -363,6 +363,7 @@ class DmQuota(models.Model):
     pair = models.ForeignKey("Pair", on_delete=models.CASCADE, related_name="+")
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     used = models.SmallIntegerField(default=0)
+    sent_ordinary = models.BooleanField(default=False)
     reserved = models.SmallIntegerField(default=0)
     version = models.BigIntegerField(default=1)
 
@@ -392,39 +393,10 @@ class DmReservation(models.Model):
         ]
 
 
-class FriendRequest(models.Model):
-    uuid = models.UUIDField(unique=True, default=uuid4)
-    pair = models.ForeignKey("Pair", on_delete=models.CASCADE, related_name="+")
-    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    request_id = models.UUIDField()
-    state = models.CharField(max_length=16)
-    revision = models.BigIntegerField(default=1)
-    created_at = models.DateTimeField(default=now)
-    expires_at = models.DateTimeField()
-    resolved_at = models.DateTimeField(null=True)
-    pending_pair = models.GeneratedField(
-        expression=models.Case(models.When(state="pending", then=models.F("pair_id")), default=None),
-        output_field=models.BigIntegerField(),
-        db_persist=True,
-        unique=True,
-        null=True,
-    )
-
-    class Meta:
-        db_table = "map_chat_friend_request"
-        unique_together = [["sender", "request_id"]]
-        indexes = [
-            models.Index(fields=["recipient", "state", "id"]),
-            models.Index(fields=["sender", "state", "id"]),
-        ]
-
-
 class Preferences(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     visibility_revision = models.BigIntegerField(default=1)
     allow_stranger_dm = models.BooleanField(default=True)
-    allow_requests = models.BooleanField(default=True)
     revision = models.BigIntegerField(default=1)
     location_cutoff = models.DateTimeField(null=True)
 
@@ -579,3 +551,36 @@ class TrailRequest(models.Model):
 
     class Meta:
         unique_together = [["team", "user"]]
+
+
+class AccountInboxClock(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE, related_name="+")
+    revision = models.PositiveBigIntegerField(default=0)
+    min_retained = models.PositiveBigIntegerField(default=0)
+    counter_rev = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        db_table = "map_chat_inbox_clock"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(min_retained__lte=models.F("revision")),
+                name="im_clock_retention_valid",
+            ),
+        ]
+
+
+class InboxChange(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+", db_index=False)
+    revision = models.PositiveBigIntegerField()
+    ordinal = models.PositiveIntegerField()
+    kind = models.CharField(max_length=16)
+    object_id = models.UUIDField(null=True)
+    op = models.CharField(max_length=16)
+    created_at = models.DateTimeField(default=now)
+
+    class Meta:
+        db_table = "map_chat_inbox_change"
+        constraints = [
+            models.UniqueConstraint(fields=["user","revision","ordinal"],name="im_unique_inbox_change"),
+        ]
+        indexes = [models.Index(fields=["created_at","id"],name="im_change_expiry")]

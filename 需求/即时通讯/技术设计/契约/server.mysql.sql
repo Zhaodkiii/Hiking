@@ -4,9 +4,9 @@
 SET NAMES utf8mb4;
 CREATE TABLE map_chat_pair (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, uuid CHAR(32) NOT NULL UNIQUE,
- user_low_id BIGINT NOT NULL, user_high_id BIGINT NOT NULL, friend_state VARCHAR(16) NOT NULL DEFAULT 'none',
- friend_since DATETIME(6), revision BIGINT NOT NULL DEFAULT 1, UNIQUE(user_low_id,user_high_id),
- CHECK(user_low_id<user_high_id), INDEX(user_high_id,friend_state,id),INDEX(user_low_id,friend_state,id)
+ user_low_id BIGINT NOT NULL, user_high_id BIGINT NOT NULL,
+ dialogue_opened_at DATETIME(6), revision BIGINT NOT NULL DEFAULT 1, UNIQUE(user_low_id,user_high_id),
+ CHECK(user_low_id<user_high_id), INDEX(user_high_id,id),INDEX(user_low_id,id)
 ) ENGINE=InnoDB;
 CREATE TABLE map_chat_room (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, uuid CHAR(32) NOT NULL UNIQUE,
@@ -36,6 +36,7 @@ CREATE TABLE map_chat_team_member (
 CREATE TABLE map_chat_inbox (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, room_id BIGINT NOT NULL,
  last_read_seq BIGINT NOT NULL DEFAULT 0, hidden_until_seq BIGINT, muted BOOLEAN NOT NULL,
+ mute_preference VARCHAR(8) NOT NULL DEFAULT 'default',
  pinned BOOLEAN NOT NULL, followed BOOLEAN NOT NULL, folder VARCHAR(16) NOT NULL,
  revision BIGINT NOT NULL, updated_at DATETIME(6) NOT NULL, UNIQUE(user_id,room_id),
  INDEX(user_id,folder,pinned,updated_at,id), FOREIGN KEY(room_id) REFERENCES map_chat_room(id)
@@ -115,7 +116,7 @@ CREATE TABLE map_chat_reaction (
 ) ENGINE=InnoDB;
 CREATE TABLE map_chat_dm_quota (
  id BIGINT AUTO_INCREMENT PRIMARY KEY,pair_id BIGINT NOT NULL,sender_id BIGINT NOT NULL,used SMALLINT NOT NULL DEFAULT 0,
- reserved SMALLINT NOT NULL DEFAULT 0,version BIGINT NOT NULL DEFAULT 1,UNIQUE(pair_id,sender_id),
+ sent_ordinary BOOLEAN NOT NULL DEFAULT FALSE, reserved SMALLINT NOT NULL DEFAULT 0,version BIGINT NOT NULL DEFAULT 1,UNIQUE(pair_id,sender_id),
  CHECK(used>=0 AND reserved>=0 AND used+reserved<=3), FOREIGN KEY(pair_id) REFERENCES map_chat_pair(id)
 ) ENGINE=InnoDB;
 CREATE TABLE map_chat_dm_reservation (
@@ -124,17 +125,19 @@ CREATE TABLE map_chat_dm_reservation (
  FOREIGN KEY(message_id) REFERENCES map_chat_message(id),FOREIGN KEY(pair_id,sender_id) REFERENCES map_chat_dm_quota(pair_id,sender_id),
  INDEX(pair_id,sender_id,state)
 ) ENGINE=InnoDB;
-CREATE TABLE map_chat_friend_request (
- id BIGINT AUTO_INCREMENT PRIMARY KEY,uuid CHAR(32) NOT NULL UNIQUE,pair_id BIGINT NOT NULL,sender_id BIGINT NOT NULL,
- recipient_id BIGINT NOT NULL,request_id CHAR(32) NOT NULL,state VARCHAR(16) NOT NULL,revision BIGINT NOT NULL,
- created_at DATETIME(6) NOT NULL,expires_at DATETIME(6) NOT NULL,resolved_at DATETIME(6),
- pending_pair BIGINT GENERATED ALWAYS AS (CASE WHEN state='pending' THEN pair_id ELSE NULL END) STORED,
- UNIQUE(pending_pair),UNIQUE(sender_id,request_id),INDEX(recipient_id,state,id),INDEX(sender_id,state,id),
- FOREIGN KEY(pair_id) REFERENCES map_chat_pair(id)
+CREATE TABLE map_chat_inbox_clock (
+ user_id BIGINT PRIMARY KEY, revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ min_retained BIGINT UNSIGNED NOT NULL DEFAULT 0, counter_rev BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ CHECK(min_retained<=revision)
+) ENGINE=InnoDB;
+CREATE TABLE map_chat_inbox_change (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, revision BIGINT UNSIGNED NOT NULL,
+ ordinal INT UNSIGNED NOT NULL, kind VARCHAR(16) NOT NULL, object_id CHAR(32), op VARCHAR(16) NOT NULL,
+ created_at DATETIME(6) NOT NULL, UNIQUE(user_id,revision,ordinal), INDEX(created_at,id)
 ) ENGINE=InnoDB;
 CREATE TABLE map_chat_preferences (
  id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id BIGINT NOT NULL UNIQUE,visibility_revision BIGINT NOT NULL,
- allow_stranger_dm BOOLEAN NOT NULL,allow_requests BOOLEAN NOT NULL,revision BIGINT NOT NULL,location_cutoff DATETIME(6)
+ allow_stranger_dm BOOLEAN NOT NULL,revision BIGINT NOT NULL,location_cutoff DATETIME(6)
 ) ENGINE=InnoDB;
 CREATE TABLE map_chat_block (
  id BIGINT AUTO_INCREMENT PRIMARY KEY,uuid CHAR(32) NOT NULL UNIQUE,actor_id BIGINT NOT NULL,target_id BIGINT NOT NULL,

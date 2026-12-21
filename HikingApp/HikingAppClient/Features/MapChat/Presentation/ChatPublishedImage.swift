@@ -25,6 +25,23 @@ enum ChatPublishedImage {
         let epoch = runtime.generation
         let room = runtime.activeRoom?.id
         guard room != nil, ["thumb", "display"].contains(variant) else { throw ChatFailure.stale }
+        guard let room else { throw ChatFailure.stale }
+        let key = [room,variant,id].joined(separator: "/")
+        let data = try await runtime.mediaData(key: key) {
+            try await download(variant, id: id, runtime: runtime, room: room, epoch: epoch)
+        }
+        try Task.checkCancellation()
+        guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
+        return data
+    }
+
+    private static func download(_ variant: String, id: String, runtime: ChatRuntime, room: String, epoch: UUID) async throws -> Data {
+        let message = runtime.messages.first { $0.media?.id == id }
+        let cacheable = message != nil && (runtime.activeRoom?.peer?.foldMedia != true || message?.mine == true)
+        if cacheable, let hit = try? await runtime.store().media(id, variant: variant, room: room) {
+            try Task.checkCancellation()
+            return hit
+        }
         let config = URLSessionConfiguration.ephemeral
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
@@ -53,6 +70,9 @@ enum ChatPublishedImage {
                 throw ChatFailure.permission
             }
             guard status == 200, bytes.count <= 8_388_608 else { throw ChatFailure.image }
+            if cacheable, let message, runtime.messages.contains(where: { $0.id == message.id && $0.media?.id == id }) {
+                try? await runtime.store().saveMedia(bytes, link: link, room: room, messageID: message.id)
+            }
             return bytes
         }
         throw ChatFailure.permission

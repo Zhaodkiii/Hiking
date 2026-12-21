@@ -576,6 +576,7 @@ LOGGING = {
             "level": LOG_LEVEL,
             "propagate": False,
         },
+        "map_chat.urls": {"handlers": ["console", "app_file"], "level": LOG_LEVEL, "propagate": False},
         "accounts.request": {"handlers": ["console", "access_file"], "level": LOG_LEVEL, "propagate": False},
         "accounts.api_io": {
             "handlers": ["console", "access_api_io_file"],

@@ -1,4 +1,4 @@
-// 对应 需求/即时通讯/技术设计/契约/openapi.json。序列号使用十进制字符串，避免跨端精度损失。
+// 对应 HikingServer/map_chat/openapi.json。序列号使用十进制字符串，避免跨端精度损失。
 import Foundation
 
 nonisolated struct ChatErrorData: Codable, Hashable, Sendable {
@@ -159,6 +159,9 @@ nonisolated struct ChatHistory: Codable, Hashable, Sendable {
     var watermark: String
     var visibilityRevision: Int
     var serverTime: String
+    var firstUnreadId: String? = nil
+    var unreadCount: Int? = nil
+    var coverage: ChatCoverage? = nil
 }
 
 nonisolated struct ChatContext: Codable, Hashable, Sendable {
@@ -168,6 +171,7 @@ nonisolated struct ChatContext: Codable, Hashable, Sendable {
     var afterCursor: String? = nil
     var watermark: String
     var visibilityRevision: Int
+    var coverage: ChatCoverage? = nil
 }
 
 nonisolated struct ChatEvent: Codable, Hashable, Sendable {
@@ -234,10 +238,15 @@ nonisolated struct ChatDiscoveryPage: Codable, Hashable, Sendable {
 nonisolated struct ChatPeer: Codable, Hashable, Sendable, Identifiable {
     var contactId: String
     var author: ChatAuthor
-    var relationship: String
+    var isMutual: Bool
+    var hasDialogue: Bool
+    var chatMode: String
     var remaining: Int? = nil
     var reserved: Int
     var canSend: Bool
+    var foldMedia: Bool
+    var relationRevision: Int
+    var canInvite: Bool? = nil
     var reason: String? = nil
     var id: String { contactId }
 }
@@ -249,6 +258,7 @@ nonisolated struct ChatPlanInfo: Codable, Hashable, Sendable {
     var memberRevision: Int? = nil
     var itineraryRevision: Int? = nil
     var members: [ChatAuthor]
+    var teamKind: String? = nil
 }
 
 nonisolated struct ChatRoom: Codable, Hashable, Sendable, Identifiable {
@@ -267,6 +277,10 @@ nonisolated struct ChatRoom: Codable, Hashable, Sendable, Identifiable {
     var team: ChatPlanInfo? = nil
     var peer: ChatPeer? = nil
     var id: String { roomId }
+    var readValidUntil: String? = nil
+    var writeValidUntil: String? = nil
+    var eventWatermark: String? = nil
+    var minAfter: String? = nil
 }
 
 nonisolated struct ChatThread: Codable, Hashable, Sendable, Identifiable {
@@ -287,6 +301,14 @@ nonisolated struct ChatThread: Codable, Hashable, Sendable, Identifiable {
     var avatarUrl: String? = nil
     var avatarRevision: String? = nil
     var id: String { roomId }
+    var projectionRev: Int? = nil
+    var latestSeq: String? = nil
+    var latestId: String? = nil
+    var firstUnreadId: String? = nil
+    var validUntil: String? = nil
+    var nextExpiryAt: String? = nil
+    var membershipEpoch: Int? = nil
+    var notificationPreference: String? = nil
 }
 
 nonisolated struct ChatInbox: Codable, Hashable, Sendable {
@@ -294,6 +316,8 @@ nonisolated struct ChatInbox: Codable, Hashable, Sendable {
     var nextCursor: String? = nil
     var serverTime: String
     var badge: Int
+    var unreadThreads: Int? = nil
+    var requestUnread: Int? = nil
 }
 
 nonisolated struct ChatTicket: Codable, Hashable, Sendable {
@@ -329,6 +353,8 @@ nonisolated struct ChatLink: Codable, Hashable, Sendable, Identifiable {
     var url: String? = nil
     var expiresAt: String? = nil
     var id: String { mediaId }
+    var resourceRev: Int? = nil
+    var readValidUntil: String? = nil
 }
 
 nonisolated struct ChatLinks: Codable, Hashable, Sendable {
@@ -409,9 +435,12 @@ nonisolated struct ChatCleanup: Codable, Hashable, Sendable {
 }
 
 nonisolated struct ChatCard: Codable, Hashable, Sendable {
-    var author: ChatAuthor
-    var contactToken: String
-    var expiresAt: String
+    var profileState: String
+    var publicId: String? = nil
+    var author: ChatAuthor? = nil
+    var contactId: String? = nil
+    var contactToken: String? = nil
+    var expiresAt: String? = nil
     var actions: [String]
 }
 
@@ -421,26 +450,12 @@ nonisolated struct ChatFriend: Codable, Hashable, Sendable, Identifiable {
     var avatarUrl: String? = nil
     var avatarRevision: String? = nil
     var id: String { contactId }
+    var publicId: String? = nil
+    var isMutual: Bool
 }
 
 nonisolated struct ChatFriendPage: Codable, Hashable, Sendable {
     var items: [ChatFriend]
-    var nextCursor: String? = nil
-    var serverTime: String
-}
-
-nonisolated struct ChatRequest: Codable, Hashable, Sendable, Identifiable {
-    var requestId: String
-    var direction: String
-    var name: String
-    var state: String
-    var revision: Int
-    var expiresAt: String
-    var id: String { requestId }
-}
-
-nonisolated struct ChatRequestPage: Codable, Hashable, Sendable {
-    var items: [ChatRequest]
     var nextCursor: String? = nil
     var serverTime: String
 }
@@ -459,7 +474,6 @@ nonisolated struct ChatRelationPage: Codable, Hashable, Sendable {
 
 nonisolated struct ChatPrefs: Codable, Hashable, Sendable {
     var allowStrangerDm: Bool
-    var allowRequests: Bool
     var revision: Int
 }
 
@@ -489,6 +503,7 @@ nonisolated struct ChatSetThreadBody: Codable, Hashable, Sendable {
     var pinned: Bool? = nil
     var followed: Bool? = nil
     var hide: Bool? = nil
+    var expectedRevision: Int? = nil
 }
 
 nonisolated struct ChatTicketBody: Codable, Hashable, Sendable {
@@ -584,16 +599,6 @@ nonisolated struct ChatStartCleanupBody: Codable, Hashable, Sendable {
     var clientRequestId: String
 }
 
-nonisolated struct ChatRequestFriendBody: Codable, Hashable, Sendable {
-    var contactToken: String
-    var clientRequestId: String
-}
-
-nonisolated struct ChatResolveFriendBody: Codable, Hashable, Sendable {
-    var action: String
-    var expectedRevision: Int
-}
-
 nonisolated struct ChatCreateBlocksBody: Codable, Hashable, Sendable, Identifiable {
     var roomId: String
     var publicAuthorId: String
@@ -601,12 +606,12 @@ nonisolated struct ChatCreateBlocksBody: Codable, Hashable, Sendable, Identifiab
 }
 
 nonisolated struct ChatCreateDeniesBody: Codable, Hashable, Sendable {
-    var contactToken: String
+    var contactId: String? = nil
+    var contactToken: String? = nil
 }
 
 nonisolated struct ChatUpdatePrefsBody: Codable, Hashable, Sendable {
     var allowStrangerDm: Bool
-    var allowRequests: Bool
     var expectedRevision: Int
 }
 
@@ -620,4 +625,62 @@ nonisolated struct ChatAppealBody: Codable, Hashable, Sendable, Identifiable {
     var caseId: String
     var reason: String
     var id: String { caseId }
+}
+
+nonisolated struct ChatCoverage: Codable, Hashable, Sendable {
+    var lo: String
+    var hi: String
+    var reachedStart: Bool
+    var reachedEnd: Bool
+    var generationHint: String
+}
+
+nonisolated struct ChatRemoval: Codable, Hashable, Sendable {
+    var roomId: String
+    var reason: String
+    var projectionRev: Int
+}
+
+nonisolated struct ChatInvalidation: Codable, Hashable, Sendable {
+    var scope: String
+    var targetId: String? = nil
+    var revision: Int
+    var action: String
+}
+
+nonisolated struct ChatCounters: Codable, Hashable, Sendable {
+    var badge: Int
+    var unreadThreads: Int
+    var requestUnread: Int
+    var counterRev: Int
+}
+
+nonisolated struct ChatServiceItem: Codable, Hashable, Sendable {
+    var kind: String
+    var title: String
+    var preview: String
+    var latestAt: String
+    var unread: Int? = nil
+    var pending: Int? = nil
+}
+
+nonisolated struct ChatServices: Codable, Hashable, Sendable {
+    var plan: ChatServiceItem? = nil
+    var outing: ChatServiceItem? = nil
+    var unavailable: [String]
+    var serverTime: String
+}
+
+nonisolated struct ChatInboxSync: Codable, Hashable, Sendable {
+    var state: String
+    var nextToken: String? = nil
+    var nextCursor: String? = nil
+    var hasMore: Bool
+    var visibilityRevision: Int
+    var serverTime: String
+    var upserts: [ChatThread]
+    var removals: [ChatRemoval]
+    var invalidations: [ChatInvalidation]
+    var counters: ChatCounters? = nil
+    var services: ChatServices? = nil
 }

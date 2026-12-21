@@ -3,6 +3,9 @@ import Foundation
 nonisolated struct ChatFrame: Codable, Sendable {
     var type: String
     var id: String = UUID().uuidString.lowercased()
+    var kind: String? = nil
+    var contactId: String? = nil
+    var relationRevision: Int? = nil
     var ticket: String? = nil
     var roomId: String? = nil
     var after: String? = nil
@@ -21,7 +24,32 @@ nonisolated struct ChatFrame: Codable, Sendable {
 @MainActor
 final class ChatSocket {
     private let api: ChatAPI
-    private let room: ChatRoom?
+    private var room: ChatRoom?
+    private var authenticated = false
+    private var subscription: Task<Void, Never>?
+
+    func select(_ target: ChatRoom?, after: String) {
+        let old = room
+        room = target
+        self.after = after
+        guard positionRoom == nil, authenticated, let socket, old?.id != target?.id ||
+                old?.visibilityRevision != target?.visibilityRevision else { return }
+        let previous = subscription
+        subscription = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.socket === socket, !Task.isCancelled else { return }
+            do {
+                if let target {
+                    try await send(ChatFrame(type: "subscribe", roomId: target.id, after: after,
+                                             visibilityRevision: target.visibilityRevision), to: socket)
+                } else if let old {
+                    try await send(ChatFrame(type: "unsubscribe", roomId: old.id), to: socket)
+                }
+            } catch {
+                socket.cancel(with: .goingAway, reason: nil)
+            }
+        }
+    }
     private let positionRoom: String?
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
@@ -62,6 +90,9 @@ final class ChatSocket {
     }
 
     private func disconnect() {
+        authenticated = false
+        subscription?.cancel()
+        subscription = nil
         heartbeat?.cancel()
         heartbeat = nil
         socket?.cancel(with: .goingAway, reason: nil)
@@ -75,7 +106,7 @@ final class ChatSocket {
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    let ticket: ChatTicket = try await api.post("realtime-tickets/", body: ChatTicketBody(roomId: positionRoom ?? room?.id))
+                    let ticket: ChatTicket = try await api.post("realtime-tickets/", body: ChatTicketBody(roomId: positionRoom))
                     try Task.checkCancellation()
                     let url = try Self.endpoint(baseURL: api.client.baseURL, socketPath: ticket.socketPath)
                     let task = URLSession.shared.webSocketTask(with: url)
@@ -90,6 +121,7 @@ final class ChatSocket {
                         lastResponse = Date()
                         switch frame.type {
                         case "ready":
+                            authenticated = true
                             delay = 1
                             watch(task, interval: min(60, max(5, frame.heartbeatSeconds ?? 25)))
                             if let room {
@@ -121,6 +153,7 @@ final class ChatSocket {
                     try await Task.sleep(for: .seconds(interval))
                     guard let self else { return }
                     guard Date().timeIntervalSince(lastResponse) < Double(interval * 2) else { throw URLError(.timedOut) }
+                    await subscription?.value
                     try await send(ChatFrame(type: "ping", roomId: positionRoom ?? room?.id, after: room == nil ? nil : after), to: task)
                 }
             } catch {

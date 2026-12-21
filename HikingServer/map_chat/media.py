@@ -16,7 +16,8 @@ from hiking_records.storage import bucket_for_upload
 
 from .core import Failure, fail, get_room, visible_messages
 from .messages import publish, remove
-from .models import DmQuota, Media, Message, Pair, Room
+from .models import Media, Message, Pair, Room
+from .relationships import check_capacity, unrestricted
 
 
 def bucket():
@@ -92,6 +93,8 @@ def link(user, media_id, variant):
         return result
     if not visible_messages(room, user).filter(pk=media.message_id).exists():
         return result
+    if room.pair_id and media.owner_id != user.pk and not unrestricted(room.pair):
+        return result
     key = media.thumb_key if variant == "thumb" else media.display_key
     if key:
         params = {}
@@ -100,6 +103,8 @@ def link(user, media_id, variant):
             params["x-oss-process"] = f"image/resize,m_lfit,w_{size},h_{size},limit_1/format,jpg"
         result.update(
             available=True,
+            resource_rev=media.generation,
+            read_valid_until=min(media.message.expires_at, now()+timedelta(minutes=5)),
             url=bucket().sign_url("GET", key, 60, slash_safe=True, params=params),
             expires_at=now() + timedelta(seconds=60),
         )
@@ -124,10 +129,8 @@ def handle(op, request, body, **kwargs):
                     or existing.byte_count != body["bytes"]):
                 fail("CLIENT_ID_CONFLICT", 409)
             return response(existing, True)
-        if room.pair_id and room.pair.friend_state != "friends":
-            q = DmQuota.objects.get(pair=room.pair, sender=user)
-            if q.used + q.reserved >= 3:
-                fail("STRANGER_LIMIT_REACHED", 403, remaining=0)
+        if room.pair_id:
+            check_capacity(room.pair,user)
         if (
             Media.objects.filter(
                 owner=user, state__in=["allocated", "uploaded", "processing"], expires_at__gt=now()
@@ -172,6 +175,8 @@ def handle(op, request, body, **kwargs):
         return response(media)
     if not media.message_id:
         allow_new_image(request, room)
+        if room.pair_id:
+            check_capacity(room.pair, user)
     elif not room.image_enabled or not settings.IM_IMAGES:
         fail("IMAGE_DISABLED", 403)
     if op == "completeMedia" and body["checksum"] != media.sha256:

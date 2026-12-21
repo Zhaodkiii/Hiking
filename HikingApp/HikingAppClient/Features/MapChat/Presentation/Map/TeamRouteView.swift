@@ -194,7 +194,7 @@ struct TeamRouteView: View {
     }
 }
 
-private struct TeamRouteMap: View {
+struct TeamRouteMap: View {
     let lines: [[CLLocationCoordinate2D]]
     var body: some View {
         Map(initialPosition: .automatic, interactionModes: [.pan, .zoom]) {

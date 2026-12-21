@@ -9,6 +9,7 @@ from hiking_routes.models import Destination
 
 from .core import author_for, bump_visibility, emit, inbox_for, notify_room, notify_user
 from .models import Room, TeamMember
+from .journal import collect
 
 
 @transaction.atomic
@@ -40,6 +41,7 @@ def sync_destination(dest):
 
 
 @transaction.atomic
+@collect()
 def sync_plan(plan):
     terminal = plan.lifecycle in ("completed", "cancelled", "expired")
     room = Room.objects.select_for_update().filter(plan=plan).first()
@@ -130,6 +132,7 @@ def participant_changed(sender, instance, raw=False, **kwargs):
 
 
 @transaction.atomic
+@collect()
 def deactivate_account(user):
     """Revoke aliases and content before account anonymization, preserving peer messages."""
     from django.core.cache import caches
@@ -138,7 +141,8 @@ def deactivate_account(user):
     from .messages import remove
     from .models import (
         Author,
-        FriendRequest,
+        DmQuota,
+        DmReservation,
         Inbox,
         Media,
         Message,
@@ -150,11 +154,16 @@ def deactivate_account(user):
     # Lock pairs before rooms to match message publication and quota settlement.
     pairs = Pair.objects.select_for_update().filter(Q(user_low=user) | Q(user_high=user)).order_by("pk")
     for pair in pairs:
-        pair.friend_state = "none"
-        pair.friend_since = None
+        pair.dialogue_opened_at = None
         pair.revision += 1
         pair.save()
-        FriendRequest.objects.filter(pair=pair, state="pending").update(state="cancelled", resolved_at=now())
+        DmReservation.objects.filter(pair=pair).delete()
+        DmQuota.objects.filter(pair=pair).update(used=0, reserved=0, sent_ordinary=False)
+        peer = pair.user_high if pair.user_low_id == user.pk else pair.user_low
+        notify_user(peer.pk, "relationship.changed")
+        bump_visibility(peer)
+    from hiking_routes.models import HikingFollow
+    HikingFollow.objects.filter(Q(follower=user) | Q(target=user)).delete()
     items = Message.objects.filter(author__user=user, state__in=("pending", "published"))
     total = 0
     for room in Room.objects.select_for_update().filter(pk__in=items.values("room")).order_by("pk"):
@@ -176,3 +185,9 @@ def deactivate_account(user):
         if sid:
             cache.delete_many([key, "im:point:" + sid, "im:lease:" + sid])
     return total
+
+@receiver([post_save, post_delete], sender="hiking_plans.OutingInvite")
+@collect()
+def invite_changed(sender, instance, **kwargs):
+    for uid in (instance.sender_id, instance.recipient_id):
+        notify_user(uid, "services.changed", kind="outing")

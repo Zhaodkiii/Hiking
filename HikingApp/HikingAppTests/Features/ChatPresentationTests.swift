@@ -12,7 +12,7 @@ nonisolated final class ChatPresentationTests: XCTestCase {
         var direct = room
         XCTAssertFalse(direct.chatAllowsSend)
         direct.peer = ChatPeer(contactId: "c", author: .init(id: "a", name: "同伴"),
-                               relationship: "stranger", remaining: 3, reserved: 0, canSend: true)
+                               isMutual: false, hasDialogue: false, chatMode: "limited", remaining: 3, reserved: 0, canSend: true, foldMedia: true, relationRevision: 1)
         XCTAssertTrue(direct.chatAllowsSend)
         XCTAssertFalse(direct.chatAllowsReaction)
         XCTAssertFalse(direct.chatHasPinTool)
@@ -20,7 +20,9 @@ nonisolated final class ChatPresentationTests: XCTestCase {
         XCTAssertFalse(direct.chatAllowsSend)
         direct.peer?.remaining = nil
         XCTAssertFalse(direct.chatAllowsSend)
-        direct.peer?.relationship = "friend"
+        direct.peer?.isMutual = true
+        direct.peer?.chatMode = "mutual"
+        direct.peer?.foldMedia = false
         XCTAssertTrue(direct.chatAllowsSend)
         XCTAssertTrue(direct.chatAllowsReaction)
         direct.peer?.canSend = false

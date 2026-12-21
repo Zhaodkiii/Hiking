@@ -242,7 +242,9 @@ final class TrailTeamSession {
         guard let current = team, current.isLeader else { throw TeamError("仅队长可以编辑。") }
         let form = TrailTeamForm(editing: true, title: title, destinationId: destinationId, day: day,
                                  departure: departure, meeting: meeting, recruiting: recruiting,
-                                 maxPeople: maxPeople, routeVersionId: nil)
+                                 maxPeople: maxPeople, routeVersionId: nil,
+                                 expectedMemberRevision: current.memberRevision,
+                                 expectedItineraryRevision: current.itineraryRevision)
         try checkForm(form)
         guard maxPeople >= current.members.count else { throw TeamError("人数上限不能少于当前成员数。") }
         try await change(current, action: "edit", command: form)
@@ -354,7 +356,8 @@ final class TrailTeamSession {
         }
         let command = TrailTeamAction(action: action, targetId: targetId,
             routeVersionId: action == "publish" ? routeVersionId : nil,
-            routeRevision: ["adopt", "publish", "clear"].contains(action) ? current.routeRevision : nil, title: title)
+            routeRevision: ["adopt", "publish", "clear"].contains(action) ? current.routeRevision : nil, title: title,
+            expectedMemberRevision: current.memberRevision, expectedItineraryRevision: current.itineraryRevision)
         try await change(current, action: action, command: command)
     }
 

@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -11,7 +11,10 @@ from common.exceptions import APIError
 from common.response import success_response
 from hiking_records.models import HikingActivityRevision
 from hiking_records.views import PrivateJSONView
-from map_chat.models import Block
+from map_chat.core import denied
+from map_chat.models import Block, Deny
+from map_chat.relationships import lock_pair, projection, refresh_relationship
+
 from .community_rules import active, enforce, medals
 from .models import HikingFollow, HikingProfile
 from .publication_files import visible_versions
@@ -41,6 +44,8 @@ def visible_profiles(user):
     if user.is_authenticated:
         outgoing, incoming = blocked_ids(user)
         qs = qs.exclude(user_id__in=outgoing).exclude(user_id__in=incoming)
+        qs = qs.exclude(user_id__in=Deny.objects.filter(actor=user).values("target_id"))
+        qs = qs.exclude(user_id__in=Deny.objects.filter(target=user).values("actor_id"))
     return qs
 
 
@@ -63,13 +68,6 @@ def summary(user, profile):
             route_count=routes(None).count(),
         )
     mine = user.pk == profile.user_id
-    following = (
-        user.is_authenticated
-        and not mine
-        and HikingFollow.objects.filter(
-            follower=user, target_id=profile.user_id
-        ).exists()
-    )
     return dict(
         public_id=str(profile.public_id),
         verified=profile.verified,
@@ -78,7 +76,7 @@ def summary(user, profile):
         avatar_url=avatars.public(profile.user).get("avatar_url"),
         is_public=profile.is_public,
         is_self=mine,
-        following=following,
+        **projection(user, profile.user),
         route_count=routes(profile).count(),
     )
 
@@ -229,17 +227,29 @@ class Follow(PrivateJSONView):
         require_formal(request.user)
         enforce(request.user, "social")
         profile = get_object_or_404(
-            visible_profiles(request.user).select_for_update(), public_id=public_id
+            visible_profiles(request.user), public_id=public_id
         )
         if profile.user_id == request.user.pk:
             raise APIError("SELF_FOLLOW", status_code=400)
-        HikingFollow.objects.get_or_create(
-            follower=request.user, target_id=profile.user_id
-        )
-        return success_response(dict(following=True))
+        target = profile.user
+        pair = lock_pair(request.user, target)
+        get_object_or_404(visible_profiles(request.user).select_for_update(), pk=profile.pk)
+        _, created = HikingFollow.objects.get_or_create(follower=request.user, target=target)
+        if created:
+            refresh_relationship(pair)
+        return success_response(projection(request.user,target))
 
+    @transaction.atomic
     def delete(self, request, public_id):
-        HikingFollow.objects.filter(
-            follower=request.user, target__hikingprofile__public_id=public_id
-        ).delete()
-        return success_response(dict(following=False))
+        require_formal(request.user)
+        profile = HikingProfile.objects.filter(public_id=public_id,user__is_active=True).first()
+        if not profile or profile.user_id == request.user.pk or denied(request.user,profile.user):
+            return success_response(dict(following=False))
+        target = profile.user
+        pair = lock_pair(request.user,target)
+        if denied(request.user,target):
+            return success_response(dict(following=False))
+        removed,_ = HikingFollow.objects.filter(follower=request.user, target=target).delete()
+        if removed:
+            refresh_relationship(pair)
+        return success_response(projection(request.user,target))

@@ -163,9 +163,9 @@ class Socket(AsyncWebsocketConsumer):
             await self.frame("access.revoked", room_id=self.rid)
         await self.close(code={401: 4401, 410: 4409}.get(exc.status, 4403))
 
-    async def frame(self, kind, **data):
+    async def frame(self, event_type, **data):
         data.setdefault("id", str(uuid4()))
-        data["type"] = kind
+        data["type"] = event_type
         payload = JSONRenderer().render(data)
         if len(payload) > 65536:
             return await self.frame("resync_required", room_id=self.rid, reason="OVERSIZE")

@@ -116,9 +116,10 @@ class MediaDraftTests(Base, TestCase):
         self.login(self.b)
         token = self.call(self.r + f"authors/{author}/card/")["contact_token"]
         room = self.call("direct/", dict(contact_token=token))["room_id"]
-        req = self.call("friend-requests/", dict(contact_token=token, client_request_id=uid()))
-        self.login(self.a)
-        self.call(f"friend-requests/{req['request_id']}/resolve/", dict(action="accept", expected_revision=1))
+        for actor, peer in ((self.b, self.a), (self.a, self.b)):
+            self.login(actor)
+            route = f"/api/v1/hiking/profiles/{peer.hikingprofile.public_id}/follow/"
+            self.assertEqual(self.api.put(route).status_code, 200)
         path = f"rooms/{room}/"
         grant = self.call(path + "media/", dict(client_media_id=uid(), mime="image/jpeg",
                           source="camera", bytes=len(self.data), sha256=self.digest, width=100, height=200))

@@ -122,7 +122,7 @@ class ChatTests(Base, TestCase):
         self.call(self.r)
         self.assertEqual(Room.objects.count(), 1)
 
-    def test_direct_limit_friend_delete_block(self):
+    def test_direct_limit_reply_deny(self):
         author = self.call(self.msg, public(), status=201)["message"]["author"]["id"]
         self.login(self.b)
         token = self.call(self.r + f"authors/{author}/card/")["contact_token"]
@@ -132,22 +132,20 @@ class ChatTests(Base, TestCase):
         for i in range(3):
             self.assertEqual(self.call(path, text(), status=201)["remaining"], 2 - i)
         self.call(path, text(), status=403)
-        req = self.call("friend-requests/", dict(contact_token=token, client_request_id=uid()))
+        detail = "rooms/" + direct["room_id"] + "/"
+        self.assertEqual(self.call(detail)["peer"]["chat_mode"], "waiting")
         self.login(self.c)
         self.call(path, status=404)
         self.login(self.a)
-        self.assertEqual(
-            self.call("friend-requests/?direction=incoming")["items"][0]["request_id"], req["request_id"]
-        )
         self.assertEqual(self.call("inbox/?folder=requests")["items"][0]["unread"], 3)
-        self.call(
-            "friend-requests/" + req["request_id"] + "/resolve/", dict(action="accept", expected_revision=1)
-        )
-        friend = self.call("friends/")["items"][0]
+        self.assertEqual(self.call(detail)["peer"]["chat_mode"], "reply_available")
+        reply = self.call(path, text("🙂"), status=201)
+        self.assertFalse(self.call("friends/")["items"])
+        self.assertFalse(self.call("inbox/?folder=requests")["items"])
+        self.call(path+reply["message_id"]+"/", method="delete")
         self.login(self.b)
+        self.assertEqual(self.call(detail)["peer"]["chat_mode"], "replied")
         self.call(path, text(), status=201)
-        self.call("friends/" + friend["contact_id"] + "/", method="delete")
-        self.call(path, text(), status=403)
         self.call("me/denies/", dict(contact_token=token))
         self.login(self.a)
         self.call(path, status=403)
@@ -156,14 +154,14 @@ class ChatTests(Base, TestCase):
         deny = self.call("me/denies/")["items"][0]
         self.call("me/denies/" + deny["id"] + "/", method="delete")
         self.assertFalse(self.call("me/denies/")["items"])
-        self.call(path, text(), status=403)
+        self.call(path, text(), status=201)
         options = self.call("me/contact-settings/")
         changed = self.call(
             "me/contact-settings/",
-            dict(expected_revision=options["revision"], allow_stranger_dm=False, allow_requests=False),
+            dict(expected_revision=options["revision"], allow_stranger_dm=False),
             "patch",
         )
-        self.assertFalse(changed["allow_requests"])
+        self.assertFalse(changed["allow_stranger_dm"])
 
     def test_team_epoch(self):
         plan = Plan.objects.create(

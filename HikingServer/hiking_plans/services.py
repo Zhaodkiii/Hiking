@@ -71,7 +71,9 @@ def mutate(user, operation, key, request, work):
         if receipt.request_hash != digest:
             raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
         return receipt.response
-    result = wire(work())
+    from map_chat.journal import collect
+    with collect():
+        result = wire(work())
     receipt.response = result
     receipt.save(update_fields=["response"])
     return result

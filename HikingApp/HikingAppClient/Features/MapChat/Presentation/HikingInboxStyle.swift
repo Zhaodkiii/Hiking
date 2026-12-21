@@ -3,6 +3,7 @@ import SwiftUI
 enum InboxStyle {
     static func categoryTitle(_ value: String) -> String {
         switch value {
+        case "unread": "未读"
         case "destination": "地点"
         case "team": "队伍"
         case "direct": "私聊"
@@ -38,25 +39,20 @@ struct InboxPortrait: View {
     var body: some View {
         ZStack {
             if thread.type == "direct" {
-                Circle().fill(Color(red: 245/255, green: 229/255, blue: 212/255))
-                Text(String(thread.title.trimmingCharacters(in: .whitespacesAndNewlines).suffix(1)))
-                    .font(.headline)
-                    .foregroundStyle(Color(red: 156/255, green: 83/255, blue: 43/255))
+                ChatPortrait(name: thread.title, url: source, size: 50)
             } else {
                 Circle().fill(Color(red: 226/255, green: 238/255, blue: 228/255))
-                Image(systemName: "mountain.2").font(.title3)
+                Image(systemName: thread.type == "team" ? "person.3.fill" : "mountain.2").font(.title3)
                     .foregroundStyle(Color(red: 36/255, green: 102/255, blue: 73/255))
             }
-            if thread.type == "direct" {
-                AvatarPhoto(url: source)
-            } else if let source, let url = URL(string: source), url.scheme == "https" {
+            if thread.type != "direct", let source, let url = URL(string: source), url.scheme == "https" {
                 AsyncImage(url: url) { image in
                     image.resizable().scaledToFill()
                 } placeholder: { Color.clear }
                 .id(url)
             }
         }
-        .frame(width: 55, height: 55)
+        .frame(width: 50, height: 50)
         .clipShape(Circle())
         .accessibilityHidden(true)
     }

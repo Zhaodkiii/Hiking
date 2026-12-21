@@ -1,6 +1,6 @@
 # 徒步即时通信服务端
 
-本目录包含 27 张业务表的初始迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片后台处理以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../需求/即时通讯/技术设计/契约/) 和 iOS。
+本目录包含 30 张业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片后台处理以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../需求/即时通讯/技术设计/契约/) 和 iOS。
 
 ## 先决条件
 
@@ -13,11 +13,17 @@ python manage.py showmigrations map_chat
 python manage.py migrate --plan
 ```
 
-先在隔离库验证迁移，备份后依现有发布流程运行 `python manage.py migrate`，再启动新版本。删除账户逻辑会引用聊天表，因此即使保持总开关关闭也要完成迁移。生产不要导入设计 SQL。初始迁移与草案的差异包括以下几处。
+HK-18K V1.3 保持已执行的初始迁移不变。新增 hiking_routes 0017、map_chat 0006 和 0007。先备份开发库，执行 `python manage.py migrate` 和 `python manage.py check_im_schema` 后启动新版本。0007 删除旧好友申请表、好友状态和申请偏好，互关只取决于关注记录。删除账户逻辑会引用聊天表，因此即使保持总开关关闭也要完成迁移。生产不要导入设计 SQL。初始迁移与草案的差异包括以下几处。
 
 - 聊天室绑定地点和计划，位置引用边界和线路版本，均使用 PROTECT。账号注销走原有软停用流程，在清理关联数据时先撤回本人消息、撤销共享、释放未决额度、匿名化作者。不要直接删除组织者或计划。
-- 好友申请使用存储生成列约束每对用户最多一条 pending。私信已用与预占总量受数据库约束。回执增加 result，用于有限操作的非敏感确认。媒体和消息每次按当前权限重新取状态，治理操作重放重新鉴权。后台受理人和处罚操作人沿用内部数字标识。
+- 好友由 HikingFollow 双向边派生，普通回复发布后独立解锁对话。私信已用与预占总量受数据库约束。回执增加 result，用于有限操作的非敏感确认。媒体和消息每次按当前权限重新取状态，治理操作重放重新鉴权。后台受理人和处罚操作人沿用内部数字标识。
 - 缩略图与展示图直接使用专属 OSS 对象键。聊天文件不会通过通用文件注册接口入库，预留的 ManagedFile 外键可空。普通 STS 必须继续拒绝 `hiking/*`。部署前需要验证实际桶权限。
+
+### HK-18K 账号同步
+
+- 执行至 map_chat 0007 和 hiking_routes 0017，随后运行只读校验 `python manage.py check_im_schema`。本地启动脚本、开启 IM 的 runserver 和部署脚本均检查 IM 全部表的列、关注表的列、配对索引和旧申请表残留。AccountInboxClock 序列化账号变更与投影水位，InboxChange 只保留变更种类和标识。私聊、队伍、通知、邀请与关注事件在业务事务中批量写入，WebSocket 唤醒在事务提交后发出。公共地点发布只改变房间水位，按订阅版本向量比对。
+- 持续运行 im-maintain。服务端账号基线有效期七天，翻页游标一小时，日志至少八天。日志回收只处理完整版本。基线不可用或积压超过 5,000 条时返回 CURSOR_EXPIRED，重新建立摘要基线。
+- 运行 `.venv/bin/python manage.py test map_chat.test_journal map_chat.test_relationships --settings=hiking_server.test_settings` 验证事务回滚、日志回收、订阅补偿和对话解锁。预发布环境使用实际 MySQL、Redis 和并发设备另测锁等待与时延。
 
 ## 开关和试点次序
 
@@ -45,6 +51,12 @@ python manage.py backfill_chat_rooms --apply --kind plan --after 0 --limit 500
 按输出的 last 分批续跑。出现失败清单请先处理同批失败主键，回到原 after 重试。全部完成后再从 0 做 dry-run，核对两类 missing 均为 0。只回填已发布的多人活动计划，不向历史已结束的行程追授新成员权限。
 
 ## 本机和容器启动
+
+### MySQL 回归
+
+使用 `HK_POSITION_FANOUT=1 .venv/bin/python scripts/verify_18k_mysql.py`。脚本默认使用 /usr/local/mysql，可通过 MYSQL_HOME 指定本机安装目录。数据库仅监听临时目录中的独立 Unix socket，测试账号和密钥在本次运行中创建。先用原始迁移建立开发库样例，检查字段缺失能否检出，再执行新迁移、并发发送与去重、JWT 认证的本地 HTTP 请求和 Django 测试。测试使用进程内缓存及消息通道，真实 Redis 与 OSS 需另行验证。
+
+若有 503，按请求 ID 在 app.log 搜索 `IM operation failed`。关注 operation、db_code 和 missing_column。MySQL 1054 表示字段不存在，应同时检查 `manage.py migrate --plan` 与 `manage.py check_im_schema`。不要修改已执行的迁移，也不要用 --fake 跳过未实际创建的字段。
 
 ### 本机 PyCharm 联调
 
