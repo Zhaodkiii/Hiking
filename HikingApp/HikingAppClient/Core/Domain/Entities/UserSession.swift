@@ -84,3 +84,16 @@ nonisolated enum AccountResolution: String, Codable, Sendable {
     case formalAccountRecreated = "formal_account_recreated"
     case existingIdentityLogin = "existing_identity_login"
 }
+
+extension UserSession {
+    /// Older phone logins used the full phone number as their display name.
+    var accountLabel: String {
+        let label = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = label.filter(\.isNumber)
+        if signInMethod == .phone, number.count >= 7,
+           label.allSatisfy({ $0.isNumber || "+ -()".contains($0) }) {
+            return "尾号 " + number.suffix(4)
+        }
+        return label.isEmpty || label.contains("@") ? "徒步用户" : label
+    }
+}

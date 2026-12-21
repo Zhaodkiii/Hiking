@@ -7,6 +7,7 @@ struct DestinationAPI {
     let baseURL: URL
     let accountID: Int64?
     let tokens: AuthTokenProvider
+    var cloudAllowed: @MainActor @Sendable () -> Bool = { true }
 
     private struct Empty: Encodable {}
     private struct Capabilities: Decodable { let allowedActions: [String] }
@@ -218,7 +219,8 @@ struct DestinationAPI {
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
         if avatar && method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         let needsToken = avatar || admin || authenticated
-        if needsToken { request.setValue(try await authorization(), forHTTPHeaderField: "Authorization") }
+        let generation = needsToken ? await tokens.sessionGeneration() : nil
+        if needsToken { request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization") }
         let cacheable = !needsToken && method == "GET" && onCache != nil
         var data: Data
         var raw: URLResponse
@@ -230,13 +232,16 @@ struct DestinationAPI {
             onCache?(entry.modifiedAt)
             return value
         }
-        if needsToken, (raw as? HTTPURLResponse)?.statusCode == 401 {
-            _ = try await authorization()
-            _ = try await tokens.forceRefreshTokens()
-            request.setValue(try await authorization(), forHTTPHeaderField: "Authorization")
+        if let generation, (raw as? HTTPURLResponse)?.statusCode == 401 {
+            try await tokens.handleUnauthorized(data: data, generation: generation,
+                header: request.value(forHTTPHeaderField: "Authorization"), canRetry: true)
+            request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization")
             (data, raw) = try await URLSession.shared.data(for: request)
+            if (raw as? HTTPURLResponse)?.statusCode == 401 {
+                try await tokens.handleUnauthorized(data: data, generation: generation, header: nil, canRetry: false)
+            }
         }
-        if needsToken { _ = try await authorization() }
+        if needsToken { _ = try await authorization(generation) }
         guard let response = raw as? HTTPURLResponse else { throw DestinationAPIError.response }
         if cacheable, (500...599).contains(response.statusCode), !Task.isCancelled,
            let entry = HikingDiscoveryCache.load(url) {
@@ -279,9 +284,10 @@ struct DestinationAPI {
         return result.data
     }
 
-    private func authorization() async throws -> String {
+    private func authorization(_ generation: UUID?) async throws -> String {
+        guard cloudAllowed() else { throw URLError(.notConnectedToInternet) }
         guard let accountID else { throw DestinationAPIError.signIn }
-        let header = try await tokens.authorizationHeaderValue()
+        let header = try await tokens.authorizationHeaderValue(for: generation)
         guard let access = header.split(separator: " ").last,
               try JWTExpParser.parseClaims(String(access)).accountID == accountID else {
             throw DestinationAPIError.signIn

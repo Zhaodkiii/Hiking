@@ -5,6 +5,21 @@ actor SessionSnapshotStore {
         static let currentSession = "support.session.snapshot.v1"
     }
 
+    // A delayed validation must never overwrite a newer sign-in, including the same account.
+    private(set) var revision = UUID()
+
+    func replace(_ session: UserSession, ifRevision expected: UUID) throws -> Bool {
+        guard revision == expected else { return false }
+        try save(session)
+        return true
+    }
+
+    func clear(ifRevision expected: UUID) -> Bool {
+        guard revision == expected else { return false }
+        clear()
+        return true
+    }
+
     private let userDefaults: UserDefaults
     private let logger: Logger
 
@@ -48,11 +63,13 @@ actor SessionSnapshotStore {
             logger.error("会话快照：编码失败 accountID=\(session.accountID) error=\(error.localizedDescription)", module: .auth)
             throw error
         }
+        revision = UUID()
         userDefaults.set(data, forKey: Keys.currentSession)
         logger.info("会话快照：保存成功 accountID=\(session.accountID)", module: .auth)
     }
 
     func clear() {
+        revision = UUID()
         let hadData = userDefaults.data(forKey: Keys.currentSession) != nil
         userDefaults.removeObject(forKey: Keys.currentSession)
         logger.info("会话快照：已清除本地 UserSession hadData=\(hadData)", module: .auth)

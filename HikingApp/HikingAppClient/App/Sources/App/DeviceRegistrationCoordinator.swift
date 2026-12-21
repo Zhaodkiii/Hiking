@@ -18,6 +18,10 @@ final class DeviceRegistrationCoordinator {
         self.logger = logger
     }
 
+    func clearAuthenticatedDeviceState() {
+        backend.deviceCache.clearAuthenticatedDeviceState()
+    }
+
     func reset() {
         lastRegisteredKey = nil
         isSubmissionSuspended = false
@@ -56,6 +60,7 @@ final class DeviceRegistrationCoordinator {
                 try? await Task.sleep(nanoseconds: backoff)
             }
 
+            guard !Task.isCancelled else { return .failedRetryable }
             lastOutcome = await requestRegister(
                 userID: session.userID,
                 accountID: session.accountID,
@@ -139,6 +144,7 @@ final class DeviceRegistrationCoordinator {
 
         do {
             let response = try await backend.device.register(request, authenticated: authenticated)
+            guard !Task.isCancelled else { return .failedRetryable }
             lastRegisteredKey = key
             logger.info(
                 "设备登记成功 id=\(response.deviceID ?? info.installationDeviceID) created=\(response.registered.map(String.init(describing:)) ?? "-")",
@@ -150,7 +156,7 @@ final class DeviceRegistrationCoordinator {
             )
             return .submitted
         } catch {
-            if SupportCancellationClassifier.isCancellation(error) {
+            if Task.isCancelled || SupportCancellationClassifier.isCancellation(error) {
                 let cancelReason = SupportCancellationClassifier.reason(for: error)
                 logger.warning(
                     "设备登记阶段取消 reason=\(reason.rawValue) accountID=\(accountID.map(String.init) ?? "-") cancelledBy=\(cancelReason) phase=signedInDeviceRegistration",

@@ -80,6 +80,7 @@ struct SupportOTPAPI {
             apiName: "OTPAPI",
             request: .init(method: .post, path: "/api/v1/otp/email/verify/", body: .json(AnyEncodable(body)))
         )
+        let generation = await configuration.engine.tokenStore().sessionGeneration()
         let result = try await configuration.executeDecoded(OTPVerifyResult.self, operation: operation)
         let tokens = AuthTokens(
             accessToken: result.accessToken,
@@ -87,7 +88,7 @@ struct SupportOTPAPI {
             expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn)),
             tokenType: result.tokenType
         )
-        await configuration.engine.tokenStore().setTokens(tokens)
+        try await configuration.engine.tokenStore().commitLogin(tokens, expected: generation)
         configuration.logger.info(
             "认证解码：邮箱 OTP 登录响应解析成功 userId=\(result.userId)",
             module: .auth
@@ -150,6 +151,7 @@ struct SupportOTPAPI {
             apiName: "OTPAPI",
             request: .init(method: .post, path: "/api/v1/otp/phone/verify/", body: .json(AnyEncodable(body)))
         )
+        let generation = await configuration.engine.tokenStore().sessionGeneration()
         let result = try await configuration.executeDecoded(PhoneOTPVerifyResult.self, operation: operation)
         let tokens = AuthTokens(
             accessToken: result.accessToken,
@@ -157,7 +159,7 @@ struct SupportOTPAPI {
             expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn)),
             tokenType: result.tokenType
         )
-        await configuration.engine.tokenStore().setTokens(tokens)
+        try await configuration.engine.tokenStore().commitLogin(tokens, expected: generation)
         configuration.logger.info(
             "认证解码：手机号 OTP 登录响应解析成功 userId=\(result.userId) isPro=\(result.isPro ?? false) isNewUser=\(result.isNewUser ?? false) resolution=\(result.accountResolution ?? "-")",
             module: .auth

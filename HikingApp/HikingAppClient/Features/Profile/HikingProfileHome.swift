@@ -4,6 +4,10 @@ import SwiftUI
 struct HikingProfileHome: View {
     let api: DestinationAPI
     let formal: Bool
+    let localName: String?
+    let cloudReady: Bool
+    let offline: Bool
+    @ObservedObject var cloudStatus: HikingActivityCloudSync
     @ObservedObject var recordingSession: HikingRecordingSession
     let openRecording: () -> Void
     let selectRoute: (HikingPublishedRoute) -> Void
@@ -18,9 +22,9 @@ struct HikingProfileHome: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                HikerHeader(profile: data?.profile, counts: data, compact: true) {
+                HikerHeader(profile: data?.profile, counts: data, compact: true, localName: formal && localName?.isEmpty == false ? localName : nil) {
                     if formal {
-                        Button("编辑资料") { editing = true }.disabled(data == nil)
+                        Button("编辑资料") { editing = true }.disabled(data == nil || !cloudReady)
                     } else {
                         Button("登录", action: signIn)
                     }
@@ -49,9 +53,10 @@ struct HikingProfileHome: View {
                 if data?.visible == false && data?.profile.isPublic == true {
                     Text("管理员已暂时隐藏你的主页。").font(.footnote).foregroundStyle(.secondary)
                 }
-                if failed {
+                if formal { syncStatus }
+                if cloudReady && failed {
                     Button("资料加载失败，轻点重试") { Task { await load() } }
-                } else if api.accountID != nil && data == nil {
+                } else if cloudReady && formal && data == nil {
                     ProgressView().padding()
                 }
                 VStack(spacing: 10) {
@@ -89,15 +94,36 @@ struct HikingProfileHome: View {
                     .presentationDetents([.height(360), .large]).presentationDragIndicator(.visible)
             }
         }
-        .task { await load() }
+        .task(id: cloudReady) { await load() }
         .refreshable {
             if let cloud, cloud.isEnabled, cloud.accountID == api.accountID { cloud.wake() }
             await load()
         }
     }
 
+    @ViewBuilder private var syncStatus: some View {
+        let count = cloudStatus.pendingCount
+        if offline || !cloudReady || count > 0 || cloudStatus.isWorking || cloudStatus.message != nil {
+            HStack(spacing: 10) {
+                Image(systemName: offline ? "icloud.slash" : "arrow.triangle.2.circlepath.icloud")
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(offline ? "离线中，仍可记录徒步" : !cloudReady ? "正在连接账户服务" :
+                            cloudStatus.isWorking ? "正在同步" : cloudStatus.message != nil ? "同步暂未完成" : "等待同步")
+                    if count > 0 { Text("\(count) 条轨迹变更待同步").foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if cloudReady && !cloudStatus.isWorking && (count > 0 || cloudStatus.message != nil) {
+                    Button("重试") { cloudStatus.retry() }.frame(minHeight: 44)
+                }
+            }
+            .font(.subheadline).padding(.horizontal, 18).padding(.vertical, 6)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("profile.syncStatus")
+        }
+    }
+
     private func load() async {
-        guard api.accountID != nil else { return }
+        guard cloudReady, formal, api.accountID != nil else { return }
         do {
             let result: MyHikingProfile = try await api.profileData("me/profile/")
             try Task.checkCancellation()

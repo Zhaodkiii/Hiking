@@ -118,7 +118,11 @@ enum NetworkLogSanitizer {
     static func privateRoute(_ url: URL?) -> String? {
         guard let url else { return "<unknown>" }
         let path = url.pathComponents.map { $0.lowercased() }
-        if path.contains("auth") { return "/auth/…" }
+        // OTP、设备注册和身份管理同样会携带验证码、设备密钥或新令牌。
+        if path.contains(where: { ["auth", "otp", "accounts", "deactivation", "device"].contains($0) }) {
+            return "/auth/…"
+        }
+        if path.contains("oss") || path.contains("files") { return "/oss/…" }
         if path.contains("map-chat") { return "/map-chat/…" }
         if url.host?.lowercased().hasSuffix(".aliyuncs.com") == true { return "/oss/…" }
         return nil

@@ -293,16 +293,16 @@ struct HikingSavedActivityView: View {
                 } message: { Text(replayError ?? "") }
             }
         }
-        .fullScreenCover(isPresented: $showPhotos) {
-            NavigationStack {
-                gallery
-                    .background(.black)
-                    .navigationTitle("\(photoPage + 1) / \(visiblePhotos.count)")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { showPhotos = false } } }
+        .imagePreviewPresentation(isPresented: $showPhotos) {
+            let urls = visiblePhotos.map(originalURL)
+            UnifiedFilePreview(count: urls.count, startIndex: photoPage, thumbnail: { index in
+                guard let url = urls[index] else { return nil }
+                return await HikingWaypointThumbnail.mapImage(at: url)
+            }) { index, files in
+                guard let url = urls[index] else { throw CocoaError(.fileNoSuchFile) }
+                return try await files.image(at: url, title: "活动照片 \(index + 1)")
             }
         }
-
     }
 
     @State private var replayError: String?
@@ -363,14 +363,6 @@ struct HikingSavedActivityView: View {
             ContentUnavailableView("尚无轨迹点", systemImage: "map")
                 .frame(maxWidth: .infinity).frame(height: 148).background(.quaternary.opacity(0.5))
         }
-    }
-
-    private var gallery: some View {
-        TabView(selection: $photoPage) {
-            ForEach(Array(visiblePhotos.enumerated()), id: \.element.id) { index, photo in
-                ActivityPhoto(url: originalURL(photo), fill: false).tag(index)
-            }
-        }.tabViewStyle(.page(indexDisplayMode: .never)).preferredColorScheme(.dark)
     }
 
     private var openMapButton: some View {

@@ -7,7 +7,8 @@ from rest_framework import status
 from django.contrib.auth import get_user_model
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer as SimpleJWTTokenRefreshSerializer
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.tokens import RefreshToken, UntypedToken
+from rest_framework_simplejwt.exceptions import TokenError
 
 from accounts.auth.authentication import SparkJWTAuthentication
 from accounts.auth.serializers import (
@@ -19,7 +20,7 @@ from accounts.auth.serializers import (
     WebPhoneOTPRequestSerializer,
     WebPhoneOTPVerifySerializer,
 )
-from accounts.models import LoginAudit
+from accounts.models import AccountDeviceSession, LoginAudit
 from accounts.services.device_login_service import DeviceLoginService
 from accounts.services.login_audit_service import LoginAuditService
 from accounts.services.device_session_service import DeviceSessionService
@@ -117,7 +118,24 @@ class TokenRefreshView(APIView):
     def _refresh_tokens(self, *, provided_refresh: str, bundle_id: str, device_id: str, request_id: str):
         try:
             refresh_claims = dict(RefreshToken(provided_refresh).payload)
-        except Exception:
+        except TokenError:
+            # A replaced device's refresh is already blacklisted. Only classify
+            # the rejection using signed, unexpired claims. Never grant access here.
+            try:
+                rejected = UntypedToken(provided_refresh)
+            except TokenError:
+                rejected = None
+            if (rejected is not None and rejected.get("token_type") == "refresh"
+                    and isinstance(rejected.get("device_session_id"), int)
+                    and not rejected.get("web_session_id")):
+                previous = AccountDeviceSession.objects.filter(
+                    pk=rejected["device_session_id"], user_id=rejected.get("user_id"),
+                ).values("status", "revoked_reason", "user__is_active").first()
+                if previous and not previous["user__is_active"]:
+                    raise APIError("user_inactive", code=40103, status_code=401) from None
+                if (previous and previous["status"] == AccountDeviceSession.Status.REVOKED
+                        and previous["revoked_reason"] == "replaced_by_new_device"):
+                    raise APIError("device_session_replaced", code=40105, status_code=401) from None
             flow_logger.warning(
                 "刷新访问令牌失败",
                 extra={"action": "auth.token.refresh", "outcome": "failed", "request_id": request_id, "reason": "token_not_valid"},

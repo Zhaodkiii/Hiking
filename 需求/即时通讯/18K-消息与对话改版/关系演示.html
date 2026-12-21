@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>徒步 · 双人关系演示</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f5f4;color:#142b24;font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;margin:0}
+main{max-width:1010px;margin:36px auto;padding:0 22px}h1{font-size:30px;letter-spacing:-1px;margin:5px 0}small,p{color:#52645d}p{margin:6px 0 16px}button{font:inherit;font-size:15px;font-weight:550;background:#eceff2;border:0;color:#145fc6;border-radius:20px;padding:10px 16px;cursor:pointer;min-height:44px}button:hover{filter:brightness(.96)}button:disabled{color:#92989e;cursor:default}.actions,nav,.title,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}article,aside{background:white;padding:20px;border-radius:24px;box-shadow:0 1px 4px #14372d0a}article{min-width:0}.title{border-bottom:1px solid #e2e8e5;padding:0 0 13px}.title strong{font-size:20px;flex:1}.avatar{display:grid;place-items:center;background:#dbede2;border-radius:50%;width:44px;height:44px;font-weight:bold}article+article .avatar{background:#ffe5c5}.meta{font-size:14px;line-height:1.7;margin:14px 0 0;color:#51645c}.stream{height:236px;overflow:auto;padding:12px 0;display:flex;flex-direction:column;gap:6px}.bubble{border-radius:18px;padding:8px 13px;background:#eef1f4;max-width:85%;align-self:start;overflow-wrap:anywhere}.mine,.primary{background:#0874e3;color:white}.mine{align-self:end}.notice{background:#eff7f1;padding:10px;border-radius:14px;font-size:14px;margin-bottom:12px}.actions button{flex:auto}.warn{color:#ba322c}aside{margin-top:18px}nav{margin:20px 0}nav button{background:white;color:#126b4b}label{font-size:14px;display:block;margin:14px 0 0}input{accent-color:#19754e}ol{padding-left:24px;margin:8px 0 0;font-size:14px;color:#52645d}li{margin:4px 0}a{color:#146946}footer{margin-top:15px}summary{cursor:pointer}summary strong{margin-left:5px}
+@media(max-width:740px){.grid{grid-template-columns:1fr}main{margin:20px auto;padding:0 12px}.stream{height:155px}article{padding:16px}}
+</style>
+<main><small>HK-18K　/　V1.2　·　评审演示</small><h1>私聊与互相关注</h1><p>分别以两位用户操作。发消息模拟服务端已发布，关注只改变自己的关注方向。此页使用本地样例，不会向任何人发消息。</p>
+<nav><button onclick="preset(0)">重新开始</button><button onclick="preset(1)">甲已发满 3 条</button><button onclick="preset(2)">乙已回复</button><button onclick="preset(3)">仅互关，未聊天</button><button onclick="preset(4)">互关后聊过，再取关</button></nav>
+<section class="grid" id="people"></section>
+<aside aria-live="polite" id="facts"></aside>
+<aside><details open><summary><strong>操作记录</strong></summary><ol id="historyLog"></ol></details></aside>
+<footer><a href="00-回复解锁与互关好友.md">关系定义与边界条件</a><small>演示普通文字、关注和拉黑。图片预占、邀请与并发场景见测试台账。</small></footer></main>
+<script>
+let names=['甲','乙'],f,b,allow,lines,log,opened
+function mutual(){return f[0]&&f[1]}
+function count(k){return lines.filter(x=>x.k===k).length}
+function mode(k){if(b.some(Boolean)||(!allow[1-k]&&!count(1-k)&&!mutual()&&!opened))return '不可联系'
+if(mutual())return '互关好友'
+if(opened)return '已对话'
+if(count(1-k))return '可回复'
+if(count(k)>=3)return '等待回复'
+return '首发保护'}
+function send(k){if(['等待回复','不可联系'].includes(mode(k)))return
+let reply=!!count(1-k),texts=['周六去大蜀山吗？','我打算走东门。','七点半见，可以吗？']
+let v=reply?(opened?'好，周六见！':'可以，东门见。'):(texts[count(k)]||'到时见！')
+lines.push({k,v});log.push(names[k]+'成功发布“'+v+'”')
+if(reply&&!opened){opened=true;log.push('双方均已发言，解除累计条数限制。关注关系保持不变。')}draw()}
+function toggle(k,type){let field=type===0?f:type===1?b:allow;field[k]=!field[k];log.push(names[k]+(type===0?(field[k]?'关注':'取消关注')+names[1-k]:type===1?(field[k]?'拉黑对方':'解除拉黑'):(field[k]?'允许':'关闭')+'陌生人发起新对话'));draw()}
+function draw(){let blocked=b.some(Boolean);document.getElementById('people').innerHTML=[0,1].map(k=>{
+let m=mode(k),other=names[1-k],can=!['等待回复','不可联系'].includes(m)
+let folder=blocked?'不可查看':!lines.length?'尚未入箱':(mutual()||opened||count(k))?'主列表':'陌生人消息'
+let notice={'互关好友':'你们已互相关注，可以直接聊天。','已对话':'可以继续聊天，无需互相关注。','首发保护':'对方回复前还可发 '+(3-count(k))+' 条。','等待回复':'已发送 3 条消息，等待对方回复。','可回复':'回复后，双方可持续聊天。','不可联系':'暂时无法向对方发送私聊。'}[m]
+return '<article><div class="title"><span class="avatar">'+names[k]+'</span><strong>'+names[k]+'的视角</strong><button '+(blocked?'disabled':'')+' onclick="toggle('+k+',0)">'+(mutual()?'互相关注 · 取关':f[k]?'已关注 · 取关':f[1-k]?'回关':'关注')+other+'</button></div><div class="meta">与'+other+'的会话　/　'+folder+'　/　'+m+'</div><div class="stream">'+(blocked?'':lines.map(x=>'<div class="bubble '+(x.k===k?'mine':'')+'">'+x.v+'</div>').join(''))+'</div><div class="notice">'+notice+'</div><div class="actions"><button class="primary" '+(can?'':'disabled')+' onclick="send('+k+')">'+(m==='可回复'?'回复':'发消息给')+other+'</button><button class="warn" onclick="toggle('+k+',1)">'+(b[k]?'解除拉黑':'拉黑对方')+'</button></div><label><input type="checkbox" '+(allow[k]?'checked':'')+' onchange="toggle('+k+',2)"> 允许陌生人发起新对话</label></article>'}).join('')
+document.querySelectorAll('.stream').forEach(d=>d.scrollTop=d.scrollHeight)
+document.getElementById('facts').innerHTML='<b>服务端判定</b><p>关注方向　'+(f[0]?'甲 → 乙':'甲未关注乙')+'　·　'+(f[1]?'乙 → 甲':'乙未关注甲')+'</p>好友展示　'+(blocked?'受限':mutual()?'是':'否')+'　　有效回复　'+(opened?'已发生':'尚未发生')+'　　累计限制　'+(blocked?'联系被阻断':opened||mutual()?'已解除':'生效')
+document.getElementById('historyLog').innerHTML=log.slice(-8).map(x=>'<li>'+x+'</li>').join('')}
+function preset(n){f=[false,false];b=[false,false];allow=[true,true];lines=[];log=['初始状态，双方未关注。'];opened=false;if(n===1||n===2){send(0);send(0);send(0);if(n===2)send(1)}if(n===3||n===4){toggle(0,0);toggle(1,0);if(n===4){send(0);send(1);toggle(0,0)}}draw()}preset(0)
+</script></html>

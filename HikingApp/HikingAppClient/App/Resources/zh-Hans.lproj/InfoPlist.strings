@@ -4,3 +4,5 @@
 "NSPhotoLibraryUsageDescription" = "允许访问相册后，可以选择照片和视频进行预览与编辑。";
 "NSPhotoLibraryAddUsageDescription" = "允许保存到相册后，可以把拍摄和编辑结果保存到本机相册。";
 "NSLocationWhenInUseUsageDescription" = "用于在地图上显示当前位置，徒步期间和锁屏后继续记录轨迹。轨迹默认保存在本机，你可以在登录后主动备份。";
+"NSHealthShareUsageDescription" = "Hiking 读取“健康”中的训练类型、距离和 GPS 路线，方便你选择路线并保存到本机的“我的线路”。";
+"NSHealthUpdateUsageDescription" = "Hiking 仅将导入的路线保存到本机，不会在“健康”中添加或修改数据。";

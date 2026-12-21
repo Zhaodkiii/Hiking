@@ -125,13 +125,13 @@ class DeviceSessionService:
 
     @staticmethod
     def _resolve_logout_session(*, user, claims: dict | None = None) -> AccountDeviceSession | None:
-        """优先按 token claims 的 device_session_id 定位；否则回退用户 ACTIVE 会话。"""
+        """仅允许撤销请求凭证对应的移动会话，不能按用户猜测当前设备。"""
         if claims and DeviceSessionService.claims_require_device_session(claims):
             try:
                 return DeviceSessionService._load_session_from_claims(user=user, claims=claims)
             except APIError:
                 return None
-        return DeviceSessionService.get_active_session(user=user)
+        return None
 
     @staticmethod
     @transaction.atomic
@@ -147,7 +147,11 @@ class DeviceSessionService:
             .select_related("trusted_device")
             .first()
         )
-        if session is None:
+        if session is None or session.status != AccountDeviceSession.Status.ACTIVE:
+            return
+        # The same device row is reused on re-login. Check the generation again
+        # under lock, even though authentication already checked it at dispatch.
+        if claims and claims.get("session_version") != session.session_version:
             return
 
         session.status = AccountDeviceSession.Status.LOGGED_OUT
@@ -291,6 +295,7 @@ class DeviceSessionService:
         }
 
     @staticmethod
+    @transaction.atomic
     def activate_and_issue_tokens(*, user, bundle_id: str, device_id: str, request_id: str = "") -> dict[str, Any]:
         session = DeviceSessionService.activate_session_on_login(
             user=user,
@@ -391,6 +396,7 @@ class DeviceSessionService:
         return user, session, claims
 
     @staticmethod
+    @transaction.atomic
     def rotate_tokens_after_refresh(
         *,
         user,
@@ -399,6 +405,18 @@ class DeviceSessionService:
         bundle_id: str,
         device_id: str,
     ) -> dict[str, Any]:
+        # Login, logout and another refresh may have won since initial validation.
+        user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        if not user.is_active:
+            DeviceSessionService._raise_api("user_inactive", code=40103)
+        session = AccountDeviceSession.objects.select_for_update().get(pk=session.pk, user=user)
+        DeviceSessionService._validate_session_state(session=session, user=user)
+        try:
+            presented = RefreshToken(old_refresh_str)
+        except TokenError as exc:
+            raise APIError("token_not_valid", code=40102, status_code=401) from exc
+        if not session.refresh_jti or presented.get("jti") != session.refresh_jti:
+            DeviceSessionService._raise_api("token_not_valid", code=40102)
         DeviceSessionService._blacklist_refresh_jti(session.refresh_jti)
         return DeviceSessionService.issue_tokens_for_session(
             user=user,

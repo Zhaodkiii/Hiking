@@ -71,6 +71,9 @@ final class SupportNetworkEngine {
     func sendRaw(_ request: SupportNetworkRequest) async throws -> SupportNetworkResponse {
         let serialKey = request.strategy.serialKey ?? request.path
 
+        let generation = request.strategy.requiresAuth ? await authProvider.sessionGeneration() : nil
+        if let expected = request.expectedGeneration, expected != generation { throw SupportNetworkError.cancelled }
+        var didRefresh = false
         var retryCount = 0
         while true {
             // 首次请求用业务优先级，重试走统一 `.retry`，避免饿死其它请求。
@@ -80,31 +83,32 @@ final class SupportNetworkEngine {
             let policy = RetryPolicy(config: request.strategy.retryConfig, scheduler: retryPolicy.scheduler)
 
             do {
-                let response = try await gate.enqueue(serialKey: serialKey, priority: priority) {
-                    try await self.performAttempt(request)
+                try Task.checkCancellation()
+                let (response, header) = try await gate.enqueue(serialKey: serialKey, priority: priority) {
+                    try await self.performAttempt(request, generation: generation)
                 }
 
-                // 401：强制刷新 token 后重试；`AuthTokenProvider` 内会去重并发刷新。
-                if request.strategy.requiresAuth,
-                   request.strategy.allowsAuthRefreshOn401,
-                   response.httpResponse.statusCode == 401,
-                   retryCount < request.strategy.retryConfig.maxRetryCount + 1 {
-                    logger.info(SupportNetworkingStrings.HTTPClient.authRefreshTriggered(path: request.path), module: .network)
-                    do {
-                        _ = try await authProvider.forceRefreshTokens()
-                    } catch {
-                        let backendError = try? decodeBackendError(from: response.data)
-                        postAuthInvalidationIfNeeded(
-                            statusCode: response.httpResponse.statusCode,
-                            backendCode: backendError?.code,
-                            message: backendError?.msg ?? "",
-                            source: "SupportNetworkEngine.sendRaw.refreshFailed",
-                            refreshError: error
-                        )
-                        throw SupportNetworkError.refreshFailed(backendError, error)
+                let status = response.httpResponse.statusCode
+                if let generation {
+                    guard await authProvider.sessionGeneration() == generation else { throw CancellationError() }
+                    if status == 401, let backend = try? decodeBackendError(from: response.data),
+                       SupportAuthSessionInvalidation.shouldInvalidate(statusCode: status, backendCode: backend.code,
+                                                                       message: backend.msg) {
+                        // 异地登录时保留原始原因。再拿旧 refresh 刷新只会收到 token_not_valid。
+                        await authProvider.invalidateIfNeeded(backend, status: status, expected: generation)
+                        throw SupportNetworkError.http(statusCode: status, backend: backend, data: response.data)
                     }
-                    retryCount += 1
-                    continue
+                    if request.strategy.allowsAuthRefreshOn401, status == 401, !didRefresh {
+                        didRefresh = true
+                        do {
+                            _ = try await authProvider.forceRefreshTokens(for: generation, rejectedHeader: header)
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            throw SupportNetworkError.refreshFailed(try? decodeBackendError(from: response.data), error)
+                        }
+                        continue
+                    }
                 }
 
                 // 成功：2xx，或 304 且已合并本地 body（`didMerge304`）。
@@ -126,12 +130,6 @@ final class SupportNetworkEngine {
                     continue
                 }
 
-                SupportAuthSessionInvalidation.postIfNeeded(
-                    statusCode: response.httpResponse.statusCode,
-                    backendCode: backendError?.code,
-                    message: backendError?.msg ?? "",
-                    source: "SupportNetworkEngine.sendRaw"
-                )
                 throw SupportNetworkError.http(
                     statusCode: response.httpResponse.statusCode,
                     backend: backendError,
@@ -174,38 +172,10 @@ final class SupportNetworkEngine {
     /// 与引擎关联的设备/ETag 等缓存句柄。
     func cache() -> DeviceCache { deviceCache }
 
-    private func postAuthInvalidationIfNeeded(
-        statusCode: Int,
-        backendCode: Int?,
-        message: String,
-        source: String,
-        refreshError: Error
-    ) {
-        let shouldInvalidateForRefreshError: Bool
-        if let providerError = refreshError as? AuthTokenProviderError {
-            switch providerError {
-            case .missingTokens, .refreshFailed:
-                shouldInvalidateForRefreshError = true
-            case .refreshTemporarilyUnavailable, .invalidRefreshResponse:
-                shouldInvalidateForRefreshError = false
-            }
-        } else {
-            shouldInvalidateForRefreshError = false
-        }
-
-        guard shouldInvalidateForRefreshError else { return }
-        SupportAuthSessionInvalidation.postIfNeeded(
-            statusCode: statusCode,
-            backendCode: backendCode,
-            message: message,
-            source: source
-        )
-    }
-
     // MARK: - 单次请求：组装与发送
 
     /// 构建 `URLRequest`，注入鉴权与 ETag，经 transport 发送并做 304 合并（若启用）。
-    private func performAttempt(_ request: SupportNetworkRequest) async throws -> SupportNetworkResponse {
+    private func performAttempt(_ request: SupportNetworkRequest, generation: UUID?) async throws -> (SupportNetworkResponse, String?) {
         var urlComponents = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         // 手动拼接 path，避免 `URLComponents` 与 base 斜杠重复或缺失。
         let basePath = urlComponents?.path ?? ""
@@ -256,8 +226,8 @@ final class SupportNetworkEngine {
         }
 
         // 鉴权头（异步取最新 access token）。
-        if request.strategy.requiresAuth {
-            let header = try await authProvider.authorizationHeaderValue()
+        if let generation {
+            let header = try await authProvider.authorizationHeaderValue(for: generation)
             urlRequest.setValue(header, forHTTPHeaderField: "Authorization")
         }
 
@@ -267,18 +237,20 @@ final class SupportNetworkEngine {
             urlRequest = etagInterceptor.applyIfNoneMatch(to: urlRequest, cacheKey: cacheKey, request: request)
         }
 
+        let header = urlRequest.value(forHTTPHeaderField: "Authorization")
         let transportResponse = try await transport.send(urlRequest)
+        if let generation, await authProvider.sessionGeneration() != generation { throw CancellationError() }
         if let cacheKey, request.strategy.allowETag {
             // 更新本地 ETag/304 合并 body。
-            return etagInterceptor.intercept(
+            return (etagInterceptor.intercept(
                 transportResponse: transportResponse,
                 cacheKey: cacheKey,
                 request: request
-            )
+            ), header)
         }
 
         // 未启用 ETag：直通包装为 SupportNetworkResponse。
-        return SupportNetworkResponse(data: transportResponse.data, httpResponse: transportResponse.httpResponse, didMerge304: false)
+        return (SupportNetworkResponse(data: transportResponse.data, httpResponse: transportResponse.httpResponse, didMerge304: false), header)
     }
 
     // MARK: - 解码与错误映射

@@ -1,27 +1,51 @@
 import SwiftUI
 
-// MARK: - View 扩展
-/// 为 SwiftUI View 扩展统一文件预览弹窗功能
+enum ImagePreviewStyle {
+    case quickLook
+    case secondCamera
+
+    func resolved(for inputs: [FilePreviewInput]) -> Self {
+        !inputs.isEmpty && inputs.allSatisfy(\.isImage) ? self : .quickLook
+    }
+}
+
 extension View {
-    
-    /// 统一文件预览的数组版便捷弹窗方法（封装 sheet 弹窗）
-    /// - Parameters:
-    ///   - isPresented: 控制弹窗显示/隐藏的绑定
-    ///   - inputs: 预览文件数组
-    ///   - startIndex: 列表中的起始预览位置，默认从第一张开始
-    ///   - onDismiss: 弹窗关闭时的可选回调
-    /// - Returns: 包装后的 View
+    @ViewBuilder
+    func imagePreviewPresentation<Content: View>(
+        isPresented: Binding<Bool>, style: ImagePreviewStyle = AppEnvironment.imagePreviewStyle,
+        onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        switch style {
+        case .quickLook:
+            sheet(isPresented: isPresented, onDismiss: onDismiss, content: content)
+        case .secondCamera:
+            fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
+                content().preferredColorScheme(.dark)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func imagePreviewPresentation<Item: Identifiable, Content: View>(
+        item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> Content
+    ) -> some View {
+        switch AppEnvironment.imagePreviewStyle {
+        case .quickLook:
+            sheet(item: item, content: content)
+        case .secondCamera:
+            fullScreenCover(item: item) { content($0).preferredColorScheme(.dark) }
+        }
+    }
+
     func unifiedFilePreview(
-        isPresented: Binding<Bool>,
-        inputs: [FilePreviewInput],
-        startIndex: Int = 0,
+        isPresented: Binding<Bool>, inputs: [FilePreviewInput], startIndex: Int = 0,
         onDismiss: (() -> Void)? = nil
     ) -> some View {
-        sheet(isPresented: isPresented, onDismiss: onDismiss) {
+        imagePreviewPresentation(isPresented: isPresented, style: AppEnvironment.imagePreviewStyle.resolved(for: inputs),
+                                 onDismiss: onDismiss) {
             UnifiedFilePreview(inputs: inputs, startIndex: startIndex) {
                 isPresented.wrappedValue = false
             }
         }
     }
-
 }

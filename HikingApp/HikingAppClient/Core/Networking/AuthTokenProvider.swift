@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-nonisolated struct AuthTokens: Sendable {
+nonisolated struct AuthTokens: Codable, Sendable {
     var accessToken: String
     var refreshToken: String
     var expiresAt: Date
@@ -56,6 +56,9 @@ actor AuthTokenProvider {
 
     private let refreshPath: String = "/api/v1/auth/token/refresh/"
 
+    // 登录代次只在账号生命周期边界变化。刷新轮换不改变代次。
+    private var generation = UUID()
+    private var cleared = false
     private var cachedTokens: AuthTokens?
     private var refreshTask: Task<AuthTokens, Error>?
 
@@ -71,24 +74,56 @@ actor AuthTokenProvider {
         self.logger = logger
     }
 
+    func sessionGeneration() -> UUID { generation }
+
+    private func advanceGeneration() {
+        generation = UUID()
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
+
+    func commitLogin(_ tokens: AuthTokens, expected: UUID) throws {
+        try Task.checkCancellation()
+        guard expected == generation else { throw CancellationError() }
+        setTokens(tokens)
+    }
+
     func setTokens(_ tokens: AuthTokens) {
+        advanceGeneration()
+        cleared = false
         cachedTokens = tokens
         saveToKeychain(tokens)
     }
 
-    func clearTokens() {
-        let hadKeychainAccess = keychainGet("accessToken") != nil
-        cachedTokens = nil
-        keychainDelete("accessToken")
-        keychainDelete("refreshToken")
-        keychainDelete("expiresAt")
-        keychainDelete("tokenType")
-        logger.debug("AuthTokenProvider：已清除 Keychain 令牌 hadAccess=\(hadKeychainAccess)", module: .auth)
+    @discardableResult
+    func clearTokens(ifGeneration expected: UUID) -> Bool {
+        guard expected == generation else { return false }
+        clearTokens()
+        return true
     }
 
-    func authorizationHeaderValue() async throws -> String {
+    func clearTokens() {
+        advanceGeneration()
+        cleared = true
+        cachedTokens = nil
+        for key in Self.legacyKeys { keychainDelete(key) }
+        keychainDelete(Self.bundleKey)
+    }
+
+    func authorizationHeaderValue(for expected: UUID? = nil) async throws -> String {
+        let initial = expected ?? generation
+        guard initial == generation else { throw CancellationError() }
         let tokens = try await validTokens()
+        guard initial == generation else { throw CancellationError() }
         return "\(tokens.tokenType) \(tokens.accessToken)"
+    }
+
+    // 仅用于离线数据归属，不能作为云端授权证明。
+    func hasMatchingIdentity(for accountID: Int64) -> Bool {
+        guard let tokens = cachedTokens ?? loadFromKeychain(),
+              let access = try? JWTExpParser.parseClaims(tokens.accessToken),
+              let refresh = try? JWTExpParser.parseClaims(tokens.refreshToken) else { return false }
+        return accountID > 0 && access.accountID == accountID && refresh.accountID == accountID
     }
 
     func hasStoredCredential(for accountID: Int64, now: Date = .now) -> Bool {
@@ -102,38 +137,30 @@ actor AuthTokenProvider {
 
     /// Forces a refresh even if current access token is not yet near `expiresAt`.
     /// Used when the server rejects the token (e.g. 401).
-    func forceRefreshTokens() async throws -> AuthTokens {
-        cachedTokens = nil
-        return try await refreshTokensDeDuplicated()
+    func forceRefreshTokens(for expected: UUID? = nil, rejectedHeader: String? = nil) async throws -> AuthTokens {
+        let initial = expected ?? generation
+        guard initial == generation else { throw CancellationError() }
+        if let rejectedHeader, let tokens = cachedTokens,
+           rejectedHeader != "\(tokens.tokenType) \(tokens.accessToken)" {
+            // 另一请求已完成轮换，避免迟到的 401 再次刷新。
+            return tokens
+        }
+        let result = try await refreshTokensDeDuplicated()
+        guard initial == generation else { throw CancellationError() }
+        return result
     }
 
-    // MARK: - Refresh / Validity
-
     private func validTokens() async throws -> AuthTokens {
-        if let tokens = cachedTokens {
-            if shouldRefresh(tokens: tokens) == false {
-                return tokens
-            }
-            do {
-                return try await refreshTokensDeDuplicated()
-            } catch AuthTokenProviderError.refreshTemporarilyUnavailable {
-                logger.warning("令牌刷新暂不可用，回退使用本地 access token。", module: .auth)
-                return tokens
-            }
-        } else if let tokens = loadFromKeychain() {
-            cachedTokens = tokens
-            if shouldRefresh(tokens: tokens) == false {
-                return tokens
-            }
-            do {
-                return try await refreshTokensDeDuplicated()
-            } catch AuthTokenProviderError.refreshTemporarilyUnavailable {
-                logger.warning("从 Keychain 恢复后刷新暂不可用，回退使用本地 access token。", module: .auth)
-                return tokens
-            }
+        guard let tokens = cachedTokens ?? loadFromKeychain() else {
+            throw AuthTokenProviderError.missingTokens
         }
-
-        return try await refreshTokensDeDuplicated()
+        cachedTokens = tokens
+        guard shouldRefresh(tokens: tokens) else { return tokens }
+        do {
+            return try await refreshTokensDeDuplicated()
+        } catch AuthTokenProviderError.refreshTemporarilyUnavailable where tokens.expiresAt > Date() {
+            return tokens
+        }
     }
 
     private func shouldRefresh(tokens: AuthTokens) -> Bool {
@@ -147,31 +174,24 @@ actor AuthTokenProvider {
             return try await existing.value
         }
 
-        guard loadRefreshToken() != nil else {
-            logger.warning("刷新令牌不存在，无法发起 token refresh。", module: .auth)
-            clearTokens()
+        guard let tokens = cachedTokens ?? loadFromKeychain() else {
             throw AuthTokenProviderError.missingTokens
         }
 
+        let initial = generation
         let task = Task<AuthTokens, Error> {
-            try await self.performRefresh()
+            try await self.performRefresh(tokens.refreshToken, expected: initial)
         }
         refreshTask = task
         defer {
-            // Only the creator reaches this defer; concurrent callers awaited `refreshTask`.
-            refreshTask = nil
+            if initial == generation { refreshTask = nil }
         }
         return try await task.value
     }
 
-    private func performRefresh() async throws -> AuthTokens {
-        guard let refreshToken = loadRefreshToken() else {
-            logger.warning("刷新令牌读取失败，判定为未登录态。", module: .auth)
-            clearTokens()
-            throw AuthTokenProviderError.missingTokens
-        }
-
+    private func performRefresh(_ refreshToken: String, expected: UUID) async throws -> AuthTokens {
         var urlRequest = URLRequest(url: url(for: refreshPath))
+        urlRequest.timeoutInterval = 10
         urlRequest.httpMethod = SupportHTTPMethod.post.rawValue
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue(RequestIdGenerator.make(), forHTTPHeaderField: "X-Request-ID")
@@ -190,7 +210,9 @@ actor AuthTokenProvider {
 
         logger.info(SupportNetworkingStrings.Auth.refreshing(), module: .auth)
 
+        guard generation == expected else { throw CancellationError() }
         let response = try await transport.send(urlRequest)
+        guard generation == expected else { throw CancellationError() }
 
         // Success: SimpleJWT 风格 { "access","refresh" } 或网关/账户服务常用 { "access_token","refresh_token","token_type" }。
         if (200...299).contains(response.httpResponse.statusCode) {
@@ -203,6 +225,13 @@ actor AuthTokenProvider {
                 }
 
                 let claims = try JWTExpParser.parseClaims(triple.access)
+
+                let previous = try JWTExpParser.parseClaims(refreshToken)
+                let rotated = try JWTExpParser.parseClaims(triple.refresh)
+                guard previous.accountID == claims.accountID, rotated.accountID == claims.accountID,
+                      claims.expDate > Date(), triple.tokenType.lowercased() == "bearer" else {
+                    throw AuthTokenProviderError.invalidRefreshResponse
+                }
 
                 let tokens = AuthTokens(
                     accessToken: triple.access,
@@ -235,14 +264,16 @@ actor AuthTokenProvider {
         }
 
         // 仅在响应体可解析且业务码/msg 明确为鉴权失效时清理 token；仅凭 HTTP 状态或网关/HTML 错误页时保留本地登录态。
-        if let backend = backendError, isDefinitiveRefreshAuthFailure(backend) {
+        if let backend = backendError, statusCode == 401,
+           SupportAuthSessionInvalidation.shouldInvalidate(statusCode: statusCode, backendCode: backend.code,
+                                                            message: backend.msg, isRefresh: true) {
             clearTokens()
             logger.error(SupportNetworkingStrings.Auth.refreshFailed(), module: .auth)
             SupportAuthSessionInvalidation.postIfNeeded(
                 statusCode: statusCode,
                 backendCode: backend.code,
                 message: backend.msg,
-                source: "AuthTokenProvider.performRefresh"
+                source: "AuthTokenProvider.performRefresh", generation: generation, isRefresh: true
             )
             throw AuthTokenProviderError.refreshFailed(message: backend.msg, code: backend.code)
         } else {
@@ -258,23 +289,26 @@ actor AuthTokenProvider {
         }
     }
 
-    /// 刷新接口返回的 JSON 是否明确表示「刷新令牌已不可用」，可安全清理本地凭证。
-    private func isDefinitiveRefreshAuthFailure(_ backend: BackendError) -> Bool {
-        if (40100...40199).contains(backend.code) || (40300...40399).contains(backend.code) {
-            return true
+    /// 用于绕过 SupportNetworkEngine 的文件和路线请求。第二次 401 仍识别替换，但不再重试。
+    func handleUnauthorized(data: Data, generation expected: UUID, header: String?, canRetry: Bool) async throws {
+        guard generation == expected else { throw CancellationError() }
+        if let backend = try? JSONDecoder().decode(BackendError.self, from: data),
+           SupportAuthSessionInvalidation.shouldInvalidate(statusCode: 401, backendCode: backend.code, message: backend.msg) {
+            invalidateIfNeeded(backend, status: 401, expected: expected)
+            throw SupportNetworkError.http(statusCode: 401, backend: backend, data: data)
         }
-        let normalized = backend.msg.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let definitiveMessages = [
-            "token_not_valid",
-            "device_session_revoked",
-            "device_session_replaced",
-            "device_session_not_found",
-            "device_mismatch",
-        ]
-        if definitiveMessages.contains(normalized) {
-            return true
+        if canRetry {
+            _ = try await forceRefreshTokens(for: expected, rejectedHeader: header)
         }
-        return false
+    }
+
+    func invalidateIfNeeded(_ error: BackendError, status: Int, expected: UUID) {
+        guard expected == generation,
+              SupportAuthSessionInvalidation.shouldInvalidate(statusCode: status, backendCode: error.code,
+                                                               message: error.msg) else { return }
+        clearTokens()
+        SupportAuthSessionInvalidation.postIfNeeded(statusCode: status, backendCode: error.code,
+            message: error.msg, source: "SupportNetworkEngine", generation: generation)
     }
 
     private func url(for path: String) -> URL {
@@ -284,15 +318,15 @@ actor AuthTokenProvider {
 
     // MARK: - Keychain
 
-    private func loadAccessToken() -> String? {
-        keychainGet("accessToken")
-    }
-
-    private func loadRefreshToken() -> String? {
-        keychainGet("refreshToken")
-    }
+    private static let legacyKeys = ["accessToken", "refreshToken", "expiresAt", "tokenType"]
+    private static let bundleKey = "auth.tokens.v2"
 
     private func loadFromKeychain() -> AuthTokens? {
+        guard !cleared else { return nil }
+        if let value = keychainGet(Self.bundleKey) {
+            return try? JSONDecoder().decode(AuthTokens.self, from: Data(value.utf8))
+        }
+        // 已安装版本首次读取兼容原来的四项，下一次写入时整体替换。
         guard
             let accessToken = keychainGet("accessToken"),
             let refreshToken = keychainGet("refreshToken"),
@@ -310,35 +344,24 @@ actor AuthTokenProvider {
     }
 
     private func saveToKeychain(_ tokens: AuthTokens) {
-        keychainSet(tokens.accessToken, "accessToken")
-        keychainSet(tokens.refreshToken, "refreshToken")
-        keychainSet(String(tokens.expiresAt.timeIntervalSince1970), "expiresAt")
-        keychainSet(tokens.tokenType, "tokenType")
-    }
-
-    private func keychainSet(_ value: String, _ key: String) {
-        guard let data = value.data(using: .utf8) else { return }
-
+        guard let data = try? JSONEncoder().encode(tokens) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: key,
+            kSecAttrAccount as String: Self.bundleKey
         ]
-
-        let deleteStatus = SecItemDelete(query as CFDictionary)
-        if deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound {
-            logger.warning("Keychain 删除旧 token 失败，key=\(key) status=\(deleteStatus)", module: .auth)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
-
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        if addStatus != errSecSuccess {
-            logger.error("Keychain 持久化 token 失败，key=\(key) status=\(addStatus)", module: .auth)
+        if status == errSecSuccess {
+            for key in Self.legacyKeys { keychainDelete(key) }
         } else {
-            logger.debug("Keychain 持久化 token 成功，key=\(key)", module: .auth)
+            logger.error("Keychain 持久化令牌失败 status=\(status)", module: .auth)
         }
     }
 

@@ -26,13 +26,15 @@ final class RouteCoordinator {
             .receive(on: RunLoop.main)
             .sink { [weak self] notification in
                 let message = notification.userInfo?["message"] as? String ?? ""
+                guard let generation = notification.userInfo?["generation"] as? UUID else { return }
+                let code = notification.userInfo?["backendCode"] as? Int
                 let source = notification.userInfo?["source"] as? String ?? "-"
                 Task { @MainActor in
                     self?.logger.warning(
-                        "路由流程：收到服务端鉴权失效事件 source=\(source) message=\(message)",
+                        "路由流程：收到服务端鉴权失效事件 source=\(source)",
                         module: .auth
                     )
-                    await self?.lifecycle?.handleServerAuthInvalidationIfNeeded(invalidationMessage: message)
+                    await self?.lifecycle?.handleServerAuthInvalidationIfNeeded(generation: generation, code: code, message: message)
                 }
             }
             .store(in: &cancellables)

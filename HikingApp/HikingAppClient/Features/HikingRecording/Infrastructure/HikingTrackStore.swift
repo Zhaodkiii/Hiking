@@ -40,6 +40,9 @@ final class HikingTrackStore {
             """)
         var columns = Set<String>()
         try query("PRAGMA table_info(hike)") { columns.insert(Self.text($0,1)) }
+        // Identity is captured on insertion, independently of backup consent. Never
+        // infer an owner for legacy rows from whoever signs in after an upgrade.
+        if !columns.contains("local_owner") { try execute("ALTER TABLE hike ADD COLUMN local_owner INTEGER") }
         if !columns.contains("stats_version") {
             try execute("ALTER TABLE hike ADD COLUMN stats_version TEXT NOT NULL DEFAULT '1'")
         }
@@ -57,7 +60,6 @@ final class HikingTrackStore {
             try execute("ALTER TABLE hike ADD COLUMN reference_reversed INTEGER NOT NULL DEFAULT 0")
         }
         if !columns.contains("plan_context") { try execute("ALTER TABLE hike ADD COLUMN plan_context TEXT") }
-        try execute("CREATE UNIQUE INDEX IF NOT EXISTS one_open_hike ON hike ((1)) WHERE ended IS NULL")
         try execute("""
             CREATE TABLE IF NOT EXISTS fix (
             hike TEXT NOT NULL REFERENCES hike(id) ON DELETE CASCADE, segment INTEGER NOT NULL,
@@ -90,6 +92,7 @@ final class HikingTrackStore {
         try installDestinationStorage()
         try installWaypointStorage()
         try installActivityOutbox()
+        try installDraftOwnership()
         // Keep receipts after deletion so migration never resurrects removed hikes.
         try execute("CREATE TABLE IF NOT EXISTS hike_import (entry TEXT PRIMARY KEY, activity TEXT NOT NULL, owner TEXT NOT NULL)")
         try execute("CREATE INDEX IF NOT EXISTS hike_import_activity ON hike_import(activity)")
@@ -117,7 +120,7 @@ final class HikingTrackStore {
         try execute("BEGIN IMMEDIATE")
         do {
             try execute("""
-                INSERT INTO hike (id,activity,route,started,ended,seconds,distance,ascent,descent,segment,reference_id,moving_s,checkpoint_at,stats_version,pause_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO hike (id,activity,route,started,ended,seconds,distance,ascent,descent,segment,reference_id,moving_s,checkpoint_at,stats_version,pause_reason,local_owner) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET activity=excluded.activity, route=excluded.route,
                 ended=excluded.ended, seconds=excluded.seconds, distance=excluded.distance,
                 ascent=excluded.ascent, descent=excluded.descent, segment=excluded.segment, reference_id=excluded.reference_id,
@@ -127,7 +130,7 @@ final class HikingTrackStore {
                       .number(h.seconds), .number(h.distance), .number(h.ascent), .number(h.descent), .number(Double(h.segment)),
                       h.referenceID.map(Value.text) ?? .null, h.movingSeconds.map(Value.number) ?? .null,
                       updateCheckpoint ? .number(Date().timeIntervalSince1970) : .null, .text(h.statsVersion),
-                      h.endedAt == nil ? h.pauseReason.map { .text($0.rawValue) } ?? .null : .null])
+                      h.endedAt == nil ? h.pauseReason.map { .text($0.rawValue) } ?? .null : .null, localOwnerValue])
             if updateReference {
                 let payload = try h.publishedReference.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
                 try execute("UPDATE hike SET published_reference=?,reference_reversed=? WHERE id=?",
@@ -145,9 +148,43 @@ final class HikingTrackStore {
 
     static func text(_ s: OpaquePointer, _ i: Int32) -> String { String(cString: sqlite3_column_text(s,i)) }
 
+    // Old installations allowed a single open hike across all accounts. The
+    // old constraint remains in force until the replacement is safely built.
+    private func installDraftOwnership() throws {
+        var installed = false
+        try query("SELECT 1 FROM sqlite_master WHERE type='index' AND name='one_open_hike_per_owner'") { _ in
+            installed = true
+        }
+        guard !installed else { return }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try execute("""
+                UPDATE hike SET local_owner=(SELECT owner_id FROM hike_sync_activity WHERE hike_id=hike.id)
+                WHERE ended IS NULL AND local_owner IS NULL
+                """)
+            try execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS one_open_hike_per_owner
+                ON hike (coalesce(local_owner,'guest')) WHERE ended IS NULL
+                """)
+            try execute("DROP INDEX IF EXISTS one_open_hike")
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func ownsOpenDraft(_ id: String) throws -> Bool {
+        var visible = false
+        try query("SELECT 1 FROM hike WHERE id=? AND ended IS NULL AND local_owner IS ?", [.text(id), localOwnerValue]) {
+            _ in visible = true
+        }
+        return visible
+    }
+
     func unfinished() throws -> HikingTrackHeader? {
         var header: HikingTrackHeader?
-        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context,stats_version,pause_reason,reference_reversed FROM hike WHERE ended IS NULL") { s in
+        try query("SELECT id,activity,reference_id,started,seconds,distance,ascent,descent,segment,moving_s,published_reference,plan_context,stats_version,pause_reason,reference_reversed FROM hike WHERE ended IS NULL AND local_owner IS ?", [localOwnerValue]) { s in
             let raw = sqlite3_column_type(s,10) == SQLITE_NULL ? nil : Self.text(s,10)
             let reference = raw.flatMap { try? JSONDecoder().decode(HikingPublishedReference.self, from: Data($0.utf8)) }
             let plan = sqlite3_column_type(s,11) == SQLITE_NULL ? nil :
@@ -163,7 +200,7 @@ final class HikingTrackStore {
         return header
     }
 
-    // Only a cold launch converts an open recording into an interrupted pause.
+    // A draft left running by an interrupted process recovers as paused.
     // Do not advance checkpoint_at or change the last durable elapsed time.
     func recoverUnfinished() throws -> HikingTrackHeader? {
         guard var open = try unfinished() else { return nil }
@@ -234,6 +271,27 @@ final class HikingTrackStore {
         return profile
     }
 
+    var localOwnerValue: Value { cloudVisibilityOwner.map { .text(String($0)) } ?? .null }
+
+    func requireLocalOwner(_ id: String, owner: Int64?) throws {
+        var mismatch = false
+        try query("""
+            SELECT 1 FROM hike WHERE id=? AND local_owner IS NOT NULL AND local_owner IS NOT ?
+            UNION ALL SELECT 1 FROM hike_import WHERE activity=? AND owner != 'guest' AND owner != ?
+            """, [.text(id), owner.map { .text(String($0)) } ?? .null, .text(id), .text(owner.map(String.init) ?? "guest")]) {
+                _ in mismatch = true
+            }
+        guard !mismatch else { throw HikingOSSFileError.anotherAccount }
+    }
+
+    /// Presented sheets may retain a record across account transitions.
+    func requireVisibleRecord(_ id: String) throws {
+        try requireLocalOwner(id, owner: cloudVisibilityOwner)
+        if let state = try syncActivityState(recordID: id), state.ownerID != cloudVisibilityOwner {
+            throw HikingOSSFileError.anotherAccount
+        }
+    }
+
     func records(matching id: String? = nil) throws -> [HikingSavedRecord] {
         var result: [HikingSavedRecord] = []
         let scope = id == nil ? "" : "AND id = ? COLLATE NOCASE"
@@ -241,12 +299,12 @@ final class HikingTrackStore {
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
             (SELECT count(*) FROM fix WHERE fix.hike=hike.id),
             moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15), stats_version, EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id)
-            FROM hike WHERE ended IS NOT NULL
+            FROM hike WHERE ended IS NOT NULL AND (local_owner IS NULL OR local_owner=?)
             AND NOT EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id AND i.owner != ?)
             AND NOT EXISTS(SELECT 1 FROM hike_sync_activity sync WHERE sync.hike_id=hike.id COLLATE NOCASE
                 AND (sync.owner_id IS NOT ? OR sync.deleted=1))
             \(scope) ORDER BY ended DESC
-            """, [.text(cloudVisibilityOwner.map(String.init) ?? "guest"), cloudVisibilityOwner.map { .text(String($0)) } ?? .null] + (id.map { [.text($0)] } ?? [])) { s in
+            """, [localOwnerValue, .text(cloudVisibilityOwner.map(String.init) ?? "guest"), localOwnerValue] + (id.map { [.text($0)] } ?? [])) { s in
             result.append(HikingSavedRecord(id: Self.text(s,0), activity: Self.text(s,1),
                 startedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,2)), endedAt: Date(timeIntervalSince1970: sqlite3_column_double(s,3)),
                 seconds: Int(sqlite3_column_double(s,4)), distanceMeters: sqlite3_column_double(s,5),
@@ -270,6 +328,7 @@ final class HikingTrackStore {
     }
 
     func delete(_ id: String, discardUntracked: Bool = false) throws {
+        try requireLocalOwner(id, owner: cloudVisibilityOwner)
         let condition = discardUntracked ? "ended IS NULL AND " + Self.noRecordedPoints : "ended IS NOT NULL"
         try execute("DELETE FROM hike WHERE id=? AND " + condition, [.text(id)])
         guard sqlite3_changes(db) > 0 else { throw TrackStoreError(message: "活动状态已改变，请重新打开记录。") }

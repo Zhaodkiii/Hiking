@@ -46,12 +46,17 @@ struct HikingOSSBackend: HikingOSSFileAPI {
             request.httpBody = try JSONEncoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        var (data, response) = try await perform(request)
+        let generation = await tokens.sessionGeneration()
+        let header = try await authorizationForAccount(generation)
+        var (data, response) = try await perform(request, header: header)
         if response.statusCode == 401 {
-            _ = try await authorizationForAccount()
-            _ = try await tokens.forceRefreshTokens()
-            (data, response) = try await perform(request)
+            try await tokens.handleUnauthorized(data: data, generation: generation, header: header, canRetry: true)
+            (data, response) = try await perform(request, header: authorizationForAccount(generation))
+            if response.statusCode == 401 {
+                try await tokens.handleUnauthorized(data: data, generation: generation, header: nil, canRetry: false)
+            }
         }
+        guard await tokens.sessionGeneration() == generation else { throw HikingOSSFileError.accountChanged }
         try HikingOSSFiles.checkRetryAfter(response)
         let failure = try? JSONDecoder().decode(BackendError.self, from: data)
         if response.statusCode == 202, path.hasSuffix("/complete/") {
@@ -79,8 +84,8 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         return payload.data
     }
 
-    private func authorizationForAccount() async throws -> String {
-        let header = try await tokens.authorizationHeaderValue()
+    private func authorizationForAccount(_ generation: UUID) async throws -> String {
+        let header = try await tokens.authorizationHeaderValue(for: generation)
         guard let access = header.split(separator: " ").last,
               try JWTExpParser.parseClaims(String(access)).accountID == accountID else {
             throw HikingOSSFileError.accountChanged
@@ -88,9 +93,9 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         return header
     }
 
-    private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    private func perform(_ request: URLRequest, header: String) async throws -> (Data, HTTPURLResponse) {
         var authorized = request
-        authorized.setValue(try await authorizationForAccount(), forHTTPHeaderField: "Authorization")
+        authorized.setValue(header, forHTTPHeaderField: "Authorization")
         try Task.checkCancellation()
         // Signed links appear in the JSON response. Keep this request out of verbose payload logs.
         do {

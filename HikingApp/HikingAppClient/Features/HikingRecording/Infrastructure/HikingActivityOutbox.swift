@@ -67,7 +67,9 @@ extension HikingTrackStore {
         try execute("DROP TRIGGER IF EXISTS hike_sync_finished")
         try execute("""
             CREATE TRIGGER hike_sync_created AFTER INSERT ON hike
-            WHEN (SELECT suspended=0 AND account_id IS NOT NULL FROM hike_sync_context WHERE id=1)
+            WHEN (SELECT suspended=0 AND account_id IS NOT NULL
+                  AND (NEW.local_owner IS NULL OR NEW.local_owner=account_id)
+                  FROM hike_sync_context WHERE id=1)
             BEGIN
                 INSERT OR IGNORE INTO hike_sync_activity(hike_id,owner_id,local_revision)
                 SELECT NEW.id,account_id,CASE WHEN NEW.ended IS NULL THEN 0 ELSE 1 END
@@ -157,6 +159,7 @@ extension HikingTrackStore {
     }
 
     func claimActivityForSync(_ recordID: String, ownerID: Int64) throws {
+        try requireLocalOwner(recordID, owner: ownerID)
         try requireFinishedRecord(recordID)
         if let owner = try syncActivityState(recordID: recordID)?.ownerID {
             guard owner == ownerID else { throw HikingOSSFileError.anotherAccount }
@@ -187,6 +190,23 @@ extension HikingTrackStore {
         }
         if corrupt { throw HikingOSSFileError.unavailable }
         return states
+    }
+
+    /// Count activities, not individual asset transfers. Publication-only consent
+    /// applies to exactly one revision and must not expose later private edits.
+    func pendingActivityCount(owner: Int64, all: Bool) throws -> Int {
+        var count = 0
+        try query("""
+            SELECT COUNT(*) FROM hike_sync_activity s
+            WHERE s.owner_id=? AND s.local_revision>s.acked_revision
+              AND (?=1 OR (s.deleted=0 AND EXISTS (
+                  SELECT 1 FROM hike_publication_consent c
+                  WHERE c.owner=s.owner_id AND c.hike=s.hike_id AND c.revision=s.local_revision
+              )))
+            """, [.text(String(owner)), .number(all ? 1 : 0)]) {
+                count = Int(sqlite3_column_int64($0, 0))
+            }
+        return count
     }
 
     func pendingActivitySync(ownerID: Int64, recordID: String? = nil, dueOnly: Bool) throws -> [HikingActivitySyncState] {

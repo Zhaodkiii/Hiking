@@ -4,6 +4,7 @@ from common.exceptions import APIError
 
 from rest_framework import status as drf_status
 from rest_framework.response import Response
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.views import exception_handler as drf_exception_handler
 
 logger = logging.getLogger("django.request")
@@ -21,6 +22,22 @@ def api_exception_handler(exc, context):
     if drf_response is not None:
         # Keep DRF status code; map message to schema.
         msg = getattr(exc, "detail", None) or str(exc)
+        if isinstance(exc, AuthenticationFailed) and drf_response.status_code == 401:
+            # Keep a normal access expiry refreshable. Only explicit account or
+            # device decisions are terminal to the app.
+            reasons = {
+                "user_inactive": 40103,
+                "device_session_revoked": 40104,
+                "device_session_replaced": 40105,
+                "device_session_not_found": 40106,
+                "device_mismatch": 40107,
+            }
+            reason = str(msg)
+            error_code = msg.get("code") if isinstance(msg, dict) else exc.get_codes()
+            if str(error_code) in ("user_inactive", "user_not_found"):
+                reason = "user_inactive"
+            if reason in reasons:
+                return Response({"code": reasons[reason], "msg": reason, "data": error_data}, status=401)
         return Response({"code": -1, "msg": msg, "data": error_data}, status=drf_response.status_code)
 
     if isinstance(exc, APIError):

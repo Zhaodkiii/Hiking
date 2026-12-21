@@ -83,9 +83,10 @@ struct SupportAuthAPI {
             request: .init(method: .post, path: "/api/v1/auth/apple/login/", body: .json(AnyEncodable(request)))
         )
         configuration.logger.debug("认证解码：开始解析 Apple 登录响应为 AppleLoginResult", module: .auth)
+        let generation = await configuration.engine.tokenStore().sessionGeneration()
         let result = try await configuration.executeDecoded(AppleLoginResult.self, operation: operation)
         configuration.logger.info(
-            "认证解码：Apple 登录响应解析成功 userId=\(result.userId) email=\(result.email ?? "-") isPro=\(result.isPro ?? false) isNewUser=\(result.isNewUser ?? false) resolution=\(result.accountResolution ?? "-")",
+            "认证解码：Apple 登录响应解析成功 userId=\(result.userId) isPro=\(result.isPro ?? false) isNewUser=\(result.isNewUser ?? false) resolution=\(result.accountResolution ?? "-")",
             module: .auth
         )
         let tokens = AuthTokens(
@@ -94,7 +95,7 @@ struct SupportAuthAPI {
             expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn)),
             tokenType: result.tokenType
         )
-        await configuration.engine.tokenStore().setTokens(tokens)
+        try await configuration.engine.tokenStore().commitLogin(tokens, expected: generation)
         return AuthenticatedUserContext(
             userId: result.userId,
             email: result.email,
@@ -116,6 +117,7 @@ struct SupportAuthAPI {
             request: .init(method: .post, path: "/api/v1/auth/device/login/", body: .json(AnyEncodable(request)))
         )
         configuration.logger.debug("认证解码：开始解析设备登录响应为 DeviceLoginResult", module: .auth)
+        let generation = await configuration.engine.tokenStore().sessionGeneration()
         let result = try await configuration.executeDecoded(DeviceLoginResult.self, operation: operation)
         configuration.logger.info(
             "认证解码：设备登录响应解析成功 userId=\(result.userId) resolution=\(result.accountResolution ?? "-")",
@@ -127,7 +129,7 @@ struct SupportAuthAPI {
             expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn)),
             tokenType: result.tokenType
         )
-        await configuration.engine.tokenStore().setTokens(tokens)
+        try await configuration.engine.tokenStore().commitLogin(tokens, expected: generation)
         return AuthenticatedUserContext(
             userId: result.userId,
             email: result.email,
@@ -149,6 +151,7 @@ struct SupportAuthAPI {
             request: .init(method: .post, path: "/api/v1/auth/password/login/", body: .json(AnyEncodable(request)))
         )
         configuration.logger.debug("认证解码：开始解析密码登录响应为 LoginResult", module: .auth)
+        let generation = await configuration.engine.tokenStore().sessionGeneration()
         let result = try await configuration.executeDecoded(LoginResult.self, operation: operation)
         configuration.logger.info(
             "认证解码：密码登录响应解析成功 userId=\(result.userId) tokenType=\(result.tokenType) expiresIn=\(result.expiresIn)",
@@ -160,7 +163,7 @@ struct SupportAuthAPI {
             expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn)),
             tokenType: result.tokenType
         )
-        await configuration.engine.tokenStore().setTokens(tokens)
+        try await configuration.engine.tokenStore().commitLogin(tokens, expected: generation)
         return result
     }
 
@@ -178,11 +181,12 @@ struct SupportAuthAPI {
         return result
     }
 
-    func logout() async throws {
+    func logout(generation: UUID? = nil) async throws {
         let operation = CacheableSupportNetworkOperation(
             name: "Auth.Logout",
             apiName: "AuthAPI",
-            request: .init(method: .post, path: "/api/v1/auth/logout/", strategy: .init(requiresAuth: true))
+            request: .init(method: .post, path: "/api/v1/auth/logout/", timeoutInterval: 5,
+                           strategy: .init(requiresAuth: true, allowsAuthRefreshOn401: false), expectedGeneration: generation)
         )
         let _: EmptyResponse = try await configuration.executeDecoded(EmptyResponse.self, operation: operation)
         configuration.logger.info("认证：服务端登出成功", module: .auth)

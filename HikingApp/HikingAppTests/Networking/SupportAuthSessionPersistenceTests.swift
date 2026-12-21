@@ -87,8 +87,8 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             snapshotStore: snapshotStore,
             logger: ConsoleLogger()
         )
-        let restored = await repository.restoreSession()
-        XCTAssertNil(restored)
+        let restored = await repository.validateSession()
+        guard case .rejected = restored else { return XCTFail("Expected rejection") }
         let loadedAfterRestore = await snapshotStore.load()
         let tokensAfterRestore = try? await tokenProvider.authorizationHeaderValue()
         XCTAssertNil(loadedAfterRestore)
@@ -132,8 +132,10 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             snapshotStore: snapshotStore,
             logger: ConsoleLogger()
         )
-        let restored = await repository.restoreSession()
-        XCTAssertEqual(restored, cached)
+        let restored = await repository.validateSession()
+        XCTAssertEqual(restored, .retry)
+        let retained = await snapshotStore.load()
+        XCTAssertEqual(retained, cached)
         let tokensAfterRestore = try? await tokenProvider.authorizationHeaderValue()
         let loadedAfterRestore = await snapshotStore.load()
         XCTAssertNotNil(tokensAfterRestore)
@@ -156,7 +158,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             forNotification: SupportAuthSessionInvalidation.notificationName,
             object: nil
         ) { notification in
-            notification.userInfo?["source"] as? String == "DefaultAuthRepository.restoreSession"
+            notification.userInfo?["source"] as? String == "AuthTokenProvider.performRefresh"
         }
 
         URLProtocolStub.requestHandler = { req in
@@ -179,8 +181,8 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             snapshotStore: snapshotStore,
             logger: ConsoleLogger()
         )
-        let restored = await repository.restoreSession()
-        XCTAssertNil(restored)
+        let restored = await repository.validateSession()
+        guard case .rejected = restored else { return XCTFail("Expected rejection") }
         let loadedAfterRestore = await snapshotStore.load()
         let tokensAfterRestore = try? await tokenProvider.authorizationHeaderValue()
         XCTAssertNil(loadedAfterRestore)
@@ -225,8 +227,8 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             snapshotStore: snapshotStore,
             logger: ConsoleLogger()
         )
-        let maybeRestored = await repository.restoreSession()
-        let restored = try XCTUnwrap(maybeRestored)
+        let maybeRestored = await repository.validateSession()
+        guard case .verified(let restored) = maybeRestored else { return XCTFail("Expected verification") }
         XCTAssertEqual(restored.accountID, 88)
         XCTAssertEqual(restored.isPro, true)
         XCTAssertEqual(restored.displayName, "Remote")
@@ -334,10 +336,15 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             snapshotStore: snapshotStore,
             logger: ConsoleLogger()
         )
+        sessionStore.beginSignOut()
+        XCTAssertTrue(sessionStore.isSigningOut)
+        let ignored = await sessionStore.invalidate(generation: tokenProvider.sessionGeneration())
+        XCTAssertFalse(ignored)
         try await SignOutUseCase(authRepository: repository).execute()
         sessionStore.setSignedOut()
 
         XCTAssertEqual(sessionStore.state, .signedOut)
+        XCTAssertFalse(sessionStore.isSigningOut)
         let loaded = await snapshotStore.load()
         let tokens = try? await tokenProvider.authorizationHeaderValue()
         XCTAssertNil(loaded)
@@ -347,7 +354,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
     // MARK: - Helpers
 
     @MainActor
-    func testOfflineAccountMatchesProtectedCredentialsWithoutSigningIn() async throws {
+    func testOfflineRestoresOnlyMatchingIdentityWithoutNetwork() async throws {
         let provider = makeEngine().tokenStore()
         let snapshot = try makeSnapshotStore()
         let current = Date()
@@ -361,19 +368,186 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
             refreshToken: makeFakeJWT(expDate: currentRefresh, sub: "refresh", accountID: 56),
             expiresAt: expired, tokenType: "Bearer"
         ))
-        let mismatched = await store.offlineAccountID()
-        XCTAssertNil(mismatched)
+        await store.restoreIfNeeded()
+        XCTAssertEqual(store.state, .signedOut)
 
         await provider.setTokens(AuthTokens(
             accessToken: makeFakeJWT(expDate: expired, accountID: 55),
             refreshToken: makeFakeJWT(expDate: currentRefresh, sub: "refresh", accountID: 55),
             expiresAt: expired, tokenType: "Bearer"
         ))
-        let matching = await store.offlineAccountID()
-        XCTAssertEqual(matching, 55)
-        XCTAssertEqual(store.state, .loading)
+        let nextLaunch = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
+        await nextLaunch.restoreIfNeeded()
+        let local = await snapshot.load()
+        XCTAssertEqual(nextLaunch.state, .signedIn(try XCTUnwrap(local)))
         XCTAssertEqual(URLProtocolStub.refreshCount, 0)
         XCTAssertEqual(URLProtocolStub.sessionCount, 0)
+    }
+
+    @MainActor
+    func testExpiredCredentialsIdentifyLocalOwnerAndStaleInvalidationCannotSignOutNewLogin() async throws {
+        let provider = makeEngine().tokenStore()
+        let snapshot = try makeSnapshotStore()
+        let expired = Date().addingTimeInterval(-3600)
+        let session = UserSession(accountID: 55, email: "", displayName: "Local", signedInAt: expired)
+        try await snapshot.save(session)
+        let oldGeneration = await provider.sessionGeneration()
+        await provider.setTokens(AuthTokens(
+            accessToken: makeFakeJWT(expDate: expired, accountID: 55),
+            refreshToken: makeFakeJWT(expDate: expired, sub: "refresh", accountID: 55),
+            expiresAt: expired, tokenType: "Bearer"
+        ))
+        let store = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
+        await store.restoreIfNeeded()
+        let ignored = await store.invalidate(generation: oldGeneration)
+        XCTAssertFalse(ignored)
+        guard case .signedIn(let local) = store.state else { return XCTFail("Lost local user") }
+        XCTAssertEqual(local.accountID, 55)
+        XCTAssertEqual(URLProtocolStub.refreshCount, 0)
+        XCTAssertEqual(URLProtocolStub.sessionCount, 0)
+        let revoked = await store.invalidate(generation: provider.sessionGeneration())
+        XCTAssertTrue(revoked)
+        XCTAssertEqual(store.state, .signedOut)
+        let cleared = await snapshot.load()
+        XCTAssertNil(cleared)
+    }
+
+    @MainActor
+    func testReconnectionVerifiesLocalAccountAndOfflineLogoutDoesNotContactServer() async throws {
+        let logger = ConsoleLogger()
+        let engine = makeEngine()
+        let provider = engine.tokenStore()
+        let snapshot = try makeSnapshotStore()
+        let expiry = Date().addingTimeInterval(3600)
+        try await snapshot.save(UserSession(accountID: 55, email: "", displayName: "Local", signedInAt: .now))
+        await provider.setTokens(AuthTokens(
+            accessToken: makeFakeJWT(expDate: expiry, accountID: 55),
+            refreshToken: makeFakeJWT(expDate: expiry, sub: "refresh", accountID: 55),
+            expiresAt: expiry, tokenType: "Bearer"
+        ))
+        let backend = SupportBackend(engine: engine, deviceCache: DeviceCache(
+            userDefaults: try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        ))
+        let store = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
+        let lifecycle = AppLifecycleCoordinator(
+            sessionStore: store,
+            appBootstrapper: AppBootstrapper(
+                ossConfigurationStore: SupportOSSConfigurationStore(), ossAPI: backend.oss, logger: logger
+            ),
+            deviceRegistration: DeviceRegistrationCoordinator(backend: backend, logger: logger),
+            accountSessionRuntime: AccountSessionRuntime(
+                routeCoordinator: RouteCoordinator(), storageRegistry: StorageRegistry(entries: []), logger: logger
+            ),
+            logger: logger
+        )
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: false, networkSatisfied: false)
+        guard case .signedIn(let profile) = lifecycle.sessionState else { return XCTFail("Expected local identity") }
+        XCTAssertEqual(profile.displayName, "Local")
+        XCTAssertFalse(lifecycle.canUseCloud)
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: true, networkSatisfied: false)
+        XCTAssertEqual(lifecycle.sessionState, .signedIn(profile))
+        XCTAssertEqual(URLProtocolStub.sessionCount, 0)
+        let repository = DefaultAuthRepository(backend: backend, snapshotStore: snapshot)
+        store.bindRestoreSessionUseCase(RestoreSessionUseCase(authRepository: repository))
+        URLProtocolStub.requestHandler = { request in
+            if request.url?.path.contains("/auth/session") == true {
+                return StubHTTPResponse(statusCode: 200, body: Data(
+                    #"{"code":0,"msg":"ok","data":{"user_id":55,"display_name":"Verified","is_pro":false}}"#.utf8))
+            }
+            if request.url?.path.contains("/device/register") == true {
+                return StubHTTPResponse(statusCode: 200, body: Data(
+                    #"{"code":0,"msg":"ok","data":{"user_id":55,"registered":true}}"#.utf8))
+            }
+            return StubHTTPResponse(statusCode: 503, body: Data())
+        }
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: true, networkSatisfied: true)
+        for _ in 0..<200 where !lifecycle.canUseCloud { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(lifecycle.canUseCloud)
+        XCTAssertEqual(URLProtocolStub.sessionCount, 1)
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: true, networkSatisfied: false)
+        XCTAssertFalse(lifecycle.canUseCloud)
+        guard case let .signedIn(local) = lifecycle.sessionState else { return XCTFail("Lost identity") }
+        XCTAssertEqual(local.displayName, "Verified")
+        URLProtocolStub.requestHandler = { _ in
+            XCTFail("Unexpected request during local logout")
+            return StubHTTPResponse(statusCode: 503, body: Data())
+        }
+        store.beginSignOut()
+        try await SignOutUseCase(authRepository: repository).execute(notifyServer: false)
+        store.setSignedOut()
+        let relaunched = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
+        await relaunched.restoreIfNeeded()
+        XCTAssertEqual(relaunched.state, .signedOut)
+        let hasCredentials = await provider.hasMatchingIdentity(for: 55)
+        XCTAssertFalse(hasCredentials)
+    }
+
+    @MainActor
+    func testOfflineLifecycleShowsLocalIdentityButNotCloudAndHandlesReplacementOnlyOnce() async throws {
+        let logger = ConsoleLogger()
+        let engine = makeEngine()
+        let provider = engine.tokenStore()
+        let snapshot = try makeSnapshotStore()
+        let expiry = Date().addingTimeInterval(3600)
+        try await snapshot.save(UserSession(accountID: 55, email: "", displayName: "Local", signedInAt: .now))
+        await provider.setTokens(AuthTokens(
+            accessToken: makeFakeJWT(expDate: expiry, accountID: 55),
+            refreshToken: makeFakeJWT(expDate: expiry, sub: "refresh", accountID: 55),
+            expiresAt: expiry, tokenType: "Bearer"
+        ))
+        let backend = SupportBackend(engine: engine, deviceCache: DeviceCache(
+            userDefaults: try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        ))
+        let store = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
+        let lifecycle = AppLifecycleCoordinator(
+            sessionStore: store,
+            appBootstrapper: AppBootstrapper(
+                ossConfigurationStore: SupportOSSConfigurationStore(), ossAPI: backend.oss, logger: logger
+            ),
+            deviceRegistration: DeviceRegistrationCoordinator(backend: backend, logger: logger),
+            accountSessionRuntime: AccountSessionRuntime(
+                routeCoordinator: RouteCoordinator(), storageRegistry: StorageRegistry(entries: []), logger: logger
+            ),
+            logger: logger
+        )
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: false, networkSatisfied: false)
+        guard case .signedIn(let profile) = lifecycle.sessionState else { return XCTFail("Expected local identity") }
+        XCTAssertEqual(profile.displayName, "Local")
+        XCTAssertFalse(lifecycle.canUseCloud)
+        await lifecycle.bootstrapLaunchAfterNetworkEvaluation(networkHasEvaluated: true, networkSatisfied: false)
+        XCTAssertEqual(lifecycle.sessionState, .signedIn(profile))
+        XCTAssertEqual(URLProtocolStub.sessionCount, 0)
+        let generation = await provider.sessionGeneration()
+        await lifecycle.handleServerAuthInvalidationIfNeeded(generation: generation, code: 40105, message: "")
+        XCTAssertEqual(lifecycle.sessionState, .signedOut)
+        XCTAssertEqual(lifecycle.authorization, .requiresLogin)
+        XCTAssertTrue(lifecycle.invalidationMessage?.contains("其他设备") == true)
+        lifecycle.dismissInvalidationMessage()
+        await lifecycle.handleServerAuthInvalidationIfNeeded(generation: generation, code: 40105, message: "")
+        XCTAssertNil(lifecycle.invalidationMessage)
+    }
+
+    @MainActor
+    func testDelayedProfileCannotRestoreLoggedOutOrReplacedSnapshot() async throws {
+        let store = try makeSnapshotStore()
+        let previous = UserSession(accountID: 55, email: "", displayName: "Old", signedInAt: Date())
+        try await store.save(previous)
+        let revision = await store.revision
+        await store.clear()
+        let afterLogout = try await store.replace(previous, ifRevision: revision)
+        XCTAssertFalse(afterLogout)
+        try await store.save(UserSession(accountID: 77, email: "", displayName: "New", signedInAt: Date()))
+        let afterLogin = try await store.replace(previous, ifRevision: revision)
+        XCTAssertFalse(afterLogin)
+        let loaded = await store.load()
+        XCTAssertEqual(loaded?.accountID, 77)
+    }
+
+    @MainActor
+    func testInvalidationMessagesAreSpecificAndDoNotDisplayRawBackendText() {
+        XCTAssertTrue(AppLifecycleCoordinator.reauthenticationMessage(code: 40105, message: "").contains("其他设备"))
+        XCTAssertTrue(AppLifecycleCoordinator.reauthenticationMessage(code: 40103, message: "").contains("不可用"))
+        XCTAssertFalse(AppLifecycleCoordinator.reauthenticationMessage(code: nil, message: "raw").contains("raw"))
     }
 
     private func makeSnapshotStore() throws -> SessionSnapshotStore {

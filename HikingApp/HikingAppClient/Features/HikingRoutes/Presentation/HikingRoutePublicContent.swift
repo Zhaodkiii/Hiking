@@ -78,9 +78,27 @@ struct HikingRoutePhotoStrip: View {
                     .scrollIndicators(.hidden)
                 }
             }
-            .fullScreenCover(item: $selection) { photo in
-                HikingPublicPhotoViewer(api: api, route: route, photos: photos, title: title, package: package,
-                                        selectedID: photo.id)
+            .imagePreviewPresentation(item: $selection) { selected in
+                let start = photos.firstIndex { $0.id == selected.id } ?? 0
+                UnifiedFilePreview(count: photos.count, startIndex: start, thumbnail: { index in
+                    let id = photos[index].thumbnailFileId
+                    if let url = package?.file(id), let local = await HikingWaypointThumbnail.mapImage(at: url) {
+                        return local
+                    }
+                    guard let data = try? await RouteImageDownload.data(api: api, route: route, fileID: id, limit: 4_000_000)
+                    else { return nil }
+                    return await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 144, height: 144))
+                }) { index, files in
+                    let photo = photos[index]
+                    do {
+                        let data = try await RouteImageDownload.data(api: api, route: route, fileID: photo.fileId, limit: 16_000_000)
+                        return try await files.image(data: data, title: title)
+                    } catch {
+                        try Task.checkCancellation()
+                        guard let package else { throw error }
+                        return try await files.image(at: package.file(photo.thumbnailFileId), title: "\(title) · 离线缩略图")
+                    }
+                }
             }
         }
     }
@@ -111,75 +129,31 @@ struct HikingRoutePhotoStrip: View {
     }
 }
 
-private struct HikingPublicPhotoViewer: View {
-    @Environment(\.dismiss) private var dismiss
-    let api: DestinationAPI
-    let route: HikingPublishedRoute
-    let photos: [HikingRoutePhotoStrip.Photo]
-    let title: String
-    let package: HikingDownloadedRoute?
-    @State var selectedID: UUID?
+private enum RouteImageDownload {
+    private static let transfers = HikingOSSFiles.makeTransferSession()
 
-    var body: some View {
-        NavigationStack {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    ForEach(photos) { photo in
-                        GeometryReader { bounds in
-                            HikingRoutePublicThumbnail(
-                                api: api, route: route, fileID: photo.fileId, width: bounds.size.width,
-                                height: bounds.size.height, localURL: package?.file(photo.thumbnailFileId),
-                                fullSize: true
-                            )
-                        }
-                        .containerRelativeFrame(.horizontal)
-                        .id(photo.id)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $selectedID)
-            .scrollIndicators(.hidden)
-            .background(Color.black.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                if let index = photos.firstIndex(where: { $0.id == selectedID }) {
-                    Text("\(index + 1) / \(photos.count)").font(.subheadline.monospacedDigit())
-                        .accessibilityLabel("第 \(index + 1) 张，共 \(photos.count) 张")
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark") { dismiss() }
-                }
+    static func data(api: DestinationAPI, route: HikingPublishedRoute, fileID: UUID, limit: Int) async throws -> Data {
+        for attempt in 0...1 {
+            do {
+                let links = try await api.offlineFileLinks(versionID: route.versionId, fileIDs: [fileID])
+                guard links.count == 1, let link = links.first, link.fileId == fileID,
+                      (1...limit).contains(link.size) else { throw HikingOfflineRouteError.response }
+                var request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
+                request.timeoutInterval = 20
+                let (temporary, response) = try await Self.transfers.download(for: request)
+                defer { try? FileManager.default.removeItem(at: temporary) }
+                try HikingOSSFiles.check(response)
+                let size = link.size
+                let sha256 = link.sha256
+                return try await Task.detached(priority: .utility) {
+                    try HikingOSSFiles.verify(temporary, size: size, sha256: sha256)
+                    return try Data(contentsOf: temporary)
+                }.value
+            } catch HikingOSSFileError.ossStatus(let status) where [401, 403].contains(status) && attempt == 0 {
+                continue
             }
         }
-        .preferredColorScheme(.dark)
-    }
-}
-
-private struct ZoomableRouteImage: View {
-    let image: UIImage
-    @State private var zoom: CGFloat = 1
-    @GestureState private var magnification: CGFloat = 1
-
-    var body: some View {
-        GeometryReader { proxy in
-            let factor = min(5, max(1, zoom * magnification))
-            ScrollView([.horizontal, .vertical]) {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .frame(width: proxy.size.width * factor, height: proxy.size.height * factor)
-            }
-            .scrollDisabled(factor <= 1)
-            .scrollIndicators(.hidden)
-            .simultaneousGesture(MagnifyGesture()
-                .updating($magnification) { value, state, _ in state = value.magnification }
-                .onEnded { zoom = min(5, max(1, zoom * $0.magnification)) })
-            .onTapGesture(count: 2) { zoom = zoom > 1 ? 1 : 2 }
-            .accessibilityAction(named: zoom > 1 ? "缩小" : "放大") { zoom = zoom > 1 ? 1 : 2 }
-        }
+        throw HikingOfflineRouteError.response
     }
 }
 
@@ -191,93 +165,55 @@ struct HikingRoutePublicThumbnail: View {
     var height: CGFloat = 88
     var showsLoadingStatus = true
     var localURL: URL?
-    var fullSize = false
 
     @State private var image: UIImage?
     @State private var failed = false
-    @State private var retry = 0
-
-    private static let transfers = HikingOSSFiles.makeTransferSession()
 
     var body: some View {
         ZStack {
-            if let image, fullSize {
-                ZoomableRouteImage(image: image)
-            } else if let image {
+            if let image {
                 Image(uiImage: image).resizable().scaledToFill()
                     .accessibilityLabel("线路照片缩略图")
             }
             if failed && showsLoadingStatus {
-                if fullSize {
-                    VStack {
-                        Spacer()
-                        Button {
-                            retry += 1
-                        } label: {
-                            Label(image == nil ? "重新加载照片" : "联网后查看大图", systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .padding()
-                    }
-                } else {
-                    Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
-                }
+                Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
             } else if image == nil && showsLoadingStatus {
                 ProgressView().accessibilityLabel("正在加载线路照片")
             }
         }
         .frame(width: width, height: height)
         .background {
-            if showsLoadingStatus && !fullSize { Rectangle().fill(.quaternary) }
+            if showsLoadingStatus { Rectangle().fill(.quaternary) }
         }
-        .clipShape(.rect(cornerRadius: showsLoadingStatus && !fullSize ? 8 : 0))
-        .task(id: TaskIdentity(version: route.versionId, file: fileID, retry: retry)) { await load() }
+        .clipShape(.rect(cornerRadius: showsLoadingStatus ? 8 : 0))
+        .task(id: TaskIdentity(version: route.versionId, file: fileID)) { await load() }
     }
 
     private struct TaskIdentity: Equatable {
         let version: String
         let file: UUID
-        let retry: Int
     }
 
     @State private var loadedThumbnail: TaskIdentity?
 
     private func load() async {
-        let identity = TaskIdentity(version: route.versionId, file: fileID, retry: retry)
-        if !fullSize, localURL == nil, loadedThumbnail == identity, image != nil { return }
+        let identity = TaskIdentity(version: route.versionId, file: fileID)
+        if localURL == nil, loadedThumbnail == identity, image != nil { return }
         loadedThumbnail = nil
         image = nil
         failed = false
         if let localURL, let thumbnail = UIImage(contentsOfFile: localURL.path) {
             image = thumbnail
-            if !fullSize { return }
+            return
         }
-        for attempt in 0...1 {
-            do {
-                let links = try await api.offlineFileLinks(versionID: route.versionId, fileIDs: [fileID])
-                guard links.count == 1, let link = links.first, link.fileId == fileID,
-                      (1...(fullSize ? 16_000_000 : 4_000_000)).contains(link.size) else { throw HikingOfflineRouteError.response }
-                var request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
-                request.timeoutInterval = 20
-                let (temporary, response) = try await Self.transfers.download(for: request)
-                defer { try? FileManager.default.removeItem(at: temporary) }
-                try HikingOSSFiles.check(response)
-                let size = link.size
-                let sha256 = link.sha256
-                try await Task.detached(priority: .utility) {
-                    try HikingOSSFiles.verify(temporary, size: size, sha256: sha256)
-                }.value
-                try Task.checkCancellation()
-                guard let thumbnail = UIImage(contentsOfFile: temporary.path) else { throw HikingOfflineRouteError.response }
-                image = thumbnail
-                if !fullSize, localURL == nil { loadedThumbnail = identity }
-                return
-            } catch HikingOSSFileError.ossStatus(let status) where [401, 403].contains(status) && attempt == 0 {
-                continue
-            } catch {
-                if !Task.isCancelled { failed = true }
-                return
-            }
+        do {
+            let data = try await RouteImageDownload.data(api: api, route: route, fileID: fileID, limit: 4_000_000)
+            try Task.checkCancellation()
+            guard let thumbnail = UIImage(data: data) else { throw HikingOfflineRouteError.response }
+            image = thumbnail
+            loadedThumbnail = identity
+        } catch {
+            if !Task.isCancelled { failed = true }
         }
     }
 }

@@ -208,6 +208,7 @@ class AccessControlServiceBanTests(TestCase):
     ALIYUN_SMS_OTP_TEMPLATE_CODE="",
     ALIYUN_SMS_ACCOUNT_BANNED_TEMPLATE_CODE="SMS_511660153",
     DEVICE_ACCOUNT_LOGIN_ENABLED=True,
+    DEVICE_ACCOUNT_LOGIN_ALLOWED_BUNDLES=["cn.Zhaodk.Health"],
 )
 class AccessDenyDeviceRegistrationTests(TestCase):
     def setUp(self):
@@ -297,7 +298,7 @@ class AccessDenyDeviceRegistrationTests(TestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertIn("access", response.data.get("data", {}))
+        self.assertIn("access_token", response.data.get("data", {}))
 
 
 @override_settings(
@@ -352,6 +353,7 @@ class AccessDenyDeviceExpansionTests(TestCase):
     ALIYUN_SMS_OTP_TEMPLATE_CODE="",
     ALIYUN_SMS_ACCOUNT_BANNED_TEMPLATE_CODE="SMS_511660153",
     DEVICE_ACCOUNT_LOGIN_ENABLED=True,
+    DEVICE_ACCOUNT_LOGIN_ALLOWED_BUNDLES=["cn.Zhaodk.Health"],
 )
 class AccessDenyHitRecordTests(TransactionTestCase):
     def setUp(self):

@@ -1,0 +1,104 @@
+import QuickLook
+import SwiftUI
+import XCTest
+@testable import HikingApp
+
+nonisolated final class UnifiedFilePreviewTests: XCTestCase {
+    @MainActor private var png: Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    @MainActor func testTypedPreviewFilesPreserveOriginalAndCleanUp() async throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let bytes = png
+        try bytes.write(to: source)
+        var files: PreviewImageFiles? = PreviewImageFiles()
+        let local = try await files!.image(at: source, title: "标记")
+        let remote = try await files!.image(data: bytes, title: "聊天")
+        for item in [local, remote] {
+            XCTAssertEqual(item.fileURL.pathExtension, "png")
+            XCTAssertEqual(try Data(contentsOf: item.fileURL), bytes)
+            XCTAssertTrue(QLPreviewController.canPreview(item.fileURL as NSURL))
+        }
+        files = nil
+        XCTAssertFalse(local.isLocalFileAvailable)
+        XCTAssertFalse(remote.isLocalFileAvailable)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    @MainActor func testInvalidImageRejected() async {
+        do {
+            _ = try await PreviewImageFiles().image(data: Data("bad".utf8), title: "无效")
+            XCTFail("Invalid bytes should not reach Quick Look")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+        }
+    }
+
+    @MainActor func testQuickLookLoadsSelectedPageAndNextPageOnDemand() async throws {
+        let bytes = png
+        var pages = [Int]()
+        let preview = UnifiedFilePreview(count: 3, startIndex: 1, style: .quickLook) { page, files in
+            pages.append(page)
+            return try await files.image(data: bytes, title: "照片 \(page)")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let host = UIHostingController(rootView: preview)
+        window.rootViewController = host
+        window.isHidden = false
+        func find(_ root: UIViewController) -> QLPreviewController? {
+            if let preview = root as? QLPreviewController { return preview }
+            for child in root.children {
+                if let preview = find(child) { return preview }
+            }
+            return nil
+        }
+        for _ in 0..<60 where find(host) == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let controller = try XCTUnwrap(find(host))
+        XCTAssertEqual(controller.currentPreviewItemIndex, 1)
+        XCTAssertEqual(pages, [1])
+        controller.currentPreviewItemIndex = 2
+        for _ in 0..<60 where controller.currentPreviewItem?.previewItemURL == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(pages, [1, 2])
+        XCTAssertEqual(controller.currentPreviewItemIndex, 2)
+        XCTAssertNotNil(controller.currentPreviewItem?.previewItemURL)
+    }
+
+    @MainActor func testOnlyImageGalleriesUseCameraStyle() {
+        let image = FilePreviewInput(fileURL: URL(fileURLWithPath: "/photo.jpg"))
+        let pdf = FilePreviewInput(fileURL: URL(fileURLWithPath: "/guide.pdf"))
+        XCTAssertEqual(ImagePreviewStyle.secondCamera.resolved(for: [image]), .secondCamera)
+        XCTAssertEqual(ImagePreviewStyle.quickLook.resolved(for: [image]), .quickLook)
+        XCTAssertEqual(ImagePreviewStyle.secondCamera.resolved(for: [pdf]), .quickLook)
+        XCTAssertEqual(ImagePreviewStyle.secondCamera.resolved(for: [image, pdf]), .quickLook)
+    }
+
+    @MainActor func testCameraStyleUsesCameraZoomViewAtSelectedPage() async throws {
+        let bytes = png
+        var pages = [Int]()
+        let preview = UnifiedFilePreview(count: 3, startIndex: 1, style: .secondCamera) { page, files in
+            pages.append(page)
+            return try await files.image(data: bytes, title: "照片 \(page)")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let host = UIHostingController(rootView: preview)
+        window.rootViewController = host
+        window.isHidden = false
+        func hasCamera(_ view: UIView) -> Bool {
+            if view.next is SecondCameraUIKitImagePreviewViewController { return true }
+            return view.subviews.contains { hasCamera($0) }
+        }
+        for _ in 0..<80 where !hasCamera(host.view) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(hasCamera(host.view))
+        XCTAssertEqual(pages, [1])
+    }
+}

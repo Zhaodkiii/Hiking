@@ -26,7 +26,7 @@ struct HikingHomeView: View {
     let selectPublishedRoute: (HikingPublishedRoute) -> Void
     let openRecording: () -> Void
     let session: UserSession?
-    var offlineAccountID: Int64?
+    var cloudReady = true
     let onAccountEntryTap: () -> Void
     let detailTransition: Namespace.ID
     @Binding var searching: Bool
@@ -168,7 +168,7 @@ struct HikingHomeView: View {
         .tint(HikingHomeColor.ink)
         .onAppear { appearance += 1 }
         .task(id: HomeRefresh(region: routeKey, accountID: personalReadAccount,
-                              signedIn: planning.api?.accountID != nil, active: scenePhase == .active,
+                              signedIn: cloudReady && planning.api?.accountID != nil, active: scenePhase == .active,
                               appearance: appearance, personalRetry: personalRetry)) {
             if scenePhase == .active { await refresh() }
         }
@@ -523,7 +523,7 @@ struct HikingHomeView: View {
         recording.reloadVisibleRecords()
         async let listedRoutes: Void = loadRoutes(current)
         async let companionPlans: Void = loadPublicPlans(current)
-        async let myItinerary: Void = loadPersonalPlans(api, offlineAccount: offlineAccountID)
+        async let myItinerary: Void = loadPersonalPlans(cloudReady ? api : nil, offlineAccount: personalReadAccount)
         _ = await (listedRoutes, companionPlans, myItinerary)
     }
 
@@ -612,7 +612,7 @@ struct HikingHomeView: View {
 
 private extension HikingHomeView {
     var personalReadAccount: Int64? {
-        planning.api?.accountID ?? offlineAccountID
+        planning.api?.accountID
     }
 
     var personalPlanScopeMatches: Bool {

@@ -16,14 +16,12 @@ struct AppCoordinatorView: View {
     }
 
     var body: some View {
-        SupportMainCoordinatorView(session: preparedSession, offlineAccountID: lifecycle.offlineAccountID,
-                                   identityReady: preparedSession != nil || lifecycle.sessionState == .signedOut,
-                                   dependencies: dependencies)
+        SupportMainCoordinatorView(session: localSession, identityReady: lifecycle.sessionState != .loading,
+                                   cloudReady: lifecycle.canUseCloud, dependencies: dependencies)
     }
 
-    private var preparedSession: UserSession? {
-        guard case let .signedIn(session) = lifecycle.sessionState,
-              lifecycle.preparedAccountID == session.accountID else { return nil }
+    private var localSession: UserSession? {
+        guard case let .signedIn(session) = lifecycle.sessionState else { return nil }
         return session
     }
 }
@@ -59,10 +57,10 @@ private struct AccountAccessView: View {
         case .signedOut:
             SignedOutAuthCoordinatorView(dependencies: dependencies)
         case .signedIn(let session):
-            if lifecycle.preparedAccountID == session.accountID {
+            if !session.isDeviceAccount {
                 ProgressView().task { dismiss() }
             } else {
-                AppLaunchScreenView()
+                SignedOutAuthCoordinatorView(dependencies: dependencies)
             }
         }
     }
@@ -97,11 +95,10 @@ struct AppLaunchScreenView: View {
 
 struct SupportMainCoordinatorView: View {
     let session: UserSession?
-    let offlineAccountID: Int64?
+    let cloudReady: Bool
     let identityReady: Bool
     let dependencies: AppCoordinatorDependencies
 
-    @StateObject private var accountViewModel: AccountManagementViewModel
     @StateObject private var upgradeLoginViewModel: LoginViewModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var adminAccountID: Int64?
@@ -121,8 +118,11 @@ struct SupportMainCoordinatorView: View {
             signInForDraft: { signInForPlanning(from: .savedGuestDraft) }
         )
     }
-    private var allowedToManage: Bool { adminAccountID == session?.accountID && adminCapabilities.contains("view") }
-    private var localOfflineOwner: Int64? { hikingNetwork.isSatisfied ? nil : offlineAccountID }
+    private var allowedToManage: Bool { cloudReady && adminAccountID == session?.accountID && adminCapabilities.contains("view") }
+    private var isOffline: Bool { hikingNetwork.hasEvaluatedPath && !hikingNetwork.isSatisfied }
+    private var formalOwner: Int64? { session?.isDeviceAccount == false ? session?.accountID : nil }
+    private var cloudOwner: Int64? { cloudReady ? formalOwner : nil }
+    private var localOfflineOwner: Int64? { cloudOwner == nil ? formalOwner : nil }
 
     @StateObject private var hikingCloud = HikingActivityCloudSync()
     @StateObject private var hikingNetwork = NetworkPathMonitor()
@@ -131,7 +131,6 @@ struct SupportMainCoordinatorView: View {
     @State private var selectedTab: SupportRootTab = .healthHome
     @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
     @State private var boundOwner: HikingActivityOwner?
-    @State private var offlineIdentityChecked = false
     @State private var pendingRecordingLink = false
     @State private var showsRecording = false
     @State private var routeToApply: HikingPublishedRoute?
@@ -148,32 +147,37 @@ struct SupportMainCoordinatorView: View {
     @State private var management = DestinationManagementControls()
 
     private var activityOwner: HikingActivityOwner {
-        HikingActivityOwner(accountID: session?.accountID, offlineOwner: localOfflineOwner)
+        HikingActivityOwner(accountID: cloudOwner, offlineOwner: localOfflineOwner, ready: identityReady)
     }
 
     private var canPresentRecovery: Bool {
-        guard scenePhase == .active, hikingNetwork.hasEvaluatedPath, boundOwner == activityOwner,
-              identityReady || (!hikingNetwork.isSatisfied && offlineIdentityChecked) else { return false }
+        guard scenePhase == .active, boundOwner == activityOwner, identityReady else { return false }
         return !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
             !pendingRecordingLink && !planRecordingError && !routeSelectionError &&
             routeToApply == nil && selectedTab == .healthHome && path.isEmpty && !searchingHome
     }
 
-    init(session: UserSession?, offlineAccountID: Int64? = nil, identityReady: Bool, dependencies: AppCoordinatorDependencies) {
+    init(session: UserSession?, identityReady: Bool, cloudReady: Bool, dependencies: AppCoordinatorDependencies) {
         _chatRuntime = State(initialValue: ChatRuntime(api: dependencies.makeDestinationAPI(
             session?.isDeviceAccount == false ? session?.accountID : nil)))
         self.session = session
-        self.offlineAccountID = offlineAccountID
+        self.cloudReady = cloudReady
         self.identityReady = identityReady
         self.dependencies = dependencies
-        _accountViewModel = StateObject(wrappedValue: dependencies.makeAccountManagementViewModel())
         _upgradeLoginViewModel = StateObject(wrappedValue: dependencies.makeLoginViewModel())
     }
 
     var body: some View {
         // The tab bar belongs to the root screen and moves with it on every push.
         NavigationStack(path: $path) {
-            tabContent
+            Group {
+                if identityReady, boundOwner?.ready == true,
+                   (boundOwner?.accountID ?? boundOwner?.offlineOwner) == formalOwner {
+                    tabContent
+                } else {
+                    AppLaunchScreenView()
+                }
+            }
                 .background { tabSearch }
                 .onChange(of: selectedTab) { searchingHome = false }
                 .toolbar { tabToolbar }
@@ -203,14 +207,17 @@ struct SupportMainCoordinatorView: View {
                 .navigationDestination(for: AccountRoute.self) { route in
                     switch route {
                     case .settings:
-                        SettingsView(accountManagementViewModel: accountViewModel, session: session,
+                        SettingsView(session: session,
                                      onAccountEntryTap: handleAccountEntryTap,
                                      retryManagementPermissions: failedPermissionAccountID != nil && failedPermissionAccountID == session?.accountID
                                          ? { permissionRetry += 1 } : nil)
                             .toolbarVisibility(.visible, for: .navigationBar)
                     case .management:
                         if let session {
-                            AccountManagementView(viewModel: accountViewModel, session: session)
+                            AccountManagementView(viewModel: dependencies.makeAccountManagementViewModel(), session: session,
+                                                  cloudReady: cloudReady, offline: isOffline, pendingCount: hikingCloud.pendingCount,
+                                                  hasActivity: recordingSession.canResume && recordingSession.canShowActiveActivity)
+                                .id(session.accountID)
                                 .toolbarVisibility(.visible, for: .navigationBar)
                         }
                     }
@@ -231,6 +238,15 @@ struct SupportMainCoordinatorView: View {
                         }
                     }
                 }
+        }
+        .alert("需要重新登录", isPresented: Binding(
+            get: { dependencies.lifecycle.invalidationMessage != nil && !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet },
+            set: { if !$0 { dependencies.lifecycle.dismissInvalidationMessage() } }
+        )) {
+            Button("重新登录") { showsAccountAccess = true }
+            Button("稍后", role: .cancel) {}
+        } message: {
+            Text((dependencies.lifecycle.invalidationMessage ?? "") + " 未同步的记录保留在本机，登录原账号后可继续。")
         }
         .alert("暂时无法从计划开始记录", isPresented: $planRecordingError) {
             Button("好", role: .cancel) {}
@@ -296,7 +312,7 @@ struct SupportMainCoordinatorView: View {
         .environment(chatRuntime)
         .environmentObject(recordingSession)
         .environment(\.placeOpenRecording, { showsRecording = true })
-        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
+        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: cloudReady,
                                  accountID: planningActions.api?.accountID)) {
             let account = planningActions.api?.accountID
             if chatRuntime.destinationAPI.accountID != account {
@@ -305,20 +321,20 @@ struct SupportMainCoordinatorView: View {
                 chatRuntime.stop(logout: true)
                 chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))
             }
-            if scenePhase == .active, account != nil {
+            if scenePhase == .active, cloudReady, account != nil {
                 await chatRuntime.start()
-            } else if scenePhase == .background {
+            } else if scenePhase == .background || !cloudReady {
                 chatRuntime.stop()
             }
         }
         .environment(\.hikingPlanningActions, planningActions)
-        .task(id: AdminAccessCheck(accountID: session?.accountID, active: scenePhase == .active, retry: permissionRetry)) {
+        .task(id: AdminAccessCheck(accountID: cloudOwner, active: scenePhase == .active, retry: permissionRetry)) {
             guard scenePhase == .active else { return }
-            if adminAccountID != session?.accountID {
+            if adminAccountID != cloudOwner {
                 adminAccountID = nil
                 adminCapabilities = []
             }
-            guard let account = session?.accountID else { return }
+            guard let account = cloudOwner else { return }
             let allowed: [String]
             do {
                 allowed = try await destinationAPI.capabilities()
@@ -342,7 +358,16 @@ struct SupportMainCoordinatorView: View {
             adminAccountID = account
             adminCapabilities = allowed
         }
+        .onChange(of: cloudReady) { _, ready in
+            if !ready && selectedTab == .management {
+                path = NavigationPath()
+                selectedTab = .settings
+            }
+        }
         .onChange(of: session?.accountID) { old, _ in
+            failedPermissionAccountID = nil
+            adminAccountID = nil
+            adminCapabilities = []
             inbox = ChatInboxControls()
             management = DestinationManagementControls()
             librarySearch = ""
@@ -371,15 +396,15 @@ struct SupportMainCoordinatorView: View {
             showsRecording = true
         }
         .task(id: activityOwner) {
-            guard !Task.isCancelled else { return }
-            let context = session.flatMap { dependencies.makeHikingOSSContext($0.accountID) }
+            guard identityReady, !Task.isCancelled else { return }
+            let context = cloudOwner.flatMap(dependencies.makeHikingOSSContext)
             hikingCloud.resumePublication = { [weak cloud = hikingCloud, weak recording = recordingSession, api = destinationAPI] in
                 guard let cloud, let recording else { return }
                 await HikingPublicationCoordinator.shared.resumeAfterTransfer(api: api, cloud: cloud, session: recording)
             }
-            hikingCloud.bind(context, recording: recordingSession, offlineOwner: localOfflineOwner)
+            hikingCloud.bind(context, recording: recordingSession, offlineOwner: context == nil ? formalOwner : nil)
             boundOwner = activityOwner
-            let files = HikingGPXFiles.library(owner: context?.accountID ?? localOfflineOwner)
+            let files = HikingGPXFiles.library(owner: formalOwner)
             recordingSession.historyImportIssues = []
             do {
                 let entries = try await files.historyCandidates()
@@ -395,19 +420,22 @@ struct SupportMainCoordinatorView: View {
         .task {
             hikingNetwork.start()
         }
-        .task(id: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil) {
-            guard hikingNetwork.hasEvaluatedPath,
-                  case .loading = dependencies.lifecycle.sessionState else { return }
-            offlineIdentityChecked = false
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            Task { await dependencies.sessionStore.restoreIfNeeded() }
+        }
+        .task(id: LaunchWake(phase: scenePhase, reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)) {
+            if scenePhase == .background {
+                dependencies.lifecycle.suspendValidation()
+                return
+            }
             await dependencies.lifecycle.bootstrapLaunchAfterNetworkEvaluation(
                 networkHasEvaluated: hikingNetwork.hasEvaluatedPath,
                 networkSatisfied: hikingNetwork.isSatisfied
             )
-            if !Task.isCancelled && !hikingNetwork.isSatisfied { offlineIdentityChecked = true }
         }
-        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: hikingNetwork.isSatisfied,
-                                  accountID: session?.accountID)) {
-            guard scenePhase == .active, hikingNetwork.isSatisfied, session?.accountID != nil else {
+        .task(id: HikingSyncWake(active: scenePhase == .active, reachable: cloudReady,
+                                  accountID: boundOwner?.accountID)) {
+            guard scenePhase == .active, cloudOwner != nil, boundOwner == activityOwner else {
                 HikingPublicationCoordinator.shared.stop()
                 return
             }
@@ -465,6 +493,11 @@ struct SupportMainCoordinatorView: View {
         let retry: Int
     }
 
+    private struct LaunchWake: Equatable {
+        let phase: ScenePhase
+        let reachable: Bool?
+    }
+
     private struct HikingSyncWake: Equatable {
         let active: Bool
         let reachable: Bool
@@ -474,6 +507,7 @@ struct SupportMainCoordinatorView: View {
     private struct HikingActivityOwner: Equatable {
         let accountID: Int64?
         let offlineOwner: Int64?
+        let ready: Bool
     }
 
     private var showsInbox: Bool {
@@ -508,7 +542,7 @@ struct SupportMainCoordinatorView: View {
                     selectPublishedRoute: chooseRoute,
                     openRecording: { showsRecording = true },
                     session: session,
-                    offlineAccountID: localOfflineOwner,
+                    cloudReady: cloudReady,
                     onAccountEntryTap: { selectedTab = .settings },
                     detailTransition: homeTransition,
                     searching: $searchingHome,
@@ -535,7 +569,10 @@ struct SupportMainCoordinatorView: View {
             }
 
             Tab("我的", systemImage: "person.fill", value: SupportRootTab.settings) {
-                HikingProfileHome(api: destinationAPI, formal: session?.isDeviceAccount == false,
+                HikingProfileHome(api: destinationAPI, formal: formalOwner != nil,
+                                  localName: session?.accountLabel, cloudReady: cloudReady,
+                                  offline: isOffline,
+                                  cloudStatus: hikingCloud,
                                   recordingSession: recordingSession, openRecording: { showsRecording = true },
                                   selectRoute: chooseRoute, signIn: handleAccountEntryTap)
                     .id(session?.accountID)
