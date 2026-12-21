@@ -70,6 +70,8 @@
 			<array><string>hiking</string></array>
 		</dict>
 	</array>
+	<key>NSMotionUsageDescription</key>
+	<string>During recording, Hiking uses step counts and relative altitude to reduce GPS drift and estimate elevation gain. You can still record using GPS alone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device by default. You can choose to back them up after signing in.</string>
 	<key>UIBackgroundModes</key>

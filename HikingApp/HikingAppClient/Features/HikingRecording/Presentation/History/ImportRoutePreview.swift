@@ -12,14 +12,14 @@ struct ImportSketch: View {
             guard let left = all.map(\.x).min(), let right = all.map(\.x).max(),
                   let top = all.map(\.y).min(), let bottom = all.map(\.y).max() else { return }
             let scale = min(size.width / max(1, right-left), size.height / max(1, bottom-top))
-            var path = Path()
             for part in parts {
+                var path = Path()
                 path.addLines(part.map {
                     CGPoint(x: size.width / 2 + ($0.x - (left + right) / 2) * scale,
                             y: size.height / 2 + ($0.y - (top + bottom) / 2) * scale)
                 })
+                context.stroke(path, with: .color(color), style: .init(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
             }
-            context.stroke(path, with: .color(color), style: .init(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
         }.accessibilityHidden(true)
     }
 }
@@ -42,6 +42,9 @@ struct ImportLibraryRow: View {
                 Text(entry.name).font(.headline).lineLimit(2)
                 if let s = entry.summary {
                     Text(s.samples.isEmpty ? "仅含航点" : "\(s.km) · \(s.climb)").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if (entry.summary?.gapCount ?? 0) > 0 {
+                    Label("轨迹不完整", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
                 }
                 Label(visibility ?? "\(entry.summary?.origin ?? "GPX") · \(entry.date.formatted(date: .numeric, time: .omitted))",
                       systemImage: visibility == "公开" ? "globe" : "lock").font(.caption).foregroundStyle(.secondary)
@@ -102,6 +105,7 @@ struct ImportRoutePreview: View {
                         VStack(alignment: .leading) { Text("累计爬升").font(.caption); Text(s.climb).font(.title2.bold()) }
                         Spacer()
                     }
+                    HikingTrackQualityNotice(gaps: s.gapCount ?? 0, health: source.entry.workoutID != nil)
                     if s.ascent != nil {
                         Text("海拔变化（米）").font(.headline)
                         Chart {
@@ -150,6 +154,25 @@ struct ImportRoutePreview: View {
                     Text(single ? "保存到我的线路" : "返回核对").frame(maxWidth: .infinity)
                 }.buttonStyle(.glassProminent).controlSize(.large)
             }.padding().background(.bar)
+        }
+    }
+}
+
+
+struct HikingTrackQualityNotice: View {
+    let gaps: Int
+    let health: Bool
+
+    var body: some View {
+        if gaps > 0 {
+            Label {
+                Text(health
+                     ? "有 \(gaps) 处定位中断。地图仅展示有定位的路段，运动统计优先使用苹果健康数据。"
+                     : "有 \(gaps) 处定位中断，地图已断开显示，缺失路段无法还原。")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

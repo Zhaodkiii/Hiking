@@ -184,3 +184,39 @@ extension HikingImportTests {
         XCTAssertEqual(query.results(items, search: "").map(\.name), ["西湖"])
     }
 }
+
+extension HikingImportTests {
+    @MainActor func testHealthDetailUsesWorkoutForEntireRouteAndGeometryForSelection() {
+        var geometry = ImportSummary(distance: 222, ascent: 5, lines: [])
+        geometry.gapCount = 1
+        var health = ImportSummary(distance: 896, ascent: 14, lines: [])
+        health.workoutDuration = 2849
+        var entry = HikingGPXFiles.Entry(id: UUID(), name: "徒步", digest: "test", bytes: 0, date: Date(),
+                                         system: .wgs84, summary: health, workoutID: UUID())
+        let whole = HikingLibraryIndex.displaySummary(entry: entry, geometry: geometry, wholeTrack: true)
+        XCTAssertEqual(whole.distance, 896)
+        XCTAssertEqual(whole.ascent, 14)
+        XCTAssertEqual(whole.workoutDuration, 2849)
+        XCTAssertEqual(whole.gapCount, 1)
+        let selected = HikingLibraryIndex.displaySummary(entry: entry, geometry: geometry, wholeTrack: false)
+        XCTAssertEqual(selected.distance, 222)
+        XCTAssertNil(selected.workoutDuration)
+        entry.workoutID = nil
+        XCTAssertEqual(HikingLibraryIndex.displaySummary(entry: entry, geometry: geometry, wholeTrack: true).distance, 222)
+    }
+
+    @MainActor func testActivityRouteUsesSavedTotalsWithoutReconstructingPrivateTimestamps() throws {
+        let id = UUID().uuidString
+        let entry = HikingGPXFiles.Entry(id: UUID(), name: "徒步", digest: "test", bytes: 0, date: Date(),
+                                         system: .wgs84, summary: .init(distance: 914, ascent: 61, lines: []),
+                                         sourceActivityID: id.lowercased())
+        let record = HikingSavedRecord(id: id, activity: "徒步", startedAt: Date(), endedAt: Date(),
+                                       seconds: 2849, distanceMeters: 902, ascentMeters: 37,
+                                       descentMeters: 38, pointCount: 132, hasElevation: true)
+        let resolved = try XCTUnwrap(HikingLibraryIndex.applyingActivityTotals([entry], records: [record]).first)
+        XCTAssertEqual(resolved.summary?.distance, 902)
+        XCTAssertEqual(resolved.summary?.ascent, 37)
+        XCTAssertNil(resolved.summary?.workoutStart)
+        XCTAssertNil(resolved.summary?.workoutEnd)
+    }
+}

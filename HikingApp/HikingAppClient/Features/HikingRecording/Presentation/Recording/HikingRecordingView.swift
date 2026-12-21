@@ -642,7 +642,7 @@ struct HikingRecordingView: View {
                         Toggle("记录时保持亮屏", isOn: $screenOn).padding(.vertical, 6)
                         Toggle("本次定位诊断", isOn: $session.recordsDiagnostics)
                         if session.recordsDiagnostics {
-                            Text("仅本机保留原始坐标与过滤结果，最长 24 小时、最多 20 MiB，可随时清除。")
+                            Text("仅本机保留原始定位、过滤结果及可用的步数和相对高度，最长 24 小时、最多 20 MiB，可随时清除。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         row("chevron.down", "收起记录页面", "", action: close)

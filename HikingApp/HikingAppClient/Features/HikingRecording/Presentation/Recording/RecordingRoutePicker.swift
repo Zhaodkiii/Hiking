@@ -292,7 +292,7 @@ struct RecordingRoutePicker: View {
                 }
             }
             do {
-                for entry in try files.list() where matches(entry.name) {
+                for entry in try await files.refreshedEntries() where matches(entry.name) {
                     let lines = entry.summary?.lines.map { line in
                         line.map { HikingCoordinates.wgs84($0, from: entry.system) }
                     } ?? []

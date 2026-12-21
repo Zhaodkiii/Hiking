@@ -26,6 +26,7 @@ struct HikingSavedActivityView: View {
     @State private var review: HikingReview?
     @State private var segments: [[CLLocationCoordinate2D]] = []
     @State private var mapSamples: [[HikingMapSample]] = []
+    @State private var signalGaps = 0
     @State private var mapMode: HikingMapMode = .normal
     @State private var waypoints: [HikingWaypoint] = []
     @State private var selectedWaypoint: HikingWaypoint?
@@ -84,6 +85,7 @@ struct HikingSavedActivityView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     headline
                     keyMetrics
+                    HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                     photoStrip
                     publicationCard
                     DisclosureGroup(isExpanded: $showDetails) {
@@ -181,6 +183,7 @@ struct HikingSavedActivityView: View {
             segments = session.segments(for: record)
             waypoints = session.waypoints(for: record)
             mapSamples = (try? session.store?.mapSamples(for: record.id)) ?? []
+            signalGaps = mapSamples.filter { $0.first?.segmentReason == "signal_recovered" }.count
             loadReview()
             publishedReference = try? session.store?.readPublishedReference(for: record.id)
         }
@@ -279,6 +282,7 @@ struct HikingSavedActivityView: View {
                         }
                         Button("关闭地图") { mapPreview = nil }
                         metrics
+                        HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                         HikingElevationChart(profile: preview.elevation)
                     }.frame(maxWidth: .infinity).padding()
                 }

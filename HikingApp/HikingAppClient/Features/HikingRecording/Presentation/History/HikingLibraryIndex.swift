@@ -44,3 +44,29 @@ struct HikingLibraryIndex {
         return owned[id]?.status == "published" ? "公开" : "私密"
     }
 }
+
+extension HikingLibraryIndex {
+    /// The library geometry is for drawing. A generated route may have had
+    /// time, speed and elevation stripped when saving a private activity.
+    static func applyingActivityTotals(_ entries: [Entry], records: [HikingSavedRecord]) -> [Entry] {
+        let lookup = Dictionary(records.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        return entries.map { entry in
+            guard entry.workoutID == nil, let id = entry.sourceActivityID,
+                  let record = lookup[id.lowercased()] else { return entry }
+            var result = entry
+            result.summary?.distance = record.distanceMeters
+            result.summary?.ascent = record.hasElevation ? record.ascentMeters : nil
+            result.summary?.descent = record.hasElevation ? record.descentMeters : nil
+            return result
+        }
+    }
+
+    static func displaySummary(entry: Entry, geometry: ImportSummary, wholeTrack: Bool) -> ImportSummary {
+        guard wholeTrack, entry.workoutID != nil || entry.sourceActivityID != nil,
+              let saved = entry.summary else { return geometry }
+        var result = geometry
+        result.retainTotals(from: saved)
+        if entry.sourceActivityID != nil && saved.ascent == nil { result.ascent = nil }
+        return result
+    }
+}

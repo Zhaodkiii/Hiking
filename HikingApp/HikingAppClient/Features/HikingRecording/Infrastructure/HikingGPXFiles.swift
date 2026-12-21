@@ -41,12 +41,40 @@ nonisolated struct HikingGPXFiles: Sendable {
     @concurrent static func open(_ url: URL, entry: Entry? = nil) async throws -> Source {
         let data = try HikingGPXDocument.readBytes(url)
         guard let text = String(data: data, encoding: .utf8) else { throw HikingGPXDocument.SourceError.invalid }
-        let document = try HikingGPXDocument.parse(text)
+        let document = try HikingGPXDocument.parse(text).processedRecording()
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         if let entry, digest != entry.digest { throw HikingGPXDocument.SourceError.invalid }
-        let metadata = entry ?? Entry(id: UUID(), name: safeName(url.deletingPathExtension().lastPathComponent),
-                                       digest: digest, bytes: data.count, date: Date(), system: .wgs84, summary: ImportSummary(document, origin: "GPX"))
+        var metadata = entry ?? Entry(id: UUID(), name: safeName(url.deletingPathExtension().lastPathComponent),
+                                       digest: digest, bytes: data.count, date: Date(), system: .wgs84)
+        var summary = ImportSummary(document, origin: metadata.summary?.origin ?? "GPX")
+        if let saved = metadata.summary, metadata.workoutID != nil || metadata.sourceActivityID != nil {
+            summary.retainTotals(from: saved)
+        }
+        metadata.summary = summary
         return Source(entry: metadata, bytes: data, document: document)
+    }
+
+    /// Refresh only derived previews from older versions. A missing original
+    /// must not hide the rest of the library or discard its training totals.
+    @concurrent func refreshedEntries() async throws -> [Entry] {
+        var entries = try list()
+        for index in entries.indices {
+            try Task.checkCancellation()
+            let item = entries[index]
+            guard item.summary?.processingVersion != HikingTrackHeader.currentStatsVersion else { continue }
+            do {
+                let source = try await Self.open(original(item), entry: item)
+                try Task.checkCancellation()
+                let meta = folder.appending(path: item.id.uuidString).appending(path: "metadata.json")
+                var latest = try JSONDecoder().decode(Entry.self, from: Data(contentsOf: meta))
+                guard latest.id == item.id, latest.digest == item.digest else { continue }
+                latest.summary = source.entry.summary
+                entries[index] = latest
+                try update(latest)
+            } catch is CancellationError { throw CancellationError() }
+            catch { continue }
+        }
+        return entries
     }
 
     func list() throws -> [Entry] {
@@ -115,10 +143,10 @@ extension HikingGPXDocument {
             point.lon = coordinate.longitude
             return point
         }
-        let selected = routesOnly ? routes : tracks
+        let selected = routesOnly ? routes : try processedRecording().tracks
         return try Self(tracks: selected.map { line in
-            HikingGPXSegment(name: line.name, note: line.note, points: try line.points.map(convert), continuesElevation: line.continuesElevation)
-        }, markers: markers.map(convert), warnings: warnings)
+            HikingGPXSegment(name: line.name, note: line.note, points: try line.points.map(convert), continuesElevation: line.continuesElevation, startsAfterGap: line.startsAfterGap)
+        }, markers: markers.map(convert), warnings: warnings, processed: true)
     }
 
     var length: Double {
@@ -150,17 +178,25 @@ extension HikingTrackStore {
         var last: Int?
         try query("""
             SELECT f.segment, f.lat, f.lon, f.altitude, f.vacc,
-                   CASE WHEN m.hike IS NULL THEN f.stamp ELSE m.raw_stamp END, m.speed
+                   CASE WHEN m.hike IS NULL THEN f.stamp ELSE m.raw_stamp END, m.speed, f.hacc,
+                   s.signal_gap, s.continues_elevation, coalesce(s.start_reason,'')
             FROM fix f LEFT JOIN fix_measurement m ON f.hike=m.hike AND f.stamp=m.stamp
+            LEFT JOIN hike_segment s ON s.hike=f.hike AND s.segment=f.segment
             WHERE f.hike=? ORDER BY f.stamp
             """, [.text(record.id)]) { row in
             let index = Int(sqlite3_column_int(row, 0))
-            if index != last { result.tracks.append(.init()); last = index }
+            if index != last {
+                let gap = sqlite3_column_int(row, 8) == 1 || Self.text(row, 10) == "signal_recovered"
+                result.tracks.append(.init(continuesElevation: sqlite3_column_int(row, 9) == 1, startsAfterGap: gap))
+                last = index
+            }
             let timestamp = sqlite3_column_type(row, 5) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 5))
             let altitude = sqlite3_column_double(row, 4) >= 0 ? sqlite3_column_double(row, 3) : nil
             let speed = sqlite3_column_type(row, 6) == SQLITE_NULL ? nil : sqlite3_column_double(row, 6)
             let sample = HikingGPXPoint(lat: sqlite3_column_double(row, 1), lon: sqlite3_column_double(row, 2),
-                                        date: timestamp, elevation: altitude, speed: speed)
+                                        date: timestamp, elevation: altitude, speed: speed,
+                                        horizontalAccuracy: sqlite3_column_double(row, 7) >= 0 ? sqlite3_column_double(row, 7) : nil,
+                                        verticalAccuracy: sqlite3_column_double(row, 4) > 0 ? sqlite3_column_double(row, 4) : nil)
             result.tracks[result.tracks.count - 1].points.append(sample)
         }
         result.markers = try waypoints(for: record.id).map {
@@ -171,7 +207,8 @@ extension HikingTrackStore {
     }
 
     // A continuation owns its geometry. Removing the library original never removes activity points.
-    func createGPXContinuation(_ gpx: HikingGPXDocument) throws -> HikingTrackHeader {
+    func createGPXContinuation(_ input: HikingGPXDocument) throws -> HikingTrackHeader {
+        let gpx = try input.processedRecording()
         guard gpx.tracks.contains(where: { $0.points.count > 1 }), try unfinished() == nil else {
             throw HikingGPXDocument.SourceError.unavailable
         }
@@ -200,17 +237,19 @@ extension HikingTrackStore {
                 VALUES(?,?,0,?,0,0,0,0,?,0,?,?,'imported',?)
                 """, [.text(header.id), .text(header.activity), .number(start), .number(Double(header.segment)), .number(start), .text(header.statsVersion), localOwnerValue])
             for index in gpx.tracks.indices {
-                try execute("INSERT INTO hike_segment(hike,segment,file_id,start_reason) VALUES(?,?,?,'imported')",
-                            [.text(header.id), .number(Double(index)), .text("segment-\(index)")])
+                try execute("INSERT INTO hike_segment(hike,segment,file_id,start_reason,signal_gap,continues_elevation) VALUES(?,?,?,'imported',?,?)",
+                            [.text(header.id), .number(Double(index)), .text("segment-\(index)"),
+                             .number(gpx.tracks[index].startsAfterGap ? 1 : 0), .number(gpx.tracks[index].continuesElevation ? 1 : 0)])
             }
             // Keep imported measurements in file order, before the current session, even for missing/future dates.
             var order = start - Double(gpx.tracks.reduce(0) { $0 + $1.points.count } + 1)
             for (index, segment) in gpx.tracks.enumerated() {
                 for p in segment.points {
                     order += 1
-                    try execute("INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc) VALUES(?,?,?,?,?,?,-1,?)",
+                    try execute("INSERT INTO fix(hike,segment,stamp,lat,lon,altitude,hacc,vacc) VALUES(?,?,?,?,?,?,?,?)",
                                 [.text(header.id), .number(Double(index)), .number(order), .number(p.lat), .number(p.lon),
-                                 .number(p.elevation ?? 0), .number(p.elevation == nil ? -1 : 0)])
+                                 .number(p.elevation ?? 0), .number(p.horizontalAccuracy ?? -1),
+                                 .number(p.elevation == nil ? -1 : p.verticalAccuracy ?? 0)])
                     try execute("INSERT INTO fix_measurement(hike,stamp,raw_stamp,speed) VALUES(?,?,?,?)",
                                 [.text(header.id), .number(order), p.date.map { .number($0.timeIntervalSince1970) } ?? .null,
                                  p.speed.map(Value.number) ?? .null])
@@ -239,14 +278,20 @@ extension HikingGPXFiles {
         return Self(folder: URL.applicationSupportDirectory.appending(path: "HikingGPX/\(key)"))
     }
 
-    @concurrent static func activitySource(_ document: HikingGPXDocument, name: String, id: String) async throws -> Source {
-        let tracks = document.tracks.filter { $0.points.count > 1 }.map { segment in
+    @concurrent static func activitySource(_ document: HikingGPXDocument, name: String, id: String,
+                                    record: HikingSavedRecord? = nil) async throws -> Source {
+        let tracks = try document.processedRecording().tracks.filter { $0.points.count > 1 }.map { segment in
             HikingGPXSegment(points: segment.points.map {
                 HikingGPXPoint(lat: $0.lat, lon: $0.lon, elevation: $0.elevation)
-            })
+            }, startsAfterGap: segment.startsAfterGap)
         }
         guard !tracks.isEmpty else { throw HikingGPXDocument.SourceError.noTrack }
         var source = try await converted(.init(tracks: tracks), name: safeName(name), origin: "徒步生成")
+        if let record, record.id == id {
+            source.entry.summary?.distance = record.distanceMeters
+            source.entry.summary?.ascent = record.hasElevation ? record.ascentMeters : nil
+            source.entry.summary?.descent = record.hasElevation ? record.descentMeters : nil
+        }
         source.entry.sourceActivityID = id
         source.entry.name = safeName(name)
         return source

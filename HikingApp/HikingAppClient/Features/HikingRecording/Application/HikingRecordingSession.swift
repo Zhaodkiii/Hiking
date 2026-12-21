@@ -9,7 +9,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     let liveInteraction = RecordingLiveSession()
     @Published private(set) var phase: TrailPhase = .ready {
         didSet {
-            if phase != .recording { liveInteraction.team.stopSharing() }
+            if phase != .recording {
+                motionSampler = nil
+                liveInteraction.team.stopSharing()
+            }
         }
     }
     @Published var activity = "徒步" { didSet { savePreferences() } }
@@ -104,6 +107,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private var referenceDeviation = HikingReferenceDeviation()
     private var writer: HikingRecordingWriter?
     private var pendingWrite: (id: UUID, complete: () -> Void)?
+    private let usesMotionSensors: Bool
+    private var motionSampler: HikingMotionSampler?
     private var filter = HikingFixFilter()
     private var failedBatch: (HikingTrackHeader, HikingFixFilter, HikingFixFilter.Batch)?
     private var pointCount = 0
@@ -121,6 +126,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     init(locationManager: CLLocationManager = CLLocationManager(), storeDirectory: URL? = nil, backgroundWrites: Bool = false) {
+        usesMotionSensors = storeDirectory == nil
         manager = locationManager
         mapAuthorization = locationManager.authorizationStatus
         liveActivity = HikingLiveActivityCoordinator(enabled: storeDirectory == nil)
@@ -274,6 +280,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             referenceDeviation.resetObservations()
             deviationStatus = referenceDeviation.hasReference ? .waiting : nil
             phase = .recording
+            if usesMotionSensors { motionSampler = HikingMotionSampler(start: acceptFrom) }
             liveActivity.update(h, running: true, elapsed: elapsed, transition: true)
             #if !targetEnvironment(macCatalyst)
             manager.allowsBackgroundLocationUpdates = true
@@ -729,10 +736,11 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             if deviationStatus != referenceDeviation.status { deviationStatus = referenceDeviation.status }
         }
         var candidate = filter
-        let batch = candidate.ingest(locations, from: acceptFrom, now: now, header: &h)
+        let motion = motionSampler?.evidence(at: locations.map(\.timestamp)) ?? [:]
+        let batch = candidate.ingest(locations, from: acceptFrom, now: now, header: &h, motion: motion)
         guard !batch.fixes.isEmpty || elapsed - h.seconds >= 15 else {
             filter = candidate
-            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "observed", at: now)
+            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "observed", at: now, motion: motion, runStart: acceptFrom)
             return
         }
         h.seconds = elapsed
@@ -744,7 +752,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
                 ascent: h.ascent, descent: h.descent, seconds: h.seconds, moving: h.movingSeconds,
                 segment: h.segment, checkpoint: now.timeIntervalSince1970)
             pendingWrite = (token, { [weak self] in
-                self?.commitResult(h, candidate, batch, locations: locations, at: now) {
+                self?.commitResult(h, candidate, batch, locations: locations, motion: motion, at: now) {
                     try writer.waitForCommit()
                 }
             })
@@ -753,7 +761,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
                 self?.finishPendingWrite()
             }
         } else {
-            commitResult(h, candidate, batch, locations: locations, at: now) {
+            commitResult(h, candidate, batch, locations: locations, motion: motion, at: now) {
                 try store.save(h, fixes: batch.fixes, segmentReasons: batch.reasons, counts: candidate.pendingCounts)
             }
         }
@@ -766,15 +774,16 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func commitResult(_ h: HikingTrackHeader, _ candidate: HikingFixFilter,
-                              _ batch: HikingFixFilter.Batch, locations: [CLLocation], at now: Date,
+                              _ batch: HikingFixFilter.Batch, locations: [CLLocation],
+                              motion: [Date: HikingMotionEvidence], at now: Date,
                               persist: () throws -> Void) {
         do {
             try persist()
             publish(h, candidate, batch)
-            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "committed", at: now)
+            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "committed", at: now, motion: motion, runStart: acceptFrom)
         } catch {
             failedBatch = (h, candidate, batch)
-            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "failed", at: now)
+            journal?.record(locations, decisions: batch.decisions, segment: h.segment, outcome: "failed", at: now, motion: motion, runStart: acceptFrom)
             pause(reason: .storageError)
             storageError(error)
         }
