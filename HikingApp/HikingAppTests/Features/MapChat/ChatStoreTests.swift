@@ -484,7 +484,7 @@ extension ChatStoreTests {
             calls += 1
             try await Task.sleep(for: .milliseconds(40))
             if calls == 1 { throw DestinationAPIError.http(503, "IM_UNAVAILABLE") }
-            return Data(#"{"state":"snapshot","has_more":false,"next_token":"first","visibility_revision":1,"upserts":[],"removals":[],"invalidations":[],"server_time":"2026-12-13T00:00:00Z","counters":{"badge":1,"unread_threads":1,"request_unread":0,"counter_rev":3}}"#.utf8)
+            return Data(#"{"state":"snapshot","has_more":true,"next_cursor":"next","next_token":"first","visibility_revision":1,"upserts":[],"removals":[],"invalidations":[],"server_time":"2026-12-13T00:00:00Z","counters":{"badge":1,"unread_threads":1,"request_unread":0,"counter_rev":3}}"#.utf8)
         }, store: store)
         try? await runtime.refreshThreads()
         XCTAssertFalse(runtime.disabled)
@@ -819,5 +819,116 @@ extension ChatStoreTests {
         XCTAssertNotNil(original)
         XCTAssertEqual(original, duplicate)
         XCTAssertNotEqual(original, newer)
+    }
+}
+
+extension ChatStoreTests {
+    @MainActor func testTeamEndsDuringChatAndDetailRefreshFails() async throws {
+        let store = try ChatStore(directory: nil)
+        var live = room
+        live.type = "team"
+        live.team = ChatPlanInfo(planId: key, routeVersionId: key, membershipEpoch: 1, members: [])
+        try await store.history(page, in: live)
+        let ended = ChatThread(roomId: live.id, type: "team", title: live.title, folder: "main",
+                               unread: 0, pinned: false, muted: false, followed: false, lastReadSeq: "0",
+                               visibilityRevision: 4, revision: 2, projectionRev: 2,
+                               validUntil: "2026-12-13T04:00:00Z", membershipEpoch: 1, teamEnded: true)
+        let snapshot = ChatInboxSync(state: "snapshot", nextToken: "new", hasMore: false,
+                                     visibilityRevision: 4, serverTime: time, upserts: [ended],
+                                     removals: [], invalidations: [])
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let data = try encoder.encode(snapshot)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, path, _, _, _ in
+            if path.hasSuffix("inbox/sync/") { return data }
+            throw URLError(.notConnectedToInternet)
+        }, store: store)
+        defer { runtime.stop() }
+        try await runtime.open(roomID: live.id)
+        XCTAssertTrue(runtime.activeRoom?.chatAllowsSend == true)
+        let sharing = ChatPublicShare()
+        runtime.ownAvatarShare(sharing)
+        sharing.start()
+        XCTAssertNotNil(sharing.request)
+        try await runtime.refreshThreads()
+        let updated = try XCTUnwrap(runtime.activeRoom)
+        XCTAssertTrue(updated.teamEnded == true)
+        XCTAssertFalse(updated.chatAllowsSend)
+        XCTAssertNil(updated.team?.routeVersionId)
+        XCTAssertNil(sharing.request)
+        let cached = try await store.room(live.id)
+        XCTAssertNil(cached)
+    }
+
+    @MainActor func testExpiredTeamsRecoverFromUnchangedDeltaAndReadReceiptsPersist() async throws {
+        let store = try ChatStore(directory: nil)
+        let counts = ChatCounters(badge: 8, unreadThreads: 2, requestUnread: 0, counterRev: 2)
+        var teams = ["a", "b"].map {
+            ChatThread(roomId: $0, type: "team", title: $0, folder: "main", unread: 4, pinned: false,
+                       muted: false, followed: false, lastReadSeq: "0", visibilityRevision: 2, revision: 1,
+                       projectionRev: 2, validUntil: "2026-12-12T00:00:00Z")
+        }
+        var snapshot = ChatInboxSync(state: "snapshot", nextToken: "old", hasMore: false,
+                                     visibilityRevision: 2, serverTime: time, upserts: teams,
+                                     removals: [], invalidations: [], counters: counts)
+        let expired = try await store.apply(snapshot, stream: "bootstrap", initial: true, limit: 30)
+        XCTAssertTrue(expired.needsRepair)
+        XCTAssertTrue(expired.threads.isEmpty)
+        for i in teams.indices {
+            teams[i].validUntil = "2026-12-13T04:00:00Z"
+            teams[i].teamEnded = true
+            teams[i].projectionRev = 3
+        }
+        snapshot.nextToken = "new"
+        snapshot.upserts = teams
+        snapshot.counters?.counterRev = 3
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let fresh = try encoder.encode(snapshot)
+        var delta = ChatInboxSync(state: "unchanged", nextToken: "old", hasMore: false,
+                                   visibilityRevision: 2, serverTime: time, upserts: [], removals: [], invalidations: [])
+        let stale = try encoder.encode(delta)
+        delta.nextToken = "new"
+        let clean = try encoder.encode(delta)
+        var modes: [String] = []
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, body, _ in
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: String])
+            modes.append(try XCTUnwrap(json["mode"]))
+            return json["mode"] == "bootstrap" ? fresh : json["token"] == "old" ? stale : clean
+        }, store: store)
+        try await runtime.refreshThreads()
+        XCTAssertEqual(modes, ["delta", "bootstrap"])
+        XCTAssertEqual(runtime.badge, 8)
+        XCTAssertEqual(runtime.threads.map(\.unread), [4,4])
+        XCTAssertTrue(runtime.threads.allSatisfy { $0.teamEnded == true })
+        XCTAssertFalse(runtime.inboxNeedsRepair)
+        try await runtime.refreshThreads()
+        XCTAssertEqual(modes, ["delta", "bootstrap", "delta"])
+        for i in teams.indices {
+            teams[i].unread = 0
+            teams[i].lastReadSeq = "4"
+            teams[i].revision += 1
+            try await store.acknowledge(teams[i], requested: "4")
+            let local = try await store.inbox(limit: 30)
+            XCTAssertEqual(local.counters?.badge, i == 0 ? 4 : 0)
+            XCTAssertFalse(local.needsRepair)
+        }
+        runtime.stop()
+    }
+
+    @MainActor func testInconsistentBadgeHasBoundedRecoveryAndNeverExposesExpiredContent() async throws {
+        let store = try ChatStore(directory: nil)
+        let broken = Data(#"{"state":"snapshot","has_more":false,"next_token":"first","visibility_revision":1,"upserts":[],"removals":[],"invalidations":[],"server_time":"2026-12-13T00:00:00Z","counters":{"badge":8,"unread_threads":2,"request_unread":0,"counter_rev":3}}"#.utf8)
+        var modes: [String] = []
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, body, _ in
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: String])
+            modes.append(try XCTUnwrap(json["mode"]))
+            return broken
+        }, store: store)
+        for _ in 0..<3 { try await runtime.refreshThreads() }
+        XCTAssertTrue(runtime.inboxNeedsRepair)
+        XCTAssertEqual(runtime.badge, 0)
+        XCTAssertEqual(modes, ["bootstrap", "bootstrap", "delta", "delta"])
+        runtime.stop()
     }
 }

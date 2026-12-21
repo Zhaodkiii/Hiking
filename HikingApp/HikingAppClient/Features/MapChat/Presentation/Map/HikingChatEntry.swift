@@ -1,5 +1,14 @@
 import SwiftUI
 
+struct HomeLiveReturn {
+    let placeID: String
+    let focus: (HikingPublishedRoute?) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var homeLiveReturn: HomeLiveReturn? = nil
+}
+
 struct DestinationMapContext {
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
@@ -16,9 +25,14 @@ struct HikingChatEntry: View {
     var planID: String? = nil
     var map: DestinationMapContext?
     @Environment(\.hikingPlanningActions) private var planning
+    @Environment(\.homeLiveReturn) private var home
 
     var body: some View {
-        if let account = planning.api?.accountID {
+        if let home, home.placeID == destinationID, let map {
+            Button { home.focus(map.destination == nil ? map.routes.first : nil) } label: {
+                DestinationChatCard(action: "返回现场", message: "查看线路与现场消息", map: map)
+            }.buttonStyle(.plain)
+        } else if let account = planning.api?.accountID {
             if let planID {
                 NavigationLink {
                     HikingTeamChatLink(planID: planID)

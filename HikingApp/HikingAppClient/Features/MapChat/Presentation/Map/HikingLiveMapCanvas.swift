@@ -23,6 +23,7 @@ struct HikingLiveMapCanvas: View {
     let onProfile: (ChatAuthor) -> Void
     var live = true
     var sharing: ChatPublicShare?
+    var home: HomeMapBrowse? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
@@ -39,9 +40,16 @@ struct HikingLiveMapCanvas: View {
         HikingLiveMapSurface(layer: layer, people: people, destination: destination, routes: routes,
                              areas: showPeople ? areas : [], places: places, now: now,
                              selectedID: $selectedID, showCards: showCards, showTracks: showTracks,
-                             mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion)
+                             mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home)
             .ignoresSafeArea(.container)
-            .overlay(alignment: .topTrailing) { controls }
+            .overlay(alignment: .topTrailing) {
+                if home?.live != false { controls.padding(.top, home == nil ? 0 : 52) }
+            }
+            .onChange(of: home?.live) {
+                location = nil
+                showTracks = true
+                mode = home?.satellite == true ? .satellite : .terrain
+            }
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }
             .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),

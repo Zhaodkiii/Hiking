@@ -17,6 +17,7 @@ final class ChatPublicShare {
     // A navigation transition cancels the presenting page's SwiftUI tasks.
     // The lease belongs to the room and ends explicitly on exit or stop.
     func runIfNeeded(room: ChatRoom, runtime: ChatRuntime) {
+        guard room.teamEnded != true else { stop(); return }
         guard let token = request, uploading != token else { return }
         // Serialise rapid off/on taps. The old task must first register its
         // revocation, even if its POST completed after the switch was turned off.

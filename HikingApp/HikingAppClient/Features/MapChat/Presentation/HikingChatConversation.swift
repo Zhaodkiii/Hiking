@@ -228,7 +228,7 @@ struct ConversationPage: View {
 
     private func conversation(_ room: ChatRoom) -> some View {
         VStack(spacing: 0) {
-            if map && room.type != "direct" {
+            if map && room.type != "direct" && room.state == "open" {
                 HikingChatMap(room: room, sharing: sharing, onMention: { mention = $0 }, onProfile: { member = $0 },
                               more: AnyView(moreActions(room)), destinationContext: destination,
                               routes: routes, selectRoute: selectRoute,
@@ -242,9 +242,9 @@ struct ConversationPage: View {
                         openDirect(target)
                     })
             } else {
-                if let recording {
+                if let recording, room.teamEnded != true {
                     RecordingLiveChatStatus(recording: recording, sharing: sharing)
-                } else if sharing.request != nil {
+                } else if sharing.request != nil && room.teamEnded != true {
                     HikingLiveSharing(sharing: sharing).frame(maxWidth: 260).padding(.vertical, 4)
                 }
                 if !runtime.connected {
@@ -307,7 +307,7 @@ struct ConversationPage: View {
         }
         .navigationTitle(room.title)
         .toolbar {
-            if !map || room.type == "direct" {
+            if !map || room.type == "direct" || room.state != "open" {
                 ToolbarItem(placement: .principal) {
                     Button {
                         sourceRoom = room
@@ -363,7 +363,7 @@ struct ConversationPage: View {
         if let peer = room.peer {
             Button("查看个人主页", systemImage: "person") { member = peer.author }
         }
-        if let team = room.team {
+        if let team = room.team, room.teamEnded != true, !team.members.isEmpty {
             Menu("队员") {
                 ForEach(team.members) { person in Button(person.name) { member = person } }
             }
@@ -375,6 +375,7 @@ struct ConversationPage: View {
     }
 
     private func subtitle(_ room: ChatRoom) -> String {
+        if room.teamEnded == true { return "队伍已结束 · 只读" }
         if let team = room.team { return "队伍群聊 · \(team.members.count) 人" }
         if let peer = room.peer { return peer.isMutual ? "互相关注" : peer.hasDialogue ? "私聊" : "陌生人" }
         return "地点群聊"
@@ -788,7 +789,7 @@ struct ChatRoomDetails: View {
                 if active, let details = team.team {
                     Text("\(details.members.count)/\(details.maxPeople) 人").foregroundStyle(.secondary)
                 }
-                if !active { Text("行程已结束，可回看聊天记录。").foregroundStyle(.secondary) }
+                if !active { Text(room.teamEnded == true ? "队伍已结束，仅可查看聊天记录" : "当前会话只读").foregroundStyle(.secondary) }
             }.frame(maxWidth: .infinity).padding()
         }
     }

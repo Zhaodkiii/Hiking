@@ -142,44 +142,9 @@ private struct ChatInboxList: View {
     var body: some View {
         let entries = rows
         List {
-            if runtime.offline {
-                Label(controls.searching ? "仅搜索本机已加载会话" : "当前离线，仅显示本机已有消息", systemImage: "wifi.slash")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if controls.category != "all" {
-                HStack {
-                    Text(InboxStyle.categoryTitle(controls.category) + " · \(entries.count)").font(.subheadline.bold())
-                    Spacer()
-                    Button("清除筛选", systemImage: "xmark.circle.fill") { controls.category = "all" }.labelStyle(.iconOnly)
-                }
-            }
-            if let failure {
-                Button(failure + " · 重试") { Task { await refresh() } }
-            } else if runtime.services?.unavailable.isEmpty == false && controls.category == "all" && !controls.searching {
-                Button("部分通知暂不可用 · 重试") { Task { await refresh() } }
-            }
-            if entries.isEmpty && failure == nil {
-                if controls.searching && controls.search.isEmpty {
-                    Text("按会话名、最近消息或草稿搜索").foregroundStyle(.secondary)
-                } else if first || refreshing {
-                    ProgressView().frame(maxWidth: .infinity)
-                } else {
-                    ContentUnavailableView {
-                        Label(controls.searching ? "未找到相关会话" : controls.category == "all" ? "暂无对话" :
-                              "暂无\(InboxStyle.categoryTitle(controls.category))消息", systemImage: "bubble.left.and.bubble.right")
-                    } actions: {
-                        if controls.category == "direct" {
-                            NavigationLink("联系人", value: ChatInboxDestination.contacts)
-                        } else if controls.category == "team" {
-                            Button("我的队伍") {
-                                team.bind(runtime, recording: false)
-                                showingTeams = true
-                            }
-                        } else if controls.category == "destination" || controls.category == "all" {
-                            NavigationLink("寻找地点聊天室", value: ChatInboxDestination.discovery)
-                        }
-                    }
-                }
+            if !entries.isEmpty, let issue {
+                Button(issue + " · 重试") { Task { await refresh() } }
+                    .disabled(refreshing)
             }
             ForEach(entries) { item in
                 if let thread = item.thread {
@@ -188,7 +153,7 @@ private struct ChatInboxList: View {
                     ServiceRow(item: service)
                 }
             }
-            if runtime.hasMoreThreads && (!runtime.offline || runtime.hasLocalThreads) {
+            if !entries.isEmpty && canPage {
                 if paging { ProgressView() }
                 else if !controls.searching || !controls.search.isEmpty {
                     Button(controls.searching ? "继续搜索更多会话" : "加载更多会话") { Task { await next() } }
@@ -197,6 +162,30 @@ private struct ChatInboxList: View {
             }
         }
         .listStyle(.plain)
+        .onScrollPhaseChange { _, phase in
+            if phase == .idle { frozen = nil }
+            else if frozen == nil { frozen = entries.map(\.id) }
+        }
+        .overlay {
+            if entries.isEmpty { emptyState }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if runtime.offline && !entries.isEmpty {
+                    Label(controls.searching ? "仅搜索本机已加载会话" : "当前离线，仅显示本机已有消息", systemImage: "wifi.slash")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
+                }
+                if controls.category != "all" {
+                    HStack {
+                        Text(InboxStyle.categoryTitle(controls.category) + " · \(entries.count)").font(.subheadline.bold())
+                        Spacer()
+                        Button("清除筛选", systemImage: "xmark.circle.fill") { controls.category = "all" }.labelStyle(.iconOnly)
+                    }.frame(minHeight: 44)
+                }
+            }
+            .padding(.horizontal)
+            .background(.background)
+        }
         .sheet(isPresented: $showingTeams, onDismiss: { team.close() }) {
             TeamPanelView(panel: .join, team: team, enter: { id in
                 let value = try await team.fetch(planID: id)
@@ -204,13 +193,99 @@ private struct ChatInboxList: View {
             }, focus: { _ in }, follow: { _ in }, recordingMode: false)
                 .task { await team.run() }
         }
-        .onScrollPhaseChange { _, phase in
-            if phase == .idle { frozen = nil }
-            else if frozen == nil { frozen = entries.map(\.id) }
-        }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh() }
         .task { await refresh(ifStale: true) }
+    }
+
+    private var canPage: Bool {
+        runtime.hasMoreThreads && (!runtime.offline || runtime.hasLocalThreads)
+    }
+
+    private var issue: String? {
+        if let failure { return failure }
+        if runtime.offline { return nil }
+        if runtime.inboxNeedsRepair { return "部分会话尚未同步" }
+        if runtime.services?.unavailable.isEmpty == false && controls.category == "all" && !controls.searching {
+            return "部分通知暂不可用"
+        }
+        return nil
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if controls.searching && controls.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ContentUnavailableView("搜索会话", systemImage: "magnifyingglass",
+                                   description: Text("按会话名、最近消息或草稿搜索"))
+        } else if first || refreshing || paging {
+            ProgressView(runtime.inboxNeedsRepair ? "正在核对会话…" : "正在加载消息…")
+        } else if let issue, !runtime.offline {
+            ContentUnavailableView {
+                Label("消息暂未同步", systemImage: "arrow.triangle.2.circlepath")
+            } description: {
+                Text(issue)
+            } actions: {
+                Button("重新同步") { Task { await refresh() } }.buttonStyle(.borderedProminent)
+            }
+        } else if canPage {
+            ContentUnavailableView {
+                Label("还有会话未加载", systemImage: "text.bubble")
+            } actions: {
+                Button(controls.searching ? "继续搜索" : "加载更多会话") { Task { await next() } }
+                    .task { if !controls.searching && controls.category == "all" { await next() } }
+            }
+        } else if runtime.offline {
+            ContentUnavailableView {
+                Label("当前离线", systemImage: "wifi.slash")
+            } description: {
+                Text(controls.searching ? "本机没有匹配的会话，联网后可继续搜索。" : "暂无可离线查看的会话，联网后将自动同步。")
+            }
+        } else if controls.searching {
+            ContentUnavailableView {
+                Label("未找到相关会话", systemImage: "magnifyingglass")
+            } actions: {
+                Button("清除搜索") { controls.search = "" }
+            }
+        } else if controls.category == "all" {
+            ContentUnavailableView {
+                VStack(spacing: 16) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 56, weight: .regular)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("还没有消息").font(.title3.weight(.semibold))
+                }
+            } description: {
+                Text("和徒友聊聊路线，或加入感兴趣的地点聊天室。")
+                    .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: 260)
+            } actions: {
+                VStack(spacing: 8) {
+                    NavigationLink(value: ChatInboxDestination.discovery) {
+                        Text("发现地点聊天室").font(.headline).padding(.horizontal, 10)
+                    }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                    NavigationLink(value: ChatInboxDestination.contacts) {
+                        Text("查看联系人").frame(minHeight: 44)
+                    }.buttonStyle(.plain).foregroundStyle(.tint)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .accessibilityIdentifier("messages.empty")
+        } else {
+            ContentUnavailableView {
+                Label(controls.category == "unread" ? "暂无未读消息" : "暂无" + InboxStyle.categoryTitle(controls.category) + "会话",
+                      systemImage: "bubble.left.and.bubble.right")
+            } actions: {
+                switch controls.category {
+                case "direct": NavigationLink("查看联系人", value: ChatInboxDestination.contacts)
+                case "team":
+                    Button("我的队伍") {
+                        team.bind(runtime, recording: false)
+                        showingTeams = true
+                    }
+                case "destination": NavigationLink("发现地点聊天室", value: ChatInboxDestination.discovery)
+                default: Button("查看全部会话") { controls.category = "all" }
+                }
+            }
+        }
     }
 
     private func next() async {
@@ -225,7 +300,11 @@ private struct ChatInboxList: View {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false; first = false }
-        do { try await runtime.refreshThreads(ifStale: ifStale); failure = nil }
+        do {
+            if ifStale { try await runtime.refreshThreads(ifStale: true) }
+            else { try await runtime.retryInbox() }
+            failure = nil
+        }
         catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
 }
@@ -317,6 +396,11 @@ private struct ChatThreadRow: View {
                         Text(thread.title)
                             .font(.headline)
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        if thread.teamEnded == true {
+                            Text("已结束").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(.quaternary, in: Capsule()).fixedSize()
+                        }
                         if thread.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("已置顶") }
                         Spacer(minLength: 4)
                         Text(InboxStyle.timestamp(thread.latestAt))
@@ -326,7 +410,7 @@ private struct ChatThreadRow: View {
                     }
                     HStack(spacing: 8) {
                         Group {
-                            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            if thread.teamEnded == true || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 Text(thread.preview ?? "暂无消息")
                             } else {
                                 Text("\(Text("[草稿]").foregroundStyle(.red)) \(draft)")
@@ -351,7 +435,7 @@ private struct ChatThreadRow: View {
         .confirmationDialog("从我的列表移出「\(thread.title)」？", isPresented: $confirm, titleVisibility: .visible) {
             Button("确认移出", role: .destructive) { change(.init(hide: true)) }
         } message: {
-            Text("保留聊天记录和草稿。收到新消息后会重新出现。")
+            Text(thread.teamEnded == true ? "队伍已结束，移出后将无法从消息列表回看记录。" : "保留聊天记录和草稿。收到新消息后会重新出现。")
         }
         .accessibilityIdentifier("messages.thread.\(thread.id)")
         .accessibilityAction(named: Text(thread.pinned ? "取消置顶" : "置顶")) {

@@ -1,0 +1,61 @@
+﻿接口,阶段,方法,路径,操作与权限,输入（? 可选）,响应数据,关键失败或幂等规则
+U01,1,PUT,/api/v1/notifications/endpoints/current/,当前登录安装 bind,"installation_id, token_hex, environment, topic, registration_rev, permission, capabilities, client_build","endpoint_id, binding_rev, token_generation, lease_until, revoke_handle",旧安装代 409，非本包 422，令牌仅此接口可写
+U02,1,PATCH,/api/v1/notifications/endpoints/current/permission/,本机 report,"permission, capabilities, observed_at, registration_rev","state, observed_rev, refresh_required",无令牌亦可，旧回调忽略
+U03,1,DELETE,/api/v1/notifications/endpoints/current/,本机会话 unbind,If-Match 绑定版本,revoked_at,重复返回相同撤销结果
+U04,1,POST,/api/v1/notifications/endpoints/revoke/,仅离线解绑专用单向凭据,"revoke_handle, binding_rev",accepted,仅能撤销该代，未知统一 202，不可查账号
+U05,1,GET,/api/v1/notifications/diagnostics/,本人查看设备状态,无,"permission, endpoint_state, last_seen, readiness, next_step",无密钥或完整 token，短时限流
+U06,2,POST,/api/v1/notifications/claims/,本机前台接管,"events[1..50], foreground_epoch, presentation","accepted_refs, stale_refs",仅本人的本安装，不能改已读
+U07,4,GET,/api/v1/notifications/counters/,本人全量计数,If-None-Match?,"counter_rev, chat_main, requests, service_unread, pending, verified_at",未变 304，过期不强清零
+U08,4,POST,/api/v1/notifications/resolve/,当前会话解析入口,"route_ref, intent, installation_id","target, anchor?, latest_rev, fallback, expires_at",无权与不存在统一不可用
+U09,4,POST,/api/v1/notifications/events/,本机最小可观测事件,"items[1..100] 含 event_id, ref, kind, at","accepted_count, rejected_count",event_id 去重，不可写 accepted 或服务端已读
+U10,5,POST,/api/v1/notifications/sync/,本人通知增量,"mode, cursor?, page_size?, group?, unread_only?","items, tombstones, next_cursor, snapshot, has_more, counters, server_time",游标过期 410，范围变更重建
+U11,5,GET,/api/v1/notifications/items/{id}/,本人服务详情,id,"notice, current_state, allowed_actions, route_ref?",过期 410，失权 404，读取本身不改读状态
+U12,5,POST,/api/v1/notifications/read/,本人单项或快照已读,"ids? 或 snapshot+filter_hash, upper_seq","updated, skipped, counters",并发新通知不受影响
+U13,5,POST,/api/v1/notifications/items/{id}/visibility/,本人移出或撤销,"hidden, revision, undo_ref?","revision, undo_ref?, undo_until?",撤销窗口 5 秒，不删业务对象
+U14,5,GET,/api/v1/notifications/preferences/,本人读偏好,"scope?, scope_id?","revision, values, effective, explanation, timezone",只返回有权对象
+U15,5,PATCH,/api/v1/notifications/preferences/,本人改主题及静音时段,"If-Match, changes, timezone?","revision, values, effective, applied_at",不允许借此打开营销或伪造系统授权
+U16,5,PUT,/api/v1/notifications/rooms/{id}/policy/,本人单会话,"mode, expected_rev, membership_epoch?","mode, effective, revision, counters",私聊仅提及 422，已退队 404
+U17,6,POST,/api/v1/notifications/actions/,当前安装快捷动作,"action_ref, action, client_message_id?, text?","operation_id, result, receipt_ref?, counters?",不能指定任意 room、作者或读水位
+U18,6,GET,/api/v1/notifications/actions/{id}/,本人查询动作,id,"result, receipt_ref?, reason?, retryable",先查回执后重试，不返回正文
+U19,6,GET,/api/v1/notifications/devices/,本人查看会话设备,cursor?,"items[device_ref,alias,last_seen,enabled,is_current]",不返回设备标识原值
+U20,6,DELETE,/api/v1/notifications/devices/{id}/,本人停止该设备推送,"If-Match, id","state, revoked_at",仅停通知，踢出统一走账号会话管理
+U21,7,PUT,/api/v1/notifications/consents/{topic}/,本人显式同意或撤回,"granted, copy_rev, source, expected_rev","consent_rev, effective_at, granted",过期同意文案 409，撤回优先
+U22,3,GET,/api/v1/notifications/reminders/,本人受权行程计划,"cursor?, horizon_days?","items[plan_ref,time_rev,meet_at,zone,slots,state], removed, next_cursor",撤销给墓碑，不下发坐标
+M01,1,GET,/api/admin/v1/notification-center/channel-settings/,channel.read,environment,"provider, env, topic, checks, last_probe, state",缺凭据仅报原因
+M02,1,POST,/api/admin/v1/notification-center/probes/,probe.create,"endpoint_ref, environment, ticket, nonce","probe_id, trace_id, expires_at",白名单且仅沙盒，超额 429
+M03,1,GET,/api/admin/v1/notification-center/probes/{id}/,probe.read,id,"state, attempts, accepted_at?, observation?",未观察显示未知
+M04,1,POST,/api/admin/v1/notification-center/probes/{id}/observation/,probe.attest,"observed, build, test_case, proof_ref","result, auditor, at",只加人工证据，不改 provider 状态
+M05,2,GET,/api/admin/v1/notification-center/notification-intents/,trace.read,"scene?, status?, trace_id?, from, to, cursor?","items, next_cursor",时间范围最多 31 天
+M06,2,GET,/api/admin/v1/notification-center/notification-intents/{id}/,trace.read,id,"timeline, decision, redacted_targets, attempts",非授权组织统一 404
+M07,2,GET,/api/admin/v1/notification-center/notifications/records/{channel}/,delivery.read,"cursor?, status?, env, from, to","items, next_cursor, summary",跨环境访问 403
+M08,2,GET,/api/admin/v1/notification-center/notifications/logs/detail/{id}/,delivery.read,id,"reason, status_code, attempts, trace_id",禁止原始载荷
+M09,2,POST,/api/admin/v1/notification-center/deliveries/{id}/retry/,delivery.retry,"ticket, expected_rev, reason","job_id, state",已接受、过期或撤权 409
+M10,2,POST,/api/admin/v1/notification-center/gates/{scope}/,gate.write,"env, enabled, reason, expected_rev, review_ref?","state, revision, effective_at",恢复生产需复核，禁止全环境通配
+M11,5,GET,/api/admin/v1/notification-center/overview/,overview.read,"env, from, to, scene?","counts, lag, acceptance, health",未知分母显示空
+M12,5,GET,/api/admin/v1/notification-center/notification-scenes/,scene.read,"domain?, enabled?, cursor?","items, next_cursor",冻结场景标注
+M13,5,GET,/api/admin/v1/notification-center/notification-scenes/{key}/,scene.read,key,"rule, versions, template_refs, dependencies",无数据给未配置
+M14,5,PATCH,/api/admin/v1/notification-center/notification-scenes/{key}/,scene.edit,"If-Match, policy, ticket","draft_id, diff, risk",不能更改事件来源
+M15,5,GET,/api/admin/v1/notification-center/notifications/templates/,template.read,"scene?, locale?, status?, cursor?","items, next_cursor",不可读其他业务
+M16,5,POST,/api/admin/v1/notification-center/notifications/templates/,template.edit,"scene, channel, locale, title, body, route_kind, variables","draft_id, revision, byte_size",变量越界或载荷过长 422
+M17,5,PATCH,/api/admin/v1/notification-center/notifications/templates/{id}/,template.edit,"If-Match, fields","revision, diff, warnings",仅草稿可直接编辑
+M18,5,POST,/api/admin/v1/notification-center/notifications/preview/,template.preview,"draft_id, fixture, locale, privacy","redacted_preview, byte_size, unresolved, fallback",只许合成数据，不外发
+M19,5,POST,/api/admin/v1/notification-center/reviews/,review.submit,"target_type, target_id, version, digest, reason","review_id, status, expires_at",冻结被审版本
+M20,5,POST,/api/admin/v1/notification-center/reviews/{id}/decision/,review.decide,"decision, digest, comment","status, approval_ref?, actor",禁止自审或跨版本复核
+M21,5,POST,/api/admin/v1/notification-center/versions/{id}/publish/,version.publish,"approval_ref, digest, rollout, previous_rev","published_rev, effective_at",不匹配 409
+M22,5,POST,/api/admin/v1/notification-center/versions/{id}/rollback/,version.rollback,"source_version, approval_ref, reason","new_version, previous_rev",生成新版本，禁止覆盖历史
+M23,5,GET,/api/admin/v1/notification-center/notifications/suppressions/,suppression.read,"scope?, reason?, cursor?","items, next_cursor",备注与接收者脱敏
+M24,5,POST,/api/admin/v1/notification-center/notifications/suppressions/,suppression.add,"target_ref, channel, reason, until, ticket","suppression_id, effective_at",限制范围及期限
+M25,5,POST,/api/admin/v1/notification-center/notifications/suppressions/{id}/release/,suppression.release,"reason, approval_ref, revision","state, effective_at",不得解除退订或系统拒绝
+M26,5,GET,/api/admin/v1/notification-center/reviews/,review.read,"status?, mine?, cursor?","items, next_cursor",按数据域隔离
+M27,7,GET,/api/admin/v1/notification-center/notifications/users/,audience.read,"query?, enabled?, channel?, cursor?","masked_items, capability_counts",授权数与可投数分列
+M28,7,POST,/api/admin/v1/notification-center/audiences/estimate/,audience.estimate,"filters, topic, env, schedule","candidate, excluded_by_reason, eligible, estimate_id",禁止任意 SQL 和精确位置条件
+M29,7,POST,/api/admin/v1/notification-center/audiences/snapshots/,audience.freeze,"estimate_id, filter_hash, topic","snapshot_id, count, digest, expires_at",过期必须重算
+M30,7,GET,/api/admin/v1/notification-center/notifications/campaigns/,campaign.read,"status?, creator?, cursor?","items, next_cursor",数据域裁剪
+M31,7,POST,/api/admin/v1/notification-center/notifications/campaigns/,campaign.create,"name, snapshot_id, template_rev, schedule, budget, env","draft_id, digest, risk",零可投人群不可提交
+M32,7,POST,/api/admin/v1/notification-center/campaigns/{id}/commands/,campaign.execute,"action, expected_rev, approval_ref?, reason","status, batches, remaining",暂停、继续、终止均校验状态与权限
+M33,7,GET,/api/admin/v1/notification-center/analytics/,analytics.read,"from, to, env, scene?, dimension?, timezone","series, denominators, freshness",小样本合并，未知单列
+M34,7,GET,/api/admin/v1/notification-center/audit/,audit.read,"actor?, object?, request_id?, from, to, cursor?","items, next_cursor",审计不可修改
+M35,7,POST,/api/admin/v1/notification-center/exports/,export.create,"report, filters, columns, approval_ref, ticket","export_id, expires_at",脱敏列白名单，需复核
+M36,7,GET,/api/admin/v1/notification-center/exports/{id}/,export.read,id,"state, expires_at, download_ref?",仅发起人，过期 410
+M37,7,POST,/api/admin/v1/notification-center/notifications/sms-records/{id}/query-send-details/,sms.query,"id, ticket","masked_provider_status, observed_at",查询不会重发短信
+M38,7,GET,/api/admin/v1/notification-center/campaigns/{id}/,campaign.read,id,"snapshot_digest, review, batches, totals, status",已终止仍可审计

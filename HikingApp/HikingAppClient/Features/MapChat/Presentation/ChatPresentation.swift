@@ -122,7 +122,7 @@ struct ChatPageFooter<Row: Identifiable & Decodable>: View {
 /// must never re-enable input in a direct conversation.
 extension ChatRoom {
     var chatAllowsSend: Bool {
-        guard state == "open", capabilities.contains("send"), !capabilities.contains("muted") else { return false }
+        guard teamEnded != true, state == "open", capabilities.contains("send"), !capabilities.contains("muted") else { return false }
         if type != "direct" { return true }
         guard let peer, peer.canSend else { return false }
         switch peer.chatMode {
@@ -133,7 +133,8 @@ extension ChatRoom {
     }
 
     var chatRestriction: String {
-        if state == "archived" { return "行程已结束，可回看聊天记录" }
+        if teamEnded == true { return "队伍已结束，仅可查看聊天记录" }
+        if state == "archived" { return "会话已归档，仅可查看聊天记录" }
         if state == "read_only" || state == "closed" { return "当前会话只读" }
         switch peer?.reason {
         case "CONTACT_UNAVAILABLE": return "暂时无法向对方发送私聊"

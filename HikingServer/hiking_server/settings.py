@@ -70,12 +70,12 @@ APPLE_JWKS_TTL_SECONDS = int(os.getenv("APPLE_JWKS_TTL_SECONDS", "3600"))
 APPLE_JWKS_TIMEOUT_SECONDS = int(os.getenv("APPLE_JWKS_TIMEOUT_SECONDS", "8"))
 
 # Sign in with Apple 开发者密钥：移动端与 Web 共用同一套 Team / Key / Private Key。
-# 任一侧未单独配置时，回退到另一侧或 APNs 同名配置。
+# 登录配置仅在移动与 Web 间复用，专用 APNs 凭据不能用于 Apple 登录。
 _APPLE_TEAM_ID = (
-    os.getenv("APPLE_TEAM_ID") or os.getenv("APPLE_WEB_TEAM_ID") or os.getenv("APNS_TEAM_ID") or ""
+    os.getenv("APPLE_TEAM_ID") or os.getenv("APPLE_WEB_TEAM_ID") or ""
 ).strip()
 _APPLE_KEY_ID = (
-    os.getenv("APPLE_KEY_ID") or os.getenv("APPLE_WEB_KEY_ID") or os.getenv("APNS_KEY_ID") or ""
+    os.getenv("APPLE_KEY_ID") or os.getenv("APPLE_WEB_KEY_ID") or ""
 ).strip()
 _APPLE_PRIVATE_KEY = (os.getenv("APPLE_PRIVATE_KEY") or os.getenv("APPLE_WEB_PRIVATE_KEY") or "").strip()
 APPLE_TEAM_ID = _APPLE_TEAM_ID

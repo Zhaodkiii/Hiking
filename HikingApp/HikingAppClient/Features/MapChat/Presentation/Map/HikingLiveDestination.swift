@@ -94,8 +94,15 @@ struct HikingLiveDestination: View {
     }
 
     private func loadRoutes() async {
-        let api = runtime.destinationAPI
-        failed = false
+        await LiveRouteLoader.load(api: runtime.destinationAPI, destination: destination, routes: routes,
+                                   loaded: $loaded, failed: $failed)
+    }
+}
+
+@MainActor enum LiveRouteLoader {
+    static func load(api: DestinationAPI, destination: HikingDestination?, routes: [HikingPublishedRoute],
+                     loaded: Binding<[HikingPublishedRoute]?>, failed: Binding<Bool>) async {
+        failed.wrappedValue = false
         var result = routes
         if let destination {
             var seen = Set<String>()
@@ -110,23 +117,31 @@ struct HikingLiveDestination: View {
                     guard let next = page.nextCursor, cursors.insert(next).inserted else { break }
                     cursor = next
                 } while cursor != nil
-                result = fetched
+                // Keep known geometry while the list endpoint supplies summaries.
+                // Dropping it would zoom out to the place and reframe per download.
+                let known = Dictionary(routes.map { ($0.versionId, $0) }, uniquingKeysWith: { first, _ in first })
+                result = fetched.map { item in
+                    if item.geometry == nil, let geometry = known[item.versionId]?.geometry {
+                        return item.replacingGeometry(geometry)
+                    }
+                    return item
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                failed = true
+                failed.wrappedValue = true
                 if result.isEmpty { result = fetched }
             }
         }
-        loaded = result
+        loaded.wrappedValue = result
         for index in result.indices where result[index].geometry == nil {
             guard !Task.isCancelled else { return }
             do {
                 let full = try await api.routeVersion(result[index].versionId)
                 try Task.checkCancellation()
                 result[index] = full
-                loaded = result
+                loaded.wrappedValue = result
             } catch {
-                if !Task.isCancelled { failed = true }
+                if !Task.isCancelled { failed.wrappedValue = true }
             }
         }
     }

@@ -1,3 +1,4 @@
+import MapKit
 import SwiftUI
 
 /// A nil selection represents the whole destination, distinct from the scroll view's
@@ -12,9 +13,14 @@ struct HikingLiveRouteCards: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: String?
     @State private var isScrolling = false
+    @State private var userScroll = false
 
     private let overview = "live-map-overview"
     private var target: String { selectedID ?? overview }
+
+    private var page: Int {
+        selectedID.flatMap { id in routes.firstIndex { $0.versionId == id } }.map { $0 + 1 } ?? 0
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -24,30 +30,46 @@ struct HikingLiveRouteCards: View {
                 LazyHStack(spacing: 10) {
                     summary.frame(width: width).id(overview)
                     ForEach(Array(routes.enumerated()), id: \.element.versionId) { index, route in
-                        Button {
-                            if selectedID == route.versionId { onOpen(route) }
-                            else { selectedID = route.versionId }
-                        } label: {
-                            card(route, index: index)
-                        }
-                        .buttonStyle(.plain)
-                        .frame(width: width)
-                        .id(route.versionId)
-                        .accessibilityIdentifier("live.route.\(index)")
+                        card(route, index: index)
+                            .frame(width: width)
+                            .id(route.versionId)
+                            .accessibilityAddTraits(selectedID == route.versionId ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { activate(route) }
+                            .accessibilityIdentifier("live.route.\(index)")
                     }
                 }
                 .scrollTargetLayout()
             }
             .contentMargins(.horizontal, inset, for: .scrollContent)
             .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne, anchor: .center))
+            .scrollTargetBehavior(LiveCardPaging(current: page, last: routes.count, stride: width + 10))
             .scrollPosition(id: $position, anchor: .center)
             .scrollDisabled(routes.isEmpty)
-            .onScrollPhaseChange { _, phase in
-                isScrolling = phase != .idle
-                guard phase == .idle, let position, position != target else { return }
-                if position == overview { selectedID = nil }
-                else if routes.contains(where: { $0.versionId == position }) { selectedID = position }
+            // Recognize a single tap at the viewport, not on each moving
+            // button. A drag in either axis fails the native tap recognizer.
+            .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                guard !isScrolling, !userScroll else { return }
+                let delta = tap.location.x < inset ? -1 : tap.location.x > inset + width ? 1 : 0
+                let index = page + delta
+                if index == 0 { selectedID = nil }
+                else if routes.indices.contains(index - 1) { activate(routes[index - 1]) }
+            })
+            .onScrollPhaseChange { _, phase, context in
+                let offset = context.geometry.contentOffset.x + context.geometry.contentInsets.leading
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["HOME_PAN_TRACE"] == "1" {
+                    print("LIVE_CARD", phase, page, offset, width)
+                }
+                #endif
+                isScrolling = phase != .idle && phase != .tracking
+                if phase == .interacting { userScroll = true }
+                guard phase == .idle, userScroll else { return }
+                userScroll = false
+                let paging = LiveCardPaging(current: page, last: routes.count, stride: width + 10)
+                let index = paging.landingPage(offset)
+                let id = index == 0 ? nil : routes[index - 1].versionId
+                if selectedID != id { selectedID = id }
+                if position != (id ?? overview) { position = id ?? overview }
             }
             .onChange(of: target, initial: true) { previous, next in
                 guard position != next else { return }
@@ -65,6 +87,11 @@ struct HikingLiveRouteCards: View {
         .frame(height: 116)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityIdentifier("live.routes")
+    }
+
+    private func activate(_ route: HikingPublishedRoute) {
+        if selectedID == route.versionId { onOpen(route) }
+        else { selectedID = route.versionId }
     }
 
     private var summary: some View {
@@ -122,9 +149,10 @@ struct HikingLiveRouteCards: View {
     }
 
     @ViewBuilder private func cover(_ route: HikingPublishedRoute, index: Int) -> some View {
-        if let id = route.photos?.first?.thumbnailFileId {
+        if let id = route.photos?.first?.thumbnailFileId ?? route.waypoints?.lazy.compactMap({ $0.photos.first?.thumbnailFileId }).first {
             HikingRoutePublicThumbnail(api: runtime.destinationAPI, route: route, fileID: id,
                                        width: 84, height: 88, showsLoadingStatus: false)
+                .background { thumbnail(route, index: index) }
         } else if let guide = destination?.guide,
                   let url = (guide.sights.filter { $0.routeIds.contains(route.id) }.compactMap(\.photoUrl)
                              + Array(guide.photos.dropFirst(index)) + guide.photos)
@@ -137,8 +165,7 @@ struct HikingLiveRouteCards: View {
     }
 
     private func thumbnail(_ route: HikingPublishedRoute, index: Int) -> some View {
-        HikingTrailThumbnail(geometry: route.geometry, color: HikingTrailPalette.color(at: index),
-                             size: .init(width: 84, height: 88))
+        LiveTrackPreview(route: route, index: index)
     }
 
     private func metrics(_ route: HikingPublishedRoute) -> String {
@@ -151,6 +178,25 @@ struct HikingLiveRouteCards: View {
     }
 }
 
+/// Bound momentum to the neighbour of the committed page. The system
+/// still owns the pan, deceleration, interruption and accessibility scroll.
+struct LiveCardPaging: ScrollTargetBehavior {
+    let current: Int
+    let last: Int
+    let stride: CGFloat
+
+    nonisolated func landingPage(_ proposed: CGFloat) -> Int {
+        guard stride > 0, proposed.isFinite else { return current }
+        let delta = proposed / stride - CGFloat(current)
+        guard abs(delta) > 0.25 else { return current }
+        return min(last, max(0, current + (delta > 0 ? 1 : -1)))
+    }
+
+    nonisolated func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        target.rect.origin.x = CGFloat(landingPage(target.rect.minX)) * stride
+    }
+}
+
 private extension View {
     func liveCardSurface() -> some View {
         padding(.horizontal, 12)
@@ -159,5 +205,65 @@ private extension View {
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(0.07), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
             .contentShape(.rect)
+    }
+}
+
+/// Use a static snapshot, never another scrollable map in a paging cell.
+private struct LiveTrackPreview: View {
+    let route: HikingPublishedRoute
+    let index: Int
+    @State private var image: UIImage?
+    @Environment(\.colorScheme) private var scheme
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 40
+        return cache
+    }()
+    private let size = CGSize(width: 84, height: 88)
+
+    var body: some View {
+        let key = "\(route.versionId)-\(index)-\(scheme)-\(route.geometry != nil)"
+        let color = HikingTrailPalette.color(at: index)
+        Group {
+            if let image { Image(uiImage: image).resizable() }
+            else { HikingTrailThumbnail(geometry: route.geometry, color: color, size: size) }
+        }
+        .task(id: key) {
+            image = Self.cache.object(forKey: key as NSString)
+            guard image == nil, let geometry = route.geometry else { return }
+            let lines = HikingCoordinates.project(geometry.lines)
+            let rect = lines.joined().reduce(MKMapRect.null) {
+                $0.union(.init(origin: MKMapPoint($1), size: .init(width: 1, height: 1)))
+            }
+            guard !rect.isNull else { return }
+            let side = max(100, max(rect.width, rect.height) * 1.4)
+            let options = MKMapSnapshotter.Options()
+            options.size = size
+            options.mapRect = .init(x: rect.midX - side/2, y: rect.midY - side/2, width: side, height: side)
+            options.traitCollection = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+            options.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            let snapshotter = MKMapSnapshotter(options: options)
+            defer { snapshotter.cancel() }
+            guard let snapshot = try? await snapshotter.start(), !Task.isCancelled else { return }
+            let rendered = UIGraphicsImageRenderer(size: size).image { _ in
+                snapshot.image.draw(in: CGRect(origin: .zero, size: size))
+                let path = UIBezierPath()
+                path.lineJoinStyle = .round
+                path.lineCapStyle = .round
+                for line in lines {
+                    guard let start = line.first else { continue }
+                    path.move(to: snapshot.point(for: start))
+                    for point in line.dropFirst() { path.addLine(to: snapshot.point(for: point)) }
+                }
+                UIColor.white.setStroke()
+                path.lineWidth = 4
+                path.stroke()
+                UIColor(color).setStroke()
+                path.lineWidth = 2.4
+                path.stroke()
+            }
+            Self.cache.setObject(rendered, forKey: key as NSString)
+            image = rendered
+        }
     }
 }

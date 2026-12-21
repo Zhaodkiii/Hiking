@@ -7276,6 +7276,10 @@
       "Room": {
         "type": "object",
         "properties": {
+          "team_ended": {
+            "type": "boolean",
+            "description": "队伍活动已结束，仅已授权成员可回看历史，不能发言或共享位置。"
+          },
           "room_id": {
             "type": "string",
             "format": "uuid"
@@ -7374,6 +7378,10 @@
       "Thread": {
         "type": "object",
         "properties": {
+          "team_ended": {
+            "type": "boolean",
+            "description": "队伍活动已结束，仅已授权成员可回看历史，不能发言或共享位置。"
+          },
           "room_id": {
             "type": "string",
             "format": "uuid"

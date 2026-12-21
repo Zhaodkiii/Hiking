@@ -12,6 +12,8 @@ final class ChatRuntime {
     private(set) var services: ChatServices?
     private(set) var requestUnread = 0
     private(set) var hasMoreThreads = false
+    private(set) var inboxNeedsRepair = false
+    @ObservationIgnored private var nextInboxRepair = Date.distantPast
     var offline: Bool { imageOffline }
     @ObservationIgnored private var localInbox: LocalInbox?
     @ObservationIgnored private var threadLimit = 30
@@ -334,9 +336,12 @@ final class ChatRuntime {
                     }) { try? await publish(activeRoom) }
                 }
                 let interval = hasMoreThreads || threads.count > 50 ? 10 : 50
+                let expired = (localInbox?.expiresAt ?? .distantFuture) <= Date()
+                if expired || !imageOffline && (!connected || tick.isMultiple(of: interval)) {
+                    try? await refreshThreads()
+                }
                 if !imageOffline {
                     if !connected { await pull() }
-                    if !connected || tick.isMultiple(of: interval) { try? await refreshThreads() }
                     if tick.isMultiple(of: 5) {
                         await resumeJobs()
                         try? await flushReads()
@@ -382,6 +387,8 @@ final class ChatRuntime {
         hasMoreThreads = false
         hasLocalThreads = false
         localInbox = nil
+        inboxNeedsRepair = false
+        nextInboxRepair = .distantPast
         threadLimit = 30
         anchors.removeAll()
         anchorOffsets.removeAll()
@@ -406,6 +413,11 @@ final class ChatRuntime {
         if let refreshingInbox { return try await refreshingInbox.value }
         if ifStale, let lastInboxSync, Date().timeIntervalSince(lastInboxSync) < 3 { return }
         try await runInbox(more: false)
+    }
+
+    func retryInbox() async throws {
+        nextInboxRepair = .distantPast
+        try await refreshThreads()
     }
 
     func loadMoreThreads() async throws {
@@ -434,7 +446,9 @@ final class ChatRuntime {
     private func show(_ local: LocalInbox) {
         localInbox = local
         if threads != local.threads { threads = local.threads }
-        badge = local.counters?.badge ?? 0
+        inboxNeedsRepair = local.needsRepair
+        if !inboxNeedsRepair { nextInboxRepair = .distantPast }
+        badge = local.complete ? local.visibleBadge : local.counters?.badge ?? local.visibleBadge
         requestUnread = local.counters?.requestUnread ?? 0
         services = local.services
         hasMoreThreads = local.more || local.bootstrap != nil
@@ -451,7 +465,7 @@ final class ChatRuntime {
         let request = UUID()
         inboxRequest = request
         let store = try await store()
-        if localInbox == nil || (more && localInbox?.more == true) {
+        if localInbox == nil || (more && localInbox?.more == true) || (localInbox?.expiresAt ?? .distantFuture) <= Date() {
             let local = try await store.inbox(limit: threadLimit)
             guard epoch == generation, inboxRequest == request else { return }
             show(local)
@@ -492,8 +506,24 @@ final class ChatRuntime {
                     close()
                 } else if !relevant.isEmpty || page.upserts.contains(where: {
                     $0.id == room.id && ($0.visibilityRevision != room.visibilityRevision ||
+                        ($0.teamEnded == true && room.teamEnded != true) ||
                         (room.type == "team" && $0.membershipEpoch != nil && $0.membershipEpoch != room.team?.membershipEpoch))
                 }) {
+                    // Stop live features as soon as the summary reports closure. A second
+                    // request for the room may fail offline and cannot extend read access.
+                    if room.type == "team", room.teamEnded != true,
+                       page.upserts.contains(where: { $0.id == room.id && $0.teamEnded == true }) {
+                        var ended = room
+                        ended.teamEnded = true
+                        ended.state = "read_only"
+                        ended.capabilities = ["read"]
+                        ended.team?.members = []
+                        ended.team?.routeVersionId = nil
+                        ended.writeValidUntil = page.serverTime
+                        activeRoom = ended
+                        publicShare?.stop()
+                        removeImage(in: room.id)
+                    }
                     revalidate = room
                 }
                 if page.invalidations.contains(where: { $0.scope == "media" }) {
@@ -501,7 +531,7 @@ final class ChatRuntime {
                     invalidateArchive()
                 }
             }
-            if !initial, page.state == "unchanged", page.nextToken == localInbox?.token,
+            if !initial, !inboxNeedsRepair, page.state == "unchanged", page.nextToken == localInbox?.token,
                page.upserts.isEmpty, page.removals.isEmpty, page.invalidations.isEmpty,
                page.counters == nil, page.services == nil, !page.hasMore, cursor == nil,
                let verified = localInbox?.verifiedAt, Date().timeIntervalSince(verified) < 600,
@@ -510,6 +540,18 @@ final class ChatRuntime {
             guard epoch == generation, inboxRequest == request else { return }
             show(local)
             if let revalidate { await refreshRoom(revalidate) }
+            guard epoch == generation, inboxRequest == request else { return }
+            if local.needsRepair, local.complete, !retried, Date() >= nextInboxRepair {
+                // A lost local projection cannot be reconstructed from an unchanged delta.
+                // Rebuild summaries once, never erase history or page through an invalid response forever.
+                performance.emitEvent("inbox_repair")
+                nextInboxRepair = Date().addingTimeInterval(60)
+                initial = true
+                retried = true
+                stream = "bootstrap"
+                cursor = nil
+                continue
+            }
             cursor = page.nextCursor
             if stream == "bootstrap" || !page.hasMore { break }
         } while true
@@ -754,7 +796,7 @@ final class ChatRuntime {
                 acknowledgedRead = max(acknowledgedRead, Int64(value.lastReadSeq) ?? 0)
             }
             if epoch == generation, let i = threads.firstIndex(where: { $0.id == room }), threads[i].revision <= value.revision {
-                if !value.muted { badge = max(0, badge - threads[i].unread + value.unread) }
+                badge = max(0, badge - (threads[i].muted ? 0 : threads[i].unread) + (value.muted ? 0 : value.unread))
                 threads[i] = value
             }
         }
@@ -779,6 +821,7 @@ final class ChatRuntime {
         for (key, room) in workerRooms where room == id { workers[key]?.cancel() }
         draftVersions[id] = nil
         drafts[id] = nil
+        if let old = threads.first(where: { $0.id == id }), !old.muted { badge = max(0, badge - old.unread) }
         threads.removeAll { $0.id == id }
     }
 
@@ -875,6 +918,8 @@ final class ChatRuntime {
                     current.team?.membershipEpoch != room.team?.membershipEpoch {
                     await resync(current)
                 } else {
+                    if activeRoom?.teamEnded == true && current.teamEnded != true { return }
+                    if current.teamEnded == true { publicShare?.stop() }
                     activeRoom = current
                     if !current.chatAllowsSend || !current.capabilities.contains("image") { removeImage(in: current.id) }
                     try await store().updateAccess(current)

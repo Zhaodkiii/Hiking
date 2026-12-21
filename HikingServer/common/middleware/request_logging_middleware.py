@@ -171,15 +171,16 @@ class RequestLoggingMiddleware:
         request_io_logger = self._io_logger_for_path(request.path)
         is_chat_ai_path = request.path.startswith("/api/v1/ai/chat/")
         is_sensitive_auth_path = _is_sensitive_auth_path(request.path)
-        private_hiking_path = request.path_info.startswith((
+        omit_payload = request.path_info.startswith((
+            "/api/v1/otp/", "/api/otp/",
             "/api/v1/accounts/me/avatar/", "/admin/accounts/avatar", "/api/v1/hiking/", "/api/v1/oss/", "/api/admin/v1/destinations/", "/api/admin/v1/hiking-plan-reports/",
             "/api/admin/v1/routes/", "/api/admin/v1/hiking-capabilities/", "/api/admin/v1/map-chat/",
         ))
-        request_headers = {} if private_hiking_path else _headers_for_log(
+        request_headers = {} if omit_payload else _headers_for_log(
             dict(request.headers),
             redact_sensitive=is_chat_ai_path or is_sensitive_auth_path,
         )
-        request_body = "<redacted>" if private_hiking_path else _body_for_log(request.body, request.content_type)
+        request_body = "<redacted>" if omit_payload else _body_for_log(request.body, request.content_type)
         if is_chat_ai_path:
             request_body = _redact_chat_ai_body(request_body)
         if is_sensitive_auth_path:
@@ -257,13 +258,13 @@ class RequestLoggingMiddleware:
 
         duration_ms = int((time.perf_counter() - start) * 1000)
 
-        response_headers = {} if private_hiking_path else _headers_for_log(dict(response.headers))
+        response_headers = {} if omit_payload else _headers_for_log(dict(response.headers))
         response_content_type = response_headers.get("Content-Type", "")
         response_body = ""
         response_bytes = 0
         if hasattr(response, "streaming") and not getattr(response, "streaming", False):
             response_content = getattr(response, "content", b"")
-            response_body = "<redacted>" if private_hiking_path else _body_for_log(response_content, response_content_type)
+            response_body = "<redacted>" if omit_payload else _body_for_log(response_content, response_content_type)
             if is_chat_ai_path:
                 response_body = _redact_chat_ai_body(response_body)
             if is_sensitive_auth_path:

@@ -16,12 +16,17 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     let location: CLLocation?
     let recenter: Int
     let reduceMotion: Bool
+    var home: HomeMapBrowse? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
+        if home != nil {
+            let status = CLLocationManager().authorizationStatus
+            map.showsUserLocation = status == .authorizedWhenInUse || status == .authorizedAlways
+        }
         map.showsCompass = false
         map.showsScale = true
         map.isRotateEnabled = false
@@ -29,6 +34,11 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         map.addGestureRecognizer(tap)
+        for other in ([map as UIView] + map.subviews).flatMap({ $0.gestureRecognizers ?? [] }) {
+            if let double = other as? UITapGestureRecognizer, double.numberOfTapsRequired > 1 {
+                tap.require(toFail: double)
+            }
+        }
         map.accessibilityIdentifier = "live.map"
         return map
     }
@@ -57,6 +67,10 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         private var markerKeys: [String] = []
         private var hasFrame = false
         private var initialized = false
+        private let viewport = HomeMapViewport()
+        private var lastSelection: String?
+        private var manuallyPositioned = false
+        private var lastMode: HikingLiveMapMode?
 
         init(_ model: HikingLiveMapSurface) { self.model = model }
 
@@ -66,15 +80,19 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let changed = !initialized || !model.routes.elementsEqual(next.routes, by: {
                 $0.versionId == $1.versionId && ($0.geometry == nil) == ($1.geometry == nil)
             })
-            let selection = !initialized || model.selectedID != next.selectedID
+            let selection = !initialized || lastSelection != next.selectedID || model.home?.focus != next.home?.focus
+            lastSelection = next.selectedID
             let redraw = changed || selection || model.showTracks != next.showTracks
-            let style = !initialized || model.mode != next.mode
+            let mode: HikingLiveMapMode = next.home.map { $0.live ? next.mode : ($0.satellite ? .satellite : .terrain) } ?? next.mode
+            let style = lastMode != mode
+            lastMode = mode
             let locate = model.location?.timestamp != next.location?.timestamp
-            let fit = changed || selection || model.recenter != next.recenter
-                || model.destination?.id != next.destination?.id
+            let focusChanged = selection || model.recenter != next.recenter || model.destination?.id != next.destination?.id
+            if focusChanged { manuallyPositioned = false }
+            let fit = focusChanged || (changed && !manuallyPositioned)
             model = next
             if style {
-                switch next.mode {
+                switch mode {
                 case .terrain:
                     let standard = MKStandardMapConfiguration(elevationStyle: .realistic)
                     standard.pointOfInterestFilter = .excludingAll
@@ -82,7 +100,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 case .satellite: map.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .realistic)
                 case .tilted: map.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .realistic)
                 }
-                map.isPitchEnabled = next.mode == .tilted
+                map.isPitchEnabled = mode == .tilted
             }
             if changed {
                 tracks.removeAll()
@@ -103,15 +121,24 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     sampledAt: person.sampledAt, expiresAt: person.expiresAt, isMine: person.isMine, outing: person.outing)
             }
             model.layer.apply(visible, on: map, now: next.now)
+            if let home = next.home {
+                viewport.update(map, input: home, animated: initialized && !next.reduceMotion)
+                if home.focus == nil {
+                    initialized = true
+                    hasFrame = false
+                    return
+                }
+            }
             if fit { hasFrame = false }
-            if !hasFrame { frame(map, animated: initialized && !model.reduceMotion) }
-            if style || (fit && next.mode == .tilted) {
+            if locate && next.location != nil { manuallyPositioned = true }
+            if !hasFrame && !manuallyPositioned { frame(map, animated: initialized && !model.reduceMotion) }
+            if (style && map.camera.pitch != 0) || ((style || fit) && mode == .tilted) {
                 let camera = map.camera.copy() as! MKMapCamera
-                camera.pitch = next.mode == .tilted ? 52 : 0
+                camera.pitch = mode == .tilted ? 52 : 0
                 map.setCamera(camera, animated: initialized && !next.reduceMotion)
             }
             if locate {
-                map.showsUserLocation = next.location != nil
+                if next.location != nil || next.home == nil { map.showsUserLocation = next.location != nil }
                 if let fix = next.location {
                     map.setRegion(.init(center: HikingCoordinates.display(fix.coordinate),
                                         latitudinalMeters: 1100, longitudinalMeters: 1100),
@@ -131,7 +158,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             for track in ordered {
                 let active = track.id == selected
                 let muted = selected != nil && !active
-                let color = active ? UIColor.systemOrange : track.color
+                let color = active && model.home == nil ? UIColor.systemOrange : track.color
                 if !muted {
                     inks[ObjectIdentifier(track.casing)] = (.white.withAlphaComponent(0.96), active ? 9 : 7)
                     paths.append(track.casing)
@@ -145,6 +172,18 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         private func updateMarkers(_ map: MKMapView) {
             var entries: [(String, CLLocationCoordinate2D, String)] = []
             var names = Set<String>()
+            if let destination = model.destination, let center = destination.center, model.home != nil, model.selectedID == nil {
+                entries.append((destination.name, center, "mountain.2.fill"))
+            }
+            if model.home != nil, model.showTracks, let selected = model.selectedID {
+                let lines = model.routes.first { $0.versionId == selected }?.geometry?.lines ?? []
+                if let start = lines.first?.first, let end = lines.last?.last {
+                    entries.append(("起点", start, "figure.hiking"))
+                    if MKMapPoint(start).distance(to: MKMapPoint(end)) > 25 {
+                        entries.append(("终点", end, "flag.checkered"))
+                    }
+                }
+            }
             for area in model.areas {
                 names.insert(area.name)
                 entries.append(("\(area.name) · \(area.range) 人", .init(latitude: area.center.lat,
@@ -210,12 +249,19 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let marker = annotation as? HomeMarker {
+                let key = "home.marker"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: key) as? HomeMarkerView
+                    ?? HomeMarkerView(annotation: marker, reuseIdentifier: key)
+                view.bind(marker)
+                return view
+            }
             guard let pin = annotation as? MKPointAnnotation else { return model.layer.view(for: annotation, on: mapView) }
             let key = "live.map.landmark"
             let marker = (mapView.dequeueReusableAnnotationView(withIdentifier: key) as? MKMarkerAnnotationView)
                 ?? MKMarkerAnnotationView(annotation: pin, reuseIdentifier: key)
             marker.annotation = pin
-            marker.displayPriority = .defaultLow
+            marker.displayPriority = pin.subtitle == "flag.checkered" || pin.subtitle == "figure.hiking" ? .required : .defaultLow
             marker.glyphImage = UIImage(systemName: pin.subtitle ?? "mappin")
             marker.markerTintColor = UIColor(Color.outingGreen)
             marker.subtitleVisibility = .hidden
@@ -227,6 +273,11 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let annotation = view.annotation else { return }
+            if let marker = annotation as? HomeMarker, let home = model.home, home.focus == nil {
+                mapView.deselectAnnotation(marker, animated: false)
+                viewport.select(marker, on: mapView, input: home, animated: !model.reduceMotion)
+                return
+            }
             _ = model.layer.select(annotation, on: mapView)
         }
 
@@ -242,11 +293,29 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            guard !animated, mapView.isUserInteractionEnabled else { return }
+            let dragging = ([mapView as UIView] + mapView.subviews).contains { view in
+                view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
+            }
+            guard dragging else { return }
+            manuallyPositioned = true
+            if model.home?.focus == nil { viewport.beganPan() }
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            if let home = model.home { viewport.moved(mapView, input: home) }
+        }
+
         @objc func tap(_ recognizer: UITapGestureRecognizer) {
             guard let map = recognizer.view as? MKMapView, model.showTracks else { return }
+            if let home = model.home, !home.live {
+                if home.focus != nil { home.closePreview() }
+                return
+            }
             let position = recognizer.location(in: map)
             let point = MKMapPoint(map.convert(position, toCoordinateFrom: map))
-            let tolerance = 18 * map.visibleMapRect.width / max(1, map.bounds.width)
+            let tolerance = 12 * map.visibleMapRect.width / max(1, map.bounds.width)
             var best = tolerance * tolerance
             var selected: String?
             for track in tracks where track.path.boundingMapRect.insetBy(dx: -tolerance, dy: -tolerance).contains(point) {
