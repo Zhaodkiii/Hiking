@@ -64,7 +64,7 @@ for bad in negative:
 
 db = sqlite3.connect(':memory:')
 db.executescript((root / 'ios.sqlite.sql').read_text())
-db.execute("INSERT INTO thread(room,type,title,folder,revision,visibility_rev,permission_checked_ms) VALUES('r','team','A','main',1,1,1)")
+db.execute("INSERT INTO thread(room,type,folder,revision,visibility_rev,permission_checked_ms) VALUES('r','team','main',1,1,1)")
 db.execute("INSERT INTO checkpoint VALUES('r',405,1,1,1)")
 db.commit()
 try:

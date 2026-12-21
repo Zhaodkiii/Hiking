@@ -177,16 +177,21 @@ class PositionSocketTests(Base, TransactionTestCase):
         )
         await self.close(socket)
 
+    def participants(self, prefix, count):
+        # MySQL bulk_create does not populate auto-increment PKs on the returned objects.
+        model = get_user_model()
+        names = [f"{prefix}-{i}" for i in range(count)]
+        model.objects.bulk_create([model(username=name) for name in names])
+        saved = model.objects.in_bulk(names, field_name="username")
+        return [saved[name] for name in names]
+
     def large_team(self):
         team = self.call("trail-teams/", {"max_people": 1000})
         self.rid = team["room_id"]
         self.root = "teams/" + team["plan_id"] + "/live/"
         room = Room.objects.get(uuid=self.rid)
         self.rev = room.member_revision
-        user = get_user_model()
-        users = user.objects.bulk_create(
-            [user(username=f"hiker-{i}") for i in range(999)]
-        )
+        users = self.participants("hiker", 999)
         Participant.objects.bulk_create(
             [
                 Participant(
@@ -336,10 +341,7 @@ class PositionSocketTests(Base, TransactionTestCase):
         from unittest.mock import patch
 
         self.setup_destination()
-        user = get_user_model()
-        users = user.objects.bulk_create(
-            [user(username=f"viewer-{i}") for i in range(1000)]
-        )
+        users = self.participants("viewer", 1000)
         with patch.object(CACHE, "_max_entries", 12000):
             async_to_sync(self.fanout)(users, avatar=True)
 

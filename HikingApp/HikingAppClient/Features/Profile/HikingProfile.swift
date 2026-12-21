@@ -6,6 +6,10 @@ struct Hiker: Decodable {
     let avatarUrl: String?
     let isSelf, isPublic: Bool
     var following: Bool
+    var followsMe: Bool? = nil
+    var isMutual: Bool? = nil
+    var relationRevision: Int? = nil
+    var contactId: String? = nil
     let routeCount: Int
 }
 

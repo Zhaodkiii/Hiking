@@ -1,5 +1,7 @@
 # 03　iOS 客户端完整改造范围
 
+配套 [存储结构与读写约束](10-端侧存储与缓存设计.md) 和 [I21–I29 任务](12-本地体验验收与交付.md) 与本章一起交付。
+
 [目录](README.md) · 路径从 HikingApp/HikingAppClient 起，除特别标记，以下文件位于 Features/MapChat。现有工程为 SwiftUI、iOS 26。直接重构现有入口，不并行维护旧页面。新增类型名称为建议。
 
 ## 1　逐模块工程清单
@@ -9,7 +11,7 @@
 |I01|App/Sources/App/AppCoordinatorView.swift|消息页 large 改 inline，取消 always 搜索抽屉。Toolbar 筛选、搜索、加号，导航注册详情及主页，Tab 绑定新 badge|应用切换标签不重复创建 runtime；登出清空路径、筛选、红点|
 |I02|Presentation/HikingMessagesView.swift|提取 InboxViewModel、InboxRow、InboxFilter。拆开服务行和房间行。删除申请分页和每次更新扫描。支持首屏、分页、空态、部分失败、刷新、静音、移出与回滚|S01–28、73–76 无好友审批。搜索与筛选不混入服务行|
 |I03|Presentation/HikingInboxStyle.swift|统一名称、时间、回退图、静音角标和草稿高亮。按环境/账号/头像版本隔离图片键|缓存失效不串图，时区跨天与字号变更刷新|
-|I04|Application/ChatRuntime.swift|现有 loadThreads 拉完整主列表改为先发首屏，再续页。收件箱摘要、聚合计数、当前房间读水位、过期重连分别维护|刷新并发只有最新代生效，断网不误清全部，不按页面未读数简单求和|
+|I04|Application/ChatRuntime.swift|现有 loadThreads 拉完整主列表改为先发本地首屏，按需续页。收件箱摘要、聚合计数、当前房间读水位、过期重连分别维护|刷新并发只有最新代生效，断网不误清全部，不按页面未读数简单求和|
 |I05|Presentation/HikingChatConversation.swift|抽离 ConversationRoute、TimelineState、ChatNavigationContext。群名详情、地图按钮、个人主页、菜单分离。移除 ChatMemberCard sheet 和申请额度条。处理首未读锚点、滚动与遮挡|同房间多入口只维护一个会话，会话详情覆盖时停止读回执|
 |I06|Presentation/ChatBubble.swift、ChatPresentation.swift|布局统一，连续分组、引用占位、回应、长按、失败重试、撤回。替换 chatIsStranger 的多用途判断|好友标记来自 is_mutual，图片折叠来自 fold_media，输入与回应来自独立能力|
 |I07|Presentation/ChatComposer.swift|加入明确图片意图、独立配文、输入法、引用、@、短期位置，统一能力判断。移除多余自绘表情栏|键盘提交与辅助功能动作走同一个 validateAndSend，图片待确认不触发自动发|
@@ -23,7 +25,7 @@
 |I15|Presentation/Map/TeamPanel.swift、TeamEntranceView.swift、TeamInviteView.swift、TeamRouteView.swift、Application/TrailTeamSession.swift|把私有 TeamDetailsView 提炼成公共目的地，区分普通计划群、统一队伍、终态。保持邀请、管理、跟线、队长转让及权限|队长功能只在有效权限下出现，结束后不可写，旧成员快照不泄露|
 |I16|LocationSharingService.swift、Map/ChatPublicShare.swift、RecordingLiveSession.swift、HikingLiveSharing.swift、NearbyTeamView.swift|每类共享独立 session，聊天 UI 只读服务状态。地图显隐与队内共享分开。结束/退出时撤销对应队内会话|切聊天不更改 GPS 采样；手动停止不因重连自动开启|
 |I17|Presentation/OutingConversation.swift、Features/HikePlanning/Presentation/Outings/OutingAPI.swift、Infrastructure/HikingPlanMemberAPI.swift（HikePlanning 下）|复用同行和通知，改“两人约定”文案。服务摘要由 N1 获取，进详情仍用原业务接口，操作完成使摘要失效|拒绝、撤销、冲突与过期即时更新。无额外建队|
-|I18|Domain/ChatModels.swift、Domain/TrailTeam.swift、Infrastructure/ChatAPI.swift、ChatSocket.swift|同步全新 schema 与事件，删好友申请 DTO 和幂等分支；增加 N1–N5 类型，明确映射 public_id、contact_id、author_id|与 OpenAPI 样例互解。未识别枚举收敛为不可操作，禁止默认授权|
+|I18|Domain/ChatModels.swift、Domain/TrailTeam.swift、Infrastructure/ChatAPI.swift、ChatSocket.swift|同步全新 schema 与事件，删好友申请 DTO 和幂等分支；增加 N1–N6 类型，明确映射 public_id、contact_id、author_id|与 OpenAPI 样例互解。未识别枚举收敛为不可操作，禁止默认授权|
 |I19|Infrastructure/ChatSchema.swift、ChatDatabase.swift、ChatStore.swift|空库初始 schema、持久化摘要、可恢复任务、主动清理、不可见消息墓碑|不转换旧测试库。空库新装、杀进程、重开、注销、磁盘满均有用例|
 |I20|HikingAppTests/Features/MapChat、ChatPresentationTests、OutingCalendarTests、UI 测试 target 和工程资源|删旧申请 fixture，补双人互关/回复、详情、可访问性、弱网、冷启动与接口快照|以本目录逐屏表为验收基线，记录模拟器与真机截图|
 
@@ -39,16 +41,16 @@
 - App 级 ChatRuntime 持有登录代、连接、聚合计数、线程和当前活动房间。视图层不得另建 WebSocket。Presentation 状态仅保存筛选、查询词、锚点、焦点、展开项和来源路由。ChatStore actor 串行操作受保护文件。
 - 提议 InBoxItem 使用 conversation(roomID)、planSummary、outingSummary 三个稳定主键。只在排序层合并，服务项不写入 room 表、不响应通用 swipe。第一页立即显示，后续页按键去重。服务摘要按实际时间推进到已加载的排序区间，加载结束再展示更早项。
 - ChatPeer 分离 isMutual、hasDialogue、chatMode、remaining、reserved、canSend、reason、foldMedia、relationRevision。不得再用 relationship == friend 作为是否能发图、能否续聊或可读取主页的代理。当前读到的 Peer 权限低于房间 send/image/react 时取交集。
-- ContactContext 仅保存 room+author 或 contactID 的来源，不持久化短期令牌。用户主页按来源请求 N2。本人走本人路由。回关后局部先显示忙碌，提交成功后刷新当前主页、好友列表、来源聊天、收件箱及其他已打开页面。失败还原，禁止本地凭单向关注提前标成好友。
+- ContactContext 仅保存 room+author 或 contactID 的来源，不持久化短期令牌。用户主页按来源请求 N2。本人走本人路由。回关后局部先显示忙碌，提交成功后更新共享关系并通知相关页面，仅补缺失字段。失败还原，禁止本地凭单向关注提前标成好友。
 - 所有异步结果携带 accountGeneration、roomID、queryGeneration 或 selectionID。请求取消不能代替回调前检查。401 换证一次后仍失败回登录；切号清除导航、任务、订阅、图片、上下文令牌、缓存摘要与计数。
 
 ## 3　导航栈和阅读行为
 
-1. 同房间地图与会话沿用 ConversationSession.visiblePages 和共享运行时。进入主页或详情标为遮挡，关闭键盘，不丢文本。切到新私聊前保存原 room、锚点 ID+偏移、首未读、筛选和草稿版本；从新房间返回先重新授权再恢复，不能假定 activeRoom 未变化。
+1. 同房间地图与会话沿用 ConversationSession.visiblePages 和共享运行时。进入主页或详情标为遮挡，关闭键盘，不丢文本。切到新私聊前保存原 room、锚点 ID+偏移、首未读、筛选和草稿版本；返回先校验本地登录代和权限，有效则即时恢复，过期或高敏感内容需联网重验，不能假定 activeRoom 未变化。
 2. 对话内点人物立即 push 单一主页容器，内部解析来源，禁止先走 sheet。已有 sheet 的地图名单优先在自身 NavigationStack push；若销毁面板，保存原高度和选区。主页私聊指向已有栈中的同一 room 时 pop。深链复用同一去重规则，循环跳转不无限堆叠。
-3. 初次进入只建立一个加载任务。首锚点不在当前页由 N4 找到后加载 context，样式高亮一次，布局稳定后定位。加载更早前保存首个可见 ID 与偏移；图片异步完成、字号变化后保持视觉锚点。建议距离底部 ≤44 pt 视为跟随状态，手动翻阅立即解除。
+3. 初次进入只建立一个加载任务。首锚点不在当前页时先查本地，确认缺失才通过 N4 加载 context，样式高亮一次，布局稳定后定位。加载更早前保存首个可见 ID 与偏移；图片异步完成、字号变化后保持视觉锚点。建议距离底部 ≤44 pt 视为跟随状态，手动翻阅立即解除。
 4. 读取必须同时满足前台、当前 UI、房间匹配、无遮挡、无搜索定位预览、处于实时底部且最新消息可见。沿用 read() 前验证当前提交序列；未到底不提交全房最大值。pending_read 每房间取最大值，服务回执按 revision 单调应用，不因多设备倒退。查看大图和地图不清主列表未读。
-5. 跨页实时消息与本地消息按 server_id 优先、client_message_id 次之关联。version 较低忽略。墓碑版本不低于到达内容时拒绝复活。断线重放先按 checkpoint 补事件，缺页或 visibility_revision 改变即清受影响数据并重新拉取。
+5. 跨页实时消息与本地消息按 server_id 优先、client_message_id 次之关联。version 较低忽略。墓碑版本不低于到达内容时拒绝复活。断线重放先按 checkpoint 补事件，缺页仅补缺口，visibility_revision 改变时立即停显受影响内容并按 N6 核验。
 
 ## 4　存储与恢复设计
 

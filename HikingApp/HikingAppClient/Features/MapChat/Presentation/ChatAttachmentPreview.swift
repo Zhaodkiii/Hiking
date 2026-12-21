@@ -53,9 +53,9 @@ struct ChatAttachmentPreview: View {
                     if let progress, progress < 1 {
                         ProgressView(value: max(0, progress)).accessibilityHidden(true)
                     }
-                    if !compact { Text("上传成功后自动发送图片").font(.caption).foregroundStyle(.secondary) }
+                    if !compact { Text("请核对接收方和图片").font(.caption).foregroundStyle(.secondary) }
                 case .uploaded, .preparing, .offline:
-                    if !compact { Text("上传成功后自动发送图片").font(.caption).foregroundStyle(.secondary) }
+                    if !compact { Text("请核对接收方和图片").font(.caption).foregroundStyle(.secondary) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,7 +84,7 @@ struct ChatAttachmentPreview: View {
             }
             .accessibilityIdentifier("chat.image.uploading")
         case .uploaded:
-            Label("已上传", systemImage: "checkmark.circle.fill")
+            Label("图片已就绪", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(Color.outingGreen).accessibilityIdentifier("chat.image.ready")
         case .failed:
             Label("上传失败", systemImage: "exclamationmark.circle").foregroundStyle(.red)

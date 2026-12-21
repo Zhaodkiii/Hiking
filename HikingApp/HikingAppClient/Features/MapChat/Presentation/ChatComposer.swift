@@ -4,6 +4,25 @@ import MapKit
 import PhotosUI
 import SwiftUI
 
+// Query UIKit synchronously for both regular input and the photo caption.
+// This also covers Command-Return, where tapping a control doesn't end editing.
+@MainActor private final class ChatCompositionProbe: NSObject {
+    var marked = false
+
+    static var active: Bool {
+        let probe = ChatCompositionProbe()
+        UIApplication.shared.sendAction(#selector(UIResponder.hikingChatProbe(_:)), to: nil, from: probe, for: nil)
+        return probe.marked
+    }
+}
+
+private extension UIResponder {
+    @objc func hikingChatProbe(_ sender: Any?) {
+        guard let probe = sender as? ChatCompositionProbe, let input = self as? any UITextInput else { return }
+        probe.marked = input.markedTextRange != nil
+    }
+}
+
 struct ChatComposer: View {
     let room: ChatRoom
     let sharing: ChatPublicShare
@@ -20,6 +39,9 @@ struct ChatComposer: View {
         get { runtime.draft(for: room.id) }
         nonmutating set { runtime.saveDraft(newValue, for: room.id) }
     }
+    @Environment(\.chatImageSession) private var imageSession
+    @State private var selectedPreview: ChatImageDraft?
+    @State private var discardPhoto = false
     @State private var showEmoji = false
     @State private var showAlbum = false
     @State private var showCamera = false
@@ -53,7 +75,13 @@ struct ChatComposer: View {
     @FocusState private var focused: Bool
 
     private var allowImage: Bool { room.capabilities.contains("image") }
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmed: String { (attachment?.caption ?? text).trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var suggestions: [ChatAuthor] {
+        guard room.type != "direct", text.last == "@", focused else { return [] }
+        var known = Set<String>()
+        let recent = runtime.messages.reversed().compactMap { $0.mine ? nil : $0.author }
+        return (recent + (room.team?.members ?? [])).filter { known.insert($0.id).inserted }
+    }
 
     // A send may be accepted by the local outbox and later fail online.
     // Restore its text only into an empty draft. Retrying the unchanged text
@@ -97,6 +125,8 @@ struct ChatComposer: View {
                         .lineLimit(1...(isMap ? 3 : 5))
                         .focused($focused)
                         .accessibilityIdentifier("chat.composer")
+                        .accessibilityLabel("发消息")
+                        .accessibilityHint("回车换行，点发送或按 Command 加回车发送")
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                         .onTapGesture { focused = true }
@@ -107,22 +137,22 @@ struct ChatComposer: View {
                             .contentShape(Rectangle())
                             .accessibilityIdentifier("chat.album")
                             .contextMenu { tools }
-                    } else if !isMap {
+                    } else if !isMap && (trimmed.isEmpty || showEmoji) {
                         Button(showEmoji ? "键盘" : "表情", systemImage: showEmoji ? "keyboard" : "face.smiling") {
                             showEmoji.toggle()
                             focused = !showEmoji
                         }
                         .buttonStyle(.plain)
-                        .frame(width: 36, height: 44)
-                    } else if focused {
+                        .frame(width: 44, height: 44)
+                    } else if isMap && focused {
                         Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
                             .buttonStyle(.plain)
-                            .frame(width: 36, height: 44)
+                            .frame(width: 44, height: 44)
                     }
                 }
                 .padding(.leading, 16).padding(.trailing, 6)
                 .frame(minHeight: 46)
-                .background(ChatConversationPalette.paper.opacity(isMap ? 0.93 : 0.7),
+                .background(isMap ? ChatConversationPalette.paper.opacity(0.93) : Color(uiColor: .secondarySystemBackground),
                             in: RoundedRectangle(cornerRadius: 23))
                 .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
 
@@ -148,6 +178,7 @@ struct ChatComposer: View {
                         else { Label("发送", systemImage: "arrow.up").foregroundStyle(.white) }
                     }
                     .buttonStyle(.glassProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
                     .disabled(trimmed.isEmpty)
                     .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
                 }
@@ -158,7 +189,7 @@ struct ChatComposer: View {
         }
     }
 
-    var body: some View {
+    private var composerLayout: some View {
         VStack(spacing: 6) {
             if reply != nil || hasImage || place != nil || presence != nil || preview != nil {
                 VStack(spacing: 5) { attachments }
@@ -174,6 +205,22 @@ struct ChatComposer: View {
                 .padding(.leading, 14)
                 .background(.regularMaterial, in: Capsule())
             }
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(suggestions) { author in
+                            Button {
+                                text += author.name + " "
+                            } label: {
+                                HStack {
+                                    ChatPortrait(name: author.name, url: author.avatarUrl, size: 28)
+                                    Text(author.name)
+                                }.frame(minHeight: 44)
+                            }
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+            }
             controls
             if showEmoji {
                 LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
@@ -184,7 +231,7 @@ struct ChatComposer: View {
             }
         }
         .disabled(busy || attachment?.phase == .sending)
-        .tint(HikingDiscoveryStyle.forest)
+        .tint(mapControls == nil ? .blue : HikingDiscoveryStyle.forest)
         .padding(.horizontal, mapControls?.recording == true ? 0 : 14)
         .padding(.top, mapControls == nil || editingMap ? 8 : 0)
         .padding(.bottom, focused || showEmoji ? 10 : 4)
@@ -195,6 +242,10 @@ struct ChatComposer: View {
                 Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
+    }
+
+    private var editor: some View {
+        composerLayout
         .onChange(of: editingMap || (mapControls?.recording == true && (showAlbum || showCamera || showPin || readingImage || photo != nil)), initial: true) { _, editing in mapControls?.composing = editing }
         .onDisappear { visible = false; mapControls?.composing = false }
         .onAppear {
@@ -208,27 +259,20 @@ struct ChatComposer: View {
         .onChange(of: mention) { _, value in
             if let value { text += "@\(value) "; mention = nil; focused = true }
         }
-        .photosPicker(isPresented: $showAlbum, selection: $photo, matching: .images)
-        .task(id: photo) {
-            guard let selection = photo else { return }
-            readingImage = true
-            defer {
-                if photo == selection {
-                    readingImage = false
-                    photo = nil
-                }
-            }
-            do {
-                guard let data = try await selection.loadTransferable(type: Data.self) else { throw ChatFailure.image }
-                try Task.checkCancellation()
-                guard photo == selection, runtime.activeRoom?.id == room.id,
-                      runtime.activeRoom?.capabilities.contains("image") == true else { return }
-                runtime.selectImage(data, source: "album", room: room, sendOnUpload: true)
-                focused = false
-            } catch {
-                if !Task.isCancelled { notice = error.localizedDescription }
-            }
+    }
+
+    var body: some View {
+        editor
+        .onChange(of: attachment?.id, initial: true) { _, id in
+            guard mapControls == nil else { return }
+            if id != nil { focused = false; imageSession?.viewingImage = true }
+            selectedPreview = attachment
         }
+        .fullScreenCover(item: $selectedPreview, onDismiss: { imageSession?.viewingImage = false }) { draft in
+            photoReview(draft)
+        }
+        .photosPicker(isPresented: $showAlbum, selection: $photo, matching: .images)
+        .task(id: photo) { await readSelection() }
         .onChange(of: allowImage) { _, enabled in
             if !enabled {
                 showCamera = false
@@ -251,7 +295,7 @@ struct ChatComposer: View {
                     notice = ChatFailure.image.localizedDescription
                     return
                 }
-                runtime.selectImage(data, source: "camera", room: room, sendOnUpload: true)
+                runtime.selectImage(data, source: "camera", room: room, sendOnUpload: mapControls != nil)
                 focused = false
             }.ignoresSafeArea()
         }
@@ -260,7 +304,70 @@ struct ChatComposer: View {
                 ChatPinPicker(route: route) { submit(pin: $0) }
             }
         }
-        .chatNotice($notice)
+        .chatNotice(Binding(get: { selectedPreview == nil ? notice : nil }, set: { notice = $0 }))
+    }
+
+    private func readSelection() async {
+        guard let selection = photo else { return }
+        readingImage = true
+        defer {
+            if photo == selection {
+                readingImage = false
+                photo = nil
+            }
+        }
+        do {
+            guard let data = try await selection.loadTransferable(type: Data.self) else { throw ChatFailure.image }
+            try Task.checkCancellation()
+            guard photo == selection, runtime.activeRoom?.id == room.id,
+                  runtime.activeRoom?.capabilities.contains("image") == true else { return }
+            runtime.selectImage(data, source: "album", room: room, sendOnUpload: mapControls != nil)
+            focused = false
+        } catch {
+            if !Task.isCancelled { notice = error.localizedDescription }
+        }
+    }
+
+    private func photoReview(_ draft: ChatImageDraft) -> some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let image = draft.preview {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else if draft.phase != .failed {
+                    ProgressView("正在准备图片")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 12) {
+                    if let message = draft.error { Text(message).font(.footnote) }
+                    if let reply { Text("回复 " + reply.shortText).font(.caption).lineLimit(1) }
+                    if let preview { Label(preview.label, systemImage: "location") }
+                    if let place { Label(place.name, systemImage: "mappin") }
+                    if !text.isEmpty && draft.caption.isEmpty {
+                        Button("复制当前草稿作为配文") { draft.caption = text }.font(.footnote)
+                    }
+                    HStack(alignment: .bottom) {
+                        TextField("添加配文…", text: Binding(get: { draft.caption }, set: { draft.caption = $0 }), axis: .vertical)
+                            .lineLimit(1...5).padding(12).background(.thinMaterial, in: .rect(cornerRadius: 20))
+                        Button("发送") { submit() }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .disabled(!canSendImage || attachment?.id != draft.id)
+                            .accessibilityIdentifier("chat.photo.confirm")
+                    }
+                }.padding().background(.bar)
+            }
+            .navigationTitle("发送到 " + room.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { discardPhoto = true }.disabled(busy)
+                }
+            }
+            .confirmationDialog("放弃这张照片和配文？", isPresented: $discardPhoto, titleVisibility: .visible) {
+                Button("放弃", role: .destructive) { removeAttachment() }
+                Button("继续编辑", role: .cancel) {}
+            }
+            .chatNotice($notice)
+        }.preferredColorScheme(.dark).interactiveDismissDisabled()
     }
 
     @ViewBuilder private var attachments: some View {
@@ -301,9 +408,9 @@ struct ChatComposer: View {
 
     @ViewBuilder private var tools: some View {
         if allowImage {
-            Button("选图即发送到" + room.title, systemImage: "photo") { showAlbum = true }
+            Button(mapControls == nil ? "照片" : "选图即发送到" + room.title, systemImage: "photo") { showAlbum = true }
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("拍照", systemImage: "camera") {
+                Button(mapControls == nil ? "拍照" : "拍照确认后发送到" + room.title, systemImage: "camera") {
                     Task {
                         let permitted = await AVCaptureDevice.requestAccess(for: .video)
                         guard runtime.activeRoom?.id == room.id,
@@ -349,6 +456,10 @@ struct ChatComposer: View {
 
     private func submit(pin: ChatPin? = nil) {
         guard !busy, room.id == runtime.activeRoom?.id, room.chatAllowsSend else { return }
+        guard !ChatCompositionProbe.active else {
+            UIAccessibility.post(notification: .announcement, argument: "请先完成选词")
+            return
+        }
         let draftID = attachment?.id
         if hasImage {
             guard canSendImage, draftID != nil, pin == nil else { return }
@@ -404,7 +515,7 @@ struct ChatComposer: View {
                 } else {
                     try await runtime.send(metadata)
                 }
-                if trimmed == (metadata.body ?? "") { text = "" }
+                if draftID == nil && trimmed == (metadata.body ?? "") { text = "" }
                 reply = nil
                 preview = nil
                 presence = nil

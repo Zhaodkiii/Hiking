@@ -138,7 +138,8 @@ def validate_write(room, user):
         fail("MUTED", 403)
     if room.type == "direct":
         peer = other(room.pair, user)
-        if "direct" in kinds or (room.pair.friend_state != "friends" and not prefs(peer).allow_stranger_dm):
+        from .relationships import can_receive
+        if "direct" in kinds or not can_receive(room.pair, peer):
             fail("CONTACT_UNAVAILABLE", 403)
 
 
@@ -214,8 +215,11 @@ def notify_room(room, kind, **data):
     transaction.on_commit(lambda: send_group(f"r.{room.uuid}", data), robust=True)
 
 
-def notify_user(user_id, kind, **data):
-    data.update(type=kind)
+def notify_user(user_id, event_type, **data):
+    from .journal import record
+
+    record(user_id, event_type, data.get("room_id"))
+    data.update(type=event_type)
     transaction.on_commit(lambda: send_group(f"u.{user_id}", data), robust=True)
 
 

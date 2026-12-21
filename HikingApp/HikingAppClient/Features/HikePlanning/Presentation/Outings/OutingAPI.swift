@@ -120,7 +120,7 @@ func outingError(_ error: Error) -> String {
     if case DestinationAPIError.http(let status, let message) = error {
         switch message {
         case "ALREADY_IN_TEAM": return "这一天已有队伍，请先查看当天同行。"
-        case "STRANGER_LIMIT_REACHED": return "陌生人消息额度已用完，请先加为好友。"
+        case "STRANGER_LIMIT_REACHED": return "等待对方回复后可继续聊天。"
         case "CONTACT_UNAVAILABLE": return "对方目前无法接收邀请。"
         case "DATE_RANGE": return "请选择今天起一年内的日期。"
         case "DEPARTURE_PASSED": return "出发时间已过，请重新选择时间。"

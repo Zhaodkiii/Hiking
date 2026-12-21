@@ -31,6 +31,7 @@ if [[ -n "$RESET_REQUEST" ]]; then
 fi
 compose run --rm web python manage.py makemigrations --check --dry-run
 compose run --rm web python manage.py migrate --noinput
+compose run --rm web python manage.py check_im_schema
 compose run --rm web python manage.py collectstatic --noinput
 ln -sfn "$TARGET" "$BASE/current"
 compose up -d --remove-orphans web celery_worker celery_beat frontend

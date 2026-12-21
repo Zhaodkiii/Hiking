@@ -1,4 +1,5 @@
 """Run isolated Django chat tests, then check which OpenAPI operations returned a 2xx."""
+import csv
 import json
 import os
 import sys
@@ -25,7 +26,14 @@ def main():
     for filename in ("openapi.json", "ws.schema.json"):
         if (docs / filename).read_bytes() != (ROOT / "map_chat" / filename).read_bytes():
             raise SystemExit(f"Contract differs from the app copy: {filename}")
-    operations = {op["operationId"] for methods in spec["paths"].values() for op in methods.values()}
+    manifest = docs.parents[1] / "18K-消息与对话改版" / "目标接口.csv"
+    with manifest.open(encoding="utf-8-sig", newline="") as stream:
+        expected = {(r["operationId"], r["方法"], r["目标路径"]) for r in csv.DictReader(stream)}
+    actual = {(op["operationId"], method.upper(), path)
+              for path, methods in spec["paths"].items() for method, op in methods.items()}
+    operations = {op for op, _, _ in actual}
+    if expected != actual or len(operations) != len(actual):
+        raise SystemExit(f"Operation manifest differs: {sorted(expected ^ actual)}")
     observed = defaultdict(set)
     original = Endpoint.finalize_response
 

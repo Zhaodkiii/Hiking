@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Hiking 即时通讯 HTTP 与后台契约（待实现）",
-    "version": "1.0.0"
+    "title": "Hiking 即时通讯 HTTP 与后台契约",
+    "version": "1.3.0"
   },
   "security": [
     {
@@ -502,6 +502,14 @@
               "minimum": 1,
               "maximum": 50
             }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ]
       }
@@ -695,6 +703,32 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 50
+            }
+          },
+          {
+            "name": "location_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "before_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$"
+            }
+          },
+          {
+            "name": "after_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$"
             }
           }
         ]
@@ -3361,290 +3395,6 @@
         ]
       }
     },
-    "/api/v1/hiking/map-chat/friends/{contact_id}/": {
-      "delete": {
-        "operationId": "deleteFriend",
-        "summary": "解除双方关系，不清额度",
-        "tags": [
-          "friends"
-        ],
-        "responses": {
-          "200": {
-            "description": "成功或幂等重放",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Ack"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "错误，见业务码表",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "contact_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ]
-      }
-    },
-    "/api/v1/hiking/map-chat/friend-requests/": {
-      "get": {
-        "operationId": "requests",
-        "summary": "申请收件箱与发件箱",
-        "tags": [
-          "friend-requests"
-        ],
-        "responses": {
-          "200": {
-            "description": "成功或幂等重放",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/RequestPage"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "错误，见业务码表",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "direction",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "incoming",
-                "outgoing"
-              ]
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 50
-            }
-          }
-        ]
-      },
-      "post": {
-        "operationId": "requestFriend",
-        "summary": "提交固定申请卡",
-        "tags": [
-          "friend-requests"
-        ],
-        "responses": {
-          "200": {
-            "description": "成功或幂等重放",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Request"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "错误，见业务码表",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RequestFriendBody"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/hiking/map-chat/friend-requests/{request_id}/resolve/": {
-      "post": {
-        "operationId": "resolveFriend",
-        "summary": "双方按角色处理申请",
-        "tags": [
-          "friend-requests"
-        ],
-        "responses": {
-          "200": {
-            "description": "成功或幂等重放",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Request"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "错误，见业务码表",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveFriendBody"
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/hiking/map-chat/me/blocks/": {
       "get": {
         "operationId": "listBlocks",
@@ -5484,6 +5234,242 @@
           }
         ]
       }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/message-search/": {
+      "post": {
+        "operationId": "searchMessages",
+        "summary": "搜索本人可见消息",
+        "tags": [
+          "inbox"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功或幂等重放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/History"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/contacts/{contact_id}/profile/": {
+      "get": {
+        "operationId": "contactProfile",
+        "summary": "解析本人联系来源",
+        "tags": [
+          "inbox"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功或幂等重放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Card"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hiking/map-chat/inbox/services/": {
+      "get": {
+        "operationId": "inboxServices",
+        "summary": "获取业务摘要",
+        "tags": [
+          "inbox"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功或幂等重放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Services"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": []
+      }
+    },
+    "/api/v1/hiking/map-chat/inbox/sync/": {
+      "post": {
+        "operationId": "syncInbox",
+        "summary": "按设备同步账号会话变化",
+        "tags": [
+          "inbox"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功或幂等重放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InboxSync"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncQuery"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5963,6 +5949,14 @@
           },
           "map_visible": {
             "type": "boolean"
+          },
+          "expected_member_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_itinerary_revision": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -6608,8 +6602,7 @@
               "text",
               "image",
               "image_text",
-              "team_pin",
-              "sticker"
+              "team_pin"
             ]
           },
           "entry_kind": {
@@ -6630,9 +6623,6 @@
           },
           "pin": {
             "$ref": "#/components/schemas/Pin"
-          },
-          "sticker": {
-            "$ref": "#/components/schemas/Sticker"
           },
           "reply_to_id": {
             "type": "string",
@@ -6817,6 +6807,31 @@
           "server_time": {
             "type": "string",
             "format": "date-time"
+          },
+          "first_unread_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unread_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Coverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6868,6 +6883,16 @@
           "visibility_revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Coverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -7133,9 +7158,6 @@
           "author": {
             "$ref": "#/components/schemas/Author"
           },
-          "relationship": {
-            "type": "string"
-          },
           "remaining": {
             "anyOf": [
               {
@@ -7156,16 +7178,47 @@
           },
           "reason": {
             "type": "string"
+          },
+          "is_mutual": {
+            "type": "boolean"
+          },
+          "has_dialogue": {
+            "type": "boolean"
+          },
+          "chat_mode": {
+            "type": "string",
+            "enum": [
+              "limited",
+              "waiting",
+              "reply_available",
+              "replied",
+              "mutual",
+              "unavailable"
+            ]
+          },
+          "fold_media": {
+            "type": "boolean"
+          },
+          "relation_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "can_invite": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
         "required": [
           "contact_id",
           "author",
-          "relationship",
           "remaining",
           "reserved",
-          "can_send"
+          "can_send",
+          "is_mutual",
+          "has_dialogue",
+          "chat_mode",
+          "fold_media",
+          "relation_revision"
         ]
       },
       "PlanInfo": {
@@ -7203,6 +7256,13 @@
           "member_revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "team_kind": {
+            "type": "string",
+            "enum": [
+              "trail",
+              "plan"
+            ]
           }
         },
         "additionalProperties": false,
@@ -7280,6 +7340,22 @@
           },
           "peer": {
             "$ref": "#/components/schemas/Peer"
+          },
+          "read_valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "write_valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event_watermark": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "min_after": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
           }
         },
         "additionalProperties": false,
@@ -7389,6 +7465,63 @@
           "avatar_expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "notification_preference": {
+            "type": "string",
+            "enum": [
+              "default",
+              "mute",
+              "notify"
+            ]
+          },
+          "projection_rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latest_seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "latest_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_unread_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_expiry_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "membership_epoch": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -7432,6 +7565,14 @@
             "format": "date-time"
           },
           "badge": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unread_threads": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_unread": {
             "type": "integer",
             "minimum": 0
           }
@@ -7570,6 +7711,14 @@
             "format": "uri"
           },
           "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resource_rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "read_valid_until": {
             "type": "string",
             "format": "date-time"
           }
@@ -7941,29 +8090,83 @@
       },
       "Card": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "author": {
-            "$ref": "#/components/schemas/Author"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Author"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "public_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile_state": {
+            "type": "string",
+            "enum": [
+              "self",
+              "public",
+              "unavailable"
+            ]
           },
           "contact_token": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "actions": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "direct",
+                "deny",
+                "block"
+              ]
             }
           }
         },
-        "additionalProperties": false,
         "required": [
-          "author",
-          "contact_token",
-          "expires_at",
+          "profile_state",
           "actions"
         ]
       },
@@ -7994,6 +8197,20 @@
           "avatar_expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "is_mutual": {
+            "const": true
+          },
+          "public_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -8009,76 +8226,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Friend"
-            }
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "server_time": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "items",
-          "next_cursor",
-          "server_time"
-        ]
-      },
-      "Request": {
-        "type": "object",
-        "properties": {
-          "request_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "incoming",
-              "outgoing"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "request_id",
-          "direction",
-          "name",
-          "state",
-          "revision",
-          "expires_at"
-        ]
-      },
-      "RequestPage": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Request"
             }
           },
           "next_cursor": {
@@ -8162,9 +8309,6 @@
           "allow_stranger_dm": {
             "type": "boolean"
           },
-          "allow_requests": {
-            "type": "boolean"
-          },
           "revision": {
             "type": "integer",
             "minimum": 0
@@ -8173,7 +8317,6 @@
         "additionalProperties": false,
         "required": [
           "allow_stranger_dm",
-          "allow_requests",
           "revision"
         ]
       },
@@ -8598,6 +8741,10 @@
           },
           "hide": {
             "type": "boolean"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -8972,46 +9119,6 @@
           "client_request_id"
         ]
       },
-      "RequestFriendBody": {
-        "type": "object",
-        "properties": {
-          "contact_token": {
-            "type": "string"
-          },
-          "client_request_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "contact_token",
-          "client_request_id"
-        ]
-      },
-      "ResolveFriendBody": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "accept",
-              "reject",
-              "ignore",
-              "cancel"
-            ]
-          },
-          "expected_revision": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "action",
-          "expected_revision"
-        ]
-      },
       "CreateBlocksBody": {
         "type": "object",
         "properties": {
@@ -9033,22 +9140,23 @@
       "CreateDeniesBody": {
         "type": "object",
         "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "contact_token": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           }
         },
         "additionalProperties": false,
-        "required": [
-          "contact_token"
-        ]
+        "minProperties": 1,
+        "maxProperties": 1
       },
       "UpdatePrefsBody": {
         "type": "object",
         "properties": {
           "allow_stranger_dm": {
-            "type": "boolean"
-          },
-          "allow_requests": {
             "type": "boolean"
           },
           "expected_revision": {
@@ -9059,7 +9167,6 @@
         "additionalProperties": false,
         "required": [
           "allow_stranger_dm",
-          "allow_requests",
           "expected_revision"
         ]
       },
@@ -9390,7 +9497,10 @@
           },
           "location_source": {
             "type": "string",
-            "enum": ["leader", "member"]
+            "enum": [
+              "leader",
+              "member"
+            ]
           },
           "sampled_at": {
             "type": "string",
@@ -9435,6 +9545,391 @@
           "items"
         ],
         "additionalProperties": false
+      },
+      "Coverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lo": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "hi": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "reached_start": {
+            "type": "boolean"
+          },
+          "reached_end": {
+            "type": "boolean"
+          },
+          "generation_hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lo",
+          "hi",
+          "reached_start",
+          "reached_end",
+          "generation_hint"
+        ]
+      },
+      "ServiceItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "outing"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "latest_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "unread": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "preview",
+          "latest_at"
+        ]
+      },
+      "Services": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "plan",
+                "outing"
+              ]
+            }
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "plan",
+          "outing",
+          "unavailable",
+          "server_time"
+        ]
+      },
+      "SyncQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "bootstrap",
+              "delta",
+              "continue",
+              "repair"
+            ]
+          },
+          "token": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "room_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "include_services": {
+            "type": "boolean"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "mode",
+          "request_id"
+        ]
+      },
+      "Removal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projection_rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "hidden",
+              "revoked",
+              "expired",
+              "unlisted"
+            ]
+          }
+        },
+        "required": [
+          "room_id",
+          "projection_rev",
+          "reason"
+        ]
+      },
+      "Invalidation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "room",
+              "relationship",
+              "profile",
+              "team",
+              "service",
+              "media",
+              "all"
+            ]
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "revalidate",
+              "drop"
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "revision",
+          "action"
+        ]
+      },
+      "Counters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "badge": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unread_threads": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_unread": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "counter_rev": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "badge",
+          "unread_threads",
+          "request_unread",
+          "counter_rev"
+        ]
+      },
+      "InboxSync": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "changed",
+              "unchanged"
+            ]
+          },
+          "next_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "visibility_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "upserts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Thread"
+            }
+          },
+          "removals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Removal"
+            }
+          },
+          "invalidations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invalidation"
+            }
+          },
+          "services": {
+            "$ref": "#/components/schemas/Services"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/Counters"
+          }
+        },
+        "required": [
+          "state",
+          "next_token",
+          "next_cursor",
+          "has_more",
+          "visibility_revision",
+          "server_time",
+          "upserts",
+          "removals",
+          "invalidations"
+        ]
+      },
+      "SearchQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "place_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_only": {
+            "type": "boolean"
+          },
+          "author_scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "mine",
+              "replies"
+            ]
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "location_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "q"
+        ]
       }
     }
   }

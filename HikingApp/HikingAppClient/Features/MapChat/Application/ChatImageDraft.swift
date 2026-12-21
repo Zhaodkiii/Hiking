@@ -21,13 +21,14 @@ final class ChatImageDraft: Identifiable {
     var phase = Phase.preparing
     var progress: Double = 0
     var preview: UIImage?
+    var caption = ""
     var error: String?
     var offline = false
     var immediate: ChatSend?
     var record: ChatImageRecord?
     var mediaID: String? { record?.mediaID }
     var canSend: Bool {
-        phase == .ready && !offline && mediaID != nil && (record?.expires ?? .distantPast) > Date()
+        phase == .ready && bytes != nil && (record?.expires ?? .distantPast) > Date()
     }
     @ObservationIgnored var thumbnail: Data?
     @ObservationIgnored var bytes: Data?
@@ -64,8 +65,9 @@ extension ChatRuntime {
     }
 
     func imageNetworkChanged(offline: Bool) {
-        guard imageOffline != offline else { return }
+        guard transportOffline != offline else { return }
         imageOffline = offline
+        if !imageOffline { Task { await connectivityRestored() } }
         for draft in imageDrafts.values where draft.phase != .sending {
             draft.offline = offline
             if offline {
@@ -119,9 +121,7 @@ extension ChatRuntime {
         draft.removed = true
         draft.cancel()
         releaseImage(draft.mediaID)
-        if let db = try? store() {
-            Task { try? await db.removeImage(room, selection: draft.id) }
-        }
+        Task { try? await store().removeImage(room, selection: draft.id) }
     }
 
     func releaseImage(_ id: String?) {
@@ -166,15 +166,13 @@ extension ChatRuntime {
                 guard let record = draft.record, let bytes = draft.bytes else { throw ChatFailure.image }
                 watchExpiry(record.expires, draft: draft)
                 try Task.checkCancellation()
-                if record.mediaID == nil { try await store().saveImage(record, bytes: bytes) }
+                if input != nil { try await store().saveImage(record, bytes: bytes) }
                 try Task.checkCancellation()
-                guard !imageOffline else { throw URLError(.notConnectedToInternet) }
-                try await uploadDraft(draft, record: record, bytes: bytes)
-                try Task.checkCancellation()
+                // A selection is local. Only an explicit send creates the durable upload job.
                 draft.phase = .ready
                 draft.progress = 1
                 if let command = draft.immediate, activeRoom?.id == draft.room,
-                   imageDrafts[draft.room] === draft, !imageOffline {
+                   imageDrafts[draft.room] === draft {
                     try await sendPreparedImage(metadata: command, draftID: draft.id)
                 }
             } catch {
@@ -190,59 +188,4 @@ extension ChatRuntime {
         }
     }
 
-    // Upload and confirmation are deliberately independent of the message outbox.
-    private func uploadDraft(_ draft: ChatImageDraft, record original: ChatImageRecord, bytes: Data) async throws {
-        var record = original
-        var value: ChatMedia
-        if let id = record.mediaID {
-            value = try await api.get("media/\(id)/")
-        } else {
-            // Finish an in-flight allocation so a discarded selection can release its object.
-            let allocation = Task { [api] () -> ChatMedia in
-                try await api.post("rooms/\(original.room)/media/", body: original.media)
-            }
-            value = try await allocation.value
-            if draft.removed { releaseImage(value.mediaId) }
-            try Task.checkCancellation()
-            record.mediaID = value.mediaId
-        }
-        try Task.checkCancellation()
-        guard let id = record.mediaID else { throw ChatFailure.protocolMismatch }
-        record.expires = try value.verifiedExpiry(id: id)
-        draft.record = record
-        watchExpiry(record.expires, draft: draft)
-        try await store().saveImage(record)
-        let completion = ChatCompleteMediaBody(checksum: record.media.sha256)
-        if value.state == "allocated" && (original.mediaID != nil || value.upload == nil) {
-            try Task.checkCancellation()
-            draft.phase = .confirming
-            do {
-                value = try await api.post("media/\(id)/complete/", body: completion)
-            } catch DestinationAPIError.http(409, "OBJECT_NOT_UPLOADED") {
-                try Task.checkCancellation()
-                value = try await api.post("media/\(id)/renew/")
-                _ = try value.verifiedExpiry(id: id)
-            }
-        }
-        try Task.checkCancellation()
-        if value.state == "allocated", let grant = value.upload {
-            draft.phase = .uploading
-            try await uploadImage(grant, record.media, bytes) { [weak draft] fraction in
-                Task { @MainActor in
-                    guard let draft, draft.phase == .uploading else { return }
-                    draft.progress = max(draft.progress, min(1, fraction))
-                }
-            }
-            try Task.checkCancellation()
-            if value.phase == "direct" { return }
-            draft.phase = .confirming
-            value = try await api.post("media/\(id)/complete/", body: completion)
-        }
-        try Task.checkCancellation()
-        guard value.state == "uploaded" else { throw ChatFailure.upload }
-        record.expires = try value.verifiedExpiry(id: id)
-        draft.record = record
-        watchExpiry(record.expires, draft: draft)
-        try await store().saveImage(record)
-    }
 }

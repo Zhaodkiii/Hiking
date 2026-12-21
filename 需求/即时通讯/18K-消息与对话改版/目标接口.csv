@@ -5,17 +5,17 @@ trailJoin,POST,/api/v1/hiking/map-chat/trail-teams/join/,回归,B09 N5,建队、
 trailDetail,GET,/api/v1/hiking/map-chat/trail-teams/{plan_id}/,调整,B09 N5,统一队伍计划归属、角色、成员及线路版本与终态
 trailChange,POST,/api/v1/hiking/map-chat/trail-teams/{plan_id}/,调整,B09 N5,统一队伍计划归属、角色、成员及线路版本与终态
 discoverRooms,GET,/api/v1/hiking/map-chat/rooms/,复用,B05 N5,发现已发布地点，导航不自动关注
-getRoom,GET,/api/v1/hiking/map-chat/rooms/{room_id}/,重构,B05 N3 N5,Peer、成员可见范围、群类型与终态能力
-inbox,GET,/api/v1/hiking/map-chat/inbox/,重构,B05 N1,稳定分页、聚合、主列表角标、陌生人分桶及隐私过滤
+getRoom,GET,/api/v1/hiking/map-chat/rooms/{room_id}/,重构,B05 N3 N5 B16 N6,Peer、成员可见范围、群类型与终态能力、权限代与有效期
+inbox,GET,/api/v1/hiking/map-chat/inbox/,重构,B05 N1 B15 N6,稳定分页、聚合、主列表角标、陌生人分桶及隐私过滤、与账号快照同源
 setThread,PATCH,/api/v1/hiking/map-chat/rooms/{room_id}/me/,调整,B05 N1,已读单调、显式静音、隐藏水位和偏好冲突
-history,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,调整,B06 N4,首未读、位置筛选、可见性与失效锚点
+history,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,调整,B06 N4 B16 N6,首未读、位置筛选、可见性与失效锚点、历史覆盖证明
 send,POST,/api/v1/hiking/map-chat/rooms/{room_id}/messages/,重构,B06 N3 N4,幂等、普通回复解锁、邀请防绕过、回执不重复扣额
-messageContext,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/context/,调整,B06 N4,首未读、位置筛选、可见性与失效锚点
+messageContext,GET,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/context/,调整,B06 N4 B16 N6,首未读、位置筛选、可见性与失效锚点、锚点授权和上下文范围
 lookupReceipt,GET,/api/v1/hiking/map-chat/rooms/{room_id}/receipts/{client_message_id}/,重构,B06 N3 N4,幂等、普通回复解锁、邀请防绕过、回执不重复扣额
 withdraw,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
 removeLocation,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/location/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
-events,GET,/api/v1/hiking/map-chat/rooms/{room_id}/events/,调整,B11 N3,关系变更、禁用与撤权补偿，事件不可跨账户
-ticket,POST,/api/v1/hiking/map-chat/realtime-tickets/,调整,B11 N3,关系变更、禁用与撤权补偿，事件不可跨账户
+events,GET,/api/v1/hiking/map-chat/rooms/{room_id}/events/,调整,B11 N3 B16 N6,关系变更、禁用与撤权补偿，事件不可跨账户、扫描上界与过滤空页
+ticket,POST,/api/v1/hiking/map-chat/realtime-tickets/,调整,B11 N3 B17 N6,关系变更、禁用与撤权补偿，事件不可跨账户、动态订阅与位置隔离
 react,PUT,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/{key}/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
 unreact,DELETE,/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/{key}/,调整,B06 N4,可见范围与已回复回应权限，撤回不重置互动
 allocateMedia,POST,/api/v1/hiking/map-chat/rooms/{room_id}/media/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
@@ -23,8 +23,8 @@ mediaStatus,GET,/api/v1/hiking/map-chat/media/{media_id}/,调整,B07 N3 N5,上�
 abortMedia,DELETE,/api/v1/hiking/map-chat/media/{media_id}/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
 renewMedia,POST,/api/v1/hiking/map-chat/media/{media_id}/renew/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
 completeMedia,POST,/api/v1/hiking/map-chat/media/{media_id}/complete/,调整,B07 N3 N5,上传前置资格、绑定、续签、最终发布与释放预占
-getLink,POST,/api/v1/hiking/map-chat/media/{media_id}/access/,调整,B07 N5,兜住陌生人折叠、消息撤权与缩略图越权
-batchLinks,POST,/api/v1/hiking/map-chat/media/access-batch/,调整,B07 N5,兜住陌生人折叠、消息撤权与缩略图越权
+getLink,POST,/api/v1/hiking/map-chat/media/{media_id}/access/,调整,B07 N5 B18 N6,兜住陌生人折叠、消息撤权与缩略图越权、独立资源版本与撤权
+batchLinks,POST,/api/v1/hiking/map-chat/media/access-batch/,调整,B07 N5 B18 N6,兜住陌生人折叠、消息撤权与缩略图越权、分项授权与复用
 presence,GET,/api/v1/hiking/map-chat/rooms/{room_id}/presence/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
 previewLocation,POST,/api/v1/hiking/map-chat/rooms/{room_id}/location-preview/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
 anonymousStart,POST,/api/v1/hiking/map-chat/presence/sessions/,回归,B10 N5,独立会话、授权代际、位置时效、停止与隐私退出
@@ -73,3 +73,4 @@ trailNearby,GET,/api/v1/hiking/map-chat/trail-teams/nearby/,回归,B09 N5,建队
 inboxServices,GET,/api/v1/hiking/map-chat/inbox/services/,新增,B05 B08 N1,两类业务事件聚合、局部失败
 contactProfile,GET,/api/v1/hiking/map-chat/contacts/{contact_id}/profile/,新增,B03 N2,本人联系来源解析、主页权限
 searchMessages,POST,/api/v1/hiking/map-chat/rooms/{room_id}/message-search/,新增,B06 N4,房内搜索、分页脱敏、组合筛选
+syncInbox,POST,/api/v1/hiking/map-chat/inbox/sync/,新增,B15 N6,初始化、增量、续页、局部修复与权限收回

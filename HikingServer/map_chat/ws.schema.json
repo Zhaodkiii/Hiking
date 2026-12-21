@@ -5,6 +5,16 @@
     {
       "type": "object",
       "properties": {
+        "type": {"const": "services.changed"},
+        "kind": {"enum": ["plan", "outing"]},
+        "id": {"type": "string", "format": "uuid"}
+      },
+      "additionalProperties": false,
+      "required": ["type", "id"]
+    },
+    {
+      "type": "object",
+      "properties": {
         "type": {
           "const": "auth"
         },
@@ -138,8 +148,7 @@
       "additionalProperties": false,
       "required": [
         "type",
-        "id",
-        "room_id"
+        "id"
       ]
     },
     {
@@ -422,6 +431,8 @@
         "type": {
           "const": "relationship.changed"
         },
+        "contact_id": {"type": "string", "format": "uuid"},
+        "relation_revision": {"type": "integer", "minimum": 0},
         "id": {
           "type": "string",
           "format": "uuid"
@@ -435,28 +446,6 @@
       "required": [
         "type",
         "id"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "friend.requested"
-        },
-        "id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "request_id": {
-          "type": "string",
-          "format": "uuid"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "id",
-        "request_id"
       ]
     },
     {

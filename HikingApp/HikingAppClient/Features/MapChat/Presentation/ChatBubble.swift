@@ -61,55 +61,48 @@ struct ChatBubble: View {
     private var canReact: Bool { room.chatAllowsReaction }
     private let reactions = ["like": "👍", "heart": "❤️", "thanks": "🙏"]
 
-    @ScaledMetric(relativeTo: .subheadline) private var textSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 17
     @ScaledMetric(relativeTo: .caption) private var senderSize: CGFloat = 13
 
-    private var isLive: Bool { room.type == "destination" }
-    private var sentLive: Bool { isLive && message.mine }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var sentLive: Bool { message.mine }
     private var onlyImage: Bool {
-        isLive && message.media != nil && message.body == nil && message.replyTo == nil &&
+        message.media != nil && message.body == nil && message.replyTo == nil &&
             message.location == nil && message.topic == nil && state == nil
     }
     private var fill: Color {
         if onlyImage { return .clear }
-        if isLive {
-            return message.mine ? Color(red: 0.01, green: 0.45, blue: 0.24) : Color(uiColor: .secondarySystemBackground)
-        }
-        return message.mine ? ChatConversationPalette.sent : ChatConversationPalette.paper
+        return message.mine ? Color(uiColor: .systemBlue) : Color(uiColor: .secondarySystemBackground)
     }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 19, style: .continuous) }
 
-    private var shape: UnevenRoundedRectangle {
-        if isLive {
-            return UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16,
-                                          bottomTrailingRadius: 16, topTrailingRadius: 16)
+    @ViewBuilder var body: some View {
+        if ["revoked", "withdrawn"].contains(message.kind) {
+            Text(message.mine ? "你撤回了一条消息" : "消息已撤回")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                if !message.mine { avatar }
+                bubble
+            }
+            .padding(message.mine ? .leading : .trailing, typeSize.isAccessibilitySize ? 4 : message.mine ? 76 : 34)
+            .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
+            .chatNotice($notice)
         }
-        return UnevenRoundedRectangle(topLeadingRadius: message.mine ? 17 : 4,
-                               bottomLeadingRadius: 17, bottomTrailingRadius: 17,
-                               topTrailingRadius: message.mine ? 4 : 17, style: .circular)
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if isLive && !message.mine { avatar }
-            bubble
-            if isLive && message.mine { avatar }
-        }
-        .padding(message.mine ? .leading : .trailing, isLive ? 8 : 20)
-        .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
-        .chatNotice($notice)
     }
 
     @ViewBuilder private var avatar: some View {
         if grouped {
-            Color.clear.frame(width: 40, height: 1)
+            Color.clear.frame(width: 36, height: 1)
         } else if !message.mine, let author = message.author {
             Button { inspect(author) } label: {
-                ChatPortrait(name: author.name, url: author.avatarUrl, size: 40, live: true)
+                ChatPortrait(name: author.name, url: author.avatarUrl, size: 36, live: true)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("查看成员资料")
+            .accessibilityHint("查看个人主页")
         } else {
-            ChatPortrait(name: message.mine ? "我" : "徒步者", url: message.author?.avatarUrl, size: 40, live: true)
+            ChatPortrait(name: message.mine ? "我" : "徒步者", url: message.author?.avatarUrl, size: 36, live: true)
         }
     }
 
@@ -119,10 +112,10 @@ struct ChatBubble: View {
                 Text(message.statusLabel)
                     .font(.system(size: senderSize))
                     .foregroundStyle(ChatConversationPalette.sender)
-            } else if !grouped, !message.mine, let author = message.author {
+            } else if !grouped, !message.mine, room.type != "direct", let author = message.author {
                 Button { inspect(author) } label: {
                     HStack(spacing: 6) {
-                        if !isLive { ChatPortrait(name: author.name, url: author.avatarUrl, size: 20) }
+
                         Text(author.name).lineLimit(1)
                         if room.type == "destination", message.hasKnownIdentity {
                             Text(" · ").accessibilityHidden(true)
@@ -135,16 +128,18 @@ struct ChatBubble: View {
                     .contentShape(Rectangle().inset(by: -5))
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("查看成员资料")
+                .accessibilityHint("查看个人主页")
             }
             content
                 .font(.system(size: textSize))
                 .foregroundStyle(sentLive ? Color.white : ChatConversationPalette.ink)
                 .padding(.horizontal, onlyImage ? 0 : 14)
-                .padding(.vertical, onlyImage ? 0 : (isLive ? 9 : 13))
+                .padding(.vertical, onlyImage ? 0 : 10)
                 .background(fill, in: shape)
                 .contentShape(shape)
-                .accessibilityHint(ChatDate.display(message.publishedAt))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(message.mine ? "我" : message.author?.name ?? "徒友")
+                .accessibilityValue(ChatDate.display(message.publishedAt))
                 .contextMenu { actions }
             if let items = message.reactions, !items.isEmpty {
                 HStack {
@@ -152,6 +147,8 @@ struct ChatBubble: View {
                         Button("\(reactions[item.key] ?? item.key) \(item.count)") { react(item.key) }
                             .font(.caption).padding(5)
                             .background(.teal.opacity(item.mine ? 0.20 : 0.05), in: .capsule)
+                            .accessibilityAddTraits(item.mine ? .isSelected : [])
+                            .accessibilityHint(item.mine ? "取消回应" : "添加回应")
                             .disabled(!canReact)
                     }
                 }
@@ -181,8 +178,11 @@ struct ChatBubble: View {
         VStack(alignment: .leading, spacing: 8) {
             if let quote = message.replyTo {
                 Button { context(quote.id) } label: {
-                    Label(quote.available ? (quote.excerpt ?? "查看原消息") : "原消息不可用",
-                          systemImage: "arrowshape.turn.up.left").lineLimit(2)
+                    HStack {
+                        Capsule().frame(width: 3)
+                        Text(quote.available ? (quote.excerpt ?? "查看原消息") : "原消息不可用").lineLimit(2)
+                    }.fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(message.mine ? Color.white : Color.blue)
                 }.font(.caption).disabled(!quote.available)
             }
             if let topic = message.topic { Label(topic.name, systemImage: "mappin").font(.caption) }
@@ -209,8 +209,8 @@ struct ChatBubble: View {
                 }
             } else if message.body != nil || (message.media == nil && runtime.imagePreview(for: message) == nil) {
                 Text(message.shortText)
-                    .lineSpacing(textSize * 0.25)
-                    .frame(minHeight: textSize * 1.5, alignment: .leading)
+                    .lineSpacing(textSize * 0.10)
+                    .frame(minHeight: textSize * 1.2, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let location = message.location {
@@ -223,12 +223,19 @@ struct ChatBubble: View {
     @ViewBuilder private var actions: some View {
         Text(ChatDate.display(message.publishedAt))
         if !message.mine, let author = message.author {
-            Button("查看成员资料", systemImage: "person") { inspect(author) }
+            Button("查看个人主页", systemImage: "person") { inspect(author) }
         }
         if let body = message.body {
             Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
         }
         if state != nil {
+            if state == "failed", message.kind == "text", let body = message.body,
+               runtime.draft(for: room.id).isEmpty {
+                Button("复制到草稿", systemImage: "square.and.pencil") {
+                    guard runtime.draft(for: room.id).isEmpty else { return }
+                    runtime.saveDraft(body, for: room.id)
+                }
+            }
             if state != "cancel_requested" {
                 Button("取消发送", role: .destructive) { run { try await runtime.cancel(message) } }
             }

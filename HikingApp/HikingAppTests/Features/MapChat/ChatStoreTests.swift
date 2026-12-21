@@ -169,7 +169,7 @@ nonisolated final class ChatStoreTests: XCTestCase {
         let tasks = Array(runtime.workers.values)
         for task in tasks { await task.value }
         XCTAssertEqual(operations.first, "GET rooms/\(room.id)/receipts/\(key)/")
-        XCTAssertFalse(operations.contains { $0.hasPrefix("POST") })
+        XCTAssertFalse(operations.contains { $0.hasSuffix("/messages/") })
         let timeline = try await store.timeline(room)
         XCTAssertEqual(timeline.messages, [item])
         runtime.stop(logout: true)
@@ -300,16 +300,15 @@ nonisolated final class ChatStoreTests: XCTestCase {
         runtime.stop(logout: true)
     }
 
-    @MainActor func testCommandIdMatchesHeaderForFriendsReportsAndCleanup() async throws {
+    @MainActor func testCommandIdMatchesHeaderForReportsAndCleanup() async throws {
         var keys = [String]()
         let api = ChatAPI(api: try client()) { _, _, _, _, key in
             keys.append(key)
             return Data(#"{"ok":true}"#.utf8)
         }
-        let _: ChatAck = try await api.post("friend-requests/", body: ChatRequestFriendBody(contactToken: "opaque", clientRequestId: key))
         let _: ChatAck = try await api.post("reports/", body: ChatReportBody(category: "spam", clientRequestId: key))
         let _: ChatAck = try await api.post("cleanups/", body: ChatStartCleanupBody(confirmationToken: "opaque", clientRequestId: key))
-        XCTAssertEqual(keys, [key, key, key])
+        XCTAssertEqual(keys, [key, key])
     }
 
     @MainActor func testLogoutIgnoresInFlightHistory() async throws {
@@ -365,6 +364,19 @@ nonisolated final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(result.messages.compactMap(\.media).count, 50)
         XCTAssertEqual(result.messages.first?.publishSeq, String(start))
         XCTAssertEqual(result.messages.last?.publishSeq, String(start + 999))
+        let distant = try await store.localContext(room, anchor: result.messages[120].id)
+        XCTAssertEqual(distant.map(\.id), result.messages[105...135].map(\.id))
+        let beginning = try await store.localContext(room, anchor: result.messages[0].id)
+        XCTAssertEqual(beginning.count, 16)
+        let missing = try await store.localContext(room, anchor: UUID().uuidString)
+        XCTAssertTrue(missing.isEmpty)
+        let filter = ChatArchiveQuery(term: "云海", kind: "media", scope: "all")
+        let first = try await store.archive(room, query: filter)
+        let second = try await store.archive(room, query: filter, before: first.next)
+        XCTAssertEqual(first.items.count, 30)
+        XCTAssertEqual(second.items.count, 20)
+        XCTAssertEqual(Set((first.items + second.items).map(\.id)).count, 50)
+        XCTAssertNil(second.next)
     }
 
     func testNoReplayAcrossTeamMembershipOrExpiredLocationConsent() throws {
@@ -455,9 +467,9 @@ extension ChatStoreTests {
         try? await runtime.refreshThreads()
         let _: ChatTicket? = try? await runtime.api.post("realtime-tickets/")
         try await Task.sleep(for: .milliseconds(6300))
-        XCTAssertEqual(calls, ["inbox/"])
+        XCTAssertEqual(calls, ["inbox/sync/"])
         await runtime.retryService()
-        XCTAssertEqual(calls, ["inbox/", "inbox/"])
+        XCTAssertEqual(calls, ["inbox/sync/", "inbox/sync/"])
         XCTAssertTrue(runtime.disabled)
     }
 
@@ -472,7 +484,7 @@ extension ChatStoreTests {
             calls += 1
             try await Task.sleep(for: .milliseconds(40))
             if calls == 1 { throw DestinationAPIError.http(503, "IM_UNAVAILABLE") }
-            return Data(#"{"items":[],"next_cursor":null,"server_time":"2026-12-13T00:00:00Z","badge":1}"#.utf8)
+            return Data(#"{"state":"snapshot","has_more":false,"next_token":"first","visibility_revision":1,"upserts":[],"removals":[],"invalidations":[],"server_time":"2026-12-13T00:00:00Z","counters":{"badge":1,"unread_threads":1,"request_unread":0,"counter_rev":3}}"#.utf8)
         }, store: store)
         try? await runtime.refreshThreads()
         XCTAssertFalse(runtime.disabled)
@@ -561,6 +573,8 @@ extension ChatStoreTests {
                 if confirms == 1 { throw URLError(.timedOut) }
                 return try encoder.encode(uploaded)
             }
+            if path.contains("/receipts/") { throw DestinationAPIError.http(404, "NOT_FOUND") }
+            if method == "GET", path.hasPrefix("rooms/") { return try encoder.encode(current) }
             if method == "GET", path.hasPrefix("media/") { return try encoder.encode(allocated) }
             if method == "POST", path.hasSuffix("/messages/") {
                 let decoder = JSONDecoder()
@@ -577,25 +591,16 @@ extension ChatStoreTests {
         runtime.uploadImage = { _, _, _, progress in progress(1) }
         runtime.selectImage(photo(), source: "album", room: current)
         let draft = try XCTUnwrap(runtime.imageDraft(for: current.id))
-        try await awaitState { draft.phase == .failed }
-        XCTAssertFalse(draft.canSend)
-        XCTAssertNotNil(draft.preview)
-        let command = ChatSend(clientMessageId: key, kind: "image", body: " 云海 ")
-        do {
-            try await runtime.sendPreparedImage(metadata: command, draftID: draft.id)
-            XCTFail("确认未成功时不可提交")
-        } catch ChatFailure.stale {}
-        runtime.uploadImage = { _, _, _, _ in XCTFail("确认超时后不应重复 PUT") }
-        runtime.retryImage(in: current.id)
         try await awaitState { draft.canSend }
-        XCTAssertEqual(confirms, 2)
+        XCTAssertNotNil(draft.preview)
+        XCTAssertEqual(confirms, 0)
         XCTAssertTrue(sent.isEmpty)
         let queued = try await store.jobs()
         XCTAssertTrue(queued.isEmpty)
-        runtime.imageNetworkChanged(offline: true)
-        XCTAssertFalse(draft.canSend)
-        runtime.imageNetworkChanged(offline: false)
+        let command = ChatSend(clientMessageId: key, kind: "image", body: " 云海 ")
         try await runtime.sendPreparedImage(metadata: command, draftID: draft.id)
+        try await awaitState { confirms == 1 }
+        runtime.uploadImage = { _, _, _, _ in XCTFail("确认超时后不应重复 PUT") }
         try await awaitState { runtime.pending[self.key] == "rejected" }
         let consumed = try await store.image(current.id)
         XCTAssertNil(consumed)
@@ -611,7 +616,7 @@ extension ChatStoreTests {
         runtime.stop()
     }
 
-    @MainActor func testImageRestoreChecksServerWithoutSendingAndPreservesCaptionOnRemoval() async throws {
+    @MainActor func testImageRestoreStaysLocalAndPreservesCaptionOnRemoval() async throws {
         let store = try ChatStore(directory: nil)
         var current = room
         current.capabilities.append("image")
@@ -635,7 +640,7 @@ extension ChatStoreTests {
         await runtime.restoreImage(in: current)
         try await awaitState { runtime.imageDraft(for: current.id)?.canSend == true }
         runtime.removeImage(in: current.id)
-        try await awaitState { calls == ["GET", "DELETE"] }
+        try await awaitState { calls == ["DELETE"] }
         XCTAssertNil(runtime.imageDraft(for: current.id))
         let text = try await store.draft(current.id)
         XCTAssertEqual(text, "配文")
@@ -644,44 +649,175 @@ extension ChatStoreTests {
 }
 
 extension ChatStoreTests {
-    @MainActor func testImageReplacementReleasesLateAllocationAndNeverSends() async throws {
+    @MainActor func testImageReplacementNeverUploadsBeforeSend() async throws {
         let store = try ChatStore(directory: nil)
         var current = room
         current.capabilities.append("image")
         try await store.history(page, in: current)
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let original = ChatMedia(mediaId: item.id, state: "uploaded", phase: "uploaded", retryable: true,
-                                 expiresAt: Date().addingTimeInterval(600).ISO8601Format())
-        var replacement = original
-        replacement.mediaId = UUID().uuidString.lowercased()
-        var waiting: CheckedContinuation<Void, Never>?
-        var released = false
-        var requests = 0
-        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, _, _ in
-            if method == "DELETE" {
-                XCTAssertEqual(path, "media/\(original.mediaId)/")
-                released = true
-                return try encoder.encode(original)
-            }
-            XCTAssertTrue(path.hasSuffix("/media/"))
-            requests += 1
-            if requests == 1 {
-                await withCheckedContinuation { waiting = $0 }
-                return try encoder.encode(original)
-            }
-            return try encoder.encode(replacement)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, _, _ in
+            XCTFail("未确认的照片不应发起请求")
+            throw ChatFailure.protocolMismatch
         }, store: store)
         runtime.activeRoom = current
         runtime.selectImage(photo(), source: "camera", room: current)
-        try await awaitState { waiting != nil }
+        let original = runtime.imageDraft(for: current.id)?.id
         runtime.selectImage(photo(), source: "album", room: current)
-        waiting?.resume()
-        try await awaitState { released && runtime.imageDraft(for: current.id)?.canSend == true }
-        XCTAssertEqual(runtime.imageDraft(for: current.id)?.mediaID, replacement.mediaId)
+        try await awaitState { runtime.imageDraft(for: current.id)?.canSend == true }
         let saved = try await store.image(current.id)
-        XCTAssertEqual(saved?.0.mediaID, replacement.mediaId)
-        XCTAssertEqual(requests, 2)
+        XCTAssertNotEqual(saved?.0.selection, original)
+        XCTAssertEqual(saved?.0.selection, runtime.imageDraft(for: current.id)?.id)
         runtime.stop()
+    }
+
+    @MainActor func testOfflineLaunchReopensVerifiedRoomWithoutNetworkOrDataLoss() async throws {
+        let store = try ChatStore(directory: nil)
+        var history = page
+        history.items = [item]
+        history.watermark = item.publishSeq
+        try await store.history(history, in: room)
+        try await store.saveDraft("明早集合", room: room.id)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, _, _ in
+            XCTFail("离线启动不应发出请求")
+            throw ChatFailure.protocolMismatch
+        }, store: store)
+        await runtime.start(localOnly: true)
+        defer { runtime.stop() }
+        XCTAssertTrue(runtime.offline)
+        try await runtime.open(roomID: room.id)
+        XCTAssertEqual(runtime.messages.map(\.id), [item.id])
+        XCTAssertEqual(runtime.draft(for: room.id), "明早集合")
+        try await runtime.read()
+        do {
+            try await runtime.open(roomID: UUID().uuidString)
+            XCTFail("未知房间禁止离线打开")
+        } catch let error as URLError { XCTAssertEqual(error.code, .notConnectedToInternet) }
+        try await runtime.open(roomID: room.id)
+        XCTAssertEqual(runtime.messages.count, 1)
+    }
+
+    @MainActor func testRoomReentryAndConcurrentOpenUseOneHistory() async throws {
+        let store = try ChatStore(directory: nil)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let info = try encoder.encode(room)
+        let first = try encoder.encode(page)
+        var requests = [String]()
+        let runtime = ChatRuntime(api: try client(), exchange: { _, path, _, _, _ in
+            requests.append(path)
+            try await Task.sleep(for: .milliseconds(15))
+            return path.hasSuffix("/messages/") ? first : info
+        }, store: store)
+        let id = room.id
+        async let a: Void = runtime.open(roomID: id)
+        async let b: Void = runtime.open(roomID: id)
+        _ = try await (a,b)
+        for _ in 0..<10 {
+            runtime.close()
+            try await runtime.open(roomID: room.id)
+        }
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.filter { $0.hasSuffix("/messages/") }.count, 1)
+        runtime.stop()
+    }
+
+    func testProjectionRollbackAndSuppression() async throws {
+        let store = try ChatStore(directory: nil)
+        let thread = ChatThread(roomId: room.id, type: room.type, title: room.title, folder: "main",
+                                unread: 1, pinned: false, muted: false, followed: false, lastReadSeq: "0",
+                                visibilityRevision: 4, revision: 1, projectionRev: 1)
+        var snapshot = ChatInboxSync(state: "snapshot", nextToken: "A", nextCursor: "older", hasMore: true,
+            visibilityRevision: 4, serverTime: time, upserts: [thread], removals: [], invalidations: [])
+        let first = try await store.apply(snapshot, stream: "bootstrap", initial: true, limit: 30)
+        XCTAssertEqual(first.threads.first?.title, room.title)
+        let delta = ChatInboxSync(state: "changed", nextToken: "B", hasMore: false, visibilityRevision: 4,
+            serverTime: time, upserts: [], removals: [.init(roomId: room.id,reason: "hidden",projectionRev: 2)], invalidations: [])
+        _ = try await store.apply(delta, stream: "delta", initial: false, limit: 30)
+        snapshot.hasMore = false
+        snapshot.nextCursor = nil
+        let old = try await store.apply(snapshot, stream: "bootstrap", initial: false, limit: 30)
+        XCTAssertTrue(old.threads.isEmpty)
+        XCTAssertEqual(old.token,"B")
+        snapshot.nextToken = nil
+        do {
+            _ = try await store.apply(snapshot, stream: "delta", initial: false, limit: 30)
+            XCTFail("没收到最终 token 不可提交")
+        } catch ChatFailure.protocolMismatch {}
+        let saved = try await store.inbox(limit: 30)
+        XCTAssertEqual(saved.token,"B")
+    }
+}
+
+extension ChatStoreTests {
+    func testMediaFilesScopedCleanupPreservesDraftAndPendingTransfer() async throws {
+        let store = try ChatStore(directory: nil)
+        let history = ChatHistory(items: [item], watermark: "406", visibilityRevision: 4, serverTime: time)
+        try await store.history(history, in: room)
+        let thumb = ChatLink(mediaId: "photo", variant: "thumb", available: true, expiresAt: item.expiresAt)
+        let full = ChatLink(mediaId: "photo", variant: "display", available: true, expiresAt: item.expiresAt)
+        try await store.saveMedia(Data([1,2]), link: thumb, room: room.id, messageID: item.id)
+        try await store.saveMedia(Data([3,4,5]), link: full, room: room.id, messageID: item.id)
+        let bytes = Data([5,6,7,8])
+        let selection = UUID().uuidString
+        let media = ChatAllocateMediaBody(clientMediaId: selection, mime: "image/jpeg", bytes: bytes.count,
+                                          sha256: ChatDatabase.fingerprint(bytes), source: "album")
+        let draft = ChatImageRecord(room: room.id, selection: selection, media: media,
+                                    expires: try ChatWire.date(item.expiresAt))
+        try await store.saveImage(draft, bytes: bytes)
+        let before = try await store.usage(room: room.id)
+        XCTAssertEqual(before, ChatStorageUsage(thumbnails: 2, pictures: 3, pending: 4))
+        try await store.clearCache(room: "another")
+        try await store.clearCache(room: room.id, variant: "thumb")
+        let cached = try await store.media("photo", variant: "display", room: room.id)
+        XCTAssertEqual(cached, Data([3,4,5]))
+        let restored = try await store.image(room.id)
+        XCTAssertEqual(restored?.1, bytes)
+        let job = ChatJob(room: room.id, command: ChatSend(clientMessageId: UUID().uuidString, kind: "image"),
+                          media: media, imageDraftID: selection)
+        try await store.enqueue(job, in: room, bytes: bytes)
+        try await store.clearCache()
+        try await store.clearCache()
+        let retained = try await store.transferBytes(job.id)
+        XCTAssertEqual(retained, bytes)
+        let usage = try await store.usage()
+        XCTAssertEqual(usage, ChatStorageUsage(pending: 4))
+        try await store.discard(job)
+        let empty = try await store.usage()
+        XCTAssertEqual(empty, ChatStorageUsage())
+    }
+
+    func testOrphanedFileRecoveryIsIdempotent() throws {
+        let db = try ChatDatabase(directory: nil)
+        let path = try db.stage(Data("not public".utf8), outbound: true)
+        let url = db.files.appending(path: path)
+        XCTAssertNotEqual(try Data(contentsOf: url), Data("not public".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        try db.reclaim()
+        try db.reclaim()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+}
+
+extension ChatStoreTests {
+    func testLeaseOwnershipAndReadRetryIdentity() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        try await store.enqueue(job, in: room)
+        let first = try await store.claim(job.id, owner: 2)
+        let blocked = try await store.claim(job.id, owner: 3)
+        try await store.release(job.id, owner: 3)
+        let stillBlocked = try await store.claim(job.id, owner: 3)
+        try await store.release(job.id, owner: 2)
+        let next = try await store.claim(job.id, owner: 3)
+        XCTAssertTrue(first && next)
+        XCTAssertFalse(blocked || stillBlocked)
+        try await store.markRead(10, room: room.id)
+        let original = try await store.reads().first?.2
+        try await store.markRead(10, room: room.id)
+        let duplicate = try await store.reads().first?.2
+        try await store.markRead(11, room: room.id)
+        let newer = try await store.reads().first?.2
+        XCTAssertNotNil(original)
+        XCTAssertEqual(original, duplicate)
+        XCTAssertNotEqual(original, newer)
     }
 }

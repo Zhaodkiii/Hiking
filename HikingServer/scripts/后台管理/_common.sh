@@ -40,7 +40,7 @@ require_prereqs() {
       echo "请先在 backoffice-web 执行 pnpm install --frozen-lockfile" >&2; exit 1;
     }
   fi
-  (cd "$SPARK_ROOT" && "$VENV_PYTHON" manage.py check && "$VENV_PYTHON" manage.py migrate --check) || {
+  (cd "$SPARK_ROOT" && "$VENV_PYTHON" manage.py check && "$VENV_PYTHON" manage.py migrate --check && "$VENV_PYTHON" manage.py check_im_schema) || {
     echo "环境检查失败；如有未应用迁移，请先执行 python manage.py migrate。" >&2; exit 1;
   }
   if [[ "$START_ASYNC" == 1 ]]; then

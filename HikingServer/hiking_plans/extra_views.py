@@ -281,10 +281,13 @@ class Notices(PrivateJSONView):
 
 
 class ReadNotice(PrivateJSONView):
+    @transaction.atomic
     def post(self, request, notice_id):
         mine = PlanNotification.objects.filter(recipient=request.user, uuid=notice_id)
         get_object_or_404(mine)
-        mine.filter(read_at__isnull=True).update(read_at=timezone.now())
+        if mine.filter(read_at__isnull=True).update(read_at=timezone.now()):
+            from map_chat.core import notify_user
+            notify_user(request.user.pk, "services.changed", kind="plan")
         return Response(status=204)
 
 

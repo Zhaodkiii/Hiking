@@ -75,6 +75,8 @@ nonisolated struct TrailTeamAction: Encodable, Sendable {
     var routeVersionId: String?
     var routeRevision: Int?
     var title: String?
+    var expectedMemberRevision: Int?
+    var expectedItineraryRevision: Int?
 }
 
 /// Edits set cleared optional values explicitly; create omits absent fields.
@@ -89,12 +91,18 @@ nonisolated struct TrailTeamForm: Encodable, Equatable, Sendable {
     let maxPeople: Int
     let routeVersionId: String?
 
+    var expectedMemberRevision: Int? = nil
+    var expectedItineraryRevision: Int? = nil
+
     enum Key: String, CodingKey {
+        case expectedMemberRevision, expectedItineraryRevision
         case action, title, destinationId, day, departure, meeting, recruiting, maxPeople, routeVersionId
     }
 
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: Key.self)
+        try values.encodeIfPresent(expectedMemberRevision, forKey: .expectedMemberRevision)
+        try values.encodeIfPresent(expectedItineraryRevision, forKey: .expectedItineraryRevision)
         try values.encodeIfPresent(title, forKey: .title)
         try values.encode(recruiting, forKey: .recruiting)
         try values.encode(maxPeople, forKey: .maxPeople)

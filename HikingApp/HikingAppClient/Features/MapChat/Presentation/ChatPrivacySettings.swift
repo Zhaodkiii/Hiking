@@ -12,13 +12,14 @@ struct ChatPrivacySettings: View {
     @State private var appeal: ChatCase?
     @State private var reason = ""
     @State private var saving = false
+    @State private var removal: ChatRelation?
+    @State private var removalPath = ""
 
     var body: some View {
         Form {
             Section("联系权限") {
                 if let prefs {
                     Toggle("允许陌生人私聊", isOn: flag(prefs, \.allowStrangerDm))
-                    Toggle("允许好友申请", isOn: flag(prefs, \.allowRequests))
                 }
                 Button("清除历史消息中的位置", role: .destructive) {
                     Task {
@@ -35,6 +36,9 @@ struct ChatPrivacySettings: View {
             relations("已屏蔽", blocks, "me/blocks/")
             relations("黑名单", denies, "me/denies/")
             Section("举报与申诉记录") {
+                if !cases.loading && cases.errorMessage == nil && cases.items.isEmpty {
+                    Text("暂无举报与申诉记录").foregroundStyle(.secondary)
+                }
                 ForEach(cases.items) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(ChatDate.display(item.createdAt)).font(.caption).foregroundStyle(.secondary)
@@ -93,6 +97,24 @@ struct ChatPrivacySettings: View {
                 }
             }.disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .confirmationDialog(removalPath == "me/blocks/" ? "解除屏蔽？" : "从黑名单移除？",
+            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+            titleVisibility: .visible, presenting: removal) { item in
+            Button("确认解除", role: .destructive) {
+                let path = removalPath
+                Task {
+                    do {
+                        let _: ChatAck = try await runtime.api.delete(path + item.id + "/")
+                        let list = path == "me/blocks/" ? blocks : denies
+                        await list.load(runtime.api, path)
+                        try await runtime.refreshThreads()
+                    } catch { notice = error.localizedDescription }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { item in
+            Text(removalPath == "me/blocks/" ? "将重新显示「\(item.name)」的可见消息。" : "「\(item.name)」可按当前隐私设置与你联系。")
+        }
         .chatNotice($notice)
     }
 
@@ -114,7 +136,6 @@ struct ChatPrivacySettings: View {
                 do {
                     prefs = try await runtime.api.patch("me/contact-settings/",
                         body: ChatUpdatePrefsBody(allowStrangerDm: changed.allowStrangerDm,
-                                                  allowRequests: changed.allowRequests,
                                                   expectedRevision: current.revision))
                 } catch { notice = error.localizedDescription; await load() }
             }
@@ -123,17 +144,16 @@ struct ChatPrivacySettings: View {
 
     private func relations(_ title: String, _ pages: ChatPages<ChatRelation>, _ path: String) -> some View {
         Section(title) {
+            if !pages.loading && pages.errorMessage == nil && pages.items.isEmpty {
+                Text(title == "黑名单" ? "黑名单为空" : "暂无已屏蔽的用户").foregroundStyle(.secondary)
+            }
             ForEach(pages.items) { item in
                 HStack {
                     Text(item.name)
                     Spacer()
                     Button("解除") {
-                        Task {
-                            do {
-                                let _: ChatAck = try await runtime.api.delete(path + item.id + "/")
-                                await pages.load(runtime.api, path)
-                            } catch { notice = error.localizedDescription }
-                        }
+                        removalPath = path
+                        removal = item
                     }.buttonStyle(.bordered)
                 }
             }

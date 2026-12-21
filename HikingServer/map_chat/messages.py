@@ -29,7 +29,6 @@ from .core import (
     visible_messages,
 )
 from .models import (
-    DmQuota,
     Event,
     Inbox,
     LocationCleanup,
@@ -42,7 +41,8 @@ from .models import (
     TeamPin,
 )
 from .rooms import cursor_args, title
-from .social import reserve, settle
+from .relationships import limits, reserve, settle, unrestricted
+from .journal import collect
 
 
 def sample(value):
@@ -156,6 +156,7 @@ def notify_receipt(message):
         )
 
 
+@collect()
 def publish(message):
     if message.state != "pending":
         return
@@ -173,10 +174,15 @@ def publish(message):
     message.version += 1
     message.publish_seq = emit(room, "message.published", message.uuid, message.version)
     message.save()
-    inbox_for(room, user)
+    if room.destination_id:
+        _, created = Inbox.objects.get_or_create(room=room, user=user, defaults={"folder": "main"})
+        if created:
+            notify_user(user.pk, "inbox.changed", room_id=str(room.uuid))
+    else:
+        inbox_for(room, user)
     if room.pair_id:
         target = other(room.pair, user)
-        stranger = room.pair.friend_state != "friends"
+        stranger = not unrestricted(room.pair) and not limits(room.pair, target)[0].used
         Inbox.objects.get_or_create(
             room=room, user=target, defaults=dict(folder="requests" if stranger else "main", muted=stranger)
         )
@@ -238,7 +244,9 @@ def remove(message, state="withdrawn"):
     )
     if state != "expired" and (message.extension or {}).get("outing"):
         from hiking_plans.models import OutingInvite
-        OutingInvite.objects.filter(uuid=message.uuid, room=message.room, state="pending").update(state="revoked")
+        if OutingInvite.objects.filter(uuid=message.uuid, room=message.room, state="pending").update(state="revoked"):
+            for uid in (message.room.pair.user_low_id, message.room.pair.user_high_id):
+                notify_user(uid, "services.changed", kind="outing")
     message.state = state
     message.removed_at = now()
     message.version += 1
@@ -383,9 +391,10 @@ def receipt(message, user):
             result["state"] = "expired"
         elif visible_messages(message.room, user).filter(pk=message.pk).exists():
             result["message"] = project(message, user)
-    if message.room.pair_id and message.room.pair.friend_state != "friends":
-        q = DmQuota.objects.get(pair=message.room.pair, sender=user)
-        result["remaining"] = 3 - q.used - q.reserved
+    if message.room.pair_id and not unrestricted(message.room.pair):
+        q, reply = limits(message.room.pair, user)
+        if not reply:
+            result["remaining"] = 3 - q.used - q.reserved
     return result
 
 
@@ -551,31 +560,62 @@ def events(room, user, body, revision):
 
 
 def history(room, user, body, revision, anchor=None):
-    rows = visible_messages(room, user)
+    import hashlib
+    import unicodedata
+
+    def normalized(value):
+        return unicodedata.normalize("NFKC", value).casefold()
+
+    rows = visible_messages(room, user).filter(publish_seq__lte=room.last_seq)
+    epoch = room.member.membership_epoch if room.plan_id else 0
+    scope = f"history:{room.uuid}:{revision}:{epoch}"
     base = dict(watermark=str(room.last_seq), visibility_revision=revision)
-    scope = f"history:{room.uuid}:{revision}"
+
+    def coverage(lo, hi):
+        return dict(lo=str(lo), hi=str(hi), reached_start=lo <= 1, reached_end=hi == room.last_seq,
+                    generation_hint=f"scope-{revision}-m{epoch}")
+
     if anchor:
         selected = rows.filter(uuid=anchor).first()
         if not selected:
             fail("MESSAGE_NOT_FOUND", 404)
-        before = list(
-            rows.filter(publish_seq__lt=selected.publish_seq).order_by("-publish_seq")[
-                : body.get("before", 15)
-            ]
-        )
-        after = list(
-            rows.filter(publish_seq__gt=selected.publish_seq).order_by("publish_seq")[: body.get("after", 15)]
-        )
-        items = before[::-1] + [selected] + after
+        left, right = body.get("before", 15), body.get("after", 15)
+        before = list(rows.filter(publish_seq__lt=selected.publish_seq).order_by("-publish_seq")[:left+1])
+        after = list(rows.filter(publish_seq__gt=selected.publish_seq).order_by("publish_seq")[:right+1])
+        items = before[:left][::-1] + [selected] + after[:right]
         _, encode = cursor_args({}, user, scope)
-        return dict(
-            **base,
-            anchor_id=str(anchor),
-            items=project_many(items, user),
-            before_cursor=encode(["before", items[0].publish_seq]) if before else None,
-            after_cursor=encode(["after", items[-1].publish_seq]) if after else None,
-        )
-    cursor, encode = cursor_args(body, user, scope)
+        lo = items[0].publish_seq if len(before) > left else 0
+        hi = items[-1].publish_seq if len(after) > right else room.last_seq
+        return dict(**base, anchor_id=str(anchor), items=project_many(items, user), coverage=coverage(lo, hi),
+                    before_cursor=encode(["before", lo, 0, room.last_seq]) if len(before) > left else None,
+                    after_cursor=encode(["after", hi, 0, room.last_seq]) if len(after) > right else None)
+
+    query = normalized(body.get("q", "").strip())
+    if "q" in body and (not query or len(regex.findall(r"\X", query)) > 64):
+        fail("INVALID_ARGUMENT")
+    if body.get("media_only") and body.get("location_only"):
+        fail("INVALID_ARGUMENT")
+    args = {k: v for k, v in body.items() if k not in ("q", "before_seq", "after_seq", "limit")}
+    if query:
+        args["digest"] = hashlib.sha256(query.encode()).hexdigest()
+    cursor, encode = cursor_args(args, user, scope)
+    lower = int(body.get("after_seq", 0))
+    upper = int(body.get("before_seq", room.last_seq + 1)) - 1
+    if cursor:
+        if "before_seq" in body or "after_seq" in body:
+            fail("INVALID_ARGUMENT")
+        direction, edge, lower, upper = cursor
+    else:
+        direction, edge = "before", upper + 1
+    if not 0 <= lower <= upper <= room.last_seq:
+        fail("INVALID_ARGUMENT")
+    filtered = query or body.get("day") or body.get("media_only") or body.get("location_only") or (
+        body.get("place_id") or body.get("author_scope", "all") != "all")
+    if not filtered and not cursor and "before_seq" not in body and "after_seq" not in body:
+        read = Inbox.objects.filter(room=room, user=user).values_list("last_read_seq", flat=True).first() or 0
+        unread = rows.exclude(author__user=user).filter(publish_seq__gt=read)
+        first = unread.order_by("publish_seq").values_list("uuid", flat=True).first()
+        base.update(first_unread_id=str(first) if first else None, unread_count=unread.count())
     if body.get("day"):
         d = date.fromisoformat(body["day"])
         start = datetime(d.year, d.month, d.day, tzinfo=ZoneInfo(room.timezone))
@@ -588,22 +628,38 @@ def history(room, user, body, revision, anchor=None):
         rows = rows.filter(author__user=user)
     if body.get("author_scope") == "replies":
         rows = rows.filter(reply_to__author__user=user)
-    direction, seq = cursor or ["before", room.last_seq + 1]
     forward = direction == "after"
-    rows = (
-        rows.filter(publish_seq__gt=seq).order_by("publish_seq")
-        if forward
-        else rows.filter(publish_seq__lt=seq).order_by("-publish_seq")
-    )
+    rows = rows.filter(publish_seq__gt=lower, publish_seq__lte=upper)
+    rows = (rows.filter(publish_seq__gt=edge).order_by("publish_seq") if forward
+            else rows.filter(publish_seq__lt=edge).order_by("-publish_seq"))
     limit = body.get("limit", 30)
-    items = list(rows[: limit + 1])
-    more = encode([direction, items[limit - 1].publish_seq]) if len(items) > limit else None
-    return dict(
-        **base,
-        items=project_many(items[:limit] if forward else items[:limit][::-1], user),
-        next_cursor=more,
-        server_time=now(),
-    )
+    if body.get("location_only"):
+        rows = rows.filter(Q(pk__in=MessageLocation.objects.filter(state="attached").values("message_id")) |
+                           Q(pk__in=TeamPin.objects.filter(removed_at=None).values("message_id")))
+    if query or body.get("location_only"):
+        # Stream visible candidate keys. Avoid loading profiles and signed avatars for nonmatches.
+        matches = []
+        for pk, text in rows.values_list("pk", "body").iterator(chunk_size=128):
+            if query and query not in normalized(text or ""):
+                continue
+            if body.get("location_only"):
+                candidate = rows.filter(pk=pk).first()
+                if candidate is None:
+                    continue
+                value = project(candidate, user)
+                if "pin" not in value and "location" not in value:
+                    continue
+            matches.append(pk)
+            if len(matches) > limit:
+                break
+        rows = rows.filter(pk__in=matches)
+    items = list(rows[:limit + 1])
+    more = encode([direction, items[limit - 1].publish_seq, lower, upper]) if len(items) > limit else None
+    items = items[:limit] if forward else items[:limit][::-1]
+    lo = edge + 1 if forward else (items[0].publish_seq if more else lower + 1)
+    hi = (items[-1].publish_seq if more else upper) if forward else edge - 1
+    return dict(**base, items=project_many(items, user), next_cursor=more, server_time=now(),
+                coverage=None if filtered or (lo > hi and hi != 0) else coverage(min(lo, hi), hi))
 
 
 def candidates(user, room_id, cutoff):
@@ -657,12 +713,12 @@ def handle(op, request, body, **kwargs):
     user = request.user
     if op in {"cleanupPreview", "cleanupStatus", "startCleanup"}:
         return cleanup(op, user, body, **kwargs)
-    room = get_room(user, kwargs["room_id"], write=op in {"react", "unreact"}, lock=request.method != "GET")
+    room = get_room(user, kwargs["room_id"], write=op in {"react", "unreact"}, lock=request.method != "GET" and op != "searchMessages")
     if op == "send":
         return send(request, body, room)
     if op == "events":
         return events(room, user, body, prefs(user).visibility_revision)
-    if op in {"history", "messageContext"}:
+    if op in {"history", "messageContext", "searchMessages"}:
         return history(room, user, body, prefs(user).visibility_revision, kwargs.get("message_id"))
     if op == "lookupReceipt":
         msg = Message.objects.filter(
@@ -688,7 +744,7 @@ def handle(op, request, body, **kwargs):
     if not msg:
         fail("MESSAGE_NOT_FOUND", 404)
     if kwargs["key"] not in {"heart", "like", "thanks"} or (
-        room.pair_id and room.pair.friend_state != "friends"
+        room.pair_id and not unrestricted(room.pair)
     ):
         fail("REACTION_DISABLED", 403)
     fields = dict(user=user, message=msg, reaction_key=kwargs["key"])

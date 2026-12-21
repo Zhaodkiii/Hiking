@@ -50,14 +50,14 @@ struct HikingChatConversation: View {
 
     func appear(_ page: UUID) { visiblePages.insert(page) }
 
-    func disappear(_ page: UUID, runtime: ChatRuntime, roomID: String) {
+    func disappear(_ page: UUID, runtime: ChatRuntime, roomID: String, covered: Bool = false) {
         visiblePages.remove(page)
         guard !managedByRecording, !viewingImage, visiblePages.isEmpty else { return }
         Task { @MainActor in
             await Task.yield()
             guard visiblePages.isEmpty else { return }
             sharing.stop()
-            if runtime.activeRoom?.id == roomID { runtime.close() }
+            if !covered && runtime.activeRoom?.id == roomID { runtime.close() }
         }
     }
 }
@@ -106,8 +106,9 @@ struct ConversationPage: View {
     @State private var history: ChatArchiveTarget?
     @State private var direct: ChatRoom?
     @State private var directTarget: OutingPerson?
-    @State private var pendingDirect: ChatRoom?
-    @State private var reloadAfterCard = false
+    @State private var sourceRoom: ChatRoom?
+    @State private var details: ChatRoom?
+    @State private var requestedMap = false
     @State private var notice: String?
     @State private var jump = 0
     @State private var firstUnread: String?
@@ -153,6 +154,18 @@ struct ConversationPage: View {
         .onChange(of: direct?.id) { old, new in
             if old != nil && new == nil { directTarget = nil; attempt = UUID() }
         }
+        .navigationDestination(item: $member) { person in
+            if let room = sourceRoom {
+                ChatProfilePage(room: room, author: person, selectRoute: selectRoute, onBlocked: {
+                    reply.wrappedValue = nil
+                    if runtime.activeRoom?.id == roomID { runtime.close() }
+                })
+            }
+        }
+        .navigationDestination(item: $details) { room in
+            ChatRoomDetails(room: room, initial: destination, selectRoute: selectRoute,
+                            showMap: { requestedMap = true })
+        }
         .task(id: attempt) { await load() }
         .task(id: phase) {
             guard phase == .active else { return }
@@ -165,8 +178,15 @@ struct ConversationPage: View {
                 try? await Task.sleep(for: .seconds(45))
             }
         }
-        .onAppear { visible = true; session.appear(pageID) }
-        .onDisappear { visible = false; session.disappear(pageID, runtime: runtime, roomID: roomID) }
+        .onAppear {
+            visible = true
+            session.appear(pageID)
+            if requestedMap { requestedMap = false; switchPage() }
+        }
+        .onDisappear {
+            visible = false
+            session.disappear(pageID, runtime: runtime, roomID: roomID, covered: member != nil || details != nil)
+        }
         .onChange(of: runtime.activeRoom?.id) { _, id in
             if id != roomID { sharing.stop() }
         }
@@ -191,13 +211,18 @@ struct ConversationPage: View {
             try Task.checkCancellation()
             guard let room = runtime.activeRoom, room.id == roomID else { throw ChatFailure.stale }
 
+            sourceRoom = room
             firstUnread = nil
             if let thread = runtime.threads.first(where: { $0.id == roomID }), thread.unread > 0 {
-                firstUnread = runtime.messages.first {
+                firstUnread = thread.firstUnreadId ?? runtime.messages.first {
                     (Int64($0.publishSeq) ?? 0) > (Int64(thread.lastReadSeq) ?? 0) && !$0.mine
                 }?.id
+                if !map, invitationID == nil, let firstUnread,
+                   !runtime.messages.contains(where: { $0.id == firstUnread }) {
+                    history = ChatArchiveTarget(anchor: firstUnread)
+                }
             }
-        } catch { failure = error.localizedDescription }
+        } catch { failure = runtime.offline ? "联网后可继续查看" : error.localizedDescription }
         loading = false
     }
 
@@ -225,31 +250,27 @@ struct ConversationPage: View {
                 if !runtime.connected {
                     connectionWarning
                 }
-                if let peer = room.peer, let left = peer.remaining {
-                    Button {
-                        member = peer.author
-                    } label: {
-                        HStack {
-                            Text("陌生人 · 还可发送 \(left) 条")
-                            Spacer()
-                            Text("加为好友").bold()
-                        }.font(.subheadline).padding(10).background(.tint.opacity(0.09))
-                    }
+                if let peer = room.peer, let left = peer.remaining, left > 0, room.chatAllowsSend {
+                    Text("对方回复前还可发送 \(left) 条消息")
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        .padding(.vertical, 8).background(Color.blue.opacity(0.06))
+                } else if room.peer?.chatMode == "reply_available" && room.chatAllowsSend {
+                    Text("回复后，双方可继续聊天").font(.footnote).foregroundStyle(.secondary).padding(8)
                 }
                 if room.type == "direct" {
                     OutingChatHeader(model: pair, focus: invitationID)
                 }
                 ChatTimelineView(room: room, firstUnread: firstUnread, focus: invitationID, session: session, visible: visible, jump: jump,
-                                 canMarkRead: !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
+                                 canMarkRead: visible && details == nil && !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
                                      member == nil && report == nil && history == nil,
                                  inspect: { member = $0 }, reply: { reply.wrappedValue = $0 }, report: { report = $0 },
                                  context: { history = .init(anchor: $0) })
                 .environment(pair)
                 .environment(\.chatImageRecording, recording)
                 .environment(\.chatImageSharing, sharing)
-                if room.type == "direct", room.chatAllowsSend, let target = pair.invitable {
+                if room.type == "direct", room.chatAllowsSend, room.peer?.canInvite != false, let target = pair.invitable {
                     VStack(spacing: 5) {
-                        Text("发送即表示你同意组队").font(.caption).foregroundStyle(.secondary)
+                        Text("发送即表示你同意两人同行").font(.caption).foregroundStyle(.secondary)
                         Button { pair.act("invite", id: target.id, revision: target.revision, runtime: runtime) } label: {
                             Label("邀请同行", systemImage: "person.2")
                         }.buttonStyle(OutingButton()).disabled(pair.busy)
@@ -259,8 +280,8 @@ struct ConversationPage: View {
                     ChatComposer(room: room, sharing: sharing, reply: reply, mention: $mention) { jump += 1 }
                 } else {
                     VStack {
-                        if let peer = room.peer, peer.remaining == 0, !room.capabilities.contains("muted") {
-                            Button("已用完陌生人额度，申请加好友") { member = peer.author }
+                        if let peer = room.peer, peer.chatMode == "waiting", !room.capabilities.contains("muted") {
+                            Text("等待对方回复后可继续聊天")
                         } else {
                             Text(room.chatRestriction)
                         }
@@ -271,7 +292,9 @@ struct ConversationPage: View {
             }
         }
         .task(id: room.type == "direct" ? "\(phase)-\(runtime.messages.filter { $0.outing == true }.map { $0.id + String($0.version) })" : "") {
-            guard room.type == "direct", phase == .active else { return }
+            guard room.type == "direct", phase == .active,
+                  outing != nil || invitationID != nil || room.peer?.canInvite == true ||
+                    runtime.messages.contains(where: { $0.outing == true }) else { return }
             await pair.refresh(room: room.id, target: outing?.id, runtime: runtime)
         }
         .onChange(of: pair.sentID) { jump += 1 }
@@ -286,21 +309,28 @@ struct ConversationPage: View {
         .toolbar {
             if !map || room.type == "direct" {
                 ToolbarItem(placement: .principal) {
-                    if pushed {
-                        Text(room.title + (room.type == "destination" ? "现场群聊" : "队伍群聊"))
-                            .font(.headline).lineLimit(1)
-                    } else {
-                        Button {
-                            if room.type == "direct" { member = room.peer?.author }
-                            else { switchPage() }
-                        } label: {
+                    Button {
+                        sourceRoom = room
+                        if room.type == "direct" { member = room.peer?.author }
+                        else { details = room }
+                    } label: {
+                        HStack(spacing: 7) {
+                            if let peer = room.peer {
+                                ChatPortrait(name: peer.author.name, url: peer.author.avatarUrl, size: 32)
+                            }
                             VStack(spacing: 1) {
                                 Text(room.title).font(.headline)
                                 Text(subtitle(room)).font(.caption).foregroundStyle(.secondary)
                             }.lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(room.type == "direct" ? "chat.profile" : "chat.toggleMap")
+                        }.frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                    .accessibilityHint(room.type == "direct" ? "查看个人主页" : "查看群详情")
+                    .accessibilityIdentifier(room.type == "direct" ? "chat.profile" : "chat.details")
+                }
+                if room.type != "direct" && room.state == "open" {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("进入现场地图", systemImage: "map", action: switchPage)
+                            .accessibilityIdentifier("chat.toggleMap")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -308,22 +338,7 @@ struct ConversationPage: View {
                 }
             }
         }
-        .sheet(item: $member, onDismiss: {
-            // Wait for the sheet transition to finish before pushing the private conversation.
-            defer { pendingDirect = nil; reloadAfterCard = false }
-            guard runtime.activeRoom?.id == roomID else { return }
-            if reloadAfterCard {
-                reply.wrappedValue = nil
-                runtime.close()
-                loading = true
-                attempt = UUID()
-            } else if let target = pendingDirect, target.type == "direct", target.id != roomID {
-                openDirect(target)
-            }
-        }) { author in
-            ChatMemberCard(room: room, author: author, onDirect: { pendingDirect = $0 },
-                           onBlocked: { reloadAfterCard = true })
-        }
+        .onChange(of: room) { sourceRoom = room }
         .sheet(item: $report) { ChatReportView(message: $0) }
         .sheet(item: $history) { ChatArchive(room: room, anchor: $0.anchor)
             .environment(\.chatImageRecording, recording)
@@ -338,7 +353,7 @@ struct ConversationPage: View {
     }
 
     private var connectionWarning: some View {
-        Label("实时连接恢复中", systemImage: "wifi.exclamationmark")
+        Label(runtime.offline ? "当前离线，仅显示本机已有消息" : "实时连接恢复中", systemImage: "wifi.exclamationmark")
             .font(.caption).foregroundStyle(ChatConversationPalette.muted)
             .padding(5).background(ChatConversationPalette.paper, in: .capsule)
     }
@@ -346,7 +361,7 @@ struct ConversationPage: View {
     @ViewBuilder private func moreActions(_ room: ChatRoom) -> some View {
         Button("聊天记录", systemImage: "clock") { history = .init(anchor: nil) }
         if let peer = room.peer {
-            Button("查看资料", systemImage: "person") { member = peer.author }
+            Button("查看个人主页", systemImage: "person") { member = peer.author }
         }
         if let team = room.team {
             Menu("队员") {
@@ -361,8 +376,8 @@ struct ConversationPage: View {
 
     private func subtitle(_ room: ChatRoom) -> String {
         if let team = room.team { return "队伍群聊 · \(team.members.count) 人" }
-        if let peer = room.peer { return peer.relationship == "friend" ? "私聊 · 好友" : "私聊 · 陌生人" }
-        return "地点群聊 · 进入地图"
+        if let peer = room.peer { return peer.isMutual ? "互相关注" : peer.hasDialogue ? "私聊" : "陌生人" }
+        return "地点群聊"
     }
 
     private func openDirect(_ target: ChatRoom) {
@@ -401,8 +416,12 @@ struct ConversationPage: View {
     private func follow(_ value: Bool) {
         Task {
             do {
-                let _: ChatThread = try await runtime.api.patch("rooms/\(roomID)/me/", body: ChatSetThreadBody(followed: value))
+                let _: ChatThread = try await runtime.api.patch("rooms/\(roomID)/me/", body: ChatSetThreadBody(
+                    followed: value, expectedRevision: runtime.threads.first { $0.id == roomID }?.revision))
                 try await runtime.refreshThreads()
+            } catch DestinationAPIError.http(409, _) {
+                try? await runtime.refreshThreads()
+                notice = "关注状态已更新，请确认后重试。"
             } catch { notice = error.localizedDescription }
         }
     }
@@ -421,6 +440,13 @@ private struct ChatTimelineView: View {
     let report: (ChatMessage) -> Void
     let context: (String) -> Void
     @Environment(ChatRuntime.self) private var runtime
+    // Geometry is sampled without publishing scroll events to the conversation.
+    @MainActor private final class VisibleRows {
+        var frames: [String: CGRect] = [:]
+        var height: CGFloat = 0
+        var restoring: (id: String, offset: CGFloat)?
+    }
+    @State private var viewport = VisibleRows()
     @State private var atBottom = false
     @State private var initial = true
     @State private var notice: String?
@@ -437,21 +463,38 @@ private struct ChatTimelineView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if runtime.hasEarlier {
+                    if runtime.hasEarlier && runtime.offline && !runtime.hasLocalHistory {
+                        Text("更早的消息需要联网加载").font(.footnote).foregroundStyle(.secondary)
+                    } else if runtime.hasEarlier {
                         Button("加载更早消息") { earlier(proxy) }.disabled(loading)
                             .font(.footnote).padding(.bottom, 12)
                     }
                     let list = runtime.messages
                     ForEach(list.enumerated(), id: \.element.id) { index, message in
                         timelineRow(message, previous: index == 0 ? nil : list[index - 1])
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
+                                viewport.frames[message.id] = frame
+                                if viewport.restoring?.id == message.id { correctOffset(proxy) }
+                            }
+                            .onDisappear { viewport.frames.removeValue(forKey: message.id) }
                             .id(message.id)
                     }
                     Color.clear.frame(height: 2).id("latest")
                         .onScrollVisibilityChange(threshold: 0.5) { atBottom = $0 }
                 }
-                .padding(18)
+                .scrollTargetLayout()
+                .padding(.horizontal, 14).padding(.vertical, 12)
             }
-            .background(room.type == "destination" ? Color(uiColor: .systemBackground) : ChatConversationPalette.canvas)
+            .background(Color(uiColor: .systemBackground))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                viewport.height = height
+                correctOffset(proxy)
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { viewport.restoring = nil }
+                if phase == .idle && visible && !initial { savePosition() }
+            }
+            .onDisappear { if !initial { savePosition() } }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
@@ -491,7 +534,18 @@ private struct ChatTimelineView: View {
                 guard session.focusMessage?.roomId != room.id else { return }
                 if initial, let focus, runtime.messages.contains(where: { $0.id == focus }) {
                     proxy.scrollTo(focus, anchor: .center)
-                } else if initial, let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }
+                } else if initial, let firstUnread, runtime.messages.contains(where: { $0.id == firstUnread }) {
+                    proxy.scrollTo(firstUnread, anchor: .top)
+                } else if initial && firstUnread == nil, let top = runtime.anchor(for: room.id) {
+                    if runtime.messages.contains(where: { $0.id == top }) {
+                        viewport.restoring = (top, CGFloat(runtime.anchorOffset(for: room.id)))
+                        proxy.scrollTo(top, anchor: .top)
+                        await Task.yield()
+                        correctOffset(proxy)
+                    } else {
+                        context(top)
+                    }
+                }
                 initial = false
             }
             .onChange(of: jump) { proxy.scrollTo("latest", anchor: .bottom) }
@@ -520,6 +574,26 @@ private struct ChatTimelineView: View {
         }.chatNotice($notice)
     }
 
+    private func correctOffset(_ proxy: ScrollViewProxy) {
+        guard let target = viewport.restoring, let frame = viewport.frames[target.id], viewport.height > 0,
+              frame.height > 0 else { return }
+        viewport.restoring = nil
+        let space = viewport.height - frame.height
+        guard abs(space) > 1, target.offset.isFinite else { return }
+        let fraction = max(-1, min(1, target.offset / space))
+        proxy.scrollTo(target.id, anchor: UnitPoint(x: 0, y: fraction))
+    }
+
+    private func savePosition() {
+        if atBottom {
+            runtime.saveAnchor(room: room.id, messageID: nil)
+            return
+        }
+        let frames = viewport.frames.filter { $0.value.maxY > 0 && $0.value.minY < viewport.height }
+        guard let row = frames.min(by: { abs($0.value.minY) < abs($1.value.minY) }) else { return }
+        runtime.saveAnchor(room: room.id, messageID: row.key, offset: Double(row.value.minY))
+    }
+
     private func timelineRow(_ message: ChatMessage, previous: ChatMessage?) -> some View {
         let compact = previous.map { grouped($0, message) } ?? false
         return VStack(spacing: 0) {
@@ -531,13 +605,15 @@ private struct ChatTimelineView: View {
                     .padding(.top, previous == nil ? 0 : 16)
             }
             if message.id == firstUnread {
-                Text("以下为未读消息").font(.caption)
-                    .foregroundStyle(ChatConversationPalette.muted)
-                    .padding(.top, 10)
+                HStack {
+                    Rectangle().frame(height: 0.5)
+                    Text("以下是新消息").font(.caption).fixedSize()
+                    Rectangle().frame(height: 0.5)
+                }.foregroundStyle(.blue).padding(.vertical, 10)
             }
             ChatBubble(room: room, message: message, grouped: compact,
                        inspect: inspect, reply: reply, report: report, context: context)
-                .padding(.top, message.mine || compact ? 12 : 16)
+                .padding(.top, compact ? 4 : 12)
                 .background(highlighted == message.id ? Color.accentColor.opacity(0.15) : Color.clear,
                             in: .rect(cornerRadius: 16))
         }
@@ -547,7 +623,7 @@ private struct ChatTimelineView: View {
         guard let date = ChatDate.parse(message.publishedAt) else { return nil }
         let calendar = Calendar.current
         if let previous, let last = ChatDate.parse(previous.publishedAt),
-           calendar.isDate(last, inSameDayAs: date), date.timeIntervalSince(last) <= 300 {
+           calendar.isDate(last, inSameDayAs: date), date.timeIntervalSince(last) < 300 {
             return nil
         }
         let prefix: String
@@ -559,10 +635,12 @@ private struct ChatTimelineView: View {
     }
 
     private func grouped(_ previous: ChatMessage, _ next: ChatMessage) -> Bool {
-        guard previous.author?.id == next.author?.id, previous.identity == next.identity,
+        guard let author = previous.author, author.id == next.author?.id, previous.mine == next.mine,
+              !["revoked", "withdrawn", "system"].contains(previous.kind),
+              !["revoked", "withdrawn", "system"].contains(next.kind), previous.identity == next.identity,
               firstUnread != next.id, let a = ChatDate.parse(previous.publishedAt),
               let b = ChatDate.parse(next.publishedAt) else { return false }
-        return Calendar.current.isDate(a, inSameDayAs: b) && abs(b.timeIntervalSince(a)) < 180
+        return Calendar.current.isDate(a, inSameDayAs: b) && abs(b.timeIntervalSince(a)) <= 120
     }
 
     private func earlier(_ proxy: ScrollViewProxy) {
@@ -575,5 +653,276 @@ private struct ChatTimelineView: View {
                 if let anchor { proxy.scrollTo(anchor, anchor: .top) }
             } catch { notice = error.localizedDescription }
         }
+    }
+}
+
+struct ChatRoomDetails: View {
+    let room: ChatRoom
+    let initial: HikingDestination?
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
+    let showMap: () -> Void
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.dismiss) private var dismiss
+    @State private var destination: HikingDestination?
+    @State private var team = TrailTeamSession()
+    @State private var panel: TeamPanel?
+    @State private var people: [ChatAvatar] = []
+    @State private var serverOffset = 0.0
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var history = false
+    @State private var notice: String?
+    @State private var route: HikingPublishedRoute?
+    @State private var threadUpdate: ChatThread?
+    @State private var available = true
+    private var thread: ChatThread? {
+        threadUpdate ?? runtime.threads.first { $0.id == room.id }
+    }
+    private var isPlace: Bool { room.type == "destination" }
+    private var active: Bool { room.state == "open" && available }
+
+    var body: some View {
+        List {
+            header.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            if let route, let shape = route.geometry, shape.hasValidReferenceGeometry, !isPlace && active {
+                TeamRouteMap(lines: HikingCoordinates.project(shape.lines))
+                    .id(route.versionId).frame(height: 182).allowsHitTesting(false)
+                    .overlay(alignment: .topLeading) {
+                        Label(route.title + " · " + RecordingRouteDistance.text(route.distanceM),
+                              systemImage: "figure.hiking")
+                            .font(.subheadline.bold()).lineLimit(2).padding(9)
+                            .background(.regularMaterial, in: .capsule).padding(10)
+                    }
+                    .listRowInsets(EdgeInsets())
+            }
+            Section {
+                if let place = destination ?? initial, isPlace {
+                    NavigationLink {
+                        HikingDestinationDetailView(api: runtime.destinationAPI, initial: place, selectRoute: selectRoute)
+                    } label: { Label("地点主页", systemImage: "house") }
+                }
+                if !isPlace && active {
+                    Button("队伍群聊", systemImage: "bubble.left.and.bubble.right") { dismiss() }
+                }
+                if active {
+                    Button(isPlace ? "现场地图" : "队伍地图", systemImage: "map") { showMap(); dismiss() }
+                }
+                Button("查找聊天记录", systemImage: "magnifyingglass") { history = true }
+            }.foregroundStyle(.primary)
+            if let failure {
+                Button(failure + " · 重新加载") { Task { await load() } }
+            }
+            if active, let info = room.team {
+                teamSection(info)
+            }
+            if active && isPlace && !people.isEmpty {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    let members = people.filter {
+                        (ChatDate.parse($0.expiresAt) ?? .distantPast) > timeline.date.addingTimeInterval(serverOffset)
+                    }.map(\.author)
+                    if !members.isEmpty {
+                        VStack(alignment: .leading) {
+                            Text("现场徒友 \(members.count)").font(.headline)
+                            portraits(members)
+                        }
+                    }
+                }
+            }
+            if let thread, active {
+                Section {
+                    NavigationLink("会话存储空间") { ChatStoragePanel(room: room.id) }
+                    Toggle("置顶聊天", isOn: Binding(get: { thread.pinned }, set: { update(.init(pinned: $0)) }))
+                    Toggle("消息免打扰", isOn: Binding(get: { thread.muted }, set: { update(.init(muted: $0)) }))
+                }.disabled(busy)
+            }
+        }
+        .navigationTitle(isPlace ? "地点群详情" : "队伍详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(HikingDiscoveryStyle.forest)
+        .task { await load() }
+        .task(id: team.team?.routeVersionId ?? room.team?.routeVersionId) {
+            guard let id = team.team?.routeVersionId ?? room.team?.routeVersionId, active else { return }
+            if route?.versionId == id { return }
+            route = nil
+            if let value = try? await runtime.destinationAPI.routeVersion(id),
+               !Task.isCancelled, value.versionId == id, value.demo != true {
+                route = value
+            }
+        }
+        .task(id: panel) { if panel != nil { await team.run() } }
+        .sheet(isPresented: $history) { ChatArchive(room: room, anchor: nil) }
+        .sheet(item: $panel, onDismiss: { Task { await load() } }) { page in
+            TeamPanelView(panel: page, team: team, enter: { id in
+                let info = try await team.fetch(planID: id)
+                team.enter(info)
+            }, focus: { _ in }, follow: { _ in }, recordingMode: false)
+        }
+        .chatNotice($notice)
+    }
+
+    @ViewBuilder private var header: some View {
+        if isPlace {
+            ZStack(alignment: .bottomLeading) {
+                Color.green.opacity(0.3)
+                cover
+                LinearGradient(colors: [.clear, .black.opacity(0.76)], startPoint: .top, endPoint: .bottom)
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(room.title).font(.title.bold())
+                        if let summary = (destination ?? initial)?.summary {
+                            Text(summary).font(.footnote).lineLimit(2)
+                        }
+                    }.foregroundStyle(.white)
+                    Spacer()
+                    if active {
+                        let followed = thread?.followed == true
+                        Button(followed ? "已关注" : "＋ 关注地点", action: { update(.init(followed: !followed)) })
+                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(busy)
+                    }
+                }.padding()
+            }.frame(minHeight: 208).clipped()
+        } else {
+            VStack(spacing: 8) {
+                cover.frame(width: 104, height: 104).clipShape(Circle())
+                Text(room.title).font(.title2.bold())
+                if active, let details = team.team {
+                    Text("\(details.members.count)/\(details.maxPeople) 人").foregroundStyle(.secondary)
+                }
+                if !active { Text("行程已结束，可回看聊天记录。").foregroundStyle(.secondary) }
+            }.frame(maxWidth: .infinity).padding()
+        }
+    }
+
+    private var cover: some View {
+        Color.clear.overlay {
+            AsyncImage(url: thread?.coverUrl.flatMap(URL.init(string:))) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Image("TrailSky").resizable().scaledToFill()
+            }
+        }.clipped()
+    }
+
+    @ViewBuilder private func teamSection(_ info: ChatPlanInfo) -> some View {
+        if let value = team.team {
+            Section {
+                if let title = value.routeTitle, value.routeVersionId != nil {
+                    Button(title, systemImage: "point.topleft.down.to.point.bottomright.curvepath") { panel = .route }
+                }
+                if let day = value.day { LabeledContent("出发日期", value: day) }
+                if let time = value.departure { LabeledContent("出发时间", value: String(time.prefix(5))) }
+                if let meeting = value.meeting, !meeting.isEmpty { LabeledContent("集合点", value: meeting) }
+            }
+        }
+        if !info.members.isEmpty {
+            Section {
+                NavigationLink {
+                    ChatMemberDirectory(room: room, members: info.members, details: team.team, selectRoute: selectRoute)
+                } label: { Text("队伍成员 · \(info.members.count)") }
+                portraits(info.members)
+            }
+        }
+        if let value = team.team {
+            Section {
+                if value.isLeader {
+                    Button("邀请队友", systemImage: "person.badge.plus") { panel = .invite }
+                }
+                Button(value.isLeader ? "队伍管理" : "队伍设置与退出", systemImage: "gearshape") { panel = .details }
+            } footer: {
+                Text("在记录页进入本队可开启队内位置共享，仅队员可见。")
+            }
+        }
+    }
+
+    private func portraits(_ members: [ChatAuthor]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 12) {
+                ForEach(members) { member in
+                    NavigationLink {
+                        ChatProfilePage(room: room, author: member, selectRoute: selectRoute)
+                    } label: {
+                        VStack {
+                            ChatPortrait(name: member.name, url: member.avatarUrl, size: 50)
+                            Text(member.name).font(.caption).lineLimit(1).frame(width: 54)
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+        }.scrollIndicators(.hidden)
+    }
+
+    private func load() async {
+        failure = nil
+        do {
+            if let id = room.destinationId {
+                if initial == nil && destination == nil { destination = try await runtime.destinationAPI.destination(id) }
+                if active && room.capabilities.contains("avatar") {
+                    people = []
+                    let service = LocationSharingService()
+                    await service.monitorAvatars(api: runtime.api, roomID: room.id) { page in
+                        guard let date = ChatDate.parse(page.serverTime) else { people = []; return }
+                        serverOffset = date.timeIntervalSinceNow
+                        people = page.items
+                    } failed: { _ in people = [] }
+                }
+            } else if let info = room.team, info.teamKind == "trail" && room.state == "open" {
+                team.bind(runtime, recording: false)
+                let data = try await team.fetch(planID: info.planId)
+                guard data.roomId == room.id else { throw ChatFailure.stale }
+                try Task.checkCancellation()
+                team.enter(data)
+                available = true
+            }
+        } catch {
+            if !Task.isCancelled {
+                if room.team != nil { available = false; team.close() }
+                failure = error.localizedDescription
+            }
+        }
+    }
+
+    private func update(_ body: ChatSetThreadBody) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                var change = body
+                change.expectedRevision = thread?.revision
+                threadUpdate = try await runtime.api.patch("rooms/\(room.id)/me/", body: change)
+                try await runtime.refreshThreads()
+                threadUpdate = nil
+            } catch DestinationAPIError.http(409, _) {
+                threadUpdate = nil
+                try? await runtime.refreshThreads()
+                notice = "会话设置已更新，请确认后重试。"
+            } catch { notice = error.localizedDescription }
+        }
+    }
+}
+
+private struct ChatMemberDirectory: View {
+    let room: ChatRoom
+    let members: [ChatAuthor]
+    let details: TrailTeam?
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
+    @State private var query = ""
+    var body: some View {
+        List(members.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { member in
+            NavigationLink {
+                ChatProfilePage(room: room, author: member, selectRoute: selectRoute)
+            } label: {
+                HStack {
+                    ChatPortrait(name: member.name, url: member.avatarUrl, size: 46)
+                    Text(member.name)
+                    if let info = details?.members.first(where: { $0.id == member.id }), info.role == "leader" {
+                        Text("队长").font(.caption).foregroundStyle(.green).padding(5).background(.green.opacity(0.12), in: Capsule())
+                    }
+                    if details?.myId == member.id { Text("我").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .navigationTitle("队伍成员")
+        .searchable(text: $query, prompt: "搜索成员")
     }
 }

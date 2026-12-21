@@ -143,15 +143,9 @@ private struct RecordingLiveHost: ViewModifier {
                 })
                 .onReceive(live.selection.$selection) { if $0.isEmpty { live.showingPeople = false } }
             }
-            .sheet(item: $live.member, onDismiss: {
-                live.privateRoom = live.pendingPrivateRoom
-                live.pendingPrivateRoom = nil
-            }) { author in
+            .navigationDestination(item: $live.member) { author in
                 if let room = live.room {
-                    ChatMemberCard(room: room, author: author, onDirect: {
-                        live.sharing.stop()
-                        live.pendingPrivateRoom = $0
-                    }, onBlocked: { live.leave() })
+                    ChatProfilePage(room: room, author: author, onBlocked: { live.leave() })
                 }
             }
             .navigationDestination(item: $live.privateRoom) { target in

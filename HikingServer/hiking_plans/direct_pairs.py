@@ -105,7 +105,8 @@ def update(item, state):
 
 def expire_pending(query):
     pending = query.filter(state="pending")
-    pending.filter(room=None).update(state="expired")
+    for item in pending.filter(room=None).select_for_update().order_by("pk"):
+        update(item,"expired")
     for item in pending.exclude(room=None).select_for_update().order_by("room_id", "pk"):
         update(item, "expired")
 

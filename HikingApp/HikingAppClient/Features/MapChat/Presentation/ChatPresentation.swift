@@ -31,7 +31,7 @@ struct ChatPortrait: View {
     let name: String
     var url: String?
     var size: CGFloat = 38
-    var live = false
+    var live = true
 
     // Use the whole display name so common initials such as 小 and 阿
     // still get distinguishable fallback portraits when avatars are private.
@@ -49,11 +49,11 @@ struct ChatPortrait: View {
         ZStack {
             if live {
                 Circle().fill(fallback.gradient)
-                Text(name.prefix(1)).font(.system(size: size * 0.46, weight: .semibold))
+                Text(name.suffix(1)).font(.system(size: size * 0.46, weight: .semibold))
                     .foregroundStyle(.white)
             } else {
                 Circle().fill(.teal.opacity(0.15))
-                Text(name.prefix(1)).font(.headline).foregroundStyle(.teal)
+                Text(name.suffix(1)).font(.headline).foregroundStyle(.teal)
             }
             AvatarPhoto(url: url)
         }
@@ -125,8 +125,11 @@ extension ChatRoom {
         guard state == "open", capabilities.contains("send"), !capabilities.contains("muted") else { return false }
         if type != "direct" { return true }
         guard let peer, peer.canSend else { return false }
-        if peer.relationship == "friend" { return true }
-        return (peer.remaining ?? 0) > 0
+        switch peer.chatMode {
+        case "mutual", "replied", "reply_available": return true
+        case "limited": return (peer.remaining ?? 0) > 0
+        default: return false
+        }
     }
 
     var chatRestriction: String {
@@ -139,7 +142,7 @@ extension ChatRoom {
         }
     }
 
-    var chatIsStranger: Bool { type == "direct" && peer?.relationship != "friend" }
+    var chatIsStranger: Bool { type == "direct" && peer?.foldMedia != false }
     var chatAllowsReaction: Bool { chatAllowsSend && !chatIsStranger && capabilities.contains("react") }
 
     var chatHasPinTool: Bool {
@@ -149,7 +152,7 @@ extension ChatRoom {
 
 extension ChatThread {
     func matches(_ category: String, search: String) -> Bool {
-        folder == "main" && (category == "all" || type == category) &&
+        folder == "main" && (category == "all" || type == category || (category == "unread" && unread > 0)) &&
             (search.isEmpty || title.localizedStandardContains(search))
     }
 }

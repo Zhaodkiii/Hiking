@@ -55,8 +55,10 @@ def flush_events():
 
 @app.task(ignore_result=True)
 def maintain():
+    from .journal import prune
     from .trail import expire_teams
     expire_teams()
+    prune(now())
     stamp = now()
     for pk in LocationCleanup.objects.filter(state="pending").values_list("pk", flat=True)[:30]:
         cleanup_locations(pk)

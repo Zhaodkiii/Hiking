@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.cache import caches
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.urls import path
 from django.utils.timezone import now
 from jsonschema import Draft202012Validator, FormatChecker
@@ -88,6 +88,12 @@ def parse(request, definition, params):
 
 
 def dispatch_operation(op, request, body, **params):
+    if op == "syncInbox":
+        from .inbox_sync import sync
+        return sync(request, body)
+    if op == "inboxServices":
+        from .inbox_sync import services
+        return services(request.user)
     if op.startswith("trail"):
         from .trail import handle
         return handle(op, request, body, **params)
@@ -101,7 +107,7 @@ def dispatch_operation(op, request, body, **params):
     if op in {"discoverRooms", "getRoom", "teamRoom", "inbox", "setThread"}:
         from .rooms import handle
     elif op in {
-        "history",
+        "history", "searchMessages",
         "send",
         "events",
         "lookupReceipt",
@@ -144,7 +150,7 @@ def run(op, request, body, **params):
         request.method == "GET"
         or not key
         or (op == "trailJoin" and body["action"] in ("preview", "status"))
-        or op in {"ticket", "previewLocation", "getLink", "batchLinks", "avatarLinks", "previewRoom"}
+        or op in {"searchMessages", "syncInbox", "ticket", "previewLocation", "getLink", "batchLinks", "avatarLinks", "previewRoom"}
     ):
         return dispatch_operation(op, request, body, **params)
     validate(key, {"type": "string", "format": "uuid"})
@@ -155,7 +161,8 @@ def run(op, request, body, **params):
         json.dumps([request.path, body], sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     request.im_digest = digest
-    with transaction.atomic():
+    from .journal import collect
+    with transaction.atomic(), collect():
         # Committed receipts are immutable. FOR UPDATE after duplicate INSERT creates S-to-X deadlocks on MySQL.
         receipt, new = Receipt.objects.get_or_create(
             user=request.user,
@@ -174,11 +181,9 @@ def run(op, request, body, **params):
         # Persist only compact non-secret acknowledgements. Messages and media
         # always re-check visibility and project the current version.
         if op in {
-            "resolveFriend",
             "createBlocks",
             "createDenies",
             "updatePrefs",
-            "requestFriend",
             "report",
             "appeal",
             "react",
@@ -205,11 +210,23 @@ class Endpoint(APIView):
             code = "AUTH_REQUIRED" if status == 401 else "INVALID_ARGUMENT"
             details = {}
         else:
-            logger.error("IM operation failed: %s (%s)", self.request.method, type(exc).__name__)
+            # Keep SQL, user identifiers, message text and credentials out of logs.
+            method = self.request.method
+            operation = self.operations.get(method.lower(), {}).get("operationId", "unknown")
+            errno = exc.args[0] if isinstance(exc, DatabaseError) and exc.args and isinstance(exc.args[0], int) else None
+            column = None
+            if errno == 1054 and len(exc.args) > 1:
+                match = re.match(r"Unknown column '([a-zA-Z0-9_.]{1,130})'", str(exc.args[1]))
+                column = match[1] if match else None
+            logger.error(
+                "IM operation failed method=%s operation=%s exception=%s db_code=%s missing_column=%s",
+                method, operation, type(exc).__name__, errno, column,
+            )
             if getattr(settings, "IM_RAISE", False):
                 raise exc
             code, status, details = "IM_UNAVAILABLE", 503, {}
-        return Response(dict(code=-1, msg=code, data=dict(request_id=str(uuid4()), **details)), status=status)
+        request_id = getattr(self.request, "request_id", None) or str(uuid4())
+        return Response(dict(code=-1, msg=code, data=dict(request_id=request_id, **details)), status=status)
 
     def finalize_response(self, *args, **kwargs):
         response = super().finalize_response(*args, **kwargs)
@@ -257,11 +274,11 @@ class Endpoint(APIView):
                 fail("FORMAL_ACCOUNT_REQUIRED", 403)
         if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
             fail("PAYLOAD_TOO_LARGE", 413)
-        if op in {"trailNearby", "avatarLinks", "send", "ticket", "allocateMedia", "requestFriend", "report", "card", "direct"}:
+        if op in {"trailNearby", "avatarLinks", "send", "ticket", "allocateMedia", "searchMessages", "contactProfile", "report", "card", "direct"}:
             cache = caches["map_chat"]
             key = f"rate:{op}:{request.user.pk}:{int(now().timestamp())//60}"
             cache.add(key, 0, timeout=90)
-            if cache.incr(key) > (10 if op in {"requestFriend", "report"} else 60):
+            if cache.incr(key) > (10 if op == "report" else 30 if op == "searchMessages" else 60):
                 fail("RATE_LIMITED", 429, retry_after=60)
         body = parse(request, definition, params)
         result = run(op, request, body, **params)

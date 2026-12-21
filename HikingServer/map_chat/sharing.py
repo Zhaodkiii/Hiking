@@ -304,6 +304,15 @@ def _check(room, kind, user, body):
 
 def _snapshot(room, user, kind, ids=None):
     points = list(_live(room, kind, ids))
+    version = (
+        dict(member_revision=room.member_revision)
+        if kind == "team"
+        else dict(revision=int(time.time() * 1000))
+    )
+    # No authors or locations to resolve on an empty delta. Membership and
+    # permission checks run before projection, including for empty snapshots.
+    if not points:
+        return dict(items=[], server_time=now(), **version)
     if kind == "team":
         from hiking_plans.outings import excluded
         hidden = excluded(user)
@@ -344,11 +353,6 @@ def _snapshot(room, user, kind, ids=None):
         if uid in invitations:
             fields["outing"] = invitations[uid]
         items.append(dict(fields, author=public_author(authors[uid], portraits)))
-    version = (
-        dict(member_revision=room.member_revision)
-        if kind == "team"
-        else dict(revision=int(time.time() * 1000))
-    )
     return dict(items=items, server_time=now(), **version)
 
 

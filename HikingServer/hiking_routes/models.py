@@ -333,6 +333,7 @@ class HikingProfile(models.Model):
 
 
 class HikingFollow(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
     follower = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     target = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
 

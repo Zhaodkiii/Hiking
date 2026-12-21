@@ -1,3 +1,4 @@
+from datetime import timedelta
 from math import cos, degrees, isfinite, radians
 
 from django.conf import settings
@@ -19,6 +20,7 @@ from hiking_routes.services import intersects
 from .core import (
     Failure,
     author_for,
+    blocked_ids,
     fail,
     get_room,
     inbox_for,
@@ -31,7 +33,7 @@ from .core import (
     validate_write,
     visible_messages,
 )
-from .models import DmQuota, Inbox, Place, Room, TeamMember
+from .models import Inbox, Place, Room, TeamMember
 
 
 def cursor_args(body, user, scope):
@@ -71,6 +73,13 @@ def title(room, user):
     return name(other(room.pair, user))
 
 
+def read_expiry(room):
+    expiry = now() + timedelta(hours=24 if room.destination_id else 2)
+    if room.plan_id and hasattr(room.plan, "trail_session"):
+        expiry = min(expiry, room.plan.trail_session.expires_at)
+    return expiry
+
+
 def detail(room, user):
     caps = ["read"]
     reason = None
@@ -90,6 +99,10 @@ def detail(room, user):
         capabilities=caps,
         visibility_revision=prefs(user).visibility_revision,
         server_time=now(),
+        read_valid_until=read_expiry(room),
+        write_valid_until=now() + timedelta(seconds=60),
+        event_watermark=str(room.last_seq),
+        min_after=str(room.min_after),
     )
     if room.destination_id:
         dest = room.destination
@@ -112,15 +125,16 @@ def detail(room, user):
         plan = room.plan
         data["team"] = dict(
             plan_id=str(plan.uuid),
+            team_kind="trail" if hasattr(plan, "trail_session") else "plan",
             route_version_id=str(plan.route_version.uuid) if plan.route_version_id else None,
             membership_epoch=room.member.membership_epoch,
             itinerary_revision=plan.itinerary_revision,
             member_revision=room.member_revision,
-            members=[
+            members=[] if plan.lifecycle in ("completed", "cancelled", "expired") else [
                 public_author(author_for(room, m.user))
                 for m in TeamMember.objects.select_related("user").filter(
-                    room=room, revoked_at=None, itinerary_revision=plan.itinerary_revision
-                )
+                    room=room, revoked_at=None, itinerary_revision=plan.itinerary_revision, user__is_active=True
+                ).exclude(user_id__in=blocked_ids(user))
             ],
         )
         if not reason:
@@ -129,28 +143,14 @@ def detail(room, user):
             if settings.IM_PIN_KEY and plan.route_version_id:
                 caps.append("team_pin")
     else:
-        pair = room.pair
-        friend = pair.friend_state == "friends"
-        quota = DmQuota.objects.get(pair=pair, sender=user)
-        remaining = None if friend else 3 - quota.used - quota.reserved
-        if remaining == 0:
-            reason = "STRANGER_LIMIT_REACHED"
-        peer = other(pair, user)
-        data["peer"] = dict(
-            contact_id=str(pair.uuid),
-            author=public_author(author_for(room, peer)),
-            relationship="friend" if friend else "stranger",
-            remaining=remaining,
-            reserved=quota.reserved,
-            can_send=not reason,
-        )
-        if reason:
-            data["peer"]["reason"] = reason
+        from .relationships import peer_state
+        data["peer"] = peer_state(room, user, reason)
+        reason = data["peer"].get("reason")
     if not reason and settings.IM_TEXT_ENABLED:
         caps.extend(["send", "text"])
         if room.image_enabled and settings.IM_IMAGES:
             caps.append("image")
-        if not room.pair_id or room.pair.friend_state == "friends":
+        if not room.pair_id or not data["peer"]["fold_media"]:
             caps.append("react")
     return data
 
@@ -159,6 +159,10 @@ def summary(room, user, read, *, inbox=False):
     messages = visible_messages(room, user)
     latest = messages.order_by("-publish_seq").first()
     unread = messages.filter(publish_seq__gt=read).exclude(author__user=user).count()
+    return summarize_latest(latest, room, user, unread, inbox)
+
+
+def summarize_latest(latest, room, user, unread, inbox):
     if not latest:
         return None, None, 0, 0
     preview = latest.body[:80] if latest.body else {
@@ -195,8 +199,14 @@ def thread_artwork(item, room, user):
     return item
 
 
-def thread(room, user, row, skip=False):
-    preview, latest, unread, seq = summary(room, user, row.last_read_seq, inbox=True)
+def thread(room, user, row, skip=False, *, prepared=None, visibility=None):
+    if prepared is None:
+        preview, latest, unread, seq = summary(room, user, row.last_read_seq, inbox=True)
+        first = (visible_messages(room, user).filter(publish_seq__gt=row.last_read_seq)
+                 .exclude(author__user=user).order_by("publish_seq").values_list("uuid", flat=True).first()
+                 if unread else None)
+    else:
+        preview, latest, unread, seq, first = prepared
     if skip and row.hidden_until_seq is not None and row.hidden_until_seq >= seq:
         return None
     return dict(
@@ -209,9 +219,14 @@ def thread(room, user, row, skip=False):
         unread=unread,
         pinned=row.pinned,
         muted=row.muted,
+        notification_preference=row.mute_preference,
+        first_unread_id=str(first) if first else None,
+        latest_seq=str(seq),
+        membership_epoch=room.member.membership_epoch if room.plan_id else 0,
+        valid_until=read_expiry(room),
         followed=row.followed,
         last_read_seq=str(row.last_read_seq),
-        visibility_revision=prefs(user).visibility_revision,
+        visibility_revision=visibility if visibility is not None else prefs(user).visibility_revision,
         revision=row.revision,
     )
 
@@ -406,7 +421,7 @@ def handle(op, request, body, **kwargs):
         )
         items = []
         matching_rooms = {}
-        badge = 0
+        badge = unread_threads = request_unread = 0
         for row in rows:
             try:
                 room = get_room(user, row.room.uuid)
@@ -414,9 +429,15 @@ def handle(op, request, body, **kwargs):
                 continue
             item = thread(room, user, row, skip=True)
             if item:
-                if not row.muted:
-                    badge += item["unread"]
-                if all(item[k] == body[k] for k in ("type", "folder") if k in body):
+                if item["folder"] == "main":
+                    unread_threads += int(item["unread"] > 0)
+                    if not row.muted:
+                        badge += item["unread"]
+                else:
+                    request_unread += item["unread"]
+                if (item["folder"] == body.get("folder", "main")
+                        and ("type" not in body or body["type"] == item["type"])
+                        and (not body.get("unread_only") or item["unread"])):
                     items.append(item)
                     matching_rooms[item["room_id"]] = room
         items.sort(
@@ -425,11 +446,17 @@ def handle(op, request, body, **kwargs):
         result = page(items, body, user, "inbox")
         for item in result["items"]:
             thread_artwork(item, matching_rooms[item["room_id"]], user)
-        return {**result, "badge": badge}
+        return dict(**result, badge=badge, unread_threads=unread_threads, request_unread=request_unread)
     with transaction.atomic():
         room = get_room(user, kwargs["room_id"], lock=True)
         row = inbox_for(room, user)
         if not getattr(request, "im_replay", False):
+            if "followed" in body and not room.destination_id:
+                fail("INVALID_ARGUMENT")
+            if body.get("expected_revision", row.revision) != row.revision:
+                fail("REVISION_CONFLICT", 409, current_revision=row.revision)
+            if "muted" in body:
+                row.mute_preference = "mute" if body["muted"] else "notify"
             if "read_through" in body:
                 seq = int(body["read_through"])
                 if seq > room.last_seq:
@@ -444,6 +471,8 @@ def handle(op, request, body, **kwargs):
             for key in ("muted", "pinned", "followed"):
                 if key in body:
                     setattr(row, key, body[key])
+            if set(body) == {"read_through"} and not Inbox.objects.filter(pk=row.pk, last_read_seq__lt=row.last_read_seq).exists():
+                return thread_artwork(thread(room, user, row), room, user)
             row.revision += 1
             row.save()
             notify_user(user.pk, "inbox.changed", room_id=str(room.uuid))

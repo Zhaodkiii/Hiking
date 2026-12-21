@@ -5,6 +5,7 @@ import Foundation
 struct ChatAPI {
     @MainActor final class Availability {
         var disabled = false
+        var localOnly = false
         var epoch = UUID()
         var onDisable: (() -> Void)?
     }
@@ -24,6 +25,7 @@ struct ChatAPI {
         // Never block explicit removal/stop requests when the service is read-disabled.
         let exempt = method == "DELETE" || path.hasPrefix("me/location-cleanups/") ||
             path.hasPrefix("me/cases/") || path.hasPrefix("me/appeals/") || path.hasSuffix("/reports/")
+        if availability.localOnly { throw URLError(.notConnectedToInternet) }
         if availability.disabled && !exempt { throw ChatFailure.disabled }
         let epoch = availability.epoch
         do {
@@ -61,7 +63,6 @@ struct ChatAPI {
         case let value as ChatSend: value.clientMessageId
         case let value as ChatAllocateMediaBody: value.clientMediaId
         case let value as ChatReportBody: value.clientRequestId
-        case let value as ChatRequestFriendBody: value.clientRequestId
         case let value as ChatStartCleanupBody: value.clientRequestId
         default: nil
         }
@@ -80,8 +81,8 @@ struct ChatAPI {
         try await put(path, body: [String: String]())
     }
 
-    func patch<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
-        try await request(path, method: "PATCH", body: body)
+    func patch<T: Decodable, B: Encodable>(_ path: String, body: B, key: String = UUID().uuidString) async throws -> T {
+        try await request(path, method: "PATCH", body: body, key: key)
     }
 
     func delete<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
@@ -121,4 +122,35 @@ nonisolated enum ChatWire {
     }
 
     static func milliseconds(_ date: Date = Date()) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+}
+
+extension ChatAPI {
+    private struct SyncQuery: Encodable {
+        let mode: String
+        let token, cursor: String?
+        let roomIds: [String]?
+        let requestId = UUID().uuidString
+    }
+
+    func syncInbox(mode: String, token: String? = nil, cursor: String? = nil,
+                   roomIds: [String]? = nil) async throws -> ChatInboxSync {
+        let query = SyncQuery(mode: mode, token: token, cursor: cursor, roomIds: roomIds)
+        return try await post("inbox/sync/", body: query, key: query.requestId)
+    }
+
+    private struct SearchQuery: Encodable {
+        let q: String
+        let day: String?
+        let authorScope: String
+        let mediaOnly, locationOnly: Bool
+        let cursor, placeId: String?
+    }
+
+    func searchMessages(roomId: String, q: String, day: String? = nil, authorScope: String = "all",
+                        mediaOnly: Bool = false, locationOnly: Bool = false, cursor: String? = nil,
+                        placeId: String? = nil) async throws -> ChatHistory {
+        let query = SearchQuery(q: q, day: day, authorScope: authorScope, mediaOnly: mediaOnly,
+                                locationOnly: locationOnly, cursor: cursor, placeId: placeId)
+        return try await post("rooms/\(roomId)/message-search/", body: query)
+    }
 }
