@@ -73,34 +73,45 @@ def title(room, user):
     return name(other(room.pair, user))
 
 
-def read_expiry(room):
-    expiry = now() + timedelta(hours=24 if room.destination_id else 2)
-    if room.plan_id and hasattr(room.plan, "trail_session"):
-        expiry = min(expiry, room.plan.trail_session.expires_at)
-    return expiry
+def read_window(room, stamp):
+    """Called after get_room has checked membership and terminal_readable."""
+    expiry = stamp + timedelta(hours=24 if room.destination_id else 2)
+    if not room.plan_id:
+        return False, expiry
+    plan = room.plan
+    session = getattr(plan, "trail_session", None)
+    if plan.lifecycle in ("completed", "cancelled", "expired") or (
+        session and session.expires_at <= stamp
+    ):
+        # The activity deadline ends live features. History has its own renewable grant.
+        return True, expiry
+    return False, min(expiry, session.expires_at) if session else expiry
 
 
 def detail(room, user):
+    stamp = now()
+    ended, expiry = read_window(room, stamp)
     caps = ["read"]
-    reason = None
-    try:
-        validate_write(room, user)
-    except Failure as e:
-        reason = e.code
-        if reason == "MUTED":
-            caps.append("muted")
+    reason = "TEAM_ENDED" if ended else None
+    if not ended:
+        try:
+            validate_write(room, user)
+        except Failure as e:
+            reason = e.code
+            if reason == "MUTED":
+                caps.append("muted")
     data = dict(
         room_id=str(room.uuid),
         title=title(room, user),
         type=room.type,
-        state=room.state,
+        state="read_only" if ended else room.state,
         revision=room.revision,
         timezone=room.timezone,
         capabilities=caps,
         visibility_revision=prefs(user).visibility_revision,
-        server_time=now(),
-        read_valid_until=read_expiry(room),
-        write_valid_until=now() + timedelta(seconds=60),
+        server_time=stamp,
+        read_valid_until=expiry,
+        write_valid_until=stamp if ended else min(expiry, stamp + timedelta(seconds=60)),
         event_watermark=str(room.last_seq),
         min_after=str(room.min_after),
     )
@@ -123,14 +134,15 @@ def detail(room, user):
                 caps.append("avatar")
     elif room.plan_id:
         plan = room.plan
+        data["team_ended"] = ended
         data["team"] = dict(
             plan_id=str(plan.uuid),
             team_kind="trail" if hasattr(plan, "trail_session") else "plan",
-            route_version_id=str(plan.route_version.uuid) if plan.route_version_id else None,
+            route_version_id=str(plan.route_version.uuid) if not ended and plan.route_version_id else None,
             membership_epoch=room.member.membership_epoch,
             itinerary_revision=plan.itinerary_revision,
             member_revision=room.member_revision,
-            members=[] if plan.lifecycle in ("completed", "cancelled", "expired") else [
+            members=[] if ended else [
                 public_author(author_for(room, m.user))
                 for m in TeamMember.objects.select_related("user").filter(
                     room=room, revoked_at=None, itinerary_revision=plan.itinerary_revision, user__is_active=True
@@ -209,9 +221,11 @@ def thread(room, user, row, skip=False, *, prepared=None, visibility=None):
         preview, latest, unread, seq, first = prepared
     if skip and row.hidden_until_seq is not None and row.hidden_until_seq >= seq:
         return None
+    ended, expiry = read_window(room, now())
     return dict(
         room_id=str(room.uuid),
         type=room.type,
+        team_ended=ended,
         title=title(room, user),
         folder=row.folder,
         preview=preview,
@@ -223,7 +237,7 @@ def thread(room, user, row, skip=False, *, prepared=None, visibility=None):
         first_unread_id=str(first) if first else None,
         latest_seq=str(seq),
         membership_epoch=room.member.membership_epoch if room.plan_id else 0,
-        valid_until=read_expiry(room),
+        valid_until=expiry,
         followed=row.followed,
         last_read_seq=str(row.last_read_seq),
         visibility_revision=visibility if visibility is not None else prefs(user).visibility_revision,

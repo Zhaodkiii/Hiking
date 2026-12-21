@@ -343,3 +343,104 @@ class TrailTests(Base, TestCase):
         self.call(self.detail, dict(action="finish_activity"), status=403)
         self.login(self.a)
         self.assertEqual(self.call(self.detail)["lifecycle"], "ended")
+
+    def test_two_ended_teams_keep_eight_unread_until_read_or_revoked(self):
+        from django.utils.dateparse import parse_datetime
+
+        from .models import TeamMember
+
+        paths = []
+        for index in range(2):
+            if index:
+                self.team = self.call(ROOT, {})
+                self.code = self.team["code"]
+                self.detail = ROOT + self.team["plan_id"] + "/"
+            self.approve()
+            path = "rooms/" + self.team["room_id"] + "/"
+            paths.append(path)
+            self.login(self.b)
+            for i in range(4):
+                self.call(path + "messages/", text(f"消息 {i}"), status=201)
+            self.login(self.a)
+            self.call(self.detail, {"action": "end"})
+        TrailTeam.objects.update(expires_at=now() - timedelta(days=3))
+
+        def sync(token=None):
+            data = {"mode": "bootstrap", "request_id": uid()}
+            if token:
+                data.update(mode="delta", token=token)
+            return self.call("inbox/sync/", data)
+
+        first = sync()
+        self.assertEqual(first["counters"]["badge"], 8)
+        self.assertEqual(first["counters"]["unread_threads"], 2)
+        self.assertEqual(len(first["upserts"]), 2)
+        for item in first["upserts"]:
+            self.assertTrue(item["team_ended"])
+            self.assertEqual(item["unread"], 4)
+            self.assertGreater(parse_datetime(item["valid_until"]), now() + timedelta(minutes=115))
+        self.assertEqual(self.call("inbox/")["badge"], 8)
+        unchanged = sync(first["next_token"])
+        self.assertEqual(unchanged["state"], "unchanged")
+        self.assertEqual(unchanged["upserts"], [])
+        token = unchanged["next_token"]
+        for path, badge in zip(paths, (4, 0), strict=True):
+            room = self.call(path)
+            self.assertTrue(room["team_ended"])
+            self.assertEqual(room["state"], "read_only")
+            self.assertEqual(room["capabilities"], ["read"])
+            self.assertEqual(room["team"]["members"], [])
+            self.assertGreater(parse_datetime(room["read_valid_until"]), now())
+            self.assertLessEqual(parse_datetime(room["write_valid_until"]), now())
+            history = self.call(path + "messages/")
+            self.assertEqual(len(history["items"]), 4)
+            self.call(path + "messages/", text(), status=403)
+            updated = self.call(path + "me/", {"read_through": history["items"][-1]["publish_seq"]}, "patch")
+            self.assertTrue(updated["team_ended"])
+            self.assertEqual(updated["unread"], 0)
+            change = sync(token)
+            self.assertEqual(change["counters"]["badge"], badge)
+            token = change["next_token"]
+        TeamMember.objects.filter(user=self.a).update(terminal_readable=False)
+        change = sync(token)
+        self.assertEqual(len(change["removals"]), 2)
+        self.assertTrue(all(r["reason"] == "revoked" for r in change["removals"]))
+        self.call(paths[0], status=403)
+        self.call(paths[0] + "messages/", status=403)
+
+    def test_expiry_transition_before_background_cleanup(self):
+        from django.utils.dateparse import parse_datetime
+
+        due = now() + timedelta(seconds=45)
+        TrailTeam.objects.update(expires_at=due)
+        active = self.call(self.roompath)
+        self.assertFalse(active["team_ended"])
+        self.assertEqual(parse_datetime(active["read_valid_until"]), due)
+        self.assertEqual(parse_datetime(active["write_valid_until"]), due)
+        first = self.call("inbox/sync/", {"mode": "bootstrap", "request_id": uid()})
+        follow = self.call("inbox/sync/", {"mode": "delta", "request_id": uid(), "token": first["next_token"]})
+        self.assertEqual(follow["upserts"], [])
+        TrailTeam.objects.update(expires_at=now() - timedelta(seconds=1))
+        room = self.call(self.roompath)
+        self.assertTrue(room["team_ended"])
+        self.assertEqual(room["state"], "read_only")
+        self.assertEqual(room["capabilities"], ["read"])
+        self.assertEqual(room["team"]["members"], [])
+        self.assertGreater(parse_datetime(room["read_valid_until"]), now())
+        self.call(self.roompath + "messages/", text(), status=409)
+        delta = self.call("inbox/sync/", {"mode": "delta", "request_id": uid(), "token": first["next_token"]})
+        self.assertTrue(delta["upserts"][0]["team_ended"])
+
+    def test_cancelled_team_keeps_history_only_for_authorized_members(self):
+        self.approve()
+        plan = Plan.objects.get(uuid=self.team["plan_id"])
+        plan.lifecycle = "cancelled"
+        plan.save(update_fields=["lifecycle"])
+        self.login(self.b)
+        room = self.call(self.roompath)
+        self.assertTrue(room["team_ended"])
+        self.assertEqual(room["capabilities"], ["read"])
+        self.assertEqual(self.call("inbox/")["items"][0]["team_ended"], True)
+        self.login(self.c)
+        self.call(self.roompath, status=403)
+        self.assertFalse(self.call("inbox/")["items"])

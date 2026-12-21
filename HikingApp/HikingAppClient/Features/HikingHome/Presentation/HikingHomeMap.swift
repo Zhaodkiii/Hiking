@@ -14,168 +14,296 @@ struct HikingHomeMap: View {
     let account: () -> Void
     let controlsInset: CGFloat
     let locationTarget: HikingHomeMapLocation?
-    // Keep MapKit's fitting rectangle stable across drawer stops. Only
-    // overlay controls follow the drawer, so automatic framing stays put.
-    private let overviewInset: CGFloat = 144
-    @State private var camera = MapCameraPosition.automatic
-    @State private var overview: MapCameraPosition = .automatic
-    @State private var mapWidth: CGFloat = 0
-    @State private var visibleWidth: Double = 0
-    @State private var fittingCluster = false
+    @Binding var liveGroup: HomeExploreGroup?
+    let selectRoute: (HikingPublishedRoute) -> Void
+
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.hikingPlanningActions) private var planning
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var avatars = LiveAvatarLayer(load: { await AvatarImages.load($0.author.avatarUrl) })
+    @State private var live = RecordingLiveSession()
+    @State private var choices: [HomeExploreGroup] = []
+    @State private var reset = 0
     @State private var satellite = false
-    @Namespace private var scope
+    @State private var locating = false
+    @State private var target: HikingHomeMapLocation?
+    @State private var selectedID: String?
+    @State private var showCards = true
+    @State private var showPeople = true
+    @State private var loaded: [HikingPublishedRoute]?
+    @State private var failed = false
+    @State private var retry = 0
+    @State private var connection: String?
+    @State private var reconnect = 0
+    @State private var placeDetail = false
+    @State private var routeDetail: HikingPublishedRoute?
+    @State private var directTarget: OutingPerson?
+    @State private var sharingSheet = false
+    @State private var shareMinutes = 0
+    @State private var stopSharing: Task<Void, Never>?
+
+    private var place: HikingDestination? { liveGroup?.place }
+    private var items: [HikingPublishedRoute] {
+        if let liveGroup { return loaded ?? liveGroup.routes }
+        guard let selection, let route = groups.lazy.flatMap(\.routes).first(where: { $0.id == selection }) else { return [] }
+        return [route]
+    }
+    private var browse: HomeMapBrowse {
+        HomeMapBrowse(groups: groups, focus: liveGroup?.id ?? selection, live: place != nil,
+                      satellite: satellite, location: target, reset: reset, select: enter,
+                      choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = nil })
+    }
 
     var body: some View {
-        Map(position: $camera, scope: scope) {
-            UserAnnotation()
-            if let focused {
-                ForEach(Array(focused.routes.enumerated()), id: \.element.id) { index, route in
-                    let color = focused.routes.count == 1 ? Color.green : HikingTrailPalette.color(at: index)
-                    let lines = HikingCoordinates.project(route.geometry?.lines ?? [])
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        MapPolyline(coordinates: line).stroke(.white, lineWidth: 7)
-                        MapPolyline(coordinates: line).stroke(color, lineWidth: 4)
-                    }
-                    if let start = lines.first?.first {
-                        Annotation(route.title, coordinate: start, anchor: .bottom) {
-                            Button(route.homeMapLabel) { selection = route.id }
-                                .font(.caption.bold()).padding(7).background(color, in: Capsule())
-                                .foregroundStyle(.white).shadow(radius: 2)
-                        }.annotationTitles(.hidden)
-                    }
-                    if focused.routes.count == 1, let end = lines.last?.last, let start = lines.first?.first,
-                       MKMapPoint(start).distance(to: MKMapPoint(end)) > 20 {
-                        Annotation("终点", coordinate: end, anchor: .bottom) {
-                            Image(systemName: "flag.checkered").padding(5).background(.background, in: Circle())
-                        }.annotationTitles(.hidden)
-                    }
-                }
-                if focused.routes.isEmpty, let coordinate = focused.coordinate {
-                    Marker(focused.label, systemImage: "tree.fill", coordinate: coordinate).tint(.green)
-                }
-            } else {
-                ForEach(clusters) { cluster in
-                    Annotation(cluster.groups[0].label, coordinate: cluster.coordinate, anchor: .bottom) {
-                        markerButton(cluster)
-                    }.annotationTitles(.hidden)
+        canvas
+            .overlay(alignment: .top) {
+                if let place { header(place).transition(.opacity) }
+                else { exploreHeader }
+            }
+            .overlay(alignment: .bottom) {
+                if let place {
+                    bottom(place).transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if selection == nil {
+                    HStack {
+                        Spacer()
+                        Button("定位到我", systemImage: "location") { locating = true }
+                            .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
+                            .disabled(locating)
+                    }.padding(.trailing, 16).padding(.bottom, controlsInset + 12)
                 }
             }
-        }
-        .onTapGesture { if selection != nil { selection = nil } }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mapWidth = $0 }
-        .onMapCameraChange(frequency: .onEnd) { context in
-            visibleWidth = context.rect.width
-            guard camera.positionedByUser || fittingCluster, selection == nil else { return }
-            fittingCluster = false
-            area = context.rect
-        }
-        .onChange(of: area == nil) { _, cleared in
-            if cleared && selection == nil { camera = .automatic }
-        }
-        .onChange(of: locationTarget?.id) {
-            guard let locationTarget else { return }
-            let region = MKCoordinateRegion(center: HikingCoordinates.display(locationTarget.coordinate),
-                                            latitudinalMeters: 8_000, longitudinalMeters: 8_000)
-            overview = .region(region)
-            selection = nil
-            fittingCluster = true
-            camera = overview
-        }
-        .onChange(of: selection) { old, id in
-            guard let focused else {
-                camera = overview
-                return
+            .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: place?.id)
+            .sensoryFeedback(.selection, trigger: place?.id)
+            .confirmationDialog("选择地点或线路", isPresented: Binding(get: { !choices.isEmpty }, set: { if !$0 { choices = [] } })) {
+                ForEach(choices) { entry in
+                    Button(entry.place?.name ?? entry.routes.first?.title ?? entry.label) { enter(entry) }
+                }
             }
-            if old == nil { overview = camera }
-            var points = focused.routes.flatMap { HikingCoordinates.project($0.geometry?.lines ?? []).flatMap { $0 } }
-            if points.isEmpty, let coordinate = focused.coordinate { points = [coordinate] }
-            fit(points)
-        }
-        .buttonStyle(.plain)
-        .mapStyle(satellite ? .hybrid(elevation: .realistic) : .standard(elevation: .realistic, emphasis: .muted))
-        .mapControls { MapScaleView() }
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 80).allowsHitTesting(false) }
-        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: selection == nil ? overviewInset : controlsInset).allowsHitTesting(false) }
-        .ignoresSafeArea(edges: .top)
-        .overlay(alignment: .top) {
-            HStack {
-                Button("账户", systemImage: "person.crop.circle", action: account)
-                    .accessibilityIdentifier("hiking.home.account")
-                Spacer()
-                Menu {
-                    Picker("显示内容", selection: $layer) {
-                        ForEach(HomeLayer.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    Picker("底图", selection: $satellite) {
-                        Text("标准地图").tag(false)
-                        Text("卫星地图").tag(true)
-                    }
-                    Button("显示全部标记", systemImage: "viewfinder") { overview = .automatic; selection = nil; area = nil; camera = .automatic }
-                } label: { Label("图层", systemImage: "square.2.layers.3d") }
+            .task(id: locating) {
+                guard locating else { return }
+                defer { locating = false }
+                do {
+                    let fix = try await ChatLocationProbe().sample()
+                    if !Task.isCancelled && place == nil { target = .init(coordinate: fix.coordinate) }
+                } catch { if !Task.isCancelled { live.notice = error.localizedDescription } }
             }
-            .labelStyle(.iconOnly).font(.title3).buttonStyle(.glass).controlSize(.large)
-            .buttonBorderShape(.circle).padding(.horizontal, 16).padding(.top, 8)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if selection == nil {
-                MapUserLocationButton(scope: scope)
-                    .padding(.trailing, 16).padding(.bottom, controlsInset + 16)
+            .onChange(of: locationTarget?.id) { target = locationTarget; selection = nil }
+            .task(id: "\(place?.id ?? "")-\(retry)") {
+                guard let place, loaded == nil || failed else { return }
+                await LiveRouteLoader.load(api: runtime.destinationAPI, destination: place, routes: liveGroup?.routes ?? [],
+                                           loaded: $loaded, failed: $failed)
             }
-        }
-        .mapScope(scope)
+            .modifier(HomeLiveHost(live: live, place: place, routes: items, selectRoute: selectRoute,
+                                   directTarget: $directTarget, connection: $connection,
+                                   reconnect: reconnect, showPeople: showPeople, exit: exit))
+            .navigationDestination(isPresented: $placeDetail) {
+                if let place {
+                    HikingDestinationDetailView(api: runtime.destinationAPI, initial: place, selectRoute: selectRoute)
+                        .environment(\.homeLiveReturn, HomeLiveReturn(placeID: place.id) { route in
+                            if let route, items.contains(where: { $0.versionId == route.versionId }) {
+                                selectedID = route.versionId
+                                showCards = true
+                            }
+                            placeDetail = false
+                        })
+                        .toolbar(.visible, for: .navigationBar)
+                }
+            }
+            .navigationDestination(isPresented: Binding(get: { routeDetail != nil }, set: { if !$0 { routeDetail = nil } })) {
+                if let routeDetail {
+                    HikingPublishedRouteView(api: runtime.destinationAPI, initial: routeDetail,
+                                             selectRoute: selectRoute, fromLiveMap: true)
+                        .toolbar(.visible, for: .navigationBar)
+                }
+            }
+            .sheet(isPresented: $sharingSheet) { sharingOptions }
     }
 
-    private var focused: HomeExploreGroup? {
-        guard let selection else { return nil }
-        if let group = groups.first(where: { $0.id == selection }) { return group }
-        guard let route = groups.lazy.flatMap(\.routes).first(where: { $0.id == selection }) else { return nil }
-        return HomeExploreGroup(place: nil, routes: [route])
+    private var canvas: some View {
+        HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
+                            destination: place, routes: items, areas: [], places: live.room?.places ?? [],
+                            now: Date(), selectedID: $selectedID, showCards: $showCards,
+                            showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
+                            onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
+                            live: live.room != nil, home: browse)
+            .environment(\.openOutingChat, { room, person in
+                directTarget = person
+                live.sharing.stop()
+                live.privateRoom = room
+            })
+            .simultaneousGesture(TapGesture().onEnded {
+                if live.composing { endEditing() }
+            })
     }
 
-    private var clusters: [HomeMapCluster] {
-        HomeMapCluster.make(groups, scale: visibleWidth / max(1, mapWidth))
+    private func enter(_ group: HomeExploreGroup) {
+        guard place == nil else { return }
+        guard group.place != nil else { selection = group.target; return }
+        selection = nil
+        loaded = nil
+        failed = false
+        connection = nil
+        showCards = true
+        showPeople = true
+        selectedID = group.routes.count == 1 && group.place?.publishedRouteCount == 1 ? group.routes.first?.versionId : nil
+        liveGroup = group
     }
 
-    private func fit(_ coordinates: [CLLocationCoordinate2D]) {
-        let rect = coordinates.reduce(MKMapRect.null) { bounds, coordinate in
-            bounds.union(MKMapRect(origin: MKMapPoint(coordinate), size: .init(width: 1, height: 1)))
-        }
-        guard !rect.isNull else { return }
-        let padding = max(fittingCluster ? 250 : 2500, max(rect.width, rect.height) * 0.2)
-        camera = .rect(rect.insetBy(dx: -padding, dy: -padding))
+    private func endEditing() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    @ViewBuilder private func markerButton(_ cluster: HomeMapCluster) -> some View {
-        let group = cluster.groups[0]
-        let many = cluster.groups.count > 1
-        let points = cluster.groups.compactMap(\.coordinate)
-        let badge = HStack(spacing: 4) {
-            if many || group.place != nil {
-                Image(systemName: many ? "square.stack.3d.up.fill" : "mountain.2.fill")
-                    .font(.caption2).foregroundStyle(.white)
-                    .frame(width: 21, height: 21).background(HikingHomeColor.pine, in: Circle())
-            }
-            Text(many ? "\(cluster.groups.count) 处" : group.label)
-                .font(.caption.bold()).lineLimit(1).frame(maxWidth: 136).fixedSize(horizontal: true, vertical: false)
-        }
-        .foregroundStyle(.black).padding(.vertical, 5).padding(.horizontal, 8)
-        .background(.white, in: Capsule()).shadow(color: .black.opacity(0.2), radius: 3, y: 1)
-        .frame(minHeight: 44).contentShape(.rect)
-        if many && points.allSatisfy({ MKMapPoint($0).distance(to: MKMapPoint(cluster.coordinate)) < 600 }) {
+    private func exit() {
+        endEditing()
+        stopSharing?.cancel()
+        avatars.dismiss()
+        live.leave()
+        liveGroup = nil
+        selectedID = nil
+        loaded = nil
+    }
+
+    private var exploreHeader: some View {
+        HStack {
+            Button("账户", systemImage: "person.crop.circle", action: account)
+                .accessibilityIdentifier("hiking.home.account")
+            Spacer()
             Menu {
-                ForEach(cluster.groups) { entry in
-                    Button(entry.place?.name ?? entry.routes.first?.title ?? entry.label) { selection = layer == .places ? entry.id : entry.target }
+                Picker("显示内容", selection: $layer) {
+                    ForEach(HomeLayer.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-            } label: { badge }
-        } else {
-            Button {
-                if many {
-                    fittingCluster = true
-                    fit(points)
-                } else {
-                    selection = layer == .places ? group.id : group.target
+                Picker("底图", selection: $satellite) {
+                    Text("标准地图").tag(false)
+                    Text("卫星地图").tag(true)
                 }
-            } label: { badge }
+                Button("显示全部标记", systemImage: "viewfinder") { selection = nil; area = nil; reset += 1 }
+            } label: { Label("图层", systemImage: "square.2.layers.3d") }
         }
+        .labelStyle(.iconOnly).font(.title3).buttonStyle(.glass).controlSize(.large)
+        .buttonBorderShape(.circle).padding(.horizontal, 16).padding(.top, 8)
+    }
+
+    private func header(_ place: HikingDestination) -> some View {
+        HStack {
+            Button("退出现场", systemImage: "xmark") {
+                if live.hasUnsentPhoto { live.confirmingExit = true } else { exit() }
+            }.accessibilityIdentifier("home.exitLive")
+            Spacer()
+            Button { placeDetail = true } label: {
+                VStack(spacing: 0) {
+                    Text(place.name).font(.headline)
+                    if live.sharing.request != nil { Text("正在共享位置").font(.caption) }
+                    else if live.room != nil && showPeople && !runtime.offline {
+                        Text(live.people.isEmpty ? "暂无位置共享" : "\(live.people.count) 人共享位置").font(.caption)
+                    } else { Text("地点详情").font(.caption) }
+                }.lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
+                    .glassEffect(.regular.interactive())
+            }.buttonStyle(.plain).accessibilityIdentifier("home.livePlace")
+            Spacer()
+            Menu {
+                Button("地点详情", systemImage: "mountain.2") { placeDetail = true }
+                if live.sharing.request != nil {
+                    Button("停止共享位置", systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
+                } else if live.room?.capabilities.contains("avatar") == true {
+                    Button("共享我的位置", systemImage: "location") { shareMinutes = 0; sharingSheet = true }
+                }
+                if live.room != nil {
+                    Toggle("显示现场头像", isOn: $showPeople)
+                    Toggle("显示弹幕", isOn: $live.commentsEnabled)
+                }
+            } label: { Label("更多", systemImage: live.sharing.request == nil ? "ellipsis" : "location.fill") }
+        }
+        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
+        .padding(.horizontal, 14).padding(.top, 6)
+    }
+
+    private func bottom(_ place: HikingDestination) -> some View {
+        VStack(spacing: 8) {
+            if let room = live.room {
+                LiveMapComments(enabled: live.commentsEnabled, composing: live.composing,
+                                open: openChat, session: live.session, inspect: { live.member = $0 })
+                    .id(room.id)
+            }
+            if !live.composing && showCards {
+                if failed {
+                    Button("线路未全部加载，轻点重试") { retry += 1 }.buttonStyle(.glass)
+                }
+                if loaded == nil && items.isEmpty && !failed && place.publishedRouteCount > 0 {
+                    ProgressView().padding().glassEffect()
+                } else {
+                    HikingLiveRouteCards(routes: items, selectedID: $selectedID,
+                        peopleCount: live.room != nil && showPeople && !runtime.offline ? live.people.count : nil,
+                        onOpen: { routeDetail = $0 }, destination: place)
+                }
+            }
+            chatBar
+        }
+        .padding(.bottom, live.composing ? 0 : 8)
+        .environment(\.chatImageSession, live.session)
+    }
+
+    private func openChat() {
+        endEditing()
+        live.showingChat = true
+    }
+
+    @ViewBuilder private var chatBar: some View {
+        if let room = live.room {
+            if !runtime.connected || live.connectionDelayed {
+                Button("连接中断 · 重试", systemImage: "wifi.exclamationmark") {
+                    runtime.reconnectIfNeeded()
+                    reconnect += 1
+                }.font(.caption.bold()).buttonStyle(.glass)
+            }
+            let controls = LiveMapChatControls(showDanmaku: $live.commentsEnabled, composing: $live.composing,
+                                               roomID: room.id, open: openChat)
+            if room.chatAllowsSend && !runtime.offline {
+                ChatComposer(room: room, sharing: live.sharing, reply: Binding(get: { live.session.draftReply }, set: { live.session.draftReply = $0 }),
+                             mention: $live.mention, mapControls: controls) { live.composing = false }
+            } else {
+                HStack {
+                    Text(runtime.offline ? "连接后可发送消息" : room.chatRestriction)
+                        .frame(maxWidth: .infinity, minHeight: 44).glassEffect()
+                    controls
+                }.padding(.horizontal)
+            }
+        } else if runtime.destinationAPI.accountID == nil {
+            Button("登录后参与现场聊天", action: planning.signIn).buttonStyle(.glass).controlSize(.large)
+        } else if let connection {
+            Button(connection) { reconnect += 1 }.buttonStyle(.glass).controlSize(.large)
+        } else {
+            ProgressView("连接现场…").controlSize(.small).padding(8).glassEffect()
+        }
+    }
+
+    private var sharingOptions: some View {
+        NavigationStack {
+            Form {
+                Picker("共享时间", selection: $shareMinutes) {
+                    Text("不共享").tag(0)
+                    ForEach([15,30,60], id: \.self) { Text("共享大致位置 · \($0) 分钟").tag($0) }
+                }.pickerStyle(.inline)
+                Text("仅在地点范围内共享约 200–300 米的片区，场外成员也可见。退出现场或进入后台会停止共享。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .navigationTitle("共享我的位置").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { sharingSheet = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        sharingSheet = false
+                        guard shareMinutes > 0, let room = live.room else { return }
+                        live.sharing.start()
+                        live.sharing.runIfNeeded(room: room, runtime: runtime)
+                        stopSharing?.cancel()
+                        stopSharing = Task { [sharing = live.sharing, minutes = shareMinutes] in
+                            let token = sharing.request
+                            do { try await Task.sleep(for: .seconds(minutes * 60)) } catch { return }
+                            if sharing.request == token { sharing.stop() }
+                        }
+                    }
+                }
+            }
+        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
     }
 }

@@ -1,0 +1,4356 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HK-30 · Hiking 统一通知与推送需求规格书</title><style>
+*{box-sizing:border-box}html{scroll-padding-top:82px}body{font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;margin:0;color:#1b302d;background:#fafbf9}aside{position:fixed;top:0;bottom:0;background:#102f2c;color:#eaf6f2;width:248px;padding:30px 20px;overflow:auto}a{color:#006b59;text-underline-offset:4px;text-decoration-color:#91bcaf}aside a{display:block;text-decoration:none;color:#d0e5df;padding:9px 14px;border-radius:10px;font-size:15px}aside a b{display:inline-block;width:33px;color:#81b6a8;font:13px ui-monospace,monospace}aside a:hover,aside a.active{background:#285149;color:white}.brand{padding:0 12px 18px;font-weight:650;font-size:23px}.brand small{display:block;letter-spacing:2px;font-size:12px;color:#a2cbbe}.demo{margin-top:22px;border:1px solid #5c8479}main{margin-left:248px}header{display:flex;position:sticky;top:0;background:#fafbf9f7;z-index:4;border-bottom:1px solid #dde4df;align-items:center;gap:13px;padding:13px 4vw}input{background:white;border:1px solid #c7d4ce;border-radius:12px;padding:10px 15px;min-width:0;width:360px;font:inherit;line-height:1.25}#results{font-size:13px;color:#356158}button{font:inherit;color:#116557;border:0;background:#edf3f0;border-radius:9px;padding:5px 12px;cursor:pointer}article{max-width:1620px;padding:0 4vw;margin:auto}section{padding:24px 0 56px;border-bottom:1px solid #d9e6df}h1,h2,h3{line-height:1.45;color:#133832}h1{font-size:clamp(24px,3vw,36px);margin:14px 0}h2{font-size:23px;margin:38px 0 10px}h3{font-size:18px;margin-top:30px}p,li{max-width:1000px}li{margin:8px 0}code{background:#e7eeeb;color:#204e47;font:14px ui-monospace,monospace;padding:2px 5px;overflow-wrap:anywhere}blockquote{margin:22px 0;background:#e5f1eb;padding:4px 22px;border-left:4px solid #16775b;border-radius:0 14px 14px 0}.grid{overflow:auto;border:1px solid #dce5df;background:white;max-height:74vh;border-radius:14px;margin:14px 0 24px}table{width:100%;border-spacing:0;font-size:14px;line-height:1.65}td,th{text-align:left;padding:13px 15px;border-bottom:1px solid #e3ebe6;vertical-align:top;overflow-wrap:anywhere;min-width:72px}th{position:sticky;top:0;background:#e1ece6;color:#184239;z-index:2;white-space:nowrap}td:first-child{font-weight:600;color:#125847;background:#f2f7f3;position:sticky;left:0;max-width:240px}th:first-child{left:0;z-index:3}tr:hover td{background:#f1f8f5}#menu{display:none}mark{background:#ffe598;border-radius:4px}#empty{padding:22px}[hidden]{display:none!important}
+@media(max-width:900px){aside{display:none;z-index:7;box-shadow:0 0 0 100vw #102f2c33}aside.open{display:block}main{margin:0}#menu{display:block}header{gap:6px}header button{font-size:14px;white-space:nowrap;padding:8px}td:first-child{max-width:145px}#results{white-space:nowrap}header input{width:100%}}
+@media print{aside,header{display:none}main{margin:0}article{padding:0}section{break-before:page}.grid{max-height:none;overflow:visible}table{min-width:0!important;table-layout:fixed;font-size:9pt}td,th{padding:4px;position:static!important;white-space:normal}tr{break-inside:avoid}@page{size:A3 landscape;margin:14mm}}
+</style><aside><div class="brand"><small>HIKING　 /　 HK-30</small>统一通知与推送</div><nav><a href="#s0"><b>◆</b>总纲与阶段</a><a href="#s1"><b>00</b>现状与配置</a><a href="#s2"><b>01</b>产品与规则</a><a href="#s3"><b>02</b>业务事件矩阵</a><a href="#s4"><b>03</b>iOS 界面与交互</a><a href="#s5"><b>04</b>iOS 工程与存储</a><a href="#s6"><b>05</b>服务端与数据</a><a href="#s7"><b>06</b>接口与 APNs</a><a href="#s8"><b>07</b>管理后台</a><a href="#s9"><b>08</b>全链路验收</a></nav><a class="demo" href="交互原型.html">打开交互演示　↗</a><a href="台账/追踪矩阵.csv">下载追踪矩阵　↓</a></aside>
+<main><header><button id="menu">目录</button><input type="search" id="q" aria-label="检索正文" placeholder="检索编号、功能或字段"><span id="results" aria-live="polite"></span><button id="clear">重置</button></header><article><section id="s0"><h1>HK-30　Hiking 统一通知与推送</h1>
+<p><strong>产品需求规格书 V1.0</strong>　·　2026-12-22　·　跨端评审稿　·　首次上线前重构</p>
+<p><a href="index.html">离线阅读与全文检索</a>　·　<a href="交互原型.html">状态演示</a>　·　<a href="台账/追踪矩阵.csv">需求追踪矩阵</a>　·　<a href="#s1">配置交接</a></p>
+<blockquote>
+<p><strong>本次交付边界</strong>　完成产品规格与专用开发沙盒配置。现有主 App 已有推送能力，本次创建主包专用 Sandbox 密钥，接入本机配置与主应用签名。Django 检查、本地验签和 iOS Debug 通用真机构建通过。运行中的服务仍需重新加载配置。客户端端点登记、实际 APNs 投递、真机观察和生产配置尚未完成。下列能力均为目标，台账初始为待执行。</p>
+</blockquote>
+<h2 id="h0-0">1　产品目标与范围</h2>
+<p>用户在山路上错过网络后能找回行程变化，退出队伍后不再收到群提醒，回到 App 能找到图标数字对应的内容。用户可以只读站内通知，也可以选择需要即时提醒的事情。后台值班能解释为什么某条消息没有提醒、是否仍可重试、谁批准了发送。以业务事实为准，服务通知、聊天未读、待处理事项和推送展示分别管理。</p>
+<p>核心指标为零跨账号泄露、零越权动作、零重复业务命令、可恢复的离线未读、可解释的投递结果。协议成功与用户实际看到分开核验。阶段、指标、默认策略均有独立验收，详见 <a href="#s9">08</a>。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>纳入本次重构</th>
+<th>保留独立边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主应用 iOS/iPadOS、系统通知、应用内提示、深链、角标、设置、本地提醒和缓存</td>
+<td>轨迹实时活动继续在本机维护，不新增远程轨迹广播、救援保证、后台常驻或关键警报</td>
+</tr>
+<tr>
+<td>私聊、陌生人、队伍、地点、申请、集合、变更、同行、途中队伍、安全与互动</td>
+<td>原业务域判定身份、内容、可见区间、消息发布、审批、邀请和阅读，通知层不授予访问权</td>
+</tr>
+<tr>
+<td>Django、MySQL、Redis、Celery、APNs、Ws、日志、渠道自检、告警、任务恢复</td>
+<td>短信邮件保留认证和指定服务用途，无 APNs 失败自动转短信、无好友申请、无 Android 渠道建设</td>
+</tr>
+<tr>
+<td>Vue 管理后台、模板与策略、工单、受众复核、活动、分析和审计</td>
+<td>会员与未开放互动依赖源产品启用，不因登记事件自动上线</td>
+</tr>
+</tbody>
+</table></div>
+<p>项目未上线，直接按新模型、路由、权限和客户端协议重建。无历史搬迁、双读双写或旧版本兼容。该范围不授权删除现存开发数据。与 <a href="../即时通讯/18K-消息与对话改版/README.md">HK-18K 对话规格</a> 衔接时，本专篇管理外部提醒、服务通知中心及跨端同步，聊天关系、房间访问、消息历史仍归原领域。陌生人回复前最多 3 条，回复解锁，互关自动成为好友，头像直达主页。</p>
+<h2 id="h0-1">2　阶段与放行条件</h2>
+<p>七阶段是产品交付顺序。同一基础能力若被前一阶段依赖，需先提供最小闭环，后续阶段再做完整配置和界面。所有阶段共用隐私、身份、审计、熔断、过期和幂等基线。未开放快捷动作时类别限制为打开。阶段 4 之前点击也必须至少安全回到有权限的业务列表。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>阶段</th>
+<th>优先级与负责人</th>
+<th>前置条件</th>
+<th>交付与测试门槛</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1　可达性</td>
+<td>P0 · iOS、账号服务、运维</td>
+<td>主包能力、签名、独立环境及白名单</td>
+<td>F01–04、F28。授权拒绝不阻断使用，退出撤绑定，Debug 真机一次完整收发留证。生产凭据另行验证</td>
+</tr>
+<tr>
+<td>2　聊天</td>
+<td>P0 · IM、推送服务、客户端</td>
+<td>1，发布事务与收件资格</td>
+<td>F05–09、F29。私聊和队伍后台触达，陌生人分区，当前会话无重复，回滚及重试可追踪</td>
+</tr>
+<tr>
+<td>3　行程与同行</td>
+<td>P0 · 计划、队伍、客户端</td>
+<td>1–2，统一事实和任务调度</td>
+<td>F10–14。取消、审批、集合、邀请都有入口，改期撤旧，重复触发无多发</td>
+</tr>
+<tr>
+<td>4　点击与角标</td>
+<td>P0 · App 路由、IM、数据</td>
+<td>2–3，源已读和授权锚点</td>
+<td>F15–17。冷启动、失权、补差、8→4→0 回归通过，完成首个可发布闭环</td>
+</tr>
+<tr>
+<td>5　通知中心</td>
+<td>P1 · 产品、iOS、平台、后台</td>
+<td>4，全量计数与服务读模型</td>
+<td>F18–22、F30。分类、清理、偏好、免打扰、隐私、模板复核闭环</td>
+</tr>
+<tr>
+<td>6　降噪与多端</td>
+<td>P1 · 账号、IM、客户端</td>
+<td>5，账号域允许多会话且完成撤权验证</td>
+<td>F23–25。合并不吞未读，动作不重复发，多端阅读与禁用可核实</td>
+</tr>
+<tr>
+<td>7　运营与分析</td>
+<td>P2 · 运营、数据、隐私、后台</td>
+<td>5–6，显式订阅、审批、频控、独立预算</td>
+<td>F26–27、F31–32。互关无重复，退订即时生效，暂停与终止可审计，未知不可计送达</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h0-2">3　关键默认与争议处理</h2>
+<ol>
+<li>消息 Tab 与允许的桌面角标只算主列表非静音未读 M。请求 R、服务 N、待办 P 各有入口。包括已结束仍允许回看的队伍，不能用空列表掩盖未读。首次加载和故障不可伪装成空态。</li>
+<li>先显示账号隔离的本地数据，再按版本补差。点击进入目标前必须重新核验，重复收到同一提醒不能多弹一层页面。前台已认领只影响本机展示。</li>
+<li>默认隐藏锁屏详情，陌生人和地点默认仅站内。静音时段初始关闭，启用默认 22:00–08:00。集合前 24 小时服务端触发，本机提前 2 小时需用户主动选择。离线无法保证旧提醒被及时撤回。</li>
+<li>运营按主题显式同意，每自然日最多 1 条、滚动 7 天最多 2 条。微信等产品只参考公开可观察的交互，系统行为按 Apple 文档。频率、保留期、性能预算、授权节点为本项目评审默认，未代表实测或外部平台规则。</li>
+<li>事件表定义单项上限，产品规则、用户偏好和系统限制只能收紧。具体字段以第 06 章为准，配置实况只看第 00 章。参数发生冲突时先停止更宽松的投递，待产品与安全共同更新事件、接口和测试。</li>
+</ol>
+<h2 id="h0-3">4　文档与角色导航</h2>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>章节</th>
+<th>核心内容</th>
+<th>签收负责人</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#s1">00 现状与配置</a></td>
+<td>工作树差距、Apple 配置、复验、公开对标依据</td>
+<td>运维、账号、iOS</td>
+</tr>
+<tr>
+<td><a href="#s2">01 产品与规则</a></td>
+<td>32 项功能、触发、分支、结果、计数和决策顺序</td>
+<td>产品、业务负责人</td>
+</tr>
+<tr>
+<td><a href="#s3">02 事件矩阵</a></td>
+<td>62 项事实与渠道、时效、文案、跳转和失效</td>
+<td>产品、后端、内容运营</td>
+</tr>
+<tr>
+<td><a href="#s4">03 iOS 界面</a></td>
+<td>50 个状态、原生组件、反馈、手势与辅助功能</td>
+<td>设计、客户端、QA</td>
+</tr>
+<tr>
+<td><a href="#s5">04 iOS 工程</a></td>
+<td>28 项改造、生命周期、设备、缓存、动作恢复</td>
+<td>客户端</td>
+</tr>
+<tr>
+<td><a href="#s6">05 服务端</a></td>
+<td>24 项改造、模型约束、事务、分片与数据保留</td>
+<td>后端、数据库、运维</td>
+</tr>
+<tr>
+<td><a href="#s7">06 接口与 APNs</a></td>
+<td>22 项移动端和 38 项后台操作、字段、错误、重试与协议</td>
+<td>跨端研发</td>
+</tr>
+<tr>
+<td><a href="#s8">07 管理后台</a></td>
+<td>20 个页面、18 项工程改造、权限与高风险流程</td>
+<td>运营、管理员、后台研发</td>
+</tr>
+<tr>
+<td><a href="#s9">08 验收与发布</a></td>
+<td>8 条业务链路、52 个跨端用例、性能、监控和应急</td>
+<td>QA、全域负责人</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h0-4">5　随附台账与维护</h2>
+<ul>
+<li>评审使用 <a href="台账/功能需求.csv">功能需求</a>、<a href="台账/事件矩阵.csv">事件矩阵</a>、<a href="台账/追踪矩阵.csv">追踪矩阵</a>。追踪列列出完整目标相关项，跨阶段依赖按第 2 节分批开放。</li>
+<li>排期使用 <a href="台账/工程改造.csv">工程改造</a> 与 <a href="台账/接口清单.csv">接口清单</a>。工程项按主要归属计数，跨阶段能力在首次依赖时拆出基础部分。接口清单只统计本专篇的目标操作，源业务方法的影响见 04–06。</li>
+<li>QA 使用 <a href="台账/逐屏验收.csv">手机逐屏</a>、<a href="台账/后台逐页验收.csv">后台逐页</a>、<a href="台账/事件验收.csv">事件正反向</a>、<a href="台账/跨端验收.csv">跨端用例</a>。样例数据与模拟演示不计为通过。</li>
+<li>联调使用 <a href="契约/交互样例.json">合成样例</a> 与 <a href="契约/apns.schema.json">APNs Schema</a>。在本目录执行 <code>python3 校验交付.py</code> 可离线检查编号、交叉引用、契约和文档。完整 Schema 验证需要 jsonschema。</li>
+<li>首版由项目现状核对和七阶段需求形成。后续变更须登记版本、动机、受影响 F/E/U/M、审批人和回归结果，同步更新 CSV、协议、阅读版与 ZIP。源码与其他专篇相对链接需在项目中使用。</li>
+</ul>
+</section><section id="s1"><h1>00　现状、对标与配置交接</h1>
+<p><a href="#s0">返回总纲</a>　·　HK-30　·　核对日 2026-12-22　·　证据范围为当前工作树、Apple Developer 团队及本机开发环境</p>
+<h2 id="h1-0">0.1 配置交付记录</h2>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>项目</th>
+<th>实况</th>
+<th>验收或下一步</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Apple 项目</td>
+<td>Developer 团队与 Xcode DEVELOPMENT_TEAM 一致，主标识 <code>cn.zhaodk.DreamHua</code> 为显式 ID。Push Notifications 原已勾选，Broadcast 未启用</td>
+<td>保留原能力，不给 <code>.livewidget</code>、测试包或其他 App 授权。证书数为零不阻塞令牌认证</td>
+</tr>
+<tr>
+<td>专用凭证</td>
+<td>获授权后创建 Hiking APNs Sandbox，Apple 列表显示 1 Topic / Sandbox。仅绑定主标识，没有修改其他项目的团队凭证</td>
+<td>私钥已下载一次并移出下载目录。持有人负责纳入受控密钥备份，未创建第二份文件或生产凭证</td>
+</tr>
+<tr>
+<td>开发机</td>
+<td>私钥目录 <code>~/.config/hiking/apns/sandbox/</code> 权限 0700，私钥 0600。具体路径由本机被 Git 忽略的 <code>HikingServer/.env</code> 指向</td>
+<td>已设 APNS_AUTH_KEY_PATH、APNS_KEY_ID、APNS_TEAM_ID、APNS_TOPIC、APNS_USE_SANDBOX。文档/ZIP 不分发密钥、Token、环境文件或可复用认证串</td>
+</tr>
+<tr>
+<td>Django</td>
+<td><a href="../../HikingServer/hiking_server/settings.py">settings.py</a> 切断推送标识对 Apple 登录的回填。新进程加载开发配置后通过系统检查、签名和本地验签、环境与主题断言</td>
+<td>同一份登录代码如需授权码兑换，使用独立 APPLE_* 配置。已运行的 Web、Worker 进程需重新加载配置。生成 JWT 不能证明苹果接受请求</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td><a href="../../HikingApp/HikingAppClient/HikingApp.entitlements">主应用权限</a> 增加 development。Debug generic/platform=iOS 构建成功，签名验证通过，签名授权与 embedded.mobileprovision 均返回 development</td>
+<td>未安装到实体设备，未授权、未收到真实 token、未发送 APNs。分发包需检查最终归档签名，严禁以 Debug 测试替代 TestFlight</td>
+</tr>
+<tr>
+<td>生产</td>
+<td>本次仅获准配置沙盒。生产未配置、未发消息、未操作生产数据库</td>
+<td>另建同主题生产凭据，环境与钥匙一一对应，独立审批并实测。没有生产凭据时生产发送必须拒绝启动，不准改走沙盒</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="https://developer.apple.com/account/resources/identifiers/list">App ID 列表</a>　·　<a href="https://developer.apple.com/account/resources/authkeys/list">密钥管理</a>　·　<a href="https://developer.apple.com/notifications/push-notifications-console/">开发者控制台</a></p>
+<h3 id="h1-1">复验步骤</h3>
+<ol>
+<li>iOS 工程选主 Target，检查自动签名、Team、Bundle 和 Push Notifications。仅在需要受限后台刷新且已立项时配置 Background Modes。普通可见提醒不申请额外后台执行、广播、关键警报或 VoIP 权限。</li>
+<li>Debug 使用真机 SDK 编译，通过 <code>codesign -d --entitlements :- &lt;app&gt;</code> 与 <code>security cms -D -i &lt;profile&gt;</code> 在本机解析，脚本只输出 aps-environment、标识匹配布尔值，禁止把完整描述文件上传工单。</li>
+<li>服务启动按环境读取凭据，校验文件属主、权限、格式、issuer、key ID、系统时钟、允许的 Topic、网络出口。配置就绪、连接可用、Apple 接受、设备上观察到四级分开展示。仅第四级可签收真机测试。</li>
+<li>待设备代码落地，使用已授权的测试账号与白名单真机，在指定环境登记。由有权限人员发一条无业务正文的带随机追踪号测试通知。前后台、锁屏、冷启动和授权拒绝分别留证。禁止用存量用户、通用运营群发入口或原始令牌做探测。</li>
+<li>凭据轮换先在相同范围创建替补，保管新凭据，使用白名单测试，切换新连接，观察失败率，关闭旧连接，留审计后由密钥管理员按授权撤销旧钥匙。若泄露，先停对应环境并立即隔离，按事故预案轮换；不得以恢复上线为由复用泄露密钥。</li>
+</ol>
+<h2 id="h1-2">0.2 证据与差距</h2>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>当前来源</th>
+<th>已具备</th>
+<th>风险与目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../HikingApp/HikingAppClient/App/Sources/App/DeviceRegistrationCoordinator.swift">设备注册</a> 及 <a href="../../HikingServer/accounts/services/device_service.py">设备资料</a></td>
+<td>安装身份、登录前后注册、重试</td>
+<td>客户端固定提交空令牌和 false，服务端按显式字段覆盖。删除普通登记里的推送字段，端点绑定走独立鉴权接口。配置前本地 30 条记录中启用且有令牌为 0，不能推断生产数据</td>
+</tr>
+<tr>
+<td><a href="../../HikingApp/HikingAppClient/App/Sources/HikingAppApp.swift">应用入口</a>、<a href="../../HikingApp/HikingAppClient/Features/HikingRecording/Infrastructure/HikingBackgroundPhotos.swift">原代理</a></td>
+<td>已有后台照片传输代理</td>
+<td>同一代理接管通知回调，保留 URLSession 交接。不能重复添加两个 UIApplicationDelegateAdaptor</td>
+</tr>
+<tr>
+<td><a href="../../HikingApp/HikingAppClient/Core/Notification">应用内通知</a>、<a href="../../HikingApp/HikingAppClient/App/Sources/ContentView.swift">根视图</a></td>
+<td>短提示、队列、JSON 展示记录</td>
+<td>当前收件记录上限 500，缺少账号与业务权限边界。禁止承接远端私聊正文。删除将任意打开 URL 全文显示的提示</td>
+</tr>
+<tr>
+<td><a href="../../HikingServer/map_chat/messages.py">消息</a>、<a href="../../HikingServer/map_chat/inbox_sync.py">会话同步</a>、<a href="../../HikingServer/map_chat/socket.py">实时连接</a></td>
+<td>WebSocket 提示变更，HTTP 补差，SQLite 优先</td>
+<td>地点房间收件箱组当前至多 50，后台停用聊天连接。业务投递不能只遍历在线订阅者。主角标只算主列表非静音会话</td>
+</tr>
+<tr>
+<td><a href="../../HikingServer/hiking_plans/extras.py">行程</a>、<a href="../../HikingServer/hiking_plans/tasks.py">提醒</a>、<a href="../../HikingServer/hiking_plans/direct_pairs.py">同行</a></td>
+<td>行程事件和已读记录、每 15 分钟扫描未来 24 小时、同行卡片会进入聊天</td>
+<td>同一次邀请可能波及两条链路。按邀请 ID 合一。集合任务应按时间版本去重，改名不得重发</td>
+</tr>
+<tr>
+<td><a href="../../HikingServer/map_chat/trail.py">途中组队</a>、<a href="../../HikingServer/map_chat/lifecycle.py">成员权限</a></td>
+<td>队员、身份、转让、结束和只读回看</td>
+<td>与行程共用计划实体，按来源去重。位置变化永不进入远程推送</td>
+</tr>
+<tr>
+<td><a href="../../HikingServer/notification_center/services.py">通用中心</a>、<a href="../../HikingServer/accounts/infrastructure/apns_provider.py">APNs</a></td>
+<td>活动、模板、日志、路由、JWT、HTTP/2</td>
+<td>现有单活跃设备查询、每次发送创建客户端、默认声音、额外 payload、接收状态混用均需改。端点不匹配不可粗暴注销所有设备</td>
+</tr>
+<tr>
+<td><a href="../../HikingServer/notification_center/business_scenes.py">场景目录</a>、<a href="../../HikingServer/backoffice-web/src/router/routes.ts">后台</a></td>
+<td>本地 25 条场景，账号 15、会员 8、系统 1、运营 1。已有后台多个列表和两套 URL</td>
+<td>场景配置不等于事件已接入。保留验证码和禁登短信，未开放的会员场景冻结。统一后台入口和服务授权</td>
+</tr>
+<tr>
+<td><a href="../../HikingApp/HikingAppClient/Features/HikingRecording/Application/HikingLiveActivityCoordinator.swift">实时活动</a></td>
+<td>ActivityKit 本机更新，pushType 为 nil</td>
+<td>继续展示记录状态，不承担聊天、紧急救援、轨迹广播或 APNs 离线送达</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h1-3">0.3 参考设计与采用边界</h2>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>可复查资料</th>
+<th>本项目采用的取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://consumer.huawei.com/cn/support/content/zh-cn15987052/">微信免打扰行为的公开支持说明</a>、<a href="https://support.signal.org/hc/en-us/articles/360049726672--Mentions-in-Group-Chats">Signal 群提及</a></td>
+<td>群内可选“只提醒提到我”，和“完全静音”分开。产品参考限于可观察行为，不推断微信内部技术栈或全部版本的一致行为</td>
+</tr>
+<tr>
+<td><a href="https://support.signal.org/hc/en-us/articles/360043273491-In-App-Notification-Options">Signal 通知选项</a>、<a href="https://developer.apple.com/design/human-interface-guidelines/notifications">Apple 设计指南</a></td>
+<td>区分消息、提醒和预览。优先保护锁屏信息，有价值的节点才询问权限，避免同一事件在前台弹两次</td>
+</tr>
+<tr>
+<td><a href="https://developer.apple.com/design/human-interface-guidelines/managing-notifications">通知管理</a>、<a href="https://developer.apple.com/app-store/review/guidelines/">App Review 4.5.4</a></td>
+<td>核心功能不依赖授权。运营必须显式同意、可撤回，拒绝系统通知仍可使用站内功能</td>
+</tr>
+<tr>
+<td><a href="https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns">注册</a>、<a href="https://developer.apple.com/documentation/usernotifications/handling-notifications-and-notification-related-actions">处理动作</a>、<a href="https://developer.apple.com/documentation/usernotifications/declaring-your-actionable-notification-types">交互类别</a></td>
+<td>按系统结果注册端点，动作使用原生类别。通知仅是入口，每次操作重验身份与权限</td>
+</tr>
+<tr>
+<td><a href="https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns">Token 认证</a>、<a href="https://developer.apple.com/news/?id=wy4tb0uo">密钥范围</a>、<a href="https://developer.apple.com/help/account/keys/create-a-private-key">私钥创建</a></td>
+<td>环境隔离、最小主题范围、密钥只留在服务端。开发与分发不可混用</td>
+</tr>
+<tr>
+<td><a href="https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns">投递请求</a>、<a href="https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns">响应处理</a>、<a href="https://developer.apple.com/documentation/usernotifications/viewing-the-status-of-push-notifications-using-metrics-and-apns">送达指标</a></td>
+<td>按 reason 分流、控制过期与合并，分别核算接受率、可观察展示和已读。网络层没有业务已读保证</td>
+</tr>
+</tbody>
+</table></div>
+<p>资料为设计依据。下文窗口、频控、优先级、容量与文案均为本项目评审默认值，不代表平台强制要求。</p>
+</section><section id="s2"><h1>01　产品需求与决策规则</h1>
+<p><a href="#s0">总纲</a>　·　F 为功能编号，E 为触发事实，S 为移动状态，A 为后台工作台。默认值为评审提案。各流程均以服务端时间、当前用户和最新权限为准。</p>
+<h2 id="h2-0">1.1 功能卡</h2>
+<div class="grid" tabindex="0"><table style="min-width:1029px">
+<thead>
+<tr>
+<th>编号</th>
+<th>阶段</th>
+<th>功能与用户目标</th>
+<th>前置及触发</th>
+<th>主流程与持久化结果</th>
+<th>异常或禁止行为</th>
+<th>验收观察点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F01</td>
+<td>1</td>
+<td>通知授权</td>
+<td>登录用户主动开启或首次确认参与行程</td>
+<td>先解释收益，用户选择继续才请求系统授权，保存本机真实状态</td>
+<td>拒绝可继续使用，去设置后返回重查</td>
+<td>首次主动请求一次，拒绝后无循环</td>
+</tr>
+<tr>
+<td>F02</td>
+<td>1</td>
+<td>设备与端点</td>
+<td>启动、登录、网络恢复、令牌回调</td>
+<td>独立登记安装、授权、令牌及代次，当前会话认证</td>
+<td>游客不订阅，空值不覆盖，旧代请求不可写</td>
+<td>同代等值无新增记录</td>
+</tr>
+<tr>
+<td>F03</td>
+<td>1</td>
+<td>账号隔离</td>
+<td>换号、退出、远端踢出、注销</td>
+<td>撤销旧会话绑定并清理角标、动作、缓存和本机计划</td>
+<td>离线退出只做本机清理，服务端有剩余窗口</td>
+<td>晚到回调不能进入新账号</td>
+</tr>
+<tr>
+<td>F04</td>
+<td>1</td>
+<td>开发自检</td>
+<td>专用凭证、获准设备</td>
+<td>后台生成单次白名单探测并核对实体设备</td>
+<td>环境不符阻止，禁生产探测泛发</td>
+<td>回执与人工观察分栏</td>
+</tr>
+<tr>
+<td>F05</td>
+<td>2</td>
+<td>普通私聊</td>
+<td>E07 通过发布与关系规则</td>
+<td>对方按前后台状态收到一条提醒，点击定位</td>
+<td>拉黑、撤回、过期、自己发送不提醒</td>
+<td>同一事件不叠加两种横幅</td>
+</tr>
+<tr>
+<td>F06</td>
+<td>2</td>
+<td>陌生人</td>
+<td>E08 或双方回复</td>
+<td>独立请求区，回复解锁转主列表，互关自动好友</td>
+<td>不增好友申请，限额和发送策略同原消息</td>
+<td>历史请求不批量补响</td>
+</tr>
+<tr>
+<td>F07</td>
+<td>2</td>
+<td>队伍与地点</td>
+<td>已取得入群或订阅资格</td>
+<td>按普通、仅提及、静音策略提醒，结束后保留授权回看</td>
+<td>已退队不能查看，地点不按周边位置无差别触达</td>
+<td>第 51 个订阅地点仍可补同步</td>
+</tr>
+<tr>
+<td>F08</td>
+<td>2</td>
+<td>提及、引用与媒体</td>
+<td>发送端有结构化目标或有效引用</td>
+<td>服务端核验成员与可见性后只取最高优先原因</td>
+<td>字符串 @、旧身份、未过审图片不可触发</td>
+<td>一人一消息只产生一个候选</td>
+</tr>
+<tr>
+<td>F09</td>
+<td>2</td>
+<td>前台可见性</td>
+<td>窗口、页面、遮挡变化</td>
+<td>当前会话不另弹，其他页使用应用内横幅，阅读另判</td>
+<td>滑动旧记录不自动标已读</td>
+<td>新消息浮标和已读水位独立</td>
+</tr>
+<tr>
+<td>F10</td>
+<td>3</td>
+<td>行程申请与审核</td>
+<td>报名事务成功</td>
+<td>发起人查看队列，申请人收到结果</td>
+<td>版本变化禁止在旧详情提交</td>
+<td>重复审批不会重复发送</td>
+</tr>
+<tr>
+<td>F11</td>
+<td>3</td>
+<td>行程变化</td>
+<td>集合信息、成行、公告或取消</td>
+<td>保留最新版本，取消旧提醒并引导重新确认</td>
+<td>失效行程回到安全结果</td>
+<td>取消覆盖排队的集合与公告</td>
+</tr>
+<tr>
+<td>F12</td>
+<td>3</td>
+<td>定时提醒</td>
+<td>确认成行且未到集合时间</td>
+<td>服务端 T−24h，设备可选 T−2h，按时区调度</td>
+<td>时钟、延期、取消、换号须重排</td>
+<td>同一时间版本每档位至多一次</td>
+</tr>
+<tr>
+<td>F13</td>
+<td>3</td>
+<td>同行邀请</td>
+<td>可发邀请的私聊关系</td>
+<td>共享邀请状态和主键，收件人进详情确认</td>
+<td>过期、撤销、黑名单或并发接受时重新取状态</td>
+<td>一张卡、一个待办、一条系统提醒</td>
+</tr>
+<tr>
+<td>F14</td>
+<td>3</td>
+<td>途中组队</td>
+<td>申请、转让、路线变化、移除、结束</td>
+<td>分别落到审核、成员、路线、只读或结果页</td>
+<td>锁屏不换线、不接受转让、不泄露位置</td>
+<td>旧队长无法用旧通知审批</td>
+</tr>
+<tr>
+<td>F15</td>
+<td>4</td>
+<td>路由恢复</td>
+<td>点击系统卡片或站内项</td>
+<td>恢复账号、解析入口、校验授权、取得最新对象后定位</td>
+<td>多次点击幂等，冷启动先解锁，目标失效回安全页</td>
+<td>返回栈稳定，不重复 push</td>
+</tr>
+<tr>
+<td>F16</td>
+<td>4</td>
+<td>角标一致性</td>
+<td>新消息、撤回、已读、静音、换号</td>
+<td>按服务端版本设置绝对值，前台修正桌面与 Tab</td>
+<td>未分页完成不能用单页求和，权限关闭不影响 Tab</td>
+<td>两群各四条，读完依次为 8、4、0</td>
+</tr>
+<tr>
+<td>F17</td>
+<td>4</td>
+<td>离线与补差</td>
+<td>断线、强杀后重启、游标失效</td>
+<td>本地先显，增量补差，失效时重取摘要</td>
+<td>未经许可不显示；恢复不逐条追弹</td>
+<td>无变化时不重拉历史</td>
+</tr>
+<tr>
+<td>F18</td>
+<td>5</td>
+<td>通知中心</td>
+<td>消息页进入全部通知</td>
+<td>按业务分类、分页、查看、已读、清理个人视图</td>
+<td>不复制聊天历史，不用已读替代审批</td>
+<td>各入口指向同一事实</td>
+</tr>
+<tr>
+<td>F19</td>
+<td>5</td>
+<td>通知偏好</td>
+<td>从我的或会话详情操作</td>
+<td>区分账号、设备、单会话配置与默认继承</td>
+<td>离线修改明确待同步，失败可重试</td>
+<td>停止提醒不丢消息</td>
+</tr>
+<tr>
+<td>F20</td>
+<td>5</td>
+<td>免打扰</td>
+<td>自定义时段或关闭声音</td>
+<td>跨午夜按选定时区计算，可预览下次生效</td>
+<td>无强行穿透系统专注模式</td>
+<td>次日不补发整夜提醒</td>
+</tr>
+<tr>
+<td>F21</td>
+<td>5</td>
+<td>隐私预览</td>
+<td>设置锁屏与应用内显示</td>
+<td>按最严格规则生成通用文案，退出清理</td>
+<td>保护内容默认不可见，后台不可查私聊正文</td>
+<td>日志和请求样本不含明文</td>
+</tr>
+<tr>
+<td>F22</td>
+<td>5</td>
+<td>服务与安全通知</td>
+<td>安全状态变化或服务公告</td>
+<td>独立分组，详情需身份核验，可撤稿</td>
+<td>验证码、封禁短信保持独立</td>
+<td>通知设置不影响验证码</td>
+</tr>
+<tr>
+<td>F23</td>
+<td>6</td>
+<td>合并与降噪</td>
+<td>短时同类消息</td>
+<td>按语义键聚合，点击最新未读</td>
+<td>跨账号、撤权、不同邀请不能合并</td>
+<td>合并不减少业务未读</td>
+</tr>
+<tr>
+<td>F24</td>
+<td>6</td>
+<td>快捷回复与标已读</td>
+<td>可操作通知，已解锁</td>
+<td>校验身份、对象和消息上界，复用原发送与已读命令</td>
+<td>无权限、过期和失败明确反馈</td>
+<td>重放不重复发送，不越界已读</td>
+</tr>
+<tr>
+<td>F25</td>
+<td>6</td>
+<td>多设备</td>
+<td>账号域已开放多会话</td>
+<td>按有效安装分投，在线已读抑制其他待发并同步清理</td>
+<td>会话被替换立即停发，不通过历史设备表补投</td>
+<td>一端退出不影响仍有效的另一端</td>
+</tr>
+<tr>
+<td>F26</td>
+<td>7</td>
+<td>社交互动</td>
+<td>关注或互关成立</td>
+<td>合并同一关系变化，头像直接到主页</td>
+<td>屏蔽、取消、反复关注降噪</td>
+<td>没有添加好友和审核页面</td>
+</tr>
+<tr>
+<td>F27</td>
+<td>7</td>
+<td>运营订阅</td>
+<td>用户明确订阅某主题</td>
+<td>保存同意凭证，允许随时撤回，投递前复核</td>
+<td>未授权营销不可通过站内或短信绕行</td>
+<td>撤回阻止未发任务</td>
+</tr>
+<tr>
+<td>F28</td>
+<td>1</td>
+<td>后台渠道与诊断</td>
+<td>有渠道查看或探测权限</td>
+<td>按环境展示状态、单设备探测和追踪</td>
+<td>不显示密钥、完整令牌、联系方式</td>
+<td>管理员与普通运营权限分离</td>
+</tr>
+<tr>
+<td>F29</td>
+<td>2</td>
+<td>事件与投递治理</td>
+<td>事务内触发</td>
+<td>发件箱、策略、调度、回执、补偿均可追踪</td>
+<td>失败关闭外部渠道仍保留业务数据</td>
+<td>可根据追踪号定位抑制原因</td>
+</tr>
+<tr>
+<td>F30</td>
+<td>5</td>
+<td>后台场景与模板</td>
+<td>模板编辑及复核</td>
+<td>草稿、预览、送审、发布、版本回退</td>
+<td>模板不可直接读取用户输入与敏感字段</td>
+<td>发布后可重现发送版本</td>
+</tr>
+<tr>
+<td>F31</td>
+<td>7</td>
+<td>活动与受众</td>
+<td>有活动权限且人群可用</td>
+<td>冻结受众、复核、定时分批、暂停与终止</td>
+<td>编辑后旧审批失效，终止不谎称撤回</td>
+<td>可查每个批次实际结果</td>
+</tr>
+<tr>
+<td>F32</td>
+<td>7</td>
+<td>效果与审计</td>
+<td>有报表或审计权限</td>
+<td>按环境、版本、场景归因，权限控制导出</td>
+<td>未观测送达保持未知，不以接受数冒充送达数</td>
+<td>导出脱敏且可追责</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h2-1">1.2 角色、优先级与用户承诺</h2>
+<p>游客可使用本机记录和授权说明，不领账号通知。正式账号与已验证设备账号以服务端实际业务资格为准。组织者、审核人、队长和普通成员权限从当前对象计算。安全、客服和运营只有后台 RBAC 指定的能力。后台不能以“代用户操作”进入房间。</p>
+<p>研发 P0/P1/P2 是建设顺序。下表 L 级别仅用于队列和降噪，均禁止绕过系统设置。即时消息不提供救援承诺。取消、集合变更页提供“查看最新安排”“联系组织者”入口，偏远无网时显示上次核验时间，提示主动核实。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>级别</th>
+<th>范围</th>
+<th>默认行为与限制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L0 重大变化</td>
+<td>E24、26、29、31、46、47、52</td>
+<td>立即调度，不与聊天合并，仍服从系统授权、业务订阅、静音时段。发生取消时先取消同计划旧任务</td>
+</tr>
+<tr>
+<td>L1 直接相关</td>
+<td>私聊、提及、审批结果、队长请求、同行邀请、行程提醒</td>
+<td>首条即时，按下节限频。无短信自动兜底</td>
+</tr>
+<tr>
+<td>L2 群与互动</td>
+<td>队伍常规、报名队列、地点订阅、社交</td>
+<td>按同组降噪，普通地点初始仅站内。社交初始仅站内，用户打开后才按 E57/E58 合并</td>
+</tr>
+<tr>
+<td>L3 运营</td>
+<td>E60、61</td>
+<td>独立同意，按接收人所在时区 09:00–20:00，一个自然日最多 1 条，滚动 7 天共 2 条。超额跳过</td>
+</tr>
+<tr>
+<td>特殊</td>
+<td>本机、内部、安全验证</td>
+<td>不走普通外部提醒管线，OTP 在账号域限流和投递，后台无重发验证码能力</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h2-2">1.3 投递判定顺序</h2>
+<ol>
+<li>业务服务在提交前写事实与收件资格。拒绝、草稿和回滚不发事件。以原始事实、版本、接收人选唯一提醒原因，保留从属入口。</li>
+<li>先排除失效对象、自己触发的社交消息、失权、拉黑、封禁、过期、已处理和被取代的任务。本人主动设置的提醒、测试和安全事项例外。移出与取消只允许最小结果页。</li>
+<li>依据原业务投影建立合法站内入口，再判是否可外发。没有系统权限、推送令牌或活动会话不会丢站内数据。营销退订优先于站内分发。</li>
+<li>渠道熔断、全局关闭、账号主题关闭、单会话限制、安静时段、设备权限依次收窄。子级不能重新打开已关闭的父级。全静音不穿透提及。只提醒提及不包括普通引用。队伍公告与行程变化归行程偏好，不受群聊静音影响，开关旁明确说明。</li>
+<li>安静时段默认关闭，开启默认 22:00–08:00，区间左闭右开。跨日取“晚于等于开始或早于结束”，相同时间不允许保存。时段内只存站内，不排队补响。个人设置的本地闹点也跳过安静时段。服务端按 IANA 时区计算，缺失使用账号时区，否则提示补齐并禁止营销。</li>
+<li>仅已验证在线且回执事件已被应用接管的安装可抑制远程提醒。普通聊天等待最多 800 ms，L0 不等。其他设备只有收到明确用户已读才取消。平台已展示和网络应答不确定时允许极少量重复风险，按事件号做本机二次去重。</li>
+<li>每个发送尝试前再次核验版本、同意、端点和已读。抑制原因按首个命中项记录，不能重放过期任务。运营后台不得强制覆盖。</li>
+</ol>
+<h2 id="h2-3">1.4 用户可验证的计数口径</h2>
+<ul>
+<li>M 为主列表可见、非静音会话未读消息之和。沿用 HK-18K。底部消息 Tab 与允许角标的桌面图标目标值均为 M。Tab 超过 99 显示 99+，桌面写真实非负整数。关闭桌面角标时清理本机角标，不改 M。仅提及模式按静音会话处理，单列提及标志，不贡献 M。</li>
+<li>R 为陌生人分区未读，N 为可读服务通知未读，P 为待处理邀请或审批业务数量。R、N、P 入口各自展示，不叠加到 M。行程服务摘要与通知中心读同一行。同行卡作为聊天消息是否贡献 M 沿用聊天域，P 永不重复加一。忽略、划走和 APNs 到达不算已读。</li>
+<li>服务通知打开并成功显示详情才标已读。全部已读只覆盖用户确认时可见分组及其快照水位，不能清其他分区或处理邀请。聊天继续按前台可见、无遮挡、阅读水位提交；显式标已读是另一个用户命令。</li>
+<li>案例：两个已结束且可读的队伍各 4 条，静音群 9 条，请求 3 条，行程 2 条，邀请 1 项。显示 M=8、R=3、N=2、P=1。只读队伍分别阅读后 M=4、0。清通知后 N=0，P 仍为 1。撤权移除相应计数，分页未齐不强制归零。</li>
+</ul>
+<h2 id="h2-4">1.5 提醒偏好与渠道决策表</h2>
+<p>设置保存同时展示“已保存选择”和“当前实际效果”。变更只影响下一次合格事件，收紧时还需重新评估排队任务。授权提示遵循 iOS 原生流程，系统权限不可被服务端写入。账号设置对已登录设备生效，单台设备可以进一步收紧。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>选项</th>
+<th>初始值和归属</th>
+<th>切换的具体结果</th>
+<th>不可替代的入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设备系统通知</td>
+<td>读取系统，未决定时不主动提示</td>
+<td>拒绝后只允许跳系统设置，临时授权不主动尝试恢复声音</td>
+<td>消息和服务记录正常可用</td>
+</tr>
+<tr>
+<td>跨设备提醒总开关</td>
+<td>账号开启，受系统授权限制</td>
+<td>关闭后不向账号任一设备发 APNs，并在下次同步清理自选本地提醒。重新开启需重新核验档位和授权</td>
+<td>前台提示另设开关，撤销营销仍可操作</td>
+</tr>
+<tr>
+<td>桌面角标</td>
+<td>设备开启且受系统控制</td>
+<td>关闭后本机尝试清零，服务端停止向此安装写 badge，恢复后执行一次 U07</td>
+<td>底部 Tab 和各入口标记保留</td>
+</tr>
+<tr>
+<td>私聊、队伍和行程</td>
+<td>已解锁私聊、队伍普通、行程事务开启</td>
+<td>关闭某类后不再弹该类主动提醒。单房模式只可进一步限制</td>
+<td>行程公告归行程，不能靠聊天静音取消</td>
+</tr>
+<tr>
+<td>请求、地点、互动与服务公告</td>
+<td>默认为仅站内</td>
+<td>显式开启后执行对应事件策略，有效范围依赖关系、成员或订阅资格</td>
+<td>不批量补发历史，安全事项按各自渠道处理</td>
+</tr>
+<tr>
+<td>应用内横幅与反馈</td>
+<td>当前设备横幅开启，声音与触感关闭</td>
+<td>关闭横幅只更新列表。安静时段不展示打断性横幅、声音或触感；当前操作的结果提示保留</td>
+<td>地图、跟线和拍摄优先不被遮挡</td>
+</tr>
+<tr>
+<td>预览</td>
+<td>锁屏通用文案，应用内详情默认隐藏</td>
+<td>用户可选类型摘要，受保护内容在成功解锁和鉴权后才可查看</td>
+<td>系统隐藏策略优先，任何后台预览不使用真实消息</td>
+</tr>
+<tr>
+<td>运营</td>
+<td>活动和路线推荐分别关闭</td>
+<td>明确同意记录版本与范围，关闭立即阻断尚未发送的排队项。离线撤回标记等待云端确认</td>
+<td>不得弹强制订阅，不能以站内营销代替未授权的渠道</td>
+</tr>
+<tr>
+<td>集合闹点</td>
+<td>本机单个行程默认关闭</td>
+<td>显式选择后由本机排程，调整、取消、退队或改号清理。已离线设备可能仍显示旧提醒</td>
+<td>行程内保留最新确认时间和主动查看入口</td>
+</tr>
+</tbody>
+</table></div>
+</section><section id="s3"><h1>02　业务事件与投递矩阵</h1>
+<p><a href="#s0">总纲</a> · <a href="台账/事件矩阵.csv">机器可读版本</a> · 每一行是产品与服务端共同签收的业务契约。阶段对应总纲七阶段。表中“仅站内”默认不发系统通知。E08、E10 在单独授权后可转合并，E51 仅在用户开启服务公告提醒后可转即时。其余仅站内项不允许后台直接升格。需订阅项未同意时不进入任何营销渠道。</p>
+<p>即时、合并代表通过所有决策后才可进入 APNs。有效期从业务事实发生时算，取表中上限、业务失效时间和对象可见截止时间的最小值。当前表示一次本地状态处理，无 APNs。锁屏安全文案是允许展示的上限；默认隐藏详情时只展示“徒步有新消息”或“请打开徒步查看最新安排”。未获得通知授权仍可见有权访问的站内记录。</p>
+<div class="grid" tabindex="0"><table style="min-width:1323px">
+<thead>
+<tr>
+<th>编号</th>
+<th>阶段</th>
+<th>事件键</th>
+<th>触发事实 → 接收人</th>
+<th>默认策略</th>
+<th>有效期上限</th>
+<th>合并维度</th>
+<th>锁屏安全文案或站内反馈</th>
+<th>目标与失效处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>E01</td>
+<td>1</td>
+<td>device.probe</td>
+<td>白名单管理员获准测试 → 指定安装</td>
+<td>即时</td>
+<td>2分</td>
+<td>测试单</td>
+<td>推送测试，请核对测试编号</td>
+<td>诊断确认，超时不补发</td>
+</tr>
+<tr>
+<td>E02</td>
+<td>1</td>
+<td>device.permission_changed</td>
+<td>本机权限改变 → 当前用户</td>
+<td>本机</td>
+<td>当前</td>
+<td>安装</td>
+<td>已更新通知设置</td>
+<td>设置摘要，拒绝不弹第二次</td>
+</tr>
+<tr>
+<td>E03</td>
+<td>1</td>
+<td>device.endpoint_invalid</td>
+<td>匹配版本 410 → 对应安装</td>
+<td>内部</td>
+<td>当前</td>
+<td>端点代</td>
+<td>需重新连接</td>
+<td>前台重新登记，禁触发循环</td>
+</tr>
+<tr>
+<td>E04</td>
+<td>1</td>
+<td>account.phone_otp</td>
+<td>登录、绑定、换绑或重验 → 发起验证的号码</td>
+<td>短信</td>
+<td>验证码到期</td>
+<td>挑战</td>
+<td>禁止进入消息中心</td>
+<td>验证页，过期重取</td>
+</tr>
+<tr>
+<td>E05</td>
+<td>1</td>
+<td>account.email_otp</td>
+<td>邮件验证挑战 → 发起验证的邮箱</td>
+<td>邮件</td>
+<td>验证码到期</td>
+<td>挑战</td>
+<td>禁止进入消息中心</td>
+<td>验证页，重发沿用限流</td>
+</tr>
+<tr>
+<td>E06</td>
+<td>1</td>
+<td>account.login_banned</td>
+<td>封禁确认 → 受限账号已核验号码</td>
+<td>短信</td>
+<td>原策略</td>
+<td>处罚版本</td>
+<td>沿用禁登模板</td>
+<td>原账号申诉流程，不绕过封禁登录</td>
+</tr>
+<tr>
+<td>E07</td>
+<td>2</td>
+<td>im.direct</td>
+<td>私聊普通消息发布 → 有权接收的对方</td>
+<td>即时</td>
+<td>60分</td>
+<td>房间</td>
+<td>你有一条新消息</td>
+<td>定位消息，撤回回到可见会话</td>
+</tr>
+<tr>
+<td>E08</td>
+<td>2</td>
+<td>im.request</td>
+<td>未解锁陌生人首次或追加消息 → 收件人</td>
+<td>仅站内</td>
+<td>30分</td>
+<td>关系对</td>
+<td>收到新的陌生人消息</td>
+<td>陌生人列表，已解锁转主会话</td>
+</tr>
+<tr>
+<td>E09</td>
+<td>2</td>
+<td>im.team</td>
+<td>有效队员群消息发布 → 其他可读队员</td>
+<td>合并</td>
+<td>30分</td>
+<td>房间</td>
+<td>队伍有新消息</td>
+<td>定位房间，结束仅回看，撤权回列表</td>
+</tr>
+<tr>
+<td>E10</td>
+<td>2</td>
+<td>im.place</td>
+<td>地点消息发布 → 已有收件行或订阅者</td>
+<td>仅站内</td>
+<td>10分</td>
+<td>地点房间</td>
+<td>地点聊天室有新消息</td>
+<td>地点会话，失效回列表</td>
+</tr>
+<tr>
+<td>E11</td>
+<td>2</td>
+<td>im.mention</td>
+<td>结构化提及校验成功 → 被提及者</td>
+<td>即时</td>
+<td>30分</td>
+<td>房间和消息</td>
+<td>有人在会话中提到了你</td>
+<td>定位原消息，禁止正文匹配伪造</td>
+</tr>
+<tr>
+<td>E12</td>
+<td>2</td>
+<td>im.reply</td>
+<td>引用可见消息 → 原作者</td>
+<td>合并</td>
+<td>30分</td>
+<td>房间</td>
+<td>有人回复了你的消息</td>
+<td>定位回复，引用失效只看回复</td>
+</tr>
+<tr>
+<td>E13</td>
+<td>2</td>
+<td>im.media_ready</td>
+<td>审核和发布完成 → 原会话接收者</td>
+<td>继承</td>
+<td>继承</td>
+<td>原消息</td>
+<td>按原会话提醒</td>
+<td>图片仅在鉴权后加载</td>
+</tr>
+<tr>
+<td>E14</td>
+<td>2</td>
+<td>im.retracted</td>
+<td>撤回、屏蔽、内容失效 → 既有接收者</td>
+<td>内部</td>
+<td>当前</td>
+<td>原消息</td>
+<td>不新增外部提醒</td>
+<td>取消待发，刷新引用与计数</td>
+</tr>
+<tr>
+<td>E15</td>
+<td>2</td>
+<td>im.failed</td>
+<td>本人发送任务终态失败 → 本人设备</td>
+<td>本机</td>
+<td>当前</td>
+<td>发送命令</td>
+<td>发送失败，点按重试</td>
+<td>原气泡，权限失效不显示重试</td>
+</tr>
+<tr>
+<td>E16</td>
+<td>2</td>
+<td>im.relationship</td>
+<td>双方回复解锁或取关 → 关系双方</td>
+<td>内部</td>
+<td>当前</td>
+<td>关系版本</td>
+<td>更新会话能力与分区</td>
+<td>不生成好友申请或审批提示</td>
+</tr>
+<tr>
+<td>E17</td>
+<td>2</td>
+<td>im.access_revoked</td>
+<td>退队或禁用 → 失权设备</td>
+<td>内部</td>
+<td>当前</td>
+<td>授权代</td>
+<td>当前会话已不可用</td>
+<td>清理并返回，不能暴露旧标题</td>
+</tr>
+<tr>
+<td>E18</td>
+<td>2</td>
+<td>im.room_read</td>
+<td>已读游标前进 → 本人其他会话端</td>
+<td>内部</td>
+<td>当前</td>
+<td>房间水位</td>
+<td>清除已读提醒</td>
+<td>不得替别人推进</td>
+</tr>
+<tr>
+<td>E19</td>
+<td>3</td>
+<td>plan.application_pending</td>
+<td>报名提交 → 发起人</td>
+<td>合并</td>
+<td>12时</td>
+<td>计划</td>
+<td>收到新的报名申请</td>
+<td>审核队列，已处理显示结果</td>
+</tr>
+<tr>
+<td>E20</td>
+<td>3</td>
+<td>plan.application_refreshed</td>
+<td>补充报名 → 发起人</td>
+<td>合并</td>
+<td>6时</td>
+<td>申请</td>
+<td>报名资料已更新</td>
+<td>定位最新申请，旧版本不审批</td>
+</tr>
+<tr>
+<td>E21</td>
+<td>3</td>
+<td>plan.application_approved</td>
+<td>通过报名 → 申请人</td>
+<td>即时</td>
+<td>24时</td>
+<td>申请</td>
+<td>报名结果已更新</td>
+<td>进入行程详情，已移除回通知</td>
+</tr>
+<tr>
+<td>E22</td>
+<td>3</td>
+<td>plan.application_rejected</td>
+<td>拒绝报名 → 申请人</td>
+<td>即时</td>
+<td>24时</td>
+<td>申请</td>
+<td>报名结果已更新</td>
+<td>本人结果页，拒绝理由不进锁屏</td>
+</tr>
+<tr>
+<td>E23</td>
+<td>3</td>
+<td>plan.withdrawn</td>
+<td>主动退出 → 发起人</td>
+<td>合并</td>
+<td>6时</td>
+<td>计划</td>
+<td>参与名单有变化</td>
+<td>成员名单，事件过时展示最新状态</td>
+</tr>
+<tr>
+<td>E24</td>
+<td>3</td>
+<td>plan.removed</td>
+<td>移出确认 → 被移出者</td>
+<td>即时</td>
+<td>6时</td>
+<td>成员代</td>
+<td>你的参与状态已更新</td>
+<td>本人结果，禁止跳失权群</td>
+</tr>
+<tr>
+<td>E25</td>
+<td>3</td>
+<td>plan.underfilled</td>
+<td>跌破人数条件 → 发起人和仍在队成员</td>
+<td>即时</td>
+<td>6时</td>
+<td>计划</td>
+<td>行程成行状态有变化</td>
+<td>最新状态，恢复则取消旧提醒</td>
+</tr>
+<tr>
+<td>E26</td>
+<td>3</td>
+<td>plan.itinerary_changed</td>
+<td>时间、集合点或路线实质变更 → 仍参与者</td>
+<td>即时</td>
+<td>12时</td>
+<td>计划时间版本</td>
+<td>行程有变更，请及时查看</td>
+<td>变更摘要及重确认，撤销旧提醒</td>
+</tr>
+<tr>
+<td>E27</td>
+<td>3</td>
+<td>plan.reconfirmed</td>
+<td>参与人重新确认 → 发起人</td>
+<td>合并</td>
+<td>6时</td>
+<td>计划</td>
+<td>有人已重新确认行程</td>
+<td>确认名单，退队后不列旧人</td>
+</tr>
+<tr>
+<td>E28</td>
+<td>3</td>
+<td>plan.confirmed</td>
+<td>确认成行 → 已通过成员</td>
+<td>即时</td>
+<td>24时</td>
+<td>计划</td>
+<td>行程已确认</td>
+<td>详情，取消优先</td>
+</tr>
+<tr>
+<td>E29</td>
+<td>3</td>
+<td>plan.cancelled</td>
+<td>取消生效 → 取消时应知成员快照</td>
+<td>即时</td>
+<td>24时</td>
+<td>计划</td>
+<td>行程已取消，请查看安排</td>
+<td>取消结果页，不打开已关闭入口</td>
+</tr>
+<tr>
+<td>E30</td>
+<td>3</td>
+<td>plan.announcement</td>
+<td>公告正式发布 → 目标成员</td>
+<td>合并</td>
+<td>12时</td>
+<td>公告</td>
+<td>有一条新的行程公告</td>
+<td>公告详情，删除则安全摘要</td>
+</tr>
+<tr>
+<td>E31</td>
+<td>3</td>
+<td>plan.route_unavailable</td>
+<td>已确认路线不可用 → 发起人</td>
+<td>即时</td>
+<td>6时</td>
+<td>路线版本和计划</td>
+<td>行程路线需要检查</td>
+<td>更换路线入口，恢复后停止</td>
+</tr>
+<tr>
+<td>E32</td>
+<td>3</td>
+<td>plan.awaiting_confirmation</td>
+<td>截止仍待成行 → 发起人</td>
+<td>即时</td>
+<td>6时</td>
+<td>计划时间版本</td>
+<td>请确认是否成行</td>
+<td>成行管理，已决转详情</td>
+</tr>
+<tr>
+<td>E33</td>
+<td>3</td>
+<td>plan.meet_reminder</td>
+<td>T−24h 到期 → 发起人和已确认成员</td>
+<td>即时</td>
+<td>2时</td>
+<td>计划时间版本和档位</td>
+<td>你有即将开始的行程</td>
+<td>集合详情，超过集合时间丢弃</td>
+</tr>
+<tr>
+<td>E34</td>
+<td>3</td>
+<td>plan.personal_alarm</td>
+<td>用户主动选 T−2h → 本人当前安装</td>
+<td>本机</td>
+<td>到集合</td>
+<td>计划时间版本和档位</td>
+<td>行程提醒，请打开核对最新安排</td>
+<td>本地触发，离线显示最后同步时间</td>
+</tr>
+<tr>
+<td>E35</td>
+<td>3</td>
+<td>outing.invited</td>
+<td>同行邀请卡发布 → 被邀请人</td>
+<td>即时</td>
+<td>6时</td>
+<td>邀请</td>
+<td>收到同行邀请</td>
+<td>邀请卡，已结束不显示接受按钮</td>
+</tr>
+<tr>
+<td>E36</td>
+<td>3</td>
+<td>outing.accepted</td>
+<td>接受成功 → 发起人</td>
+<td>即时</td>
+<td>12时</td>
+<td>邀请</td>
+<td>同行邀请已确认</td>
+<td>约定详情，对方已退出显示现状</td>
+</tr>
+<tr>
+<td>E37</td>
+<td>3</td>
+<td>outing.declined</td>
+<td>拒绝成功 → 发起人</td>
+<td>仅站内</td>
+<td>6时</td>
+<td>邀请</td>
+<td>同行邀请状态已更新</td>
+<td>状态卡，不显示拒绝理由</td>
+</tr>
+<tr>
+<td>E38</td>
+<td>3</td>
+<td>outing.revoked</td>
+<td>撤销待处理 → 被邀请人</td>
+<td>仅站内</td>
+<td>当前</td>
+<td>邀请</td>
+<td>邀请已撤销</td>
+<td>移除待处理，旧卡不可点接受</td>
+</tr>
+<tr>
+<td>E39</td>
+<td>3</td>
+<td>outing.expired</td>
+<td>到达出发点或日期失效 → 双方</td>
+<td>内部</td>
+<td>当前</td>
+<td>邀请</td>
+<td>邀请已过期</td>
+<td>失效卡，撤销未发</td>
+</tr>
+<tr>
+<td>E40</td>
+<td>3</td>
+<td>outing.left</td>
+<td>同行关系解除 → 另一人</td>
+<td>即时</td>
+<td>6时</td>
+<td>邀请</td>
+<td>同行安排已变更</td>
+<td>最新状态，被拉黑时静默失效</td>
+</tr>
+<tr>
+<td>E41</td>
+<td>3</td>
+<td>trail.applied</td>
+<td>申请入队 → 队长</td>
+<td>合并</td>
+<td>30分</td>
+<td>队伍</td>
+<td>有新的入队申请</td>
+<td>申请列表，转让后重新核验队长</td>
+</tr>
+<tr>
+<td>E42</td>
+<td>3</td>
+<td>trail.approved</td>
+<td>入队通过 → 申请者</td>
+<td>即时</td>
+<td>60分</td>
+<td>申请</td>
+<td>入队结果已更新</td>
+<td>队伍详情，已结束先查回看权限</td>
+</tr>
+<tr>
+<td>E43</td>
+<td>3</td>
+<td>trail.rejected</td>
+<td>入队拒绝 → 申请者</td>
+<td>仅站内</td>
+<td>60分</td>
+<td>申请</td>
+<td>入队结果已更新</td>
+<td>申请状态，不泄露成员信息</td>
+</tr>
+<tr>
+<td>E44</td>
+<td>3</td>
+<td>trail.transfer_requested</td>
+<td>发起转让 → 被选队员</td>
+<td>即时</td>
+<td>30分</td>
+<td>转让</td>
+<td>你有一项队伍管理请求</td>
+<td>查看后接受或拒绝，禁止锁屏直接接管</td>
+</tr>
+<tr>
+<td>E45</td>
+<td>3</td>
+<td>trail.transfer_resolved</td>
+<td>转让接受、拒绝或取消 → 相关另一方</td>
+<td>即时</td>
+<td>30分</td>
+<td>转让</td>
+<td>队伍管理状态已更新</td>
+<td>查看最新角色，已取消不允许操作</td>
+</tr>
+<tr>
+<td>E46</td>
+<td>3</td>
+<td>trail.route_changed</td>
+<td>发布、采纳或清除跟线 → 在队成员</td>
+<td>即时</td>
+<td>30分</td>
+<td>队伍路线版本</td>
+<td>队伍路线有变更</td>
+<td>路线对比，需用户确认切线</td>
+</tr>
+<tr>
+<td>E47</td>
+<td>3</td>
+<td>trail.removed</td>
+<td>移除成功 → 被移除者</td>
+<td>即时</td>
+<td>30分</td>
+<td>成员代</td>
+<td>你的队伍状态已更新</td>
+<td>本人结果，去除现场入口</td>
+</tr>
+<tr>
+<td>E48</td>
+<td>3</td>
+<td>trail.ended</td>
+<td>主动结束、全员结束或到期 → 仍在队成员</td>
+<td>合并</td>
+<td>60分</td>
+<td>队伍</td>
+<td>队伍已结束</td>
+<td>有权回看只读，否则回消息页</td>
+</tr>
+<tr>
+<td>E49</td>
+<td>3</td>
+<td>trail.presence</td>
+<td>位置、在线、地图状态变化 → 当前获授权的在线设备</td>
+<td>内部</td>
+<td>当前</td>
+<td>无</td>
+<td>不显示通知</td>
+<td>仅现场地图，不写通知历史</td>
+</tr>
+<tr>
+<td>E50</td>
+<td>4</td>
+<td>account.counter_changed</td>
+<td>主收件摘要或已读变化 → 本账号设备</td>
+<td>内部</td>
+<td>当前</td>
+<td>账号版本</td>
+<td>只校准角标</td>
+<td>应用回前台纠偏，不额外响铃</td>
+</tr>
+<tr>
+<td>E51</td>
+<td>5</td>
+<td>system.announcement</td>
+<td>服务调整发布 → 匹配范围用户</td>
+<td>仅站内</td>
+<td>24时</td>
+<td>公告版本</td>
+<td>有一条服务通知</td>
+<td>系统详情，撤稿隐藏</td>
+</tr>
+<tr>
+<td>E52</td>
+<td>5</td>
+<td>account.security</td>
+<td>实际登录风险规则命中 → 本人有效安装</td>
+<td>即时</td>
+<td>60分</td>
+<td>风险单</td>
+<td>账号安全状态有更新</td>
+<td>解锁后到安全页，不带 IP 或口令</td>
+</tr>
+<tr>
+<td>E53</td>
+<td>5</td>
+<td>account.deactivation</td>
+<td>注销请求受理、取消 → 本人</td>
+<td>仅站内</td>
+<td>24时</td>
+<td>申请版本</td>
+<td>账号状态已更新</td>
+<td>在可登录期间查看，完成后立即失效</td>
+</tr>
+<tr>
+<td>E54</td>
+<td>5</td>
+<td>storage.sync_error</td>
+<td>轨迹持久化或同步失败 → 当前操作者</td>
+<td>本机</td>
+<td>当前</td>
+<td>任务</td>
+<td>记录暂未同步，可稍后重试</td>
+<td>同步管理，不发轨迹内容</td>
+</tr>
+<tr>
+<td>E55</td>
+<td>6</td>
+<td>action.reply_failed</td>
+<td>快捷回复发送失败 → 发起安装</td>
+<td>本机</td>
+<td>当前</td>
+<td>回复命令</td>
+<td>回复未发出，打开会话查看</td>
+<td>原账号失败气泡，失权移除内容</td>
+</tr>
+<tr>
+<td>E56</td>
+<td>6</td>
+<td>device.read_elsewhere</td>
+<td>其他设备推进已读 → 同账号剩余安装</td>
+<td>内部</td>
+<td>当前</td>
+<td>账号版本</td>
+<td>同步后移除已读卡片</td>
+<td>不创建第二条通知</td>
+</tr>
+<tr>
+<td>E57</td>
+<td>7</td>
+<td>social.followed</td>
+<td>真实新增关注 → 被关注人</td>
+<td>合并</td>
+<td>12时</td>
+<td>接收人</td>
+<td>有新的关注</td>
+<td>关注者列表，取关隐藏失效关系</td>
+</tr>
+<tr>
+<td>E58</td>
+<td>7</td>
+<td>social.mutual</td>
+<td>互关成立 → 被回关者</td>
+<td>合并</td>
+<td>12时</td>
+<td>关系对</td>
+<td>你们已互相关注</td>
+<td>直接进入主页，屏蔽同次新增关注</td>
+</tr>
+<tr>
+<td>E59</td>
+<td>7</td>
+<td>social.interaction</td>
+<td>路线互动能力启用后 → 内容所有者</td>
+<td>仅站内</td>
+<td>12时</td>
+<td>作品</td>
+<td>你的公开内容有新互动</td>
+<td>内容详情，删除转列表，开关默认关</td>
+</tr>
+<tr>
+<td>E60</td>
+<td>7</td>
+<td>operation.campaign</td>
+<td>已复核活动到时 → 同意且命中快照成员</td>
+<td>需订阅</td>
+<td>6时</td>
+<td>活动</td>
+<td>采用通过审核的短标题</td>
+<td>应用内白名单目标，结束显示活动已结束</td>
+</tr>
+<tr>
+<td>E61</td>
+<td>7</td>
+<td>operation.route</td>
+<td>推荐计划到时 → 单独订阅推荐的人</td>
+<td>需订阅</td>
+<td>6时</td>
+<td>推荐批次</td>
+<td>有新的路线推荐</td>
+<td>已发布线路，撤下回发现</td>
+</tr>
+<tr>
+<td>E62</td>
+<td>7</td>
+<td>membership.lifecycle</td>
+<td>会员能力正式开放后 → 已核实权益人</td>
+<td>仅站内</td>
+<td>24时</td>
+<td>权益事务</td>
+<td>权益状态有变化</td>
+<td>权益详情，当前冻结，不自动激活目录</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h3-0">生产者与去重</h2>
+<ul>
+<li>E07–E18 以 <code>map_chat.messages.publish</code> 事务内已发布的消息为准。每个接收人按邀请卡、结构化提及、有效引用、房间普通消息的顺序最多选一个原因。图片没有第二次提醒。撤回只发失效指令。收件人查看已过期媒体不恢复签名链接。</li>
+<li>E19–E33 复用 <code>hiking_plans.extras.record_event</code> 和行程通知主键。提醒增加独立时间版本，N 次扫描同一档位只产生一条。E35–E40 绑定 <code>direct_pairs</code> 同一个 UUID。E41–E49 只来自 <code>trail.py</code> 的操作结果，禁止通用计划钩子再次投递。</li>
+<li>站内记录默认投影入原会话、行程或邀请。队伍事件显示在“队伍与行程”，账号、系统、互动、运营进入各自分组。内部、本机、短信、邮件和测试不插入用户中心。成员离队与解除关系的结果可保存脱敏结果摘要，不延长源对象访问权限。</li>
+<li>账号验证场景映射现有注册、登录、绑定、换绑、重新认证、密码重置及禁登。会员目录中的试用申请、批准、驳回、发放、激活、到期及撤销沿用产品冻结，不能因为新增 APNs 启用。未定义键拒绝投递并告警。</li>
+</ul>
+</section><section id="s4"><h1>03　iOS 页面规格与交互流程</h1>
+<p><a href="#s0">总纲</a>　·　<a href="台账/逐屏验收.csv">逐屏签收</a>　·　主应用 iOS 26 起，覆盖窄屏、横屏和 iPad 分栏。状态编号可作为设计稿与自动化标识前缀。</p>
+<h2 id="h4-0">3.1 信息架构与展示约束</h2>
+<ul>
+<li>消息 Tab 保留 HK-18K。加号菜单含联系人、地点发现、陌生人、行程通知、同行邀请、通知中心。系统、队伍与互动有新内容时合为一行“通知中心”，摘要取最新可展示项。行程和同行在消息页已有入口，该行数字只计未在其他行展示的服务未读，进入后可按全部类型查看。每一事项仅一个主入口承担角标。</li>
+<li>“我的 → 设置 → 消息通知”作为设置主入口。聊天详情覆盖单房策略，行程详情管理该行程的本机闹点。系统权限行用 <code>UIApplication.openNotificationSettingsURLString</code>，返回 active 后比对 settings，禁止用 Toggle 假装能改变系统授权。</li>
+<li>系统通知由 iOS 渲染。应用内列表用 NavigationStack、List、Section、Label、Menu、Picker、Toggle、LabeledContent、DatePicker、ContentUnavailableView、confirmationDialog。默认使用系统导航和工具栏材质，正文使用系统背景和语义色，不叠多层玻璃。</li>
+<li>常规字号下屏幕水平边距 16 pt，列表图标 40 pt，聊天头像沿用 50 pt，图文间距 12 pt，上下留白 12 pt，行最小高度 72 pt。标题 headline 一行、摘要 subheadline 两行、时间 caption 右侧。无障碍字号改纵排，时间下移，标题及安全摘要允许换行，不截断唯一状态提示。触控区至少 44×44 pt。红色未读数字与文字、图标同时传达含义。</li>
+<li>Banner 使用 safeAreaInset 或全局覆盖层，仅占实际卡片命中区域，顶部距安全区 8 pt、左右 12 pt，默认 4 秒，短时同组仅更新一张。普通队列同时显示 1、最多候场 2，超过 10 秒改为只更新列表。VoiceOver 焦点或交互期间暂停计时，提供可访问关闭动作。Reduce Motion 用淡入，降低透明度时用实体底色。</li>
+<li>系统通知声由系统控制；账户“应用内声音”“应用内触感”仅作用于前台反馈，默认关闭，安静时段强制静默。无独立强制振动承诺。应用切非活跃先遮挡预览，截图切换器不露正文、头像和集合点。</li>
+</ul>
+<h2 id="h4-1">3.2 逐屏要求</h2>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>屏号</th>
+<th>功能</th>
+<th>入口与状态</th>
+<th>组件、文案与关键信息</th>
+<th>主动作、回退与验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S01</td>
+<td>F01</td>
+<td>游客进入通知设置</td>
+<td>Form，账号提醒需登录，仍可看本机系统状态</td>
+<td>登录成功回原页，取消不发授权请求</td>
+</tr>
+<tr>
+<td>S02</td>
+<td>F01</td>
+<td>首次确认行程或主动开启</td>
+<td>Sheet，bell.badge，及时收到行程变更；说明拒绝也能在消息页查看</td>
+<td>继续、暂不；关闭记为暂缓，不伪造系统结果</td>
+</tr>
+<tr>
+<td>S03</td>
+<td>F01</td>
+<td>系统尚未决定</td>
+<td>系统原生权限框，请求 alert、sound、badge</td>
+<td>等待系统结果，不叠加自制弹框或遮蔽拒绝按钮</td>
+</tr>
+<tr>
+<td>S04</td>
+<td>F01</td>
+<td>系统拒绝</td>
+<td>exclamationmark.circle，系统通知已关闭，站内仍可查看</td>
+<td>前往设置，无法跳转显示手动路径；回前台重新读取</td>
+</tr>
+<tr>
+<td>S05</td>
+<td>F01</td>
+<td>权限已开但部分项关闭</td>
+<td>LabeledContent 分别展示横幅、声音、标记实际状态</td>
+<td>受限项有说明，按设备设置跳系统，不改账号偏好</td>
+</tr>
+<tr>
+<td>S06</td>
+<td>F01</td>
+<td>临时或安静授权</td>
+<td>状态行，通知可能安静显示</td>
+<td>显示系统实际状态，允许管理，不承诺横幅</td>
+</tr>
+<tr>
+<td>S07</td>
+<td>F02</td>
+<td>授权通过等待登记</td>
+<td>ProgressView，正在连接通知服务</td>
+<td>可返回，超时显示重试；主线程和聊天不阻塞</td>
+</tr>
+<tr>
+<td>S08</td>
+<td>F02</td>
+<td>登记失败或断网</td>
+<td>ContentUnavailableView，暂未连接，联网后将重试</td>
+<td>手动重试合并在途任务，显示上次成功时间</td>
+</tr>
+<tr>
+<td>S09</td>
+<td>F04</td>
+<td>通知自检</td>
+<td>List，系统权限、设备连接、账号连接、最近结果</td>
+<td>普通用户只读并可重试登记，白名单构建才显示诊断编号</td>
+</tr>
+<tr>
+<td>S10</td>
+<td>F18</td>
+<td>消息 Tab 默认</td>
+<td>导航标题“消息”，已有工具栏，列表中保留行程、同行及新服务入口</td>
+<td>无数据入口收于加号菜单；服务有未读才显示对应徽标</td>
+</tr>
+<tr>
+<td>S11</td>
+<td>F18</td>
+<td>通知中心有记录</td>
+<td>List，全部、未读分段，筛选按钮，按今天/昨天/更早分区</td>
+<td>点击校验详情、读状态反馈，返回保持原位置</td>
+</tr>
+<tr>
+<td>S12</td>
+<td>F18</td>
+<td>中心首次加载</td>
+<td>居中 ProgressView，正在同步通知</td>
+<td>有缓存立即用缓存，超过 8 秒提示重试</td>
+</tr>
+<tr>
+<td>S13</td>
+<td>F18</td>
+<td>中心真正为空</td>
+<td>ContentUnavailableView，bell，暂无通知；行程和互动提醒会显示在这里</td>
+<td>通知设置；无无效分隔线和虚假红点</td>
+</tr>
+<tr>
+<td>S14</td>
+<td>F18</td>
+<td>未读筛选无记录</td>
+<td>checkmark.circle，已全部读完</td>
+<td>查看全部，保持其他类型筛选</td>
+</tr>
+<tr>
+<td>S15</td>
+<td>F17</td>
+<td>离线有缓存</td>
+<td>顶部 wifi.slash 与上次同步时间；过期行只保留安全占位</td>
+<td>允许读有效本地摘要，敏感动作等待联网</td>
+</tr>
+<tr>
+<td>S16</td>
+<td>F17</td>
+<td>无缓存或同步失败</td>
+<td>当前离线或通知暂未同步，按钮重新加载</td>
+<td>恢复联网自动同步一次，不能显示“暂无通知”</td>
+</tr>
+<tr>
+<td>S17</td>
+<td>F18</td>
+<td>列表左滑</td>
+<td>swipeActions，已读、移出；破坏操作禁整滑</td>
+<td>仅移出个人中心，不取消业务，不删聊天；确认后短暂提供撤销</td>
+</tr>
+<tr>
+<td>S18</td>
+<td>F18</td>
+<td>批量已读</td>
+<td>confirmationDialog，标记当前筛选的 N 条通知为已读？</td>
+<td>确认固定快照，不处理新到项；取消无写入</td>
+</tr>
+<tr>
+<td>S19</td>
+<td>F18</td>
+<td>通知详情</td>
+<td>标题、来源、绝对时间、内容、业务状态、查看对象按钮</td>
+<td>成功加载后标已读；已撤销只给结果，不允许旧操作</td>
+</tr>
+<tr>
+<td>S20</td>
+<td>F09</td>
+<td>其他页前台新消息</td>
+<td>顶部应用内 Banner，类型图标、标题、安全摘要、相对时间</td>
+<td>点按跳转，上滑消失；不抢键盘，VoiceOver 可执行关闭</td>
+</tr>
+<tr>
+<td>S21</td>
+<td>F09</td>
+<td>当前会话停留底部</td>
+<td>原时间轴插入新气泡</td>
+<td>不弹不响，可见符合条件后推进已读</td>
+</tr>
+<tr>
+<td>S22</td>
+<td>F09</td>
+<td>翻旧记录、查看大图、搜索</td>
+<td>原位置不动，底部“有 N 条新消息”浮标或返回后显示</td>
+<td>点按到首条未读，遮挡期间不标已读</td>
+</tr>
+<tr>
+<td>S23</td>
+<td>F06</td>
+<td>陌生人收件箱</td>
+<td>tray、数量、保护说明，不默认展开图片</td>
+<td>回复解锁后原地更新，不显示加好友申请</td>
+</tr>
+<tr>
+<td>S24</td>
+<td>F07</td>
+<td>结束或撤权</td>
+<td>已结束徽标、只读说明；失权显示当前内容不可用</td>
+<td>回看可读、撤权退回安全列表，禁位置共享及发送</td>
+</tr>
+<tr>
+<td>S25</td>
+<td>F10</td>
+<td>组织者收到报名</td>
+<td>审批列表按未处理优先，状态标签、申请时间</td>
+<td>点进详情确认，重复处理显示已由其他设备处理</td>
+</tr>
+<tr>
+<td>S26</td>
+<td>F11</td>
+<td>行程修改</td>
+<td>原值与新值纵排，日期、时区、集合点、路线版本；突出变化</td>
+<td>登录且有权后再显示详细位置，确认前重验版本</td>
+</tr>
+<tr>
+<td>S27</td>
+<td>F11</td>
+<td>行程取消</td>
+<td>取消状态与发布时间；原集合信息不可作为有效导航入口</td>
+<td>查看安排、联系组织者，失权只给结果摘要</td>
+</tr>
+<tr>
+<td>S28</td>
+<td>F12</td>
+<td>个人集合提醒</td>
+<td>DatePicker 或 Picker，提前 2 小时，注明仅本机</td>
+<td>保存后列出实际触发时刻，已过期或安静时段解释跳过</td>
+</tr>
+<tr>
+<td>S29</td>
+<td>F13</td>
+<td>同行待处理</td>
+<td>邀请卡、日期、当前状态、发起人资料</td>
+<td>查看详情后再接受/拒绝；已撤销禁按钮，操作失败保留内容</td>
+</tr>
+<tr>
+<td>S30</td>
+<td>F14</td>
+<td>队伍管理请求</td>
+<td>申请数、转让状态或路线版本差异，角色标签</td>
+<td>解锁后核验队长身份，拒绝后回原列表，禁止自动切换跟线</td>
+</tr>
+<tr>
+<td>S31</td>
+<td>F15</td>
+<td>冷启动或登录恢复</td>
+<td>原生进度与通用标题，受保护内容不预填</td>
+<td>恢复原账号则继续，换号清 pending 并回消息页</td>
+</tr>
+<tr>
+<td>S32</td>
+<td>F15</td>
+<td>消息不可定位</td>
+<td>消息已撤回或过期；有权时显示时间轴的可见邻近位置</td>
+<td>无权则仅显示“内容已不可用”，不展示发送人</td>
+</tr>
+<tr>
+<td>S33</td>
+<td>F16</td>
+<td>消息角标校正</td>
+<td>Tab badge、服务行数量、免打扰标志</td>
+<td>新版本覆盖旧版本，0 时移除徽标；异常可重试</td>
+</tr>
+<tr>
+<td>S34</td>
+<td>F19</td>
+<td>我的 → 设置 → 消息通知</td>
+<td>Form 分设备、账号、会话默认、隐私与订阅四组</td>
+<td>显示当前值和继承来源，返回保持滚动</td>
+</tr>
+<tr>
+<td>S35</td>
+<td>F19</td>
+<td>分类偏好</td>
+<td>聊天、队伍、行程、互动和服务逐项 Toggle</td>
+<td>父项关闭时保留子选项，解释当前为何无效</td>
+</tr>
+<tr>
+<td>S36</td>
+<td>F19</td>
+<td>会话详情</td>
+<td>Picker，跟随默认、全部消息、仅提到我、免打扰</td>
+<td>私聊不提供仅提及；地点从仅站内切换须明确订阅</td>
+</tr>
+<tr>
+<td>S37</td>
+<td>F20</td>
+<td>免打扰时段</td>
+<td>Toggle 与两个 DatePicker，选择时区，显示次日和下次恢复时间</td>
+<td>起止相同禁保存，跟随系统时区变更提示重新计算</td>
+</tr>
+<tr>
+<td>S38</td>
+<td>F21</td>
+<td>隐私与预览</td>
+<td>锁屏通用提醒/显示类型，应用内另设详情，使用虚构例子</td>
+<td>更严格设置立刻生效，系统预览限制优先</td>
+</tr>
+<tr>
+<td>S39</td>
+<td>F19</td>
+<td>保存中、弱网或冲突</td>
+<td>开关旁同步中/待同步/未保存；冲突展示云端值和本次值</td>
+<td>按字段重试或保留云端，撤销营销同意优先</td>
+</tr>
+<tr>
+<td>S40</td>
+<td>F23</td>
+<td>系统通知分组</td>
+<td>原生通知卡、通用标题、同组新消息数、系统时间</td>
+<td>按同一会话分组，系统决定折叠方式，不绘制假锁屏</td>
+</tr>
+<tr>
+<td>S41</td>
+<td>F24</td>
+<td>长按快捷回复</td>
+<td>UNTextInputNotificationAction，回复、发送，要求解锁</td>
+<td>仅适用有发送权的已解锁私聊；空内容不提交</td>
+</tr>
+<tr>
+<td>S42</td>
+<td>F24</td>
+<td>回复失败</td>
+<td>站内失败气泡，显示失败原因及查看会话</td>
+<td>同命令重试，过期、拉黑或换号不可重新发送</td>
+</tr>
+<tr>
+<td>S43</td>
+<td>F24</td>
+<td>标记已读</td>
+<td>系统动作“标为已读”，要求解锁</td>
+<td>仅到通知快照上界，不吞后到消息，失败保留未读</td>
+</tr>
+<tr>
+<td>S44</td>
+<td>F25</td>
+<td>其他端读过</td>
+<td>当前列表数下降，已对应系统卡片尽力移除</td>
+<td>保留正在阅读位置，不强行返回</td>
+</tr>
+<tr>
+<td>S45</td>
+<td>F03</td>
+<td>退出、踢出或账号变更</td>
+<td>隐私遮罩、登录界面、设备提醒已停止</td>
+<td>旧账号页面及缓存不可见，登录后仅恢复匹配数据</td>
+</tr>
+<tr>
+<td>S46</td>
+<td>F26</td>
+<td>关注与互关</td>
+<td>互动分组，头像和关系状态</td>
+<td>头像直接进入主页，拉黑或注销移除旧资料</td>
+</tr>
+<tr>
+<td>S47</td>
+<td>F27</td>
+<td>运营订阅</td>
+<td>独立说明目的、频率和退出路径；各主题默认关</td>
+<td>需明确开关，撤回无需挽留弹窗；离线说明云端尚未生效</td>
+</tr>
+<tr>
+<td>S48</td>
+<td>F22</td>
+<td>安全或服务公告</td>
+<td>来源、发布时间、可信站内操作</td>
+<td>不接受任意外部 URL，账号异常强制重新验证</td>
+</tr>
+<tr>
+<td>S49</td>
+<td>F09</td>
+<td>徒步跟线或相机占用</td>
+<td>不阻挡地图导航或快门，非关键提醒仅更新角标</td>
+<td>离开后不逐条补弹，关键变更可点一次安全条</td>
+</tr>
+<tr>
+<td>S50</td>
+<td>F17</td>
+<td>局部同步失败</td>
+<td>服务行顶部“部分通知暂不可用 · 重试”</td>
+<td>保留其余会话与最后有效数据，单独重试失败域</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h4-2">3.3 主路径与逆向恢复</h2>
+<h3 id="h4-3">I　首次开启</h3>
+<p>用户完成首次有效行程报名 → 页内出现可跳过的“有变更时提醒我” → 点按说明系统将请求哪些权限 → 系统决定 → 读取实际开关 → 等令牌与登录状态都可用 → 独立登记 → 显示当前设备已连接。暂缓后 30 天不主动提示，同一安装最多两次教育入口；用户主动访问设置始终可管理。拒绝后只显示前往设置，禁止启动时连弹。恢复登录不能把旧账号同意传给新账号。</p>
+<h3 id="h4-4">II　前台收消息</h3>
+<p>收到变更 → 读取本机最近会话与权限 → 核对当前窗口、房间和遮挡 → 更新内容或应用内横幅 → 记录事件已接管 → 仅真实阅读后上报已读。横幅展示中切入目标会话立即撤下。全屏拍摄或关键操作期间消息入口保留数量。系统委托先收到时也走同一展示裁决。</p>
+<h3 id="h4-5">III　点击与返回</h3>
+<p>冷启动收到 response → 暂存不透明引用 → 解锁和会话恢复 → 向服务端解析 → 将 Tab 切到消息 → 按官方 NavigationPath 打开单一详情 → 加载锚点附近历史并短暂强调 → 返回原消息列表。热启动已在同房只滚动并允许回到先前阅读位置。当前有未保存草稿先落盘；正在记录不退出活动，回到记录的入口保持。多次点同项合并，连续点不同项最后选择生效，取消前一跳转。等待 8 秒后显示重试或返回，临时路由最多保留 10 分钟且不突破业务过期。</p>
+<h3 id="h4-6">IV　订阅与撤销</h3>
+<p>设置显示账号默认及本机系统限制 → 变更一个字段 → 本机立即收紧，宽松设置需服务器确认 → 服务端回新版快照 → 其他设备收到变更提示并拉差。网络断开时用“仅本机生效，联网后同步”。运营首次开启必须在线。撤销时停止本机展示并排队优先提交，说明已排入 Apple 的提醒可能仍到达。</p>
+<h3 id="h4-7">V　可访问性和状态验收</h3>
+<p>VoiceOver 朗读顺序为业务类型、标题、状态、时间、数量、可用操作。不朗读隐藏内容。全键盘支持返回、焦点恢复和关闭，不要求依赖滑动。测试中文简繁、英文长文案、24/12 小时、夜间、长名称、超 99、最大动态字体、弱网连续点按、切换账号和前后台。每个状态测试记录屏幕尺寸、字号、系统权限、设备环境、测试账号别名、操作与结果；禁止带真实位置与凭据的录屏。</p>
+</section><section id="s5"><h1>04　iOS 工程、离线数据与生命周期</h1>
+<p><a href="#s0">总纲</a>　·　<a href="台账/工程改造.csv">工程台账</a>　·　以下为目标实现。当前配置进度以 00 为准。</p>
+<h2 id="h5-0">4.1 文件级工作包</h2>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>编号</th>
+<th>阶段</th>
+<th>归属及路径（相对 HikingAppClient）</th>
+<th>动作与职责</th>
+<th>关键验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>I01</td>
+<td>1</td>
+<td>HikingApp.entitlements、../HikingApp.xcodeproj</td>
+<td>配置主应用签名，持续集成提取实际 aps-environment</td>
+<td>开发/生产不串用</td>
+</tr>
+<tr>
+<td>I02</td>
+<td>1</td>
+<td>App/Sources/HikingAppApp.swift、Features/HikingRecording/Infrastructure/HikingBackgroundPhotos.swift</td>
+<td>沿用现有代理，启动阶段注册通知委托及类别，桥接回调</td>
+<td>照片后台完成回调仍执行一次</td>
+</tr>
+<tr>
+<td>I03</td>
+<td>1</td>
+<td>App/Sources/App/AppContainer.swift、Architecture/AssemblyProducts.swift（同级 Architecture 子目录）</td>
+<td>通知装配拆为本机权限、传输、展示、路由服务，依赖可注入</td>
+<td>进程内仅一个代理和注册协调器</td>
+</tr>
+<tr>
+<td>I04</td>
+<td>1</td>
+<td>App/Sources/App/DeviceRegistrationCoordinator.swift、Core/Networking/SupportAPIs.swift</td>
+<td>删除普通设备登记中的推送字段，保留设备画像</td>
+<td>游客登记不覆盖用户端点</td>
+</tr>
+<tr>
+<td>I05</td>
+<td>1</td>
+<td>Core/Device/Application/DeviceRegistrationSubmittedSnapshot.swift</td>
+<td>去掉凭据摘要对普通画像的影响，新增独立 push snapshot</td>
+<td>重试不丢令牌更新</td>
+</tr>
+<tr>
+<td>I06</td>
+<td>1</td>
+<td>Core/Notification/Application/PushRegistration.swift（新）</td>
+<td>权限读取、token 回调、重试、环境核对</td>
+<td>回调早于登录也能绑定</td>
+</tr>
+<tr>
+<td>I07</td>
+<td>1</td>
+<td>App/Sources/App/AppSessionStore.swift、Core/Networking/AuthTokenProvider.swift</td>
+<td>动作绑定会话代，注销、401、踢出与重登分别处理</td>
+<td>同账号重登旧请求仍作废</td>
+</tr>
+<tr>
+<td>I08</td>
+<td>1</td>
+<td>Core/Networking/Logging、Foundation/Logger.swift</td>
+<td>端点及动作请求禁正文、URL 参数、原始令牌</td>
+<td>控制台和崩溃报告都不得含凭据</td>
+</tr>
+<tr>
+<td>I09</td>
+<td>2</td>
+<td>Core/Notification/Application/PresentationArbiter.swift（新）</td>
+<td>统一前台 WS、APNs、HTTP 展示判定和去重</td>
+<td>同 ID 乱序三路只显示一次</td>
+</tr>
+<tr>
+<td>I10</td>
+<td>2</td>
+<td>Features/MapChat/Application/ChatRuntime.swift</td>
+<td>处理变更序号、单飞同步、可见回执、撤权</td>
+<td>后台停止原长连，前台补差</td>
+</tr>
+<tr>
+<td>I11</td>
+<td>2</td>
+<td>Features/MapChat/Infrastructure/ChatSocket.swift、ChatAPI.swift</td>
+<td>新增变更提示及通知同步 API，媒体和历史仍经原接口</td>
+<td>断线不丢数据，未知帧可恢复</td>
+</tr>
+<tr>
+<td>I12</td>
+<td>2</td>
+<td>Features/MapChat/Infrastructure/ChatDatabase.swift、ChatStore.swift</td>
+<td>存储系统通知映射、已读边界、撤权标志</td>
+<td>事务回滚游标不前进</td>
+</tr>
+<tr>
+<td>I13</td>
+<td>2</td>
+<td>Features/MapChat/Presentation/HikingChatConversation.swift</td>
+<td>会话可见判断、提及结构化输入与只读限制</td>
+<td>图片遮挡时不推进已读</td>
+</tr>
+<tr>
+<td>I14</td>
+<td>3</td>
+<td>Features/HikePlanning/Presentation/MyPlans/HikingPlanNoticesView.swift</td>
+<td>通知中心与行程共用读状态，改期对比和重确认入口</td>
+<td>标读后两处同步</td>
+</tr>
+<tr>
+<td>I15</td>
+<td>3</td>
+<td>Features/HikePlanning/Presentation/Outings/OutingInboxView.swift</td>
+<td>邀请定位、刷新终态、操作幂等</td>
+<td>竞态显示最新结果</td>
+</tr>
+<tr>
+<td>I16</td>
+<td>3</td>
+<td>Features/MapChat/Application/TrailTeamSession.swift</td>
+<td>申请、队长交接、改线和结束按最新权限恢复</td>
+<td>不得自动接管队伍或变更导航</td>
+</tr>
+<tr>
+<td>I17</td>
+<td>3</td>
+<td>Core/Notification/Application/LocalReminderScheduler.swift（新）</td>
+<td>闹点重建、移除、时区变更，维护请求镜像</td>
+<td>时间变化后旧闹点不可继续执行</td>
+</tr>
+<tr>
+<td>I18</td>
+<td>4</td>
+<td>App/Sources/ContentView.swift、App/Sources/App/Architecture/RouteCoordinator.swift</td>
+<td>清除任意 URL 提示，解析通知路由并与 GPX、队伍链接及实时活动协调</td>
+<td>非法链接不打开，导入流程保留</td>
+</tr>
+<tr>
+<td>I19</td>
+<td>4</td>
+<td>App/Sources/App/AppCoordinatorView.swift</td>
+<td>登录门禁、原生栈、消息 Tab 与桌面角标统一管理</td>
+<td>冷启动到单个详情，返回不重复</td>
+</tr>
+<tr>
+<td>I20</td>
+<td>4</td>
+<td>Core/Notification/Infrastructure/NotificationDatabase.swift（新）</td>
+<td>账号分区服务通知、增量、待提交、版本和过期清理</td>
+<td>重启从本地恢复</td>
+</tr>
+<tr>
+<td>I21</td>
+<td>5</td>
+<td>Features/MapChat/Presentation/HikingMessagesView.swift</td>
+<td>统一通知入口、分类未读、部分失败提示</td>
+<td>R/N/P 不重复并入 M</td>
+</tr>
+<tr>
+<td>I22</td>
+<td>5</td>
+<td>Features/Profile/HikingProfileHome.swift、Features/Notifications（新）</td>
+<td>设置、分类偏好、隐私、时段、自检、中心与详情</td>
+<td>系统设置返回重查，离线可恢复</td>
+</tr>
+<tr>
+<td>I23</td>
+<td>5</td>
+<td>Core/Notification/Infrastructure/NotificationInboxStore.swift、NotificationQueue.swift</td>
+<td>本机反馈与业务收件分离，废弃无账号 JSON 收件作为业务来源</td>
+<td>队列溢出只影响提示，不丢事实</td>
+</tr>
+<tr>
+<td>I24</td>
+<td>5</td>
+<td>App/Sources/App/Notification/NotificationHostView.swift</td>
+<td>多个全屏容器共用展示权，声音和触感统一裁决</td>
+<td>不会出现两张相同横幅</td>
+</tr>
+<tr>
+<td>I25</td>
+<td>6</td>
+<td>Core/Notification/Application/NotificationActionHandler.swift（新）</td>
+<td>动作验证、回复持久化、失败呈现和幂等恢复</td>
+<td>离线/超时不显示假成功</td>
+</tr>
+<tr>
+<td>I26</td>
+<td>6</td>
+<td>Features/MapChat/Application、Core/Device</td>
+<td>跨端清理 delivered 卡片、读取设备会话列表</td>
+<td>退出一端不清另一端数据</td>
+</tr>
+<tr>
+<td>I27</td>
+<td>7</td>
+<td>Features/Notifications、Core/Notification/Infrastructure/NotificationMetricsStore.swift</td>
+<td>运营同意、互动入口、脱敏统计</td>
+<td>拒绝营销不记录营销行为</td>
+</tr>
+<tr>
+<td>I28</td>
+<td>1</td>
+<td>../HikingAppTests 与独立 UI 测试目标</td>
+<td>权限代理桩、故障注入、真机白名单脚本、快照和无障碍检查</td>
+<td>开发包与分发包分别签收</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h5-1">4.2 端点登记状态机</h2>
+<p>权限、设备 Token、账号会话、服务端登记是四条独立状态。任何一项变化触发同一个 actor 重算，持有不可变 accountID/sessionGeneration/environment/installID 快照。只有状态发生变化才提交。系统授权有 notDetermined、denied、authorized、provisional、ephemeral、unknown，逐项保存 alert、sound、badge 是否可用。unknown 保守停外发并记录 SDK 版本。游客不弹权限框。登录后按真实授权刷新远程注册，用户主动请求与系统回调顺序无关。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>事件</th>
+<th>状态迁移及写入</th>
+<th>不得发生</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动、回前台</td>
+<td>委托提前装配，读取 settings；启动按系统建议重新注册，返回前台仅在权限变化、缺令牌或失败时重试</td>
+<td>依靠上次缓存 Token 作为本次系统注册成功证明</td>
+</tr>
+<tr>
+<td>收到 APNs Data</td>
+<td>每个字节转两位小写十六进制，保留前导 0，不假定固定长度。Token 只保留在当前内存，持久化本次已确认指纹和版本</td>
+<td>打印完整回调、写 UserDefaults 或把 Token 用作用户身份</td>
+</tr>
+<tr>
+<td>登录先完成</td>
+<td>无令牌可先报告授权状态，不写空串，等回调后提交完整绑定</td>
+<td>把授权成功显示成推送已连接</td>
+</tr>
+<tr>
+<td>同令牌重复回调</td>
+<td>同安装、账号代、环境和授权摘要一致时合并，按服务端租约到期前刷新</td>
+<td>每次打开页面重传</td>
+</tr>
+<tr>
+<td>令牌轮换或账号切换</td>
+<td>新代次 upsert，撤销旧绑定及其待发任务，丢弃迟到结果</td>
+<td>旧 410 覆盖新令牌</td>
+</tr>
+<tr>
+<td>注册失败</td>
+<td>网络失败在 5、30、120、600 秒带抖动重试，最长 1 小时一次，回到前台或网络恢复可提前单飞重试</td>
+<td>签名失败无限轮询、阻塞登录、偷偷请求新授权</td>
+</tr>
+<tr>
+<td>用户关闭系统提醒</td>
+<td>立即同步 disabled，暂停新调度并移除本机未触发提醒；重新开启重新注册</td>
+<td>删除聊天、私自修改账号主题</td>
+</tr>
+<tr>
+<td>退出或强制失效</td>
+<td>先使本机 generation 失效，在线退出在服务端事务撤销端点；离线本机拒绝后续路由，恢复后按解绑专用凭据提交撤销</td>
+<td>保留旧内容等待下一账号查看</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h5-2">4.3 本地数据具体设计</h2>
+<p>复用 ChatDatabase 的账号目录、加密与数据库串行访问方式。通知中心独立存储服务数据，不复制聊天正文、语音图片、用户头像 URL、坐标或签到信息。使用 Application Support 下按服务域、环境、账号隔离的数据库，排除备份，文件保护与现有聊天一致。页内明文模型在锁屏、退登和权限失效时销毁。写失败必须回滚并提示，禁止把受保护文件打不开解释成数据库损坏。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>表</th>
+<th>主键与字段</th>
+<th>更新与清理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>notice</td>
+<td>notice_id；group、source_ref、entity_rev、sort_time、read_at、hidden_at、visible_until、sealed_summary、route_ref、change_seq</td>
+<td>按 group + sort_time + id 倒序索引；版本只能前进，撤权立刻删载荷</td>
+</tr>
+<tr>
+<td>notice_sync</td>
+<td>scope；cursor、snapshot、next_page、verified_at、server_offset、counter_rev、M/R/N/P</td>
+<td>和本次变更同事务提交；不同域 cursor 独立，较低计数版本拒绝覆盖</td>
+</tr>
+<tr>
+<td>notice_pending</td>
+<td>op_id；kind、target、upper_bound、expected_rev、sealed_body、session_epoch、attempt、next_at、expiry</td>
+<td>已读向上合并，偏好按字段合并，动作不写明文。成功删，终态转失败展示</td>
+</tr>
+<tr>
+<td>notice_presented</td>
+<td>event_ref + endpoint_generation；presentation、claimed_at、system_request_id、source_ref、read_upper、expires_at</td>
+<td>应用内唯一插入裁决；至少覆盖最大重放窗口，7 天清理。对照系统已投递列表修正</td>
+</tr>
+<tr>
+<td>notice_reminder</td>
+<td>account_scope + plan_ref + slot；time_rev、scheduled_at、zone、request_id、state</td>
+<td>系统已排请求和本机表双向核对，改期先撤旧再建新，不丢失败态</td>
+</tr>
+<tr>
+<td>notice_prefs</td>
+<td>scope + key；local_override、server_rev、sync_state、updated_at</td>
+<td>离线收紧即时，放宽待确认。继承是独立值，不能等同于开</td>
+</tr>
+<tr>
+<td>pending_route</td>
+<td>安装内单条受保护记录；opaque_ref、account_scope、created_at、expiry</td>
+<td>10 分钟或更早业务截止，消费或换号清除，不保存任意 URL</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>首屏读取 30 条，滚动距末端 6 条预取；一次只允许一个相同游标请求。列表刷新用稳定 ID 和增量 Diff，以首个可见行及偏移为锚。快速切 Tab 3 秒内已核验无脏标记不重复加载；收到真实新版本绕过短缓存。内存只留最近 3 页展示对象，图片沿用受权缓存。</li>
+<li>首次 bootstrap 固定快照上界。已有本地数据先显示，再增量。拉取期间收到新帧设置 dirty，提交后再追一轮。游标 410 触发一次重建，临时表完成再替换，不清未提交动作或聊天历史。令牌相同且无变更不重写整页。重复 next_cursor 停止并告警。</li>
+<li>未读保存按账号版本单调。未分页完用服务端全量 M；完整后对账。缺口先补差，再至多一次重建，60 秒内限制自修复。客观撤权优先于视觉连续性。已读回执更新会话与计数在同一事务，不以推送 seq 替代 HTTP 扫描水位。</li>
+<li>服务摘要本机默认留 90 天或最近 2,000 条，先淘汰已读，超限未读可分页找回。业务保留更短时跟随业务，聊天保持 30 天现状。磁盘紧张先清图片与已读摘要，不丢草稿或待提交项。退出销毁账号缓存密钥，卸载重装凭新安装 nonce 重新核验。</li>
+<li>本地闹点取已确认的 UTC 时刻减提前量；夏令时重复按实际时间点只排一次。仅排未来最近 32 项，其余每次前台补排并显示“未排入本机提醒”。用户撤销、改期、取消、离队、退出需按 ID 移除。离线可能无法及时撤销，文案不含地点，打开必须重新确认。T−24h 归远端，T−2h 归本机，禁止同档两端重复提醒。</li>
+</ul>
+<h2 id="h5-3">4.4 通知回调与动作</h2>
+<ol>
+<li><code>willPresent</code> 先判断账号与时效，分派到展示裁决器；由 App 接管时返回空展示选项，系统展示和应用 Banner 二选一。代理完成回调每次恰好执行一次，不能等待耗时历史下载。场景不活跃用系统策略。</li>
+<li><code>didReceive response</code> 只解析已登记的类别、动作和引用；拒绝畸形或未知 payload。打开动作在主线程提交路由，后台动作先安全持久化，再尝试有限耗时处理。结束回调之前确保命令可恢复，进程被回收不生成新命令 ID。</li>
+<li>回复仅文字，去空白后至少一字，取现有消息上限与 500 字素较小值。每次动作生成并持久化 client_message_id，按动作令牌加动作实例去重，转现有 ChatSend / outbox。超时先查回执，不私自转换成新消息；禁发时展示失败，退出后不再发送。</li>
+<li>显式标已读最多推进到 token 关联的可见 publish_seq，严禁直接读到服务端当前末尾。旧通知到达时若已读则静默清理。取系统 delivered 请求，按本地映射及 payload 引用匹配，再删除已确认失效卡片，不假定 apns-id 即系统 request identifier。</li>
+<li>端点申请、消息下载、点击追踪分别失败互不阻塞。禁止要求用户保持 App 常驻。锁屏、后台挂起、被杀时系统是否呈现不可保证，重开后以增量同步恢复。</li>
+</ol>
+</section><section id="s6"><h1>05　服务端与数据设计</h1>
+<p><a href="#s0">总纲</a>　·　目标基于 Django、MySQL、Redis Channels、Celery。所有接收者资格、业务版本和投递去重以数据库可恢复记录为准。</p>
+<h2 id="h6-0">5.1 模块清单</h2>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>编号</th>
+<th>阶段</th>
+<th>路径（相对 HikingServer）</th>
+<th>改造内容</th>
+<th>签收条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>B01</td>
+<td>1</td>
+<td>hiking_server/settings.py、部署配置</td>
+<td>按环境配置 APNs，拆分登录凭据，启动自检</td>
+<td>缺少钥匙禁发并报错，不拖垮 API</td>
+</tr>
+<tr>
+<td>B02</td>
+<td>1</td>
+<td>accounts/models.py、device/serializers.py、services/device_service.py</td>
+<td>移除 TrustedDevice 中推送真值和匿名资料复制逻辑，建立安装端点表</td>
+<td>普通设备登记无法清空或伪造推送绑定</td>
+</tr>
+<tr>
+<td>B03</td>
+<td>1</td>
+<td>accounts/services/device_session_service.py、deactivation_service.py</td>
+<td>端点只绑定当前鉴权会话，退出、禁登、注销、换号原子撤销</td>
+<td>旧会话代重放被拒</td>
+</tr>
+<tr>
+<td>B04</td>
+<td>1</td>
+<td>accounts/infrastructure/apns_provider.py</td>
+<td>环境级认证缓存、长连接、HTTP/2、错误分类和超时</td>
+<td>令牌不入日志，连接异常可隔离</td>
+</tr>
+<tr>
+<td>B05</td>
+<td>1</td>
+<td>notification_center/views.py、security.py</td>
+<td>就绪度、密钥引用和受控测试</td>
+<td>后台只显示脱敏证据</td>
+</tr>
+<tr>
+<td>B06</td>
+<td>2</td>
+<td>map_chat/messages.py、relationships.py</td>
+<td>发布、回复解锁、引用、限额和撤回发同事务事件</td>
+<td>未发布无外部提醒，屏蔽重复消息</td>
+</tr>
+<tr>
+<td>B07</td>
+<td>2</td>
+<td>map_chat/rooms.py、lifecycle.py、moderation.py</td>
+<td>会话偏好、已读、移出、撤权、结束触发失效</td>
+<td>过期授权不出现在角标</td>
+</tr>
+<tr>
+<td>B08</td>
+<td>2</td>
+<td>map_chat/core.py、journal.py、socket.py</td>
+<td>复用用户增量，扩充最小变更与在线接管回执</td>
+<td>第 51 个地点不依赖实时组</td>
+</tr>
+<tr>
+<td>B09</td>
+<td>2</td>
+<td>notification_center/events.py、policies.py（新）</td>
+<td>业务事件匹配、接收者展开、静默与去重</td>
+<td>逐端判定可解释，回滚不出队</td>
+</tr>
+<tr>
+<td>B10</td>
+<td>2</td>
+<td>notification_center/models.py、services.py、tasks.py</td>
+<td>统一意图、Outbox、调度、分片及重试</td>
+<td>Worker 重启任务可恢复</td>
+</tr>
+<tr>
+<td>B11</td>
+<td>3</td>
+<td>hiking_plans/services.py、extra_views.py、extras.py</td>
+<td>原事件变更后写引用，已读双入口合一</td>
+<td>公告、取消与重确认各自有接收边界</td>
+</tr>
+<tr>
+<td>B12</td>
+<td>3</td>
+<td>hiking_plans/tasks.py、home.py</td>
+<td>按时间版本建立定时任务，原 15 分钟扫描改为查漏</td>
+<td>改名不重新发集合提醒</td>
+</tr>
+<tr>
+<td>B13</td>
+<td>3</td>
+<td>hiking_plans/outings.py、direct_pairs.py</td>
+<td>同行卡优先、终态替换、到期清理</td>
+<td>拒绝及撤销无重复 APNs</td>
+</tr>
+<tr>
+<td>B14</td>
+<td>3</td>
+<td>map_chat/trail.py、sharing.py</td>
+<td>队伍审核、角色、路线和结束生成业务事件；共享帧只走实时</td>
+<td>位置与途经点零外泄</td>
+</tr>
+<tr>
+<td>B15</td>
+<td>4</td>
+<td>map_chat/inbox_sync.py、notification_center/counters.py（新）</td>
+<td>账号 M/R/N/P 版本和读后对账</td>
+<td>同一版本下跨入口数量一致</td>
+</tr>
+<tr>
+<td>B16</td>
+<td>4</td>
+<td>notification_center/routes.py（新）、hiking_server/urls.py</td>
+<td>不透明路由解析，权限、锚点、退路</td>
+<td>不能据 ID 枚举群聊用户</td>
+</tr>
+<tr>
+<td>B17</td>
+<td>5</td>
+<td>notification_center/inbox.py、preferences.py（新）</td>
+<td>按账号收件、已读快照、隐藏和策略继承</td>
+<td>不双写聊天正文，版本冲突可解</td>
+</tr>
+<tr>
+<td>B18</td>
+<td>5</td>
+<td>notification_center/business_scenes.py、serializers.py</td>
+<td>场景目录、模板变量和偏好枚举同源</td>
+<td>未配置业务键失败关闭</td>
+</tr>
+<tr>
+<td>B19</td>
+<td>6</td>
+<td>accounts/models.py、services/device_session_service.py、auth</td>
+<td>多会话约束、逐设备轮换、撤销和账号级封禁</td>
+<td>同设备不同账号只能有一个有效绑定</td>
+</tr>
+<tr>
+<td>B20</td>
+<td>6</td>
+<td>map_chat/消息命令、notification_center/actions.py（新）</td>
+<td>快捷动作一次性校验、上界、回执恢复</td>
+<td>复用私聊额度，不创造第二发送通路</td>
+</tr>
+<tr>
+<td>B21</td>
+<td>7</td>
+<td>map_chat/social.py、relationships.py</td>
+<td>关注与互关只保留优先事件、取消和屏蔽后停止</td>
+<td>用户主页权限重验</td>
+</tr>
+<tr>
+<td>B22</td>
+<td>7</td>
+<td>notification_center/campaigns.py、analytics.py（新）</td>
+<td>冻结人群、审批、批次、归因、暂停</td>
+<td>退订发送前复核，活动不得借用事务渠道</td>
+</tr>
+<tr>
+<td>B23</td>
+<td>1</td>
+<td>common/middleware/request_logging_middleware.py、backoffice/system_logs</td>
+<td>通知路径禁记录请求、响应、认证头和原始 endpoint</td>
+<td>成功、错误与异常堆栈样本扫描通过</td>
+</tr>
+<tr>
+<td>B24</td>
+<td>7</td>
+<td>backoffice/urls.py、views.py、rbac.py、notification_center/urls.py</td>
+<td>删除平行旧路由与权限旁路，集中 RBAC 和审计</td>
+<td>无权限直调 403，旧 URL 不再挂载</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h6-1">5.2 写入事务与任务拓扑</h2>
+<ol>
+<li>发布服务获取源对象行锁，校验权限、命令幂等和状态机，在同一数据库事务写业务事实、事件引用与发件箱任务。唯一冲突读取既有记录，回滚无事件。on_commit 只负责唤醒和实时提示，进程崩溃后由扫描恢复。禁止在事务中等待 Apple 或 Redis。</li>
+<li>私聊和小队按可见成员直接展开。大型地点只写一个房间事实，按发送时已订阅、成员可见序号和订阅时间分片，每片 500 个接收人，主键续扫。普通地点消息不扫描无订阅用户。退订、黑名单、入群代和撤回在实际发送前再校验。新订阅者不能收到之前的推送。实时组数量与外部收件资格相互独立。</li>
+<li>先做账号级去重和主原因选择，再投影中心项、刷新摘要水位并为各有效设备建立 delivery。站内行只引用聊天、行程和邀请主键。没有设备时记 no_endpoint，不反复扫描等设备上线。登录后补站内，不补响。</li>
+<li>调度器短事务领取到期行，支持时使用 select_for_update(skip_locked=True)，记录 lease_id、lease_until、attempt_no；提交后做外部 I/O。回执以 lease_id、端点代、attempt_no 条件更新，迟到结果入审计不覆盖更新状态。每次重试重读权限、当前已读、同意和 TTL。锁顺序为源对象、账号、安装、投递，固定主键排序；死锁退避最多三次，超限进待修复队列。</li>
+<li>Chat WS 继续发变更提示，用户级通知中心增加通知序号与计数版本提示，禁止通过 WS 携带私密预览。客户端未确认接管时按期限继续远程投递。网络请求已发但结果未知时，不能声称恰好一次；依赖原事实幂等、稳定合并键、消费端去重和统计分层。</li>
+</ol>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>队列</th>
+<th>处理与调度</th>
+<th>背压和保护</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>notification.security.high</td>
+<td>保留验证码独立优先队列</td>
+<td>不与活动、聊天共用限额；测试短信不得进入生产</td>
+</tr>
+<tr>
+<td>notification.transactional</td>
+<td>出站扫描和直接事务通知；提交唤醒，2 秒增量扫，60 秒扫过期租约</td>
+<td>默认租约 45 秒，外部总超时 10 秒，单片最多 100，过期先过滤</td>
+</tr>
+<tr>
+<td>notification.chat</td>
+<td>私聊、提及和普通群发送</td>
+<td>单会话顺序处理，热点群独立分片，个人高频先合并</td>
+</tr>
+<tr>
+<td>notification.reminder</td>
+<td>最早到期优先，每分钟取未来已到点的提醒；每 15 分钟补缺</td>
+<td>按 UTC 调度，遇取消直接终止，误差目标 2 分钟</td>
+</tr>
+<tr>
+<td>notification.bulk</td>
+<td>群发与推荐</td>
+<td>低优先，生产默认关闭。等待积压过高或审批版本改变自动暂停</td>
+</tr>
+<tr>
+<td>notification.receipt</td>
+<td>回执、对账、失效清理；保留短信轮询</td>
+<td>与投递隔离，5 分钟核对超时任务，报表不阻塞发送</td>
+</tr>
+</tbody>
+</table></div>
+<p>现有脚本从 CELERY_TASK_ROUTES 取队列名。开发环境可同进程消费，发布环境为安全、事务、批量各配独立 worker 和并发预算。Beat 单领导者并有数据库唯一约束兜底。APNs 沙盒和生产进程、凭据挂载与队列命名空间完全隔离。</p>
+<h2 id="h6-2">5.3 数据字典</h2>
+<p>复用模型名按目标语义重建。通用字段为内部 bigint 主键、外部随机 UUID、created_at、updated_at、version，时间以 UTC 微秒存储。所有账号/租户条件进入查询和缓存键，枚举非空，结构化内容受 schema 限制。U 表示唯一键，I 表示普通复合索引。未明确标可空的业务键必须有值。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>模型</th>
+<th>核心字段与类型</th>
+<th>约束、查找及生命周期</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PushEndpoint 新</td>
+<td>installation_id uuid、bundle varchar255、env enum、token_cipher blob、token_hmac binary32、token_generation bigint、permission enum、capabilities json、observed_at、last_register_at、state</td>
+<td>U(bundle,env,token_hmac)，I(installation_id,env,state)。Token 未到时不建可投端点。更新只接受同安装较新代，撤销先禁用再按期销毁密文</td>
+</tr>
+<tr>
+<td>EndpointBinding 新</td>
+<td>endpoint、user、session、epoch、binding_rev、lease_until、revoked_at 可空、revoke_handle_hash</td>
+<td>U(endpoint,epoch)，每端点一个 active 指针，I(user,state,lease_until)。换号行锁切换，绑定租约不超过会话有效期，前台每 24 小时内续约</td>
+</tr>
+<tr>
+<td>NotificationTopic / BusinessScene</td>
+<td>key、group、owner、enabled、priority、policy_rev、ttl_s、allowed_channels、payload_schema</td>
+<td>U(key)，业务键发布后不复用，默认拒绝未知场景</td>
+</tr>
+<tr>
+<td>NotificationTemplate / Version / ChannelTemplateVersion</td>
+<td>scene、locale、channel、schema、title、body、variables、content_hash、approval_state、publisher</td>
+<td>U(template,version,locale,channel)，发布不可变，回滚发新版本</td>
+</tr>
+<tr>
+<td>NotificationIntent</td>
+<td>event_key、source_type、source_ref、source_version、event_kind、occurred_at、expires_at、trace_id、policy_rev</td>
+<td>U(event_key)，I(source_type,source_ref,source_version)，载荷不存聊天文本</td>
+</tr>
+<tr>
+<td>NotificationOutbox</td>
+<td>intent、shard、cursor、state、run_at、lease_id 可空、lease_until 可空、attempts、last_code</td>
+<td>U(intent,shard)，I(state,run_at,id)，I(state,lease_until)，完成后留 7 天，失败留 30 天</td>
+</tr>
+<tr>
+<td>NotificationRecipientMessage</td>
+<td>intent、user、role_epoch、primary_reason、group、route_ref、sort_at、expires_at、revision、read_at/hidden_at 可空</td>
+<td>U(user,intent)，I(user,group,sort_at,id)。服务通知读写指向权威源，聊天只存投递引用无第二份收件记录</td>
+</tr>
+<tr>
+<td>NotificationChange 新</td>
+<td>user、seq、scope、public_ref、op、revision、counter_rev</td>
+<td>U(user,seq)，事务内按账号分配，本地增量保留 30 天，过期用快照</td>
+</tr>
+<tr>
+<td>NotificationCounter 新</td>
+<td>user、rev、chat_main、requests、service_unread、pending、source_vector、verified_at</td>
+<td>U(user)，全为非负，乐观更新失败重算，读屏障等待源版本</td>
+</tr>
+<tr>
+<td>NotificationPreference</td>
+<td>user、scope、scope_ref、key、value json、version、changed_by、changed_at</td>
+<td>U(user,scope,scope_ref,key)，全局 scope_ref 固定空串。房间偏好只保留原 Inbox 的一个权威字段</td>
+</tr>
+<tr>
+<td>ConsentEvent 新</td>
+<td>user、topic、action、copy_rev、source、happened_at、policy_rev</td>
+<td>追加式，I(user,topic,happened_at,id)，取最后有效同意，撤销立即使队列失效</td>
+</tr>
+<tr>
+<td>ReminderJob 新</td>
+<td>plan、user、time_rev、slot、trigger_utc、expires_at、state</td>
+<td>U(plan,user,time_rev,slot)，I(state,trigger_utc)，修改时间或取消时置 superseded</td>
+</tr>
+<tr>
+<td>NotificationMessage / ChannelDelivery</td>
+<td>recipient、channel、endpoint_ref、binding_rev、token_generation、status、collapse_key、scheduled_at、expires_at、accepted_at、reason</td>
+<td>消息 U(recipient,channel)，投递 U(message,目标槽,绑定代)，站内与短信使用非空虚拟槽，I(status,scheduled_at)</td>
+</tr>
+<tr>
+<td>DeliveryAttempt / ProviderEvent</td>
+<td>delivery、attempt_no、apns_id、status_code、reason、duration_ms、provider_at、trace_id</td>
+<td>U(delivery,attempt_no)，I(apns_id)，重复 provider 事件按渠道外部 ID 去重；HTTP 200 仅记 accepted</td>
+</tr>
+<tr>
+<td>ContactEndpoint / Suppression</td>
+<td>channel、endpoint_hmac、scope、reason、until、active、actor</td>
+<td>按用户与渠道检索，不复制明文 APNs token，人工解除需独立权限</td>
+</tr>
+<tr>
+<td>ActionGrant 新</td>
+<td>ref_hash、recipient、endpoint_epoch、allowed_action、upper_seq、source_rev、valid_until、result_ref 可空</td>
+<td>U(ref_hash,allowed_action)，动作与命令幂等联动，查询结果也要当前认证</td>
+</tr>
+<tr>
+<td>NotificationCampaign / AudienceDefinition / Snapshot</td>
+<td>owner、filters、version、snapshot_hash、member_ref、template_rev、send_at、budget、status、reviewer</td>
+<td>U(snapshot,user)，I(status,send_at)。冻结快照只限缩不扩人，变更重审</td>
+</tr>
+<tr>
+<td>NotificationAuditLog</td>
+<td>actor_role、actor_ref、operation、before_hash、after_hash、scope、ticket、result、request_id、created_at</td>
+<td>只追加、按日期和操作者查询，独立导出权限，不存敏感字段</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h6-3">5.4 一致性、权限与数据保留</h2>
+<ul>
+<li>会话已读权威在 Inbox.last_read_seq，行程在 PlanNotification.read_at，同行是否待处理以 OutingInvite.state 为准，通知阅读另存，不能替代待办。读写通过统一命令在同事务推进源、服务索引和计数版本。普通地点事件不做全量写扩散，读时按原增量版本计算，计数未核准不写推送 badge。</li>
+<li>所有令牌用受管密钥加密，去重只用带密钥摘要，密钥版本独立于 APNs。系统环境、App、安装、会话代均要匹配。未授权时只记录状态。换绑需验证当前安装和会话，对冲突端点冻结旧投递并要求重新注册，不能凭裸 token 接管。</li>
+<li>默认数据预算为业务服务通知 90 天，外发诊断明细 30 天，失败摘要 90 天，审计与同意证据 365 天，导出 24 小时。过期即不可见，每日分批物理清除。注销先阻断访问与投递，删除令牌和关联载荷，确有保留依据的审计去标识化。期限须上线前由隐私负责人确认。</li>
+<li>对外 ID 不暴露数据库自增序号。每次详情、媒体、路由和动作重新鉴权。禁在日志、APM、Sentry、队列、管理后台预览或 URL 中记录私钥、原始 Token、手机号、验证码、消息明文、坐标、原始路由凭证。错误仅留分类、脱敏目标、计数和追踪号。</li>
+</ul>
+<h2 id="h6-4">5.5 账号会话与权限收口</h2>
+<p>当前 <a href="../../HikingServer/accounts/models.py">AccountDeviceSession</a> 与 <a href="../../HikingServer/accounts/services/device_session_service.py">登录服务</a> 的 activate_session_on_login 会撤销同一用户其他设备并将原刷新凭据列入黑名单。因此第 6 阶段必须先改账号域。仅将单设备查询改成遍历历史设备会造成跨账号误投。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>动作</th>
+<th>阶段 1–5</th>
+<th>阶段 6 起</th>
+<th>永远成立的约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同安装同账号再登录</td>
+<td>轮换会话版本与绑定代</td>
+<td>同左，其他安装不变</td>
+<td>旧刷新凭据、动作以及异步任务不可继续</td>
+</tr>
+<tr>
+<td>另一台合法设备登录</td>
+<td>按现有逻辑撤销原设备，并使原绑定无效</td>
+<td>允许并行有效安装，按独立 session_id、session_version、refresh_jti 校验</td>
+<td>一条业务未读，按有效端点分别决策，账号 Web 会话不参与 APNs</td>
+</tr>
+<tr>
+<td>同安装切不同账号</td>
+<td>保留 _revoke_same_installation_other_users</td>
+<td>对该安装执行相同撤销，不影响原账号其他设备</td>
+<td>同一环境、包与安装只允许一个当前身份。旧授权不可继承到新账号</td>
+</tr>
+<tr>
+<td>用户只停另一台推送</td>
+<td>不提供远端多设备入口</td>
+<td>U20 写设备禁发状态并撤绑定，禁止前台自动重新绑定解除</td>
+<td>恢复须由受权用户明确开启，登录状态与推送状态分开</td>
+</tr>
+<tr>
+<td>退出本机、远端踢出、注销或禁登</td>
+<td>逐个撤销受影响会话</td>
+<td>退出按当前会话，踢出按目标会话，注销禁登按账号全量</td>
+<td>黑名单、推送绑定、操作凭证、订阅组和未发队列统一失效</td>
+</tr>
+</tbody>
+</table></div>
+<p>采用安装槽记录，以环境、包、安装 ID 唯一，持有当前访问会话和递增 epoch，轮换用行锁和条件写入，防止两个并发登录都成功绑定。旧端点密文清理前只留必要的受限回执映射。账号主动离线退出只能先清本机并缓存单向解绑请求，服务端最迟在租约或会话到期处阻断。租约默认 7 天，取实际认证失效时间与该值较早者，活跃时每天续约。系统已收到的通知无法保证远端撤回，锁屏默认不带人名、行程地点或会话文本。</p>
+<h3 id="h6-5">核心命令的一致性测试</h3>
+<ul>
+<li>同一安装甲乙交错登录，乙先完成后甲的旧 U01 抵达。甲请求因 session_version 或安装代失配退出，乙绑定不变。乙之后退出也不恢复甲。</li>
+<li>同账号两安装，仅甲回 U06，乙仍正常投递。甲读至 50，乙同时读至 48，服务端取最大受权值 50。成员资格发生变化后旧 membership_epoch 的水位禁止跨代推进。</li>
+<li>端点已写出请求但回执未到时换号。原尝试可记录供应商结果，严禁触发乙的角标、补发和业务已读。乙前台重算计数并移除可识别的旧卡片。</li>
+<li>多端功能回退时先停新登记与多端投递，暂停扩容并走账号会话管理处理活跃会话。严禁通过选最近一台设备或恢复被撤销凭据来掩盖不一致。</li>
+</ul>
+</section><section id="s7"><h1>06　接口契约与 APNs 协议</h1>
+<p><a href="#s0">总纲</a> · <a href="台账/接口清单.csv">接口台账</a> · <a href="契约/交互样例.json">脱敏联调样例</a> · <a href="契约/apns.schema.json">可见通知 JSON Schema</a></p>
+<h2 id="h7-0">6.1 接口边界</h2>
+<p>目标契约，未宣称线上可用。U 前缀 <code>/api/v1/notifications/</code>，M 前缀 <code>/api/admin/v1/notification-center/</code>。重构时直接替换 URL 表、客户端 DTO、Swagger、权限种子及测试。每个操作有唯一 operationId，分别为 hk30_Uxx、hk30_Mxx。表中阶段是最早依赖阶段，阶段 1 的白名单通过受控配置，后续工作台未开放前不能开放全量操作。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>现有边界</th>
+<th>目标动作</th>
+<th>回归断言</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>账号设备登记、登录刷新、登出、撤销会话、销号</td>
+<td>普通登记去掉推送字段。登录后 U01，退出先 U03，账号事务同时撤绑定。U04 仅用于无法在线执行的退出</td>
+<td>游客注册不改变绑定。即使旧设备继续上报也不能复活旧会话</td>
+</tr>
+<tr>
+<td>聊天收件箱、历史、发送、读水位、Ws</td>
+<td>保留业务入口并扩展 membership_epoch、counter_rev、event_ref 和可见区间。即时消息域维护业务鉴权与历史分页</td>
+<td>U17 复用同一发送和已读命令。通知不能绕过陌生人额度、队伍禁言或审核</td>
+</tr>
+<tr>
+<td>计划、报名、同行、途中组队</td>
+<td>所有源变更与通知事实同事务。删除多处直接分发。原计划已读与 U12 走同一领域服务</td>
+<td>跨入口一致，源接口不再自己发系统横幅</td>
+</tr>
+<tr>
+<td>backoffice.urls 旧 notifications/</td>
+<td>删除 users、send、preview、templates 列表/详情、campaigns、logs 渠道/详情八条路由及对应旧客户端，不重定向</td>
+<td>路由解析测试确保无别名、无遗留按钮可直接发</td>
+</tr>
+<tr>
+<td>notification_center.urls</td>
+<td>删除通用 send 与重复 logs 渠道列表，统一 records，详情保留 M08。整数路径 ID 改外部 UUID。模板、渠道等按表改写</td>
+<td>全局找旧 API 调用为零。运营只能从审批完成的活动发起</td>
+</tr>
+<tr>
+<td>后台短信、邮件及账号校验</td>
+<td>保留验证码挑战、禁登通知与独立渠道回执，统一脱敏查询</td>
+<td>验证码不能被运营活动、重试按钮或模板预览读出</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>请求规范</strong>　TLS，JSON UTF-8。移动端使用现有登录会话并绑定安装上下文，管理端使用管理员会话、现有防伪校验和逐操作权限。禁止共享凭据。U04 仅核验单向撤销凭证并限流。当前用户、组织、操作者由服务端推导。请求可带 X-Request-ID，非法值替换为 UUID。访问日志禁记 body、原始目标 ID、认证头与敏感查询。</p>
+<p><strong>响应规范</strong>　成功包含 request_id、server_time、data，失败为 request_id、server_time、error，error 含 code、message、retryable，可选 field_errors、current_rev、retry_after_s。一般成功 200，创建 201，异步受理 202，304 无体。日期为 RFC3339 UTC，时区为 IANA 名称，区间左闭右开。版本、序列用非负 64 位十进制字符串传输，计数为非负整数。ID 取 UUID，ref 为不可预测不透明字符串。可选值缺省省略，禁止空字符串替代缺失和任意扩展 JSON。</p>
+<p><strong>并发与分页</strong>　变更操作携带 Idempotency-Key UUID。域键为主体、安装或组织、方法、规范路径、幂等键，另存请求摘要与脱敏结果至少 24 小时。同键同体复用结果，同键异体 409，进行中 202。长期防重依赖业务唯一约束。重放前复核访问权。If-Match 为带引号的资源版本，缺失 428，落后 412。正文 expected_rev 冲突 409。默认移动端 30、后台 50，取值 1–100，排序时间与 ID 双降序，增量按 seq 升序。游标签入主体、范围、排序、筛选摘要、快照与过期时间。</p>
+<h2 id="h7-1">6.2 操作字典</h2>
+<div class="grid" tabindex="0"><table style="min-width:1176px">
+<thead>
+<tr>
+<th>接口</th>
+<th>阶段</th>
+<th>方法</th>
+<th>路径</th>
+<th>操作与权限</th>
+<th>输入（? 可选）</th>
+<th>响应数据</th>
+<th>关键失败或幂等规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>U01</td>
+<td>1</td>
+<td>PUT</td>
+<td>endpoints/current/</td>
+<td>当前登录安装 bind</td>
+<td>installation_id, token_hex, environment, topic, registration_rev, permission, capabilities, client_build</td>
+<td>endpoint_id, binding_rev, token_generation, lease_until, revoke_handle</td>
+<td>旧安装代 409，非本包 422，令牌仅此接口可写</td>
+</tr>
+<tr>
+<td>U02</td>
+<td>1</td>
+<td>PATCH</td>
+<td>endpoints/current/permission/</td>
+<td>本机 report</td>
+<td>permission, capabilities, observed_at, registration_rev</td>
+<td>state, observed_rev, refresh_required</td>
+<td>无令牌亦可，旧回调忽略</td>
+</tr>
+<tr>
+<td>U03</td>
+<td>1</td>
+<td>DELETE</td>
+<td>endpoints/current/</td>
+<td>本机会话 unbind</td>
+<td>If-Match 绑定版本</td>
+<td>revoked_at</td>
+<td>重复返回相同撤销结果</td>
+</tr>
+<tr>
+<td>U04</td>
+<td>1</td>
+<td>POST</td>
+<td>endpoints/revoke/</td>
+<td>仅离线解绑专用单向凭据</td>
+<td>revoke_handle, binding_rev</td>
+<td>accepted</td>
+<td>仅能撤销该代，未知统一 202，不可查账号</td>
+</tr>
+<tr>
+<td>U05</td>
+<td>1</td>
+<td>GET</td>
+<td>diagnostics/</td>
+<td>本人查看设备状态</td>
+<td>无</td>
+<td>permission, endpoint_state, last_seen, readiness, next_step</td>
+<td>无密钥或完整 token，短时限流</td>
+</tr>
+<tr>
+<td>U06</td>
+<td>2</td>
+<td>POST</td>
+<td>claims/</td>
+<td>本机前台接管</td>
+<td>events[1..50], foreground_epoch, presentation</td>
+<td>accepted_refs, stale_refs</td>
+<td>仅本人的本安装，不能改已读</td>
+</tr>
+<tr>
+<td>U07</td>
+<td>4</td>
+<td>GET</td>
+<td>counters/</td>
+<td>本人全量计数</td>
+<td>If-None-Match?</td>
+<td>counter_rev, chat_main, requests, service_unread, pending, verified_at</td>
+<td>未变 304，过期不强清零</td>
+</tr>
+<tr>
+<td>U08</td>
+<td>4</td>
+<td>POST</td>
+<td>resolve/</td>
+<td>当前会话解析入口</td>
+<td>route_ref, intent, installation_id</td>
+<td>target, anchor?, latest_rev, fallback, expires_at</td>
+<td>无权与不存在统一不可用</td>
+</tr>
+<tr>
+<td>U09</td>
+<td>4</td>
+<td>POST</td>
+<td>events/</td>
+<td>本机最小可观测事件</td>
+<td>items[1..100] 含 event_id, ref, kind, at</td>
+<td>accepted_count, rejected_count</td>
+<td>event_id 去重，不可写 accepted 或服务端已读</td>
+</tr>
+<tr>
+<td>U10</td>
+<td>5</td>
+<td>POST</td>
+<td>sync/</td>
+<td>本人通知增量</td>
+<td>mode, cursor?, page_size?, group?, unread_only?</td>
+<td>items, tombstones, next_cursor, snapshot, has_more, counters, server_time</td>
+<td>游标过期 410，范围变更重建</td>
+</tr>
+<tr>
+<td>U11</td>
+<td>5</td>
+<td>GET</td>
+<td>items/{id}/</td>
+<td>本人服务详情</td>
+<td>id</td>
+<td>notice, current_state, allowed_actions, route_ref?</td>
+<td>过期 410，失权 404，读取本身不改读状态</td>
+</tr>
+<tr>
+<td>U12</td>
+<td>5</td>
+<td>POST</td>
+<td>read/</td>
+<td>本人单项或快照已读</td>
+<td>ids? 或 snapshot+filter_hash, upper_seq</td>
+<td>updated, skipped, counters</td>
+<td>并发新通知不受影响</td>
+</tr>
+<tr>
+<td>U13</td>
+<td>5</td>
+<td>POST</td>
+<td>items/{id}/visibility/</td>
+<td>本人移出或撤销</td>
+<td>hidden, revision, undo_ref?</td>
+<td>revision, undo_ref?, undo_until?</td>
+<td>撤销窗口 5 秒，不删业务对象</td>
+</tr>
+<tr>
+<td>U14</td>
+<td>5</td>
+<td>GET</td>
+<td>preferences/</td>
+<td>本人读偏好</td>
+<td>scope?, scope_id?</td>
+<td>revision, values, effective, explanation, timezone</td>
+<td>只返回有权对象</td>
+</tr>
+<tr>
+<td>U15</td>
+<td>5</td>
+<td>PATCH</td>
+<td>preferences/</td>
+<td>本人改主题及静音时段</td>
+<td>If-Match, changes, timezone?</td>
+<td>revision, values, effective, applied_at</td>
+<td>不允许借此打开营销或伪造系统授权</td>
+</tr>
+<tr>
+<td>U16</td>
+<td>5</td>
+<td>PUT</td>
+<td>rooms/{id}/policy/</td>
+<td>本人单会话</td>
+<td>mode, expected_rev, membership_epoch?</td>
+<td>mode, effective, revision, counters</td>
+<td>私聊仅提及 422，已退队 404</td>
+</tr>
+<tr>
+<td>U17</td>
+<td>6</td>
+<td>POST</td>
+<td>actions/</td>
+<td>当前安装快捷动作</td>
+<td>action_ref, action, client_message_id?, text?</td>
+<td>operation_id, result, receipt_ref?, counters?</td>
+<td>不能指定任意 room、作者或读水位</td>
+</tr>
+<tr>
+<td>U18</td>
+<td>6</td>
+<td>GET</td>
+<td>actions/{id}/</td>
+<td>本人查询动作</td>
+<td>id</td>
+<td>result, receipt_ref?, reason?, retryable</td>
+<td>先查回执后重试，不返回正文</td>
+</tr>
+<tr>
+<td>U19</td>
+<td>6</td>
+<td>GET</td>
+<td>devices/</td>
+<td>本人查看会话设备</td>
+<td>cursor?</td>
+<td>items[device_ref,alias,last_seen,enabled,is_current]</td>
+<td>不返回设备标识原值</td>
+</tr>
+<tr>
+<td>U20</td>
+<td>6</td>
+<td>DELETE</td>
+<td>devices/{id}/</td>
+<td>本人停止该设备推送</td>
+<td>If-Match, id</td>
+<td>state, revoked_at</td>
+<td>仅停通知，踢出统一走账号会话管理</td>
+</tr>
+<tr>
+<td>U21</td>
+<td>7</td>
+<td>PUT</td>
+<td>consents/{topic}/</td>
+<td>本人显式同意或撤回</td>
+<td>granted, copy_rev, source, expected_rev</td>
+<td>consent_rev, effective_at, granted</td>
+<td>过期同意文案 409，撤回优先</td>
+</tr>
+<tr>
+<td>U22</td>
+<td>3</td>
+<td>GET</td>
+<td>reminders/</td>
+<td>本人受权行程计划</td>
+<td>cursor?, horizon_days?</td>
+<td>items[plan_ref,time_rev,meet_at,zone,slots,state], removed, next_cursor</td>
+<td>撤销给墓碑，不下发坐标</td>
+</tr>
+<tr>
+<td>M01</td>
+<td>1</td>
+<td>GET</td>
+<td>channel-settings/</td>
+<td>channel.read</td>
+<td>environment</td>
+<td>provider, env, topic, checks, last_probe, state</td>
+<td>缺凭据仅报原因</td>
+</tr>
+<tr>
+<td>M02</td>
+<td>1</td>
+<td>POST</td>
+<td>probes/</td>
+<td>probe.create</td>
+<td>endpoint_ref, environment, ticket, nonce</td>
+<td>probe_id, trace_id, expires_at</td>
+<td>白名单且仅沙盒，超额 429</td>
+</tr>
+<tr>
+<td>M03</td>
+<td>1</td>
+<td>GET</td>
+<td>probes/{id}/</td>
+<td>probe.read</td>
+<td>id</td>
+<td>state, attempts, accepted_at?, observation?</td>
+<td>未观察显示未知</td>
+</tr>
+<tr>
+<td>M04</td>
+<td>1</td>
+<td>POST</td>
+<td>probes/{id}/observation/</td>
+<td>probe.attest</td>
+<td>observed, build, test_case, proof_ref</td>
+<td>result, auditor, at</td>
+<td>只加人工证据，不改 provider 状态</td>
+</tr>
+<tr>
+<td>M05</td>
+<td>2</td>
+<td>GET</td>
+<td>notification-intents/</td>
+<td>trace.read</td>
+<td>scene?, status?, trace_id?, from, to, cursor?</td>
+<td>items, next_cursor</td>
+<td>时间范围最多 31 天</td>
+</tr>
+<tr>
+<td>M06</td>
+<td>2</td>
+<td>GET</td>
+<td>notification-intents/{id}/</td>
+<td>trace.read</td>
+<td>id</td>
+<td>timeline, decision, redacted_targets, attempts</td>
+<td>非授权组织统一 404</td>
+</tr>
+<tr>
+<td>M07</td>
+<td>2</td>
+<td>GET</td>
+<td>notifications/records/{channel}/</td>
+<td>delivery.read</td>
+<td>cursor?, status?, env, from, to</td>
+<td>items, next_cursor, summary</td>
+<td>跨环境访问 403</td>
+</tr>
+<tr>
+<td>M08</td>
+<td>2</td>
+<td>GET</td>
+<td>notifications/logs/detail/{id}/</td>
+<td>delivery.read</td>
+<td>id</td>
+<td>reason, status_code, attempts, trace_id</td>
+<td>禁止原始载荷</td>
+</tr>
+<tr>
+<td>M09</td>
+<td>2</td>
+<td>POST</td>
+<td>deliveries/{id}/retry/</td>
+<td>delivery.retry</td>
+<td>ticket, expected_rev, reason</td>
+<td>job_id, state</td>
+<td>已接受、过期或撤权 409</td>
+</tr>
+<tr>
+<td>M10</td>
+<td>2</td>
+<td>POST</td>
+<td>gates/{scope}/</td>
+<td>gate.write</td>
+<td>env, enabled, reason, expected_rev, review_ref?</td>
+<td>state, revision, effective_at</td>
+<td>恢复生产需复核，禁止全环境通配</td>
+</tr>
+<tr>
+<td>M11</td>
+<td>5</td>
+<td>GET</td>
+<td>overview/</td>
+<td>overview.read</td>
+<td>env, from, to, scene?</td>
+<td>counts, lag, acceptance, health</td>
+<td>未知分母显示空</td>
+</tr>
+<tr>
+<td>M12</td>
+<td>5</td>
+<td>GET</td>
+<td>notification-scenes/</td>
+<td>scene.read</td>
+<td>domain?, enabled?, cursor?</td>
+<td>items, next_cursor</td>
+<td>冻结场景标注</td>
+</tr>
+<tr>
+<td>M13</td>
+<td>5</td>
+<td>GET</td>
+<td>notification-scenes/{key}/</td>
+<td>scene.read</td>
+<td>key</td>
+<td>rule, versions, template_refs, dependencies</td>
+<td>无数据给未配置</td>
+</tr>
+<tr>
+<td>M14</td>
+<td>5</td>
+<td>PATCH</td>
+<td>notification-scenes/{key}/</td>
+<td>scene.edit</td>
+<td>If-Match, policy, ticket</td>
+<td>draft_id, diff, risk</td>
+<td>不能更改事件来源</td>
+</tr>
+<tr>
+<td>M15</td>
+<td>5</td>
+<td>GET</td>
+<td>notifications/templates/</td>
+<td>template.read</td>
+<td>scene?, locale?, status?, cursor?</td>
+<td>items, next_cursor</td>
+<td>不可读其他业务</td>
+</tr>
+<tr>
+<td>M16</td>
+<td>5</td>
+<td>POST</td>
+<td>notifications/templates/</td>
+<td>template.edit</td>
+<td>scene, channel, locale, title, body, route_kind, variables</td>
+<td>draft_id, revision, byte_size</td>
+<td>变量越界或载荷过长 422</td>
+</tr>
+<tr>
+<td>M17</td>
+<td>5</td>
+<td>PATCH</td>
+<td>notifications/templates/{id}/</td>
+<td>template.edit</td>
+<td>If-Match, fields</td>
+<td>revision, diff, warnings</td>
+<td>仅草稿可直接编辑</td>
+</tr>
+<tr>
+<td>M18</td>
+<td>5</td>
+<td>POST</td>
+<td>notifications/preview/</td>
+<td>template.preview</td>
+<td>draft_id, fixture, locale, privacy</td>
+<td>redacted_preview, byte_size, unresolved, fallback</td>
+<td>只许合成数据，不外发</td>
+</tr>
+<tr>
+<td>M19</td>
+<td>5</td>
+<td>POST</td>
+<td>reviews/</td>
+<td>review.submit</td>
+<td>target_type, target_id, version, digest, reason</td>
+<td>review_id, status, expires_at</td>
+<td>冻结被审版本</td>
+</tr>
+<tr>
+<td>M20</td>
+<td>5</td>
+<td>POST</td>
+<td>reviews/{id}/decision/</td>
+<td>review.decide</td>
+<td>decision, digest, comment</td>
+<td>status, approval_ref?, actor</td>
+<td>禁止自审或跨版本复核</td>
+</tr>
+<tr>
+<td>M21</td>
+<td>5</td>
+<td>POST</td>
+<td>versions/{id}/publish/</td>
+<td>version.publish</td>
+<td>approval_ref, digest, rollout, previous_rev</td>
+<td>published_rev, effective_at</td>
+<td>不匹配 409</td>
+</tr>
+<tr>
+<td>M22</td>
+<td>5</td>
+<td>POST</td>
+<td>versions/{id}/rollback/</td>
+<td>version.rollback</td>
+<td>source_version, approval_ref, reason</td>
+<td>new_version, previous_rev</td>
+<td>生成新版本，禁止覆盖历史</td>
+</tr>
+<tr>
+<td>M23</td>
+<td>5</td>
+<td>GET</td>
+<td>notifications/suppressions/</td>
+<td>suppression.read</td>
+<td>scope?, reason?, cursor?</td>
+<td>items, next_cursor</td>
+<td>备注与接收者脱敏</td>
+</tr>
+<tr>
+<td>M24</td>
+<td>5</td>
+<td>POST</td>
+<td>notifications/suppressions/</td>
+<td>suppression.add</td>
+<td>target_ref, channel, reason, until, ticket</td>
+<td>suppression_id, effective_at</td>
+<td>限制范围及期限</td>
+</tr>
+<tr>
+<td>M25</td>
+<td>5</td>
+<td>POST</td>
+<td>notifications/suppressions/{id}/release/</td>
+<td>suppression.release</td>
+<td>reason, approval_ref, revision</td>
+<td>state, effective_at</td>
+<td>不得解除退订或系统拒绝</td>
+</tr>
+<tr>
+<td>M26</td>
+<td>5</td>
+<td>GET</td>
+<td>reviews/</td>
+<td>review.read</td>
+<td>status?, mine?, cursor?</td>
+<td>items, next_cursor</td>
+<td>按数据域隔离</td>
+</tr>
+<tr>
+<td>M27</td>
+<td>7</td>
+<td>GET</td>
+<td>notifications/users/</td>
+<td>audience.read</td>
+<td>query?, enabled?, channel?, cursor?</td>
+<td>masked_items, capability_counts</td>
+<td>授权数与可投数分列</td>
+</tr>
+<tr>
+<td>M28</td>
+<td>7</td>
+<td>POST</td>
+<td>audiences/estimate/</td>
+<td>audience.estimate</td>
+<td>filters, topic, env, schedule</td>
+<td>candidate, excluded_by_reason, eligible, estimate_id</td>
+<td>禁止任意 SQL 和精确位置条件</td>
+</tr>
+<tr>
+<td>M29</td>
+<td>7</td>
+<td>POST</td>
+<td>audiences/snapshots/</td>
+<td>audience.freeze</td>
+<td>estimate_id, filter_hash, topic</td>
+<td>snapshot_id, count, digest, expires_at</td>
+<td>过期必须重算</td>
+</tr>
+<tr>
+<td>M30</td>
+<td>7</td>
+<td>GET</td>
+<td>notifications/campaigns/</td>
+<td>campaign.read</td>
+<td>status?, creator?, cursor?</td>
+<td>items, next_cursor</td>
+<td>数据域裁剪</td>
+</tr>
+<tr>
+<td>M31</td>
+<td>7</td>
+<td>POST</td>
+<td>notifications/campaigns/</td>
+<td>campaign.create</td>
+<td>name, snapshot_id, template_rev, schedule, budget, env</td>
+<td>draft_id, digest, risk</td>
+<td>零可投人群不可提交</td>
+</tr>
+<tr>
+<td>M32</td>
+<td>7</td>
+<td>POST</td>
+<td>campaigns/{id}/commands/</td>
+<td>campaign.execute</td>
+<td>action, expected_rev, approval_ref?, reason</td>
+<td>status, batches, remaining</td>
+<td>暂停、继续、终止均校验状态与权限</td>
+</tr>
+<tr>
+<td>M33</td>
+<td>7</td>
+<td>GET</td>
+<td>analytics/</td>
+<td>analytics.read</td>
+<td>from, to, env, scene?, dimension?, timezone</td>
+<td>series, denominators, freshness</td>
+<td>小样本合并，未知单列</td>
+</tr>
+<tr>
+<td>M34</td>
+<td>7</td>
+<td>GET</td>
+<td>audit/</td>
+<td>audit.read</td>
+<td>actor?, object?, request_id?, from, to, cursor?</td>
+<td>items, next_cursor</td>
+<td>审计不可修改</td>
+</tr>
+<tr>
+<td>M35</td>
+<td>7</td>
+<td>POST</td>
+<td>exports/</td>
+<td>export.create</td>
+<td>report, filters, columns, approval_ref, ticket</td>
+<td>export_id, expires_at</td>
+<td>脱敏列白名单，需复核</td>
+</tr>
+<tr>
+<td>M36</td>
+<td>7</td>
+<td>GET</td>
+<td>exports/{id}/</td>
+<td>export.read</td>
+<td>id</td>
+<td>state, expires_at, download_ref?</td>
+<td>仅发起人，过期 410</td>
+</tr>
+<tr>
+<td>M37</td>
+<td>7</td>
+<td>POST</td>
+<td>notifications/sms-records/{id}/query-send-details/</td>
+<td>sms.query</td>
+<td>id, ticket</td>
+<td>masked_provider_status, observed_at</td>
+<td>查询不会重发短信</td>
+</tr>
+<tr>
+<td>M38</td>
+<td>7</td>
+<td>GET</td>
+<td>campaigns/{id}/</td>
+<td>campaign.read</td>
+<td>id</td>
+<td>snapshot_digest, review, batches, totals, status</td>
+<td>已终止仍可审计</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h7-2">6.3 字段、状态与错误</h2>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>对象</th>
+<th>字段约束和命令语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>安装</td>
+<td>installation_id 为安装 UUID，与已有认证设备映射。服务端按部署环境校验 topic 和 environment（sandbox / production），不能由客户端自由选择供应商。token_hex 必须为偶数长度的合法十六进制，限制请求体 16 KiB，不硬编码 token 长度。未获 token 只调 U02，以安装会话保留观察，不凭空建端点</td>
+</tr>
+<tr>
+<td>授权</td>
+<td>permission 取 notDetermined、denied、authorized、provisional、ephemeral、unknown，capabilities 分 alert、sound、badge、lock_screen、notification_center，各为 enabled、disabled 或 unsupported。缺失能力按关闭处理。临时授权服从实际系统呈现能力，不能升级成有声</td>
+</tr>
+<tr>
+<td>认领</td>
+<td>events 为 event_ref 数组，presentation 为 visible、banner、inbox。foreground_epoch 和服务器活跃安装匹配且 App 已接管才接受。晚到仅供诊断。认领与读命令分开</td>
+</tr>
+<tr>
+<td>导航</td>
+<td>intent 固定 open 或 inspect，target 为 chat、requests、plan、approval、invite、trail、profile、route、service、settings 之一及受权公开 ID。anchor 仅含 message_ref、publish_seq 或 notice_id。fallback 只允许 inbox、center、plans、home。禁止外部 URL、任意类名或拼接路径</td>
+</tr>
+<tr>
+<td>观测</td>
+<td>kind 限 foreground_presented、opened、dismissed、route_ok、route_failed、action_started。dismissed 仅有系统回调时记录。单次最大 100 条，时间偏差超过 24h 标 late，统计依据服务端接收时间去重。不可提交设备未实际观测的事件</td>
+</tr>
+<tr>
+<td>同步</td>
+<td>mode 为 bootstrap、older、delta。group 限 all、trip、system、social、operation。items 包含 id、group、scene、title、summary、sort_at、revision、read、route_ref，已删除或撤权仅发 id 与 revision。snapshot 绑定 upper_seq、filter_hash。增量合入按更高 revision 胜出，同版本墓碑胜出</td>
+</tr>
+<tr>
+<td>读与隐藏</td>
+<td>U12 的单项 ids 1–100 或快照二选一，服务端复核上界。隐藏使该行退出 N，撤销恢复原已读状态并复核访问权，超窗 410。未处理 P 保留独立入口。请求区与聊天不受 U12 影响</td>
+</tr>
+<tr>
+<td>偏好</td>
+<td>changes 只认 push_enabled、badge_enabled、sound、preview（generic / type）、quiet（enabled、start、end、zone）、topics、in_app_banner。时刻 HH:mm。设备开关与账号主题分 scope，禁止跨域批量写。房间为 inherit、all、mentions、mute。营销单独 U21，撤销与开启冲突时优先撤销</td>
+</tr>
+<tr>
+<td>动作</td>
+<td>action 为 reply 或 read，前者需 client_message_id 与 text，后者禁止正文。有效期取通知到期与 15 分钟较早者。受理后 operation_id 在持久结果产生前可查询。若首个响应丢失，复用相同幂等键查询式重放，禁止更换发送 ID</td>
+</tr>
+<tr>
+<td>提醒</td>
+<td>horizon_days 默认 30，范围 1–90。slots 仅 local_2h 可由本机安排。server_24h 仅展示，removed 按 plan_ref 与 time_rev 清旧档，state 非 confirmed 不创建本地计划</td>
+</tr>
+</tbody>
+</table></div>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>状态与错误码</th>
+<th>客户端行为</th>
+<th>服务端保障</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>400 MALFORMED、422 FIELD_INVALID</td>
+<td>标注字段，保留可编辑内容</td>
+<td>非法动作、越界、未知键不入库</td>
+</tr>
+<tr>
+<td>401 SESSION_EXPIRED</td>
+<td>同会话单次刷新，失败清理并回登录</td>
+<td>不泄露目标存在性</td>
+</tr>
+<tr>
+<td>403 SCOPE_FORBIDDEN、404 TARGET_UNAVAILABLE</td>
+<td>权限页或安全列表，不再展示旧内容</td>
+<td>外部目标不区分删除与无权</td>
+</tr>
+<tr>
+<td>409 GENERATION_STALE / REV_CONFLICT / KEY_REUSED</td>
+<td>重取状态，展示冲突并显式重试，旧代终止</td>
+<td>无覆盖写</td>
+</tr>
+<tr>
+<td>410 CURSOR_EXPIRED / ACTION_EXPIRED</td>
+<td>前者重建快照，后者转详情重新确认</td>
+<td>旧动作不自动执行</td>
+</tr>
+<tr>
+<td>412 VERSION_MISMATCH、428 PRECONDITION_REQUIRED</td>
+<td>取新版本，展示差异</td>
+<td>无盲写</td>
+</tr>
+<tr>
+<td>429 RATE_LIMITED</td>
+<td>遵守 Retry-After，倒计时防连点</td>
+<td>注册每安装 10 次/分，撤销每来源 30 次/分，动作同时受聊天限流</td>
+</tr>
+<tr>
+<td>503 CHANNEL_UNAVAILABLE、504 UPSTREAM_TIMEOUT</td>
+<td>显示待同步或未知，先查询再重试</td>
+<td>保留业务事实，外部失败不回滚业务</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h7-3">6.4 实时补差</h2>
+<p>复用已登录实时通道。事件只携带 event_ref、kind、scope、change_rev、counter_rev、binding_rev。kind 取 notice.changed、notice.removed、counter.changed、policy.changed、endpoint.revoked。消息内容由源域接口取得。先校验会话和代，失配丢弃，再比较版本，跳号走 U10 或原聊天增量。退出撤销帧立即清理，不能因上一次同步未完而忽略。连接恢复先校准水位。客户端只有完成去重、判断可展示且持有当前前台身份才调 U06。Ws 不在线不影响外发候选。</p>
+<h2 id="h7-4">6.5 APNs 的外发契约</h2>
+<p>遵循 <a href="https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns">Apple 请求字段</a>、<a href="https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns">认证刷新</a> 和 <a href="https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns">错误处理</a>。本文数值中更严格的上限为项目约束。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>对象</th>
+<th>必填值及约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>连接</td>
+<td>HTTP/2 TLS 443。开发 api.sandbox.push.apple.com，分发 api.push.apple.com。按团队、密钥范围、环境建连接池。POST /3/device/{token} 只允许在发送进程内拼接，不入日志。连接退休停止分配新任务</td>
+</tr>
+<tr>
+<td>authorization</td>
+<td>Bearer 形式，使用维护中的签名库 ES256，kid、iss、iat 从密钥配置和可信时钟读取。同一范围复用，45–50 分钟单飞更新，20 分钟内避免重复刷新，60 分钟过期。时间漂移先停通道排查</td>
+</tr>
+<tr>
+<td>apns-topic / apns-push-type</td>
+<td>仅主包 cn.zhaodk.DreamHua / alert。普通提醒不启用 VoIP、Live Activity、critical、time-sensitive、mutable-content 或后台保活</td>
+</tr>
+<tr>
+<td>apns-id / apns-expiration</td>
+<td>每次请求唯一 UUID，记录返回 ID 与 attempt 关联。过期头用 UTC Unix 秒，严格执行 E 表的有效期。探测不存储可设 0。过期先拒发，客户端打开时再次验证</td>
+</tr>
+<tr>
+<td>apns-priority</td>
+<td>及时交互提醒用 10，非时效摘要用 5。没有声音权限时省略 sound，不用空字符串。没有准确计数或未启用桌面角标时省略 badge，明确清零才发 0</td>
+</tr>
+<tr>
+<td>apns-collapse-id</td>
+<td>仅同接收者、同安装代、同语义更新使用，编码后不超过 64 字节。不同邀请、审批及不同房间绝不混用。它不能保证撤回已显示的条目</td>
+</tr>
+<tr>
+<td>aps</td>
+<td>alert.title 1–32 字素，body 1–90 字素，thread-id 取账号代与业务分组的不透明引用。thread-id 用于视觉分组。category 根据动作权限取 HK_OPEN、HK_CHAT、HK_READ。默认 HK_OPEN</td>
+</tr>
+<tr>
+<td>自定义键</td>
+<td>按 schema 白名单，v 为协议标识，event_ref、route_ref、binding_rev、expires_at 必需。按需携带 counter_rev 和 action_ref。UTF-8 紧凑序列化后总大小 ≤4096 字节。禁止聊天原文、真实姓名、号码、经纬度、GPS、外链、令牌和登录材料。运营文字只取发布版本的安全静态文案</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>合并窗口</strong>　阶段 2–5 先做事实去重、限频和 thread-id 分组，阶段 6 再开放动态聚合。第一条私聊即时，后续 15 秒同房未读仅刷新摘要，窗口末至多再发一次无声汇总。队伍普通 30 秒、已订阅地点 120 秒、互动 10 分钟，首条起固定窗口，到期只发一次。明确提及先校验偏好，若提前发出则从待汇总剔除该事实。同一房间普通提醒每人每分钟最多 3 次，超额只更新站内。独立邀请、取消和待审核不并入聊天。若剩余 TTL 不足一个窗口则缩短至到期前 1 秒，已过期不发。每次出窗重新取未读和授权，计数归零取消。锁屏隐藏详情时不带数量，点击仍定位首个未读或最新可见的目标。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>回执</th>
+<th>投递分支</th>
+<th>重试与运维</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>accepted，记时间及请求号</td>
+<td>禁止自动补发。没有用户端观察证据时仍为未知</td>
+</tr>
+<tr>
+<td>400 BadDeviceToken / DeviceTokenNotForTopic</td>
+<td>隔离匹配端点代</td>
+<td>排查 token 格式、环境与 topic，等设备重新注册。不得试投另一个环境</td>
+</tr>
+<tr>
+<td>410 Unregistered</td>
+<td>解析 Apple 毫秒时间戳</td>
+<td>仅相同 token_generation、绑定未替换且最后登记不晚于失效时间时停用该端点。时间缺失或矛盾则隔离复核，晚到旧代仅留审计</td>
+</tr>
+<tr>
+<td>400 载荷错误、413 PayloadTooLarge</td>
+<td>永久失败，冻结问题模板版本</td>
+<td>不重试该包。修复后新包须重新通过发布和时效判断</td>
+</tr>
+<tr>
+<td>403 ExpiredProviderToken</td>
+<td>检查时钟与凭证缓存</td>
+<td>仅可在认证已修复且符合刷新限制后重试一次。InvalidProviderToken、Forbidden、TopicDisallowed 按原因停相应范围并告警</td>
+</tr>
+<tr>
+<td>429 TooManyRequests</td>
+<td>按端点限速</td>
+<td>30、90、270 秒加抖动，遵守更长的服务端等待要求。TooManyProviderTokenUpdates 暂停轮换查单飞</td>
+</tr>
+<tr>
+<td>5xx</td>
+<td>服务暂不可用</td>
+<td>首轮至少等 15 分钟，再 30、60 分钟退避。下一次超过截止立即终止。短生命周期事件依赖站内补差</td>
+</tr>
+<tr>
+<td>明确未写出与回执丢失</td>
+<td>前者 2、10、30 秒退避，后者 unknown</td>
+<td>无法证明未提交时不盲重发。连接关闭按实际流状态判断。保留站内事实，人工也不能重放未知结果</td>
+</tr>
+</tbody>
+</table></div>
+<p>所有自动重试合计最多三次。永久失败、未知和被取代任务不得由死信批量重放。错误聚合粒度为环境、topic、原因和版本。各端观测不回写供应商结论。</p>
+</section><section id="s8"><h1>07　管理后台产品与交互</h1>
+<p><a href="#s0">总纲</a> · <a href="台账/后台逐页验收.csv">后台逐页验收</a> · <a href="#s7">接口字典</a></p>
+<h2 id="h8-0">7.1 菜单、布局与通用状态</h2>
+<p>导航分为运行监控（总览、渠道、探测、链路、记录、开关）、规则与内容（场景、模板、审批、版本、抑制）、运营（用户、受众、活动、分析）、审计（审计日志、我的导出）。沿用 backoffice-web 的后台组件与主题。统一固定环境栏、面包屑和数据范围。生产标记文字常驻并用独立颜色提示。默认沙盒，环境不可跨页静默升级，切换需确认放弃未保存草稿。</p>
+<ul>
+<li>1440 px 以 224 px 导航和 24 px 内容边距起排。低于 1200 导航折叠，低于 960 详情全屏，表格横向滚动，保留首列与操作列。主操作靠右仅一个，危险动作进更多菜单。控件最小 32 px，抽屉常规 560 px，差异比较 880 px。</li>
+<li>列表默认 50 行，时间格式带时区，筛选变更回首屏。除敏感字段外保留筛选和滚动位置。关键字 300 ms 防抖，旧查询取消，抽屉 Esc 返回触发按钮。加载用表头骨架，空结果支持清除筛选，异常展示追踪号和重试。状态同时用文字与图标。</li>
+<li>探测和运行中任务每 5 秒更新，后台页签暂停，连续 3 次失败转手动重试。统计卡每分钟刷新。查询与数据导出分离。无权操作隐藏，有权但不满足条件的按钮禁用且有原因。操作中按钮锁定，超时查询原操作，不隐式重复提交。</li>
+<li>危险确认展示环境、对象、预计影响数、无法撤回量、操作者、审批状态、理由、工单与生效时间。生产恢复、终止和发布需输入对象短编号。成功显示操作编号与查看审计，失败保留输入。切换账号立即清表格、草稿、历史条件、下载引用及请求缓存。</li>
+</ul>
+<h2 id="h8-1">7.2 工作台验收卡</h2>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>页面</th>
+<th>能力与接口</th>
+<th>首屏数据与筛选</th>
+<th>操作、校验与反馈</th>
+<th>空态、失败与验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A01</td>
+<td>渠道设置 M01</td>
+<td>环境、Topic、认证模式、权限、连接检测、时钟、检查时间、最近接受和观察分列</td>
+<td>只读刷新，按行查看失败项和修复手册。切环境清空所有选择</td>
+<td>从未检测显示未检测，不显示健康。检查失败保留上次成功时间与当前异常</td>
+</tr>
+<tr>
+<td>A02</td>
+<td>沙盒探测 M02–04</td>
+<td>测试设备别名、末次授权、本包版本、白名单有效期、工单号</td>
+<td>选择一个活跃端点，确认固定样例后 120 秒内查状态。测试者核对编号，填机型、系统、结果、证据引用</td>
+<td>没有合格设备时禁发并给登记指引。超时为未观察，禁止一键反复发送</td>
+</tr>
+<tr>
+<td>A03</td>
+<td>投递链路 M05–06</td>
+<td>环境、时间、业务键、追踪号、抑制原因，默认最近 24 小时</td>
+<td>抽屉按源事务、收件人、策略版本、调度、尝试、响应、用户观察时间轴展开</td>
+<td>无外发也显示命中规则。隐私拦截只留分类，不展示受限关系</td>
+</tr>
+<tr>
+<td>A04</td>
+<td>全渠道记录 M07–08</td>
+<td>发生时间、类别、渠道、脱敏对象、版本、状态、耗时、请求号</td>
+<td>按渠道切换，固定时间范围下钻，复制诊断编号。列选择不改变导出权限</td>
+<td>失败与未知分列。无权时移除详情缓存，返回保留查询</td>
+</tr>
+<tr>
+<td>A05</td>
+<td>APNs 记录 M07–09</td>
+<td>环境、包标识、端点别名和代次、响应码、reason、到期、尝试序号</td>
+<td>仅可恢复且未被接受的失败显示单笔重试。输入原因及工单后再核验绑定与时效</td>
+<td>过期、未知或旧代显示禁用原因。重复点击只生成一个任务</td>
+</tr>
+<tr>
+<td>A06</td>
+<td>短信与邮件 M07–08、M37</td>
+<td>渠道、验证码或服务类别、供应商摘要、计费条数、回执时间</td>
+<td>短信可凭工单查详情，邮件只查状态。无模板变量原值，无复制收件地址</td>
+<td>供应商超时保留现状并标未知。禁止重发挑战或将验证失败改走 APNs</td>
+</tr>
+<tr>
+<td>A07</td>
+<td>渠道开关 M10</td>
+<td>环境、场景、渠道、现态、积压估算、影响用户数、负责人</td>
+<td>选择单一范围，填 10–200 字原因并确认停发。恢复附审批号，展示预计剩余有效量</td>
+<td>并发版本变化提示刷新。暂停保留业务记录，终止不会撤回已接受的通知</td>
+</tr>
+<tr>
+<td>A08</td>
+<td>总览 M11</td>
+<td>范围、更新时间、可投设备、决策、接受、失败、未知、队列延迟与异常前五</td>
+<td>点击数字带同筛选进入记录。仅当前环境，分母和时间窗口可见</td>
+<td>无数据展示空值，部分超时按卡重试，超 5 分钟标记滞后</td>
+</tr>
+<tr>
+<td>A09</td>
+<td>场景目录 M12–14</td>
+<td>键、域、源事件、默认渠道、有效期、优先级、频控、模板、版本</td>
+<td>点编辑生成草稿，只允许缩短时效或收紧渠道，展示差异和命中算例</td>
+<td>未知键和冻结会员只读。不能把内部场景变成广告入口</td>
+</tr>
+<tr>
+<td>A10</td>
+<td>模板列表与编辑 M15–17</td>
+<td>场景、语言、渠道、状态、修订人、版本、更新时间</td>
+<td>场景与渠道先选，变量以受控标签插入，支持保存草稿和新建版本。只读已发布历史</td>
+<td>空标题、非法变量或目标阻止送审。并发冲突保留草稿并给逐字段差异</td>
+</tr>
+<tr>
+<td>A11</td>
+<td>预览实验室 M18</td>
+<td>合成账号、语言、隐私档、最大长度、缺变量、锁屏与站内对照、UTF-8 字节</td>
+<td>切换夹具即时预览，提交预览服务复算，显示不可见字段及回退结果</td>
+<td>渲染失败指出变量名与位置。只产生预览，不创建外发记录</td>
+</tr>
+<tr>
+<td>A12</td>
+<td>审批箱 M19–20、M26</td>
+<td>待我处理、我发起、已处理，环境、申请人、对象、风险、变更前后、过期时间</td>
+<td>检查不可变内容摘要与影响面，批准或驳回，必须有意见。本人发起只能查看</td>
+<td>审批已过期、已由他人处理或摘要变化给最新状态，不能覆盖</td>
+</tr>
+<tr>
+<td>A13</td>
+<td>版本发布 M21–22</td>
+<td>发布版本、上版、差异、灰度比例、审批有效期、失败指标</td>
+<td>复核后分批发布或从历史复制新版本回退。高风险显示二次确认</td>
+<td>失败保留上个生效版本。回退不重放历史消息</td>
+</tr>
+<tr>
+<td>A14</td>
+<td>抑制管理 M23–25</td>
+<td>来源、渠道、脱敏用户、原因类别、生效与截止、创建人、状态</td>
+<td>人工新增限定用户与渠道，填写工单和到期。解除走双人复核</td>
+<td>用户退订、系统拒绝、拉黑和失效端点只解释原因，不可解除</td>
+</tr>
+<tr>
+<td>A15</td>
+<td>用户可达性 M27</td>
+<td>授权状态、有效会话、App 版本桶、渠道、上次活跃区间、主题同意</td>
+<td>按内部支持号精确查，展示账号数与设备数，复制工单用别名</td>
+<td>未登记、未授权、授权不可投分别展示。无查看私信、模拟登录、直接发送</td>
+</tr>
+<tr>
+<td>A16</td>
+<td>受众设计 M28–29</td>
+<td>条件树、统计时刻、候选、按首因排除数、符合数、冻结摘要</td>
+<td>估算后确认规则并冻结。条件变化清空估算，超出可达人数提示</td>
+<td>估算超时可重试。禁手工粘贴电话、SQL、轨迹圈选及任意文件导入</td>
+</tr>
+<tr>
+<td>A17</td>
+<td>活动创建 M30–31、M19</td>
+<td>名称、环境、主题、快照、已发模板版本、目标、时区、时间、预算</td>
+<td>预览、保存、送审，展示最晚发送时间和费用上限。不得选择 OTP 或内部场景</td>
+<td>受众空、预算不足、快照过期、缺同意均阻断。错误定位到字段，保留草稿</td>
+</tr>
+<tr>
+<td>A18</td>
+<td>批次监控 M32、M38</td>
+<td>状态、快照摘要、已处理、已接受、已排除、失败、未知、剩余、下一批时间</td>
+<td>启动、暂停、继续、终止，显示在途不可撤回量。变更预算需新草稿</td>
+<td>刷新可恢复进度。重复终止幂等，已结束不可启动，处理中禁用冲突按钮</td>
+</tr>
+<tr>
+<td>A19</td>
+<td>效果分析 M33</td>
+<td>发送日、环境、域、活动、模板版本、系统版本桶、时区、去重单位</td>
+<td>卡片显示分子分母与样本量，可切用户或端点视图。异常下钻至合规聚合</td>
+<td>无分母用长横线，样本不足合并，禁止反推出单一用户</td>
+</tr>
+<tr>
+<td>A20</td>
+<td>审计与导出 M34–36</td>
+<td>操作者、日期、对象类别、动作、工单、结果、导出进度及到期时间</td>
+<td>提交字段清单与理由，复核生成脱敏文件，限申请人下载。查看和下载均记审计</td>
+<td>过期 410，撤权后即使持有下载引用也不可读，审计无修改和删除入口</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h8-2">7.3 权限、分权和审计</h2>
+<p>沿用 menu:notifications:* 的菜单组织。新增操作统一映射为 notification.{M 表权限}，旧 button:notification:send 及其快捷入口直接删除。后端按动作、组织、业务域、渠道、环境逐项求交集，越权拒绝也留审计。授权调整立即使登录态的旧权限缓存失效。权限种子、页面路由和 API 在 CI 做反向比对。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>角色</th>
+<th>允许的范围</th>
+<th>必须拒绝</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>客服</td>
+<td>仅授权支持单内的脱敏用户、记录、链路</td>
+<td>账号枚举、同意代办、重试、全量下载</td>
+</tr>
+<tr>
+<td>测试</td>
+<td>沙盒渠道读、获准设备探测、记录人工观察</td>
+<td>生产探测、配置密钥、任意手机号测试</td>
+</tr>
+<tr>
+<td>值班工程师</td>
+<td>读状态和链路、按工单重试、紧急关闭</td>
+<td>变更用户同意、删除审计、单人恢复生产</td>
+</tr>
+<tr>
+<td>内容运营</td>
+<td>编辑场景与模板、预览、送审</td>
+<td>直接发布、自审、查看原始输入</td>
+</tr>
+<tr>
+<td>活动运营</td>
+<td>估算、冻结、建活动、获批启动、暂停、申请继续或终止</td>
+<td>直接上传名单、绕过同意、变更冻结受众</td>
+</tr>
+<tr>
+<td>复核人</td>
+<td>同域审阅、批准、驳回、复核解除抑制与导出</td>
+<td>审批本人发起或编辑过的版本</td>
+</tr>
+<tr>
+<td>发布负责人</td>
+<td>按已批摘要发布、回退、恢复</td>
+<td>修改审批内容、放宽原批准范围</td>
+</tr>
+<tr>
+<td>分析与审计</td>
+<td>分析员仅聚合报表，审计员可查审计。导出单独授权</td>
+<td>读取聊天正文、私钥、验证码、原坐标或令牌</td>
+</tr>
+</tbody>
+</table></div>
+<p>所有生产写操作需最近 10 分钟内的管理员再认证，沿用管理员身份服务。审计至少记录 who、what、when、where、why、request_id、组织范围、审批、前后差异摘要、结果和拒绝类别。审计写入与变更同事务，外发前持久化操作记录。审计不可用时拒绝新增发送或恢复，紧急停发仍允许使用独立部署熔断并补录事故。日常查看为脱敏值。导出字符以 =、+、-、@ 或控制符开头时防表格公式解析。</p>
+<h2 id="h8-3">7.4 高风险操作流程</h2>
+<h3 id="h8-4">沙盒探测与渠道治理</h3>
+<p>测试者先在真机登录并完成 U01。维护人员通过受控环境配置添加限期安装别名、授权人和工单，最多 24 小时。A02 只允许预定义的 E01，单设备每分钟 1 次、每测试者每小时 10 次。服务器校验非生产队列、绑定、系统授权、设备白名单与独立 nonce。明显错误立即拒绝。M03 供轮询。M04 录入观察，不改变供应商结果。未观察到先查专注、摘要、通知设置、设备网络、最后登记代和过期，禁止反复群发排障。</p>
+<p>生产故障先按场景、渠道、环境最小范围关闭，下一次 worker 出网前复查。停发期间只生成站内记录与抑制原因。恢复需第二人确认风险、恢复范围、监测时间。积压任务仅允许仍有效的直接事务通知通过重算后限速发送，过期提醒、营销和窗口内已抑制项一律不追发。阶段 5 前同样要求工单双人审批，未接入复核能力时生产恢复接口关闭。</p>
+<h3 id="h8-5">模板、策略和回退</h3>
+<p>草稿 → 待审 → 已批 → 灰度 → 生效 → 被替代。驳回、撤销、24 小时超时均从新草稿继续。冻结摘要含环境、场景、渠道、文案、变量 schema、目标类型、语言、频控、灰度上限与版本。编辑创建新修订，旧批件失效。审批意见 5–300 字，批件一次有效。恢复和发布不得引用另一环境的批准记录。</p>
+<p>语言按用户偏好、系统语言、简体中文安全模板回退。只允许审核过的静态品牌、枚举类型、受控数字、日期与相对时间。缺变量时回退通用模板，仍不合规则停发。锁屏不使用 UGC。正文不支持脚本、HTML、外链或动态函数。灰度按稳定账号散列 5% → 25% → 100%，每档至少 30 分钟且符合第 08 章门槛。版本切换失败原子回退。未投任务重新评估当前策略，禁止沿用已违规模板。</p>
+<h3 id="h8-6">人群与活动</h3>
+<ol>
+<li>条件只含语言、应用版本范围、账号活跃时间桶、已显式订阅的主题。条件组内部 AND，不同组 OR，限制 5 组、每组 10 条。按账号去重后依次排除失效、未同意、不可达、免打扰与频控。估算有效 15 分钟，快照有效 24 小时，快照到期前须完成外发。</li>
+<li>名称 2–60 字，预算为最大接收账号数与最大请求数两条正整数上限，计划开始至少晚于提交 15 分钟。逐用户时区校验。可投量超过预算必须缩小人群重新估算。不得默默截断并仍标为全量。审批摘要再含快照、渠道、预算、批次计划及终止时间。</li>
+<li>状态为草稿 → 待审 → 已批 → 定时 → 运行 → 完成。运行可进暂停中 → 已暂停 → 运行。定时、运行、已暂停可进入终止中 → 已终止。发布后无法修改内容。新版本需重建活动和审批。暂停等待当前在途完成，恢复重验原批准、时效、预算、同意，执行者需具备相应授权。终止后不得自动恢复。</li>
+<li>默认先取 50 人验证，再每批最多 500 人，初始限 20 请求/秒且受独立队列总额约束。领取与预算预占同事务，发送前再次校验。账号预算按首次发起计，网络重试计入请求预算。批次重跑按快照成员与意图去重。退订、退出、变更环境和额度不足均只缩减。</li>
+<li>下载限聚合报表、脱敏诊断和审计。单次 ≤10,000 行，受控存储 24 小时，下载引用 5 分钟单次，二次访问重新鉴权。报表小于 20 个独立账号的分桶与可反推的相邻分桶合并，无法合并时隐藏。</li>
+</ol>
+<h2 id="h8-7">7.5 工程拆分</h2>
+<p>路径以 HikingServer/backoffice-web/src 为中心，Vue 视图归 views，rbac.py 在 Django backoffice 下。新增文件名是实施建议。</p>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>编号</th>
+<th>阶段</th>
+<th>工程位置</th>
+<th>重构项</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>W01</td>
+<td>1</td>
+<td>router/routes.ts、backoffice/rbac.py</td>
+<td>按能力重建菜单、路由守卫、环境作用域，废止通用发送权限</td>
+<td>粘贴直链与直接 API 均鉴权</td>
+</tr>
+<tr>
+<td>W02</td>
+<td>1</td>
+<td>api/modules/notifications.ts</td>
+<td>单套基址、DTO、请求号、版本冲突、幂等键、取消过期请求</td>
+<td>切环境时旧请求结果不覆盖</td>
+</tr>
+<tr>
+<td>W03</td>
+<td>1</td>
+<td>NotificationChannelSettingsView.vue</td>
+<td>A01 渠道自查与配置项脱敏</td>
+<td>无密钥编辑框与绝对路径</td>
+</tr>
+<tr>
+<td>W04</td>
+<td>1</td>
+<td>新增 NotificationProbeView.vue</td>
+<td>A02 单机白名单测试、证据采集</td>
+<td>仅 Sandbox 可操作</td>
+</tr>
+<tr>
+<td>W05</td>
+<td>2</td>
+<td>新增 NotificationTraceView.vue</td>
+<td>A03 事实到回执完整时间轴</td>
+<td>可找到未投原因</td>
+</tr>
+<tr>
+<td>W06</td>
+<td>2</td>
+<td>NotificationAllRecordsView.vue、NotificationLogsView.vue</td>
+<td>A04 共享列、筛选和详情，删除重复列表 API</td>
+<td>环境与查询上下文保留</td>
+</tr>
+<tr>
+<td>W07</td>
+<td>2</td>
+<td>NotificationAPNsView.vue</td>
+<td>A05 分代回执、受控重试</td>
+<td>200、未知、旧代无重试</td>
+</tr>
+<tr>
+<td>W08</td>
+<td>2</td>
+<td>NotificationSMSView.vue、NotificationEmailView.vue</td>
+<td>A06 回执复用，阶段 7 增加 M37 工单查询</td>
+<td>不显示验证码</td>
+</tr>
+<tr>
+<td>W09</td>
+<td>2</td>
+<td>新增 NotificationGatesView.vue</td>
+<td>A07 独立停发与恢复</td>
+<td>按范围验证，审计不丢</td>
+</tr>
+<tr>
+<td>W10</td>
+<td>5</td>
+<td>NotificationOverviewView.vue</td>
+<td>A08 健康、队列和决策漏斗</td>
+<td>指标可复算</td>
+</tr>
+<tr>
+<td>W11</td>
+<td>5</td>
+<td>新增 NotificationScenesView.vue</td>
+<td>A09 场景字典及策略预览</td>
+<td>未接入事件不可发</td>
+</tr>
+<tr>
+<td>W12</td>
+<td>5</td>
+<td>NotificationTemplatesView.vue</td>
+<td>A10–11 受控变量、夹具、版本差异</td>
+<td>超长与隐私变量阻断</td>
+</tr>
+<tr>
+<td>W13</td>
+<td>5</td>
+<td>新增 NotificationReviewView.vue</td>
+<td>A12–13 复核、发布、回退</td>
+<td>同人、过期、改版不可发布</td>
+</tr>
+<tr>
+<td>W14</td>
+<td>5</td>
+<td>NotificationSuppressionsView.vue</td>
+<td>A14 期限、来源、双审解除</td>
+<td>用户退订只读</td>
+</tr>
+<tr>
+<td>W15</td>
+<td>7</td>
+<td>NotificationUsersView.vue</td>
+<td>A15–16 可达性与受众快照</td>
+<td>不出现裸设备标识</td>
+</tr>
+<tr>
+<td>W16</td>
+<td>7</td>
+<td>NotificationCampaignsView.vue</td>
+<td>A17–18 分步创建与运行控制</td>
+<td>终止后不再领取新批</td>
+</tr>
+<tr>
+<td>W17</td>
+<td>7</td>
+<td>NotificationAnalyticsView.vue</td>
+<td>A19 口径、去重单位、隐私阈值</td>
+<td>接受、观测与已读分栏</td>
+</tr>
+<tr>
+<td>W18</td>
+<td>7</td>
+<td>新增 NotificationAuditView.vue</td>
+<td>A20 审计与限时导出</td>
+<td>撤权、过期拒绝下载</td>
+</tr>
+</tbody>
+</table></div>
+</section><section id="s9"><h1>08　全链路流程、异常与发布验收</h1>
+<p><a href="#s0">总纲</a> · <a href="台账/跨端验收.csv">跨端执行表</a> · <a href="台账/逐屏验收.csv">逐屏</a> · <a href="台账/后台逐页验收.csv">后台</a></p>
+<h2 id="h9-0">8.1 从业务发生到用户完成</h2>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>流程</th>
+<th>提交前与源事实</th>
+<th>服务端与设备协调</th>
+<th>用户完成与退出路径</th>
+<th>核对证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首次可达</td>
+<td>主动授权 → 取得系统状态与本机令牌</td>
+<td>U02/U01 分别登记观察与有效绑定 → M01 自检 → M02 沙盒探测</td>
+<td>在真机上核对测试号，M04 记录结果。拒绝时可返回业务</td>
+<td>授权时间、绑定代、端点摘要、apns-id、真机证据串同一测试号</td>
+</tr>
+<tr>
+<td>离线私聊</td>
+<td>审核通过 → 消息、收件箱、意图同事务</td>
+<td>Ws 提示 → 等待本机接管 → 未接管才向此设备投递 → 系统决定展示</td>
+<td>点击 U08 → 回会话锚点 → 可见后上报源水位 → U07 更新</td>
+<td>一个事件一个安装只有一条活跃投递；划掉不改变已读</td>
+</tr>
+<tr>
+<td>前台群聊</td>
+<td>成员身份与偏好判定 → 结构化提及优先</td>
+<td>应用获取变更 → 当前页更新浮标或其他页显示横幅 → U06</td>
+<td>点击跳转或关闭，阅读后通知其他端。查看历史时保留位置</td>
+<td>录屏、认领时间、读水位，三者可独立解释</td>
+</tr>
+<tr>
+<td>审批</td>
+<td>报名事务 → 通知有权审批者</td>
+<td>读取申请最新状态和资格 → 审核命令带版本 → 给申请人回执</td>
+<td>已处理则看结果，等待中可返回，网络不明先查询</td>
+<td>并发下一个终态，N 与 P 独立变化</td>
+</tr>
+<tr>
+<td>取消与集合</td>
+<td>成行生成时间版 → 排 T−24h 和可选本机 T−2h</td>
+<td>改期或取消锁住计划 → 作废旧任务、发布新状态与移除指令</td>
+<td>有网清理本地，无网可能仍见旧卡，打开要求确认最新安排</td>
+<td>时间版、任务终态、设备待排列表和移除时间</td>
+</tr>
+<tr>
+<td>邀请</td>
+<td>两条业务入口指向同一邀请</td>
+<td>只取邀请为主动提醒原因 → 校验截止与最新状态</td>
+<td>点击进入接受/拒绝确认，完成更新卡片和待办，过期只看结果</td>
+<td>主键一致，聊天不再独立发同次推送</td>
+</tr>
+<tr>
+<td>快捷回复</td>
+<td>系统动作要求解锁 → 保存一次性命令</td>
+<td>U17 校验成员、动作、额度、时效 → 调用原发送 → U18</td>
+<td>成功刷新原会话，失败在会话展示并提供受权重试</td>
+<td>回执丢失可定位唯一消息，后台不见文字</td>
+</tr>
+<tr>
+<td>活动</td>
+<td>主动同意 → 估算 → 冻结 → 审批 → 定时</td>
+<td>限流分批 → 逐次检查退订与频率 → 独立回执</td>
+<td>点击白名单内部对象或退订，活动结束有回退</td>
+<td>审批摘要、排除原因、批次、归因窗口均可复算</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="h9-1">单笔投递状态</h3>
+<p>创建候选后依次分类。无资格进入 suppressed，等待合并或接管进入 waiting，具备条件进入 ready。工作进程加租约进入 sending。明确失败且可恢复进入 retry_wait，到期转 expired，撤回或换版进入 superseded，权限撤销进入 cancelled。Apple 接受为 accepted，永久失败为 failed，网络写出后无确认进入 unknown。若有同一请求号的可靠迟到响应可补充事实，不能覆盖新代状态。观察、点击、阅读、业务完成是独立时间字段。终态任务无“强制改为成功”操作。</p>
+<h2 id="h9-2">8.2 跨端用例</h2>
+<p>执行前统一冻结时钟、创建匿名夹具与环境别名。表中均为<strong>待执行目标</strong>，本次配置检查见第 00 章。每条另补零数据、无权、重复、断网后恢复路径。事件矩阵每行至少执行一次正向和一次过期或失权反向。内部、本机和验证码的正向结果须包含零 APNs 断言。</p>
+<div class="grid" tabindex="0"><table style="min-width:735px">
+<thead>
+<tr>
+<th>用例</th>
+<th>功能</th>
+<th>前置与输入</th>
+<th>动作或故障注入</th>
+<th>预期与取证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T01</td>
+<td>F01</td>
+<td>全新安装、游客</td>
+<td>浏览地图、登录、跳过说明、首次加入后主动开启</td>
+<td>跳过无系统框，主动继续只出现一次，拒绝仍可进队</td>
+</tr>
+<tr>
+<td>T02</td>
+<td>F01</td>
+<td>拒绝授权</td>
+<td>重开 3 次，再到设置只开横幅</td>
+<td>无重复授权框，返回后显示声音和角标关闭，U02 按实上报</td>
+</tr>
+<tr>
+<td>T03</td>
+<td>F02</td>
+<td>先到授权、后到 token，再逆序重复</td>
+<td>并发十次启动与登录回调</td>
+<td>一个有效绑定，令牌不出请求日志，普通登记不改变绑定</td>
+</tr>
+<tr>
+<td>T04</td>
+<td>F02</td>
+<td>端点代 8、9</td>
+<td>先登记 9 后投递 8 的 410，再重复 9</td>
+<td>9 仍有效，同代无重复，旧代原因可查</td>
+</tr>
+<tr>
+<td>T05</td>
+<td>F03</td>
+<td>甲离线退出，乙登录同设备</td>
+<td>旧回复、旧推送、旧解绑回调依次到达</td>
+<td>不能访问甲对象，乙绑定不撤销，甲角标与本机闹点清除</td>
+</tr>
+<tr>
+<td>T06</td>
+<td>F03</td>
+<td>用户注销或管理员踢出</td>
+<td>冻结 worker 后恢复</td>
+<td>旧会话无外发，新登录重新验证，原令牌按期限清理</td>
+</tr>
+<tr>
+<td>T07</td>
+<td>F04</td>
+<td>沙盒签名真机、授权、测试名单</td>
+<td>锁屏触发一次 E01，分别查服务端与实机</td>
+<td>保存同一测试单的权限、签名、接受及观察四份脱敏证据</td>
+</tr>
+<tr>
+<td>T08</td>
+<td>F28</td>
+<td>非白名单或环境不符</td>
+<td>从 API 直接调用 M02，另发重复 nonce</td>
+<td>拒绝越权，合法重复仅一条任务，后台无原始凭据</td>
+</tr>
+<tr>
+<td>T09</td>
+<td>F05</td>
+<td>允许私聊，乙在后台</td>
+<td>甲发送，重放提交，乙点提醒</td>
+<td>仅一条消息一个事实，定位该条，点击前不改已读</td>
+</tr>
+<tr>
+<td>T10</td>
+<td>F05</td>
+<td>双方已聊天</td>
+<td>阻塞队列，撤回或拉黑后放行</td>
+<td>不再投递，旧入口只显示允许内容</td>
+</tr>
+<tr>
+<td>T11</td>
+<td>F06</td>
+<td>从未互聊且未互关</td>
+<td>甲发 4 条，乙回复，甲续发后双方互关再取关</td>
+<td>第 4 条拒绝，回复后持续聊天，请求转主区，未生成好友申请</td>
+</tr>
+<tr>
+<td>T12</td>
+<td>F07</td>
+<td>订阅 51 个地点并单独开启第 51 个</td>
+<td>断开 Ws 后第 51 个收到新消息</td>
+<td>获准端点可提醒，重连可补齐，未订阅旁观者零通知</td>
+</tr>
+<tr>
+<td>T13</td>
+<td>F07</td>
+<td>队伍结束仍可回看，另一成员已移出</td>
+<td>两人点击同一消息的各自旧入口</td>
+<td>前者只读，后者看不到历史或人员信息</td>
+</tr>
+<tr>
+<td>T14</td>
+<td>F08</td>
+<td>仅提及模式，成员同时被引用</td>
+<td>纯文本 @、结构化提及加引用、未审图逐个发布</td>
+<td>仅合法提及触发，审核完成媒体按源消息去重</td>
+</tr>
+<tr>
+<td>T15</td>
+<td>F09</td>
+<td>用户浏览历史或全屏看图</td>
+<td>Ws 与 APNs 反序到达，另测前台 800ms 内接管</td>
+<td>当前会话不叠横幅，不越过阅读位置。已接管安装不另发</td>
+</tr>
+<tr>
+<td>T16</td>
+<td>F09</td>
+<td>正在导航且已保存草稿</td>
+<td>触发跨房间通知，VoiceOver 读提示</td>
+<td>无强制换页，计时可暂停，打开后能返回原记录</td>
+</tr>
+<tr>
+<td>T17</td>
+<td>F29</td>
+<td>消息事务还未提交</td>
+<td>回滚一次，再提交并停 broker 后恢复</td>
+<td>回滚无事实，提交有单条意图，扫描补回，业务消息可先读</td>
+</tr>
+<tr>
+<td>T18</td>
+<td>F29</td>
+<td>同一投递两 worker 争抢</td>
+<td>领取后进程终止，另测已写请求但无响应</td>
+<td>未写出可接管，结果不明只标未知，无盲重发</td>
+</tr>
+<tr>
+<td>T19</td>
+<td>F10</td>
+<td>一份待审申请，两位审核人</td>
+<td>同时点批准、拒绝</td>
+<td>只产生一种终态和一条结果提醒，另一人看到最新决定</td>
+</tr>
+<tr>
+<td>T20</td>
+<td>F11</td>
+<td>已成行并排好提醒和公告</td>
+<td>改期后取消，重放旧任务</td>
+<td>旧时间版本失效，取消结果可读，无过期审批和集合按钮</td>
+</tr>
+<tr>
+<td>T21</td>
+<td>F12</td>
+<td>上海时区周日 09:00 集合，订阅本机提醒</td>
+<td>周六 09:00 扫两次，周日 07:00 本机执行</td>
+<td>远端本机各一次，移时区按同一 UTC 时刻</td>
+</tr>
+<tr>
+<td>T22</td>
+<td>F12</td>
+<td>已选 33 个本机提醒，设备离线</td>
+<td>移除最近一个，改期一个，再联网</td>
+<td>最多排 32 个，第 33 个可解释，补排后无旧版本</td>
+</tr>
+<tr>
+<td>T23</td>
+<td>F13</td>
+<td>邀请同时进入会话与计划</td>
+<td>重放邀请，双方并发接受和撤销</td>
+<td>一张卡、一次外发、单个待办，终态一致且无重复入队</td>
+</tr>
+<tr>
+<td>T24</td>
+<td>F14</td>
+<td>途中队伍队长转让</td>
+<td>新队长接任后旧队长点未决审批，另测移动轨迹</td>
+<td>拒绝越权，无轨迹系统通知，未泄露坐标</td>
+</tr>
+<tr>
+<td>T25</td>
+<td>F15</td>
+<td>强杀后从系统通知打开</td>
+<td>连续点两次，登录恢复时切换账号</td>
+<td>同账号最多一层详情，异账号不加载旧内容</td>
+</tr>
+<tr>
+<td>T26</td>
+<td>F15</td>
+<td>锚点已撤回、消息过期或目标删除</td>
+<td>分别点击，模拟超过 8 秒</td>
+<td>授权房间安全回退，撤权回列表，超时可重试并保留草稿</td>
+</tr>
+<tr>
+<td>T27</td>
+<td>F16</td>
+<td>已结束可读两群各 4，静音 9，R3、N2、P1</td>
+<td>首屏未分页完，依次阅读两群</td>
+<td>M 与允许的桌面角标 8→4→0，两个计数来源均有入口，其他分区不变</td>
+</tr>
+<tr>
+<td>T28</td>
+<td>F16</td>
+<td>M=101，rev=10</td>
+<td>先收 rev=12 的零再收 11，关闭桌面角标</td>
+<td>Tab 起始 99+，新版本零不回涨，乱序远程角标前台修复</td>
+</tr>
+<tr>
+<td>T29</td>
+<td>F17</td>
+<td>2,000 条缓存、滚动到中间</td>
+<td>断网来回切 Tab 10 次，再联网返回 304</td>
+<td>不清空、不跳顶、不重复拉全量，记录请求次数和耗时</td>
+</tr>
+<tr>
+<td>T30</td>
+<td>F17</td>
+<td>旧游标、未提交已读</td>
+<td>返回 410，重建中插入一条并杀进程</td>
+<td>旧缓存仍可恢复，追差后无漏项，待提交动作未被清掉</td>
+</tr>
+<tr>
+<td>T31</td>
+<td>F18</td>
+<td>行程分组 6 条未读，另有邀请待办</td>
+<td>选择全部已读时新进 1 条</td>
+<td>仅旧 6 条已读，新增未读、其他组和待办不变</td>
+</tr>
+<tr>
+<td>T32</td>
+<td>F18</td>
+<td>服务通知未读</td>
+<td>左滑移出，4 秒内撤销，再次移出后第 6 秒撤销</td>
+<td>第一次恢复原状态，第二次过期，业务对象仍在</td>
+</tr>
+<tr>
+<td>T33</td>
+<td>F19</td>
+<td>离线改静音，其他设备改全局</td>
+<td>上线后版本冲突再选保存</td>
+<td>保留本地意图并解释冲突，不覆盖其他字段，失败不谎报生效</td>
+</tr>
+<tr>
+<td>T34</td>
+<td>F20</td>
+<td>开启 22:00–08:00，手机跨时区</td>
+<td>21:59、22:00、07:59、08:00 各发独立事件</td>
+<td>仅首尾可外发，中间只站内，安静结束无积压补响</td>
+</tr>
+<tr>
+<td>T35</td>
+<td>F21</td>
+<td>消息中含姓名、联系方式、坐标和链接</td>
+<td>检查锁屏、日志、分析、死信、导出、预览</td>
+<td>查不到输入原文，禁用详情后所有新请求均为通用文案</td>
+</tr>
+<tr>
+<td>T36</td>
+<td>F22</td>
+<td>关闭推送，发起登录与验证码</td>
+<td>触发公告、注销取消、验证码</td>
+<td>服务事项正确归类，验证码只在验证渠道，绝不入通知历史</td>
+</tr>
+<tr>
+<td>T37</td>
+<td>F30</td>
+<td>模拟超限模板和合法模板</td>
+<td>非法变量、超长载荷、本人审批、批准后再编辑</td>
+<td>前三种阻止，编辑后旧批准无效，无生产外发</td>
+</tr>
+<tr>
+<td>T38</td>
+<td>F30</td>
+<td>上版生效，新版灰度失败</td>
+<td>从历史版本发起回退并复核</td>
+<td>产生新版本，可追溯原摘要，旧消息不补发</td>
+</tr>
+<tr>
+<td>T39</td>
+<td>F23</td>
+<td>同队伍 30 秒内收到 20 条，另有独立邀请</td>
+<td>同时进行窗口汇总和部分已读</td>
+<td>聚合仅含未读，邀请独立，业务计数不因合并减少</td>
+</tr>
+<tr>
+<td>T40</td>
+<td>F24</td>
+<td>动作上界 50，已产生消息 51</td>
+<td>从锁屏解锁后执行标已读两次</td>
+<td>仅推进到 50，51 保持未读</td>
+</tr>
+<tr>
+<td>T41</td>
+<td>F24</td>
+<td>通知回复正文有效</td>
+<td>发送超时，重启后恢复，再重复回执</td>
+<td>同 client_message_id 只有一条消息。失败可查，退出不自动续发</td>
+</tr>
+<tr>
+<td>T42</td>
+<td>F24</td>
+<td>已退群或权限已过期</td>
+<td>提交旧动作、空白、501 字素</td>
+<td>拒绝或要求重新进入，未落库未投递，原文不入追踪</td>
+</tr>
+<tr>
+<td>T43</td>
+<td>F25</td>
+<td>两台设备均登录</td>
+<td>甲端已读，乙端离线后恢复，再远端停用乙</td>
+<td>待发取消，恢复时清理旧卡和角标，甲仍有效</td>
+</tr>
+<tr>
+<td>T44</td>
+<td>F26</td>
+<td>单向关注后互关</td>
+<td>相同关系重复变更，点击头像</td>
+<td>同次事件只显示最高状态，直接进主页，拉黑后不再提醒</td>
+</tr>
+<tr>
+<td>T45</td>
+<td>F27</td>
+<td>只同意路线推荐</td>
+<td>发送其他活动，另测日内第二次和 7 天第三次</td>
+<td>拒绝跨主题，超额跳过，退订后无外发或站内营销</td>
+</tr>
+<tr>
+<td>T46</td>
+<td>F31</td>
+<td>冻结 120 人，审批后 8 人退订</td>
+<td>首批后暂停、恢复、终止，重复启动</td>
+<td>排除退订，最多 112 人，终止后无新增领取，已接受数量可追查</td>
+</tr>
+<tr>
+<td>T47</td>
+<td>F31</td>
+<td>过期快照，活动编辑人员是复核人</td>
+<td>绕开界面送审启动或扩大预算</td>
+<td>后端拒绝，记录操作人和原因，未创建外发</td>
+</tr>
+<tr>
+<td>T48</td>
+<td>F32</td>
+<td>100 个有效请求中 90 接受、5 失败、5 未知，仅观察 20</td>
+<td>生成渠道漏斗，尝试导出 10 人分桶</td>
+<td>接受占 90%，观测 20，不推断其余送达，合并小样本</td>
+</tr>
+<tr>
+<td>T49</td>
+<td>F32</td>
+<td>导出已批准，引用已生成</td>
+<td>其他人访问，撤权后下载，超 24 小时访问</td>
+<td>均拒绝，受控文件清理，审计保留</td>
+</tr>
+<tr>
+<td>T50</td>
+<td>F29</td>
+<td>模拟 429、5xx、过期和 413</td>
+<td>用测试时钟推进并打开渠道熔断</td>
+<td>行为符合 6.5，失效任务永不恢复，停发不影响聊天与行程</td>
+</tr>
+<tr>
+<td>T51</td>
+<td>F28</td>
+<td>普通客服、沙盒测试员、生产值班分别登录</td>
+<td>猜测管理端 URL、直接调 M09、切换环境再回退</td>
+<td>权限与数据域双检，页面无旧环境内容，拒绝留痕</td>
+</tr>
+<tr>
+<td>T52</td>
+<td>F01</td>
+<td>最大辅助字号、深色、横屏、降低透明度</td>
+<td>完成说明、拒绝、跳转设置、返回及列表清理</td>
+<td>标题不截断关键决策，动作可达，VoiceOver 不朗读隐藏值</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="h9-3">8.3 质量预算与证据</h2>
+<p>下列数值为首版验收门槛提案，需在固定数据集和相同设备档位压测，禁止用开发机实测代替发布证据。</p>
+<div class="grid" tabindex="0"><table style="min-width:640px">
+<thead>
+<tr>
+<th>维度</th>
+<th>数据与口径</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>移动端冷暖启动</td>
+<td>最低支持真机与常用真机各 30 次，2,000 行通知、200 会话，有缓存，测首个可交互列表</td>
+<td>本地可见 P95 ≤200 ms，活跃态解析后定位 P95 ≤1 秒，连续切换无重复全量请求</td>
+</tr>
+<tr>
+<td>滚动与辅助体验</td>
+<td>连续滚动 5 分钟、最大字号、深色、弱网、读屏、降低动态，打开详情 100 次</td>
+<td>无崩溃、无持续内存增长、无主线程同步网络或数据库大扫描；关键流程可无滑动完成</td>
+</tr>
+<tr>
+<td>服务接口</td>
+<td>独立预发布，100 并发下混合查询持续 30 分钟，包含热点房间及跨页</td>
+<td>U07 P95 ≤150 ms，U10 首 30 条 P95 ≤350 ms，U08 P95 ≤300 ms，服务 5xx &lt;0.1%</td>
+</tr>
+<tr>
+<td>发送链路</td>
+<td>模拟供应商，持续 100 事实/秒及 1 万订阅者单房峰值，记录提交到首次出网</td>
+<td>非合并可即时直达的单聊和 L0 P95 ≤3 秒，P99 ≤8 秒；热点分片 99% 在 60 秒内完成资格判断</td>
+</tr>
+<tr>
+<td>定时与可靠性</td>
+<td>1 万个同时到期计划，停一个 worker，重复调度和数据库死锁</td>
+<td>正常容量下任务触发偏差 P99 ≤2 分钟，业务丢失、越权、重复业务命令均为 0</td>
+</tr>
+<tr>
+<td>角标与断线</td>
+<td>连续撤回、切静音、两端乱序、重复游标，稳定网络恢复后启动</td>
+<td>完成授权补差后 2 秒内 Tab 与权威一致。桌面仅在系统允许且有执行机会时验收</td>
+</tr>
+<tr>
+<td>后台与审计</td>
+<td>100 万投递、31 天窗口、50 条一页、并发停止和审批</td>
+<td>有索引筛选 P95 ≤1 秒，写操作审计覆盖 100%，停止后 5 秒内不再领取新任务，在途单列</td>
+</tr>
+<tr>
+<td>隐私</td>
+<td>锁屏、后台、日志、APM、队列、导出、崩溃包、缓存抽检</td>
+<td>敏感原文与凭证泄漏、跨账号呈现或未同意营销均为 0，任何一次立即阻断</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>环境覆盖</strong>　Debug 真机使用开发凭据，分发真机用单独生产凭据。模拟器和 mock 只签收 UI、动作与失败分支。覆盖支持系统最低与当前版本、窄屏及大屏、iPad、Wi-Fi 与蜂窝、丢包和飞行模式、重启后首次解锁、前台后台强杀、专注与定时摘要、关闭通知预览、声音和角标分别关闭、跨午夜及夏令时。供应商真机接受和人工观察须在自愿测试设备上分别留存，禁止给真实用户批量探测。</p>
+<h2 id="h9-4">8.4 统计口径与告警</h2>
+<ul>
+<li>管理漏斗按事件发生日、业务域、版本和环境切片。候选账号对按 intent × user 去重。各排除项用首因互斥。可投账号数不等于设备数。端点对按 delivery 去重，协议请求按 attempt 计算。暂停、未到期和等待分别列示，排除测试和预览。</li>
+<li>受理占比 = 返回 200 的请求数 / 已发请求数，未知在分母中。重试分析另列最终被接受的 delivery / 已尝试 delivery。可观察呈现只计收到前台观测或独立真机证明的引用，未知不补零。用平台聚合数据时单列来源、延迟与时间窗，禁止反推个人送达。</li>
+<li>点击率 = 接受后 24 小时内有系统打开动作的唯一投递 / 同一成熟队列已接受的唯一投递。应用内横幅单列。路由成功率 = 有 route_ok 的去重打开 / 打开。读率 = 24 小时内服务已读条目 / 当期可读条目。业务完成按源主键和用户去重，审批、接受邀请分列，7 日内且不超过业务有效期，最后一次有效点击归因，不能把相关性写成增量效果。</li>
+<li>展示稳定窗口、延迟和补数时间。仪表盘每 5 分钟聚合，按接收人本地时间执行频控，报表默认 Asia/Shanghai。24 小时与 7 日观察窗未结束标“数据未齐”。标识散列与业务分离，埋点字段、用途、保留期、删除和撤回路径在上线前评审。</li>
+<li>任一串号、意外生产投递、隐私泄漏或退订失效立即熔断对应范围。认证错误 3 次/分钟告警并暂停该凭据。5 分钟 ≥100 次请求且 5xx+未知占比 &gt;2% 或非合并队列最老积压 &gt;60 秒，通知值班，暂停扩量并降批量队列。单令牌 410 不触发全局熔断。告警走独立值班通道。</li>
+</ul>
+<h2 id="h9-5">8.5 发布与应急</h2>
+<ol>
+<li>新建空库施行新模型及约束，重新生成路由、模板、场景种子、权限与客户端契约。清空开发样本须在隔离环境单独执行，禁止脚本自动删除未知数据库。无旧数据回填、双写、旧客户端桥接或降级旧 API。</li>
+<li>CI 先跑纯策略、模板白名单、路由和 schema 测试，再跑真实数据库事务、多 worker、队列停机、客户端持久化、后台越权与审计。全量扫描旧路径引用、凭证、日志和权限种子。未通过禁止合并。</li>
+<li>沙盒白名单完成真机闭环后单独申请生产审批，配置生产专用凭据，检查最终签名，再由获准分发测试账号实测。分开控制环境总闸、域、渠道、动作、合并、多端和运营开关，默认外发关闭。未有必要证据禁止扩量。</li>
+<li>非测试放量按 5%、25%、100% 逐步推进，每档至少 30 分钟且有 100 个有效样本；不足时延长观察，低流量场景由负责人安排定向验收，禁止为凑样本向普通用户发送。零阻断缺陷、计数一致和指标达标才继续。</li>
+<li>事故先停止外发及领取，保持业务提交、站内阅读和补差，保护诊断记录，复核失效任务。退回同新表结构的已验证构建或关闭对应功能，禁止切旧双写。修复后先用脱敏数据演练，再分批恢复。已展示卡片仅能在可执行时尽力移除。</li>
+<li>产品签收文案、默认和取消流程，iOS 提交录屏与真机证据，服务端提交幂等、压测和失败恢复报告，后台提交权限与审批证据，隐私负责人确认同意及保留期限，QA 汇总阻断项与版本。每条台账填写构建、环境、执行者、实际结果、证据与缺陷号。</li>
+</ol>
+</section><div hidden id="empty">未找到相关内容，请换个关键词。</div></article></main>
+<script>
+const q=document.querySelector('#q'),aside=document.querySelector('aside'),sections=[...document.querySelectorAll('section')],links=[...document.querySelectorAll('nav a')],text=e=>e.textContent.toLowerCase()
+function search(){
+ let term=q.value.trim().toLowerCase(),n=0
+ for(let s of sections){
+  let count=0,chapter=term&&text(s.querySelector('h1')).includes(term)
+  for(let e of s.querySelectorAll(':scope > p,:scope > ul > li,:scope > ol > li,:scope > blockquote,tbody tr,:scope > pre')){
+   let match=text(e).includes(term);e.hidden=term&&!match&&!chapter
+   if(match)count++
+  }
+  for(let g of s.querySelectorAll('.grid'))g.hidden=!g.querySelector('tbody tr:not([hidden])')
+  let headHit=false
+  for(let h of s.querySelectorAll('h2,h3')){let a=h.nextElementSibling,hit=text(h).includes(term);headHit=headHit||hit;while(a&&a.tagName!=='H2'&&a.tagName!=='H3'){if(!a.hidden&&(!a.matches('ul,ol')||a.querySelector('li:not([hidden])')))hit=true;a=a.nextElementSibling}h.hidden=!hit}
+  s.hidden=!!term&&!count&&!chapter&&!headHit
+  if(!s.hidden)n++
+ }
+ document.querySelector('#empty').hidden=!!n;document.querySelector('#results').textContent=term?n+' 章':''
+ document.querySelectorAll('.grid').forEach(e=>{e.scrollTop=0;e.scrollLeft=0});window.scrollTo(0,0);active()
+}
+function active(){let s=sections.filter(x=>!x.hidden&&x.getBoundingClientRect().top<140).pop()||sections.find(x=>!x.hidden);links.forEach(l=>l.classList.toggle('active',!!s&&l.hash==='#'+s.id))}
+q.oninput=search;document.querySelector('#clear').onclick=()=>{q.value='';search();q.focus()}
+document.querySelector('#menu').onclick=()=>aside.classList.toggle('open')
+document.addEventListener('click',e=>{if(e.target.closest('a[href^="#"]')&&q.value){q.value='';search()}if(e.target.closest('a')||!e.target.closest('aside,#menu'))aside.classList.remove('open')})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')aside.classList.remove('open')})
+window.addEventListener('scroll',active,{passive:true});active()
+</script></html>

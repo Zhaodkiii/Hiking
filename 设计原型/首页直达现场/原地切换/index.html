@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>武功山 · 首页现场交互原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4ef;color:#163a2b;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}main{max-width:1050px;padding:4vh 24px;margin:auto;display:grid;grid-template-columns:1fr 1fr;gap:5%;align-items:center;min-height:100svh}#phone{position:relative;isolation:isolate;width:min(45svh,100%);aspect-ratio:1/2;margin:auto;overflow:hidden;border-radius:12% / 6%;box-shadow:0 20px 55px #163a2b1c;touch-action:pan-y}.frame{position:absolute;inset:0;background-size:300% 100%;background-repeat:no-repeat;pointer-events:none;transition:opacity .19s ease-out}button,a,select{cursor:pointer;font:inherit;color:inherit}button,select{border:none;border-radius:20px;padding:8px 15px;background:white}button:hover{background:#e2ece1}button:focus-visible,a:focus-visible{outline:3px solid #189b68}.target{position:absolute;padding:0;z-index:3;background:transparent;border-radius:20px}.hint .target,.target:hover,.target:focus-visible{background:#1bd78c20;outline:2px dashed #00744b;outline-offset:-2px}h1{font-size:clamp(28px,3vw,42px);margin:6px 0 14px;letter-spacing:-1px}p{color:#52645a;margin:0 0 18px}small{color:#53705d;font-weight:600;letter-spacing:1px}#links,nav{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}#links button:first-child{color:white;background:#14583a}nav{font-size:14px}hr{margin:22px 0;border:none;border-bottom:1px solid #d4ddd2}footer{font-size:13px;color:#586c60}#counter{font-variant-numeric:tabular-nums}select{max-width:100%;font-size:14px}
+@media(max-width:740px){main{display:block;padding:10px 16px 30px}#phone{width:min(37svh,94vw);margin-bottom:16px}article{max-width:460px;margin:auto}h1{font-size:24px}p{font-size:14px}}
+@media(prefers-reduced-motion:reduce){.frame{transition:none}}
+</style>
+<main><section id="phone" aria-label="可点按的手机界面"></section><article>
+<small>武功山　/　首页现场原型　 ·　<span id="counter"></span></small>
+<h1 id="title"></h1><p id="note"></p><div id="links"></div>
+<hr><select id="catalog" aria-label="选择场景"></select>
+<nav><button id="back">上一步</button><button id="reset">回到首页</button><button id="hint" aria-pressed="false">显示热区</button></nav>
+<footer>点按手机画面或上方操作按钮。可在底部线路卡上左右滑动。<br>离线交互样稿，人物和轨迹均为示意，不会发送消息或共享位置。<br><a id="sheet" target="_blank">查看本组三联图 ↗</a></footer>
+</article></main>
+<script>
+const $=id=>document.getElementById(id),phone=$('phone'),data={};
+function page(id,frame,title,note,actions){data[id]={frame,title,note,actions}}
+const exit=['退出现场','home',6,7,16,8], all=['全部线路','live',5,16,33,7], place=['地点详情','place',34,7,32,8], share=['位置共享','share',79,7,16,8], layers=['地图图层','layers',80,16,13,6], fold=['收起卡片','clean',80,28,13,7], type=['写弹幕','write',6,87,61,7], chat=['完整群聊','chat',80,87,14,7], nearby=['附近的人','people',25,39,13,8], card=['线路详情','route',7,72,86,14], tools=[place,layers,share,fold,type,chat,exit];
+page('home',10,'首页探索','点「武功山 · 4 条」。同一张地图开始放大，搜索抽屉和底部标签栏让出空间。',[['进入武功山现场','live',19,34,38,7],['查看过渡帧','between']])
+page('between',11,'进入现场的中间帧','这是放慢观察用的中间状态。山峰标记作为视觉锚点，线路先出现，卡片从底部露出。实际交互不用再次点按。',[['继续进入','live',8,87,84,10],exit])
+page('live',20,'武功山现场','默认展示全部线路。左滑卡片或点橙色轨迹聚焦反穿线。点数字看附近的人，点标题看地点详情。',[['聚焦反穿线','orange',32,32,14,9],['聚焦正穿线','green',35,49,13,9],nearby,...tools])
+page('orange',21,'横滑选线 · 反穿','左滑切到正穿线，右滑回到全景。轻点卡片查看详情。横滑开始后取消点按，松手选定后再调整地图。',[card,['下一条','green'],all,...tools])
+page('green',22,'无照片线路 · 正穿','用带轨迹的地图缩略图代替空白封面。这里演示四条线路中的前两条，右滑可以回到反穿线。',[['上一条','orange'],all,...tools])
+const close=['关闭','return',79,48,15,8], prev=['返回','return',5,7,16,9]
+page('clean',30,'专注看地图','右侧空心卡片按钮恢复线路卡。此处演示同时隐藏弹幕后的效果。',[['恢复卡片','return',79,28,14,7],layers,exit])
+page('layers',31,'地图图层','轻点卫星缩略图预览底图。关闭面板回到原视图，线路和人员的显示偏好应独立保存。',[['查看卫星图','sat',37,54,26,14],['地形','live',9,54,26,14],close,['完成','return',8,86,84,8]])
+page('sat',32,'卫星底图','切换底图保留视野，轨迹加白色描边，在森林背景上仍然清晰。',[layers,['恢复地形','live'],exit])
+page('people',40,'附近的人','点数字打开该范围的人员列表，不调整地图。点阿茶查看现场信息。',[['查看阿茶','person',7,56,86,10],close])
+page('person',41,'现场信息','只展示对方主动分享的大致区域。返回箭头回到列表，关闭按钮收起整个面板。',[['人员列表','return',6,48,16,8],['群内回复','chat',8,82,41,8],['关闭面板','live',79,48,15,8]])
+page('share',42,'位置共享','从右上角更多菜单进入。默认不共享，需单独选择时长并确认。样稿仅展示初始设置。',[['取消','return',6,48,20,9],['保持不共享','return',75,48,19,9]])
+page('write',50,'地图上写弹幕','轻点输入框后先收起线路卡，键盘上方仍能看到地图。点绿色箭头演示发送预设消息。',[['模拟发送','sent',80,59,15,7],['收起键盘','return',11,21,59,23],exit])
+page('sent',51,'发送后回看现场','新消息出现在弹幕底部，键盘收起，线路卡回到原位。点右下角聊天图标展开完整对话。',[chat,type,exit])
+page('chat',52,'完整群聊','查看上下文才进入独立页面，返回后保留现场和选线。',[prev])
+page('place',60,'地点详情','从标题查看武功山简介、同行日历和线路。返回现场沿用之前的选线。',[['查看全部线路','routes',58,82,36,6],['返回现场','return',8,39,84,22],['武功山反穿','route',7,88,86,8],prev])
+page('routes',61,'徒步线路','有照片时封面可横滑，无照片时优先展示真实轨迹。样稿演示第一条线路详情。',[['武功山反穿','route',8,19,80,33],prev])
+page('route',62,'线路详情','返回箭头回到来处。底部按钮直接回到首页现场并定位反穿线，避免再打开第二张现场地图。',[['在现场地图中查看','orange',7,86,86,8],prev])
+page('quiet',70,'暂无位置共享','没有人共享位置不代表无人在线。保留线路和聊天入口，不展示虚构的人员标记。',[['下一种情况','empty'],exit])
+page('empty',71,'暂无公开线路','只有地点时聚焦山峰，仍可查看地点信息与现场消息，隐藏选线手势。',[['查看断网状态','offline'],exit])
+page('offline',72,'连接中断','只展示已有缓存，停用发送并隐藏可能过期的位置，重连后恢复现场。',[['模拟重连','live',7,16,45,7],exit])
+let id='home',stack=[],timer,start,blockUntil=0;
+const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+const file=f=>'0'+Math.floor(f/10)+'.png';
+for(const [key,s] of Object.entries(data)){
+ $('catalog').add(new Option(String($('catalog').length+1).padStart(2,'0')+'　'+s.title,key))
+}
+const preload=Array.from({length:7},(_,i)=>{let img=new Image();img.src=file(10*(i+1));return img})
+function draw(key){
+ const s=data[key];id=key;
+ const frame=document.createElement('div');frame.className='frame';
+ frame.style.backgroundImage='url('+file(s.frame)+')';frame.style.backgroundPosition=(s.frame%10*50)+'% center';
+ const old=phone.querySelectorAll('.frame');phone.prepend(frame)
+ old.forEach(el=>{el.style.opacity=0;setTimeout(()=>el.remove(),220)})
+ phone.querySelectorAll('button').forEach(el=>el.remove())
+ $('catalog').value=key;$('title').textContent=s.title;$('note').textContent=s.note;
+ $('sheet').href=file(s.frame);$('links').replaceChildren()
+ $('counter').textContent=String($('catalog').selectedIndex+1).padStart(2,'0')+' / '+Object.keys(data).length
+ for(const [name,to,x,y,w,h] of s.actions){
+ const btn=document.createElement('button');btn.textContent=name;btn.onclick=()=>go(to);$('links').append(btn)
+ if(x==null)continue;
+ const spot=document.createElement('button');spot.className='target';spot.title=name;spot.setAttribute('aria-label',name);
+ Object.assign(spot.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'})
+ spot.onclick=e=>{if(!e.detail||Date.now()>blockUntil)go(to)};phone.append(spot)
+ }
+}
+function go(next){
+ clearTimeout(timer)
+ const from=id;
+ if(next==='return')next=stack.pop()||({route:'orange',routes:'place',person:'people',chat:'live'}[from]||'live')
+ else if(next==='home')stack=[];
+ else if(next!==from)stack.push(from)
+ if(!reduced.matches&&((from==='home'&&next==='live')||(next==='home'&&from!=='home'&&from!=='between'))){
+ draw('between');timer=setTimeout(()=>draw(next),295)
+ }else draw(next)
+}
+$('back').onclick=()=>{if(stack.length)go('return');else go('home')}
+$('reset').onclick=()=>go('home')
+$('catalog').onchange=e=>{clearTimeout(timer);stack=[];draw(e.target.value)}
+$('hint').onclick=()=>{$('hint').setAttribute('aria-pressed',phone.classList.toggle('hint'));$('hint').textContent=phone.classList.contains('hint')?'隐藏热区':'显示热区'}
+phone.onpointerdown=e=>{blockUntil=0;start={x:e.clientX,y:e.clientY,key:id,ratio:(e.clientY-phone.getBoundingClientRect().top)/phone.clientHeight}}
+phone.onpointercancel=()=>{start=null;blockUntil=Date.now()+350}
+window.addEventListener('pointerup',e=>{
+ if(!start)return;const p=start;start=null;const dx=e.clientX-p.x,dy=e.clientY-p.y
+ if(Math.hypot(dx,dy)<9)return;
+ blockUntil=Date.now()+350
+ if(id!==p.key||Math.abs(dx)<Math.max(25,Math.abs(dy)*1.3)||p.ratio<.70||p.ratio>.86)return
+ const next=dx<0?{live:'orange',orange:'green'}:{green:'orange',orange:'live'}
+ if(next[id])go(next[id])
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('back').click()})
+draw('home')
+</script></html>

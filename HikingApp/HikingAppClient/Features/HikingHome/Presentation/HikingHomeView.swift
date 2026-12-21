@@ -61,6 +61,7 @@ struct HikingHomeView: View {
     @State private var requestID: UUID?
     @State private var moreFailed = false
     @State private var selection: String?
+    @State private var liveGroup: HomeExploreGroup?
     @State private var publicPlans = HikingHomeFeed<HikingPlan>()
     @State private var personalPlans: HikingHomePlanCache.Entry?
     @State private var personalScope: Int64?
@@ -113,12 +114,13 @@ struct HikingHomeView: View {
         let selected = groups.first { group in
             group.id == selection || group.routes.contains { $0.id == selection }
         }
-        HikingHomePanel(stop: $detent, search: drawerSearch) { inset in
+        HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil) { inset in
             HikingHomeMap(groups: groups, layer: $layer, area: $area, selection: $selection,
-                          account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget)
+                          account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
+                          liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
                 .id(routeKey)
                 .overlay(alignment: .top) {
-                    if !isReady && detent == .map {
+                    if liveGroup == nil && !isReady && detent == .map {
                         Group {
                             if case .failed = routes.content(for: routeKey) {
                                 Button("加载失败，重试") { Task { await loadRoutes(region) } }
@@ -155,12 +157,13 @@ struct HikingHomeView: View {
         .sheet(isPresented: $showsRegions) { regionPicker }
         .environment(\.placeOpenRecording, { startRecording() })
         .onChange(of: routeKey) {
+            liveGroup = nil
             area = nil
             selection = nil
             nextCursor = nil
             moreFailed = false
         }
-        .toolbarVisibility(searching ? .hidden : .automatic, for: .tabBar)
+        .toolbarVisibility(searching || liveGroup != nil ? .hidden : .automatic, for: .tabBar)
         .onChange(of: layer) { selection = nil }
         .onChange(of: distance) { selection = nil }
         .onChange(of: selection) { if selection != nil { detent = .map } }

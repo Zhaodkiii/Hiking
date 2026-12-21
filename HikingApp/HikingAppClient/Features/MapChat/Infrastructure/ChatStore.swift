@@ -185,7 +185,7 @@ actor ChatStore {
         } ?? []
         let expiry = try room.readValidUntil.map { ChatWire.milliseconds(try ChatWire.date($0)) }
             ?? (now + (room.type == "destination" ? 86400000 : 7200000))
-        let write = try room.writeValidUntil.map { ChatWire.milliseconds(try ChatWire.date($0)) } ?? (now + 300000)
+        let write = room.teamEnded == true ? 0 : try room.writeValidUntil.map { ChatWire.milliseconds(try ChatWire.date($0)) } ?? (now + 300000)
         try db.rows("INSERT OR REPLACE INTO room_access VALUES(?,?,?,?,?)",
                     [room.id, try db.seal(copy), expiry, write, room.team?.membershipEpoch])
     }
@@ -486,11 +486,19 @@ actor ChatStore {
         // A withdrawn message may leave lastReadSeq below our submitted target.
         try db.transaction {
             try db.rows("DELETE FROM pending_read WHERE room=? AND target_seq<=?", [thread.id, try ChatWire.sequence(requested)])
-            if let row = try db.rows("SELECT projection_rev,revision FROM thread WHERE room=? AND listed=1", [thread.id]).first,
+            if let row = try db.rows("SELECT projection_rev,revision,folder,muted,unread FROM thread WHERE room=? AND listed=1", [thread.id]).first,
                let revision = Int(row[1]), revision <= thread.revision {
                 var copy = thread
                 copy.projectionRev = Int(row[0])
                 try project(copy)
+                // Keep a read receipt and its local badge adjustment in the same commit.
+                if row[2] == "main", thread.folder == "main", let previous = Int(row[4]),
+                   let data = try db.rows("SELECT counters FROM account_sync WHERE counters IS NOT NULL").first {
+                    var counts: ChatCounters = try db.unseal(data[0])
+                    counts.badge = max(0, counts.badge - (row[3] == "0" ? previous : 0) + (thread.muted ? 0 : thread.unread))
+                    counts.unreadThreads = max(0, counts.unreadThreads - (previous > 0 ? 1 : 0) + (thread.unread > 0 ? 1 : 0))
+                    try db.rows("UPDATE account_sync SET counters=?", [try db.seal(counts)])
+                }
             }
         }
     }
@@ -506,6 +514,17 @@ nonisolated struct LocalInbox: Sendable {
     var services: ChatServices?
     var more = false
     var verifiedAt: Date?
+    var expiresAt: Date?
+    var hasExpiredRows = false
+
+    // A server total covers every page. Compare only after both streams and local paging are complete.
+    var complete: Bool { !more && bootstrap == nil && delta == nil }
+    var visibleBadge: Int { threads.reduce(0) { $0 + ($1.muted ? 0 : $1.unread) } }
+    var needsRepair: Bool {
+        if hasExpiredRows { return true }
+        guard complete, let counters else { return false }
+        return counters.badge != visibleBadge || counters.unreadThreads != threads.count(where: { $0.unread > 0 })
+    }
 }
 
 extension ChatStore {
@@ -527,12 +546,22 @@ extension ChatStore {
         }
         result.bootstrap = try cursor("bootstrap")
         result.delta = try cursor("delta")
+        let stamp = now
         let rows = try db.rows("""
-            SELECT t.room,projection,projection_rev,d.content FROM thread t LEFT JOIN draft d ON d.room=t.room
+            SELECT t.room,projection,projection_rev,d.content,t.valid_ms FROM thread t LEFT JOIN draft d ON d.room=t.room
             WHERE listed=1 AND folder='main' AND valid_ms>? AND permission_checked_ms<=?
             ORDER BY pinned DESC, latest_ms DESC, t.room LIMIT ?
-            """, [now, now + 60000, limit + 1])
+            """, [stamp, stamp + 60000, limit + 1])
         result.more = rows.count > limit
+        if result.complete {
+            result.hasExpiredRows = try !db.rows("""
+                SELECT 1 FROM thread WHERE listed=1 AND folder='main'
+                    AND (valid_ms<=? OR permission_checked_ms>?) LIMIT 1
+                """, [stamp,stamp + 60000]).isEmpty
+        }
+        if let deadline = rows.prefix(limit).compactMap({ Int64($0[4]) }).min() {
+            result.expiresAt = Date(timeIntervalSince1970: Double(deadline) / 1000 - clockOffset)
+        }
         for row in rows.prefix(limit) {
             let item: ChatThread
             if let existing = decodedThreads[row[0]], existing.projectionRev == Int(row[2]) {
@@ -565,6 +594,11 @@ extension ChatStore {
                 try db.rows("DELETE FROM room_access WHERE room=?", [item.id])
                 try db.rows("DELETE FROM media_cache WHERE room=?", [item.id])
             }
+        }
+        // A team can finish without changing the membership epoch or the visibility revision.
+        // Expire the old writable grant, keeping the epoch and history for a metadata-only renewal.
+        if item.teamEnded == true {
+            try db.rows("UPDATE room_access SET read_until=0,write_until=0 WHERE room=? AND write_until>0", [item.id])
         }
         var copy = item
         copy.avatarUrl = nil

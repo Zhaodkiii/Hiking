@@ -130,6 +130,7 @@ private struct HomePanelPan: UIGestureRecognizerRepresentable {
 struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
     @Binding var stop: HomePanelStop
     var search: HikingHomeSearchView? = nil
+    var hidden = false
     @ViewBuilder let map: (CGFloat) -> MapContent
     @ViewBuilder let header: () -> Header
     @ViewBuilder let results: () -> Results
@@ -145,7 +146,7 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
                 stops: HomePanelStops(height: height, header: headerHeight),
                 map: map(min(height, inset)),
                 header: panelHeader,
-                search: search,
+                search: search, hidden: hidden,
                 results: (hasOpened || stop != .map) ? results() : nil
             )
         }
@@ -177,6 +178,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     let map: MapContent
     let header: Header
     let search: HikingHomeSearchView?
+    let hidden: Bool
     let results: Results?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = HomeListMotion()
@@ -230,7 +232,11 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                         .ignoresSafeArea(.container, edges: .bottom)
                 }
                 .contentShape(.rect)
-                .offset(y: top)
+                .offset(y: hidden ? height + proxy.safeAreaInsets.bottom : top)
+                .opacity(hidden ? 0 : 1)
+                .allowsHitTesting(!hidden)
+                .accessibilityHidden(hidden)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: hidden)
                 .animation(reduceMotion ? nil : .snappy, value: searching)
                 .animation(reduceMotion || drag != nil ? nil : .snappy, value: stop)
                 .onChange(of: stop, initial: true) { _, value in
@@ -238,7 +244,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                     if value == .map { position.scrollTo(edge: .top) }
                 }
 
-                if !searching && stop == .list && drag == nil {
+                if !hidden && !searching && stop == .list && drag == nil {
                     HikingHomeMapButton { stop = .map }
                 }
             }

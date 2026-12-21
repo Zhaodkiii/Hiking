@@ -2,7 +2,6 @@
 
 import hashlib
 import secrets
-from datetime import timedelta
 
 from django.core.cache import caches
 from django.db import DatabaseError, transaction
@@ -141,6 +140,7 @@ def versions(user, visibility):
         "room__plan__revision",
         "room__plan__itinerary_revision",
         "room__plan__lifecycle",
+        "room__plan__trail_session__expires_at",
         "room__plan__hidden_at",
         "room__pair__revision",
         "room__pair__user_low__is_active",
@@ -327,7 +327,7 @@ def sync(request, body):
                 and (
                     prior is None
                     or (
-                        prior["valid_until"] > stamp + timedelta(minutes=1)
+                        prior["valid_until"] > stamp
                         and (
                             not prior["next_expiry_at"]
                             or prior["next_expiry_at"] > stamp

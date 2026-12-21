@@ -219,6 +219,27 @@ def seed(directory, port, as_leader, recruiting=False):
         latitude=27.45,
         longitude=114.14,
     )
+    if os.environ.get("HK18K_ARCHIVE_FIXTURE") == "1":
+        viewer, sender, empty = [
+            get_user_model().objects.create_user(username=f"archive{i}", first_name=name)
+            for i, name in enumerate(["小鹿", "云杉", "小禾"])
+        ]
+        for actor in (viewer, sender, empty):
+            SocialIdentity.objects.create(
+                user=actor, provider=SocialIdentity.Provider.EMAIL,
+                provider_uid=f"{actor.username}@example.invalid",
+            )
+        for title, last in (("西海岸徒步小队", "今天辛苦啦，大家早点休息！"), ("金顶日出队", "下次一起去看云海吧！")):
+            ended = create(viewer, dict(title=title, max_people=6))
+            join(ended.plan, sender)
+            chat = Room.objects.get(plan=ended.plan)
+            for msg in ("大家都到家了吗？", "今天的风景真不错。", "照片已经整理好了。", last):
+                post(sender, f"rooms/{chat.uuid}/messages/",
+                     dict(kind="text", client_message_id=str(uuid4()), body=msg))
+            post(viewer, f"trail-teams/{ended.plan.uuid}/", dict(action="end"))
+        info.update(archive_account=viewer.pk, empty_account=empty.pk)
+        (directory / "archive-token").write_text(str(AccessToken.for_user(viewer)))
+        (directory / "empty-token").write_text(str(AccessToken.for_user(empty)))
     (directory / "token").write_text(str(AccessToken.for_user(a)))
     (directory / "peer-token").write_text(str(AccessToken.for_user(b)))
     (directory / "nearby-token").write_text(str(AccessToken.for_user(guide)))

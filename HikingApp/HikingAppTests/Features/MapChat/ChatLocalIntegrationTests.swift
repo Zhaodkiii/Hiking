@@ -3,23 +3,114 @@ import SwiftUI
 import XCTest
 @testable import HikingApp
 
-/// Uses only the disposable run_trail_local.py fixture and its two synthetic accounts.
+/// Uses only the disposable run_trail_local.py fixture and its synthetic accounts.
 nonisolated final class ChatLocalIntegrationTests: XCTestCase {
+    @MainActor private func client(_ account: Int64, _ file: String) async throws -> (DestinationAPI, AuthTokenProvider) {
+        let folder = URL.documentsDirectory.appendingPathComponent("HK27")
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18947"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
+                                     keychainService: "HK18K.fixture.\(account)")
+        let access = try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
+        await auth.setTokens(.init(accessToken: access, refreshToken: "",
+                                   expiresAt: Date().addingTimeInterval(1200), tokenType: "Bearer"))
+        return (DestinationAPI(baseURL: url, accountID: account, tokens: auth), auth)
+    }
+
+    @MainActor private func capture<V: View>(_ name: String, _ view: V, in window: UIWindow,
+                                             runtime: ChatRuntime, dark: Bool = false) async throws {
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        let host = UIHostingController(rootView: NavigationStack { view }
+            .environment(runtime).environment(\.destinationAPI, runtime.destinationAPI)
+            .environment(\.hikingPlanningActions, HikingPlanningActions(api: runtime.destinationAPI))
+            .environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(1100))
+        let frame = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let image = XCTAttachment(image: frame)
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+        try XCTUnwrap(frame.pngData()).write(to: URL.documentsDirectory.appendingPathComponent("HK27").appendingPathComponent(name + ".png"))
+    }
+
+    @MainActor func testArchiveReentryReadAndEmptyInbox() async throws {
+        struct Seed: Decodable { let archive_account, empty_account: Int64 }
+        let folder = URL.documentsDirectory.appendingPathComponent("HK27")
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("archive-token").path) else {
+            throw XCTSkip("需要独立的队伍归档模拟服务")
+        }
+        let seed = try JSONDecoder().decode(Seed.self, from: Data(contentsOf: folder.appendingPathComponent("info")))
+        let (viewer, viewerAuth) = try await client(seed.archive_account, "archive-token")
+        let (guest, guestAuth) = try await client(seed.empty_account, "empty-token")
+        defer { Task { await viewerAuth.clearTokens(); await guestAuth.clearTokens() } }
+        let first = ChatRuntime(api: viewer, store: try ChatStore(directory: nil))
+        try await first.refreshThreads()
+        XCTAssertEqual(first.badge, 8)
+        first.stop(logout: true)
+        let chat = ChatRuntime(api: viewer, store: try ChatStore(directory: nil))
+        let empty = ChatRuntime(api: guest, store: try ChatStore(directory: nil))
+        defer { empty.stop() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil; chat.stop() }
+        func inbox(_ runtime: ChatRuntime) -> some View {
+            let controls = ChatInboxControls()
+            // Mount the live inbox in a native tab bar to check its badge and safe area together.
+            return TabView(selection: .constant(2)) {
+                Tab("首页", systemImage: "house", value: 0) { Color.clear }
+                Tab("徒步记录", systemImage: "figure.hiking", value: 1) { Color.clear }
+                Tab("消息", systemImage: "bubble.left.and.bubble.right", value: 2) {
+                    HikingMessagesView(controls: controls, planning: .init(api: runtime.destinationAPI), signIn: {})
+                }.badge(runtime.badge)
+                Tab("我的", systemImage: "person.fill", value: 3) { Color.clear }
+            }
+                .navigationTitle("消息").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ChatInboxToolbar(inbox: controls) }
+                .navigationDestination(for: ChatInboxDestination.self) { page in
+                    switch page {
+                    case .discovery: ChatRoomDiscovery()
+                    case .contacts: ChatContacts()
+                    default: EmptyView()
+                    }
+                }
+        }
+        await empty.start()
+        try await capture("empty-inbox", inbox(empty), in: window, runtime: empty)
+        XCTAssertTrue(empty.threads.isEmpty)
+        XCTAssertEqual(empty.badge, 0)
+        await chat.start()
+        try await capture("archived-inbox", inbox(chat), in: window, runtime: chat)
+        XCTAssertEqual(chat.badge, 8)
+        XCTAssertEqual(chat.threads.map(\.unread), [4,4])
+        let rows = chat.threads
+        for (index, row) in rows.enumerated() {
+            XCTAssertTrue(row.teamEnded == true)
+            try await capture(index == 0 ? "archived-room" : "second-room",
+                             HikingChatConversation(roomID: row.id).id(row.id), in: window, runtime: chat)
+            let room = try XCTUnwrap(chat.activeRoom)
+            XCTAssertFalse(room.chatAllowsSend)
+            XCTAssertEqual(room.team?.members, [])
+            XCTAssertEqual(chat.messages.count, 4)
+            for _ in 0..<30 {
+                if chat.badge == (index == 0 ? 4 : 0) { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertEqual(chat.badge, index == 0 ? 4 : 0)
+            chat.close()
+        }
+        let verified = try await chat.api.syncInbox(mode: "bootstrap")
+        XCTAssertEqual(verified.counters?.badge, 0)
+    }
+
     @MainActor func testTwoAccountChatAndNativeScreens() async throws {
         struct Seed: Decodable { let account, peer_account: Int64; let room, place: String }
         let folder = URL.documentsDirectory.appendingPathComponent("HK27")
         let info = folder.appendingPathComponent("info")
         guard FileManager.default.fileExists(atPath: info.path) else { throw XCTSkip("需要隔离的 HK27 模拟服务") }
         let seed = try JSONDecoder().decode(Seed.self, from: Data(contentsOf: info))
-        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18947"))
-        func client(_ account: Int64, _ file: String) async throws -> (DestinationAPI, AuthTokenProvider) {
-            let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
-                                         keychainService: "HK18K.fixture.\(account)")
-            let access = try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
-            await auth.setTokens(.init(accessToken: access, refreshToken: "",
-                                       expiresAt: Date().addingTimeInterval(1200), tokenType: "Bearer"))
-            return (DestinationAPI(baseURL: url, accountID: account, tokens: auth), auth)
-        }
         let (clientA, authA) = try await client(seed.account, "token")
         let (clientB, authB) = try await client(seed.peer_account, "peer-token")
         defer { Task { await authA.clearTokens(); await authB.clearTokens() } }
@@ -42,22 +133,7 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; window.rootViewController = nil; chat.stop() }
         func render<V: View>(_ name: String, _ view: V, dark: Bool = false) async throws {
-            window.overrideUserInterfaceStyle = dark ? .dark : .light
-            let host = UIHostingController(rootView: NavigationStack { view }
-                .environment(chat).environment(\.destinationAPI, clientA)
-                .environment(\.hikingPlanningActions, HikingPlanningActions(api: clientA))
-                .environment(\.scenePhase, .active))
-            window.rootViewController = host
-            window.makeKeyAndVisible()
-            try await Task.sleep(for: .milliseconds(1100))
-            let frame = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            let image = XCTAttachment(image: frame)
-            image.name = name
-            image.lifetime = .keepAlways
-            add(image)
-            try XCTUnwrap(frame.pngData()).write(to: folder.appendingPathComponent(name + ".png"))
+            try await capture(name, view, in: window, runtime: chat, dark: dark)
         }
         await chat.start()
         if direct.peer?.chatMode == "limited" {

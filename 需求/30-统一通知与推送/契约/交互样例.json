@@ -1,0 +1,121 @@
+{
+  "说明": "仅用于离线联调，时间固定，ID 与引用均为虚构。各例为独立场景。",
+  "apns": {
+    "aps": {
+      "alert": {
+        "title": "徒步",
+        "body": "你有一条新消息"
+      },
+      "thread-id": "demo_thread_0000000000001",
+      "category": "HK_CHAT",
+      "sound": "default",
+      "badge": 8
+    },
+    "v": 1,
+    "event_ref": "demo_event_0000000000001",
+    "route_ref": "demo_route_0000000000001",
+    "binding_rev": "7",
+    "expires_at": 1797908400,
+    "counter_rev": "903",
+    "action_ref": "demo_action_0000000000001"
+  },
+  "ws": {
+    "event_ref": "demo_event_0000000000001",
+    "kind": "counter.changed",
+    "scope": "chat",
+    "change_rev": "340",
+    "counter_rev": "903",
+    "binding_rev": "7"
+  },
+  "U06": {
+    "events": [
+      "demo_event_0000000000001"
+    ],
+    "foreground_epoch": "3",
+    "presentation": "banner"
+  },
+  "U07": {
+    "request_id": "00000000-0000-4000-8000-000000000001",
+    "server_time": "2026-12-22T02:00:00Z",
+    "data": {
+      "counter_rev": "903",
+      "chat_main": 8,
+      "requests": 3,
+      "service_unread": 2,
+      "pending": 1,
+      "verified_at": "2026-12-22T02:00:00Z"
+    }
+  },
+  "U08": {
+    "route_ref": "demo_route_0000000000001",
+    "intent": "open",
+    "installation_id": "00000000-0000-4000-8000-000000000001"
+  },
+  "U10": {
+    "request_id": "00000000-0000-4000-8000-000000000001",
+    "server_time": "2026-12-22T02:00:00Z",
+    "data": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "group": "trip",
+          "scene": "plan.meet_reminder",
+          "title": "集合提醒",
+          "summary": "请打开徒步查看最新安排",
+          "sort_at": "2026-12-22T02:00:00Z",
+          "revision": "3",
+          "read": false,
+          "route_ref": "demo_route_0000000000002"
+        }
+      ],
+      "tombstones": [],
+      "next_cursor": "demo_cursor_0000000000001",
+      "snapshot": {
+        "upper_seq": "362",
+        "filter_hash": "demo_hash_0000000000001"
+      },
+      "has_more": false,
+      "counters": {
+        "counter_rev": "903",
+        "chat_main": 8,
+        "requests": 3,
+        "service_unread": 2,
+        "pending": 1,
+        "verified_at": "2026-12-22T02:00:00Z"
+      },
+      "server_time": "2026-12-22T02:00:00Z"
+    }
+  },
+  "U15": {
+    "changes": {
+      "quiet": {
+        "enabled": true,
+        "start": "22:00",
+        "end": "08:00",
+        "zone": "Asia/Shanghai"
+      }
+    }
+  },
+  "conflict": {
+    "request_id": "00000000-0000-4000-8000-000000000001",
+    "server_time": "2026-12-22T02:00:00Z",
+    "error": {
+      "code": "VERSION_MISMATCH",
+      "message": "设置已在其他设备修改，请确认后重试",
+      "retryable": false,
+      "current_rev": "21"
+    }
+  },
+  "U17": {
+    "action_ref": "demo_action_0000000000001",
+    "action": "read"
+  },
+  "M31": {
+    "name": "路线周报演练",
+    "snapshot_id": "00000000-0000-4000-8000-000000000001",
+    "template_rev": "3",
+    "schedule": "2026-12-22T07:00:00Z",
+    "budget": 50,
+    "env": "sandbox"
+  }
+}

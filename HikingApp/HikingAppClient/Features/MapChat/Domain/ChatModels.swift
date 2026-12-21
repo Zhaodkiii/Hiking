@@ -277,6 +277,7 @@ nonisolated struct ChatRoom: Codable, Hashable, Sendable, Identifiable {
     var team: ChatPlanInfo? = nil
     var peer: ChatPeer? = nil
     var id: String { roomId }
+    var teamEnded: Bool? = nil
     var readValidUntil: String? = nil
     var writeValidUntil: String? = nil
     var eventWatermark: String? = nil
@@ -309,6 +310,7 @@ nonisolated struct ChatThread: Codable, Hashable, Sendable, Identifiable {
     var nextExpiryAt: String? = nil
     var membershipEpoch: Int? = nil
     var notificationPreference: String? = nil
+    var teamEnded: Bool? = nil
 }
 
 nonisolated struct ChatInbox: Codable, Hashable, Sendable {
