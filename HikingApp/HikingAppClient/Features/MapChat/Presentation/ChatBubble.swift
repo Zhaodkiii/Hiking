@@ -101,6 +101,7 @@ struct ChatBubble: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("查看个人主页")
+            .contextMenu { mentionButton(author) }
         } else {
             ChatPortrait(name: message.mine ? "我" : "徒步者", url: message.author?.avatarUrl, size: 36, live: true)
         }
@@ -220,10 +221,16 @@ struct ChatBubble: View {
         }
     }
 
+    @ViewBuilder private func mentionButton(_ author: ChatAuthor) -> some View {
+        if room.type != "direct" && room.chatAllowsSend {
+            Button("提到这位成员",systemImage:"at") { runtime.mentionTarget = author }
+        }
+    }
     @ViewBuilder private var actions: some View {
         Text(ChatDate.display(message.publishedAt))
         if !message.mine, let author = message.author {
             Button("查看个人主页", systemImage: "person") { inspect(author) }
+            mentionButton(author)
         }
         if let body = message.body {
             Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }

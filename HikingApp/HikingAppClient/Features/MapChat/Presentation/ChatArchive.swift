@@ -144,25 +144,35 @@ private struct ArchivePage: View {
                 }.buttonStyle(.plain).accessibilityHint("查看个人主页")
             }
             VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    selected = ChatArchiveTarget(anchor: message.id)
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(message.author?.name ?? "用户")
-                            Spacer()
-                            Text(ChatDate.display(message.publishedAt))
-                        }.font(.caption).foregroundStyle(.secondary)
-                        if message.media == nil || message.body != nil { highlighted(message.shortText) }
-                        if let location = message.location { Text(location.label).font(.footnote) }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(anchor != nil)
+                if anchor == nil {
+                    Button { selected = ChatArchiveTarget(anchor: message.id) } label: {
+                        summary(message)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("查看原消息上下文")
+                } else {
+                    summary(message)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(message.id == anchor ? .isSelected : [])
+                }
                 if let media = message.media {
                     ChatImage(attachment: media, hiddenInitially: room.chatIsStranger && !message.mine)
                         .id(media.id)
                 }
             }
         }
+    }
+
+    private func summary(_ message: ChatMessage) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(message.mine ? "我" : (message.author?.name ?? "用户"))
+                Spacer()
+                Text(ChatDate.display(message.publishedAt))
+            }.font(.caption).foregroundStyle(.secondary)
+            if message.media == nil || message.body != nil { highlighted(message.shortText) }
+            if let location = message.location { Text(location.label).font(.footnote) }
+        }.contentShape(Rectangle())
     }
 
     private func highlighted(_ value: String) -> Text {

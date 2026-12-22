@@ -4,7 +4,8 @@ from django.utils import timezone
 
 from .extras import record_event
 from .home import MEETING_REMINDER_WINDOW
-from .models import Participant, Plan
+from .models import Plan
+from push_core.reminders import fire, reschedule
 from .presentation import route_available
 
 
@@ -25,7 +26,7 @@ def scan_plan_reminders():
                 if plan.route_version_id and not route_available(plan):
                     record_event(plan, "route_unavailable", [plan.organizer_id])
                 else:
-                    joined = Participant.objects.filter(plan=plan, status="accepted").values_list("user_id", flat=True)
-                    record_event(plan, "meet_reminder", [plan.organizer_id, *joined])
+                    reschedule(plan)
+                    fire(plan.pk)
             elif plan.lifecycle == "scheduled" and plan.signup_ends_at and plan.signup_ends_at <= now:
                 record_event(plan, "awaiting_confirmation", [plan.organizer_id])

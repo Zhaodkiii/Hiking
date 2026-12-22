@@ -26,8 +26,36 @@ struct OutingInvitationLink: View {
     }
 }
 
+struct OutingNoticeRow: View {
+    let item: OutingInbox.Invitation
+    static func stateLabel(_ item:OutingInbox.Invitation) -> String {
+        switch item.state {
+        case "pending": item.incoming ? "待你处理" : "等待对方确认"
+        case "accepted": "已同意同行"
+        case "declined": "已婉拒"
+        case "revoked": "邀请已撤回"
+        case "left": "已取消同行"
+        default: "邀请已失效"
+        }
+    }
+    var body: some View {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(item.incoming ? "\(item.name) 邀请你同行" : "已邀请 \(item.name)").font(.headline)
+                    Text(Self.stateLabel(item)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(item.destination + " · " + item.title)
+                    Label(item.day + "  " + (item.departure.map { String($0.prefix(5)) } ?? "时间待定"), systemImage: "calendar")
+                    if let room = item.roomId {
+                        NavigationLink(item.state == "accepted" ? "两人同行 · 继续聊天" : "在私聊中查看邀请") {
+                            HikingChatConversation(roomID: room, invitationID: item.id)
+                        }
+                    }
+                }.padding(.vertical, 8)
+    }
+}
+
 struct OutingInboxView: View {
     let api: DestinationAPI
+    var focusID: String?
     @State private var items: [OutingInbox.Invitation] = []
     @State private var loading = true
     @State private var error: String?
@@ -41,16 +69,7 @@ struct OutingInboxView: View {
                 ContentUnavailableView("暂无同行邀请", systemImage: "person.2", description: Text("在地点详情的同行日历中挑选日期，邀请伙伴。"))
             }
             ForEach(items) { item in
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(item.incoming ? "\(item.name) 邀请你同行" : "已邀请 \(item.name)").font(.headline)
-                    Text(item.destination + " · " + item.title)
-                    Label(item.day + "  " + (item.departure.map { String($0.prefix(5)) } ?? "时间待定"), systemImage: "calendar")
-                    if let room = item.roomId {
-                        NavigationLink(item.state == "accepted" ? "两人同行 · 继续聊天" : "在私聊中查看邀请") {
-                            HikingChatConversation(roomID: room, invitationID: item.id)
-                        }
-                    }
-                }.padding(.vertical, 8)
+                OutingNoticeRow(item:item)
             }
         }
         .navigationTitle("同行邀请")
@@ -61,7 +80,13 @@ struct OutingInboxView: View {
     private func reload() async {
         error = nil
         defer { loading = false }
-        do { items = try await api.outingInbox().invitations }
+        do {
+            items = try await api.outingInbox().invitations
+            if let focusID, let index = items.firstIndex(where:{ $0.id == focusID }) {
+                let match = items.remove(at:index)
+                items.insert(match,at:0)
+            }
+        }
         catch { if !Task.isCancelled { self.error = outingError(error) } }
     }
 

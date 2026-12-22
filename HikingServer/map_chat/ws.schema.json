@@ -5,6 +5,257 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "const": "notice.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id",
+        "event_ref",
+        "change_rev"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "notice.removed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "counter.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "read_through": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "policy.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "endpoint.revoked"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "type": {"const": "services.changed"},
         "kind": {"enum": ["plan", "outing"]},
         "id": {"type": "string", "format": "uuid"}

@@ -109,6 +109,8 @@ class Inbox(models.Model):
     mute_preference = models.CharField(max_length=8, default="default")
     pinned = models.BooleanField(default=False)
     followed = models.BooleanField(default=False)
+    # A delayed place expansion must not replay messages from before subscription.
+    subscription_after_seq = models.PositiveBigIntegerField(default=0)
     folder = models.CharField(max_length=16)
     revision = models.BigIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
@@ -118,6 +120,8 @@ class Inbox(models.Model):
         unique_together = [["user", "room"]]
         indexes = [
             models.Index(fields=["user", "folder", "pinned", "updated_at", "id"]),
+            models.Index(fields=["room", "mute_preference", "id"]),
+            models.Index(fields=["room", "followed", "id"]),
         ]
 
 

@@ -181,13 +181,29 @@ final class AppLifecycleCoordinator: ObservableObject {
         switch result {
         case .verified(let session):
             if preparedAccountID != session.accountID {
+                guard let owner = await sessionStore.registrationOwner(for: session.accountID) else {
+                    if !Task.isCancelled { retryLater() }
+                    return
+                }
                 let outcome = await deviceRegistration.requestRegisterWithLimitedRetry(
                     reason: .signedInColdLaunch, session: session
                 )
                 guard !Task.isCancelled else { return }
-                guard outcome.allowsAccountBootstrap else {
+                switch outcome {
+                case .authSessionInvalidated:
+                    let reason = deviceRegistration.rejection
+                    if await sessionStore.rejectRegistration(owner) {
+                        showReauthentication(code: reason?.code, message: reason?.message ?? "")
+                    } else if !Task.isCancelled {
+                        // Another validation replaced the snapshot. Check that login anew.
+                        deviceRegistration.reset()
+                        retryLater()
+                    }
+                    return
+                case .failedRetryable:
                     retryLater()
                     return
+                case .submitted, .skippedSameLaunchSubmission: break
                 }
                 await appBootstrapper.bootstrapAccountIfNeeded(accountID: session.accountID)
                 guard !Task.isCancelled else { return }

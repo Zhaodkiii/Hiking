@@ -19,35 +19,6 @@ logger = logging.getLogger(__name__)
     retry_jitter=True,
     max_retries=5,
 )
-def execute_notification_campaign_task(self, campaign_id: int, request_id: str = ""):
-    logger.info(
-        "execute_notification_campaign_task start campaign_id=%s request_id=%s task_id=%s",
-        campaign_id,
-        request_id,
-        self.request.id,
-    )
-    result = NotificationCenterService.execute_campaign(
-        campaign_id=campaign_id,
-        request_id=request_id or "",
-        task_id=self.request.id,
-    )
-    logger.info(
-        "execute_notification_campaign_task done campaign_id=%s status=%s success=%s failure=%s",
-        campaign_id,
-        result.get("status"),
-        result.get("success_count"),
-        result.get("failure_count"),
-    )
-    return result
-
-
-@shared_task(
-    bind=True,
-    autoretry_for=(Exception,),
-    retry_backoff=True,
-    retry_jitter=True,
-    max_retries=5,
-)
 def execute_sms_otp_intent_task(self, intent_id: int, message_id: int):
     return NotificationCenterService.execute_phone_otp_intent(
         intent_id=intent_id,
@@ -89,10 +60,7 @@ def relay_notification_outbox_task(self):
     processed = 0
     for row in rows:
         try:
-            if row.aggregate_type == "notification_campaign" and row.event_type == "notification.campaign.dispatch":
-                task = execute_notification_campaign_task.delay(row.payload.get("campaign_id"), row.payload.get("request_id", ""))
-                row.payload = {**(row.payload or {}), "downstream_task_id": getattr(task, "id", "")}
-            elif row.aggregate_type == "notification_intent" and row.event_type == "notification.sms_otp.dispatch":
+            if row.aggregate_type == "notification_intent" and row.event_type == "notification.sms_otp.dispatch":
                 task = execute_sms_otp_intent_task.delay(row.payload.get("intent_id"), row.payload.get("message_id"))
                 row.payload = {**(row.payload or {}), "downstream_task_id": getattr(task, "id", "")}
             elif row.aggregate_type == "notification_intent" and row.event_type == "notification.email_otp.dispatch":

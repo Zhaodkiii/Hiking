@@ -201,16 +201,6 @@
           </template>
         </a-table-column>
         <a-table-column title="设备名称" data-index="device_name" :width="140" />
-        <a-table-column title="通知权限" key="notifications_enabled" :width="90">
-          <template #default="{ record }">
-            {{ record.notifications_enabled ? '已开启' : '未开启' }}
-          </template>
-        </a-table-column>
-        <a-table-column title="push_token" data-index="push_token_masked" :width="160">
-          <template #default="{ record }">
-            {{ record.push_token_masked || '-' }}
-          </template>
-        </a-table-column>
         <a-table-column title="国家/地区" key="region" :width="100">
           <template #default="{ record }">
             {{ record.country_code || record.region_code || '-' }}

@@ -56,7 +56,9 @@ final class AppContainer {
     }
 
     static func live() -> AppContainer {
-        live(environment: SupportAppEnvironment.current)
+        let app = live(environment: SupportAppEnvironment.current)
+        NoticeHub.shared.app = app
+        return app
     }
 
     static func live(environment: SupportAppEnvironment) -> AppContainer {

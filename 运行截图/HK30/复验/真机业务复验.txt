@@ -1,0 +1,56 @@
+2026-12-22 CST   iPhone 17 Pro / iOS 27.2.1   Sandbox   development
+以下为脱敏摘录，事件只保留 6 位。HK30CHECK result 表示 U08 返回目标 / 消息序号 / 系统卡片角标 / 原生类别。
+07:42　第一轮系统回读和 U08。没有产生点击回执
+HK30CHECK remote 3
+HK30CHECK card 4bdd0e HK_OPEN 6
+HK30CHECK card a1f051 HK_READ 6
+HK30CHECK card e466ac HK_CHAT 5
+HK30CHECK counters 6 10
+HK30CHECK result 4bdd0e plan  6 HK_OPEN
+HK30CHECK result a1f051 chat 3 6 HK_READ
+HK30CHECK result e466ac chat 7 5 HK_CHAT
+Test Case '-[HikingAppTests.HK30DeviceRound testDeliveredCards]' passed (1.817 seconds).
+07:50　私信修复后，连续跳转队伍仍失败。该失败保留。
+HK30CHECK remote 3
+HK30CHECK card eda37e HK_READ 8
+HK30CHECK card 86f970 HK_CHAT 7
+HK30CHECK card 4bdd0e HK_OPEN 6
+HK30CHECK counters 8 12
+HK30CHECK result eda37e chat 4 8 HK_READ
+HK30CHECK result 86f970 chat 8 7 HK_CHAT
+HK30CHECK result 4bdd0e plan  6 HK_OPEN
+HK30CHECK routed 86f970 true true true badge 2 server 2
+HK30CHECK remaining 2
+HK30CHECK routed eda37e true false false badge 2 server 2
+HK30CHECK remaining 2
+HK30CHECK routed 4bdd0e true false true badge 2 server 2
+HK30CHECK remaining 2
+Test Case '-[HikingAppTests.HK30DeviceRound testDeliveredCards]' failed (41.289 seconds).
+07:52　连续跳转修复后重新运行。私聊卡片已消失，使用上次已核验的同房间和消息标识恢复起点，队伍和行程继续读取现存系统卡片。
+HK30CHECK remote 2
+HK30CHECK card eda37e HK_READ 8
+HK30CHECK card 4bdd0e HK_OPEN 6
+HK30CHECK counters 2 13
+HK30CHECK result eda37e chat 4 8 HK_READ
+HK30CHECK result 4bdd0e plan  6 HK_OPEN
+HK30CHECK nav 86f970 visible true nil false focus true root true
+HK30CHECK routed 86f970 true true true badge 2 server 2
+HK30CHECK remaining 2
+HK30CHECK nav eda37e visible true nil false focus true root true
+HK30CHECK routed eda37e true true true badge 0 server 0
+HK30CHECK remaining 1
+HK30CHECK nav 4bdd0e visible false nil true focus true root true
+HK30CHECK routed 4bdd0e true false true badge 0 server 0
+HK30CHECK remaining 1
+Test Case '-[HikingAppTests.HK30DeviceRound testDeliveredCards]' passed (19.979 seconds).
+nav 后的 visible 只针对聊天页。plan 目标离开聊天后应为 false，nil true 表示不再有可见聊天室。focus true 表示消息焦点已消费。root true 表示根控制器无覆盖弹窗。
+routed 的三个布尔量分别代表链接已消费、目标聊天可见和无待消费焦点。badge 为客户端目标值，server 为 U07 主聊天数，remaining 为真机系统留存的远程卡片数。
+手机端测试用例为临时 Debug XCTest，未发布到正式应用。无人工点按或虚构的打开回执。没有保留原始手机桌面或业务聊天截图。
+
+2026-12-22 07:55:45 普通点按后退出，未读仍为 1。崩溃摘要另附。
+07:59:06 私聊 804e59 seq=10，07:59:08 APNs 200，07:59:19 route_ok。手机端用户确认点按后能看到「私聊 06」，Device Hub 核对该会话。主未读 2→0。
+08:07 手动回到列表后，Device Hub 中消息 Tab 无数字，行程通知为 2，U07 chat_main=0 service_unread=2。此处尚未核对手机桌面。
+08:15:11 队伍 19b865 seq=5，08:15:42 APNs 200，一次尝试。用户报告点按直接到列表，队伍未读 1。Device Hub 看到列表首行「队伍 07」与消息 Tab 同为 1。
+08:18:42 收件账号已读序号 4/5，chat_main=1，service_unread=0。08:19:13 观察到 foreground_presented，缺 opened。08:19:40 手动进队伍后已读序号 5/5，chat_main=0。用户确认回主屏无角标。
+08:20:34 / 08:20:43 另两次真实 opened，分别对应私聊 12、队伍 9。
+08:23:11 私聊 2dc536 seq=13，08:23:13 APNs 200。中间版本场景代理递归，点击失败。修复后覆盖安装，08:26 设备普通启动成功，08:27 读至 13/13，未见 08:23:23 后新增崩溃。最终版的系统手势复验仍需单独完成。

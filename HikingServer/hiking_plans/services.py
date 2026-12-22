@@ -138,6 +138,8 @@ def _record_revision(plan, user, *, reason="", public_diff=None, restricted_diff
 def bump(plan, user, *, reason="", public_diff=None, restricted_diff=None):
     plan.revision += 1
     plan.save()
+    from push_core.reminders import reschedule
+    reschedule(plan)
     _record_revision(plan, user, reason=reason, public_diff=public_diff, restricted_diff=restricted_diff)
 
 

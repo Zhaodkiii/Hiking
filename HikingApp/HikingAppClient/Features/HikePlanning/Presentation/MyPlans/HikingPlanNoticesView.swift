@@ -86,6 +86,7 @@ struct HikingPlanNoticesView: View {
         do {
             try await api.readPlanNotice(item.id, key: UUID().uuidString)
             seen.insert(item.id)
+            NoticeHub.shared.current?.changeHint()
         } catch {
             if !Task.isCancelled { self.error = HikingPlanMemberLabels.message(error) }
         }

@@ -12,6 +12,7 @@ final class DeviceRegistrationCoordinator {
     private let logger: Logger
     private var lastRegisteredKey: String?
     private var isSubmissionSuspended = false
+    private(set) var rejection: (code: Int?, message: String)?
 
     init(backend: SupportBackend, logger: Logger) {
         self.backend = backend
@@ -24,6 +25,7 @@ final class DeviceRegistrationCoordinator {
 
     func reset() {
         lastRegisteredKey = nil
+        rejection = nil
         isSubmissionSuspended = false
     }
 
@@ -117,8 +119,6 @@ final class DeviceRegistrationCoordinator {
         let request = DeviceRegistrationRequest(
             deviceID: info.installationDeviceID,
             userID: userID,
-            pushToken: "",
-            notificationsEnabled: false,
             appVersion: info.appVersion,
             buildVersion: info.buildVersion,
             bundleIdentifier: info.bundleIdentifier,
@@ -138,7 +138,7 @@ final class DeviceRegistrationCoordinator {
         )
 
         logger.info(
-            "设备登记提交 reasons=[\(reason.rawValue)] includesPushToken=false authenticated=\(authenticated)",
+            "设备登记提交 reasons=[\(reason.rawValue)] authenticated=\(authenticated)",
             module: .device
         )
 
@@ -165,7 +165,8 @@ final class DeviceRegistrationCoordinator {
                 return .failedRetryable
             }
 
-            if isAuthSessionInvalidation(error) {
+            if let failure = invalidationReason(error) {
+                rejection = failure
                 suspendPendingSubmissions()
                 logger.warning(
                     "设备登记阶段失败 outcome=auth_session_invalidated reason=\(reason.rawValue) accountID=\(accountID.map(String.init) ?? "-") error=\(error.localizedDescription)",
@@ -182,33 +183,24 @@ final class DeviceRegistrationCoordinator {
         }
     }
 
-    private func isAuthSessionInvalidation(_ error: Error) -> Bool {
-        if let networkError = error as? SupportNetworkError {
-            switch networkError {
-            case .refreshFailed(let backend, _):
-                return SupportAuthSessionInvalidation.shouldInvalidate(
-                    statusCode: 401,
-                    backendCode: backend?.code,
-                    message: backend?.msg ?? networkError.localizedDescription
-                )
-            case .http(let statusCode, let backend, _):
-                return SupportAuthSessionInvalidation.shouldInvalidate(
-                    statusCode: statusCode,
-                    backendCode: backend?.code,
-                    message: backend?.msg ?? ""
-                )
-            default:
-                break
-            }
+    private func invalidationReason(_ error: Error) -> (code: Int?, message: String)? {
+        switch error {
+        case let SupportNetworkError.refreshFailed(backend, cause):
+            if let cause, let reason = invalidationReason(cause) { return reason }
+            guard SupportAuthSessionInvalidation.shouldInvalidate(
+                statusCode: 401, backendCode: backend?.code, message: backend?.msg ?? ""
+            ) else { return nil }
+            return (backend?.code, backend?.msg ?? "")
+        case let SupportNetworkError.http(status, backend, _):
+            guard SupportAuthSessionInvalidation.shouldInvalidate(
+                statusCode: status, backendCode: backend?.code, message: backend?.msg ?? ""
+            ) else { return nil }
+            return (backend?.code, backend?.msg ?? "")
+        case AuthTokenProviderError.missingTokens:
+            return (nil, "missing_tokens")
+        case let AuthTokenProviderError.refreshFailed(message, code):
+            return (code, message)
+        default: return nil
         }
-        if let providerError = error as? AuthTokenProviderError {
-            switch providerError {
-            case .missingTokens, .refreshFailed:
-                return true
-            case .refreshTemporarilyUnavailable, .invalidRefreshResponse:
-                return false
-            }
-        }
-        return false
     }
 }

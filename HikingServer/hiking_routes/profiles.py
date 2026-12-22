@@ -234,9 +234,11 @@ class Follow(PrivateJSONView):
         target = profile.user
         pair = lock_pair(request.user, target)
         get_object_or_404(visible_profiles(request.user).select_for_update(), pk=profile.pk)
-        _, created = HikingFollow.objects.get_or_create(follower=request.user, target=target)
+        edge, created = HikingFollow.objects.get_or_create(follower=request.user, target=target)
         if created:
             refresh_relationship(pair)
+            from push_core.sources import follow
+            follow(edge)
         return success_response(projection(request.user,target))
 
     @transaction.atomic
@@ -252,4 +254,6 @@ class Follow(PrivateJSONView):
         removed,_ = HikingFollow.objects.filter(follower=request.user, target=target).delete()
         if removed:
             refresh_relationship(pair)
+            from push_core.sources import unfollow
+            unfollow(request.user,target)
         return success_response(projection(request.user,target))

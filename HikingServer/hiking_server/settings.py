@@ -225,6 +225,7 @@ INSTALLED_APPS = [
     'hiking_plans',
 
     'notification_center',
+    'push_mobile', 'push_core', 'push_admin',
     'backoffice',
 ]
 
@@ -400,7 +401,6 @@ CELERY_TASK_ROUTES = {
     "accounts.deactivation.tasks.deactivation_health_check_task": {"queue": "monitoring"},
     "notification_center.tasks.execute_sms_otp_intent_task": {"queue": "notification.security.high"},
     "notification_center.tasks.execute_email_otp_intent_task": {"queue": "notification.security.high"},
-    "notification_center.tasks.execute_notification_campaign_task": {"queue": "notification.bulk"},
     "notification_center.tasks.relay_notification_outbox_task": {"queue": "notification.transactional"},
     "notification_center.tasks.reconcile_notification_outbox_task": {"queue": "notification.receipt"},
     "notification_center.tasks.poll_sms_delivery_receipts_task": {"queue": "notification.receipt"},
@@ -653,3 +653,20 @@ CELERY_BEAT_SCHEDULE["hiking-deleted-activity-media"] = {
 
 # Only called on an explicit admin search. Set empty to disable or use a hosted Nominatim endpoint.
 OSM_SEARCH_URL = os.getenv("OSM_SEARCH_URL", "https://nominatim.openstreetmap.org/search")
+
+
+# HK-30. Environment is selected by the process, never by a client request.
+PUSH_ENDPOINT_KEY = os.getenv("PUSH_ENDPOINT_KEY", "")
+PUSH_ENVIRONMENT = "sandbox" if APNS_USE_SANDBOX else "production"
+PUSH_EXTERNAL_ENABLED = os.getenv("PUSH_EXTERNAL_ENABLED", "false").lower() in ("true", "1")
+for name, queue, interval in (
+    ("push_core.tasks.fire_reminders", "notification.reminder", 60),
+    ("push_core.tasks.pump_chat", "notification.chat", 1),
+    ("push_core.tasks.expand_places", "notification.chat", 2),
+    ("push_core.tasks.pump_bulk", "notification.bulk", 2),
+    ("push_core.tasks.pump", "notification.transactional", 2),
+    ("push_core.tasks.maintain", "notification.receipt", 3600),
+    ("push_admin.tasks.dispatch_campaigns", "notification.bulk", 5),
+):
+    CELERY_TASK_ROUTES[name] = {"queue": queue}
+    CELERY_BEAT_SCHEDULE[name] = {"task": name, "schedule": interval, "options": {"queue": queue, "expires": interval}}

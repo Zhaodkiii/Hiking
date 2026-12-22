@@ -3,8 +3,6 @@ import Foundation
 struct DeviceRegistrationRequest: Codable, Sendable, Equatable {
     var deviceID: String
     var userID: Int64?
-    var pushToken: String
-    var notificationsEnabled: Bool
     var appVersion: String
     var buildVersion: String
     var bundleIdentifier: String
@@ -25,8 +23,6 @@ struct DeviceRegistrationRequest: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case deviceID = "deviceId"
         case userID = "userId"
-        case pushToken = "pushToken"
-        case notificationsEnabled = "notificationsEnabled"
         case appVersion = "appVersion"
         case buildVersion = "buildVersion"
         case bundleIdentifier = "bundleIdentifier"

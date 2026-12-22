@@ -4,6 +4,13 @@ nonisolated struct ChatFrame: Codable, Sendable {
     var type: String
     var id: String = UUID().uuidString.lowercased()
     var kind: String? = nil
+    var eventRef: String? = nil
+    var routeRef: String? = nil
+    var bindingRev: String? = nil
+    var scene: String? = nil
+    var group: String? = nil
+    var changeRev: String? = nil
+    var readThrough: String? = nil
     var contactId: String? = nil
     var relationRevision: Int? = nil
     var ticket: String? = nil

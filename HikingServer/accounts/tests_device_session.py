@@ -63,73 +63,25 @@ class DeviceSessionServiceTests(TestCase):
             device_id=device_id,
         )
 
-    def test_second_device_login_revokes_first_session(self):
+    def test_devices_have_independent_sessions_and_refresh(self):
         first = self._login_phone(device_id=self.device_a1)
         second = self._login_phone(device_id=self.device_a2)
-
-        user = get_user_model().objects.get(id=first["user_id"])
-        self.assertEqual(first["user_id"], second["user_id"])
-
-        active = AccountDeviceSession.objects.filter(
-            user=user,
-            status=AccountDeviceSession.Status.ACTIVE,
-        )
-        self.assertEqual(active.count(), 1)
-        self.assertEqual(active.first().device_id, self.device_a2)
-
-        revoked = AccountDeviceSession.objects.filter(
-            user=user,
-            status=AccountDeviceSession.Status.REVOKED,
-            device_id=self.device_a1,
-        )
-        self.assertEqual(revoked.count(), 1)
-
-        old_device = TrustedDevice.objects.get(
-            bundle_id=self.bundle_a,
-            device_id=self.device_a1,
-            user=user,
-        )
-        new_device = TrustedDevice.objects.get(
-            bundle_id=self.bundle_a,
-            device_id=self.device_a2,
-            user=user,
-        )
-        self.assertTrue(old_device.is_revoked)
-        self.assertFalse(new_device.is_revoked)
-
-
-    def test_old_device_refresh_rejected_after_replacement(self):
-        first = self._login_phone(device_id=self.device_a1)
-        self._login_phone(device_id=self.device_a2)
-
-        with self.assertRaises(APIError) as ctx:
-            DeviceSessionService.validate_refresh_request(
-                refresh_token_str=first["refresh_token"],
-                bundle_id=self.bundle_a,
-                device_id=self.device_a1,
-            )
-        self.assertIn(
-            ctx.exception.msg,
-            ("device_session_revoked", "device_session_replaced", "token_not_valid"),
-        )
-
-    def test_replacement_reason_survives_blacklist(self):
-        first = self._login_phone(device_id=self.device_a1)
-        self._login_phone(device_id=self.device_a2)
+        self.assertEqual(first["user_id"],second["user_id"])
+        self.assertEqual(AccountDeviceSession.objects.filter(user_id=first["user_id"],status="active").count(),2)
         response = APIClient().post("/api/v1/auth/token/refresh/", {
             "refresh": first["refresh_token"], "bundle_id": self.bundle_a, "device_id": self.device_a1,
         }, format="json")
-        self.assertEqual(response.status_code, 401, response.data)
-        self.assertEqual(response.data["code"], 40105)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(TrustedDevice.objects.filter(user_id=first["user_id"],is_revoked=True).exists())
 
-    def test_session_and_logout_report_replacement_without_touching_new_device(self):
+    def test_session_and_logout_never_touch_other_installation(self):
         first = self._login_phone(device_id=self.device_a1)
         second = self._login_phone(device_id=self.device_a2)
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {first['access_token']}")
-        for response in (client.get("/api/v1/auth/session/"), client.post("/api/v1/auth/logout/")):
-            self.assertEqual(response.status_code, 401)
-            self.assertEqual(response.data["code"], 40105)
+        self.assertEqual(client.get("/api/v1/auth/session/").status_code, 200)
+        self.assertEqual(client.post("/api/v1/auth/logout/").status_code, 200)
+        self.assertEqual(client.get("/api/v1/auth/session/").status_code, 401)
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {second['access_token']}")
         self.assertEqual(client.get("/api/v1/auth/session/").status_code, 200)
 
@@ -152,7 +104,7 @@ class DeviceSessionServiceTests(TestCase):
         user = get_user_model().objects.get(pk=first["user_id"])
         DeviceSessionService.logout_current_session(user=user, claims=AccessToken(first["access_token"]).payload)
         DeviceSessionService.validate_access_claims(user=user, validated_token=AccessToken(second["access_token"]))
-        self.assertFalse(DeviceSessionService.get_active_session(user=user).trusted_device.is_revoked)
+        self.assertFalse(AccountDeviceSession.objects.get(user=user, device_id=self.device_a1, status="active").trusted_device.is_revoked)
 
     def test_stale_rotation_cannot_replace_newer_refresh(self):
         first = self._login_phone(device_id=self.device_a1)
@@ -357,14 +309,14 @@ class DeviceRegisterViewAuthTests(TestCase):
         OTP_FIXED_WHITELIST_CODE="989898",
         ALIYUN_SMS_OTP_TEMPLATE_CODE="",
     )
-    def test_old_device_authenticated_register_returns_401(self):
+    def test_register_cannot_select_other_active_installation(self):
         first = self._login_phone(device_id="device-a1")
         second = self._login_phone(device_id="device-a2")
 
         client = APIClient()
         response = client.post(
             self.register_url,
-            self._payload(device_id="device-a1"),
+            self._payload(device_id="device-a2"),
             format="json",
             HTTP_AUTHORIZATION=f"Bearer {first['access_token']}",
         )
@@ -379,7 +331,7 @@ class DeviceRegisterViewAuthTests(TestCase):
             device_id="device-a2",
             user_id=first["user_id"],
         )
-        self.assertEqual(active_row.push_token, "")
+        self.assertFalse(active_row.is_revoked)
 
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {second['access_token']}")
         ok = client.post(self.register_url, self._payload(device_id="device-a2"), format="json")

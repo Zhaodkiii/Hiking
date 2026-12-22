@@ -6,7 +6,7 @@ U04,1,POST,/api/v1/notifications/endpoints/revoke/,仅离线解绑专用单向�
 U05,1,GET,/api/v1/notifications/diagnostics/,本人查看设备状态,无,"permission, endpoint_state, last_seen, readiness, next_step",无密钥或完整 token，短时限流
 U06,2,POST,/api/v1/notifications/claims/,本机前台接管,"events[1..50], foreground_epoch, presentation","accepted_refs, stale_refs",仅本人的本安装，不能改已读
 U07,4,GET,/api/v1/notifications/counters/,本人全量计数,If-None-Match?,"counter_rev, chat_main, requests, service_unread, pending, verified_at",未变 304，过期不强清零
-U08,4,POST,/api/v1/notifications/resolve/,当前会话解析入口,"route_ref, intent, installation_id","target, anchor?, latest_rev, fallback, expires_at",无权与不存在统一不可用
+U08,4,POST,/api/v1/notifications/resolve/,需验权的业务目标或手动定位,"route_ref, intent, installation_id","target, anchor?, latest_rev, fallback, expires_at",普通聊天点按不依赖 U08；无权与不存在统一不可用
 U09,4,POST,/api/v1/notifications/events/,本机最小可观测事件,"items[1..100] 含 event_id, ref, kind, at","accepted_count, rejected_count",event_id 去重，不可写 accepted 或服务端已读
 U10,5,POST,/api/v1/notifications/sync/,本人通知增量,"mode, cursor?, page_size?, group?, unread_only?","items, tombstones, next_cursor, snapshot, has_more, counters, server_time",游标过期 410，范围变更重建
 U11,5,GET,/api/v1/notifications/items/{id}/,本人服务详情,id,"notice, current_state, allowed_actions, route_ref?",过期 410，失权 404，读取本身不改读状态

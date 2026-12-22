@@ -284,7 +284,7 @@ struct DestinationAPI {
         return result.data
     }
 
-    private func authorization(_ generation: UUID?) async throws -> String {
+    func authorization(_ generation: UUID?) async throws -> String {
         guard cloudAllowed() else { throw URLError(.notConnectedToInternet) }
         guard let accountID else { throw DestinationAPIError.signIn }
         let header = try await tokens.authorizationHeaderValue(for: generation)

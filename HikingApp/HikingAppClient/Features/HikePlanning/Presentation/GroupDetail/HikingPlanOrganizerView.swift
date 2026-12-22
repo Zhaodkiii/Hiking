@@ -11,6 +11,7 @@ struct HikingPlanOrganizerView: View {
     @State private var sending = false
     @State private var error: String?
     @State private var editNote: Action?
+    @State private var approving: HikingPlanApplication?
     @State private var requestKeys: [String: String] = [:]
 
     private var plan: HikingPlan { current ?? initial }
@@ -35,6 +36,12 @@ struct HikingPlanOrganizerView: View {
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: api.accountID) { await refresh() }
         .refreshable { await refresh() }
+        .confirmationDialog("确认通过这份报名？", isPresented: Binding(get:{ approving != nil },set:{ if !$0 { approving = nil } }), titleVisibility:.visible,presenting:approving) { application in
+            Button("确认通过") { Task { await run(.approve(application.id)) } }
+            Button("取消",role:.cancel) {}
+        } message: { application in
+            Text("通过后，\(application.user?.displayName ?? "该申请人") 将加入当前行程。")
+        }
         .sheet(item: $editNote) { action in
             HikingPlanOrganizerNoteForm(title: action.title, requiresText: action.requiresText,
                                         destructive: action != .announce) { reason in
@@ -93,7 +100,7 @@ struct HikingPlanOrganizerView: View {
         if application.status == "pending" {
             HStack {
                 if allowed.contains("approve") {
-                    Button("通过") { Task { await run(.approve(application.id)) } }
+                    Button("通过") { approving = application }
                         .buttonStyle(.borderedProminent)
                         .tint(HikingHomeColor.pine)
                         .foregroundStyle(HikingHomeColor.cream)
@@ -183,6 +190,8 @@ struct HikingPlanOrganizerView: View {
     private func run(_ action: Action) async {
         do {
             try await perform(action, note: "")
+        } catch DestinationAPIError.http(409, _) {
+            self.error = "报名或行程已更新，可能已由其他设备处理，请核对最新状态。"
         } catch {
             self.error = HikingPlanMemberLabels.message(error)
         }

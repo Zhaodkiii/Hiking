@@ -1,6 +1,9 @@
 # Secrets（含密钥，切勿提交）
 .env
 apns_keys/
+*.p8
+.deploy.env
+shared/credentials/
 
 # macOS
 .DS_Store

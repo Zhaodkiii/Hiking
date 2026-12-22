@@ -85,9 +85,11 @@ def context(user, data):
     return dict(cards=cards, target=target, today=today())
 
 
-def update(item, state):
+def update(item, state, *, actor=None):
     item.state = state
     item.save(update_fields=["state"])
+    from push_core.sources import invitation
+    invitation(item,actor)
     if not item.room_id:
         return
     room = core.Room.objects.select_for_update().get(pk=item.room_id)
@@ -135,6 +137,8 @@ def send(user, v):
         body=body, extension={"outing": True},
         room_name_snapshot=title(room, user), nickname_snapshot=core.name(user), state="pending")
     publish(msg)
+    from push_core.sources import invitation
+    invitation(item)
     return dict(id=str(item.uuid))
 
 
@@ -144,7 +148,7 @@ def respond(user, uid, action):
                              uuid=uid, room__isnull=False)
     if action == "leave":
         require(item.state == "accepted")
-        update(item, "left")
+        update(item, "left",actor=user)
         return dict(ok=True)
     require(item.state == "pending" and not elapsed(item))
     require(user.pk == (item.sender_id if action == "revoke" else item.recipient_id))

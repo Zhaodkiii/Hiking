@@ -7,7 +7,16 @@ struct HikingAppApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(dependencies: container.contentDependencies)
+            #if DEBUG
+                if NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                    // Unit tests mount isolated views and stores. Avoid launching background sync.
+                    Color.clear
+                } else {
+                    ContentView(dependencies: container.contentDependencies)
+                }
+            #else
+                ContentView(dependencies: container.contentDependencies)
+            #endif
         }
     }
 }

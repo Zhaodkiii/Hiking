@@ -8,7 +8,6 @@ nested tasks modules here.
 from hiking_server.celery import app
 
 from accounts.deactivation.tasks import process_deactivation_task  # noqa: F401
-from accounts.notification_tasks import send_notification_campaign_task  # noqa: F401
 
 
 @app.task(ignore_result=True)

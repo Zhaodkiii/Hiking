@@ -311,7 +311,11 @@ class Socket(AsyncWebsocketConsumer):
                     self.position_state = None
                     await self.send_positions()
                 return
-            if kind == "room.event":
+            if kind in ("notice.changed","notice.removed","counter.changed","policy.changed","endpoint.revoked"):
+                if self.bound:
+                    return
+                await self.check()
+            elif kind == "room.event":
                 if self.rid != rid:
                     return
                 data = await self.check(rid, self.version, seq=data["seq"])

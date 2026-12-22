@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HK-30 APNs Alert",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "aps",
+    "v",
+    "event_ref",
+    "route_ref",
+    "binding_rev",
+    "expires_at"
+  ],
+  "properties": {
+    "aps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "thread-id",
+        "category"
+      ],
+      "properties": {
+        "alert": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "title",
+            "body"
+          ],
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 90
+            }
+          }
+        },
+        "thread-id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22,64}$"
+        },
+        "category": {
+          "enum": [
+            "HK_OPEN",
+            "HK_CHAT",
+            "HK_READ"
+          ]
+        },
+        "sound": {
+          "const": "default"
+        },
+        "badge": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "v": {
+      "const": 1
+    },
+    "event_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,64}$"
+    },
+    "route_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,64}$"
+    },
+    "binding_rev": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "expires_at": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "counter_rev": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "action_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "aps": {
+            "properties": {
+              "category": {
+                "const": "HK_OPEN"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "action_ref"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "action_ref"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "aps": {
+            "required": [
+              "badge"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "counter_rev"
+        ]
+      }
+    }
+  ]
+}

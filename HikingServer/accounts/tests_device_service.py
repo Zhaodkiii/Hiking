@@ -12,11 +12,9 @@ class DeviceServicePushTokenTests(TestCase):
         self.device = TrustedDevice.objects.create(
             bundle_id="com.spark.test",
             device_id="device-push-token",
-            push_token="existing-token",
-            notifications_enabled=True,
         )
 
-    def test_null_push_token_does_not_clear_existing(self):
+    def test_null_push_token_ignored(self):
         DeviceService.register_device(
             user=None,
             data={
@@ -29,10 +27,10 @@ class DeviceServicePushTokenTests(TestCase):
             request_id="req-null-token",
         )
         self.device.refresh_from_db()
-        self.assertEqual(self.device.push_token, "existing-token")
-        self.assertTrue(self.device.notifications_enabled)
+        self.assertFalse(hasattr(self.device, "push_token"))
+        self.assertFalse(hasattr(self.device, "notifications_enabled"))
 
-    def test_empty_push_token_clears_existing(self):
+    def test_empty_push_token_ignored(self):
         DeviceService.register_device(
             user=None,
             data={
@@ -45,10 +43,10 @@ class DeviceServicePushTokenTests(TestCase):
             request_id="req-clear-token",
         )
         self.device.refresh_from_db()
-        self.assertEqual(self.device.push_token, "")
-        self.assertFalse(self.device.notifications_enabled)
+        self.assertFalse(hasattr(self.device, "push_token"))
+        self.assertFalse(hasattr(self.device, "notifications_enabled"))
 
-    def test_omitted_push_token_leaves_existing_unchanged(self):
+    def test_omitted_push_token_ignored(self):
         DeviceService.register_device(
             user=None,
             data={
@@ -60,7 +58,8 @@ class DeviceServicePushTokenTests(TestCase):
             request_id="req-omit-token",
         )
         self.device.refresh_from_db()
-        self.assertEqual(self.device.push_token, "existing-token")
+        self.assertFalse(hasattr(self.device, "push_token"))
+        self.assertFalse(hasattr(self.device, "notifications_enabled"))
 
 
 class DeviceServiceUpgradeTests(TestCase):
@@ -76,7 +75,6 @@ class DeviceServiceUpgradeTests(TestCase):
             user=None,
             country_code="CN",
             app_version="1.0",
-            push_token="anon-token",
         )
 
     def test_authenticated_register_upgrades_anonymous_row(self):
@@ -121,10 +119,9 @@ class DeviceServiceRevokedReuseTests(TestCase):
             user=self.user,
             is_revoked=True,
             country_code="CN",
-            push_token="old-token",
         )
 
-    def test_unsigned_register_updates_revoked_user_row_with_hint(self):
+    def test_unsigned_register_with_hint_keeps_revoked_user_separate(self):
         DeviceService.register_device(
             user=None,
             data={
@@ -144,8 +141,7 @@ class DeviceServiceRevokedReuseTests(TestCase):
         self.revoked_row.refresh_from_db()
         self.assertEqual(self.revoked_row.user_id, self.user.id)
         self.assertTrue(self.revoked_row.is_revoked)
-        self.assertEqual(self.revoked_row.push_token, "new-token")
-        self.assertFalse(
+        self.assertTrue(
             TrustedDevice.objects.filter(
                 bundle_id=self.bundle_id,
                 device_id=self.device_id,
@@ -168,7 +164,6 @@ class DeviceServiceRevokedReuseTests(TestCase):
         )
         self.assertFalse(TrustedDevice.objects.filter(user=other).exists())
         self.revoked_row.refresh_from_db()
-        self.assertEqual(self.revoked_row.push_token, "old-token")
 
 
 class DeviceServiceUserIsolationTests(TestCase):
@@ -183,7 +178,6 @@ class DeviceServiceUserIsolationTests(TestCase):
             bundle_id=self.bundle_id,
             device_id=self.device_id,
             user=self.user1,
-            push_token="user1-token",
             country_code="US",
             is_revoked=True,
         )
@@ -211,7 +205,6 @@ class DeviceServiceUserIsolationTests(TestCase):
     def test_user2_register_creates_separate_row(self):
         self._register(user=self.user2, push_token="user2-token", country_code="HK")
         self.user1_device.refresh_from_db()
-        self.assertEqual(self.user1_device.push_token, "user1-token")
         self.assertEqual(self.user1_device.country_code, "US")
         self.assertTrue(self.user1_device.is_revoked)
 
@@ -220,7 +213,6 @@ class DeviceServiceUserIsolationTests(TestCase):
             device_id=self.device_id,
             user=self.user2,
         )
-        self.assertEqual(user2_row.push_token, "user2-token")
         self.assertEqual(user2_row.country_code, "HK")
         self.assertFalse(user2_row.is_revoked)
 
@@ -229,7 +221,6 @@ class DeviceServiceUserIsolationTests(TestCase):
             bundle_id=self.bundle_id,
             device_id=self.device_id,
             user=self.user2,
-            push_token="user2-token",
             is_revoked=True,
         )
         DeviceService.register_device(
@@ -244,16 +235,13 @@ class DeviceServiceUserIsolationTests(TestCase):
         )
         self.user1_device.refresh_from_db()
         self.user2_device.refresh_from_db()
-        self.assertEqual(self.user1_device.push_token, "user1-token")
-        self.assertEqual(self.user2_device.push_token, "user2-token")
         anon = TrustedDevice.objects.get(
             bundle_id=self.bundle_id,
             device_id=self.device_id,
             user__isnull=True,
         )
-        self.assertEqual(anon.push_token, "anon-only")
 
-    def test_unsigned_with_user_id_hint_updates_matching_revoked_row(self):
+    def test_unsigned_with_user_id_hint_uses_anonymous_row(self):
         DeviceService.register_device(
             user=None,
             data={
@@ -271,8 +259,7 @@ class DeviceServiceUserIsolationTests(TestCase):
             request_id="req-anon-hint",
         )
         self.user1_device.refresh_from_db()
-        self.assertEqual(self.user1_device.push_token, "unsigned-update")
-        self.assertFalse(
+        self.assertTrue(
             TrustedDevice.objects.filter(
                 bundle_id=self.bundle_id,
                 device_id=self.device_id,
@@ -293,8 +280,6 @@ class DeviceLinkingServiceTests(TestCase):
             device_id=self.device_id,
             user=None,
             country_code="CN",
-            push_token="anon-token",
-            notifications_enabled=True,
         )
 
     def test_login_linking_upgrades_anonymous_row(self):
@@ -322,8 +307,6 @@ class DeviceLinkingServiceTests(TestCase):
         )
         self.assertEqual(user_row.id, anon_id)
         self.assertEqual(user_row.country_code, "CN")
-        self.assertEqual(user_row.push_token, "anon-token")
-        self.assertTrue(user_row.notifications_enabled)
         self.assertFalse(user_row.is_revoked)
 
     def test_repeated_login_linking_reuses_current_user_row(self):

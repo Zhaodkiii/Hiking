@@ -45,13 +45,17 @@ def _short_repr(obj, max_len: int | None = None) -> str:
         return text[: limit - 20] + "...(truncated)"
     return text
 
-def _headers_for_log(headers: dict | None, *, redact_sensitive: bool = False) -> dict:
+def _headers_for_log(headers: dict | None, *, redact_sensitive: bool = True) -> dict:
     if not headers:
         return {}
     result = {str(k): str(v) for k, v in headers.items()}
     if redact_sensitive:
         for key in list(result):
-            if key.lower() in {"authorization", "cookie", "set-cookie", "idempotency-key", "x-api-key", "x-interaction-claim"}:
+            if key.lower() in {
+                "authorization", "proxy-authorization", "cookie", "set-cookie",
+                "idempotency-key", "x-api-key", "x-interaction-claim", "x-download-ref",
+                "x-csrftoken", "x-device-token", "x-push-token", "referer", "location",
+            }:
                 result[key] = "<redacted>"
     return result
 
@@ -125,7 +129,7 @@ def _redact_chat_ai_body(value):
 
 
 def _is_sensitive_auth_path(path: str) -> bool:
-    return path.startswith("/api/auth/") or path.startswith("/api/v1/auth/")
+    return path.startswith(("/api/auth/", "/api/v1/auth/", "/api/admin/v1/auth/"))
 
 
 def _redact_sensitive_auth_body(value):
@@ -169,22 +173,32 @@ class RequestLoggingMiddleware:
     def __call__(self, request):
         start = time.perf_counter()
         request_io_logger = self._io_logger_for_path(request.path)
-        is_chat_ai_path = request.path.startswith("/api/v1/ai/chat/")
-        is_sensitive_auth_path = _is_sensitive_auth_path(request.path)
-        omit_payload = request.path_info.startswith((
-            "/api/v1/otp/", "/api/otp/",
-            "/api/v1/accounts/me/avatar/", "/admin/accounts/avatar", "/api/v1/hiking/", "/api/v1/oss/", "/api/admin/v1/destinations/", "/api/admin/v1/hiking-plan-reports/",
-            "/api/admin/v1/routes/", "/api/admin/v1/hiking-capabilities/", "/api/admin/v1/map-chat/",
+        # Include slashless redirects and malformed JSON/form submissions. Never
+        # try to parse credentials out of these requests before deciding to omit.
+        path = request.path_info.rstrip("/") + "/"
+        is_chat_ai_path = path.startswith("/api/v1/ai/chat/")
+        if path.startswith((
+            "/api/v1/notifications/", "/api/admin/v1/notification-center/",
+            "/api/v1/device/register/",
+        )):
+            response = self.get_response(request)
+            if API_IO_ENABLED:
+                request_io_logger.info(
+                    "notification.api method=%s status=%s", request.method, response.status_code
+                )
+            return response
+
+        # Identity, administration, uploads and conversation content can also
+        # appear in error responses, nested values, or non-JSON requests.
+        omit_payload = _is_sensitive_auth_path(path) or path.startswith((
+            "/api/v1/otp/", "/api/otp/", "/api/v1/accounts/", "/api/v1/deactivation/",
+            "/api/v1/hiking/", "/api/v1/oss/", "/api/v1/files/",
+            "/api/admin/", "/admin/",
         ))
-        request_headers = {} if omit_payload else _headers_for_log(
-            dict(request.headers),
-            redact_sensitive=is_chat_ai_path or is_sensitive_auth_path,
-        )
+        request_headers = {} if omit_payload else _headers_for_log(dict(request.headers))
         request_body = "<redacted>" if omit_payload else _body_for_log(request.body, request.content_type)
         if is_chat_ai_path:
             request_body = _redact_chat_ai_body(request_body)
-        if is_sensitive_auth_path:
-            request_body = _redact_sensitive_auth_body(request_body)
         user_id = None
         client_ip = request.META.get("HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")) or ""
         user_agent = request.META.get("HTTP_USER_AGENT", "") or ""
@@ -267,8 +281,6 @@ class RequestLoggingMiddleware:
             response_body = "<redacted>" if omit_payload else _body_for_log(response_content, response_content_type)
             if is_chat_ai_path:
                 response_body = _redact_chat_ai_body(response_body)
-            if is_sensitive_auth_path:
-                response_body = _redact_sensitive_auth_body(response_body)
             response_bytes = len(response_content or b"")
 
         summary_level = _log_level_by_status(status_code)

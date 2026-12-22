@@ -1,0 +1,12 @@
+2026-12-22T07:38:42+08:00
+cd HikingServer && .venv/bin/python scripts/verify_hk30_recovery.py
+隔离 SQLite 和仅 Unix socket 的 Redis、HTTP 服务。关闭公网访问，未接入 Apple 或真实手机。
+T18 使用本地 socket 模拟推送提供方，在测试库内提前结束租约。T29、T30、T41、T43 使用协议测试程序。
+T30 的 410 是预期返回。
+
+T17 PASS: broker stopped, rollback=0, committed=1, readable before restart, recovered attempts=1
+T18 PASS: SIGKILL leased -> accepted once, SIGKILL after socket write -> unknown, no retry
+T41 PASS: SIGKILL after commit before HTTP reply, replayed operation and U18 receipt, exactly one persisted message
+T43 PASS: two installs queued, A read cancels both, reconnect B=0, stop B leaves only A eligible
+T29 PASS: cached=2000, disconnected reopens=10 in 6.69 ms, requests while offline=0, reconnect=304 + empty delta
+T30 PASS: HTTP 410, concurrent insert, SIGKILL mid-transaction, recovered 2000 + pending read, delta to 2001, replay applied once

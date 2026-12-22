@@ -180,12 +180,19 @@ struct ConversationPage: View {
         }
         .onAppear {
             visible = true
+            NoticeHub.shared.visibleRoom = roomID
             session.appear(pageID)
             if requestedMap { requestedMap = false; switchPage() }
         }
         .onDisappear {
             visible = false
+            if NoticeHub.shared.visibleRoom == roomID { NoticeHub.shared.visibleRoom = nil }
             session.disappear(pageID, runtime: runtime, roomID: roomID, covered: member != nil || details != nil)
+        }
+        .onChange(of: NoticeHub.shared.focus) { _, link in
+            // The focus task can already have presented this exact historical anchor.
+            guard let link, link.target != roomID || history?.anchor != link.anchor else { return }
+            history = nil
         }
         .onChange(of: runtime.activeRoom?.id) { _, id in
             if id != roomID { sharing.stop() }
@@ -212,13 +219,11 @@ struct ConversationPage: View {
             guard let room = runtime.activeRoom, room.id == roomID else { throw ChatFailure.stale }
 
             sourceRoom = room
-            firstUnread = nil
-            if let thread = runtime.threads.first(where: { $0.id == roomID }), thread.unread > 0 {
-                firstUnread = thread.firstUnreadId ?? runtime.messages.first {
-                    (Int64($0.publishSeq) ?? 0) > (Int64(thread.lastReadSeq) ?? 0) && !$0.mine
-                }?.id
-                if !map, invitationID == nil, let firstUnread,
-                   !runtime.messages.contains(where: { $0.id == firstUnread }) {
+            firstUnread = runtime.unreadMarker(in: roomID)
+            if !map, invitationID == nil, NoticeHub.shared.focus?.target != roomID, let firstUnread,
+               !runtime.messages.contains(where: { $0.id == firstUnread }) {
+                let position = await runtime.locate(firstUnread, in: roomID, published: nil)
+                if case .archive = position, !Task.isCancelled, NoticeHub.shared.focus == nil {
                     history = ChatArchiveTarget(anchor: firstUnread)
                 }
             }
@@ -260,7 +265,7 @@ struct ConversationPage: View {
                 if room.type == "direct" {
                     OutingChatHeader(model: pair, focus: invitationID)
                 }
-                ChatTimelineView(room: room, firstUnread: firstUnread, focus: invitationID, session: session, visible: visible, jump: jump,
+                ChatTimelineView(room: room, firstUnread: firstUnread.flatMap { runtime.unreadMarker(in: room.id, entry: $0) }, focus: invitationID, session: session, visible: visible, jump: jump,
                                  canMarkRead: visible && details == nil && !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
                                      member == nil && report == nil && history == nil,
                                  inspect: { member = $0 }, reply: { reply.wrappedValue = $0 }, report: { report = $0 },
@@ -360,6 +365,7 @@ struct ConversationPage: View {
 
     @ViewBuilder private func moreActions(_ room: ChatRoom) -> some View {
         Button("聊天记录", systemImage: "clock") { history = .init(anchor: nil) }
+        NavigationLink { NoticeRoomPolicy(room:room) } label: { Label("会话提醒",systemImage:"bell") }
         if let peer = room.peer {
             Button("查看个人主页", systemImage: "person") { member = peer.author }
         }
@@ -428,6 +434,15 @@ struct ConversationPage: View {
     }
 }
 
+struct ChatUnreadPosition {
+    private(set) var first: String?
+    private(set) var count = 0
+    mutating func append(_ id: String) {
+        first = first ?? id
+        count += 1
+    }
+}
+
 private struct ChatTimelineView: View {
     let room: ChatRoom
     let firstUnread: String?
@@ -452,7 +467,7 @@ private struct ChatTimelineView: View {
     @State private var initial = true
     @State private var notice: String?
     @State private var loading = false
-    @State private var unseen = 0
+    @State private var unseen = ChatUnreadPosition()
     @State private var highlighted: String?
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
@@ -481,12 +496,18 @@ private struct ChatTimelineView: View {
                             .id(message.id)
                     }
                     Color.clear.frame(height: 2).id("latest")
-                        .onScrollVisibilityChange(threshold: 0.5) { atBottom = $0 }
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, 14).padding(.vertical, 12)
             }
             .background(Color(uiColor: .systemBackground))
+            // The last row can be evicted by LazyVStack before its visibility callback
+            // fires. Observe the scroll view instead, allowing only the 12 pt padding
+            // and 2 pt jump target to extend below the viewport.
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.containerSize.height > 0 && geometry.contentSize.height > 0 &&
+                    geometry.visibleRect.maxY >= geometry.contentSize.height - 14
+            } action: { _, bottom in atBottom = bottom }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 viewport.height = height
                 correctOffset(proxy)
@@ -509,10 +530,27 @@ private struct ChatTimelineView: View {
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom && !runtime.messages.isEmpty {
                     Button {
-                        proxy.scrollTo("latest", anchor: .bottom)
+                        if let first = unseen.first, runtime.messages.contains(where: { $0.id == first }) {
+                            proxy.scrollTo(first, anchor: .top)
+                            unseen = ChatUnreadPosition()
+                        } else {
+                            proxy.scrollTo("latest", anchor: .bottom)
+                        }
                     } label: {
-                        Label(unseen > 0 ? "\(unseen) 条新消息" : "回到底部", systemImage: "arrow.down")
+                        Label(unseen.count > 0 ? "有 \(unseen.count) 条新消息" : "回到底部", systemImage: "arrow.down")
                     }.font(.caption.bold()).buttonStyle(.borderedProminent).padding()
+                }
+            }
+            .task(id: visible ? NoticeHub.shared.focus?.id : nil) {
+                guard visible, let link = NoticeHub.shared.focus, link.target == room.id, !link.anchor.isEmpty else { return }
+                let position = await runtime.locate(link.anchor, in: room.id, published: link.published)
+                guard !Task.isCancelled, NoticeHub.shared.focus?.id == link.id, runtime.activeRoom?.id == room.id else { return }
+                initial = false
+                NoticeHub.shared.focus = nil
+                switch position {
+                case .timeline(let message): session.focusMessage = message
+                case .archive: context(link.anchor)
+                case .missing: notice = runtime.offline ? "联网后可定位消息" : "暂时无法定位这条消息"
                 }
             }
             .task(id: visible ? session.focusMessage?.id : nil) {
@@ -532,7 +570,7 @@ private struct ChatTimelineView: View {
                 if !Task.isCancelled { withAnimation(reducedMotion ? nil : .easeOut) { highlighted = nil } }
             }
             .task {
-                guard session.focusMessage?.roomId != room.id else { return }
+                guard session.focusMessage?.roomId != room.id,NoticeHub.shared.focus?.target != room.id else { return }
                 if initial, let focus, runtime.messages.contains(where: { $0.id == focus }) {
                     proxy.scrollTo(focus, anchor: .center)
                 } else if initial, let firstUnread, runtime.messages.contains(where: { $0.id == firstUnread }) {
@@ -556,20 +594,20 @@ private struct ChatTimelineView: View {
                     $0.roomId == room.id && $0.mine && ($0.kind == "image" || $0.kind == "image_text")
                         && (Int64($0.publishSeq) ?? 0) > (last ?? 0)
                 }
-                if atBottom || sentPhoto { proxy.scrollTo("latest", anchor: .bottom) }
+                if canMarkRead && (atBottom || sentPhoto) { proxy.scrollTo("latest", anchor: .bottom) }
                 else {
-                    unseen += runtime.messages.count {
-                        !$0.mine && (Int64($0.publishSeq) ?? 0) > (last ?? 0)
+                    for message in runtime.messages where !message.mine && (Int64(message.publishSeq) ?? 0) > (last ?? 0) {
+                        unseen.append(message.id)
                     }
                 }
             }
-            .task(id: atBottom && canMarkRead ? latestPublished : nil) {
-                guard atBottom, canMarkRead else { return }
-                unseen = 0
+            .task(id: atBottom && canMarkRead && NoticeHub.shared.focus?.target != room.id ? latestPublished : nil) {
+                guard atBottom, canMarkRead, NoticeHub.shared.focus?.target != room.id, let visibleThrough = latestPublished else { return }
+                unseen = ChatUnreadPosition()
                 do {
                     try await Task.sleep(for: .milliseconds(250))
-                    guard runtime.activeRoom?.id == room.id else { return }
-                    try await runtime.read()
+                    guard !Task.isCancelled, atBottom, runtime.activeRoom?.id == room.id else { return }
+                    try await runtime.read(through: visibleThrough)
                 } catch { if !Task.isCancelled { notice = error.localizedDescription } }
             }
         }.chatNotice($notice)
@@ -733,7 +771,9 @@ struct ChatRoomDetails: View {
                 Section {
                     NavigationLink("会话存储空间") { ChatStoragePanel(room: room.id) }
                     Toggle("置顶聊天", isOn: Binding(get: { thread.pinned }, set: { update(.init(pinned: $0)) }))
-                    Toggle("消息免打扰", isOn: Binding(get: { thread.muted }, set: { update(.init(muted: $0)) }))
+                    NavigationLink { NoticeRoomPolicy(room:room) } label: {
+                        LabeledContent("会话提醒",value:thread.muted ? "已限制" : "正常")
+                    }
                 }.disabled(busy)
             }
         }
@@ -751,6 +791,9 @@ struct ChatRoomDetails: View {
             }
         }
         .task(id: panel) { if panel != nil { await team.run() } }
+        .onChange(of: NoticeHub.shared.focus?.id) { _, id in
+            if id != nil { history = false }
+        }
         .sheet(isPresented: $history) { ChatArchive(room: room, anchor: nil) }
         .sheet(item: $panel, onDismiss: { Task { await load() } }) { page in
             TeamPanelView(panel: page, team: team, enter: { id in

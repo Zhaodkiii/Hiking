@@ -469,8 +469,17 @@ def handle(op, request, body, **kwargs):
                 fail("INVALID_ARGUMENT")
             if body.get("expected_revision", row.revision) != row.revision:
                 fail("REVISION_CONFLICT", 409, current_revision=row.revision)
+            if room.destination_id and (
+                ("followed" in body and row.followed != body["followed"])
+                or ("muted" in body and row.mute_preference != ("mute" if body["muted"] else "notify"))
+            ):
+                row.subscription_after_seq = room.last_seq
+                if body.get("followed") is False and "muted" not in body:
+                    row.mute_preference = "default"
+                    row.muted = False
             if "muted" in body:
                 row.mute_preference = "mute" if body["muted"] else "notify"
+            previous_read = row.last_read_seq
             if "read_through" in body:
                 seq = int(body["read_through"])
                 if seq > room.last_seq:
@@ -485,9 +494,13 @@ def handle(op, request, body, **kwargs):
             for key in ("muted", "pinned", "followed"):
                 if key in body:
                     setattr(row, key, body[key])
-            if set(body) == {"read_through"} and not Inbox.objects.filter(pk=row.pk, last_read_seq__lt=row.last_read_seq).exists():
+            if set(body) == {"read_through"} and row.last_read_seq == previous_read:
                 return thread_artwork(thread(room, user, row), room, user)
             row.revision += 1
             row.save()
+            if row.last_read_seq > previous_read:
+                from push_core.sources import read_chat
+
+                read_chat(user.pk, room, row.last_read_seq, previous=previous_read)
             notify_user(user.pk, "inbox.changed", room_id=str(room.uuid))
         return thread_artwork(thread(room, user, row), room, user)

@@ -18,7 +18,6 @@ export interface AdminDevice {
   device_model: string;
   device_name: string;
   verified: boolean;
-  notifications_enabled: boolean;
   is_revoked: boolean;
   first_seen: string;
   last_seen: string;
@@ -69,8 +68,6 @@ export interface AdminUserTrustedDevice {
   app_version: string;
   build_version: string;
   bundle_identifier: string;
-  push_token_masked: string;
-  notifications_enabled: boolean;
   platform: string;
   system_version: string;
   device_model: string;

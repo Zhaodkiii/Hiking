@@ -7,7 +7,11 @@ from django.test import TestCase
 from django.contrib.auth import get_user_model
 
 from notification_center.business_scenes import SCENE_CATALOG, sync_business_scenes
-from notification_center.models import NotificationBusinessScene, NotificationMessage, NotificationOutbox
+from notification_center.models import (
+    NotificationBusinessScene,
+    NotificationMessage,
+    NotificationOutbox,
+)
 from notification_center.services import NotificationCenterService
 
 User = get_user_model()
@@ -27,7 +31,10 @@ class NotificationBusinessSceneModelTests(TestCase):
         with self.assertRaises(ValidationError) as raised:
             scene.full_clean()
 
-        self.assertEqual(set(raised.exception.message_dict), {"domain", "business_type", "event_name"})
+        self.assertEqual(
+            set(raised.exception.message_dict),
+            {"domain", "business_type", "event_name"},
+        )
 
     def test_invalid_free_text_scene_key_is_rejected(self):
         scene = NotificationBusinessScene(
@@ -53,7 +60,9 @@ class NotificationBusinessSceneRegistryTests(TestCase):
         self.assertEqual(updated, 0)
         self.assertEqual(created_again, 0)
         self.assertEqual(updated_again, len(SCENE_CATALOG))
-        scene = NotificationBusinessScene.objects.get(key="membership.pro_trial.application_approved")
+        scene = NotificationBusinessScene.objects.get(
+            key="membership.pro_trial.application_approved"
+        )
         self.assertEqual(scene.domain, "membership")
         self.assertEqual(scene.business_type, "membership.pro_trial")
         self.assertEqual(scene.event_name, "application_approved")
@@ -63,7 +72,9 @@ class NotificationBusinessSceneRegistryTests(TestCase):
             [step["channel"] for step in scene.default_routing.get("steps", [])],
             ["apns", "email", "sms"],
         )
-        manually_granted = NotificationBusinessScene.objects.get(key="membership.pro_trial.manually_granted")
+        manually_granted = NotificationBusinessScene.objects.get(
+            key="membership.pro_trial.manually_granted"
+        )
         self.assertEqual(manually_granted.display_name, "系统发放试用")
 
     def test_command_synchronizes_catalog(self):
@@ -75,15 +86,25 @@ class NotificationBusinessSceneRegistryTests(TestCase):
 
     def test_unknown_scene_is_not_created_at_runtime(self):
         with self.assertRaisesMessage(ValueError, "business_scene_not_registered"):
-            NotificationCenterService.ensure_business_scene("account.auth.typo_requested")
-        self.assertFalse(NotificationBusinessScene.objects.filter(key="account.auth.typo_requested").exists())
+            NotificationCenterService.ensure_business_scene(
+                "account.auth.typo_requested"
+            )
+        self.assertFalse(
+            NotificationBusinessScene.objects.filter(
+                key="account.auth.typo_requested"
+            ).exists()
+        )
 
     def test_retired_scene_cannot_be_used(self):
-        scene = NotificationCenterService.ensure_business_scene("system.announcement.published")
+        scene = NotificationCenterService.ensure_business_scene(
+            "system.announcement.published"
+        )
         scene.status = NotificationBusinessScene.Status.RETIRED
         scene.save(update_fields=["status", "updated_at"])
         with self.assertRaisesMessage(ValueError, "business_scene_not_active"):
-            NotificationCenterService.ensure_business_scene("system.announcement.published")
+            NotificationCenterService.ensure_business_scene(
+                "system.announcement.published"
+            )
 
     def test_direct_user_send_requires_business_scene(self):
         user = User.objects.create_user(username="scene-required", password="x")
@@ -100,34 +121,19 @@ class NotificationBusinessSceneRegistryTests(TestCase):
                 request_id="scene-required",
             )
 
-    def test_direct_user_send_attaches_scene_intent(self):
+    def test_direct_user_send_blocks_unreviewed_apns(self):
         user = User.objects.create_user(username="scene-attached", password="x")
-
-        messages = NotificationCenterService.send_to_user_sync(
-            campaign_id=None,
-            user_id=user.id,
-            channels=[NotificationMessage.Channel.APNS],
-            title="系统公告",
-            body="公告已发布",
-            payload={"resource_type": "announcement", "resource_id": "1"},
-            created_by_id=None,
-            request_id="scene-attached",
-            business_scene="system.announcement.published",
-            business_reference_type="announcement",
-            business_id="1",
-            idempotency_key="system.announcement.published:announcement:1:user",
-            source="unit-test",
-        )
-
-        self.assertEqual(len(messages), 2)
-        message = messages[0]
-        self.assertIsNotNone(message.intent_id)
-        self.assertEqual(message.intent.business_scene, "system.announcement.published")
-        self.assertEqual(message.intent.business_domain, "system")
-        self.assertEqual(message.intent.business_type, "system.announcement")
-        self.assertEqual(message.intent.business_reference_type, "announcement")
-        self.assertEqual(message.intent.business_id, "1")
-        self.assertIsNotNone(message.recipient_message_id)
+        with self.assertRaisesMessage(ValueError, "Use a published HK-30 scene"):
+            NotificationCenterService.send_to_user_sync(
+                campaign_id=None,
+                user_id=user.pk,
+                channels=["apns"],
+                title="公告",
+                body="公告内容",
+                payload={},
+                created_by_id=None,
+                business_scene="system.announcement.published",
+            )
 
     def test_email_otp_creates_outbox_without_plain_code(self):
         ok, reason, message_id = NotificationCenterService.send_email_otp(
@@ -140,10 +146,19 @@ class NotificationBusinessSceneRegistryTests(TestCase):
         )
 
         self.assertTrue(ok, reason)
-        message = NotificationMessage.objects.select_related("intent").get(id=int(message_id))
+        message = NotificationMessage.objects.select_related("intent").get(
+            id=int(message_id)
+        )
         self.assertEqual(message.channel, NotificationMessage.Channel.EMAIL)
         self.assertEqual(message.status, NotificationMessage.Status.QUEUED)
         self.assertEqual(message.body, "")
         self.assertNotIn("123456", str(message.payload))
-        self.assertEqual(message.intent.business_scene, "account.auth.login_otp_requested")
-        self.assertTrue(NotificationOutbox.objects.filter(event_type="notification.email_otp.dispatch", aggregate_id=str(message.intent_id)).exists())
+        self.assertEqual(
+            message.intent.business_scene, "account.auth.login_otp_requested"
+        )
+        self.assertTrue(
+            NotificationOutbox.objects.filter(
+                event_type="notification.email_otp.dispatch",
+                aggregate_id=str(message.intent_id),
+            ).exists()
+        )

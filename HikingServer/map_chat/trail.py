@@ -4,6 +4,8 @@ import secrets
 from datetime import UTC, date, time, timedelta
 from uuid import uuid4
 
+from push_core.sources import trail as notify_trail
+
 from django.conf import settings
 from django.core.cache import caches
 from django.db import IntegrityError, transaction
@@ -297,7 +299,7 @@ def apply(user, body, replay=False):
         if not replay and body["action"] == "apply" and status != "pending":
             if result["count"] >= plan.max_people:
                 fail("TEAM_FULL", 409)
-            TrailRequest.objects.update_or_create(
+            entry, _ = TrailRequest.objects.update_or_create(
                 team=team,
                 user=user,
                 defaults=dict(
@@ -308,6 +310,7 @@ def apply(user, body, replay=False):
                     expires_at=team.expires_at if public or via_map else team.code_expires_at,
                 ),
             )
+            notify_trail(team,"applied",[plan.organizer_id],entry=entry)
             status = "pending"
         elif not replay and body["action"] == "withdraw" and status == "pending":
             entry.state = "withdrawn"
@@ -317,6 +320,7 @@ def apply(user, body, replay=False):
 
 
 def finish(team):
+    notify_trail(team,"ended",[team.plan.organizer_id,*accepted(team.plan).values_list("user_id",flat=True)])
     discovery.clear(team)
     invalidate(team)
     team.applications.filter(state="pending").update(state="expired")
@@ -440,6 +444,7 @@ def mutate(team, user, body):
                 team.adopted = []
                 plan.route_version = route
                 plan.save(update_fields=["route_version"])
+                notify_trail(team,"route_changed",rows.exclude(user=user).values_list("user_id",flat=True))
     elif action in ("refresh_code", "revoke_code"):
         invalidate(team)
         if action == "refresh_code":
@@ -464,6 +469,7 @@ def mutate(team, user, body):
             join(plan, entry.user)
         entry.state = "accepted" if action == "approve" else "rejected"
         entry.save()
+        notify_trail(team,"approved" if action=="approve" else "rejected",[entry.user_id],entry=entry)
     elif action in ("transfer", "remove", "leave"):
         target = (
             rows.filter(user=user).first()
@@ -479,11 +485,14 @@ def mutate(team, user, body):
             fail("TRANSFER_REQUIRED", 409)
         if action == "transfer":
             team.transfer_to = target.user
+            notify_trail(team,"transfer_requested",[target.user_id])
         else:
             participant = accepted(plan).get(user=target.user)
             participant.status = "withdrawn" if action == "leave" else "removed"
             participant.departed_at = now()
             participant.save()
+            if action=="remove":
+                notify_trail(team,"removed",[target.user_id])
             if team.transfer_to_id == target.user_id:
                 team.transfer_to = None
             team.adopted = [a for a in team.adopted if a != str(target.public_uuid)]
@@ -497,6 +506,7 @@ def mutate(team, user, body):
     elif action in ("accept_transfer", "decline_transfer"):
         if team.transfer_to_id != user.pk:
             fail("TRANSFER_EXPIRED", 409)
+        notify_trail(team,"transfer_resolved",[plan.organizer_id])
         if action == "accept_transfer":
             previous = plan.organizer
             join(plan, previous)
@@ -507,6 +517,7 @@ def mutate(team, user, body):
             invalidate(team)
         team.transfer_to = None
     elif action == "cancel_transfer":
+        notify_trail(team,"transfer_resolved",[team.transfer_to_id])
         team.transfer_to = None
     elif action == "rename":
         plan.title = body.get("title", "").strip()

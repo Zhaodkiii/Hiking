@@ -141,7 +141,6 @@ class BackofficePermissionTests(TestCase):
             user=self.target_user,
             bundle_id="cn.Zhaodk.Health",
             device_id="device-old",
-            push_token="806a03abcdef1234567890abcdef2386b2",
             platform="iOS",
             system_version="26.2",
             device_model="arm64",
@@ -158,7 +157,6 @@ class BackofficePermissionTests(TestCase):
             user=self.target_user,
             bundle_id="cn.Zhaodk.Health",
             device_id="device-new",
-            push_token="",
             platform="iOS",
             system_version="26.2",
             device_model="arm64",
@@ -200,7 +198,7 @@ class BackofficePermissionTests(TestCase):
         self.assertEqual(len(data["trusted_devices"]), 2)
         self.assertEqual(data["trusted_devices"][0]["id"], device_new.id)
         self.assertEqual(data["trusted_devices"][1]["id"], device_old.id)
-        self.assertEqual(data["trusted_devices"][1]["push_token_masked"], "806a03...2386b2")
+        self.assertNotIn("push_token_masked", data["trusted_devices"][1])
         self.assertNotIn("push_token", data["trusted_devices"][1])
         self.assertTrue(data["trusted_devices"][0]["is_simulator"])
         self.assertTrue(data["trusted_devices"][1]["is_revoked"])

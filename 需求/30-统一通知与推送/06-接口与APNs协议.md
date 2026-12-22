@@ -32,7 +32,7 @@
 |U05|1|GET|diagnostics/|本人查看设备状态|无|permission, endpoint_state, last_seen, readiness, next_step|无密钥或完整 token，短时限流|
 |U06|2|POST|claims/|本机前台接管|events[1..50], foreground_epoch, presentation|accepted_refs, stale_refs|仅本人的本安装，不能改已读|
 |U07|4|GET|counters/|本人全量计数|If-None-Match?|counter_rev, chat_main, requests, service_unread, pending, verified_at|未变 304，过期不强清零|
-|U08|4|POST|resolve/|当前会话解析入口|route_ref, intent, installation_id|target, anchor?, latest_rev, fallback, expires_at|无权与不存在统一不可用|
+|U08|4|POST|resolve/|需验权的业务目标或手动定位|route_ref, intent, installation_id|target, anchor?, latest_rev, fallback, expires_at|普通聊天点按不依赖 U08；无权与不存在统一不可用|
 |U09|4|POST|events/|本机最小可观测事件|items[1..100] 含 event_id, ref, kind, at|accepted_count, rejected_count|event_id 去重，不可写 accepted 或服务端已读|
 |U10|5|POST|sync/|本人通知增量|mode, cursor?, page_size?, group?, unread_only?|items, tombstones, next_cursor, snapshot, has_more, counters, server_time|游标过期 410，范围变更重建|
 |U11|5|GET|items/{id}/|本人服务详情|id|notice, current_state, allowed_actions, route_ref?|过期 410，失权 404，读取本身不改读状态|
@@ -93,7 +93,7 @@
 |安装|installation_id 为安装 UUID，与已有认证设备映射。服务端按部署环境校验 topic 和 environment（sandbox / production），不能由客户端自由选择供应商。token_hex 必须为偶数长度的合法十六进制，限制请求体 16 KiB，不硬编码 token 长度。未获 token 只调 U02，以安装会话保留观察，不凭空建端点|
 |授权|permission 取 notDetermined、denied、authorized、provisional、ephemeral、unknown，capabilities 分 alert、sound、badge、lock_screen、notification_center，各为 enabled、disabled 或 unsupported。缺失能力按关闭处理。临时授权服从实际系统呈现能力，不能升级成有声|
 |认领|events 为 event_ref 数组，presentation 为 visible、banner、inbox。foreground_epoch 和服务器活跃安装匹配且 App 已接管才接受。晚到仅供诊断。认领与读命令分开|
-|导航|intent 固定 open 或 inspect，target 为 chat、requests、plan、approval、invite、trail、profile、route、service、settings 之一及受权公开 ID。anchor 仅含 message_ref、publish_seq 或 notice_id。fallback 只允许 inbox、center、plans、home。禁止外部 URL、任意类名或拼接路径|
+|导航|普通聊天默认点按仅在本机打开当前账号消息列表，不发起会话解析或已读。用户手动选择后仍可请求锚点。U08 的 intent 固定 open 或 inspect，target 为 chat、requests、plan、approval、invite、trail、profile、route、service、settings 之一及受权公开 ID。anchor 仅含 message_ref、publish_seq 或 notice_id。fallback 只允许 inbox、center、plans、home。禁止外部 URL、任意类名或拼接路径|
 |观测|kind 限 foreground_presented、opened、dismissed、route_ok、route_failed、action_started。dismissed 仅有系统回调时记录。单次最大 100 条，时间偏差超过 24h 标 late，统计依据服务端接收时间去重。不可提交设备未实际观测的事件|
 |同步|mode 为 bootstrap、older、delta。group 限 all、trip、system、social、operation。items 包含 id、group、scene、title、summary、sort_at、revision、read、route_ref，已删除或撤权仅发 id 与 revision。snapshot 绑定 upper_seq、filter_hash。增量合入按更高 revision 胜出，同版本墓碑胜出|
 |读与隐藏|U12 的单项 ids 1–100 或快照二选一，服务端复核上界。隐藏使该行退出 N，撤销恢复原已读状态并复核访问权，超窗 410。未处理 P 保留独立入口。请求区与聊天不受 U12 影响|
@@ -104,7 +104,7 @@
 |状态与错误码|客户端行为|服务端保障|
 |---|---|---|
 |400 MALFORMED、422 FIELD_INVALID|标注字段，保留可编辑内容|非法动作、越界、未知键不入库|
-|401 SESSION_EXPIRED|同会话单次刷新，失败清理并回登录|不泄露目标存在性|
+|401 SESSION_EXPIRED|可刷新时同会话单次刷新；明确失效或被撤销才清退并回登录，断网、超时不清退|不泄露目标存在性|
 |403 SCOPE_FORBIDDEN、404 TARGET_UNAVAILABLE|权限页或安全列表，不再展示旧内容|外部目标不区分删除与无权|
 |409 GENERATION_STALE / REV_CONFLICT / KEY_REUSED|重取状态，展示冲突并显式重试，旧代终止|无覆盖写|
 |410 CURSOR_EXPIRED / ACTION_EXPIRED|前者重建快照，后者转详情重新确认|旧动作不自动执行|
@@ -128,10 +128,10 @@
 |apns-id / apns-expiration|每次请求唯一 UUID，记录返回 ID 与 attempt 关联。过期头用 UTC Unix 秒，严格执行 E 表的有效期。探测不存储可设 0。过期先拒发，客户端打开时再次验证|
 |apns-priority|及时交互提醒用 10，非时效摘要用 5。没有声音权限时省略 sound，不用空字符串。没有准确计数或未启用桌面角标时省略 badge，明确清零才发 0|
 |apns-collapse-id|仅同接收者、同安装代、同语义更新使用，编码后不超过 64 字节。不同邀请、审批及不同房间绝不混用。它不能保证撤回已显示的条目|
-|aps|alert.title 1–32 字素，body 1–90 字素，thread-id 取账号代与业务分组的不透明引用。thread-id 用于视觉分组。category 根据动作权限取 HK_OPEN、HK_CHAT、HK_READ。默认 HK_OPEN|
+|aps|alert.title 1–32 字素，body 1–90 字素，thread-id 取账号代与业务分组的不透明引用。thread-id 用于视觉分组。category 根据动作权限取 HK_OPEN、HK_CHAT、HK_READ。默认 HK_OPEN。HK_CHAT、HK_READ 卡片默认点按只到消息列表，只有明确选择“回复”或“标为已读”才执行相应快捷动作|
 |自定义键|按 schema 白名单，v 为协议标识，event_ref、route_ref、binding_rev、expires_at 必需。按需携带 counter_rev 和 action_ref。UTF-8 紧凑序列化后总大小 ≤4096 字节。禁止聊天原文、真实姓名、号码、经纬度、GPS、外链、令牌和登录材料。运营文字只取发布版本的安全静态文案|
 
-**合并窗口**　阶段 2–5 先做事实去重、限频和 thread-id 分组，阶段 6 再开放动态聚合。第一条私聊即时，后续 15 秒同房未读仅刷新摘要，窗口末至多再发一次无声汇总。队伍普通 30 秒、已订阅地点 120 秒、互动 10 分钟，首条起固定窗口，到期只发一次。明确提及先校验偏好，若提前发出则从待汇总剔除该事实。同一房间普通提醒每人每分钟最多 3 次，超额只更新站内。独立邀请、取消和待审核不并入聊天。若剩余 TTL 不足一个窗口则缩短至到期前 1 秒，已过期不发。每次出窗重新取未读和授权，计数归零取消。锁屏隐藏详情时不带数量，点击仍定位首个未读或最新可见的目标。
+**合并窗口**　阶段 2–5 先做事实去重、限频和 thread-id 分组，阶段 6 再开放动态聚合。第一条私聊即时，后续 15 秒同房未读仅刷新摘要，窗口末至多再发一次无声汇总。队伍普通 30 秒、已订阅地点 120 秒、互动 10 分钟，首条起固定窗口，到期只发一次。明确提及先校验偏好，若提前发出则从待汇总剔除该事实。同一房间普通提醒每人每分钟最多 3 次，超额只更新站内。独立邀请、取消和待审核不并入聊天。若剩余 TTL 不足一个窗口则缩短至到期前 1 秒，已过期不发。每次出窗重新取未读和授权，计数归零取消。锁屏隐藏详情时不带数量。聊天汇总点按仅打开消息列表，手动进入会话后可定位首个未读或最新可见目标。
 
 |回执|投递分支|重试与运维|
 |---|---|---|

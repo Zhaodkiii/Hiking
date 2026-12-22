@@ -584,8 +584,15 @@ extension ChatStore {
         for stamp in [item.validUntil,item.nextExpiryAt].compactMap({ $0 }) {
             valid = min(valid, ChatWire.milliseconds(try ChatWire.date(stamp)))
         }
-        if let row = try db.rows("SELECT projection_rev,visibility_rev FROM thread WHERE room=?", [item.id]).first {
+        if let row = try db.rows("SELECT projection_rev,visibility_rev,revision,read_seq,listed FROM thread WHERE room=?", [item.id]).first {
             guard let old = Int(row[0]), old <= rev else { return }
+            // A delta issued before a successful read may arrive after its ACK.
+            // Do not bring back unread messages while still in the same visibility epoch.
+            if row[4] == "1", row[1] == String(item.visibilityRevision), item.type == "direct",
+               let previousRevision = Int(row[2]), item.revision <= previousRevision,
+               let previousRead = Int64(row[3]), let incoming = Int64(item.lastReadSeq), incoming < previousRead {
+                return
+            }
             if row[1] != String(item.visibilityRevision) {
                 try db.rows("DELETE FROM history_page WHERE room=?", [item.id])
                 try db.rows("DELETE FROM history_span WHERE room=?", [item.id])

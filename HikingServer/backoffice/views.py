@@ -51,13 +51,6 @@ from backoffice.serializers import (
     AdminDeactivationSerializer,
     AdminDeviceRevokeSerializer,
     AdminDeviceSerializer,
-    AdminNotificationCampaignSerializer,
-    AdminNotificationLogQuerySerializer,
-    AdminNotificationMessageSerializer,
-    AdminNotificationSendSerializer,
-    AdminNotificationTemplatePreviewSerializer,
-    AdminNotificationTemplateSerializer,
-    AdminNotificationUserQuerySerializer,
     AdminPermissionSerializer,
     AdminRolePermissionAssignSerializer,
     AdminRoleSerializer,
@@ -69,8 +62,6 @@ from backoffice.serializers import (
     AdminUserStatusSerializer,
     AdminUserTrustedDeviceSerializer,
 )
-from notification_center.models import NotificationCampaign, NotificationMessage, NotificationTemplate
-from notification_center.services import NotificationCenterService
 
 
 User = get_user_model()
@@ -321,9 +312,10 @@ CELERY_MANAGED_TASKS = (
     ("accounts.deactivation.tasks.deactivation_health_check_task", "账号注销", "monitoring"),
     ("accounts.deactivation.tasks.process_deactivation_task", "账号注销", "deactivation"),
     ("accounts.deactivation.tasks.schedule_deactivation_processing_task", "账号注销", "deactivation"),
-    ("accounts.notification_tasks.send_notification_campaign_task", "账号通知", "notification.bulk"),
+    ("push_core.tasks.pump", "实时推送", "notification.transactional"),
+    ("push_core.tasks.maintain", "推送清理", "notification.receipt"),
     ("notification_center.tasks.execute_email_otp_intent_task", "通知中心", "notification.security.high"),
-    ("notification_center.tasks.execute_notification_campaign_task", "通知中心", "notification.bulk"),
+    ("push_admin.tasks.dispatch_campaigns", "通知中心", "notification.bulk"),
     ("notification_center.tasks.execute_sms_otp_intent_task", "通知中心", "notification.security.high"),
     ("notification_center.tasks.poll_sms_delivery_receipts_task", "通知中心", "notification.receipt"),
     ("notification_center.tasks.reconcile_notification_outbox_task", "通知中心", "notification.receipt"),
@@ -658,6 +650,7 @@ class AdminAuthLoginView(APIView):
             return error_response(msg="not_admin_user", code=40301, status_code=status.HTTP_403_FORBIDDEN)
 
         token = issue_admin_login_tokens(user, remember_me=remember_me)
+        token["admin_auth_time"] = int(timezone.now().timestamp())
         payload = {
             "access": str(token.access_token),
             "refresh": str(token),
@@ -1062,239 +1055,6 @@ class AdminDeactivationRetryView(APIView):
         return success_response(payload, msg="queued", code=0, status_code=status.HTTP_202_ACCEPTED)
 
 
-class AdminNotificationUserListView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:users"
-
-    def get(self, request):
-        query = AdminNotificationUserQuerySerializer(data=request.query_params)
-        query.is_valid(raise_exception=True)
-        result = NotificationCenterService.list_notification_users(**query.validated_data)
-        return success_response(result, msg="success", code=0, status_code=status.HTTP_200_OK)
-
-
-class AdminNotificationSendView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "button:notification:send"
-
-    def post(self, request):
-        serializer = AdminNotificationSendSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        campaign = NotificationCenterService.create_campaign_and_enqueue(
-            campaign_name=data.get("campaign_name") or "",
-            channels=data["channels"],
-            title=data.get("title") or "",
-            body=data.get("body") or "",
-            payload=data.get("payload") or {},
-            user_id=data.get("user_id"),
-            user_ids=data.get("user_ids") or [],
-            filters=data.get("filters") or {},
-            template_id=data.get("template_id"),
-            schedule_at=data.get("schedule_at"),
-            created_by_id=getattr(request.user, "id", None),
-            request_id=(request.headers.get("X-Request-ID") or "").strip(),
-        )
-        payload = AdminNotificationCampaignSerializer(campaign).data
-        write_audit_log(
-            request,
-            action="admin.notification.campaign.create",
-            resource_type="notification_campaign",
-            resource_id=str(payload["id"]),
-            status_code=201,
-            response_payload=payload,
-        )
-        return success_response(payload, msg="queued", code=0, status_code=status.HTTP_201_CREATED)
-
-
-class AdminNotificationLogListView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:records"
-
-    def get(self, request, channel: str):
-        if channel not in {NotificationMessage.Channel.APNS, NotificationMessage.Channel.EMAIL, NotificationMessage.Channel.SMS}:
-            return error_response(msg="invalid_channel", code=40001, status_code=status.HTTP_400_BAD_REQUEST)
-
-        query_serializer = AdminNotificationLogQuerySerializer(data=request.query_params)
-        query_serializer.is_valid(raise_exception=True)
-        query = query_serializer.validated_data
-
-        queryset = NotificationMessage.objects.select_related("user").filter(channel=channel).order_by("-created_at", "-id")
-        search_q = (query.get("q") or "").strip()
-        if search_q:
-            lookup = (
-                Q(user__username__icontains=search_q)
-                | Q(user__email__icontains=search_q)
-                | Q(title__icontains=search_q)
-                | Q(receiver_phone__icontains=search_q)
-                | Q(receiver_email__icontains=search_q)
-                | Q(provider_message_id__icontains=search_q)
-            )
-            if "@" in search_q:
-                lookup |= Q(channel_deliveries__endpoint_hmac=NotificationCenterService._email_hmac(search_q))
-            elif any(ch.isdigit() for ch in search_q):
-                normalized_phone = NotificationCenterService._normalize_phone(search_q)
-                if normalized_phone:
-                    lookup |= Q(channel_deliveries__endpoint_hmac=NotificationCenterService._phone_hmac(normalized_phone))
-            queryset = queryset.filter(lookup).distinct()
-        if query.get("status"):
-            queryset = queryset.filter(status=query["status"])
-
-        page = query["page"]
-        page_size = query["page_size"]
-        paginator = Paginator(queryset, page_size)
-        page_obj = paginator.get_page(page)
-        rows = AdminNotificationMessageSerializer(page_obj.object_list, many=True).data
-        payload = {
-            "items": rows,
-            "pagination": {
-                "page": page_obj.number,
-                "page_size": page_size,
-                "total": paginator.count,
-                "total_pages": paginator.num_pages,
-            },
-        }
-        return success_response(payload, msg="success", code=0, status_code=status.HTTP_200_OK)
-
-
-class AdminNotificationLogDetailView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:records"
-
-    def get(self, request, log_id: int):
-        row = get_object_or_404(NotificationMessage.objects.select_related("user"), pk=log_id)
-        payload = AdminNotificationMessageSerializer(row).data
-        return success_response(payload, msg="success", code=0, status_code=status.HTTP_200_OK)
-
-
-class AdminNotificationTemplateListCreateView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:templates"
-
-    def get(self, request):
-        rows = NotificationCenterService.list_templates()
-        payload = AdminNotificationTemplateSerializer(rows, many=True).data
-        return success_response(payload, msg="success", code=0, status_code=status.HTTP_200_OK)
-
-    def post(self, request):
-        serializer = AdminNotificationTemplateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        row = serializer.save()
-        payload = AdminNotificationTemplateSerializer(row).data
-        write_audit_log(
-            request,
-            action="admin.notification.template.create",
-            resource_type="notification_template",
-            resource_id=str(row.id),
-            status_code=201,
-            response_payload=payload,
-        )
-        return success_response(payload, msg="created", code=0, status_code=status.HTTP_201_CREATED)
-
-
-class AdminNotificationTemplateDetailView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:templates"
-
-    def patch(self, request, template_id: int):
-        row = get_object_or_404(NotificationTemplate, pk=template_id)
-        serializer = AdminNotificationTemplateSerializer(row, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        payload = AdminNotificationTemplateSerializer(row).data
-        write_audit_log(
-            request,
-            action="admin.notification.template.update",
-            resource_type="notification_template",
-            resource_id=str(row.id),
-            status_code=200,
-            response_payload=payload,
-        )
-        return success_response(payload, msg="updated", code=0, status_code=status.HTTP_200_OK)
-
-    def delete(self, request, template_id: int):
-        row = get_object_or_404(NotificationTemplate, pk=template_id)
-        row.delete()
-        write_audit_log(
-            request,
-            action="admin.notification.template.delete",
-            resource_type="notification_template",
-            resource_id=str(template_id),
-            status_code=200,
-            response_payload={},
-        )
-        return success_response({}, msg="deleted", code=0, status_code=status.HTTP_200_OK)
-
-
-class AdminNotificationPreviewView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:templates"
-
-    def post(self, request):
-        serializer = AdminNotificationTemplatePreviewSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        user = request.user
-        user_id = data.get("user_id")
-        if user_id:
-            user = get_object_or_404(User, pk=user_id)
-
-        template = None
-        if data.get("template_id"):
-            template = get_object_or_404(NotificationTemplate, pk=data["template_id"])
-
-        title, body, payload = NotificationCenterService.build_message_content(
-            user=user,
-            template=template,
-            title=data.get("title") or "",
-            body=data.get("body") or "",
-            payload=data.get("payload") or {},
-        )
-        result = {
-            "title": title,
-            "body": body,
-            "payload": payload,
-            "context": NotificationCenterService.build_context_for_user(user),
-        }
-        return success_response(result, msg="success", code=0, status_code=status.HTTP_200_OK)
-
-
-class AdminNotificationCampaignListView(APIView):
-    permission_classes = [AdminCodePermission]
-    required_permission_code = "menu:notifications:campaigns"
-
-    def get(self, request):
-        queryset = NotificationCampaign.objects.select_related("created_by", "template").order_by("-created_at", "-id")
-        q = (request.query_params.get("q") or "").strip()
-        if q:
-            queryset = queryset.filter(Q(name__icontains=q) | Q(title__icontains=q))
-        status_filter = (request.query_params.get("status") or "").strip()
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-
-        page = int(request.query_params.get("page", "1"))
-        page_size = min(int(request.query_params.get("page_size", "20")), 100)
-        paginator = Paginator(queryset, page_size)
-        page_obj = paginator.get_page(page)
-        payload = {
-            "items": AdminNotificationCampaignSerializer(page_obj.object_list, many=True).data,
-            "pagination": {
-                "page": page_obj.number,
-                "page_size": page_size,
-                "total": paginator.count,
-                "total_pages": paginator.num_pages,
-            },
-        }
-        return success_response(payload, msg="success", code=0, status_code=status.HTTP_200_OK)
-
-
-
-
-
-
-
-
 SCENARIO_LABEL_ZH = {
     "chat": "对话",
     "embedding": "向量模型",
@@ -1393,7 +1153,7 @@ class AdminAsyncTaskDashboardView(APIView):
             }
 
         notification_counter = _business_metrics(
-            ["send_notification_campaign_task", "notification_tasks.send_notification_campaign_task"]
+            ["dispatch_campaigns", "push_admin.tasks.dispatch_campaigns", "push_core.tasks.pump"]
         )
         deactivation_counter = _business_metrics(
             ["process_deactivation_task", "deactivation.tasks.process_deactivation_task"]

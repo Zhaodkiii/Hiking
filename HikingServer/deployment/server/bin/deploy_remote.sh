@@ -26,15 +26,16 @@ compose build web
 # Verify DB access before any destructive operation.
 compose run --rm web python manage.py check --database default
 if [[ -n "$RESET_REQUEST" ]]; then
-    compose stop web celery_worker celery_beat
+    compose stop web celery_worker push_worker chat_worker bulk_worker celery_beat
     compose run --rm -e RESET_DATABASE_NAME="$RESET_REQUEST" -e RELEASE_TARGET_IP=39.106.39.110 web python -c 'exec(open("/app/deployment/server/bin/reset_database.py").read())'
 fi
 compose run --rm web python manage.py makemigrations --check --dry-run
 compose run --rm web python manage.py migrate --noinput
 compose run --rm web python manage.py check_im_schema
+compose run --rm web python manage.py check_push
 compose run --rm web python manage.py collectstatic --noinput
 ln -sfn "$TARGET" "$BASE/current"
-compose up -d --remove-orphans web celery_worker celery_beat frontend
+compose up -d --remove-orphans web celery_worker push_worker chat_worker bulk_worker celery_beat frontend
 for attempt in $(seq 1 30); do
     if curl -fsS -H 'X-Forwarded-Proto: https' "http://127.0.0.1:${DJANGO_PORT:-12026}/health/" >/dev/null; then
         compose ps

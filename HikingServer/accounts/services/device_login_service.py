@@ -297,8 +297,10 @@ class DeviceLoginService:
         return result
 
     @staticmethod
+    @transaction.atomic
     def revoke_active_sessions_for_user(*, user, reason: str = "device_account_upgraded") -> None:
         now = timezone.now()
+        from push_mobile.bridge import revoke_bindings
         AccountDeviceSession.objects.filter(
             user=user,
             status=AccountDeviceSession.Status.ACTIVE,
@@ -307,3 +309,4 @@ class DeviceLoginService:
             revoked_reason=reason,
             updated_at=now,
         )
+        revoke_bindings(user_id=user.pk)

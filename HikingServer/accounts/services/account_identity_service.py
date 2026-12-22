@@ -286,6 +286,8 @@ class AccountIdentityService:
         )
 
         AccountIdentityService._mark_ticket_used(ticket)
+        from push_mobile.bridge import account_event
+        account_event(user.pk, "account.security", f"identity:{ticket.pk}")
 
         if provider == SocialIdentity.Provider.EMAIL:
             AccountIdentityService._sync_user_email(user=user, email=provider_uid)
@@ -395,6 +397,8 @@ class AccountIdentityService:
         current.provider_uid = new_provider_uid
         current.save(update_fields=["provider_uid", "updated_at"])
         AccountIdentityService._mark_ticket_used(ticket)
+        from push_mobile.bridge import account_event
+        account_event(user.pk, "account.security", f"identity:{ticket.pk}")
 
         if provider == SocialIdentity.Provider.EMAIL:
             AccountIdentityService._sync_user_email(user=user, email=new_provider_uid)

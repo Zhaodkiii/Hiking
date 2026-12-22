@@ -6,7 +6,7 @@ from accounts.models import AccountDeviceSession
 
 
 class SparkRefreshToken(RefreshToken):
-    """Refresh/access token pair with device session claims for single-device login."""
+    """Refresh/access token pair with device session claims for installation-scoped login."""
 
     @classmethod
     def for_device_session(

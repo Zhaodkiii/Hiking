@@ -104,7 +104,7 @@ struct TeamPanelView: View {
     }
 }
 
-private struct TeamDetailsView: View {
+struct TeamDetailsView: View {
     let session: TrailTeamSession
     let value: TrailTeam
     let recordingMode: Bool
@@ -153,6 +153,7 @@ private struct TeamDetailsView: View {
                 }
             } else {
                 Section {
+                    LabeledContent("我的身份",value: value.isLeader ? "队长" : "队员")
                     Button("队伍群聊", systemImage: "bubble.left.and.bubble.right") { push(.chat) }
                         .accessibilityIdentifier("team.chat")
                 } footer: {
@@ -209,7 +210,7 @@ private struct TeamDetailsView: View {
                 }
                 .accessibilityIdentifier("team.route")
                 if value.isLeader {
-                    Button("延长组队时间", systemImage: "clock.badge.plus") {
+                    Button("延长组队时间", systemImage: "clock.arrow.circlepath") {
                         confirm = Action(action: "extend", title: "延长 24 小时", explanation: "仅延长本次组队，不会替队员开启位置共享。")
                     }
                     if value.transferTo != nil {

@@ -25,6 +25,12 @@ export const systemMenus = [
     name: '通知中心',
     path: '/notifications',
     children: [
+      { code: 'menu:notifications:probes', name: '沙盒探测', path: '/notifications/probes', children: [] },
+      { code: 'menu:notifications:trace', name: '投递链路', path: '/notifications/trace', children: [] },
+      { code: 'menu:notifications:gates', name: '渠道开关', path: '/notifications/gates', children: [] },
+      { code: 'menu:notifications:scenes', name: '场景目录', path: '/notifications/scenes', children: [] },
+      { code: 'menu:notifications:reviews', name: '审批与发布', path: '/notifications/reviews', children: [] },
+      { code: 'menu:notifications:audit', name: '审计与导出', path: '/notifications/audit', children: [] },
       { code: 'menu:notifications:overview', name: '总览', path: '/notifications/overview', children: [] },
       { code: 'menu:notifications:users', name: '通知用户列表', path: '/notifications/users', children: [] },
       { code: 'menu:notifications:templates', name: '通知模板', path: '/notifications/templates', children: [] },

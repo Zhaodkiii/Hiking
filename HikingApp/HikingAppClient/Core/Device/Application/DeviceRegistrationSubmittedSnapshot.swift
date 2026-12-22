@@ -8,7 +8,4 @@ struct DeviceRegistrationSubmittedSnapshot: Codable, Equatable, Sendable {
     var deviceID: String
     var countryCode: String
     var regionCode: String
-    var notificationsEnabled: Bool?
-    var pushTokenHash: String?
-    var authorizationStatusRaw: Int?
 }

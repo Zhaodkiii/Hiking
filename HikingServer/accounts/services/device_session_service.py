@@ -12,7 +12,8 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.auth.tokens import SparkRefreshToken
-from accounts.models import AccountDeviceSession, TrustedDevice
+from accounts.models import AccountDeviceSession, InstallationSlot, TrustedDevice
+from push_mobile.bridge import revoke_bindings
 from common.exceptions import APIError
 
 flow_logger = logging.getLogger("accounts.flow")
@@ -23,7 +24,6 @@ class DeviceSessionService:
     DEVICE_SESSION_REPLACED = "device_session_replaced"
     DEVICE_SESSION_NOT_FOUND = "device_session_not_found"
     DEVICE_MISMATCH = "device_mismatch"
-
 
     @staticmethod
     def _claims_from_validated_token(validated_token: Any) -> dict:
@@ -37,7 +37,7 @@ class DeviceSessionService:
 
     @staticmethod
     def claims_require_device_session(claims: dict) -> bool:
-        """仅带 device_session_id 的移动端 token 需要做单设备会话校验；后台 Admin JWT 等跳过。"""
+        """仅带 device_session_id 的移动端 token 需要做安装会话校验；后台 Admin JWT 等跳过。"""
         session_id = claims.get("device_session_id")
         return session_id is not None and str(session_id).strip() != ""
 
@@ -111,6 +111,7 @@ class DeviceSessionService:
             old.status = AccountDeviceSession.Status.REVOKED
             old.revoked_reason = "replaced_by_other_user_on_install"
             old.save(update_fields=["status", "revoked_reason", "updated_at"])
+            revoke_bindings(session_id=old.pk)
             DeviceSessionService._blacklist_refresh_jti(old.refresh_jti)
             flow_logger.info(
                 "device.session.revoked_on_install_user_switch",
@@ -154,6 +155,7 @@ class DeviceSessionService:
         if claims and claims.get("session_version") != session.session_version:
             return
 
+        revoke_bindings(session_id=session.pk)
         session.status = AccountDeviceSession.Status.LOGGED_OUT
         session.revoked_reason = "user_logout"
         session.save(update_fields=["status", "revoked_reason", "updated_at"])
@@ -177,12 +179,12 @@ class DeviceSessionService:
     @staticmethod
     @transaction.atomic
     def activate_session_on_login(*, user, bundle_id: str, device_id: str, request_id: str = "") -> AccountDeviceSession:
-        # Lock a stable parent row before reading ACTIVE sessions. This closes the
-        # empty-set race where two first-time mobile logins could both create ACTIVE
-        # sessions. WebSession is intentionally outside this lock/write set.
+        # A user can hold multiple installations. The installation slot serializes
+        # concurrent sign-ins to a single device, even for two different accounts.
         user = type(user).objects.select_for_update().get(pk=user.pk)
         bundle_id = (bundle_id or "").strip()
         device_id = (device_id or "").strip()
+        InstallationSlot.objects.select_for_update().get_or_create(bundle_id=bundle_id, device_id=device_id)
         trusted_device = DeviceSessionService._get_or_create_trusted_device(
             user=user,
             bundle_id=bundle_id,
@@ -199,34 +201,12 @@ class DeviceSessionService:
             request_id=request_id,
         )
 
-        active_sessions = list(
-            AccountDeviceSession.objects.select_for_update()
-            .filter(user=user, status=AccountDeviceSession.Status.ACTIVE)
-            .select_related("trusted_device")
-        )
-
-        for old in active_sessions:
-            if old.trusted_device_id == trusted_device.id:
-                continue
-            old.status = AccountDeviceSession.Status.REVOKED
-            old.revoked_reason = "replaced_by_new_device"
-            old.save(update_fields=["status", "revoked_reason", "updated_at"])
-            DeviceSessionService._blacklist_refresh_jti(old.refresh_jti)
-            if old.trusted_device_id:
-                TrustedDevice.objects.filter(pk=old.trusted_device_id).update(is_revoked=True)
-            flow_logger.info(
-                "device.session.revoked_on_login",
-                extra={
-                    "action": "device.session.activate",
-                    "request_id": request_id,
-                    "user_id": user.id,
-                    "old_session_id": old.id,
-                    "old_device_id": old.device_id,
-                },
-            )
-
-        existing = next((s for s in active_sessions if s.trusted_device_id == trusted_device.id), None)
+        existing = AccountDeviceSession.objects.select_for_update().filter(
+            user=user, trusted_device=trusted_device, status=AccountDeviceSession.Status.ACTIVE,
+        ).first()
         if existing:
+            revoke_bindings(session_id=existing.pk)
+            DeviceSessionService._blacklist_refresh_jti(existing.refresh_jti)
             existing.bundle_id = (bundle_id or "").strip()
             existing.device_id = (device_id or "").strip()
             existing.session_version += 1
@@ -311,14 +291,6 @@ class DeviceSessionService:
         )
 
     @staticmethod
-    def get_active_session(*, user) -> AccountDeviceSession | None:
-        return (
-            AccountDeviceSession.objects.filter(user=user, status=AccountDeviceSession.Status.ACTIVE)
-            .select_related("trusted_device")
-            .first()
-        )
-
-    @staticmethod
     def _load_session_from_claims(*, user, claims: dict) -> AccountDeviceSession:
         session_id = claims.get("device_session_id")
         if not session_id:
@@ -339,20 +311,8 @@ class DeviceSessionService:
 
     @staticmethod
     def _validate_session_state(*, session: AccountDeviceSession, user) -> None:
-        if session.status == AccountDeviceSession.Status.REVOKED:
-            reason = (session.revoked_reason or "").strip()
-            if reason == "replaced_by_new_device":
-                DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REPLACED, code=40105)
+        if session.status != AccountDeviceSession.Status.ACTIVE or session.trusted_device.is_revoked:
             DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REVOKED, code=40104)
-
-        if session.status != AccountDeviceSession.Status.ACTIVE:
-            DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REVOKED, code=40104)
-
-        active = DeviceSessionService.get_active_session(user=user)
-        if active is None:
-            DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_NOT_FOUND, code=40106)
-        if active.id != session.id:
-            DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REPLACED, code=40105)
 
     @staticmethod
     def _validate_device_match(*, claims: dict, bundle_id: str, device_id: str) -> None:
@@ -440,13 +400,11 @@ class DeviceSessionService:
             raise AuthenticationFailed(exc.msg) from exc
 
     @staticmethod
-    def validate_authenticated_device_register(*, user, bundle_id: str, device_id: str) -> None:
-        active = DeviceSessionService.get_active_session(user=user)
-        if active is None:
-            DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_NOT_FOUND, code=40106)
-
-        trusted_device = active.trusted_device
-        if trusted_device is None or trusted_device.is_revoked:
+    def validate_authenticated_device_register(*, user, bundle_id: str, device_id: str, claims: dict) -> None:
+        active = DeviceSessionService._load_session_from_claims(user=user, claims=claims)
+        active = AccountDeviceSession.objects.select_for_update().select_related("trusted_device").get(pk=active.pk)
+        DeviceSessionService._validate_session_state(session=active, user=user)
+        if active.session_version != claims.get("session_version"):
             DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REVOKED, code=40104)
 
         req_bundle = (bundle_id or "").strip()
@@ -455,17 +413,3 @@ class DeviceSessionService:
             DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REPLACED, code=40105)
         if req_bundle and active.bundle_id != req_bundle:
             DeviceSessionService._raise_api(DeviceSessionService.DEVICE_SESSION_REPLACED, code=40105)
-
-    @staticmethod
-    def apns_trusted_device_for_user(*, user) -> TrustedDevice | None:
-        session = DeviceSessionService.get_active_session(user=user)
-        if not session:
-            return None
-        dev = session.trusted_device
-        if not dev or dev.is_revoked:
-            return None
-        if not dev.notifications_enabled:
-            return None
-        if not (dev.push_token or "").strip():
-            return None
-        return dev

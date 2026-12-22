@@ -11,7 +11,6 @@ from django.utils import timezone
 
 from accounts.infrastructure.sms_provider import AliyunSMSProvider, SMSDeliveryQueryResult, SMSProviderResult
 from notification_center.models import (
-    AudienceSnapshot,
     ChannelDelivery,
     ContactEndpoint,
     NotificationCampaign,
@@ -197,10 +196,10 @@ class NotificationCenterServiceTests(TestCase):
         self.assertEqual(message.status, NotificationMessage.Status.DELIVERED)
         self.assertEqual(message.intent.sensitive_context_ciphertext, "")
         delivery = ChannelDelivery.objects.get(message=message, channel=ChannelDelivery.Channel.SMS)
-        self.assertEqual(delivery.details["template_param"]["code"], "123456")
+        self.assertNotIn("123456", str(delivery.details))
         data = NotificationMessageSerializer(message).data
-        self.assertEqual(data["payload"], {"code": "123456"})
-        self.assertEqual(data["delivery_details"][0]["template_param"]["code"], "123456")
+        self.assertNotIn("123456",str(data))
+        self.assertNotIn("delivery_details",data)
         self.assertEqual(NotificationOutbox.objects.get(aggregate_id=str(message.intent_id)).status, NotificationOutbox.Status.PROCESSED)
 
     @patch("notification_center.services.AliyunSMSProvider.query_send_details")
@@ -246,27 +245,9 @@ class NotificationCenterServiceTests(TestCase):
         self.assertEqual(delivery.status, ChannelDelivery.Status.ACCEPTED)
         self.assertEqual(delivery.error_code, "")
 
-    @patch("notification_center.tasks.relay_notification_outbox_task.delay")
-    def test_campaign_uses_row_based_audience_snapshot(self, _relay_delay):
-        user = User.objects.create_user(username="audience-user", password="x")
-        campaign = NotificationCenterService.create_campaign_and_enqueue(
-            channels=[NotificationMessage.Channel.EMAIL],
-            title="title",
-            body="body",
-            payload={},
-            user_id=user.id,
-            user_ids=[],
-            filters={},
-            template_id=None,
-            schedule_at=None,
-            campaign_name="snapshot",
-            created_by_id=None,
-            request_id="req-audience",
-        )
-
-        campaign.refresh_from_db()
-        self.assertEqual(campaign.target_user_ids, [])
-        self.assertTrue(AudienceSnapshot.objects.filter(campaign=campaign, user=user, status=AudienceSnapshot.Status.INCLUDED).exists())
+    def test_no_unreviewed_campaign_command(self):
+        self.assertFalse(hasattr(NotificationCenterService, "create_campaign_and_enqueue"))
+        self.assertFalse(hasattr(NotificationCenterService, "execute_campaign"))
 
     def test_stuck_running_campaign_is_requeued_with_outbox(self):
         intent = NotificationIntent.objects.create(topic_key="test", idempotency_key="stuck-intent")
@@ -548,7 +529,7 @@ class NotificationCenterServiceTests(TestCase):
             timezone.localtime(sent_at, timezone=ZoneInfo("Asia/Shanghai")),
         )
 
-    def test_message_serializer_shows_full_sms_phone_and_code_for_internal_admin(self):
+    def test_message_serializer_never_returns_sms_phone_and_code(self):
         user = User.objects.create_user(username="notify-e", password="x")
         endpoint = NotificationCenterService._ensure_endpoint(
             user=user,
@@ -569,10 +550,9 @@ class NotificationCenterServiceTests(TestCase):
         )
 
         data = NotificationMessageSerializer(message).data
-        self.assertEqual(data["recipient_key"], "+8613800138000")
-        self.assertEqual(data["masked_phone"], "+8613800138000")
-        self.assertEqual(data["body"], "")
-        self.assertEqual(data["payload"], {"code": "123456"})
+        self.assertEqual(set(data), {"channel","status","created_at"})
+        self.assertNotIn("123456", str(data))
+        self.assertNotIn("13800138000", str(data))
 
     @patch("notification_center.services.AliyunSMSProvider.query_send_details")
     def test_query_sms_send_details_keeps_submit_status_accepted_when_receipt_failed(self, mocked_query):
@@ -634,12 +614,9 @@ class NotificationCenterServiceTests(TestCase):
         row = NotificationCenterService.query_sms_send_details_for_message(message_id=message.id)
         data = NotificationMessageSerializer(row).data
 
-        self.assertEqual(data["submit_status"], "accepted")
-        self.assertEqual(data["delivery_status"], "failed")
-        self.assertEqual(data["payload"], {"code": "864201"})
-        self.assertEqual(data["delivery_details"][0]["template_param"]["code"], "864201")
-        self.assertNotEqual(data["payload"], {})
-        self.assertNotEqual(data["delivery_details"], [])
+        self.assertEqual(data["status"],"failed")
+        self.assertNotIn("864201",str(data))
+        self.assertNotIn("delivery_details",data)
 
     def test_provider_accepted_does_not_meet_delivered_threshold(self):
         self.assertTrue(

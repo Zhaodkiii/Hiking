@@ -32,6 +32,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/v1/auth/token/', TokenObtainUnifiedView.as_view(), name='token_obtain_pair'),
     path('api/v1/auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/v1/notifications/', include('push_mobile.urls')),
     path('api/v1/', include('accounts.urls')),
     path('api/v1/files/', include('file_manager.urls')),
     path('api/v1/oss/', include('file_manager.oss_urls')),

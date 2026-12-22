@@ -9,7 +9,7 @@ class SparkJWTAuthentication(JWTAuthentication):
     """JWT auth with session-class dispatch (CHAT-WEB-019).
 
     - web_session_id + session_class=web -> AccountWebSession validation
-    - device_session_id -> existing single-active-device validation
+    - device_session_id -> installation-scoped mobile session validation
     - both claims -> reject as a forged token
     - no session claim -> plain SimpleJWT (admin/legacy password tokens)
     """

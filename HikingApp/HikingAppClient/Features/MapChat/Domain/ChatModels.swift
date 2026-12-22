@@ -132,6 +132,7 @@ nonisolated struct ChatSend: Codable, Hashable, Sendable, Identifiable {
     var sticker: ChatSticker? = nil
     var replyToId: String? = nil
     var topicPlaceId: String? = nil
+    var mentionAuthorIds: [String]? = nil
     var presenceSnapshot: ChatPresenceInput? = nil
     var location: ChatLocationInput? = nil
     var observedAt: String? = nil
