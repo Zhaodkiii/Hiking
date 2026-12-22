@@ -31,13 +31,13 @@ private struct TrailMapContent {
     let center: CLLocationCoordinate2D?
     let name: String?
 
-    init(routes: [HikingPublishedRoute], destination: HikingDestination?, preview: Bool = false) {
+    init(routes: [HikingPublishedRoute], destination: HikingDestination?, preview: Bool = false, paletteOffset: Int = 0) {
         var mapped: [Trail] = []
         for (index, route) in routes.enumerated() {
             guard let source = route.geometry?.lines else { continue }
             let lines = HikingCoordinates.project(source).filter { $0.count >= 2 }
             guard !lines.isEmpty else { continue }
-            mapped.append(Trail(route: route, lines: lines, color: HikingTrailPalette.color(at: index)))
+            mapped.append(Trail(route: route, lines: lines, color: HikingTrailPalette.color(at: paletteOffset + index)))
             if preview && mapped.count == 3 { break }
         }
         trails = mapped
@@ -145,9 +145,10 @@ struct DestinationTrailPreview: View {
     let routes: [HikingPublishedRoute]
     var previewHeight: CGFloat = 154
     var showAll = false
+    var paletteOffset = 0
 
     var body: some View {
-        let content = TrailMapContent(routes: routes, destination: destination, preview: !showAll)
+        let content = TrailMapContent(routes: routes, destination: destination, preview: !showAll, paletteOffset: paletteOffset)
         if !content.isEmpty {
             Group {
                 if content.trails.isEmpty {

@@ -23,47 +23,6 @@ private extension UIResponder {
     }
 }
 
-/// One fixed native control. Change the symbol in place instead of animating
-/// two different controls through the surrounding GlassEffectContainer.
-private struct ComposerActionButton: UIViewRepresentable {
-    let send: Bool
-    let emojiOpen: Bool
-    let busy: Bool
-    let action: () -> Void
-
-    final class Coordinator {
-        var action: (() -> Void)?
-        @objc func tap() { action?() }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .custom)
-        button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
-        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        context.coordinator.action = action
-        button.isEnabled = !busy
-        let name = send ? "arrow.up.circle.fill" : emojiOpen ? "keyboard" : "face.smiling"
-        let identifier = send ? "chat.send" : emojiOpen ? "chat.keyboard" : "chat.emoji"
-        guard button.accessibilityIdentifier != identifier else { return }
-        button.accessibilityIdentifier = identifier
-        button.accessibilityLabel = send ? "发送" : emojiOpen ? "键盘" : "表情"
-        var config = UIImage.SymbolConfiguration(pointSize: send ? 31 : 20, weight: .regular)
-        if send {
-            config = config.applying(UIImage.SymbolConfiguration(paletteColors: [.white, .systemBlue]))
-        }
-        UIView.performWithoutAnimation {
-            button.tintColor = send ? .systemBlue : .label
-            button.setImage(UIImage(systemName: name, withConfiguration: config), for: .normal)
-        }
-    }
-}
-
 struct ChatComposer: View {
     let room: ChatRoom
     let sharing: ChatPublicShare
@@ -84,7 +43,7 @@ struct ChatComposer: View {
     @Environment(\.chatImageSession) private var imageSession
     @State private var selectedPreview: ChatImageDraft?
     @State private var discardPhoto = false
-    @State private var showEmoji = false
+    @State private var editorFocused = false
     @State private var showAlbum = false
     @State private var showCamera = false
     @State private var showPin = false
@@ -114,7 +73,13 @@ struct ChatComposer: View {
     @State private var visible = false
     @State private var busy = false
     @State private var cameraDenied = false
-    @FocusState private var focused: Bool
+    @FocusState private var mapFocused: Bool
+    private var focused: Bool {
+        get { mapControls == nil ? editorFocused : mapFocused }
+        nonmutating set {
+            if mapControls == nil { editorFocused = newValue } else { mapFocused = newValue }
+        }
+    }
 
     private var allowImage: Bool { room.capabilities.contains("image") }
     private var trimmed: String { (attachment?.caption ?? text).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -147,20 +112,7 @@ struct ChatComposer: View {
     }
 
     private var editingMap: Bool {
-        focused || showEmoji
-    }
-
-    private var trailingControl: some View {
-        let send = !trimmed.isEmpty && !hasImage
-        return ComposerActionButton(send: send, emojiOpen: showEmoji, busy: busy) {
-            if send {
-                submit()
-            } else {
-                showEmoji.toggle()
-                focused = !showEmoji
-            }
-        }
-        .frame(width: 44, height: 44)
+        mapControls != nil && mapFocused
     }
 
     private var controls: some View {
@@ -173,44 +125,45 @@ struct ChatComposer: View {
                     }
                     .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
                 }
-                HStack(alignment: .bottom, spacing: 4) {
-                    TextField(placeholder, text: Binding(get: { text }, set: { text = $0 }),
-                              prompt: Text(placeholder).foregroundStyle(Color.secondary), axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...(isMap ? 3 : 5))
-                        .focused($focused)
-                        .onKeyPress(.return, phases: .down) { press in
-                            guard !isMap, press.modifiers == .command else { return .ignored }
-                            submit()
-                            return .handled
-                        }
-                        .accessibilityIdentifier("chat.composer")
-                        .accessibilityLabel("发消息")
-                        .accessibilityHint("回车换行，点发送或按 Command 加回车发送")
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                        .onTapGesture { focused = true }
-                    if isMap && !editingMap && !hasImage && allowImage {
-                        Button("添加图片", systemImage: "photo") { showAlbum = true }
-                            .buttonStyle(.plain)
-                            .frame(width: 44, height: 44)
+                if isMap {
+                    HStack(alignment: .bottom, spacing: 4) {
+                        TextField(placeholder, text: Binding(get: { text }, set: { text = $0 }),
+                                  prompt: Text(placeholder).foregroundStyle(Color.secondary), axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .lineLimit(1...3)
+                            .focused($mapFocused)
+                            .accessibilityIdentifier("chat.composer")
+                            .accessibilityLabel("发消息")
+                            .accessibilityHint("回车换行，点发送或按 Command 加回车发送")
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
-                            .accessibilityIdentifier("chat.album")
-                            .contextMenu { tools }
-                    } else if !isMap {
-                        trailingControl
-                    } else if isMap && focused {
-                        Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
-                            .buttonStyle(.plain)
-                            .frame(width: 44, height: 44)
+                            .onTapGesture { focused = true }
+                        if !editingMap && !hasImage && allowImage {
+                            Button("添加图片", systemImage: "photo") { showAlbum = true }
+                                .buttonStyle(.plain)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                                .accessibilityIdentifier("chat.album")
+                                .contextMenu { tools }
+                        } else if focused {
+                            Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
+                                .buttonStyle(.plain)
+                                .frame(width: 44, height: 44)
+                        }
                     }
+                    .padding(.leading, 16).padding(.trailing, 6)
+                    .frame(minHeight: 46)
+                    .background(ChatConversationPalette.paper.opacity(0.93),
+                                in: RoundedRectangle(cornerRadius: 23))
+                    .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
+                } else {
+                    ChatTextEditor(text: Binding(get: { text }, set: { text = $0 }), focused: $editorFocused,
+                                   placeholder: placeholder, canSubmit: !busy && !hasImage) {
+                        submit()
+                        return text.isEmpty
+                    }
+                        .frame(maxWidth: .infinity)
                 }
-                .padding(.leading, 16).padding(.trailing, isMap ? 6 : 2)
-                .frame(minHeight: 46)
-                .background(isMap ? ChatConversationPalette.paper.opacity(0.93) : Color(uiColor: .secondarySystemBackground),
-                            in: RoundedRectangle(cornerRadius: 23))
-                .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
-
                 if hasImage && !canSendImage {
                     EmptyView()
                 } else if hasImage {
@@ -277,19 +230,12 @@ struct ChatComposer: View {
                 }.scrollIndicators(.hidden)
             }
             controls
-            if showEmoji {
-                LazyVGrid(columns: [.init(.adaptive(minimum: 40))]) {
-                    ForEach(["👍","❤️","🙏","🥾","🏕️","⛰️","🌄","🧭","☀️","🌧️","❄️","💪","😂","😊","🤝","🎉","👏","👌","👋","🥳","🥶","😅","😮","🤔"], id: \.self) { emoji in
-                        Button(emoji) { text += emoji }.font(.title).frame(height: 44)
-                    }
-                }
-            }
         }
         .disabled((mapControls != nil && busy) || attachment?.phase == .sending)
         .tint(mapControls == nil ? .blue : HikingDiscoveryStyle.forest)
         .padding(.horizontal, mapControls?.recording == true ? 0 : 14)
         .padding(.top, mapControls == nil || editingMap ? 8 : 0)
-        .padding(.bottom, focused || showEmoji ? 10 : 4)
+        .padding(.bottom, mapControls == nil ? 8 : (focused ? 10 : 4))
         .background {
             if mapControls?.recording == true && editingMap && hasImage {
                 RoundedRectangle(cornerRadius: 22).fill(.regularMaterial).padding(-8)
@@ -309,7 +255,6 @@ struct ChatComposer: View {
             restoreFailedDraft()
         }
         .onChange(of: failedText?.id) { restoreFailedDraft() }
-        .onChange(of: focused) { _, value in if value { showEmoji = false } }
         .onChange(of: reply?.id) { _, value in if visible && value != nil { focused = true } }
         .onChange(of: runtime.mentionTarget) { _, author in
             guard visible,room.type != "direct",let author,runtime.activeRoom?.id == room.id else { return }

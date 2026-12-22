@@ -55,7 +55,10 @@ struct ChatBubble: View {
     @Environment(OutingConversation.self) private var pair: OutingConversation?
     @State private var notice: String?
 
-    private var state: String? { message.clientMessageId.flatMap { runtime.pending[$0] } }
+    private var state: String? {
+        if let id = message.clientMessageId, let state = runtime.pending[id] { return state }
+        return message.mine && message.publishSeq == "0" && message.kind == "text" ? "sending" : nil
+    }
     private var path: String { "rooms/\(room.id)/messages/\(message.id)/" }
     private var stranger: Bool { room.chatIsStranger }
     private var canReact: Bool { room.chatAllowsReaction }
@@ -248,7 +251,7 @@ struct ChatBubble: View {
                     runtime.saveDraft(body, for: room.id)
                 }
             }
-            if state != "cancel_requested" {
+            if state != "cancel_requested", let id = message.clientMessageId, runtime.pending[id] != nil {
                 Button("取消发送", role: .destructive) { run { try await runtime.cancel(message) } }
             }
         } else {

@@ -19,6 +19,17 @@ struct HomeMapBrowse {
     var region: String?
     var interrupt: () -> Void = {}
     var search: HomeSearchSession? = nil
+    var preview: HomeBrowsePreview? = nil
+    var focusRoute: (String) -> Void = { _ in }
+
+    func handlePreviewTap(versionID: String?) {
+        guard let preview else { return }
+        if let versionID, let route = preview.group.routes.first(where: { $0.versionId == versionID }) {
+            focusRoute(route.id)
+        } else {
+            closePreview()
+        }
+    }
 
     var markerGroups: [HomeExploreGroup] {
         guard let selected = search?.selected else { return groups }

@@ -15,6 +15,17 @@ nonisolated struct ChatJob: Codable, Sendable {
 
     var id: String { command.clientMessageId }
 
+    func localMessage(in room: ChatRoom, date: String) -> ChatMessage {
+        var item = ChatMessage(id: id, roomId: room.id, version: 0, publishSeq: "0", mine: true, clientMessageId: id,
+                               kind: command.kind, schemaVersion: 1, body: command.body, pin: command.pin,
+                               sticker: command.sticker, submittedAt: date, publishedAt: date, expiresAt: Date.distantFuture.ISO8601Format())
+        if room.type == "destination" { item.identity = command.presenceSnapshot?.identity }
+        if let place = room.places?.first(where: { $0.id == command.topicPlaceId }) {
+            item.topic = ChatTopic(id: place.id, name: place.name)
+        }
+        return item
+    }
+
     func verifyReplay(in current: ChatRoom, at date: Date = Date()) throws {
         guard current.id == room, current.capabilities.contains("send") else { throw ChatFailure.permission }
         if let visibilityRevision, visibilityRevision != current.visibilityRevision { throw ChatFailure.stale }
@@ -36,6 +47,7 @@ nonisolated struct ChatTimeline: Sendable {
     let after: Int64
     let cursor: String?
     let hasLocalHistory: Bool
+    let clockOffset: TimeInterval
 }
 
 actor ChatStore {
@@ -372,20 +384,14 @@ actor ChatStore {
             }
         }
         return ChatTimeline(messages: items, pending: states, previews: previews, after: try ChatWire.sequence(after), cursor: cursor == "" ? nil : cursor,
-                            hasLocalHistory: rows.count > limit)
+                            hasLocalHistory: rows.count > limit, clockOffset: clockOffset)
     }
 
     func enqueue(_ job: ChatJob, in room: ChatRoom, bytes: Data? = nil, consumeDraft: Bool = false) throws {
         try check(room)
         guard room.id == job.room, UUID(uuidString: job.id) != nil else { throw ChatFailure.protocolMismatch }
         let date = Date().addingTimeInterval(clockOffset).ISO8601Format()
-        var item = ChatMessage(id: job.id, roomId: room.id, version: 0, publishSeq: "0", mine: true, clientMessageId: job.id,
-                               kind: job.command.kind, schemaVersion: 1, body: job.command.body, pin: job.command.pin,
-                               sticker: job.command.sticker, submittedAt: date, publishedAt: date, expiresAt: Date.distantFuture.ISO8601Format())
-        if room.type == "destination" { item.identity = job.command.presenceSnapshot?.identity }
-        if let place = room.places?.first(where: { $0.id == job.command.topicPlaceId }) {
-            item.topic = ChatTopic(id: place.id, name: place.name)
-        }
+        var item = job.localMessage(in: room, date: date)
         if let target = job.command.replyToId {
             let row = try db.rows("SELECT payload FROM message WHERE room=? AND server_id=? AND expires_ms>?",
                                   [room.id, target, now]).first

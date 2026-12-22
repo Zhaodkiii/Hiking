@@ -21,6 +21,16 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         XCTAssertEqual(OutingClock.wire.string(from: instant), "2027-01-01")
     }
 
+    @MainActor func testTeamWeekend() throws {
+        let now = try XCTUnwrap(OutingClock.wire.date(from: "2026-12-31"))
+        let filter = TeamSchedule.filters(weekend: true, now: now)
+        XCTAssertEqual(OutingClock.wire.string(from: try XCTUnwrap(filter.from)), "2027-01-02")
+        XCTAssertEqual(OutingClock.wire.string(from: try XCTUnwrap(filter.until)), "2027-01-04")
+        let sunday = OutingClock.add(3, to: now).addingTimeInterval(36000)
+        XCTAssertEqual(TeamSchedule.filters(weekend: true, now: sunday).from, sunday)
+        XCTAssertNil(TeamSchedule.filters(weekend: false, now: sunday).until)
+    }
+
     @MainActor func testAuthenticatedOutings() async throws {
         let folder = URL.documentsDirectory.appendingPathComponent("HK27")
         let env = ProcessInfo.processInfo.environment
@@ -119,6 +129,9 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         try await capture("form", NavigationStack {
             HikingPlanEditorView(api: member, initialPlace: place, initialDay: date)
         })
+        try await capture("team-form", NavigationStack {
+            HikingPlanEditorView(api: member, initialPlace: place, initialDay: date, presentedAsSheet: true)
+        })
         var draft = HikingPlanDraft()
         draft.fields.destinationID = placeID
         draft.fields.title = "周末徒步队"
@@ -131,8 +144,20 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         let calendar = try await member.outingCalendar(place, date)
         XCTAssertTrue(calendar.teams.contains { $0.id == created.id && !$0.member })
         try await capture("public", NavigationStack { OutingRoster(api: member, place: place, day: date) })
+        let guest = DestinationAPI(baseURL: endpoint, accountID: nil, tokens: member.tokens)
+        try await capture("team-discover", NavigationStack { HikingTeamsView(api: guest, openRecording: {}) })
+        try await capture("team-detail", NavigationStack {
+            HikingPlanDetailView(api: member, planID: created.id, onStart: { _, _, _ in }, onSignIn: {})
+        })
         try await member.applyForPlan(created.id, itineraryRevision: published.itineraryRevision,
                                       note: "已了解行程", key: UUID().uuidString)
+        let waiting = try await member.homePlans()
+        XCTAssertEqual(TeamSchedule.upcoming(waiting.items, recordingID: nil, now: .now).first { $0.id == created.id }?.applicationStatus, "pending")
+        try await capture("team-waiting", NavigationStack { HikingTeamsView(api: member, openRecording: {}, selectedPlanID: created.id) })
+        let applications = try await host.planApplications(created.id, status: "pending", cursor: nil)
+        let pending = try XCTUnwrap(applications.items.first)
+        XCTAssertTrue(pending.allowedActions?.contains("approve") == true)
+        try await capture("team-review", TeamDecisionView(api: host, plan: published, item: pending))
         let updated = try await owner.fetch(planID: created.id)
         let request = try XCTUnwrap(updated.requests.first)
         try await owner.act("approve", targetId: request.id)
@@ -140,6 +165,9 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         XCTAssertTrue(joined.teams.contains { $0.id == created.id && $0.member })
         XCTAssertEqual(joined.days.first?.count, 2)
         try await capture("roster", NavigationStack { OutingRoster(api: member, place: place, day: date) })
+        let accepted = try await member.homePlans()
+        XCTAssertEqual(TeamSchedule.upcoming(accepted.items, recordingID: created.id, now: .now).first?.id, created.id)
+        try await capture("team-joined", NavigationStack { HikingTeamsView(api: member, openRecording: {}, selectedPlanID: created.id) })
         let memberInfo = try await applicant.fetch(planID: created.id)
         applicant.enter(memberInfo)
         try await capture("details", TeamPanelView(panel: .details, team: applicant, enter: { _ in },

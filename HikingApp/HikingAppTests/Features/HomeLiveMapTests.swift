@@ -266,3 +266,73 @@ extension HomeLiveMapTests {
         XCTAssertFalse(map.annotations.compactMap { $0 as? HomeMarker }.isEmpty)
     }
 }
+
+extension HomeLiveMapTests {
+    @MainActor func testPlaceTracksTapPagingAndTwoLevelCameraRestore() throws {
+        let json = """
+        {"id":"p","name":"牛王寨","aliases":[],"regionCode":"A","status":"published","revision":1,
+         "publishedRouteCount":3,"centerLon":117.03,"centerLat":31}
+        """
+        let place = try JSONDecoder().decode(HikingDestination.self, from: Data(json.utf8))
+        let routes = [try route("a"), try route("b", coordinates: "[[[117.03,31],[117.04,31.01]]]"),
+                      try route("c", coordinates: "[[[117.06,31],[117.07,31.01]]]")]
+        let group = HomeExploreGroup(place: place, routes: routes)
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let layer = LiveAvatarLayer(load: { _ in nil })
+        var selection: String?
+        func model() -> HikingLiveMapSurface {
+            let preview = HomeBrowsePreview(groups: [group], selection: selection, layer: .mixed)
+            let home = HomeMapBrowse(groups: [group], focus: preview?.focusID, live: false, satellite: false,
+                                     location: nil, reset: 0, select: { _ in }, choose: { _ in },
+                                     updateArea: { _ in XCTFail() }, closePreview: { selection = preview?.parentID },
+                                     bottom: 320, preview: preview, focusRoute: { selection = $0 })
+            return HikingLiveMapSurface(layer: layer, people: [], destination: preview?.group.place,
+                                        routes: preview?.group.routes ?? [], areas: [], places: [], now: Date(),
+                                        selectedID: .constant(preview?.route?.versionId), showCards: true,
+                                        showTracks: true, mode: .terrain, location: nil, recenter: 0,
+                                        reduceMotion: true, home: home)
+        }
+        let coordinator = model().makeCoordinator()
+        map.setRegion(.init(center: .init(latitude: 31, longitude: 117),
+                            latitudinalMeters: 60000, longitudinalMeters: 60000), animated: false)
+        coordinator.update(map, model: model())
+        let original = map.visibleMapRect
+        selection = group.id
+        coordinator.update(map, model: model())
+        XCTAssertEqual(map.overlays.count, 6)
+        let start = try XCTUnwrap(routes[1].homeStart)
+        let tap = map.convert(start, toPointTo: map)
+        XCTAssertTrue((0...524).contains(tap.y))
+        let overview = map.visibleMapRect
+        coordinator.selectTrack(at: tap, on: map)
+        XCTAssertEqual(selection, "b")
+        coordinator.update(map, model: model())
+        XCTAssertEqual(map.overlays.count, 4)
+        XCTAssertTrue(map.annotations.contains { $0.title == "起点" })
+        XCTAssertTrue(map.annotations.contains { $0.title == "终点" })
+        XCTAssertLessThan(map.visibleMapRect.width, overview.width)
+        selection = "c"
+        coordinator.update(map, model: model())
+        XCTAssertEqual(coordinator.model.selectedID, "c1")
+        XCTAssertEqual(coordinator.model.routes.map { $0.id }, ["a", "b", "c"])
+        coordinator.selectTrack(at: .zero, on: map)
+        XCTAssertEqual(selection, group.id)
+        coordinator.update(map, model: model())
+        XCTAssertEqual(map.overlays.count, 6)
+        XCTAssertEqual(map.visibleMapRect.midX, overview.midX, accuracy: 2)
+        XCTAssertEqual(map.visibleMapRect.width, overview.width, accuracy: 2)
+        coordinator.model.home?.closePreview()
+        XCTAssertNil(selection)
+        coordinator.update(map, model: model())
+        XCTAssertEqual(map.visibleMapRect.width, original.width, accuracy: 2)
+        XCTAssertTrue(map.overlays.isEmpty)
+    }
+
+    @MainActor func testStandaloneRouteReturnsDirectlyToBrowse() throws {
+        let route = try route("single")
+        let group = HomeExploreGroup(place: nil, routes: [route])
+        let preview = try XCTUnwrap(HomeBrowsePreview(groups: [group], selection: route.id, layer: .routes))
+        XCTAssertNil(preview.parentID)
+        XCTAssertEqual(preview.route?.versionId, route.versionId)
+    }
+}

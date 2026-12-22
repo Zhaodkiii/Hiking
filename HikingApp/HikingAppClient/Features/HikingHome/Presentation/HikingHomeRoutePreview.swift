@@ -8,6 +8,7 @@ struct HikingHomeRoutePreview: View {
     let open: (HikingPublishedRoute) -> Void
     let place: HikingDestination?
     let openPlace: (HikingDestination) -> Void
+    var grouped = false
     @ScaledMetric private var cardHeight: CGFloat = 96
 
     var body: some View {
@@ -31,8 +32,8 @@ struct HikingHomeRoutePreview: View {
             }
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
-                    ForEach(routes) { route in
-                        card(route)
+                    ForEach(Array(routes.enumerated()), id: \.element.id) { index, route in
+                        card(route, colorIndex: grouped ? index : 0)
                             .padding(.horizontal, 16)
                             .containerRelativeFrame(.horizontal)
                             .id(route.id)
@@ -43,23 +44,29 @@ struct HikingHomeRoutePreview: View {
             .scrollTargetBehavior(.paging)
             .scrollIndicators(.hidden)
             .scrollPosition(id: Binding(get: { selection }, set: { id in
-                if let id, selection != nil { selection = id }
+                if let id, routes.contains(where: { $0.id == selection }) { selection = id }
             }), anchor: .center)
             .frame(height: max(96, cardHeight))
         }
     }
 
-    private func card(_ route: HikingPublishedRoute) -> some View {
+    private func card(_ route: HikingPublishedRoute, colorIndex: Int) -> some View {
         HStack(spacing: 0) {
             Button { open(route) } label: {
                 HStack(spacing: 12) {
                     if route.photos?.isEmpty != false && route.waypoints?.contains(where: { !$0.photos.isEmpty }) != true {
-                        DestinationTrailPreview(destination: nil, routes: [route], previewHeight: 80, showAll: true)
+                        DestinationTrailPreview(destination: nil, routes: [route], previewHeight: 80, showAll: true, paletteOffset: colorIndex)
                             .frame(width: 80, height: 80)
                             .clipShape(.rect(cornerRadius: 13))
                     }
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(route.title).font(.headline).lineLimit(2)
+                        HStack(spacing: 6) {
+                            if grouped {
+                                Circle().fill(HikingTrailPalette.color(at: colorIndex))
+                                    .frame(width: 9, height: 9).accessibilityHidden(true)
+                            }
+                            Text(route.title).font(.headline).lineLimit(2)
+                        }
                         Text(route.homeMetrics).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     }
                     .multilineTextAlignment(.leading)
