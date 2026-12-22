@@ -6,6 +6,7 @@ actor AppBootstrapper {
     private let logger: Logger
     private var launched = false
     private var bootstrappedAccountIDs = Set<Int64>()
+    private var credentialPrefetch: Task<Void, Never>?
 
     init(
         ossConfigurationStore: SupportOSSConfigurationStore,
@@ -18,6 +19,8 @@ actor AppBootstrapper {
     }
 
     func resetLaunchBootstrap() {
+        credentialPrefetch?.cancel()
+        credentialPrefetch = nil
         launched = false
         bootstrappedAccountIDs.removeAll()
         logger.debug("AppBootstrapper：启动引导状态已重置", module: .lifecycle)
@@ -32,29 +35,15 @@ actor AppBootstrapper {
         logger.info("AppBootstrapper：应用级引导完成", module: .lifecycle)
     }
 
-    func bootstrapAccountIfNeeded(accountID: Int64) async {
-        guard !bootstrappedAccountIDs.contains(accountID) else {
-            logger.debug(
-                "AppBootstrapper：账号引导已完成，跳过 accountID=\(accountID)",
-                module: .lifecycle
-            )
-            return
+    /// The account is already verified and its device is registered. Uploads can
+    /// fetch credentials on demand, so a slow STS service must not block messaging.
+    func bootstrapAccountIfNeeded(accountID: Int64) {
+        guard !Task.isCancelled, bootstrappedAccountIDs.insert(accountID).inserted else { return }
+        credentialPrefetch?.cancel()
+        credentialPrefetch = Task(priority: .utility) { [ossConfigurationStore, ossAPI] in
+            guard !Task.isCancelled else { return }
+            await ossConfigurationStore.prefetchFromBackend(
+                using: ossAPI, ownerAccountID: accountID, phase: "bootstrapIfNeeded")
         }
-
-
-
-        logger.debug(
-            "会话流程：准备步骤 OSS STS prefetch 开始 accountID=\(accountID) phase=bootstrapIfNeeded",
-            module: .oss
-        )
-        await ossConfigurationStore.prefetchFromBackend(
-            using: ossAPI,
-            ownerAccountID: accountID,
-            phase: "bootstrapIfNeeded"
-        )
-
-        guard !Task.isCancelled else { return }
-        bootstrappedAccountIDs.insert(accountID)
-        logger.info("Account \(accountID) bootstrap complete", module: .lifecycle)
     }
 }

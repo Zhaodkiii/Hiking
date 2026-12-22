@@ -130,13 +130,21 @@ def bootstrap_admin_permissions() -> None:
         ("button:user:deactivation:retry", "注销单重试", "button", "", "menu:users:deactivations"),
         ("button:user:blacklist:manage", "黑名单管理", "button", "", "menu:users:blacklist"),
         ("button:tasks:manager:control", "异步任务启停", "button", "", "menu:tasks:manager"),
-        ("button:notification:send", "发送通知", "button", "", "menu:notifications:users"),
-        ("button:notification:template:edit", "编辑模板", "button", "", "menu:notifications:templates"),
-        ("button:notification:sms:query_send_details", "查询短信回执", "button", "", "menu:notifications:records:sms"),
         ("button:rbac:role:assign", "角色分配", "button", "", "menu:rbac"),
     ]
 
 
+    from push_admin.catalog import OPERATIONS
+    AdminPermission.objects.filter(code__startswith="button:notification:").update(is_active=False)
+    defaults.extend([
+        ("menu:notifications:" + key, name, "menu", "/notifications/" + key, "menu:notifications")
+        for key, name in [("probes", "沙盒探测"), ("trace", "投递链路"), ("gates", "渠道开关"),
+                          ("scenes", "场景目录"), ("reviews", "审批与发布"), ("audit", "审计与导出")]
+    ])
+    defaults.extend([
+        ("notification." + action, "通知 · " + action, "button", "", "menu:notifications")
+        for action in sorted({op[2] for op in OPERATIONS.values()} | {"sandbox", "production", "system.publish"})
+    ])
     for code, name, ptype, path, parent_code in defaults:
         permission, _ = AdminPermission.objects.get_or_create(
             code=code,

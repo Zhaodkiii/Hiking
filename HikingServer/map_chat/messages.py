@@ -186,6 +186,8 @@ def publish(message):
         Inbox.objects.get_or_create(
             room=room, user=target, defaults=dict(folder="requests" if stranger else "main", muted=stranger)
         )
+    from push_core.sources import published
+    published(message)
     if room.destination_id:
         from .core import send_group
 
@@ -247,6 +249,10 @@ def remove(message, state="withdrawn"):
         if OutingInvite.objects.filter(uuid=message.uuid, room=message.room, state="pending").update(state="revoked"):
             for uid in (message.room.pair.user_low_id, message.room.pair.user_high_id):
                 notify_user(uid, "services.changed", kind="outing")
+    from push_core.events import cancel
+    cancel("chat",message.uuid,reason="withdrawn")
+    if (message.extension or {}).get("outing"):
+        cancel("invite",message.uuid)
     message.state = state
     message.removed_at = now()
     message.version += 1
@@ -459,8 +465,10 @@ def send(request, body, room):
             bind_direct(media)
         elif media.state != "uploaded":
             fail("MEDIA_NOT_UPLOADED", 409)
+    from push_core.sources import mentions
     message = Message.objects.create(
         room=room,
+        extension=mentions(room,user,body.get("mention_author_ids")),
         author=author_for(room, user),
         client_message_id=body["client_message_id"],
         request_hash=request.im_digest,

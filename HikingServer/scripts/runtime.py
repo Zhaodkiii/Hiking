@@ -119,7 +119,9 @@ def start(name):
     RUN.mkdir(exist_ok=True)
     LOG.mkdir(exist_ok=True)
     with (LOG / f'{name}.stdout.log').open('ab') as out, (LOG / f'{name}.stderr.log').open('ab') as err:
-        proc = subprocess.Popen(command(name), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+        # Vite resolves index.html and its API proxy configuration from the working directory.
+        workdir = ROOT / 'backoffice-web' if name == 'frontend' else ROOT
+        proc = subprocess.Popen(command(name), cwd=workdir, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
     CHILDREN[proc.pid] = proc
     (RUN / f'{name}.pid').write_text(str(proc.pid))
     try:

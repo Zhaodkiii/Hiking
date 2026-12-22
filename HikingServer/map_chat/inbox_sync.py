@@ -9,7 +9,6 @@ from django.db.models import Count, Min, OuterRef, Q, Subquery
 from django.utils.timezone import now
 
 from accounts.services.device_session_service import DeviceSessionService
-from hiking_plans.extras_models import PlanNotification
 from hiking_plans.models import OutingInvite
 
 from .core import Failure, blocked_ids, fail, get_room, prefs, visible_messages
@@ -19,7 +18,9 @@ from .rooms import summarize_latest, thread, thread_artwork
 
 
 def plan_service(user):
-    notices = PlanNotification.objects.filter(recipient=user)
+    from push_mobile.bridge import visible_plan_notices
+
+    notices = visible_plan_notices(user)
     latest = notices.order_by("-created_at", "-pk").first()
     if latest:
         return {

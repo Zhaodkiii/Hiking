@@ -168,11 +168,12 @@ const menus = computed(() => {
     [{ path: '/system', name: '系统管理', children: system }] : [])];
 });
 
+const notificationOrder = ['overview','channel-settings','probes','trace','records','gates','scenes','templates','reviews','suppressions','users','campaigns','analytics','audit'].map(s=>'/notifications/'+s)
 const menuItems = computed(() =>
   menus.value.map((item) => ({
     key: item.path,
     label: item.name,
-    children: (item.children || []).map((child) => ({
+    children: [...(item.children || [])].sort((a,b)=>item.path==='/notifications'?notificationOrder.indexOf(a.path)-notificationOrder.indexOf(b.path):0).map((child) => ({
       key: child.path,
       label: child.name,
       children: (child.children || []).map((grand) => ({ key: grand.path, label: grand.name })),
@@ -280,5 +281,13 @@ function logout() {
 }
 @media (max-width: 480px) {
   .profile-button > span:not(.ant-avatar):not(.anticon), .header-location > span { display: none; }
+}
+</style>
+
+<style scoped>
+.workspace-menu :deep(.ant-menu-item.ant-menu-item-selected) {
+  background:#dcece7;
+  color:#104d40;
+  font-weight:600;
 }
 </style>

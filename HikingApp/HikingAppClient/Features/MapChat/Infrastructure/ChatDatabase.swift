@@ -7,6 +7,7 @@ import SQLite3
 nonisolated final class ChatDatabase {
     private var handle: OpaquePointer?
     private let key: SymmetricKey
+    private let managesMedia: Bool
     let directory: URL?
     let files: URL
 
@@ -41,8 +42,9 @@ nonisolated final class ChatDatabase {
         return key
     }
 
-    init(directory: URL?) throws {
+    init(directory: URL?, notificationSchema: String? = nil) throws {
         self.directory = directory
+        managesMedia = notificationSchema == nil
         files = directory ?? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         if var folder = directory {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
@@ -54,13 +56,14 @@ nonisolated final class ChatDatabase {
         } else {
             key = SymmetricKey(size: .bits256)
         }
-        for name in ["Outbound", "Media"] {
+        for name in managesMedia ? ["Outbound", "Media"] : [] {
             try FileManager.default.createDirectory(at: files.appending(path: name), withIntermediateDirectories: true,
                                                      attributes: [.protectionKey: FileProtectionType.complete])
         }
-        let filename = directory?.appending(path: "chat-18k.sqlite").path ?? ":memory:"
+        let filename = directory?.appending(path: notificationSchema == nil ? "chat-18k.sqlite" : "notifications.sqlite").path ?? ":memory:"
         guard sqlite3_open(filename, &handle) == SQLITE_OK else { throw ChatFailure.storage }
         try script("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=1000;")
+        if let notificationSchema { try script(notificationSchema); return }
         switch try rows("PRAGMA user_version").first?.first {
         case "0": try script(ChatSchema.initial)
         case "13": break
@@ -95,7 +98,7 @@ nonisolated final class ChatDatabase {
         do {
             let value = try body()
             try script("COMMIT")
-            try? reclaim()
+            if managesMedia { try? reclaim() }
             return value
         } catch {
             try? script("ROLLBACK")

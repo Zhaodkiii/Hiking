@@ -6624,6 +6624,12 @@
           "pin": {
             "$ref": "#/components/schemas/Pin"
           },
+          "mention_author_ids": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {"type": "string", "format": "uuid"}
+          },
           "reply_to_id": {
             "type": "string",
             "format": "uuid"
@@ -7479,7 +7485,8 @@
             "enum": [
               "default",
               "mute",
-              "notify"
+              "notify",
+              "mentions"
             ]
           },
           "projection_rev": {

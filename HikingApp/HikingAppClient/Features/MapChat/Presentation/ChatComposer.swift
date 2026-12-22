@@ -28,6 +28,7 @@ struct ChatComposer: View {
     let sharing: ChatPublicShare
     @Binding var reply: ChatMessage?
     @Binding var mention: String?
+    @State private var tagged: [String:String] = [:]
     var mapControls: LiveMapChatControls? = nil
     let sent: () -> Void
     @Environment(ChatRuntime.self) private var runtime
@@ -256,6 +257,17 @@ struct ChatComposer: View {
         .onChange(of: failedText?.id) { restoreFailedDraft() }
         .onChange(of: focused) { _, value in if value { showEmoji = false } }
         .onChange(of: reply?.id) { _, value in if visible && value != nil { focused = true } }
+        .onChange(of: runtime.mentionTarget) { _, author in
+            guard visible,room.type != "direct",let author,runtime.activeRoom?.id == room.id else { return }
+            runtime.mentionTarget = nil
+            guard tagged.count < 10 else { notice = "最多提及 10 位成员"; return }
+            let label = "@\(author.name)"
+            guard !tagged.values.contains(label) else { notice = "该昵称已在提及列表中"; return }
+            tagged[author.id] = label
+            text += label+" "
+            focused = true
+        }
+        .onChange(of:text) { _, draft in tagged = tagged.filter { draft.contains($0.value) } }
         .onChange(of: mention) { _, value in
             if let value { text += "@\(value) "; mention = nil; focused = true }
         }
@@ -483,9 +495,10 @@ struct ChatComposer: View {
             preview == nil && presence == nil ? failedText : nil
         let publicRoom = room.type == "destination"
         let automatic = publicRoom && presence == nil && sharing.request != nil
+        let authors = tagged.filter { trimmed.contains($0.value) }.keys.sorted()
         let metadata = ChatSend(clientMessageId: UUID().uuidString, kind: kind,
             body: trimmed.isEmpty ? nil : trimmed, pin: pin, replyToId: reply?.id,
-            topicPlaceId: place?.id,
+            topicPlaceId: place?.id, mentionAuthorIds: authors.isEmpty ? nil : authors,
             presenceSnapshot: publicRoom ? (presence ?? ChatPresenceInput(identity: "unknown")) : nil,
             location: publicRoom ? ChatLocationInput(state: preview == nil ? "omitted" : "attached",
                                                       previewId: preview?.previewId) : nil)
@@ -516,6 +529,7 @@ struct ChatComposer: View {
                     try await runtime.send(metadata)
                 }
                 if draftID == nil && trimmed == (metadata.body ?? "") { text = "" }
+                tagged = [:]
                 reply = nil
                 preview = nil
                 presence = nil

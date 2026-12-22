@@ -31,8 +31,6 @@ class TrustedDevice(models.Model):
     user = models.ForeignKey(User, null=True, blank=True, related_name="trusted_devices", on_delete=models.SET_NULL, db_comment="关联 Django User；NULL=匿名冷启动画像，非 NULL=该用户设备行（与匿名行并存，不改绑匿名行）")
     bundle_id = models.CharField(max_length=255, db_index=True, default="", db_comment="应用维度分组键；用户设备行与 device_id、user 共同唯一")
     device_id = models.CharField(max_length=255, db_index=True, db_comment="客户端安装级稳定设备标识（如 Keychain UUID）；允许同一安装保留多个用户历史行")
-    push_token = models.CharField(max_length=512, blank=True, default="", db_comment="APNs/FCM 等设备推送令牌（十六进制或供应商格式），可空")
-    notifications_enabled = models.BooleanField(default=False, db_comment="用户是否在系统设置中允许本应用通知（客户端上报）")
     app_version = models.CharField(max_length=50, blank=True, default="", db_comment="面向用户的应用版本号（如 Marketing 版本）")
     build_version = models.CharField(max_length=50, blank=True, default="", db_comment="构建号（CFBundleVersion 等）")
     bundle_identifier = models.CharField(max_length=255, blank=True, default="", db_comment="包标识符（如 com.example.app），与 bundle_id 区分时可并存")
@@ -66,11 +64,20 @@ class TrustedDevice(models.Model):
         ]
 
 
+class InstallationSlot(models.Model):
+    """Serialize competing first logins even when no session row exists yet."""
+    bundle_id = models.CharField(max_length=255)
+    device_id = models.CharField(max_length=255)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["bundle_id", "device_id"], name="account_installation_slot")]
+
+
 class AccountDeviceSession(models.Model):
     """
     用户当前有效登录设备会话（与 TrustedDevice 安装画像解耦）。
 
-  同一用户同一时间最多一个 ACTIVE 会话；新设备登录会将旧会话标记为 REVOKED。
+  同一安装同时只允许一个有效身份。不同安装可以独立登录、刷新、登出。
     """
 
     class Status(models.TextChoices):
@@ -110,7 +117,7 @@ class AccountDeviceSession(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table_comment = "账号设备登录会话：单用户单 ACTIVE，供 token 校验与 APNs 投递。"
+        db_table_comment = "账号设备登录会话：单安装单 ACTIVE，供 token 校验与 APNs 投递。"
         verbose_name = "设备登录会话"
         verbose_name_plural = "设备登录会话"
         constraints = []

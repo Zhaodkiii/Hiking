@@ -104,6 +104,7 @@ struct SupportMainCoordinatorView: View {
     @State private var adminAccountID: Int64?
     @State private var adminCapabilities: [String] = []
     @State private var failedPermissionAccountID: Int64?
+    @State private var notices = NoticeHub.shared
     @State private var chatRuntime: ChatRuntime
     @State private var permissionRetry = 0
     private var destinationAPI: DestinationAPI { dependencies.makeDestinationAPI(session?.accountID) }
@@ -128,6 +129,8 @@ struct SupportMainCoordinatorView: View {
     @StateObject private var hikingNetwork = NetworkPathMonitor()
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var importInbox = HikingImportInbox()
+    @State private var navigationRoot = UUID()
+    @State private var homeMounted = false
     @State private var selectedTab: SupportRootTab = .healthHome
     @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
     @State private var boundOwner: HikingActivityOwner?
@@ -151,7 +154,7 @@ struct SupportMainCoordinatorView: View {
     }
 
     private var canPresentRecovery: Bool {
-        guard scenePhase == .active, boundOwner == activityOwner, identityReady else { return false }
+        guard notices.inboxTap == nil, scenePhase == .active, boundOwner == activityOwner, identityReady else { return false }
         return !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
             !pendingRecordingLink && !planRecordingError && !routeSelectionError &&
             routeToApply == nil && selectedTab == .healthHome && path.isEmpty && !searchingHome
@@ -171,8 +174,9 @@ struct SupportMainCoordinatorView: View {
         // The tab bar belongs to the root screen and moves with it on every push.
         NavigationStack(path: $path) {
             Group {
-                if identityReady, boundOwner?.ready == true,
-                   (boundOwner?.accountID ?? boundOwner?.offlineOwner) == formalOwner {
+                if identityReady, chatRuntime.destinationAPI.accountID == formalOwner,
+                   selectedTab == .messages || (boundOwner?.ready == true &&
+                   (boundOwner?.accountID ?? boundOwner?.offlineOwner) == formalOwner) {
                     tabContent
                 } else {
                     AppLaunchScreenView()
@@ -190,8 +194,15 @@ struct SupportMainCoordinatorView: View {
                         .toolbarVisibility(.visible, for: .navigationBar)
                         .navigationBarTitleDisplayMode(.inline)
                 }
+                .navigationDestination(for: NoticeLink.self) { link in
+                    NoticeDestinationView(link:link,api:destinationAPI,planning:planningActions,
+                                          signIn:handleAccountEntryTap,chooseRoute:chooseRoute)
+                        // A replacement at the same depth must not inherit the previous room’s session.
+                        .id(link.id)
+                }
                 .navigationDestination(for: ChatInboxDestination.self) { page in
                     switch page {
+                    case .center: NoticeCenterView()
                     case .contacts: ChatContacts()
                     case .discovery: ChatRoomDiscovery()
                     case .requests: ChatMessageRequests()
@@ -243,6 +254,7 @@ struct SupportMainCoordinatorView: View {
                     }
                 }
         }
+        .id(navigationRoot)
         .alert("需要重新登录", isPresented: Binding(
             get: { dependencies.lifecycle.invalidationMessage != nil && !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet },
             set: { if !$0 { dependencies.lifecycle.dismissInvalidationMessage() } }
@@ -310,11 +322,30 @@ struct SupportMainCoordinatorView: View {
                     }
             }
         }
+        .overlay(alignment:.top) { if scenePhase == .active { NoticeOverlay() } }
+        .task(id:NoticeWake(owner:formalOwner,login:session?.signedInAt,ready:identityReady,
+                            phase:scenePhase,online:cloudReady,reachable:!isOffline)) {
+            guard identityReady else { return }
+            await notices.bind(api:destinationAPI, session:session,online:cloudReady && !isOffline,active:scenePhase == .active)
+        }
+        .onChange(of: showsRecording,initial:true) { _, active in notices.recording = active }
+        .onChange(of: notices.inboxTap, initial: true) { _, _ in openInboxIfPossible() }
+        .onChange(of: canShowInbox) { _, ready in if ready { openInboxIfPossible() } }
+        .task(id: shouldMountHome) {
+            guard shouldMountHome else { return }
+            // Let the launch notification claim the first tab before constructing MKMapView.
+            await Task.yield()
+            guard !Task.isCancelled, shouldMountHome else { return }
+            homeMounted = true
+        }
+        .onChange(of: notices.link,initial:true) { _, _ in openNotificationIfPossible() }
+        .onChange(of: canOpenNotification) { _, ready in if ready { openNotificationIfPossible() } }
+        .onChange(of: chatRuntime.badge) { _, _ in notices.current?.changeHint() }
         .environment(\.hikingActivityCloudSync, hikingCloud)
         .environment(importInbox)
         .environment(\.destinationAPI, destinationAPI)
         .overlay {
-            if scenePhase != .active && (selectedTab == .messages || chatRuntime.activeRoom != nil) {
+            if scenePhase != .active && (selectedTab == .messages || chatRuntime.activeRoom != nil || !path.isEmpty) {
                 Color(uiColor: .systemBackground).ignoresSafeArea()
                     .overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary))
                     .accessibilityLabel("聊天内容已隐藏")
@@ -333,6 +364,7 @@ struct SupportMainCoordinatorView: View {
                 chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))
             }
             if scenePhase == .active, account != nil {
+                if notices.inboxTap != nil { chatRuntime.prepareForInbox() }
                 // A restored formal account may read unexpired local data while launch validation is offline.
                 await chatRuntime.start(localOnly: !cloudReady)
             } else if scenePhase == .background {
@@ -549,18 +581,20 @@ struct SupportMainCoordinatorView: View {
     private var tabContent: some View {
         TabView(selection: $selectedTab) {
             Tab(L10n.tr("home.title", fallback: "首页"), systemImage: "house", value: SupportRootTab.healthHome) {
-                HikingHomeView(
-                    recording: recordingSession,
-                    destinationAPI: destinationAPI,
-                    selectPublishedRoute: chooseRoute,
-                    openRecording: { showsRecording = true },
-                    session: session,
-                    cloudReady: cloudReady,
-                    onAccountEntryTap: { selectedTab = .settings },
-                    detailTransition: homeTransition,
-                    searching: $searchingHome,
-                    openDetail: { path.append(HomeRoute(item: $0, zoom: $1)) }
-                )
+                if homeMounted {
+                    HikingHomeView(
+                        recording: recordingSession,
+                        destinationAPI: destinationAPI,
+                        selectPublishedRoute: chooseRoute,
+                        openRecording: { showsRecording = true },
+                        session: session,
+                        cloudReady: cloudReady,
+                        onAccountEntryTap: { selectedTab = .settings },
+                        detailTransition: homeTransition,
+                        searching: $searchingHome,
+                        openDetail: { path.append(HomeRoute(item: $0, zoom: $1)) }
+                    )
+                }
             }
 
             Tab("徒步记录", systemImage: "figure.hiking", value: SupportRootTab.recording) {
@@ -570,11 +604,12 @@ struct SupportMainCoordinatorView: View {
             }
 
             Tab("消息", systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
-                HikingMessagesView(controls: inbox, planning: planningActions, signIn: handleAccountEntryTap)
+                HikingMessagesView(controls: inbox, planning: planningActions, signIn: handleAccountEntryTap,
+                                   validating: !isOffline && [.pending, .checking].contains(dependencies.lifecycle.authorization))
                     .toolbarVisibility(inbox.searching ? .hidden : .visible, for: .tabBar)
                     .id(session?.accountID)
             }
-            .badge(chatRuntime.badge > 0 ? Text(chatRuntime.badge > 99 ? "99+" : String(chatRuntime.badge)) : nil)
+            .badge(messageBadge > 0 ? Text(messageBadge > 99 ? "99+" : String(messageBadge)) : nil)
 
             if allowedToManage {
                 Tab("地点管理", systemImage: "map", value: SupportRootTab.management) {
@@ -592,6 +627,61 @@ struct SupportMainCoordinatorView: View {
                     .id(session?.accountID)
             }
         }
+    }
+
+    private var messageBadge: Int {
+        // Prioritize the complete HK-18K local projection after a confirmed read.
+        // A partial page cannot be used as the total for the whole account.
+        guard (chatRuntime.hasMoreThreads || chatRuntime.inboxNeedsRepair),
+              let service = notices.current, service.account == formalOwner, service.online,
+              !service.counters["counter_rev"].text.isEmpty else { return chatRuntime.badge }
+        return service.counters["chat_main"].integer
+    }
+
+    private var shouldMountHome: Bool {
+        !homeMounted && identityReady && scenePhase == .active &&
+            selectedTab == .healthHome && notices.inboxTap == nil
+    }
+
+    private var canShowInbox: Bool {
+        identityReady && chatRuntime.destinationAPI.accountID == formalOwner &&
+            !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
+            !pendingRecordingLink && !importInbox.active
+    }
+
+    private func openInboxIfPossible() {
+        guard canShowInbox, let tap = notices.inboxTap else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            chatRuntime.prepareForInbox()
+            inbox = ChatInboxControls()
+            selectedTab = .messages
+            path = NavigationPath()
+            // Plain NavigationLink destinations are not represented in path.
+            // Reset those as well, retaining the account-scoped ChatRuntime above.
+            navigationRoot = tap
+            notices.consumeInboxTap()
+        }
+    }
+
+    private var canOpenNotification: Bool {
+        scenePhase == .active && formalOwner != nil && boundOwner == activityOwner &&
+            !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet && identityReady &&
+            !importInbox.active && chatRuntime.destinationAPI.accountID == formalOwner
+    }
+
+    private func openNotificationIfPossible() {
+        guard canOpenNotification, let link = notices.link, notices.current?.account == formalOwner else { return }
+        notices.link = nil
+        if link.kind == "chat", !link.anchor.isEmpty {
+            notices.focus = link
+            if notices.visibleRoom == link.target { return }
+        } else { notices.focus = nil }
+        inbox.searching = false
+        inbox.category = "all"
+        selectedTab = .messages
+        path = NavigationPath([link])
     }
 
     private struct HomeRoute: Hashable {

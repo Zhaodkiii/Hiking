@@ -10,9 +10,11 @@ from notification_center.business_scenes import SCENE_CATALOG
 class TravelDiaryBoundaryTests(SimpleTestCase):
     def test_files_are_owner_only_and_deleted_files_are_hidden(self):
         user = SimpleNamespace(id=1, is_authenticated=True)
-        own = SimpleNamespace(user_id=1, is_deleted=False)
-        other = SimpleNamespace(user_id=2, is_deleted=False)
-        deleted = SimpleNamespace(user_id=1, is_deleted=True)
+        own = SimpleNamespace(user_id=1, is_deleted=False, storage_type="hiking_oss", object_key="tracks/route")
+        other = SimpleNamespace(user_id=2, is_deleted=False, storage_type="hiking_oss", object_key="tracks/route")
+        deleted = SimpleNamespace(user_id=1, is_deleted=True, storage_type="hiking_oss", object_key="tracks/route")
+        avatar = SimpleNamespace(user_id=1, is_deleted=False, storage_type="hiking_oss", object_key="profiles/avatars/1")
+        self.assertFalse(user_can_access_file(user, avatar))
         self.assertTrue(user_can_access_file(user, own))
         self.assertFalse(user_can_access_file(user, other))
         self.assertFalse(user_can_access_file(user, deleted))
@@ -22,7 +24,9 @@ class TravelDiaryBoundaryTests(SimpleTestCase):
             with self.subTest(path=path), self.assertRaises(Resolver404):
                 resolve(path)
         resolve('/api/admin/v1/users/')
-        resolve('/api/v1/ai/config/bootstrap/')
+        with self.assertRaises(Resolver404):
+            resolve('/api/v1/ai/config/bootstrap/')
+        resolve('/api/v1/notifications/diagnostics/')
         resolve('/api/v1/files/register/')
         resolve('/api/v1/oss/sts/credentials/')
 

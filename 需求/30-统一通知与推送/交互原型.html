@@ -1,36 +1,82 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HK-30 · 消息与通知联动演示</title><style>
 *{box-sizing:border-box}body{margin:0;background:#eef2ef;color:#192b28;font:16px/1.55 -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:1080px;margin:36px auto;padding:0 26px}header,nav,.line,button.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin-bottom:24px}small,p,.muted{color:#596b69}a{color:#0d6354}h1{font-size:clamp(24px,4vw,35px);letter-spacing:-.5px;margin:5px 0}h2{font-size:19px;margin:0 0 12px}article{display:grid;grid-template-columns:minmax(300px,392px) 1fr;gap:5vw;align-items:start}section{background:white;border-radius:22px;padding:22px;margin-bottom:16px}button,select{cursor:pointer;background:#fff;font:inherit;border:0;color:#0069c7;padding:10px 13px;border-radius:16px;min-height:44px}button:hover{background:#edf5fd}button:focus-visible{outline:3px solid #099}button:disabled{cursor:default;color:#8b9697}.phone{background:#fff;min-height:675px;border-radius:42px;border:7px solid #1c292a;overflow:hidden;color:#111;box-shadow:0 19px 48px #18393518;display:flex;flex-direction:column}.phone nav{padding:8px 12px}.status{font-weight:600;font-size:14px;padding:15px 23px 0}.phone nav button{min-width:65px;padding:6px}.row{width:100%;text-align:left;border-radius:0;padding:14px 15px;border-bottom:1px solid #e8e8ec;color:#1b1b1e}.row b{font-size:16px;font-weight:580}.row i{font-style:normal;display:grid;place-items:center;width:44px;height:44px;background:#e3f1ec;color:#176351;border-radius:14px;flex-shrink:0;font-weight:600}.row:nth-child(2n) i{background:#e4effc;color:#285a9d}.row span{flex:1}.row small{display:block;font-size:13px}.badge{display:inline-block;background:#f13545;color:white;font-size:13px;font-weight:600;border-radius:20px;padding:1px 6px;min-width:21px;text-align:center}.phone footer{margin:auto 14px 14px;padding:4px;background:#f5f5f7;border-radius:32px}.phone footer button{font-size:14px;padding:9px;border-radius:26px;flex:1;background:transparent;color:#24292a}.phone button[aria-pressed=true]{background:#e5e8eb;color:#0061b5;font-weight:600}.body{padding:20px}.tip{background:#f0f4f8;padding:9px 15px;font-size:13px;color:#435669}.nums{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.nums div{background:#eff5f1;text-align:center;border-radius:14px;padding:12px 2px}.nums b{display:block;font-size:25px}.nums small{font-size:12px}.line{padding:10px 0;border-bottom:1px solid #ecefeb}.line:last-child{border:0}.line strong{color:#0f6a51}input{accent-color:#168264;width:21px;height:21px}select{background:#edf2f0;color:#23564b;font-size:15px}p{font-size:14px;margin-bottom:0}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.actions button{background:#125c4c;color:white}.actions button:disabled{opacity:.4}.actions button:last-child{background:#e8f3ee;color:#114e43}#trace{font-size:14px}.sub{font-size:12px;letter-spacing:.1em;color:#176351;font-weight:650}.note{padding:14px;background:#f5f6f7;border-radius:12px} @media(max-width:780px){article{grid-template-columns:1fr}main{margin:16px auto;padding:0 12px}.phone{max-width:400px;width:100%;margin:auto}section{padding:16px}header{flex-wrap:wrap}.phone{min-height:620px}}
+#openPanel{padding-top:8px}#openPanel button,#banner{background:#e7f2ee;color:#155948;font-weight:550;width:100%}#openPanel button{margin-top:8px}#banner{width:calc(100% - 24px);margin:0 12px 8px;text-align:left;font-size:15px}.phone:focus{outline:none}.phone:focus-visible{outline:3px solid #087e70}#page{overflow-y:auto}#title{overflow-wrap:anywhere}select{max-width:65%}.phone{scroll-margin:8px} @media(min-width:781px) and (min-height:720px){.phone{position:sticky;top:14px;max-height:calc(100vh - 28px)}} @media(max-width:370px){article{grid-template-columns:minmax(0,1fr)}.line{flex-wrap:wrap}.phone footer{margin:8px}.phone footer button{padding:7px}}
 </style><main><header><div><div class="sub">HIKING　 /　 HK-30　 /　 交互样例</div><h1>一个数字，四种状态</h1><small>依次打开两支已结束的队伍，再查看行程和待办。</small></div><a href="index.html">返回需求文档</a></header>
-<article><div class="phone"><div class="status line">9:41 <span>徒步　 ·　演示</span></div><nav><button id="back">设置</button><b id="title">消息</b><button id="right">通知</button></nav><div id="page"></div><footer id="tabs"></footer></div>
+<article><div class="phone" id="phone" tabindex="-1" aria-label="手机交互区"><div class="status line">9:41 <span>徒步　 ·　演示</span></div><nav><button id="back">设置</button><b id="title">消息</b><button id="right">通知</button></nav><button hidden id="banner">徒步　·　你有一条新消息　›</button><div id="page"></div><footer id="tabs"></footer></div>
 <div><section><h2>未读与待办</h2><div id="counts" class="nums" aria-live="polite"></div><p id="summary"></p></section>
-<section><h2>模拟一条新私聊</h2><label class="line">系统通知权限<select id="auth"><option>允许</option><option>拒绝</option></select></label><label class="line">当前时间<select id="time"><option>23:00</option><option>08:00</option><option>21:59</option><option>22:00</option></select></label><label class="line">免打扰 22:00–08:00<input type="checkbox" id="quiet"></label><label class="line">本机已在前台接管<input type="checkbox" id="claim"></label><div class="actions"><button id="send">模拟收到消息</button><button id="reset">恢复初始状态</button></div><p>所有交互在本页完成。只使用虚构数据，未连接设备或发送推送。</p></section>
+<section><h2>模拟收到聊天通知</h2><label class="line">消息类型<select id="kind"><option value="d">私聊</option><option value="t">队伍</option><option value="l">地点 · 已订阅</option></select></label><label class="line">系统通知权限<select id="auth"><option>允许</option><option>拒绝</option></select></label><label class="line">当前时间<select id="time"><option>23:00</option><option>08:00</option><option>21:59</option><option>22:00</option></select></label><label class="line">免打扰 22:00–08:00<input type="checkbox" id="quiet"></label><label class="line">本机已在前台接管<input type="checkbox" id="claim"></label><div class="actions"><button id="send">模拟收到消息</button><button id="reset">恢复初始状态</button></div><div id="openPanel" hidden><label class="line">点按时的状态<select id="session"><option value="online">当前账号已登录</option><option value="offline">已登录 · 已断网</option><option value="revoked">登录明确失效</option></select></label><button id="tap">点按系统通知</button></div><p>点按通知只打开当前账号的消息列表。手动选中会话，阅读后才更新未读。演示仅使用虚构数据，不连接设备或推送服务。</p></section>
 <section><h2>管理后台　·　单笔追踪</h2><div id="trace" aria-live="polite"></div><p>设置仅影响下一条消息。模拟供应商接受后，用户实际是否看到仍需独立证据。</p></section></div></article></main>
 <script>
 const $=id=>document.getElementById(id),badge=n=>n?'<em class="badge">'+(n>99?'99+':n)+'</em>':''
-let state,view,detail,last
-function reset(){state={a:4,b:4,d:0,r:3,n:2,p:1};view='home';last=null;$('quiet').checked=$('claim').checked=false;$('auth').selectedIndex=$('time').selectedIndex=0;render()}
-const items={a:['武','武功山周末队','活动已结束 · 仅可回看'],b:['天','天目山轻徒步','活动已结束 · 仅可回看'],d:['林','林野','有新的私聊消息'],r:['新','陌生人消息','回复后可继续对话'],n:['行','行程通知','集合安排有更新'],p:['邀','同行邀请','等待你处理']}
+let state,view,detail,last,rooms,offline
+const scenes={d:'E07 · 私聊已发布',t:'E09 · 队伍消息已发布',l:'E10 · 地点消息已发布'}
+function reset(){state={a:4,b:4,d:0,t:0,l:0,r:3,n:2,p:1};view='home';last=null;detail=null;rooms=[];offline=false;$('kind').selectedIndex=$('session').selectedIndex=0;$('quiet').checked=$('claim').checked=false;$('auth').selectedIndex=$('time').selectedIndex=0;render()}
+const items={a:['武','武功山周末队','活动已结束 · 仅可回看'],b:['天','天目山轻徒步','活动已结束 · 仅可回看'],d:['林','林野','私聊消息'],t:['云','云岭周末队','队伍消息'],l:['湖','湖畔聊天室','已订阅地点'],r:['新','陌生人消息','回复后可继续对话'],n:['行','行程通知','集合安排有更新'],p:['邀','同行邀请','等待你处理']}
 function row(k){const [a,b,c]=items[k];return '<button class="row" data-item="'+k+'"><i>'+a+'</i><span><b>'+b+'</b><small>'+c+'</small></span>'+badge(state[k])+'<small>›</small></button>'}
 function go(k){view=k;render()}
 function render(){
- const m=state.a+state.b+state.d
+ const expired=view==='expired'
+ const m=expired?0:state.a+state.b+state.d+state.t+state.l
+ const canOpen=last&&!last.opened&&state[last.key]&&(last.out||last.foreground)
+ $('openPanel').hidden=!canOpen
+ $('banner').hidden=!(canOpen&&last.foreground)
+ $('tap').textContent=last?.foreground?'点按前台横幅':'点按系统通知'
+ $('back').disabled=$('send').disabled=expired
+ $('tabs').hidden=expired
+ $('tabs').style.display=expired?'none':'flex'
+ if(expired){
+  $('counts').replaceChildren()
+  $('summary').textContent='登录已失效，已清除本机账号内容。'
+  $('title').textContent='登录'
+  $('back').textContent=$('right').textContent=''
+  $('right').disabled=true
+  $('page').innerHTML='<div class="body"><div class="note">登录已失效，请重新登录。</div><button id="restart">恢复演示</button></div>'
+  $('tabs').replaceChildren()
+  $('restart').onclick=reset
+  $('trace').textContent='登录失效，已清退。'
+  return
+ }
  $('counts').innerHTML=[['主列表 M',m],['请求 R',state.r],['服务 N',state.n],['待办 P',state.p]].map(([s,n])=>'<div><b>'+n+'</b><small>'+s+'</small></div>').join('')
  $('summary').textContent='消息 Tab '+m+' · 桌面角标'+($('auth').selectedIndex?'权限关闭':'目标 '+m)+'。静音群 9 条不计入主列表。'
  $('title').textContent=view==='item'?items[detail][1]:({home:'消息',settings:'消息通知',center:'通知中心'})[view]
  $('back').textContent=view==='home'?'设置':'‹ 返回';$('back').onclick=()=>go(view==='home'?'settings':'home')
  $('right').textContent=view==='center'?'全读':'通知';$('right').disabled=view==='center'&&!state.n;$('right').onclick=()=>{if(view==='center'){state.n=0;render()}else go('center')}
  let html=''
- if(view==='home')html=(state.d?['d','a','b','n','p','r']:['a','b','n','p','r']).map(row).join('')+'<div class="tip">已静音 · 山野交流　9 条未读</div>'
+ if(view==='home')html=(offline?'<div class="tip">当前离线，显示本机消息列表</div>':'')+[...rooms,'a','b','n','p','r'].map(row).join('')+'<div class="tip">已静音 · 山野交流　9 条未读</div>'
  if(view==='center')html='<div class="tip">今天 · 服务通知</div>'+row('n')+'<div class="body">全部已读只会清除当前服务分组的未读。同行邀请仍待处理。</div>'
  if(view==='settings')html='<div class="body"><div class="line">系统通知 <span>'+$('auth').value+'</span></div><label class="line">免打扰时段<input id="silent" type="checkbox" '+($('quiet').checked?'checked':'')+'></label><p>22:00 至次日 08:00 · 上海</p><div class="line">锁屏预览 <span>隐藏详情</span></div><div class="line">陌生人 <span>仅站内</span></div><div class="line">路线推荐 <span>未订阅</span></div></div>'
- if(view==='item')html='<div class="body"><div class="note">'+items[detail][2]+'</div><p>'+({a:'已读到最后一条，历史消息仍可查看。',b:'已读到最后一条，历史消息仍可查看。',d:'消息已显示，阅读水位已更新。',r:'仅更新陌生人分区。',n:'已查看行程更新，待办数量保持不变。',p:'本页只展示邀请摘要。查看不会自动接受或拒绝。'})[detail]+'</p><button data-go="home">返回消息列表</button></div>'
+ if(view==='item')html='<div class="body"><div class="note">'+items[detail][2]+'</div><p>'+({a:'已读到最后一条，历史消息仍可查看。',b:'已读到最后一条，历史消息仍可查看。',[detail]:state[detail]?'<button data-item="'+detail+'">查看 '+state[detail]+' 条新消息</button>':offline?'消息已显示，联网后同步已读。':'消息已显示，阅读水位已更新。',r:'仅更新陌生人分区。',n:'已查看行程更新，待办数量保持不变。',p:'本页只展示邀请摘要。查看不会自动接受或拒绝。'})[detail]+'</p><button data-go="home">返回消息列表</button></div>'
  $('page').innerHTML=html
  if($('silent'))$('silent').onchange=e=>{$('quiet').checked=e.target.checked;render()}
  $('tabs').innerHTML=['home','center','settings'].map((k,i)=>'<button aria-pressed="'+(view===k)+'" data-go="'+k+'">'+['消息 '+badge(m),'通知中心','设置'][i]+'</button>').join('')
- $('trace').innerHTML=last?['事实|E07 · 私聊已发布','策略|'+last.reason,'APNs|'+last.apns,'系统展示|'+(last.out?'未知':'未请求'),'业务已读|'+(state.d?'未读':'已读')].map(x=>'<div class="line">'+x.split('|')[0]+'<strong>'+x.split('|')[1]+'</strong></div>').join(''):'<div class="note">等待模拟事件</div>'
+ $('trace').innerHTML=last?['事实|'+scenes[last.key],'策略|'+last.reason,'APNs|'+last.apns,'系统展示|'+(last.out?'未知':'未请求'),'点按结果|'+(last.opened?'消息列表':canOpen?'等待点按':'无待点提醒'),'业务已读|'+(state[last.key]?'未读':offline?'本机已读 · 待同步':'已读')].map(x=>'<div class="line">'+x.split('|')[0]+'<strong>'+x.split('|')[1]+'</strong></div>').join(''):'<div class="note">等待模拟事件</div>'
 }
 document.addEventListener('click',e=>{let b=e.target.closest('[data-go],[data-item]');if(!b)return;if(b.dataset.go)go(b.dataset.go);else{detail=b.dataset.item;if(detail!=='p')state[detail]=0;go('item')}})
-$('send').onclick=()=>{let h=parseInt($('time').value),reason=$('quiet').checked&&(h>=22||h<8)?'免打扰 · 仅站内':$('auth').selectedIndex?'系统拒绝':$('claim').checked?'前台已接管':'允许投递',out=reason==='允许投递';state.d++;last={reason,out,apns:out?'模拟 200 · 已接受':'已抑制'};go('home')}
+$('send').onclick=()=>{
+ const key=$('kind').value,h=parseInt($('time').value)
+ const quiet=$('quiet').checked&&(h>=22||h<8)
+ const same=$('claim').checked&&view==='item'&&detail===key
+ const foreground=!quiet&&!same&&$('claim').checked
+ const reason=quiet?'免打扰 · 仅站内':same?'当前会话 · 不弹横幅':foreground?'前台已接管':$('auth').selectedIndex?'系统拒绝':'允许投递'
+ const out=reason==='允许投递'
+ rooms=[key,...rooms.filter(k=>k!==key)]
+ state[key]++
+ last={key,reason,out,foreground,opened:false,apns:out?'模拟 200 · 已接受':'已抑制'}
+ render()
+}
+$('tap').onclick=$('banner').onclick=()=>{
+ if(!last||$('openPanel').hidden)return
+ if($('session').value==='revoked'){
+  last=null;rooms=[];detail=null;state={};go('expired')
+ }else{
+  offline=$('session').value==='offline'
+  last.opened=true
+  detail=null
+  go('home')
+ }
+ $('phone').focus({preventScroll:true})
+ $('phone').scrollIntoView({block:'nearest'})
+}
 for(let k of ['auth','quiet'])$(k).onchange=render
 $('reset').onclick=reset;reset()
 </script></html>

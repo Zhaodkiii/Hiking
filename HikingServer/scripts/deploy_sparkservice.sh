@@ -28,10 +28,10 @@ UPLOAD_DIR="$REMOTE_BASE/uploads"
 REMOTE_BIN="$REMOTE_BASE/bin"
 # 远程执行的部署脚本路径
 REMOTE_DEPLOY="$REMOTE_BIN/deploy_remote.sh"
-# 本地环境变量文件；每次发布会同步到服务器 $REMOTE_BASE/.deploy.env
-DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-$SRC_DIR/.env}"
-# 是否同步本地 .env 到服务器 .deploy.env（1=启用，0=关闭）
-SYNC_DEPLOY_ENV="${SYNC_DEPLOY_ENV:-1}"
+# The local .env holds development-only sandbox and device encryption settings.
+# A deployment can opt in with an explicit, independent production environment file.
+DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-}"
+SYNC_DEPLOY_ENV="${SYNC_DEPLOY_ENV:-0}"
 # 服务器 Docker Compose 使用的环境变量文件
 REMOTE_DEPLOY_ENV="$REMOTE_BASE/.deploy.env"
 # PyPI 镜像源（阿里云 HTTPS，避免新版 pip 拒绝不可信 HTTP 源）
@@ -61,6 +61,9 @@ EXCLUDES=(
   --exclude ".env.*"
   --exclude "数据库备份"
   --exclude "apns_keys"
+  --exclude "*.p8"
+  --exclude ".deploy.env"
+  --exclude "secrets"
   --exclude "*.sql"
   --exclude "*.sql.gz"
   --exclude "*.sqlite3"
@@ -98,6 +101,10 @@ command -v scp >/dev/null || { echo "scp not found" >&2; exit 2; }
 [[ -d "$SRC_DIR" ]] || { echo "SRC_DIR not found: $SRC_DIR" >&2; exit 2; }
 # 检查本地环境变量文件是否存在
 if [[ "$SYNC_DEPLOY_ENV" == "1" ]]; then
+  if [[ "$DEPLOY_ENV_FILE" -ef "$SRC_DIR/.env" ]]; then
+    echo "Refusing to publish local development credentials" >&2
+    exit 2
+  fi
   [[ -f "$DEPLOY_ENV_FILE" ]] || { echo "DEPLOY_ENV_FILE not found: $DEPLOY_ENV_FILE" >&2; exit 2; }
 fi
 # 检查服务器模板脚本目录是否存在
@@ -201,7 +208,7 @@ ssh "$REMOTE_HOST" "mkdir -p '$UPLOAD_DIR' '$REMOTE_BIN' '$REMOTE_BASE/shared/lo
 # 同步 Docker Compose 服务器模板，但不覆盖生产 .deploy.env，也不上传运行数据。
 if command -v rsync >/dev/null 2>&1; then
   rsync -az \
-    --exclude ".deploy.env" \
+    --exclude "*.p8" --exclude "secrets" --exclude ".deploy.env" \
     --exclude "releases" \
     --exclude "uploads" \
     --exclude "shared" \
@@ -217,7 +224,7 @@ ssh "$REMOTE_HOST" "find '$REMOTE_BIN' '$REMOTE_BASE/docker' -type f -name '*.sh
 
 # ========== 5.1 同步生产环境变量 ==========
 # 服务器 Docker Compose 使用 $REMOTE_BASE/.deploy.env。
-# 每次发布都用本地 SparkService/.env 覆盖服务器 .deploy.env，确保最新配置随发布生效。
+# 同步仅限显式指定的独立部署配置。
 if [[ "$SYNC_DEPLOY_ENV" == "1" ]]; then
   echo "==> 同步环境变量：$DEPLOY_ENV_FILE -> $REMOTE_HOST:$REMOTE_DEPLOY_ENV"
   REMOTE_ENV_TMP="$UPLOAD_DIR/.deploy.env.${TS}.tmp"

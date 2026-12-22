@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum ChatInboxDestination: Hashable { case contacts, discovery, requests, notices, outings }
+enum ChatInboxDestination: Hashable { case contacts, discovery, requests, notices, outings, center }
 
 @MainActor @Observable
 final class ChatInboxControls {
@@ -41,6 +41,7 @@ struct ChatInboxMenu: View {
                 Label(count == 0 ? "陌生人消息" : "陌生人消息（\(count)）", systemImage: "tray")
             }
             Divider()
+            NavigationLink(value: ChatInboxDestination.center) { Label("通知中心", systemImage:"bell.badge") }
             NavigationLink(value: ChatInboxDestination.notices) { Label("行程通知", systemImage: "bell") }
             NavigationLink(value: ChatInboxDestination.outings) { Label("同行邀请", systemImage: "person.2.fill") }
         } label: {
@@ -58,12 +59,14 @@ struct HikingMessagesView: View {
     let controls: ChatInboxControls
     let planning: HikingPlanningActions
     let signIn: () -> Void
+    var validating = false
 
     var body: some View {
         Group {
             if let api = planning.api, let account = api.accountID {
                 if runtime.disabled {
                     List {
+                        NavigationLink("通知中心") { NoticeCenterView() }
                         NavigationLink("同行邀请") { OutingInboxView(api: api) }
                         NavigationLink("隐私与举报") { ChatPrivacySettings() }
                         NavigationLink("行程通知") {
@@ -78,7 +81,7 @@ struct HikingMessagesView: View {
                         }
                     }
                 } else {
-                    ChatInboxList(controls: controls)
+                    ChatInboxList(controls: controls, validating: validating)
                         .id(account)
                 }
             } else {
@@ -104,8 +107,9 @@ private struct InboxEntry: Identifiable {
     var service: ChatServiceItem?
 }
 
-private struct ChatInboxList: View {
+struct ChatInboxList: View {
     let controls: ChatInboxControls
+    var validating = false
     @Environment(ChatRuntime.self) private var runtime
     @State private var refreshing = false
     @State private var first = true
@@ -126,6 +130,16 @@ private struct ChatInboxList: View {
             return InboxEntry(id: thread.id, timestamp: ChatDate.parse(thread.latestAt) ?? .distantPast, thread: thread)
         }
         if !controls.searching && controls.category == "all" {
+            if let service = NoticeHub.shared.current, service.account == runtime.destinationAPI.accountID {
+                let unread = max(0, service.counters["service_unread"].integer - (runtime.services?.plan?.unread ?? 0))
+                let latest = service.notices.first { !$0.scene.hasPrefix("plan.") && !$0.scene.hasPrefix("outing.") }
+                if unread > 0 || latest != nil {
+                    let stamp = latest?.date ?? service.verified ?? Date()
+                    result.append(InboxEntry(id:"service:center",timestamp:stamp,service:
+                        ChatServiceItem(kind:"center",title:"通知中心",preview:latest?.summary ?? "查看服务通知",
+                                        latestAt:stamp.ISO8601Format(),unread:unread)))
+                }
+            }
             for item in [runtime.services?.plan, runtime.services?.outing].compactMap({ $0 }) {
                 result.append(InboxEntry(id: "service:" + item.kind, timestamp: ChatDate.parse(item.latestAt) ?? .distantPast, service: item))
             }
@@ -171,7 +185,14 @@ private struct ChatInboxList: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                if runtime.offline && !entries.isEmpty {
+                if let service = NoticeHub.shared.current, let failure = service.failedAction {
+                    NoticeActionProblem(service:service,failure:failure)
+                }
+                if let service = NoticeHub.shared.current, service.failed && !runtime.offline {
+                    Button("部分通知暂不可用 · 重试") { Task { await service.refresh(force:true) } }
+                        .font(.footnote).frame(minHeight:44)
+                }
+                if runtime.offline && !validating && !entries.isEmpty {
                     Label(controls.searching ? "仅搜索本机已加载会话" : "当前离线，仅显示本机已有消息", systemImage: "wifi.slash")
                         .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
                 }
@@ -194,7 +215,7 @@ private struct ChatInboxList: View {
                 .task { await team.run() }
         }
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await refresh() }
+        .refreshable { await refresh(); await NoticeHub.shared.current?.refresh(force:true) }
         .task { await refresh(ifStale: true) }
     }
 
@@ -216,7 +237,7 @@ private struct ChatInboxList: View {
         if controls.searching && controls.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             ContentUnavailableView("搜索会话", systemImage: "magnifyingglass",
                                    description: Text("按会话名、最近消息或草稿搜索"))
-        } else if first || refreshing || paging {
+        } else if first || refreshing || paging || validating && !controls.searching && controls.category == "all" {
             ProgressView(runtime.inboxNeedsRepair ? "正在核对会话…" : "正在加载消息…")
         } else if let issue, !runtime.offline {
             ContentUnavailableView {
@@ -313,10 +334,10 @@ private struct ServiceRow: View {
     let item: ChatServiceItem
     private var plan: Bool { item.kind == "plan" }
     var body: some View {
-        NavigationLink(value: plan ? ChatInboxDestination.notices : .outings) {
+        NavigationLink(value: item.kind == "center" ? ChatInboxDestination.center : plan ? .notices : .outings) {
             HStack(spacing: 12) {
-                Image(systemName: plan ? "bell.fill" : "person.2.fill").font(.title2).foregroundStyle(.white)
-                    .frame(width: 50, height: 50).background((plan ? Color.blue : .orange).gradient, in: Circle())
+                Image(systemName: item.kind == "center" ? "bell.badge.fill" : plan ? "calendar" : "person.2.fill").font(.title2).foregroundStyle(.white)
+                    .frame(width: 50, height: 50).background((item.kind == "center" ? Color.teal : plan ? Color.blue : .orange).gradient, in: Circle())
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(item.title).font(.headline)
@@ -330,7 +351,7 @@ private struct ServiceRow: View {
                     }
                 }
             }.frame(minHeight: 58)
-        }.accessibilityIdentifier(plan ? "messages.planNotices" : "messages.outings")
+        }.accessibilityIdentifier(item.kind == "center" ? "messages.center" : plan ? "messages.planNotices" : "messages.outings")
     }
 }
 

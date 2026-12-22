@@ -25,7 +25,7 @@ class DeactivationServiceTests(TestCase):
         self.profile = AccountProfile.objects.create(user=self.user)
         SocialIdentity.objects.create(user=self.user, provider=SocialIdentity.Provider.APPLE, provider_uid="apple-sub", bundle_id="com.spark")
         SocialIdentity.objects.create(user=self.user, provider=SocialIdentity.Provider.PHONE, provider_uid="+8613800000000", bundle_id="com.spark")
-        TrustedDevice.objects.create(user=self.user, bundle_id="com.spark", device_id="device-1", push_token="push", device_name="phone")
+        TrustedDevice.objects.create(user=self.user, bundle_id="com.spark", device_id="device-1", device_name="phone")
         EmailOTP.objects.create(
             otp_id="email-otp",
             email=self.user.email,

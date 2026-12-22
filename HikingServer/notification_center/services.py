@@ -1,38 +1,32 @@
 from __future__ import annotations
 
 import json
-import math
 import logging
+import math
 import time as time_module
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.contrib.auth import get_user_model
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.template.loader import render_to_string
 from django.db import transaction
 from django.db.models import Count, Q
+from django.template.loader import render_to_string
 from django.utils import timezone
 
-from accounts.infrastructure.apns_provider import APNsProvider
 from accounts.infrastructure.email_provider import EmailProvider
 from accounts.infrastructure.sms_provider import AliyunSMSProvider
-from accounts.models import AccountDeviceSession, PhoneOTP, SocialIdentity, TrustedDevice
-from accounts.services.device_session_service import DeviceSessionService
+from accounts.models import AccountDeviceSession, PhoneOTP, SocialIdentity
 from accounts.services.phone_number_service import PhoneNumberService
 from notification_center.models import (
-    AudienceDefinition,
-    AudienceSnapshot,
     ChannelDelivery,
     ContactEndpoint,
     DeliveryAttempt,
     NotificationBusinessScene,
-    NotificationAuditLog,
     NotificationCampaign,
     NotificationIntent,
     NotificationMessage,
@@ -42,13 +36,19 @@ from notification_center.models import (
     NotificationSuppression,
     NotificationTemplate,
     NotificationTemplateVersion,
-    ProviderEvent,
     NotificationTopic,
+    ProviderEvent,
 )
-from notification_center.security import decrypt_sensitive, encrypt_sensitive, keyed_hmac
+from notification_center.security import (
+    decrypt_sensitive,
+    encrypt_sensitive,
+    keyed_hmac,
+)
 
 try:
-    from notification_center.business_scenes import MEMBERSHIP_USER_NOTIFICATION_SUPPRESSED_SCENES
+    from notification_center.business_scenes import (
+        MEMBERSHIP_USER_NOTIFICATION_SUPPRESSED_SCENES,
+    )
 except ImportError:  # pragma: no cover
     MEMBERSHIP_USER_NOTIFICATION_SUPPRESSED_SCENES = frozenset()
 
@@ -578,18 +578,15 @@ class NotificationCenterService:
 
     @staticmethod
     def _q_user_has_apns_notification_allowed() -> Q:
-        return Q(
-            device_sessions__status=AccountDeviceSession.Status.ACTIVE,
-            device_sessions__trusted_device__notifications_enabled=True,
-        )
+        return Q(endpoint__session__status="active", endpoint__active=True,
+                 endpoint__permission__in=("authorized","provisional","ephemeral"),
+                 endpoint__environment=settings.PUSH_ENVIRONMENT, endpoint__disabled=False,
+                 endpoint__lease_until__gt=timezone.now())
 
     @staticmethod
     def _q_user_has_push_capable_apns() -> Q:
-        return Q(
-            device_sessions__status=AccountDeviceSession.Status.ACTIVE,
-            device_sessions__trusted_device__notifications_enabled=True,
-            device_sessions__trusted_device__push_token__isnull=False,
-        ) & ~Q(device_sessions__trusted_device__push_token="")
+        from push_mobile.bridge import endpoints
+        return Q(pk__in=endpoints().values("user_id"))
 
     @staticmethod
     def _q_user_has_email_channel() -> Q:
@@ -681,23 +678,11 @@ class NotificationCenterService:
             for identity in NotificationCenterService._phone_identity_queryset().filter(user_id__in=user_ids)
         }
         stats_map: dict[int, dict[str, int]] = {}
-        active_sessions = (
-            AccountDeviceSession.objects.filter(
-                user_id__in=user_ids,
-                status=AccountDeviceSession.Status.ACTIVE,
-            )
-            .select_related("trusted_device")
-        )
-        for session in active_sessions:
-            device = session.trusted_device
-            if device is None:
-                continue
-            has_push = bool((device.push_token or "").strip())
-            stats_map[session.user_id] = {
-                "total_devices": 1,
-                "notifications_enabled_devices": 1 if device.notifications_enabled else 0,
-                "enabled_push_devices": 1 if device.notifications_enabled and has_push else 0,
-            }
+        from push_mobile.bridge import endpoints
+        for uid in user_ids:
+            total = AccountDeviceSession.objects.filter(user_id=uid,status="active").count()
+            capable = endpoints(uid).count()
+            stats_map[uid] = dict(total_devices=total,notifications_enabled_devices=capable,enabled_push_devices=capable)
 
         items = []
         for user in rows:
@@ -1175,200 +1160,6 @@ class NotificationCenterService:
         )
 
     @staticmethod
-    def _send_apns(
-        *,
-        campaign_id: int | None,
-        user: User,
-        title: str,
-        body: str,
-        payload: dict,
-        created_by_id: int | None,
-        request_id: str,
-        topic_key: str = "",
-    ) -> NotificationMessage:
-        existing = NotificationCenterService._existing_message(
-            campaign_id=campaign_id,
-            recipient_key=str(user.id),
-            channel=NotificationMessage.Channel.APNS,
-            request_id=request_id,
-        )
-        if existing is not None:
-            return existing
-        active_device = DeviceSessionService.apns_trusted_device_for_user(user=user)
-        devices = [active_device] if active_device else []
-        details: list[dict[str, Any]] = []
-        success_count = 0
-        failure_count = 0
-        topic = (payload.get("apns_topic") or "").strip() if isinstance(payload, dict) else ""
-        provider_message_id = ""
-
-        if not devices:
-            message = NotificationMessage.objects.create(
-                campaign_id=campaign_id,
-                user_id=user.id,
-                recipient_type=NotificationMessage.RecipientType.USER,
-                recipient_key=str(user.id),
-                channel=NotificationMessage.Channel.APNS,
-                status=NotificationMessage.Status.SKIPPED,
-                title=title or "",
-                body=body or "",
-                payload=payload,
-                delivery_details=[],
-                target_count=0,
-                success_count=0,
-                failure_count=0,
-                apns_topic=topic,
-                error_message="no_push_enabled_device",
-                created_by_id=created_by_id,
-                request_id=request_id or "",
-                sent_at=timezone.now(),
-            )
-            NotificationCenterService._record_message_event(
-                message=message,
-                channel=NotificationMessage.Channel.APNS,
-                provider="apns",
-                result=_SendResult(
-                    accepted=False,
-                    delivered=False,
-                    unknown=False,
-                    skipped=True,
-                    reason="no_push_enabled_device",
-                    provider_message_id="",
-                    provider_request_id=request_id,
-                    provider_status="skipped",
-                ),
-                details=[],
-            )
-            return message
-
-        endpoint = NotificationCenterService._ensure_endpoint(
-            user=user,
-            channel=ContactEndpoint.Channel.APNS,
-            address=active_device.push_token if active_device else "",
-            metadata={
-                "bundle_id": getattr(active_device, "bundle_id", "") if active_device else "",
-                "device_id": getattr(active_device, "device_id", "") if active_device else "",
-                "request_id": request_id,
-            },
-        ) if active_device and active_device.push_token else None
-        suppression_reason = NotificationCenterService._suppression_reason(
-            user=user,
-            channel=NotificationPreference.Channel.APNS,
-            topic_key=topic_key,
-            endpoint_hmac=endpoint.address_hmac if endpoint else "",
-        )
-        if suppression_reason:
-            message = NotificationMessage.objects.create(
-                campaign_id=campaign_id,
-                user_id=user.id,
-                recipient_type=NotificationMessage.RecipientType.USER,
-                recipient_key=str(user.id),
-                channel=NotificationMessage.Channel.APNS,
-                status=NotificationMessage.Status.SKIPPED,
-                title=title or "",
-                body=body or "",
-                payload=payload,
-                delivery_details=[],
-                target_count=0,
-                success_count=0,
-                failure_count=0,
-                apns_topic=topic,
-                error_message=suppression_reason,
-                created_by_id=created_by_id,
-                request_id=request_id or "",
-                sent_at=timezone.now(),
-            )
-            return NotificationCenterService._record_message_event(
-                message=message,
-                channel=NotificationMessage.Channel.APNS,
-                provider="apns",
-                result=_SendResult(False, False, False, True, suppression_reason, "", provider_request_id=request_id, provider_status="suppressed"),
-                endpoint=endpoint,
-                details=[],
-            )
-
-        for dev in devices:
-            ok, reason, apns_id = APNsProvider.send(
-                device_token=(dev.push_token or "").strip(),
-                title=title,
-                body=body,
-                payload=payload,
-                topic=topic or (dev.bundle_identifier or dev.bundle_id or ""),
-            )
-            if ok:
-                success_count += 1
-            else:
-                failure_count += 1
-                if reason in APNsProvider.BAD_TOKEN_REASONS:
-                    dev.push_token = ""
-                    dev.notifications_enabled = False
-                    dev.save(update_fields=["push_token", "notifications_enabled", "last_seen"])
-
-            provider_message_id = provider_message_id or apns_id
-            details.append(
-                {
-                    "device_id": dev.device_id,
-                    "bundle_id": dev.bundle_id,
-                    "bundle_identifier": dev.bundle_identifier,
-                    "token_last4": (dev.push_token or "")[-4:],
-                    "ok": ok,
-                    "reason": reason,
-                    "apns_id": apns_id,
-                }
-            )
-
-        status_value = NotificationMessage.Status.SENT
-        error_message = ""
-        if failure_count == len(devices):
-            status_value = NotificationMessage.Status.FAILED
-            error_message = details[0].get("reason", "all_failed") if details else "all_failed"
-        elif failure_count > 0:
-            status_value = NotificationMessage.Status.PARTIAL
-
-        message = NotificationMessage.objects.create(
-            campaign_id=campaign_id,
-            user_id=user.id,
-            recipient_type=NotificationMessage.RecipientType.USER,
-            recipient_key=str(user.id),
-            channel=NotificationMessage.Channel.APNS,
-            status=status_value,
-            title=title or "",
-            body=body or "",
-            payload=payload,
-            delivery_details=details,
-            target_count=len(devices),
-            success_count=success_count,
-            failure_count=failure_count,
-            apns_topic=topic,
-            provider_message_id=provider_message_id,
-            provider_request_id=request_id or "",
-            error_message=error_message,
-            created_by_id=created_by_id,
-            request_id=request_id or "",
-            sent_at=timezone.now(),
-        )
-        NotificationCenterService._record_message_event(
-            message=message,
-            channel=NotificationMessage.Channel.APNS,
-            provider="apns",
-            result=_SendResult(
-                accepted=status_value in {NotificationMessage.Status.SENT, NotificationMessage.Status.PARTIAL},
-                delivered=False,
-                unknown=False,
-                skipped=False,
-                reason=error_message or "",
-                provider_message_id=provider_message_id,
-                provider_request_id=request_id,
-                provider_code="OK" if status_value in {NotificationMessage.Status.SENT, NotificationMessage.Status.PARTIAL} else "APNS_ERROR",
-                provider_status="accepted" if status_value in {NotificationMessage.Status.SENT, NotificationMessage.Status.PARTIAL} else "failed",
-                provider_payload={"devices": details},
-            ),
-            endpoint=endpoint,
-            details=details,
-        )
-        return message
-
-    @staticmethod
     def _send_email(
         *,
         campaign_id: int | None,
@@ -1634,229 +1425,6 @@ class NotificationCenterService:
         return message
 
     @staticmethod
-    def create_campaign_and_enqueue(
-        *,
-        channels: list[str],
-        title: str,
-        body: str,
-        payload: dict | None,
-        user_id: int | None,
-        user_ids: list[int] | None,
-        filters: dict | None,
-        template_id: int | None,
-        schedule_at,
-        campaign_name: str,
-        created_by_id: int | None,
-        request_id: str,
-    ) -> NotificationCampaign:
-        if request_id:
-            existing = NotificationCampaign.objects.filter(request_id=request_id).order_by("-id").first()
-            if existing is not None:
-                return existing
-        target_user_ids = NotificationCenterService.resolve_target_user_ids(user_id=user_id, user_ids=user_ids, filters=filters)
-        if not target_user_ids:
-            raise ValueError("no_target_users")
-
-        template = NotificationTemplate.objects.filter(id=template_id).first() if template_id else None
-        now = timezone.now()
-        schedule_time = schedule_at if schedule_at and schedule_at > now else None
-        idempotency_key = request_id or f"campaign:{uuid.uuid4().hex}"
-        scene_key = "operation.campaign.published"
-        topic_key = (template.topic_key if template else "marketing.campaign") or "marketing.campaign"
-        template_version = template.versions.filter(status=NotificationTemplateVersion.Status.PUBLISHED).order_by("-version").first() if template else None
-        routing = ((payload or {}).get("_routing") if isinstance(payload, dict) else None) or {"mode": "parallel", "steps": [{"channel": channel, "required": True} for channel in list(dict.fromkeys(channels))]}
-        scene = NotificationCenterService.ensure_business_scene(scene_key, topic_key=topic_key)
-        event_id = request_id or uuid.uuid4().hex
-
-        with transaction.atomic():
-            intent, _ = NotificationIntent.objects.get_or_create(
-                idempotency_key=idempotency_key,
-                defaults={
-                    "topic_key": topic_key,
-                    "business_scene": scene.key,
-                    "business_domain": scene.domain,
-                    "business_type": scene.business_type,
-                    "business_reference_type": "notification_campaign",
-                    "business_id": "",
-                    "subject_type": "",
-                    "subject_id": "",
-                    "template_key": template.key if template else "",
-                    "template_version": template_version,
-                    "routing": routing,
-                    "scene_contract_version": scene.contract_version,
-                    "scene_snapshot": NotificationCenterService._scene_snapshot(scene),
-                    "event_id": event_id,
-                    "occurred_at": now,
-                    "actor_type": "user" if created_by_id else "",
-                    "actor_id": str(created_by_id or ""),
-                    "trace_id": request_id or "",
-                    "source": "backoffice",
-                    "status": NotificationIntent.Status.CREATED,
-                    "priority": 100,
-                    "scheduled_at": schedule_time,
-                },
-            )
-            existing_campaign = NotificationCampaign.objects.filter(intent=intent).order_by("-id").first()
-            if existing_campaign is not None:
-                return existing_campaign
-            campaign = NotificationCampaign.objects.create(
-                name=(campaign_name or "").strip(),
-                status=NotificationCampaign.Status.SCHEDULED if schedule_time else NotificationCampaign.Status.QUEUED,
-                channels=list(dict.fromkeys(channels)),
-                title=title or "",
-                body=body or "",
-                payload=payload or {},
-                filters=filters or {},
-                target_user_ids=[],
-                target_count=len(target_user_ids),
-                template=template,
-                intent=intent,
-                created_by_id=created_by_id,
-                request_id=request_id or "",
-                scheduled_at=schedule_time,
-            )
-            AudienceDefinition.objects.create(
-                campaign=campaign,
-                source_type="filters" if filters else "explicit",
-                criteria=filters or {"user_ids": target_user_ids},
-                version=1,
-            )
-            AudienceSnapshot.objects.bulk_create(
-                [
-                    AudienceSnapshot(
-                        campaign=campaign,
-                        user_id=target_user_id,
-                        recipient_type="user",
-                        recipient_key=str(target_user_id),
-                        status=AudienceSnapshot.Status.INCLUDED,
-                        position=position,
-                    )
-                    for position, target_user_id in enumerate(target_user_ids, start=1)
-                ],
-                batch_size=1000,
-            )
-            NotificationOutbox.objects.create(
-                aggregate_type="notification_campaign",
-                aggregate_id=str(campaign.id),
-                event_type="notification.campaign.dispatch",
-                payload={"campaign_id": campaign.id, "request_id": request_id or "", "routing": routing},
-                idempotency_key=idempotency_key,
-                status=NotificationOutbox.Status.PENDING,
-                available_at=schedule_time or now,
-            )
-            from notification_center.tasks import relay_notification_outbox_task
-
-            transaction.on_commit(lambda: relay_notification_outbox_task.delay())
-
-        return campaign
-
-    @staticmethod
-    def execute_campaign(*, campaign_id: int, request_id: str = "", task_id: str = "") -> dict[str, Any]:
-        with transaction.atomic():
-            campaign = NotificationCampaign.objects.select_for_update().filter(id=campaign_id).first()
-            if campaign is None:
-                raise ValueError("campaign_not_found")
-            if campaign.status in {NotificationCampaign.Status.COMPLETED, NotificationCampaign.Status.FAILED, NotificationCampaign.Status.CANCELLED}:
-                return {
-                    "campaign_id": campaign.id,
-                    "status": campaign.status,
-                    "target_count": campaign.target_count,
-                    "success_count": campaign.success_count,
-                    "failure_count": campaign.failure_count,
-                    "task_id": campaign.task_id,
-                    "request_id": campaign.request_id,
-                }
-            campaign.status = NotificationCampaign.Status.RUNNING
-            campaign.started_at = timezone.now()
-            if task_id:
-                campaign.task_id = task_id
-            campaign.save(update_fields=["status", "started_at", "task_id", "updated_at"])
-            if campaign.intent_id:
-                NotificationIntent.objects.filter(id=campaign.intent_id).update(status=NotificationIntent.Status.DISPATCHED, updated_at=timezone.now())
-        snapshot_user_ids = list(
-            campaign.audience_snapshots.filter(status=AudienceSnapshot.Status.INCLUDED, user_id__isnull=False)
-            .order_by("position", "id")
-            .values_list("user_id", flat=True)
-        )
-        if not snapshot_user_ids and campaign.target_user_ids:
-            snapshot_user_ids = list(campaign.target_user_ids)
-        users = list(User.objects.filter(id__in=snapshot_user_ids).order_by("id"))
-        channel_stats = defaultdict(lambda: {"target": 0, "success": 0, "failure": 0})
-        success_total = 0
-        failure_total = 0
-        recipient_success_total = 0
-        recipient_failure_total = 0
-
-        dispatch_request_id = request_id or campaign.request_id or f"campaign:{campaign.id}"
-        for user in users:
-            title_rendered, body_rendered, payload_rendered = NotificationCenterService.build_message_content(
-                user=user,
-                template=campaign.template,
-                template_version=campaign.intent.template_version if campaign.intent_id else None,
-                title=campaign.title,
-                body=campaign.body,
-                payload=campaign.payload,
-            )
-            logs = NotificationCenterService.send_to_user_sync(
-                campaign_id=campaign.id,
-                user_id=user.id,
-                channels=campaign.channels,
-                title=title_rendered,
-                body=body_rendered,
-                payload=payload_rendered,
-                created_by_id=campaign.created_by_id,
-                request_id=dispatch_request_id,
-                topic_key=(campaign.intent.topic_key if campaign.intent_id else "") or (campaign.template.topic_key if campaign.template_id else ""),
-                routing=(campaign.intent.routing if campaign.intent_id else None),
-            )
-            for log in logs:
-                channel_stats[log.channel]["target"] += int(log.target_count or 0)
-                channel_stats[log.channel]["success"] += int(log.success_count or 0)
-                channel_stats[log.channel]["failure"] += int(log.failure_count or 0)
-                success_total += int(log.success_count or 0)
-                failure_total += int(log.failure_count or 0)
-
-            recipient_message = logs[0].recipient_message if logs else None
-            if recipient_message and NotificationCenterService._recipient_route_succeeded(
-                recipient_message,
-                campaign.intent.routing if campaign.intent_id else None,
-            ):
-                recipient_success_total += 1
-            else:
-                recipient_failure_total += 1
-
-        final_status = NotificationCampaign.Status.COMPLETED if recipient_success_total > 0 else NotificationCampaign.Status.FAILED
-        NotificationCampaign.objects.filter(id=campaign.id).update(
-            status=final_status,
-            success_count=success_total,
-            failure_count=failure_total,
-            finished_at=timezone.now(),
-            error_message="" if final_status == NotificationCampaign.Status.COMPLETED else "all_channels_failed",
-            updated_at=timezone.now(),
-        )
-        if campaign.intent_id:
-            NotificationIntent.objects.filter(id=campaign.intent_id).update(
-                status=NotificationIntent.Status.COMPLETED if final_status == NotificationCampaign.Status.COMPLETED else NotificationIntent.Status.FAILED,
-                updated_at=timezone.now(),
-            )
-        NotificationCenterService._mark_outbox_processed(campaign_id=campaign.id)
-        if final_status == NotificationCampaign.Status.FAILED:
-            NotificationCenterService._mark_outbox_processed(campaign_id=campaign.id, last_error="all_channels_failed")
-
-        return {
-            "campaign_id": campaign.id,
-            "status": final_status,
-            "target_count": campaign.target_count,
-            "success_count": success_total,
-            "failure_count": failure_total,
-            "recipient_success_count": recipient_success_total,
-            "recipient_failure_count": recipient_failure_total,
-            "channel_stats": channel_stats,
-            "task_id": campaign.task_id,
-            "request_id": campaign.request_id,
-        }
-
-    @staticmethod
     def send_to_user_sync(
         *,
         campaign_id: int | None,
@@ -1882,13 +1450,10 @@ class NotificationCenterService:
             raise ValueError("user_not_found")
 
         normalized_scene = NotificationCenterService._normalize_scene_key(business_scene)
-        if normalized_scene in MEMBERSHIP_USER_NOTIFICATION_SUPPRESSED_SCENES:
-            logger.info(
-                "notification.membership.route.suppressed scene=%s user_id=%s reason=scene_disabled",
-                normalized_scene,
-                user_id,
-            )
-            return []
+        if not business_scene and not campaign_id:
+            raise ValueError("business_scene_required")
+        if normalized_scene.startswith("membership.") or NotificationMessage.Channel.APNS in channels:
+            raise ValueError("Use a published HK-30 scene")
 
         payload = payload or {}
         out: list[NotificationMessage] = []
@@ -1964,8 +1529,8 @@ class NotificationCenterService:
         )
         for step in sorted(steps, key=lambda item: (item.get("route_order", 0), item.get("channel", ""))):
             channel = step["channel"]
-            if channel == NotificationMessage.Channel.APNS:
-                message = NotificationCenterService._send_apns(campaign_id=campaign_id, user=user, title=title, body=body, payload=payload, created_by_id=created_by_id, request_id=request_id, topic_key=topic_key)
+            if channel == NotificationMessage.Channel.APNS or membership_scene_key.startswith("membership."):
+                raise ValueError("Use a published HK-30 scene")
             elif channel == NotificationMessage.Channel.EMAIL:
                 message = NotificationCenterService._send_email(campaign_id=campaign_id, user=user, title=title, body=body, payload=payload, created_by_id=created_by_id, request_id=request_id, topic_key=topic_key)
             elif channel == NotificationMessage.Channel.SMS:
@@ -2174,12 +1739,6 @@ class NotificationCenterService:
 
         now = timezone.now()
         expiry = expires_at or now + timedelta(minutes=5)
-        email_context = NotificationCenterService._email_otp_context(
-            email=address,
-            code=code,
-            expires_at=expiry,
-            request_id=request_id or "",
-        )
         scene_key = NotificationCenterService._normalize_scene_key(scene)
         if scene_key not in {
             "account.auth.login_otp_requested",
@@ -2445,14 +2004,7 @@ class NotificationCenterService:
                 provider_request_id=sms_result.request_id,
                 provider_code=sms_result.code or ("OK" if sms_result.accepted else "SMS_ERROR"),
                 provider_status=sms_result.status or ("accepted" if sms_result.accepted else "failed"),
-                provider_payload={
-                    "otp": True,
-                    **(sms_result.payload or {}),
-                    "template_param": {
-                        **(((sms_result.payload or {}).get("template_param") or {}) if isinstance((sms_result.payload or {}).get("template_param"), dict) else {}),
-                        "code": context.get("code") or "",
-                    },
-                },
+                provider_payload={"otp": True},
             ),
             endpoint=endpoint,
             details=[],

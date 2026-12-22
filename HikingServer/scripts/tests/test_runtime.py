@@ -63,6 +63,16 @@ class RuntimeLifecycleTests(unittest.TestCase):
             self.assertFalse(runtime.owned(pid))
             self.assertIsNone(runtime.pid_for('celery_worker'))
 
+    def test_frontend_starts_from_vite_root(self):
+        with patch.object(runtime, 'check_port', side_effect=[False, True]), patch.object(
+            runtime.subprocess, 'Popen'
+        ) as spawn:
+            spawn.return_value.pid = 990001
+            spawn.return_value.poll.return_value = None
+            self.addCleanup(runtime.CHILDREN.pop, 990001, None)
+            runtime.start('frontend')
+            self.assertEqual(spawn.call_args.kwargs['cwd'], runtime.ROOT / 'backoffice-web')
+
     def test_stale_pid_does_not_kill_unrelated_process(self):
         proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
         self.addCleanup(proc.wait)

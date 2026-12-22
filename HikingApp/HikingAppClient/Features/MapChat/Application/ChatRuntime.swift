@@ -16,6 +16,7 @@ final class ChatRuntime {
     @ObservationIgnored private var nextInboxRepair = Date.distantPast
     var offline: Bool { imageOffline }
     @ObservationIgnored private var localInbox: LocalInbox?
+    @ObservationIgnored private var inboxRead: (limit: Int, task: Task<LocalInbox, Error>)?
     @ObservationIgnored private var threadLimit = 30
     @ObservationIgnored private var roomLoad: (id: String, token: UUID, task: Task<Void, Error>)?
     @ObservationIgnored private var anchors = [String: String]()
@@ -73,9 +74,29 @@ final class ChatRuntime {
     @ObservationIgnored weak var recordingTeam: TrailTeamSession?
     private(set) var threads: [ChatThread] = []
     private(set) var badge = 0
+    var mentionTarget: ChatAuthor?
     var activeRoom: ChatRoom?
     private(set) var messages: [ChatMessage] = []
     private var acknowledgedRead: Int64 = 0
+    private var historyUnreadID: String?
+
+    /// The entry marker is a snapshot, not a live insertion point. Never resurrect it
+    /// after an accepted receipt, even if an older inbox request finishes afterwards.
+    func unreadMarker(in roomID: String, entry: String? = nil) -> String? {
+        guard activeRoom?.id == roomID else { return nil }
+        let row = threads.first(where: { $0.id == roomID })
+        let floor = max(acknowledgedRead, row.flatMap { Int64($0.lastReadSeq) } ?? 0)
+        if let row, row.unread == 0 { return nil }
+        let id = entry ?? row?.firstUnreadId ?? historyUnreadID
+        if let id {
+            guard let message = messages.first(where: { $0.id == id }) else {
+                return entry == nil && row?.firstUnreadId == id ? id : nil
+            }
+            return !message.mine && (Int64(message.publishSeq) ?? 0) > floor ? id : nil
+        }
+        guard row != nil else { return nil }
+        return messages.first { !$0.mine && (Int64($0.publishSeq) ?? 0) > floor }?.id
+    }
 
     /// Before the first interaction a public room may have no inbox thread.
     /// Fall back to visible published messages, never to event sequence deltas.
@@ -186,12 +207,14 @@ final class ChatRuntime {
     @ObservationIgnored private var retired = false
     @ObservationIgnored private var backgroundRoom: ChatRoom?
     @ObservationIgnored private var flushingReads = false
+    @ObservationIgnored private var moreReads = false
     @ObservationIgnored private var feedGeneration = UUID()
     @ObservationIgnored private var roomGeneration = UUID()
     @ObservationIgnored private var inboxRequest = UUID()
     @ObservationIgnored private var timelineRequest = UUID()
     @ObservationIgnored private var loadingEarlier = false
     @ObservationIgnored private var pulling = false
+    @ObservationIgnored private var pullWaiters: [UUID: [AsyncStream<Void>.Continuation]] = [:]
     @ObservationIgnored private var needsPull = false
     @ObservationIgnored private var socket: ChatSocket?
     @ObservationIgnored private var maintenance: Task<Void, Never>?
@@ -278,6 +301,18 @@ final class ChatRuntime {
         try? await flushReads()
     }
 
+    // The root and the list can appear in the same turn on a notification
+    // launch. Share their local read without retaining the result after logout.
+    private func cachedInbox() async throws -> LocalInbox {
+        let limit = threadLimit
+        if let read = inboxRead, read.limit == limit { return try await read.task.value }
+        let epoch = generation
+        let read = Task { [self] in try await store().inbox(limit: limit) }
+        inboxRead = (limit, read)
+        defer { if epoch == generation && inboxRead?.limit == limit { inboxRead = nil } }
+        return try await read.value
+    }
+
     func start(localOnly: Bool = false) async {
         guard !disabled else { return }
         guard !retired, destinationAPI.accountID != nil else { return }
@@ -298,16 +333,18 @@ final class ChatRuntime {
         }
         foreground = true
         let epoch = generation
-        if let local = try? await store().inbox(limit: threadLimit), epoch == generation {
+        if localInbox == nil, let local = try? await cachedInbox(), epoch == generation, localInbox == nil {
             show(local)
         }
         guard epoch == generation else { return }
         if let room = backgroundRoom {
             backgroundRoom = nil
+            let resumeGeneration = roomGeneration
             Task { [weak self] in
-                guard let self, generation == epoch else { return }
+                guard let self, generation == epoch, roomGeneration == resumeGeneration else { return }
                 do { try await open(room: room) }
-                catch { if epoch == generation { lastError = error.localizedDescription } }
+                catch is CancellationError { return }
+                catch { if epoch == generation, backgroundRoom != nil || activeRoom != nil { lastError = error.localizedDescription } }
             }
         }
         Task { [weak self] in
@@ -366,6 +403,8 @@ final class ChatRuntime {
         imagePreviews = [:]
         generation = UUID()
         foreground = false
+        inboxRead?.task.cancel()
+        inboxRead = nil
         refreshingInbox?.cancel()
         refreshingInbox = nil
         lastInboxSync = nil
@@ -396,6 +435,7 @@ final class ChatRuntime {
         if let database { Task { await database.purgeMemory() } }
         lastError = nil
         flushingReads = false
+        moreReads = false
         drafts = [:]
         uploadProgress = [:]
         badge = 0
@@ -466,7 +506,7 @@ final class ChatRuntime {
         inboxRequest = request
         let store = try await store()
         if localInbox == nil || (more && localInbox?.more == true) || (localInbox?.expiresAt ?? .distantFuture) <= Date() {
-            let local = try await store.inbox(limit: threadLimit)
+            let local = try await cachedInbox()
             guard epoch == generation, inboxRequest == request else { return }
             show(local)
             if more { return }
@@ -581,9 +621,11 @@ final class ChatRuntime {
         cancelMedia()
         roomGeneration = UUID()
         timelineRequest = UUID()
+        mentionTarget = nil
         activeRoom = nil
         messages = []
         acknowledgedRead = 0
+        historyUnreadID = nil
         pending = [:]
         imagePreviews = [:]
         cursor = nil
@@ -594,6 +636,12 @@ final class ChatRuntime {
         pulling = false
         needsPull = false
         loadingEarlier = false
+    }
+
+    func prepareForInbox() {
+        backgroundRoom = nil
+        if activeRoom != nil || roomLoad != nil { close() }
+        else { roomGeneration = UUID() }
     }
 
     func close() {
@@ -637,6 +685,7 @@ final class ChatRuntime {
                     let first: ChatHistory = try await api.get("rooms/\(roomID)/messages/", query: ["limit": "30"])
                     guard roomGeneration == token else { throw CancellationError() }
                     try await store.history(first, in: current)
+                    if roomGeneration == token { historyUnreadID = first.firstUnreadId }
                 }
             }
             let saved = try await store.draft(roomID)
@@ -767,20 +816,36 @@ final class ChatRuntime {
         }
     }
 
-    func read() async throws {
+    func read(through visible: Int64? = nil) async throws {
         guard let room = activeRoom, let last = messages.last(where: { $0.publishSeq != "0" }) else { return }
-        let seq = try ChatWire.sequence(last.publishSeq)
+        let latest = try ChatWire.sequence(last.publishSeq)
+        let seq = min(visible ?? latest, latest)
+        guard seq > 0 else { return }
         if let thread = threads.first(where: { $0.id == room.id }), (Int64(thread.lastReadSeq) ?? 0) >= seq { return }
         guard acknowledgedRead < seq else { return }
+        let epoch = generation
         try await store().markRead(seq, room: room.id)
-        try await flushReads()
+        // A subsequent bubble invalidates SwiftUI's visibility task. Once persisted,
+        // finish its request independently of the lifetime of that particular view.
+        try await Task { @MainActor in
+            guard generation == epoch, !retired else { return }
+            try await flushReads()
+        }.value
     }
 
     private func flushReads() async throws {
-        guard !flushingReads, !imageOffline else { return }
+        guard !imageOffline else { return }
+        guard !flushingReads else { moreReads = true; return }
         let epoch = generation
         flushingReads = true
         defer { if generation == epoch { flushingReads = false } }
+        repeat {
+            moreReads = false
+            try await submitReadBatch(epoch: epoch)
+        } while generation == epoch && moreReads && !imageOffline
+    }
+
+    private func submitReadBatch(epoch: UUID) async throws {
         let store = try await store()
         for (room, seq, requestID) in try await store.reads() {
             guard epoch == generation else { return }
@@ -798,6 +863,10 @@ final class ChatRuntime {
             if epoch == generation, let i = threads.firstIndex(where: { $0.id == room }), threads[i].revision <= value.revision {
                 badge = max(0, badge - (threads[i].muted ? 0 : threads[i].unread) + (value.muted ? 0 : value.unread))
                 threads[i] = value
+            }
+            if epoch == generation, let session = NoticeHub.shared.current,
+               session.account == destinationAPI.accountID, let through = Int64(value.lastReadSeq) {
+                session.reconcileRead(room:room, through:through)
             }
         }
     }
@@ -838,6 +907,41 @@ final class ChatRuntime {
         await pull()
     }
 
+    enum AnchorPosition {
+        case timeline(ChatMessage), archive, missing
+    }
+
+    /// A push may be ahead of both the last cached page and the socket watermark.
+    func locate(_ id: String, in roomID: String, published: Int64?) async -> AnchorPosition {
+        guard activeRoom?.id == roomID else { return .missing }
+        let token = roomGeneration
+        func position() -> AnchorPosition? {
+            if let item = messages.first(where: { $0.id == id }) { return .timeline(item) }
+            if hasEarlier, let seq = published, seq > 0,
+               let first = messages.compactMap({ Int64($0.publishSeq) }).min(), seq < first {
+                return .archive
+            }
+            return nil
+        }
+        if let known = position() { return known }
+        guard !imageOffline else { return .missing }
+        if pulling {
+            let (stream, signal) = AsyncStream<Void>.makeStream()
+            pullWaiters[token, default: []].append(signal)
+            for await _ in stream {}
+            guard roomGeneration == token, !Task.isCancelled else { return .missing }
+            if let known = position() { return known }
+        }
+        await pull()
+        guard roomGeneration == token, !Task.isCancelled else { return .missing }
+        if let known = position() { return known }
+        if published == nil, hasEarlier, let thread = threads.first(where: { $0.id == roomID }),
+           thread.firstUnreadId == id, let latest = thread.latestSeq.flatMap(Int64.init), latest <= after {
+            return .archive
+        }
+        return .missing
+    }
+
     private func pull() async {
         let span = performance.beginInterval("thread_delta", id: performance.makeSignpostID())
         defer { performance.endInterval("thread_delta", span) }
@@ -845,7 +949,10 @@ final class ChatRuntime {
         guard !pulling else { needsPull = true; return }
         let token = roomGeneration
         pulling = true
-        defer { if roomGeneration == token { pulling = false } }
+        defer {
+            if roomGeneration == token { pulling = false }
+            pullWaiters.removeValue(forKey: token)?.forEach { $0.finish() }
+        }
         do {
             let store = try await store()
             var start = after
@@ -937,6 +1044,26 @@ final class ChatRuntime {
     private func handle(_ frame: ChatFrame) async {
         let room = activeRoom
         switch frame.type {
+        case "notice.changed","notice.removed","counter.changed","policy.changed","endpoint.revoked":
+            guard let service = NoticeHub.shared.current,service.account == destinationAPI.accountID,
+                  frame.bindingRev == nil || frame.bindingRev == service.binding else { return }
+            let scene = frame.scene ?? ""
+            if frame.type == "notice.changed",let event = frame.eventRef,let route = frame.routeRef {
+                Task { await service.present(event:event,route:route,room:frame.roomId,claim:true,scene:scene) }
+            }
+            service.changeHint(reminders:scene.hasPrefix("plan.") || frame.type == "notice.removed")
+            if frame.type == "policy.changed" { Task { await service.refreshPreferences() } }
+            if frame.type == "endpoint.revoked" { service.stopEndpoint() }
+            if frame.type == "notice.removed" || frame.type == "counter.changed" {
+                if let ref = frame.eventRef, frame.type == "notice.removed" || frame.scene == nil {
+                    service.seenEvents.insert(ref)
+                    NoticeHub.shared.dismissBanner(ref)
+                }
+                if let room = frame.roomId, let seq = frame.readThrough.flatMap(Int64.init) {
+                    Task { await service.clearRead(room:room,through:seq) }
+                }
+            }
+            if frame.type == "counter.changed" { try? await refreshThreads() }
         case "ready":
             connected = true
             await flushAvatarStops()

@@ -1,5 +1,7 @@
 import logging
 
+from django.db import transaction
+
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
@@ -51,7 +53,7 @@ class DeviceRegisterView(APIView):
     POST 请求地址：/api/v1/device/register/
 
     权限说明：
-    1. 无 Authorization：匿名登记或更新 revoked 用户行（见 ACCOUNTS-000003）；可带 `user_id` 辅助定位上次登录用户。
+    1. 无 Authorization：仅登记匿名画像，不允许指定账号。
     2. 有 Authorization：必须 JWT + 有效设备会话；失效返回 401，不降级匿名登记。
     """
 
@@ -59,6 +61,7 @@ class DeviceRegisterView(APIView):
     authentication_classes = []
     throttle_classes = [DeviceRegisterAnonThrottle]
 
+    @transaction.atomic
     def post(self, request):
         has_auth_header = _authorization_header_present(request)
         user = None
@@ -101,6 +104,7 @@ class DeviceRegisterView(APIView):
             device_id = (data.get("device_id") or "").strip()
             try:
                 DeviceSessionService.validate_authenticated_device_register(
+                    claims=DeviceSessionService._claims_from_validated_token(_token),
                     user=user,
                     bundle_id=bundle_id,
                     device_id=device_id,

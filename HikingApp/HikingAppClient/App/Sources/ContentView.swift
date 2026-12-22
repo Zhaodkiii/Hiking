@@ -11,10 +11,6 @@ struct ContentView: View {
             dependencies.routeCoordinator.startSystemEventRouting()
             await dependencies.notificationDeliveryCoordinator.refreshDashboard()
         }
-        .onOpenURL { url in
-            guard !url.isFileURL, !RecordingActivityLink.matches(url) else { return }
-            dependencies.notificationClient.info(url.absoluteString, source: "deeplink")
-        }
     }
 }
 

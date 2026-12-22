@@ -1,6 +1,5 @@
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 
 from common.exceptions import APIError
@@ -32,19 +31,6 @@ def _f(data: dict, key: str) -> float | None:
         return None
     try:
         return float(v)
-    except (TypeError, ValueError):
-        return None
-
-
-def _parse_unsigned_hint_user_id(data: dict[str, Any], explicit_keys: set[str]) -> int | None:
-    """未登录登记时 body.user_id 仅作辅助定位，非鉴权凭证。"""
-    if "user_id" not in explicit_keys:
-        return None
-    raw = data.get("user_id")
-    if raw is None or raw == "":
-        return None
-    try:
-        return int(raw)
     except (TypeError, ValueError):
         return None
 
@@ -95,13 +81,6 @@ class DeviceService:
             patch["screen_scale"] = _f(data, "screen_scale")
         if "is_simulator" in explicit_keys:
             patch["is_simulator"] = _b(data, "is_simulator", False)
-        if "push_token" in explicit_keys:
-            raw_push = data.get("push_token")
-            if raw_push is not None:
-                patch["push_token"] = _s(data, "push_token")
-        if "notifications_enabled" in explicit_keys:
-            patch["notifications_enabled"] = _b(data, "notifications_enabled", False)
-
         return patch
 
     @staticmethod
@@ -121,12 +100,6 @@ class DeviceService:
                 setattr(row, key, value)
                 continue
             if key not in explicit_keys:
-                continue
-            if key == "push_token":
-                setattr(row, "push_token", value)
-                continue
-            if key == "notifications_enabled":
-                setattr(row, "notifications_enabled", value)
                 continue
             if key == "screen_scale":
                 setattr(row, "screen_scale", value)
@@ -169,34 +142,6 @@ class DeviceService:
             value = getattr(source, field, None)
             if value not in (None, ""):
                 setattr(target, field, value)
-        if source.push_token:
-            target.push_token = source.push_token
-        target.notifications_enabled = source.notifications_enabled
-
-    @staticmethod
-    def _resolve_unsigned_register_row(
-        *,
-        bundle_id: str,
-        device_id: str,
-        data: dict[str, Any],
-        explicit_keys: set[str],
-    ) -> TrustedDevice | None:
-        """
-        未登录登记目标行：仅 body.user_id 命中已有用户行时更新该行；否则匿名行。
-        不允许凭 body 创建任意用户设备行。
-        """
-        User = get_user_model()
-        hinted_user_id = _parse_unsigned_hint_user_id(data, explicit_keys)
-        if hinted_user_id is not None and User.objects.filter(pk=hinted_user_id).exists():
-            hinted = TrustedDevice.objects.filter(
-                bundle_id=bundle_id,
-                device_id=device_id,
-                user_id=hinted_user_id,
-            ).first()
-            if hinted is not None:
-                return hinted
-
-        return DeviceService._anonymous_row(bundle_id=bundle_id, device_id=device_id)
 
     @staticmethod
     def _upgrade_anonymous_row_to_user(
@@ -310,7 +255,7 @@ class DeviceService:
     ) -> dict[str, Any]:
         """
         Upsert TrustedDevice（ACCOUNTS-000003）。
-        - user=None：更新 revoked 用户行或创建唯一匿名行；不凭 body 创建任意用户行。
+        - user=None：只更新匿名行，不接受指定账号。
         - user set：升级匿名行或更新当前用户行，is_revoked=false。
         """
         device_id = _s(data, "device_id")
@@ -328,19 +273,12 @@ class DeviceService:
         )
 
         if user is None:
-            obj = DeviceService._resolve_unsigned_register_row(
-                bundle_id=bundle_id,
-                device_id=device_id,
-                data=data,
-                explicit_keys=explicit_keys,
-            )
+            obj = DeviceService._anonymous_row(bundle_id=bundle_id, device_id=device_id)
             if obj is None:
                 obj = TrustedDevice.objects.create(
                     bundle_id=bundle_id,
                     device_id=device_id,
                     user=None,
-                    push_token="",
-                    notifications_enabled=False,
                 )
                 created = True
             else:
@@ -381,8 +319,6 @@ class DeviceService:
                     bundle_id=bundle_id,
                     device_id=device_id,
                     user=user,
-                    push_token="",
-                    notifications_enabled=False,
                     is_revoked=False,
                 )
 

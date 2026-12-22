@@ -267,7 +267,12 @@ final class DefaultAuthRepository: AuthRepository {
         // Persist local intent before waiting for the network, even when killed during logout.
         await snapshotStore.clear()
         do {
-            if notifyServer { try await backend.auth.logout(generation: generation) }
+            if notifyServer {
+                if let push = NoticeHub.shared.current, push.transport.generation == generation {
+                    await push.unregister()
+                }
+                try await backend.auth.logout(generation: generation)
+            }
         } catch {
             logger.warning("认证仓储：服务端登出失败，继续清理本地会话", module: .auth)
         }

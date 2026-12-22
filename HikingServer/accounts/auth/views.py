@@ -130,12 +130,9 @@ class TokenRefreshView(APIView):
                     and not rejected.get("web_session_id")):
                 previous = AccountDeviceSession.objects.filter(
                     pk=rejected["device_session_id"], user_id=rejected.get("user_id"),
-                ).values("status", "revoked_reason", "user__is_active").first()
+                ).values("user__is_active").first()
                 if previous and not previous["user__is_active"]:
                     raise APIError("user_inactive", code=40103, status_code=401) from None
-                if (previous and previous["status"] == AccountDeviceSession.Status.REVOKED
-                        and previous["revoked_reason"] == "replaced_by_new_device"):
-                    raise APIError("device_session_replaced", code=40105, status_code=401) from None
             flow_logger.warning(
                 "刷新访问令牌失败",
                 extra={"action": "auth.token.refresh", "outcome": "failed", "request_id": request_id, "reason": "token_not_valid"},

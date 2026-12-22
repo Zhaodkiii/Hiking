@@ -1,122 +1,181 @@
-import time
-from pathlib import Path
-from typing import Optional
+"""Bounded, environment-specific APNs transport. No message text or URLs in diagnostics."""
 
+import logging
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+import jwt
 from django.conf import settings
 
-try:
-    import jwt  # type: ignore
-except Exception:  # pragma: no cover
-    jwt = None
 
-try:
-    import httpx  # type: ignore
-except Exception:  # pragma: no cover
-    httpx = None
+# httpx INFO normally includes the request path (the device token).
+class _HidePushPath(logging.Filter):
+    def filter(self, record):
+        return "/3/device/" not in record.getMessage()
+
+
+logging.getLogger("httpx").addFilter(_HidePushPath())
+for _name in ("httpcore.http2", "httpcore.connection"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
+
+@dataclass(frozen=True)
+class Result:
+    code: int
+    reason: str = ""
+    timestamp_ms: int | None = None
 
 
 class APNsProvider:
-    """APNs HTTP/2 provider (JWT + .p8)."""
-
-    BAD_TOKEN_REASONS = {"BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"}
-
-    @staticmethod
-    def _load_private_key() -> Optional[str]:
-        path = (getattr(settings, "APNS_AUTH_KEY_PATH", "") or "").strip()
-        if not path:
-            return None
-        key_file = Path(path)
-        if not key_file.exists():
-            return None
-        return key_file.read_text(encoding="utf-8")
+    _lock = threading.RLock()
+    _auth = None
+    _pool = None
+    _pool_key = None
 
     @staticmethod
-    def _build_jwt() -> Optional[str]:
-        if jwt is None:
-            return None
-        key_pem = APNsProvider._load_private_key()
-        if not key_pem:
-            return None
-
-        key_id = (getattr(settings, "APNS_KEY_ID", "") or "").strip()
-        team_id = (getattr(settings, "APNS_TEAM_ID", "") or "").strip()
-        if not key_id or not team_id:
-            return None
-
-        token = jwt.encode(
-            {"iss": team_id, "iat": int(time.time())},
-            key_pem,
-            algorithm="ES256",
-            headers={"kid": key_id},
+    def _base_url():
+        return (
+            "https://api.sandbox.push.apple.com"
+            if settings.APNS_USE_SANDBOX
+            else "https://api.push.apple.com"
         )
-        return token if isinstance(token, str) else token.decode("utf-8")
 
     @staticmethod
-    def _base_url() -> str:
-        sandbox = bool(getattr(settings, "APNS_USE_SANDBOX", True))
-        return "https://api.sandbox.push.apple.com" if sandbox else "https://api.push.apple.com"
+    def _load_private_key():
+        path = Path(settings.APNS_AUTH_KEY_PATH)
+        if not path.is_file() or path.stat().st_mode & 0o077:
+            return None
+        return path.read_bytes()
 
-    @staticmethod
-    def send(*, device_token: str, title: str, body: str, payload: Optional[dict] = None, topic: str = "") -> tuple[bool, str, str]:
-        """
-        Returns:
-            (ok, reason, apns_id)
-        """
-        if httpx is None:
-            return False, "httpx_not_installed", ""
+    @classmethod
+    def _credentials(cls):
+        return (
+            os.getpid(),
+            cls._base_url(),
+            settings.APNS_TOPIC,
+            settings.APNS_KEY_ID,
+            settings.APNS_TEAM_ID,
+            settings.APNS_AUTH_KEY_PATH,
+        )
 
-        auth = APNsProvider._build_jwt()
-        if not auth:
-            return False, "apns_jwt_unavailable", ""
+    @classmethod
+    def _build_jwt(cls):
+        scope = cls._credentials()
+        if not all(scope):
+            return None
+        with cls._lock:
+            stamp = int(time.time())
+            if cls._auth and cls._auth[0] == scope and 0 <= stamp - cls._auth[1] < 2700:
+                return cls._auth[2]
+            pem = cls._load_private_key()
+            if not pem:
+                return None
+            token = jwt.encode(
+                {"iss": settings.APNS_TEAM_ID, "iat": stamp},
+                pem,
+                algorithm="ES256",
+                headers={"kid": settings.APNS_KEY_ID},
+            )
+            cls._auth = scope, stamp, token
+            return token
 
-        final_topic = (topic or getattr(settings, "APNS_TOPIC", "") or "").strip()
-        if not final_topic:
-            return False, "apns_topic_missing", ""
-
-        token = (device_token or "").strip()
-        if not token:
-            return False, "device_token_missing", ""
-
-        data = {
-            "aps": {
-                "alert": {
-                    "title": title or "",
-                    "body": body or "",
-                },
-                "sound": "default",
-            }
-        }
-        if payload:
-            for k, v in payload.items():
-                if k != "aps":
-                    data[k] = v
-
-        url = f"{APNsProvider._base_url()}/3/device/{token}"
-        try:
-            with httpx.Client(http2=True, timeout=10.0) as client:
-                resp = client.post(
-                    url,
-                    json=data,
-                    headers={
-                        "authorization": f"bearer {auth}",
-                        "apns-topic": final_topic,
-                        "apns-push-type": "alert",
-                        "apns-priority": "10",
-                    },
+    @classmethod
+    def _client(cls):
+        with cls._lock:
+            scope = cls._credentials()
+            if cls._pool is None or cls._pool_key != scope:
+                cls._pool = httpx.Client(
+                    http2=True,
+                    http1=False,
+                    timeout=10,
+                    trust_env=False,
+                    limits=httpx.Limits(
+                        max_connections=8,
+                        max_keepalive_connections=4,
+                        keepalive_expiry=300,
+                    ),
                 )
-        except Exception as exc:  # noqa: BLE001
-            return False, f"request_error:{exc}", ""
+                cls._pool_key = scope
+            return cls._pool
 
-        apns_id = (resp.headers.get("apns-id") or "").strip()
-        if resp.status_code == 200:
-            return True, "", apns_id
+    @classmethod
+    def send(
+        cls,
+        *,
+        device_token,
+        payload,
+        apns_id,
+        expiration,
+        environment,
+        topic,
+        priority=10,
+        collapse=""
+    ):
+        if not settings.PUSH_EXTERNAL_ENABLED:
+            return Result(0, "ChannelDisabled")
+        env = "sandbox" if settings.APNS_USE_SANDBOX else "production"
+        if (
+            environment != env
+            or topic != settings.APNS_TOPIC
+            or topic != "cn.zhaodk.DreamHua"
+        ):
+            return Result(0, "ScopeMismatch")
+        if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", device_token or ""):
+            return Result(400, "BadDeviceToken")
+        from push_core.payload import encode
 
-        reason = ""
         try:
-            body_json = resp.json()
-            reason = (body_json or {}).get("reason", "") or ""
-        except Exception:  # noqa: BLE001
-            reason = ""
-        if not reason:
-            reason = resp.text.strip() or f"http_{resp.status_code}"
-        return False, reason, apns_id
+            data = encode(payload)
+        except ValueError:
+            return Result(400, "BadPayload")
+        if len(data) > 4096:
+            return Result(413, "PayloadTooLarge")
+        if len(collapse.encode()) > 64 or priority not in {5, 10}:
+            return Result(400, "BadHeaders")
+        try:
+            auth = cls._build_jwt()
+        except Exception:
+            return Result(0, "CredentialUnavailable")
+        if not auth:
+            return Result(0, "CredentialUnavailable")
+        headers = {
+            "authorization": "bearer " + auth,
+            "apns-topic": topic,
+            "apns-push-type": "alert",
+            "apns-expiration": str(expiration),
+            "apns-id": str(apns_id),
+            "apns-priority": str(priority),
+            "content-type": "application/json",
+        }
+        if collapse:
+            headers["apns-collapse-id"] = collapse
+        try:
+            resp = cls._client().post(
+                cls._base_url() + "/3/device/" + device_token,
+                content=data,
+                headers=headers,
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            return Result(0, "NotWritten")
+        except Exception:
+            return Result(0, "ResponseUnknown")
+        if resp.status_code == 200:
+            return Result(200)
+        try:
+            error = resp.json()
+            reason = error.get("reason")
+            timestamp = error.get("timestamp")
+            if not isinstance(reason, str) or not re.fullmatch(
+                r"[A-Za-z]{1,64}", reason
+            ):
+                reason = "ProviderError"
+            return Result(
+                resp.status_code, reason, timestamp if type(timestamp) is int else None
+            )
+        except (ValueError, AttributeError):
+            return Result(resp.status_code, "ProviderError")

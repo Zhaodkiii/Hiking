@@ -1,0 +1,27 @@
+HikingApp 2026-12-22 07:15:34 EXC_CRASH Abort trap: 6
+Thread 13 com.apple.root.user-initiated-qos.cooperative
+-[UIApplication _performBlockAfterCATransactionCommitSynchronizes:]
+-[UIApplication _updateStateRestorationArchiveForBackgroundEvent:saveState:exitIfCouldNotRestoreState:updateSnapshot:windowScene:]
+-[UIApplication _updateSnapshotAndStateRestorationWithAction:windowScene:]
+@objc closure #1 in HikingTransferAppDelegate.userNotificationCenter(_:didReceive:)
+
+HikingApp 2026-12-22 07:54:45 EXC_CRASH Abort trap: 6
+Thread 2 com.apple.root.user-initiated-qos.cooperative
+-[UIApplication _performBlockAfterCATransactionCommitSynchronizes:]
+-[UIApplication _updateStateRestorationArchiveForBackgroundEvent:saveState:exitIfCouldNotRestoreState:updateSnapshot:windowScene:]
+-[UIApplication _updateSnapshotAndStateRestorationWithAction:windowScene:]
+@objc closure #1 in HikingTransferAppDelegate.userNotificationCenter(_:didReceive:)
+
+HikingApp 2026-12-22 07:55:45 EXC_CRASH Abort trap: 6
+Thread 3 com.apple.root.user-initiated-qos.cooperative
+-[UIApplication _performBlockAfterCATransactionCommitSynchronizes:]
+-[UIApplication _updateStateRestorationArchiveForBackgroundEvent:saveState:exitIfCouldNotRestoreState:updateSnapshot:windowScene:]
+-[UIApplication _updateSnapshotAndStateRestorationWithAction:windowScene:]
+@objc closure #1 in HikingTransferAppDelegate.userNotificationCenter(_:didReceive:)
+
+
+2026-12-22 08:23:18 / 08:23:21 / 08:23:23
+HikingApp EXC_BAD_ACCESS, SIGNAL 11
+SwiftUI AppSceneDelegate.responds(to:) 重复递归
+UIKitCore _UISceneInspectDelegateSuport → UIScene setDelegate → UIWindowScene setDelegate
+在尝试提前处理场景连接的中间 Debug 包中复现。已删除 configurationForConnecting 覆写，交给 SwiftUI 管理场景。

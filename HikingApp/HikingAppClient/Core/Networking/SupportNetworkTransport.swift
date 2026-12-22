@@ -123,6 +123,7 @@ enum NetworkLogSanitizer {
             return "/auth/…"
         }
         if path.contains("oss") || path.contains("files") { return "/oss/…" }
+        if path.contains("notifications") { return "/notifications/…" }
         if path.contains("map-chat") { return "/map-chat/…" }
         if url.host?.lowercased().hasSuffix(".aliyuncs.com") == true { return "/oss/…" }
         return nil

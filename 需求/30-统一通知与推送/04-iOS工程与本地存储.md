@@ -12,7 +12,7 @@
 |I04|1|App/Sources/App/DeviceRegistrationCoordinator.swift、Core/Networking/SupportAPIs.swift|删除普通设备登记中的推送字段，保留设备画像|游客登记不覆盖用户端点|
 |I05|1|Core/Device/Application/DeviceRegistrationSubmittedSnapshot.swift|去掉凭据摘要对普通画像的影响，新增独立 push snapshot|重试不丢令牌更新|
 |I06|1|Core/Notification/Application/PushRegistration.swift（新）|权限读取、token 回调、重试、环境核对|回调早于登录也能绑定|
-|I07|1|App/Sources/App/AppSessionStore.swift、Core/Networking/AuthTokenProvider.swift|动作绑定会话代，注销、401、踢出与重登分别处理|同账号重登旧请求仍作废|
+|I07|1|App/Sources/App/AppSessionStore.swift、Core/Networking/AuthTokenProvider.swift|动作绑定会话代，明确登录会话失效立即清退，断网或超时保留本机登录态|同账号重登旧请求仍作废|
 |I08|1|Core/Networking/Logging、Foundation/Logger.swift|端点及动作请求禁正文、URL 参数、原始令牌|控制台和崩溃报告都不得含凭据|
 |I09|2|Core/Notification/Application/PresentationArbiter.swift（新）|统一前台 WS、APNs、HTTP 展示判定和去重|同 ID 乱序三路只显示一次|
 |I10|2|Features/MapChat/Application/ChatRuntime.swift|处理变更序号、单飞同步、可见回执、撤权|后台停止原长连，前台补差|
@@ -24,7 +24,7 @@
 |I16|3|Features/MapChat/Application/TrailTeamSession.swift|申请、队长交接、改线和结束按最新权限恢复|不得自动接管队伍或变更导航|
 |I17|3|Core/Notification/Application/LocalReminderScheduler.swift（新）|闹点重建、移除、时区变更，维护请求镜像|时间变化后旧闹点不可继续执行|
 |I18|4|App/Sources/ContentView.swift、App/Sources/App/Architecture/RouteCoordinator.swift|清除任意 URL 提示，解析通知路由并与 GPX、队伍链接及实时活动协调|非法链接不打开，导入流程保留|
-|I19|4|App/Sources/App/AppCoordinatorView.swift|登录门禁、原生栈、消息 Tab 与桌面角标统一管理|冷启动到单个详情，返回不重复|
+|I19|4|App/Sources/App/AppCoordinatorView.swift|登录门禁、原生栈、消息 Tab 与桌面角标统一管理|普通聊天冷暖启动均到消息列表，其他业务最多打开一层目标页|
 |I20|4|Core/Notification/Infrastructure/NotificationDatabase.swift（新）|账号分区服务通知、增量、待提交、版本和过期清理|重启从本地恢复|
 |I21|5|Features/MapChat/Presentation/HikingMessagesView.swift|统一通知入口、分类未读、部分失败提示|R/N/P 不重复并入 M|
 |I22|5|Features/Profile/HikingProfileHome.swift、Features/Notifications（新）|设置、分类偏好、隐私、时段、自检、中心与详情|系统设置返回重查，离线可恢复|
@@ -62,7 +62,7 @@
 |notice_presented|event_ref + endpoint_generation；presentation、claimed_at、system_request_id、source_ref、read_upper、expires_at|应用内唯一插入裁决；至少覆盖最大重放窗口，7 天清理。对照系统已投递列表修正|
 |notice_reminder|account_scope + plan_ref + slot；time_rev、scheduled_at、zone、request_id、state|系统已排请求和本机表双向核对，改期先撤旧再建新，不丢失败态|
 |notice_prefs|scope + key；local_override、server_rev、sync_state、updated_at|离线收紧即时，放宽待确认。继承是独立值，不能等同于开|
-|pending_route|安装内单条受保护记录；opaque_ref、account_scope、created_at、expiry|10 分钟或更早业务截止，消费或换号清除，不保存任意 URL|
+|pending_route|安装内单条受保护记录；opaque_ref、account_scope、created_at、expiry|仅需解析的目标保留至 10 分钟或更早业务截止，消费或换号清除，不保存任意 URL；普通聊天不暂存会话目标|
 
 - 首屏读取 30 条，滚动距末端 6 条预取；一次只允许一个相同游标请求。列表刷新用稳定 ID 和增量 Diff，以首个可见行及偏移为锚。快速切 Tab 3 秒内已核验无脏标记不重复加载；收到真实新版本绕过短缓存。内存只留最近 3 页展示对象，图片沿用受权缓存。
 - 首次 bootstrap 固定快照上界。已有本地数据先显示，再增量。拉取期间收到新帧设置 dirty，提交后再追一轮。游标 410 触发一次重建，临时表完成再替换，不清未提交动作或聊天历史。令牌相同且无变更不重写整页。重复 next_cursor 停止并告警。
@@ -73,7 +73,7 @@
 ## 4.4 通知回调与动作
 
 1. `willPresent` 先判断账号与时效，分派到展示裁决器；由 App 接管时返回空展示选项，系统展示和应用 Banner 二选一。代理完成回调每次恰好执行一次，不能等待耗时历史下载。场景不活跃用系统策略。
-2. `didReceive response` 只解析已登记的类别、动作和引用；拒绝畸形或未知 payload。打开动作在主线程提交路由，后台动作先安全持久化，再尝试有限耗时处理。结束回调之前确保命令可恢复，进程被回收不生成新命令 ID。
+2. `didReceive response` 只解析已登记的类别、动作和引用；拒绝畸形或未知 payload。普通聊天默认打开与前台横幅共用主线程入口。解锁并读取本机当前账号后直接选中消息 Tab、退回列表根页，取消旧详情跳转，不等 U08、登录联网复核或地图初始化，不提交已读。用户手动选中会话后才允许按权限定位。其他业务照常解析，后台动作先安全持久化，再尝试有限耗时处理。结束回调之前确保命令可恢复，进程被回收不生成新命令 ID。
 3. 回复仅文字，去空白后至少一字，取现有消息上限与 500 字素较小值。每次动作生成并持久化 client_message_id，按动作令牌加动作实例去重，转现有 ChatSend / outbox。超时先查回执，不私自转换成新消息；禁发时展示失败，退出后不再发送。
 4. 显式标已读最多推进到 token 关联的可见 publish_seq，严禁直接读到服务端当前末尾。旧通知到达时若已读则静默清理。取系统 delivered 请求，按本地映射及 payload 引用匹配，再删除已确认失效卡片，不假定 apns-id 即系统 request identifier。
 5. 端点申请、消息下载、点击追踪分别失败互不阻塞。禁止要求用户保持 App 常驻。锁屏、后台挂起、被杀时系统是否呈现不可保证，重开后以增量同步恢复。

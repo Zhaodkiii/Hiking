@@ -32,6 +32,9 @@ struct SettingsView: View {
                         )
                         : L10n.text("settings.account_management", fallback: "账户管理")
                 )
+                NavigationLink { NoticeSettingsView(signIn:onAccountEntryTap) } label: {
+                    Label("消息通知",systemImage:"bell.badge")
+                }.accessibilityIdentifier("notice.settings")
                 if let retryManagementPermissions {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("地点管理权限加载失败")

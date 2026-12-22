@@ -188,6 +188,8 @@ class DeactivationService:
                 "delete_related_data": obj.delete_related_data,
             },
         )
+        from push_mobile.bridge import account_event
+        account_event(user.pk, "account.deactivation", f"submitted:{obj.pk}")
         return {
             "deactivation_id": obj.id,
             "state": obj.state,
@@ -287,7 +289,9 @@ class DeactivationService:
 
             SocialIdentity.objects.filter(user=user, provider=SocialIdentity.Provider.PHONE).delete()
 
-            TrustedDevice.objects.filter(user=user).update(push_token="", device_name="", is_revoked=True)
+            from accounts.services.device_login_service import DeviceLoginService
+            DeviceLoginService.revoke_active_sessions_for_user(user=user, reason="deactivation")
+            TrustedDevice.objects.filter(user=user).update(device_name="", is_revoked=True)
             DeactivationService._anonymize_notification_receivers(user_id=user.id)
 
         deactivation.state = AccountDeactivation.DeactivationState.ANONYMIZED
@@ -321,9 +325,13 @@ class DeactivationService:
 
     @staticmethod
     def disable_account(*, deactivation: AccountDeactivation, user, request_id: str):
+        from push_mobile.bridge import erase_account
+        erase_account(user.pk)
         user.is_active = False
         user.save(update_fields=["is_active"])
-        TrustedDevice.objects.filter(user=user).update(is_revoked=True, push_token="")
+        from accounts.services.device_login_service import DeviceLoginService
+        DeviceLoginService.revoke_active_sessions_for_user(user=user, reason="deactivation")
+        TrustedDevice.objects.filter(user=user).update(is_revoked=True)
         # CHAT-WEB-019：账号注销/封禁显式撤销两个会话域（设备 + Web）。
         from accounts.services.web_session_service import WebSessionService
 
@@ -452,6 +460,8 @@ class DeactivationService:
             request_id=request_id or "",
             details={"reason": reason or "", "by_user_id": user_id},
         )
+        from push_mobile.bridge import account_event
+        account_event(user_id, "account.deactivation", f"cancelled:{obj.pk}")
         return {"deactivation_id": obj.id, "state": obj.state, "noop": False}
 
     @staticmethod
@@ -542,7 +552,9 @@ class DeactivationService:
         stats["social_identities"] = SocialIdentity.objects.filter(user=user).delete()[0]
         stats["email_otps"] = EmailOTP.objects.filter(email=deactivation.freeze_email).delete()[0] if deactivation.freeze_email else 0
         stats["phone_otps"] = PhoneOTP.objects.filter(phone_number=deactivation.freeze_phone_number).delete()[0] if deactivation.freeze_phone_number else 0
-        stats["trusted_devices_revoked"] = TrustedDevice.objects.filter(user=user).update(is_revoked=True, push_token="", device_name="")
+        from accounts.services.device_login_service import DeviceLoginService
+        DeviceLoginService.revoke_active_sessions_for_user(user=user, reason="deactivation")
+        stats["trusted_devices_revoked"] = TrustedDevice.objects.filter(user=user).update(is_revoked=True, device_name="")
         stats["profile_deleted"] = AccountProfile.objects.filter(user=user).delete()[0]
         return stats
 

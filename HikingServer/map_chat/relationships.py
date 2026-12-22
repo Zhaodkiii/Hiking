@@ -203,7 +203,7 @@ def refresh_relationship(pair, *, changed=True):
             muted = (
                 folder == "requests"
                 if row.mute_preference == "default"
-                else row.mute_preference == "mute"
+                else row.mute_preference in ("mute","mentions")
             )
             if row.folder != folder or row.muted != muted or changed:
                 row.folder, row.muted = folder, muted

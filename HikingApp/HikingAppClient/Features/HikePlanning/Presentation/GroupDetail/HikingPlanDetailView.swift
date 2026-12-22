@@ -14,6 +14,7 @@ struct HikingPlanDetailView: View {
     @State private var offlineBriefing: HikingPlanBriefingCache.Entry?
     @State private var loading = true
     @State private var sending = false
+    @State private var offerNotifications = false
     @State private var unavailable: String?
     @State private var actionError: String?
     @State private var showingApplication = false
@@ -59,6 +60,7 @@ struct HikingPlanDetailView: View {
             }
         }
         .tint(HikingHomeColor.ink)
+        .noticeGuide(isPresented: $offerNotifications)
         .navigationTitle("同行详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
@@ -183,6 +185,7 @@ struct HikingPlanDetailView: View {
                 Section("徒步线路") { routeCard(plan) }
             }
             Section("集合与出发") {
+                PlanAlarmOption(id:planID).task { await NoticeHub.shared.current?.reschedule() }
                 scheduleRow("集合", icon: "person.2", value: HikingPlanMemberLabels.schedule(plan.meetAt, in: plan.timezone))
                 scheduleRow("出发", icon: "figure.hiking", value: HikingPlanMemberLabels.schedule(plan.startsAt, in: plan.timezone))
                 if let ends = plan.endsEta {
@@ -370,6 +373,15 @@ struct HikingPlanDetailView: View {
             let latest = try await api.plan(planID)
             try Task.checkCancellation()
             plan = latest
+            if latest.lifecycle == "confirmed",latest.role == "organizer" || latest.applicationStatus == "accepted",
+               let service = NoticeHub.shared.current, service.account == api.accountID {
+                if service.permission == "unknown" { await service.inspectPermission() }
+                let key = "notice.prompted."+service.scope
+                if service.permission == "notDetermined", !UserDefaults.standard.bool(forKey:key),!Task.isCancelled {
+                    UserDefaults.standard.set(true,forKey:key)
+                    offerNotifications = true
+                }
+            }
             application = nil
             if !latest.allowedActions.contains("briefing") {
                 cache?.remove(planID)
@@ -412,6 +424,7 @@ struct HikingPlanDetailView: View {
             requestKeys.removeValue(forKey: operation)
             if action == "withdraw" || decision == "decline" { cache?.remove(planID) }
             await load()
+            await NoticeHub.shared.current?.reschedule(force:true)
         } catch {
             if case DestinationAPIError.http(409, _) = error { await load() }
             actionError = HikingPlanMemberLabels.message(error)

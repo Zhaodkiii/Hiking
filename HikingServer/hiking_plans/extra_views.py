@@ -274,7 +274,9 @@ class NoticeListInput(ListInput):
 
 class Notices(PrivateJSONView):
     def get(self, request):
-        rows = PlanNotification.objects.filter(recipient=request.user).select_related("plan").order_by("-id")
+        from push_mobile.bridge import visible_plan_notices
+
+        rows = visible_plan_notices(request.user).select_related("plan").order_by("-id")
         if validated(NoticeListInput, request.query_params)["unread"]:
             rows = rows.filter(read_at__isnull=True)
         return paged(request, rows, notice_data, NoticeListInput)
@@ -287,6 +289,8 @@ class ReadNotice(PrivateJSONView):
         get_object_or_404(mine)
         if mine.filter(read_at__isnull=True).update(read_at=timezone.now()):
             from map_chat.core import notify_user
+            from push_core.sources import plan_read
+            plan_read(mine.get())
             notify_user(request.user.pk, "services.changed", kind="plan")
         return Response(status=204)
 

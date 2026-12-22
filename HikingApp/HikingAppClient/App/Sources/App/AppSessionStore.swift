@@ -95,6 +95,32 @@ final class AppSessionStore: ObservableObject {
         Task { await verifyPersistedSnapshotMatchesMemory(session, context: "setAuthenticated") }
     }
 
+    struct RegistrationOwner {
+        fileprivate let session: UserSession
+        fileprivate let revision: UUID
+        fileprivate let generation: UUID
+    }
+
+    func registrationOwner(for accountID: Int64) async -> RegistrationOwner? {
+        guard !isSigningOut, case .signedIn(let user) = state, user.accountID == accountID else { return nil }
+        let revision = await snapshotStore.revision
+        let generation = await tokenProvider.sessionGeneration()
+        guard !Task.isCancelled, !isSigningOut, state == .signedIn(user) else { return nil }
+        return RegistrationOwner(session: user, revision: revision, generation: generation)
+    }
+
+    /// An explicit device rejection can arrive before system event routing starts.
+    /// The networking layer may already have revoked these credentials. Never clear
+    /// credentials or a snapshot written by a subsequent login.
+    func rejectRegistration(_ owner: RegistrationOwner) async -> Bool {
+        guard !isSigningOut, !Task.isCancelled, state == .signedIn(owner.session),
+              await snapshotStore.clear(ifRevision: owner.revision) else { return false }
+        _ = await tokenProvider.clearTokens(ifGeneration: owner.generation)
+        guard !isSigningOut, state == .signedIn(owner.session) else { return false }
+        setSignedOut()
+        return true
+    }
+
     /// Ignore a previous request's notification after a login (including same-account login).
     func invalidate(generation: UUID) async -> Bool {
         guard !isSigningOut, case .signedIn(let current) = state else { return false }
@@ -108,6 +134,7 @@ final class AppSessionStore: ObservableObject {
 
     /// 仓储已清理 token/snapshot 后，仅切换内存 UI 为未登录。
     func setSignedOut() {
+        NoticeHub.shared.logout()
         state = .signedOut
         isSigningOut = false
         logger.info("AppSessionStore：设置未登录状态", module: .auth)

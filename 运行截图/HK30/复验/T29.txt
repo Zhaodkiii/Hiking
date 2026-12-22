@@ -1,0 +1,1 @@
+10 offline refresh calls, 0 requests, 1 delta after reconnect, 2000 retained. Elapsed seconds including SQLite verification: 0.09852194786071777

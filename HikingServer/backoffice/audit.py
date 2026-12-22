@@ -4,7 +4,13 @@ from datetime import date, datetime
 from backoffice.models import AdminAuditLog
 
 
-SENSITIVE_KEYS = {"password", "refresh", "access", "token", "key", "api_key"}
+SENSITIVE_KEYS = {
+    "password", "refresh", "access", "token", "key", "api_key", "access_token",
+    "refresh_token", "authorization", "cookie", "private_key", "token_hex",
+    "device_token", "push_token", "revoke_handle", "download_ref", "action_ref",
+    "route_ref", "otp", "verification_code", "phone", "phone_number", "receiver_phone",
+    "latitude", "longitude", "coordinates",
+}
 
 
 def _sanitize(data: Any):
@@ -27,7 +33,11 @@ def _sanitize(data: Any):
 def write_audit_log(request, *, action: str, resource_type: str = "", resource_id: str = "", status_code: int = 200, response_payload=None):
     user = request.user if getattr(request, "user", None) and request.user.is_authenticated else None
     payload = None
-    if isinstance(getattr(request, "data", None), dict):
+    if resource_type == "auth":
+        # Authentication audit needs the actor and result only. Ignore any
+        # extra fields, including aliases unknown to the login serializer.
+        response_payload = None
+    elif isinstance(getattr(request, "data", None), dict):
         payload = _sanitize(dict(request.data))
 
     try:
