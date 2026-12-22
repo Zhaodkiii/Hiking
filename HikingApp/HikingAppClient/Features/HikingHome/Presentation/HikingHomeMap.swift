@@ -34,7 +34,7 @@ struct HikingHomeMap: View {
     @State private var locationFailed = false
     @State private var target: HikingHomeMapLocation?
     @State private var selectedID: String?
-    @State private var showCards = true
+    @State private var routeMode = true
     @State private var showPeople = true
     @State private var loaded: [HikingPublishedRoute]?
     @State private var failed = false
@@ -163,7 +163,7 @@ struct HikingHomeMap: View {
                         .environment(\.homeLiveReturn, HomeLiveReturn(placeID: place.id) { route in
                             if let route, items.contains(where: { $0.versionId == route.versionId }) {
                                 selectedID = route.versionId
-                                showCards = true
+                                routeMode = true
                             }
                             placeDetail = false
                         })
@@ -184,7 +184,7 @@ struct HikingHomeMap: View {
         HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
                             destination: place ?? mapPreview?.group.place, routes: items, areas: [], places: live.room?.places ?? [],
                             now: Date(), selectedID: mapRouteID,
-                            showCards: $showCards,
+                            routeMode: $routeMode,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
                             live: live.room != nil, home: browse, hasFullVersions: place != nil && loaded != nil && !failed)
@@ -206,7 +206,7 @@ struct HikingHomeMap: View {
         loaded = nil
         failed = false
         connection = nil
-        showCards = true
+        routeMode = false
         showPeople = true
         selectedID = group.routes.count == 1 && group.place?.publishedRouteCount == 1 ? group.routes.first?.versionId : nil
         liveGroup = group
@@ -264,7 +264,7 @@ struct HikingHomeMap: View {
                 VStack(spacing: 0) {
                     Text(place.name).font(.headline)
                     if live.sharing.request != nil { Text("正在共享位置").font(.caption) }
-                    else if live.room != nil && showPeople && !runtime.offline {
+                    else if !routeMode && live.room != nil && showPeople && !runtime.offline {
                         Text(live.people.isEmpty ? "暂无位置共享" : "\(live.people.count) 人共享位置").font(.caption)
                     } else { Text("地点详情").font(.caption) }
                 }.lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
@@ -275,10 +275,10 @@ struct HikingHomeMap: View {
                 Button("地点详情", systemImage: "mountain.2") { placeDetail = true }
                 if live.sharing.request != nil {
                     Button("停止共享位置", systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
-                } else if live.room?.capabilities.contains("avatar") == true {
+                } else if !routeMode && live.room?.capabilities.contains("avatar") == true {
                     Button("共享我的位置", systemImage: "location") { shareMinutes = 0; sharingSheet = true }
                 }
-                if live.room != nil {
+                if !routeMode && live.room != nil {
                     Toggle("显示现场头像", isOn: $showPeople)
                     Toggle("显示弹幕", isOn: $live.commentsEnabled)
                 }
@@ -290,12 +290,12 @@ struct HikingHomeMap: View {
 
     private func bottom(_ place: HikingDestination) -> some View {
         VStack(spacing: 8) {
-            if let room = live.room {
+            if !routeMode, let room = live.room {
                 LiveMapComments(enabled: live.commentsEnabled, composing: live.composing,
                                 open: openChat, session: live.session, inspect: { live.member = $0 })
                     .id(room.id)
             }
-            if !live.composing && showCards {
+            if routeMode {
                 if failed {
                     Button("线路未全部加载，轻点重试") { retry += 1 }.buttonStyle(.glass)
                 }
@@ -303,11 +303,10 @@ struct HikingHomeMap: View {
                     ProgressView().padding().glassEffect()
                 } else {
                     HikingLiveRouteCards(routes: items, selectedID: $selectedID,
-                        peopleCount: live.room != nil && showPeople && !runtime.offline ? live.people.count : nil,
                         onOpen: { routeDetail = $0 }, destination: place)
                 }
             }
-            chatBar
+            VStack(spacing: 8) { chatBar }.liveComposerVisibility(hidden: routeMode)
         }
         .padding(.bottom, live.composing ? 0 : 8)
         .environment(\.chatImageSession, live.session)

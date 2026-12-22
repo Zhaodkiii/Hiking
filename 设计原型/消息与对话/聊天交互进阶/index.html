@@ -1,0 +1,78 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hiking · 聊天交互原型图册</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#182b2b;font:16px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}button,a,input{font:inherit;color:inherit}button,a{cursor:pointer;text-decoration:none}button{background:none;border:0;padding:0}button:focus-visible,a:focus-visible{outline:3px solid #2b87ee;outline-offset:3px}
+header,main,footer{max-width:1490px;margin:auto;padding:0 4vw}
+header{padding-top:32px;padding-bottom:23px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{font-weight:680;letter-spacing:.13em;color:#24684f}h1{font-size:clamp(28px,3.3vw,48px);margin:4px 0;letter-spacing:-.045em}header p,footer{color:#61716e;margin:3px 0;font-size:14px}
+header input{background:white;border:1px solid #d3dfdb;border-radius:30px;padding:11px 18px;max-width:100%;width:260px}
+nav{position:sticky;top:0;background:#f6f7f8f5;z-index:2;border-bottom:1px solid #dde5e3}
+#filters{display:flex;gap:6px;align-items:center;overflow:auto;white-space:nowrap;max-width:1490px;margin:auto;padding:12px 4vw}
+#filters button,dialog header button,dialog header a{font-size:14px;padding:9px 15px;border-radius:40px;background:#e9efed}#filters button[aria-pressed=true]{color:white;background:#14523f}
+#count{font-size:13px;margin-left:auto;padding-left:20px;color:#4d665c}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding-top:24px}
+article{overflow:hidden;border:1px solid #dde5e4;border-radius:20px;background:white;scroll-margin:80px 0}article[hidden]{display:none}
+h2{margin:0;padding:17px 20px;display:flex;align-items:center;gap:12px;font-size:21px;letter-spacing:-.035em}h2 i{font:600 14px ui-monospace,monospace;color:#27785c;letter-spacing:.04em}h2 a{margin-left:auto;font-size:13px;font-weight:500;color:#39735c;letter-spacing:.015em}
+.strip{position:relative;border-block:1px solid #e6e9eb}.strip img{width:100%;height:auto;display:block;aspect-ratio:3/2}.strip button{width:33.333%;position:absolute;top:0;bottom:0;cursor:zoom-in}.strip button:hover{box-shadow:inset 0 0 0 3px #288651aa;background:#007f5510}
+.caps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));font-size:clamp(12px,1vw,15px);font-weight:600;gap:3px;padding-top:14px}.caps button:hover,h2 a:hover{color:#007aff}
+article p{margin:10px 20px 19px;color:#54605f;font-size:14px}footer{padding-block:30px}footer a{color:#135b43;text-decoration:underline}
+dialog{color:white;background:#111b1a;border:0;width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;padding:0}dialog::backdrop{background:#111b1a}dialog[open]{display:flex;flex-direction:column;align-items:center}
+dialog header{margin:0;width:100%;padding:12px 18px;flex-wrap:nowrap;max-width:1150px;gap:6px}dialog header a,dialog header button{background:#30423e;padding:8px 11px;font-weight:500;white-space:nowrap}#caption{flex:1;text-align:center;font-weight:520;font-size:15px}dialog footer{margin:0;padding:12px 14px 18px;text-align:center;color:#ccdad7;font-size:14px;max-width:780px}#focus{flex:1;width:100%;min-height:0;overflow:auto;display:grid;place-items:center;touch-action:pan-y pinch-zoom}#mask{overflow:hidden;position:relative;border-radius:10px;cursor:zoom-in;max-width:100%;width:min(94vw,calc((100dvh - 176px)/2));aspect-ratio:1/2}
+#mask img{position:absolute;top:0;width:300%;height:100%;max-width:none}#mask.large{width:min(100%,650px);cursor:zoom-out}
+@media(max-width:880px){main{grid-template-columns:1fr;gap:18px}header{padding-top:16px}header input{width:100%}dialog header a{display:none}#caption{font-size:13px}.caps{font-size:13px}h2{padding:12px 16px;font-size:19px}article p{margin-inline:14px}}
+@media print{header,nav,footer{display:none}main{display:block}article{break-inside:avoid;break-after:page;border:0}article[hidden]{display:block}}
+</style></head><body>
+<header><div><small>HIKING　/　iOS　 ·　24 组　72 屏</small><h1>聊天与队伍协作</h1><p>点击任意一屏放大，左右滑动或使用方向键切换。点击「原图」查看同组三屏。</p></div><input type="search" id="q" aria-label="搜索原型" placeholder="搜索功能、状态或交互"></header>
+<nav><div id="filters"></div></nav>
+<main id="list"></main>
+<footer>图像生成原型 · 画面中的地图、日期、人物和队伍人数均为示意。小字、按键和图标可能存在生成误差，交互规则以每组说明为准。<br><a href="交互索引.md">交互索引</a>　·　<a href="生成提示词.txt">生成提示词</a></footer>
+<dialog id="viewer" aria-labelledby="caption"><header><button id="close">关闭</button><div id="caption"></div><a id="source" target="_blank">原图 ↗</a><button id="prev" aria-label="上一屏">←</button><button id="next" aria-label="下一屏">→</button></header><div id="focus"><button id="mask" aria-label="切换放大显示"><img id="pic" alt=""></button></div><footer id="desc"></footer></dialog>
+<script>const data=[["三种会话","私聊与照片","地点群与现场身份","队伍群与置顶集合卡","头像直达个人主页。地点群区分现场与场外，队伍群把集合时间和确认入口放在对话内。"],["长文输入","单行输入","多行展开入口","全屏编辑与选区","展开和收起沿用同一份草稿。保留光标、引用、提及和换行，已选词不丢失。"],["表情切换","最近使用","户外分类","搜索与输入法","切换时保持输入焦点。搜索只筛选表情，点选后把表情插入正文光标处。"],["滑动回复","滑动露出回复","引用输入","发送与定位原文","达到回复距离时给一次轻触反馈。点击引用定位原文，返回后恢复原阅读位置。"],["消息操作","长按与快捷回应","回应成员","批量选择","根据消息类型和本人权限显示操作。已撤回或不可访问的内容退出选择，回应支持取消。"],["附件入口","私聊附件","地点群附件","队伍群附件","三种会话共用附件容器，按群类型和实际权限显示入口。下拉收起时保留消息草稿。"],["图片选择","最近照片半屏","多选与合并","全屏预览与配文","角标选择，点图片预览。配文自动带入草稿，已选数量、选择顺序与发送顺序保持一致。"],["图片编辑","画笔与路线箭头","文字与裁剪","遮挡隐私","裁剪和标注可撤销。应用遮挡后仅发送编辑版本，切换原图质量也不能带回被遮挡的内容。"],["图组浏览","双图与叠图","原地展开","全屏切换","按用户选定顺序展示。展开、收起与退出看图时保持阅读锚点，封面不自动轮播。"],["异常与保护","离线与单图重试","取消选图确认","陌生人折叠图片","等待联网时保留队列，失败只重试对应图片。放弃已选照片保留文字，陌生人图片由接收方主动查看。"],["地点分享","大致范围","队伍选点","静态位置卡","公开地点群不显示个人精确坐标。队伍成员主动发送的静态位置带采集时间，可复制地址或打开导航。"],["实时共享","选择共享时长","队伍实时地图","共享结束","仅队伍成员按授权查看。可随时停止，到期后移除实时坐标与头像标记，避免误认旧位置。"],["集合点","领队创建","成员确认","地点变更与再确认","更改后旧卡标记已变更并链接最新版本。新版独立统计确认人数，收到通知不等于到达。"],["路线分享","选择收藏路线","会话路线卡","路线详情","分享前检查可见性。路线卡展示里程、爬升、预计用时和轨迹，详情使用对应路线版本。"],["行程分享","公开行程卡","查看与报名","已满员","报名以服务端剩余名额为准，满员后保留只读行程信息。这里是公开行程，不展示队员实时位置。"],["装备清单","领队创建清单","个人勾选","队伍准备进度","成员只修改自己的完成状态。队长查看汇总，提醒尚未完成的成员。"],["重要通知","发布与确认设置","通知卡与确认","确认名单与提醒","普通聊天不加全员已读。仅需要明确确认的通知记录确认状态，编辑后标注变更。"],["语音转文字","按住说话","识别预览","校对后发送","录音时清楚提示取消方式。识别结果先进入可编辑草稿，只有主动发送才进入聊天。"],["定时发送","长按发送","选择日期与时间","管理待发送消息","到时重新校验会话权限。发送前可修改、立即发送或取消，失败给出可恢复操作。"],["连续发送","编辑中","第一条发出","连发后回执","发送时保持键盘、输入栏和仍能放下一屏的旧消息位置。回执更新同一条消息，不重复插入。"],["转发与收藏","选择目标会话","转发前确认","我的收藏","明确显示接收对象、内容摘要与附言。转发受原消息访问权限约束，实时位置不可转发。"],["夜间与弱网","深色队伍会话","深色相册选择","断网地图与最后更新","深色主题保留语义对比度。弱网时显示最近更新时间，不把离线记录当作在线位置。"],["图组排序与配文","按选择顺序预览","长按拖动重排","配文与发送确认","拖动后同步更新序号和封面。选择图片时继承当前草稿，返回保留文字和顺序。确认发送前展示接收会话。"],["私聊关系","回复前额度耗尽","对方回复后解锁","互关好友与主页","对方回复前默认最多主动发送 3 条。回复后可持续聊天。互相关注才成为好友，取消关注不影响已解锁的聊天。"]];
+const $=id=>document.getElementById(id),nav=$('filters'),list=$('list'),viewer=$('viewer');
+const cats=['全部','聊天与输入','图片与附件','地图与行程','队伍协作','发送与恢复'];
+const buckets=[1,1,1,1,1,2,2,2,2,5,3,3,4,3,3,4,4,5,5,5,1,5,2,1];
+const pad=n=>String(n).padStart(2,'0'), src=i=>'原图/'+pad(i+1)+'-'+data[i][0]+'.png';
+let selected=0,sequence=[],cursor=0;
+const tag=(type,txt,parent,cl)=>{let e=document.createElement(type);if(txt)e.textContent=txt;if(cl)e.className=cl;parent.append(e);return e};
+cats.forEach((cat,i)=>{let f=tag('button',cat,nav);f.onclick=()=>{selected=i;filter();window.scrollTo(0,0)}});
+const count=tag('span','',nav);count.id="count";
+data.forEach(([title,a,b,c,desc],i)=>{
+ let card=tag('article','',list);card.id='g'+pad(i+1);
+ let h=tag('h2','',card);tag('i',pad(i+1),h);h.append(title);
+ let a1=tag('a','原图 ↗',h);a1.href=src(i);a1.target='_blank';
+ let strip=tag('div','',card,'strip'),pic=tag('img','',strip);pic.alt=title;pic.loading=i<2?'eager':'lazy';pic.src=src(i);
+ let caps=tag('div','',card,'caps');
+ [a,b,c].forEach((label,n)=>{
+  let b1=tag('button','',strip),b2=tag('button',label,caps);
+  b1.style.left=(100*n/3)+'%';b1.setAttribute('aria-label','放大'+label);
+  b1.onclick=b2.onclick=()=>{cursor=sequence.indexOf(i*3+n);show();viewer.showModal()};
+ });
+ tag('p',desc,card);
+});
+function filter(){
+ const q=$('q').value.toLowerCase().trim();
+ sequence=[];
+ [...list.children].forEach((c,i)=>{
+  c.hidden=(selected!==0&&selected!==buckets[i])||!data[i].join(' ').toLowerCase().includes(q);
+  if(!c.hidden)sequence.push(i*3,i*3+1,i*3+2)
+ });
+ [...nav.querySelectorAll('button')].forEach((e,i)=>e.setAttribute('aria-pressed',String(i===selected)));
+ count.textContent=sequence.length?sequence.length/3+' 组 · '+sequence.length+' 屏':'没有找到，试试其他关键词';
+}
+function show(step=0){
+ cursor=(cursor+step+sequence.length)%sequence.length;
+ const k=sequence[cursor], i=Math.floor(k/3), n=k%3;
+ $('mask').classList.remove('large');$('pic').src=$('source').href=src(i);
+ $('pic').style.left=(-n*100)+'%';$('pic').alt=data[i][n+1];
+ $('caption').textContent=pad(i+1)+' · '+data[i][n+1]+'　'+(cursor+1)+' / '+sequence.length;
+ $('desc').textContent=data[i][4];$('focus').scrollTop=0;
+}
+$('q').oninput=filter;filter();
+$('close').onclick=()=>viewer.close();$('prev').onclick=()=>show(-1);$('next').onclick=()=>show(1);
+$('mask').onclick=()=>$('mask').classList.toggle('large');
+viewer.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(e.key==='ArrowLeft'?-1:1)}});
+let start;
+$('focus').addEventListener('touchstart',e=>start=e.touches.length===1?e.touches[0]:null,{passive:true});
+$('focus').addEventListener('touchend',e=>{if(!start)return;let t=e.changedTouches[0],dx=t.clientX-start.clientX;if(Math.abs(dx)>55&&Math.abs(dx)>1.6*Math.abs(t.clientY-start.clientY))show(dx<0?1:-1);start=null},{passive:true});
+if(location.hash.match(/^#g[0-9]{2}$/))$(location.hash.slice(1))?.scrollIntoView();
+</script></body></html>

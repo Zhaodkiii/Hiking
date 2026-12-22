@@ -37,7 +37,7 @@ nonisolated struct HikingLibraryQuery {
 struct HikingLibraryGallery: View {
     typealias Entry = HikingGPXFiles.Entry
     let index: HikingLibraryIndex
-    private var items: [Entry] { index.entries }
+    private var items: [Entry] { index.entries.filter { $0.workoutID == nil || index.owned[$0.id]?.status == "published" } }
     @Binding var search: String
     @Binding var query: HikingLibraryQuery
     let message: String?
@@ -185,7 +185,7 @@ struct HikingLibraryGallery: View {
                 }
                 if local {
                     Button(item.starred == true ? "取消标星" : "标星", systemImage: "heart") { star(item) }
-                    Button("设为参考路线", systemImage: "location.north") { use(item) }
+                    Button("沿此路线走", systemImage: "location.north") { use(item) }
                     Button("重命名", systemImage: "pencil") { rename(item) }
                     ShareLink(item: files.original(item)) { Label("分享 GPX 原件", systemImage: "square.and.arrow.up") }
                     Divider()

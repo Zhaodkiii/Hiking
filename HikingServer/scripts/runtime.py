@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local process lifecycle for the retained TravelDiary services."""
+"""Local process lifecycle for the retained Hiking services."""
 import argparse
 import importlib
 import os

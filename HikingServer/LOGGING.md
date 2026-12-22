@@ -1,7 +1,7 @@
-# SparkService Log Standard
+# HikingServer Log Standard
 
 ## Directory
-- Runtime directory: `/Users/dream/Downloads/Reference/SparkService/logs`
+- Runtime directory: `HikingServer/logs`
 - Main files:
 - `app.log`: business/application logs
 - `access.log`: per-request summary (method/path/status/duration)

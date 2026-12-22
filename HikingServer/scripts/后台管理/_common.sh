@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# TravelDiary 本地后端、管理后台与账号异步任务。
+# Hiking 本地后端、管理后台与账号异步任务。
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SPARK_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-export VENV_PYTHON="${VENV_PYTHON:-$SPARK_ROOT/.venv/bin/python}"
+HIKING_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+export VENV_PYTHON="${VENV_PYTHON:-$HIKING_ROOT/.venv/bin/python}"
 export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-hiking_server.settings}"
 export BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 export BACKEND_PORT="${BACKEND_PORT:-18286}"
@@ -30,17 +30,17 @@ parse_options() {
   done
 }
 
-runtime() { "$VENV_PYTHON" "$SPARK_ROOT/scripts/runtime.py" "$@"; }
+runtime() { "$VENV_PYTHON" "$HIKING_ROOT/scripts/runtime.py" "$@"; }
 
 require_prereqs() {
   [[ -x "$VENV_PYTHON" ]] || { echo "请先创建 .venv 并安装 requirements.txt" >&2; exit 1; }
   if [[ "$START_FRONTEND" == 1 ]]; then
     command -v node >/dev/null || { echo "请先安装 Node.js" >&2; exit 1; }
-    [[ -f "$SPARK_ROOT/backoffice-web/node_modules/vite/bin/vite.js" ]] || {
+    [[ -f "$HIKING_ROOT/backoffice-web/node_modules/vite/bin/vite.js" ]] || {
       echo "请先在 backoffice-web 执行 pnpm install --frozen-lockfile" >&2; exit 1;
     }
   fi
-  (cd "$SPARK_ROOT" && "$VENV_PYTHON" manage.py check && "$VENV_PYTHON" manage.py migrate --check && "$VENV_PYTHON" manage.py check_im_schema) || {
+  (cd "$HIKING_ROOT" && "$VENV_PYTHON" manage.py check && "$VENV_PYTHON" manage.py migrate --check && "$VENV_PYTHON" manage.py check_im_schema) || {
     echo "环境检查失败；如有未应用迁移，请先执行 python manage.py migrate。" >&2; exit 1;
   }
   if [[ "$START_ASYNC" == 1 ]]; then
@@ -70,5 +70,5 @@ print_status() {
   runtime status
   echo "API: http://${BACKEND_HOST}:${BACKEND_PORT}/"
   echo "管理后台: http://${FRONTEND_HOST}:${FRONTEND_PORT}/"
-  echo "日志: $SPARK_ROOT/logs/<服务名>.stdout.log / .stderr.log"
+  echo "日志: $HIKING_ROOT/logs/<服务名>.stdout.log / .stderr.log"
 }

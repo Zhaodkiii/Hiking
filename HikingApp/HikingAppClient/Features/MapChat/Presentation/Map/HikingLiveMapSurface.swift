@@ -10,7 +10,6 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     let places: [ChatPlace]
     let now: Date
     @Binding var selectedID: String?
-    let showCards: Bool
     let showTracks: Bool
     let mode: HikingLiveMapMode
     let location: CLLocation?
@@ -131,7 +130,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             if redraw { draw(on: map) }
             updateMarkers(map)
-            let visible = next.people.map { person in
+            let visible = (next.showTracks ? [] : next.people).map { person in
                 LivePerson(id: person.id, author: person.author, area: person.area,
                     coordinate: HikingCoordinates.display(person.coordinate), avatarRevision: person.avatarRevision,
                     sampledAt: person.sampledAt, expiresAt: person.expiresAt, isMine: person.isMine, outing: person.outing)
@@ -215,7 +214,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             if let destination = model.destination, let center = destination.center, model.home != nil, model.selectedID == nil {
                 entries.append((destination.name, HikingCoordinates.display(center), "mountain.2.fill"))
             }
-            if model.home != nil, model.showTracks, let selected = model.selectedID {
+            if model.showTracks, let selected = model.selectedID {
                 if let first = tracks.first(where: { $0.id == selected })?.path,
                    let last = tracks.last(where: { $0.id == selected })?.path {
                     let start = first.points()[0].coordinate
@@ -226,12 +225,12 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     }
                 }
             }
-            for area in model.areas {
+            for area in model.areas where !model.showTracks {
                 names.insert(area.name)
                 let point = CLLocationCoordinate2D(latitude: area.center.lat, longitude: area.center.lon)
                 entries.append(("\(area.name) · \(area.range) 人", HikingCoordinates.display(point), "person.2.fill"))
             }
-            for place in model.places where names.insert(place.name).inserted {
+            for place in model.places where !model.showTracks && names.insert(place.name).inserted {
                 let point = CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon)
                 entries.append((place.name, HikingCoordinates.display(point), "mappin"))
             }
@@ -274,7 +273,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     bottom = min(max(0, map.bounds.height - top - 60), home.bottom + map.safeAreaInsets.bottom + 28)
                     right = 38
                 } else {
-                    bottom = min(map.bounds.height * 0.49, (model.showCards ? 365 : 210) + map.safeAreaInsets.bottom)
+                    bottom = min(map.bounds.height * 0.49, 210 + map.safeAreaInsets.bottom)
                     right = 76
                 }
                 map.setVisibleMapRect(bounds, edgePadding: .init(top: top, left: 38, bottom: bottom, right: right),

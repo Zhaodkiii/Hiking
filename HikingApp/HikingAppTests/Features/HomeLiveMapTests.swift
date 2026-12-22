@@ -91,6 +91,32 @@ extension HomeLiveMapTests {
         } catch DestinationAPIError.response {}
     }
 
+    @MainActor func testSwitchingLiveLayersKeepsCameraAndRestoresSelection() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let layer = LiveAvatarLayer(load: { _ in nil })
+        let routes = [try route("a")]
+        let now = Date()
+        let person = LivePerson(id: "p", author: .init(id: "p", name: "队友"), area: "附近",
+                                coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                                sampledAt: now, expiresAt: now.addingTimeInterval(90))
+        func model(_ tracks: Bool) -> HikingLiveMapSurface {
+            HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: routes,
+                                 areas: [], places: [], now: now, selectedID: .constant("a1"),
+                                 showTracks: tracks, mode: .terrain, location: nil, recenter: 0, reduceMotion: true)
+        }
+        let coordinator = model(false).makeCoordinator()
+        coordinator.update(map, model: model(false))
+        let camera = map.visibleMapRect
+        for tracks in [true, false, true] {
+            coordinator.update(map, model: model(tracks))
+            XCTAssertEqual(map.overlays.contains { $0 is MKPolyline }, tracks)
+            XCTAssertEqual(map.annotations.contains { $0.title == "起点" }, tracks)
+            XCTAssertEqual(map.annotations.contains { $0 is LivePersonPin }, !tracks)
+            XCTAssertEqual(map.visibleMapRect.width, camera.width, accuracy: 1)
+            XCTAssertEqual(map.visibleMapRect.midY, camera.midY, accuracy: 1)
+        }
+    }
+
     @MainActor func testPrecisionUpgradePreservesCameraSegmentsAndRestoresOverview() async throws {
         let routes = [try route("a"), try route("b")]
         let full = try route("a", coordinates: """
@@ -104,7 +130,7 @@ extension HomeLiveMapTests {
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         func model(_ id: String?, _ detail: LiveRouteDetail? = nil) -> HikingLiveMapSurface {
             HikingLiveMapSurface(layer: layer, people: [], destination: nil, routes: routes, areas: [], places: [],
-                                 now: Date(), selectedID: .constant(id), showCards: true, showTracks: true,
+                                 now: Date(), selectedID: .constant(id), showTracks: true,
                                  mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: home, detail: detail)
         }
         let coordinator = model(nil).makeCoordinator()
@@ -288,7 +314,7 @@ extension HomeLiveMapTests {
                                      bottom: 320, preview: preview, focusRoute: { selection = $0 })
             return HikingLiveMapSurface(layer: layer, people: [], destination: preview?.group.place,
                                         routes: preview?.group.routes ?? [], areas: [], places: [], now: Date(),
-                                        selectedID: .constant(preview?.route?.versionId), showCards: true,
+                                        selectedID: .constant(preview?.route?.versionId),
                                         showTracks: true, mode: .terrain, location: nil, recenter: 0,
                                         reduceMotion: true, home: home)
         }

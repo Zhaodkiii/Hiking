@@ -24,7 +24,7 @@ def main():
         raise SystemExit("Requires an in-memory test database")
     docs = ROOT.parent / "需求" / "即时通讯" / "技术设计" / "契约"
     for filename in ("openapi.json", "ws.schema.json"):
-        if (docs / filename).read_bytes() != (ROOT / "map_chat" / filename).read_bytes():
+        if (docs / filename).read_bytes() != (ROOT / "apps" / "map_chat" / filename).read_bytes():
             raise SystemExit(f"Contract differs from the app copy: {filename}")
     manifest = docs.parents[1] / "18K-消息与对话改版" / "目标接口.csv"
     with manifest.open(encoding="utf-8-sig", newline="") as stream:

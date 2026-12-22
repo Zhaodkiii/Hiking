@@ -2,7 +2,7 @@
 location = /ws/v1/hiking/map-chat/ {
     access_log off;
     if ($args != "") { return 400; }
-    proxy_pass http://127.0.0.1:12027/ws/v1/hiking/map-chat/;
+    proxy_pass http://127.0.0.1:13027/ws/v1/hiking/map-chat/;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header Upgrade $http_upgrade;

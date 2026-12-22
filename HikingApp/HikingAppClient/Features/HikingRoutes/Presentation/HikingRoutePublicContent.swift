@@ -3,54 +3,72 @@ import SwiftUI
 struct HikingRoutePublicContent: View {
     let route: HikingPublishedRoute
     let api: DestinationAPI
-    var showsEmptyWaypoints = false
+    @State private var expanded = false
 
     var body: some View {
-        let waypoints = route.waypoints ?? []
+        let points = Self.ordered(route.waypoints ?? [])
         let album = route.publicAlbum
-        if showsEmptyWaypoints || !waypoints.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Text("沿途点位")
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 7)
-                if waypoints.isEmpty {
-                    Text("暂无公开点位")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        if !album.isEmpty {
+            NavigationLink {
+                HikingRoutePhotoStrip(api: api, route: route, photos: album, title: route.title, showsGrid: true)
+                    .wrapInAlbum()
+            } label: {
+                HStack {
+                    Text("沿途风景").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Text("\(album.count) 张").font(.subheadline)
+                    Image(systemName: "chevron.right").font(.caption)
+                }.frame(minHeight: 44)
+            }
+            HikingRoutePhotoStrip(api: api, route: route, photos: album, title: route.title)
+        }
+        if !points.isEmpty {
+            HStack {
+                Text("沿途亮点").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if points.count > 4 {
+                    Button(expanded ? "收起" : "查看全部 (\(points.count))") { expanded.toggle() }
+                        .font(.subheadline).frame(minHeight: 44)
                 }
-                ForEach(waypoints) { point in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top, spacing: 11) {
-                            Image(systemName: "mappin")
-                                .font(.body)
-                                .frame(width: 24)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(point.name).font(.body)
-                                if let mileage = point.mileage { Text(mileage).font(.subheadline).foregroundStyle(.secondary) }
-                                if let note = point.description, !note.isEmpty {
-                                    Text(note).font(.subheadline).foregroundStyle(.secondary)
+            }
+            let shown = expanded || points.count <= 4 ? points : Array(points.prefix(3) + points.suffix(1))
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { point in
+                    HStack(alignment: .top, spacing: 14) {
+                        Circle().strokeBorder(HikingDiscoveryStyle.forest, lineWidth: 3)
+                            .frame(width: 12, height: 12).padding(.top, 5)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                if let meters = point.distanceFromStartM, point.mileage != nil {
+                                    Text(String(format: "%.1f km", meters / 1000))
+                                        .font(.subheadline.monospacedDigit()).foregroundStyle(HikingDiscoveryStyle.forest)
                                 }
+                                Text(point.name).font(.headline)
+                            }.accessibilityElement(children: .combine)
+                            if let note = point.description, !note.isEmpty {
+                                Text(note).font(.subheadline).foregroundStyle(.secondary)
                             }
-                            .accessibilityElement(children: .combine)
-                        }
-                        HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: point.name)
-                            .padding(.leading, 35)
+                            HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: point.name, panoramic: true)
+                        }.padding(.bottom, 18)
                     }
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 44, alignment: .leading)
-                    if point.id != waypoints.last?.id {
-                        Divider().padding(.leading, 35)
+                    .background(alignment: .topLeading) {
+                        if point.id != shown.last?.id {
+                            Rectangle().fill(HikingDiscoveryStyle.forest.opacity(0.28))
+                                .frame(width: 1).padding(.leading, 5.5).padding(.top, 17).padding(.bottom, -5)
+                        }
                     }
                 }
             }
         }
-        if !album.isEmpty {
-            Divider()
-            Text("线路照片 · \(album.count)").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            HikingRoutePhotoStrip(api: api, route: route, photos: album, title: route.title)
+    }
+
+    static func ordered(_ points: [HikingOfflineWaypoints.Waypoint]) -> [HikingOfflineWaypoints.Waypoint] {
+        func rank(_ point: HikingOfflineWaypoints.Waypoint) -> Double {
+            if point.name == "起点" || point.category == "start" { return -1 }
+            if point.name == "终点" || point.category == "end" { return .infinity }
+            return point.mileage == nil ? .greatestFiniteMagnitude : point.distanceFromStartM ?? 0
         }
+        return points.sorted { rank($0) < rank($1) }
     }
 }
 
@@ -62,6 +80,7 @@ struct HikingRoutePhotoStrip: View {
     let title: String
     var package: HikingDownloadedRoute?
     var showsGrid = false
+    var panoramic = false
     @Namespace private var photoTransition
     @State private var selection: Photo?
 
@@ -74,9 +93,10 @@ struct HikingRoutePhotoStrip: View {
                     }
                 } else {
                     ScrollView(.horizontal) {
-                        LazyHStack(spacing: 8) { photoButtons }
+                        LazyHStack(spacing: 8) { photoButtons }.scrollTargetLayout()
                     }
                     .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(.viewAligned)
                 }
             }
             .imagePreviewPresentation(item: $selection, sourceID: \.id, in: photoTransition) { selected in
@@ -138,6 +158,12 @@ struct HikingRoutePhotoStrip: View {
                             }
                         }
                         .clipped()
+                } else if panoramic {
+                    GeometryReader { proxy in
+                        thumbnail(photo, width: proxy.size.width, height: proxy.size.height)
+                    }
+                    .frame(height: 148).containerRelativeFrame(.horizontal)
+                    .clipShape(.rect(cornerRadius: 14))
                 } else {
                     thumbnail(photo, width: 116, height: 88)
                 }
@@ -266,5 +292,11 @@ struct HikingRoutePublicThumbnail: View {
         } catch {
             if !Task.isCancelled { failed = true }
         }
+    }
+}
+
+extension HikingRoutePhotoStrip {
+    func wrapInAlbum() -> some View {
+        ScrollView { self }.navigationTitle("沿途风景").navigationBarTitleDisplayMode(.inline)
     }
 }

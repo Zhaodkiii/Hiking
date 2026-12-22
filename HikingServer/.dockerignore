@@ -1,0 +1,13 @@
+**
+!manage.py
+!hiking_server/**
+!requirements/**
+!apps/**
+!common/**
+!deployment/server/docker/scripts/backend-entrypoint.sh
+**/.env*
+**/.deploy.env*
+**/*.p8
+**/*.pem
+**/__pycache__
+**/.DS_Store

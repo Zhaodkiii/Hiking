@@ -9,10 +9,10 @@ wait_tcp() {
   local name="$3"
   local timeout="${4:-60}"
 
-  echo "==> 等待 $name：$host:$port"
+  echo "==> 等待 $name：$host:$port" >&2
   for _ in $(seq 1 "$timeout"); do
     if nc -z "$host" "$port" >/dev/null 2>&1; then
-      echo "==> $name 已就绪"
+      echo "==> $name 已就绪" >&2
       return 0
     fi
     sleep 1

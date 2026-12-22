@@ -6,7 +6,6 @@ import SwiftUI
 struct HikingLiveRouteCards: View {
     let routes: [HikingPublishedRoute]
     @Binding var selectedID: String?
-    let peopleCount: Int?
     let onOpen: (HikingPublishedRoute) -> Void
     var destination: HikingDestination? = nil
     @Environment(ChatRuntime.self) private var runtime
@@ -102,7 +101,7 @@ struct HikingLiveRouteCards: View {
                 .background(Color(red: 0.86, green: 0.94, blue: 0.85), in: .rect(cornerRadius: 16))
             VStack(alignment: .leading, spacing: 6) {
                 Text(routes.isEmpty ? "暂无公开线路" : "全部线路").font(.title3.bold())
-                Text(routes.isEmpty ? "仍可浏览地图" : "\(routes.count) 条线路" + (peopleCount.map { " · \($0) 人共享位置" } ?? ""))
+                Text(routes.isEmpty ? "仍可浏览地图" : "\(routes.count) 条线路")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if !routes.isEmpty {
                     Label("横滑选择线路", systemImage: "hand.draw").font(.caption.weight(.medium))

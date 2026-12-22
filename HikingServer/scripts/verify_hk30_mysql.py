@@ -83,7 +83,7 @@ def run(*, admin_contention=False):
                     print("New push tables", c.fetchone()[0])
             conn.close()
             (path / "hk30_disposable_settings.py").write_text(
-                "from hiking_server.test_settings import *\nfrom hiking_server.settings import DATABASES\n"
+                "from hiking_server.test_settings import *\nfrom hiking_server.settings.base import DATABASES\n"
                 "DATABASES['default']['TEST']={'NAME':'hk30_tests'}\nMIGRATION_MODULES={}\n"
                 "assert DATABASES['default']['HOST'].startswith('/tmp/hk30-sql-')\n"
             )

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-ENTRY = ROOT / 'scripts/deploy_sparkservice.sh'
+ENTRY = ROOT / 'scripts/deploy/release.sh'
 
 
 class ReleaseTargetTests(unittest.TestCase):
@@ -46,13 +46,21 @@ class ReleaseTargetTests(unittest.TestCase):
         self.assertIn('SSH HostName', result.stderr)
         self.assertEqual(len(self.trace.read_text().splitlines()), 1)
 
+    def test_missing_target_fails_before_ssh(self):
+        result = self.run_entry(REMOTE_HOST='')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.trace.exists())
+
     def test_skill_remote_checks_reject_old_target_before_connecting(self):
+        directory = os.environ.get('HIKING_RELEASE_SKILL_DIR')
+        if not directory:
+            self.skipTest('No external release skill configured')
         for name in ['release_preflight.sh', 'post_release_audit.sh']:
-            entry = Path('/Users/dream/Documents/Skill/发版/scripts') / name
+            entry = Path(directory) / 'scripts' / name
             if not entry.exists():
                 self.skipTest('Personal release skill is not installed in this environment')
             args = ['bash', str(entry)] + (['--remote'] if name == 'release_preflight.sh' else [])
-            result = subprocess.run(args, env={**self.env, 'SPARK_SOURCE_DIR': str(ROOT),
+            result = subprocess.run(args, env={**self.env, 'HIKING_SOURCE_DIR': str(ROOT),
                 'REMOTE_TARGET': 'root@139.196.215.51'}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
         self.assertFalse(self.trace.exists())

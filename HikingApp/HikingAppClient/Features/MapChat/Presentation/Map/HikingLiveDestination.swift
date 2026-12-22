@@ -38,7 +38,8 @@ struct HikingLiveDestination: View {
     @Environment(ChatRuntime.self) private var runtime
     @State private var selectedID: String?
     @State private var didSelectInitialRoute = false
-    @State private var showCards = true
+    @State private var selectedRouteMode: Bool?
+    private var routeMode: Bool { selectedRouteMode ?? (chatBar == nil || initialRouteID != nil) }
     @State private var detail: HikingPublishedRoute?
     @State private var loaded: [HikingPublishedRoute]?
     @State private var failed = false
@@ -49,7 +50,8 @@ struct HikingLiveDestination: View {
     var body: some View {
         HikingLiveMapCanvas(layer: layer, people: people, destination: destination, routes: items,
                             areas: areas, places: places, now: now, selectedID: $selectedID,
-                            showCards: $showCards, showPeople: $showPeople, showDanmaku: $showDanmaku,
+                            routeMode: Binding(get: { routeMode }, set: { selectedRouteMode = $0 }),
+                            showPeople: $showPeople, showDanmaku: $showDanmaku,
                             onMention: onMention, onProfile: onProfile, live: chatBar != nil,
                             sharing: composing ? nil : sharing,
                             hasFullVersions: destination != nil && loaded != nil && !failed)
@@ -61,21 +63,21 @@ struct HikingLiveDestination: View {
             })
             .overlay(alignment: .bottom) {
                 VStack(spacing: 10) {
-                    if vertical != .compact || (!showCards && !composing) { comments }
-                    if !composing && showCards {
+                    if !routeMode && (vertical != .compact || !composing) { comments }
+                    if routeMode {
                         if failed {
                             Button("线路未全部加载，轻点重试") { retry += 1 }
                                 .font(.footnote.bold()).buttonStyle(.glass)
                         }
                         if !items.isEmpty || (!failed && loaded != nil) {
                             HikingLiveRouteCards(routes: items, selectedID: $selectedID,
-                                                 peopleCount: chatBar != nil && showPeople ? people.count : nil, onOpen: { detail = $0 },
+                                                 onOpen: { detail = $0 },
                                                  destination: destination)
                         } else if !failed {
                             ProgressView().padding().glassEffect()
                         }
                     }
-                    chatBar
+                    chatBar?.liveComposerVisibility(hidden: routeMode)
                 }.padding(.bottom, composing ? 0 : 8)
             }
             .navigationDestination(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
@@ -145,5 +147,15 @@ struct HikingLiveDestination: View {
                 if !Task.isCancelled { failed.wrappedValue = true }
             }
         }
+    }
+}
+
+extension View {
+    // Keep the same composer alive so unsent text and photo attachments survive a mode switch.
+    func liveComposerVisibility(hidden: Bool) -> some View {
+        frame(height: hidden ? 0 : nil)
+            .opacity(hidden ? 0 : 1)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
     }
 }
