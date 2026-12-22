@@ -39,12 +39,12 @@ struct TeamEntranceView: View {
                     .accessibilityIdentifier("team.scan")
                 Button("输入队伍码", systemImage: "number") { code = ""; codeInput = true }
                     .accessibilityIdentifier("team.code")
-                Button("创建队伍", systemImage: "plus") {
+                Button("发起计划", systemImage: "plus") {
                     perform(switchTeam: true) { create() }
                 }
                     .accessibilityIdentifier("team.create")
             } footer: {
-                Text("队伍默认仅限邀请。创建时可选择公开招募，入队后可自行开启位置共享。")
+                Text("选择计划后，可在地图上开启位置共享。")
             }
             if let directoryError {
                 Section {
@@ -56,7 +56,7 @@ struct TeamEntranceView: View {
         .disabled(busy)
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
         .interactiveDismissDisabled(busy)
-        .navigationTitle("我的队伍")
+        .navigationTitle("选择同行计划")
         .navigationDestination(isPresented: $codeInput) {
             TeamCodeEntry(session: session, initial: code, busy: busy) { open($0) }
                 .id(code)

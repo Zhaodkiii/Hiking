@@ -29,7 +29,7 @@ def profile(user):
 
 
 def plan_query():
-    return Plan.objects.filter(trail_session__isnull=True).select_related(
+    return Plan.objects.select_related(
         "organizer", "destination", "route_version__primary_destination", "route_version__route",
     )
 
@@ -61,6 +61,8 @@ def accepted(plan):
 def member_status(participant, now):
     if participant is None:
         return None
+    if participant.status == Participant.Status.PENDING and participant.application_expires_at and participant.application_expires_at <= now:
+        return Participant.Status.EXPIRED
     if participant.status == Participant.Status.RECONFIRM and (
         participant.reconfirm_due_at is None or participant.reconfirm_due_at <= now
     ):
@@ -82,11 +84,13 @@ def route_available(plan):
 
 
 def itinerary_available(plan):
-    return route_available(plan)
+    if plan.route_version_id:
+        return route_available(plan)
+    return bool(plan.destination_id and plan.destination.status == Destination.Status.PUBLISHED)
 
 
 def available_route_filter():
-    return Q(
+    return Q(route_version=None, destination__status=Destination.Status.PUBLISHED) | Q(
         destination__status=Destination.Status.PUBLISHED,
         route_version__coverage="complete", route_version__demo=False,
         route_version__route__status=Route.Status.PUBLISHED,
@@ -171,10 +175,9 @@ def _actions(plan, user, now, person, lifecycle, join_state, seats_remaining):
             and plan.visibility != Plan.Visibility.PRIVATE
         ):
             actions.append("close_signup")
-        meeting = meeting_data(plan)
         if lifecycle == Plan.Lifecycle.SCHEDULED and accepted(plan) >= plan.min_people and (
-            meeting and (meeting["lat"] is not None or meeting["address"])
-        ) and (plan.visibility == Plan.Visibility.PRIVATE or itinerary_available(plan)):
+            plan.visibility == Plan.Visibility.PRIVATE or itinerary_available(plan)
+        ):
             actions.append("confirm")
         return actions
 

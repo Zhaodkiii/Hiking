@@ -164,7 +164,8 @@ def get_room(user, room_id, *, write=False, lock=False):
             fail("CONTACT_UNAVAILABLE", 403)
     elif room.type == "team":
         plan = room.plan
-        if write and hasattr(plan, "trail_session") and plan.trail_session.expires_at <= now():
+        from hiking_plans.presentation import effective_lifecycle
+        if write and effective_lifecycle(plan, now()) != plan.lifecycle:
             fail("TEAM_ENDED", 409)
         member = TeamMember.objects.filter(user=user, room=room, revoked_at=None).first()
         terminal = plan.lifecycle in ("completed", "cancelled", "expired")

@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
@@ -80,7 +81,7 @@ def mutate(user, operation, key, request, work):
 
 
 def lock_plan(plan_uuid):
-    return get_object_or_404(Plan.objects.select_for_update(), uuid=plan_uuid, trail_session__isnull=True)
+    return get_object_or_404(Plan.objects.select_for_update(), uuid=plan_uuid)
 
 
 def get_plan(plan_uuid, user):
@@ -238,8 +239,6 @@ def _validate_publishable(plan, now, *, future_meeting):
             invalid["signup_ends_at"] = "报名截止须晚于当前时间"
         if plan.max_people < 2:
             invalid["max_people"] = "招募计划至少可容纳 2 人"
-        if not plan.public_meet_area:
-            invalid["public_meet_area"] = "请填写公开集合区域"
     if invalid:
         raise APIError("PLAN_FIELDS_REQUIRED", details=invalid)
 
@@ -319,6 +318,8 @@ def edit(plan_uuid, user, values):
             raise APIError("CAPACITY_BELOW_OCCUPANCY", status_code=409)
         _validate_publishable(plan, now, future_meeting=False)
         if "route_version_id" in diff:
+            plan.route_revision += 1
+            plan.adopted = []
             _assert_current_route(plan)
         if plan.meet_at <= now:
             raise APIError("INVALID_TIME_RANGE", status_code=409)
@@ -358,8 +359,6 @@ def _ensure_membership_available(plan, now):
 
 
 def submit_application(plan_uuid, user, values):
-    from .extras import blocked_between
-
     _require_formal_account(user)
     plan = lock_plan(plan_uuid)
     if not can_read(plan, user):
@@ -371,7 +370,16 @@ def submit_application(plan_uuid, user, values):
     _itinerary_check(plan, values["itinerary_revision"])
     if effective_join_state(plan, now) != Plan.JoinState.OPEN:
         raise APIError("SIGNUP_CLOSED", status_code=409)
-    if blocked_between(plan.organizer, user):
+    member = request_membership(plan, user, now, note=values["note"])
+    _notify(plan, "application_pending", [plan.organizer_id], subject_uuid=member.uuid)
+    return application_data(plan, member, now=now)
+
+
+def request_membership(plan, user, now, *, source="plan", expires_at=None, note=""):
+    """Called after validating the public listing, map marker or invitation under the plan lock."""
+    from .outings import excluded
+
+    if plan.organizer_id in excluded(user):
         raise APIError("ACTION_NOT_ALLOWED", status_code=403)
     member = current_participation(plan, user)
     if member and member_status(member, now) in (*MEMBER_STATUSES, Participant.Status.PENDING, Participant.Status.REMOVED):
@@ -381,8 +389,13 @@ def submit_application(plan_uuid, user, values):
     previous = member.status if member else None
     if member is None:
         member = Participant(plan=plan, user=user)
+    else:
+        # A delayed approval must never decide a later application.
+        member.uuid = uuid4()
     member.status = Participant.Status.PENDING
-    member.application_note = values["note"]
+    member.application_source = source
+    member.application_expires_at = expires_at
+    member.application_note = note
     member.application_revision = plan.itinerary_revision
     member.confirmed_revision = None
     member.requested_at = now
@@ -390,8 +403,7 @@ def submit_application(plan_uuid, user, values):
     member.decision_reason = ""
     member.save()
     _member_update(plan, user, member, previous)
-    _notify(plan, "application_pending", [plan.organizer_id], subject_uuid=member.uuid)
-    return application_data(plan, member, now=now)
+    return member
 
 
 def _member_update(plan, user, member, previous, *, reason=""):
@@ -408,12 +420,27 @@ def _self_application(plan, user):
     return member
 
 
-def _decide_plan_if_underfilled(plan):
+def reschedule_if_underfilled(plan):
     if plan.lifecycle == Plan.Lifecycle.CONFIRMED and accepted(plan) < plan.min_people:
         plan.lifecycle = Plan.Lifecycle.SCHEDULED
         plan.confirmed_at = None
         return True
     return False
+
+
+def clear_live_membership(plan, user_id):
+    if plan.transfer_to_id == user_id:
+        plan.transfer_to = None
+    if plan.adopted:
+        from map_chat.models import Author
+        author = Author.objects.filter(room__plan=plan, user_id=user_id).values_list("public_uuid", flat=True).first()
+        plan.adopted = [value for value in plan.adopted if value != str(author)]
+    record = plan.attendance.get(str(user_id))
+    if record:
+        retired = record.get("retired", [])
+        if record.get("id"):
+            retired.append(record["id"])
+        plan.attendance[str(user_id)] = {"retired": retired}
 
 
 def _end_membership(plan, user, member, now, status, *, reason="", kind):
@@ -424,7 +451,9 @@ def _end_membership(plan, user, member, now, status, *, reason="", kind):
     member.reconfirm_due_at = None
     member.decision_reason = reason
     member.save(update_fields=["status", "departed_at", "reconfirm_due_at", "decision_reason", "updated_at"])
-    underfilled = was_member and _decide_plan_if_underfilled(plan)
+    if was_member:
+        clear_live_membership(plan, member.user_id)
+    underfilled = was_member and (not plan.starts_at or now < plan.starts_at) and reschedule_if_underfilled(plan)
     _member_update(plan, user, member, previous, reason=reason)
     recipients = [member.user_id] if plan.organizer_id == user.pk else [plan.organizer_id]
     _notify(plan, kind, recipients, subject_uuid=member.uuid)
@@ -433,36 +462,49 @@ def _end_membership(plan, user, member, now, status, *, reason="", kind):
     return application_data(plan, member, now=now)
 
 
-def decide(plan_uuid, application_uuid, user, values):
-    from .extras import blocked_between
+def decide_membership(plan, member, approve, now):
+    """Both plan and live views hold the same plan lock before deciding a request."""
+    from .outings import excluded, retire_solo
 
-    plan = lock_plan(plan_uuid)
-    _owner_check(plan, user, values["revision"])
-    now = timezone.now()
-    _trip_editable(plan, now)
-    member = get_object_or_404(plan.participants.select_related("user"), uuid=application_uuid)
-    if member.status != Participant.Status.PENDING:
+    _active(plan, now)
+    if member_status(member, now) != Participant.Status.PENDING:
         raise APIError("APPLICATION_NOT_PENDING", status_code=409)
-    approve = values["decision"] == "approve"
+    if member.application_source == "plan":
+        _trip_editable(plan, now)
+        if approve and not itinerary_available(plan):
+            raise APIError("ROUTE_VERSION_UNAVAILABLE", status_code=409)
     if approve:
-        _ensure_membership_available(plan, now)
+        if member.application_source == "map":
+            from map_chat.discovery import visible
+            from map_chat.models import Room
+            if not visible(plan, Room.objects.get(plan=plan)):
+                raise APIError("APPLICATION_NOT_PENDING", status_code=409)
         _itinerary_check(plan, member.application_revision)
-        if blocked_between(plan.organizer, member.user):
+        if not member.user.is_active or member.user_id in excluded(plan.organizer):
             raise APIError("ACTION_NOT_ALLOWED", status_code=403)
         if occupied(plan, now) >= plan.max_people:
             raise APIError("SOLD_OUT", status_code=409)
+        retire_solo(plan, member.user)
         member.status = Participant.Status.ACCEPTED
         member.confirmed_revision = plan.itinerary_revision
         member.joined_at = now
     else:
         member.status = Participant.Status.REJECTED
         member.departed_at = now
+    member.application_expires_at = None
+
+
+def decide(plan_uuid, application_uuid, user, values):
+
+    plan = lock_plan(plan_uuid)
+    _owner_check(plan, user, values["revision"])
+    now = timezone.now()
+    member = get_object_or_404(plan.participants.select_related("user"), uuid=application_uuid)
+    approve = values["decision"] == "approve"
+    decide_membership(plan, member, approve, now)
     member.decision_reason = values["reason"]
     member.save()
     _member_update(plan, user, member, Participant.Status.PENDING, reason=values["reason"])
-    if approve:
-        from .outings import retire_solo
-        retire_solo(plan, member.user)
     _notify(plan, "application_approved" if approve else "application_rejected", [member.user_id], subject_uuid=member.uuid)
     return application_data(plan, member, now=now)
 
@@ -475,7 +517,7 @@ def refresh(plan_uuid, user, values):
     _ensure_membership_available(plan, now)
     _itinerary_check(plan, values["itinerary_revision"])
     member = _self_application(plan, user)
-    if member.status != Participant.Status.PENDING or not can_read(plan, user):
+    if member_status(member, now) != Participant.Status.PENDING or not can_read(plan, user):
         raise APIError("APPLICATION_NOT_PENDING", status_code=409)
     if blocked_between(plan.organizer, user):
         raise APIError("ACTION_NOT_ALLOWED", status_code=403)
@@ -554,9 +596,6 @@ def confirm(plan_uuid, user, values):
         _ensure_membership_available(plan, now)
     if accepted(plan) < plan.min_people:
         raise APIError("NOT_ENOUGH_PARTICIPANTS", status_code=409)
-    meeting = meeting_data(plan)
-    if not meeting or (meeting["lon"] is None and not meeting["address"]):
-        raise APIError("MEETING_POINT_REQUIRED", status_code=409)
     plan.lifecycle = Plan.Lifecycle.CONFIRMED
     plan.confirmed_at = now
     bump(plan, user, public_diff={"lifecycle": {"from": Plan.Lifecycle.SCHEDULED, "to": plan.lifecycle}})

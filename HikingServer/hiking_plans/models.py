@@ -24,6 +24,13 @@ class Plan(models.Model):
         LOCKED = "locked"
 
     uuid = models.UUIDField(default=uuid4, unique=True)
+    code = models.CharField(max_length=6, null=True, unique=True)
+    code_expires_at = models.DateTimeField(null=True)
+    transfer_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    route_revision = models.PositiveIntegerField(default=0)
+    adopted = models.JSONField(default=list)
+    attendance = models.JSONField(default=dict)
+    map_consent = models.UUIDField(null=True, db_index=True)
     client_uuid = models.UUIDField()
     organizer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="organized_hikes")
     destination = models.ForeignKey("hiking_routes.Destination", null=True, on_delete=models.PROTECT)
@@ -111,6 +118,8 @@ class Participant(models.Model):
     plan = models.ForeignKey(Plan, on_delete=models.CASCADE, related_name="participants")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="hiking_participations")
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    application_source = models.CharField(max_length=12, default="plan")
+    application_expires_at = models.DateTimeField(null=True)
     application_note = models.CharField(max_length=300, default="", blank=True)
     application_revision = models.PositiveBigIntegerField(default=1)
     confirmed_revision = models.PositiveBigIntegerField(null=True)

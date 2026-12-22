@@ -16,10 +16,12 @@ struct TeamPanelView: View {
     let follow: (String) async throws -> Void
     var prefilledCode: String? = nil
     var recordingMode = true
+    @Environment(ChatRuntime.self) private var runtime
     @State private var entering = false
     @State private var enterError: String?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.hikingPlanningActions) private var planning
     @State private var path = [TeamPanel]()
     @State private var detent: PresentationDetent = .medium
 
@@ -58,7 +60,7 @@ struct TeamPanelView: View {
                     if recordingMode { dismiss() } else { path = [.details] }
                 }, recordingMode: recordingMode)
             } else if destination == .create {
-                UnifiedTeamForm(session: team) { item in
+                HikingPlanEditorView(api: runtime.destinationAPI) { item in
                     entering = true
                     Task {
                         defer { entering = false }
@@ -67,7 +69,7 @@ struct TeamPanelView: View {
                             path = [.invite]
                         } catch {
                             path = []
-                            enterError = "队伍已创建，可从我的队伍重新进入。\n" + error.localizedDescription
+                            enterError = "计划已发布，可从我的计划重新进入。\n" + error.localizedDescription
                         }
                     }
                 }
@@ -84,9 +86,8 @@ struct TeamPanelView: View {
                         dismiss()
                     }
                 case .edit:
-                    UnifiedTeamForm(session: team, editing: value) { _ in
-                        if path.isEmpty { dismiss() } else { path.removeLast() }
-                    }
+                    HikingPlanDetailView(api: runtime.destinationAPI, planID: value.id,
+                                         onStart: planning.start, onSignIn: planning.signIn)
                 case .chat: HikingChatConversation(roomID: value.roomId)
                 case .join, .create: EmptyView()
                 }
@@ -106,7 +107,7 @@ struct TeamPanelView: View {
 
 struct TeamDetailsView: View {
     let session: TrailTeamSession
-    let value: TrailTeam
+    let value: PlanLiveSnapshot
     let recordingMode: Bool
     let push: (TeamPanel) -> Void
     let focus: (String) -> Void
@@ -167,7 +168,7 @@ struct TeamDetailsView: View {
                 if let meeting = value.meeting, !meeting.isEmpty { LabeledContent("集合点", value: meeting) }
                 LabeledContent("加入方式", value: session.team?.mapVisible == true ? "可从地图申请" : (value.recruiting ? "公开招募" : "仅邀请"))
                 if value.isLeader {
-                    Button("编辑队伍", systemImage: "pencil") { push(.edit) }
+                    Button("管理计划", systemImage: "pencil") { push(.edit) }
                         .accessibilityIdentifier("team.edit")
                 }
             }
@@ -210,24 +211,24 @@ struct TeamDetailsView: View {
                 }
                 .accessibilityIdentifier("team.route")
                 if value.isLeader {
-                    Button("延长组队时间", systemImage: "clock.arrow.circlepath") {
-                        confirm = Action(action: "extend", title: "延长 24 小时", explanation: "仅延长本次组队，不会替队员开启位置共享。")
+                    Button("延长行程时间", systemImage: "clock.arrow.circlepath") {
+                        confirm = Action(action: "extend", title: "延长 24 小时", explanation: "预计结束时间将延后 24 小时。位置共享仍由队员自行开启。")
                     }
                     if value.transferTo != nil {
                         Button("撤回转让邀请", systemImage: "arrow.uturn.backward") { act("cancel_transfer") }
                     }
                 }
             } footer: {
-                Text("本次组队至 \(ChatDate.display(value.expiresAt))")
+                Text("计划结束时间 \(ChatDate.display(value.expiresAt))")
             }
             Section {
                 if value.isLeader {
-                    Button("结束本次组队", role: .destructive) {
-                        confirm = Action(action: "end", title: "结束本次组队", explanation: "所有队员将停止队内共享，邀请失效。每个人的记录和跟线继续。")
+                    Button("结束行程计划", role: .destructive) {
+                        confirm = Action(action: "end", title: "结束行程计划", explanation: "计划将标记为已完成，所有队员停止队内共享，邀请失效。每个人的记录和跟线继续。")
                     }.accessibilityIdentifier("team.end")
                 } else {
-                    Button("退出本次组队", role: .destructive) {
-                        confirm = Action(action: "leave", title: "退出本次组队", explanation: "将停止队内共享并退出本次队伍会话，个人记录和跟线继续。")
+                    Button("退出行程计划", role: .destructive) {
+                        confirm = Action(action: "leave", title: "退出行程计划", explanation: "将退出计划和群聊并停止队内共享，个人记录和跟线继续。")
                     }.accessibilityIdentifier("team.leave")
                 }
             } footer: {
@@ -343,12 +344,12 @@ struct TeamDetailsView: View {
         return "直线约 " + RecordingRouteDistance.text(meters)
     }
 
-    private func act(_ action: String, id: String? = nil, title: String? = nil) {
+    private func act(_ action: String, id: String? = nil) {
         guard !busy, session.team?.id == value.id else { return }
         busy = true
         Task {
             defer { busy = false }
-            do { try await session.act(action, targetId: id, title: title) }
+            do { try await session.act(action, targetId: id) }
             catch { problem = error.localizedDescription }
         }
     }

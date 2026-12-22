@@ -4,7 +4,6 @@ from datetime import datetime, time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from django.conf import settings
 from django.core.cache import caches
 from django.db.models import Prefetch, Q, F, Exists, OuterRef
 from django.shortcuts import get_object_or_404
@@ -20,11 +19,11 @@ from hiking_records.views import PrivateJSONView
 from hiking_routes.models import RouteVersion
 from hiking_routes.services import visible_destinations
 from map_chat.core import avatar_page, blocked_ids
-from map_chat.models import Block, TrailRequest
+from map_chat.models import Block
 
 from . import direct_pairs as pairs, services as s
 from map_chat.core import Failure
-from .models import Outing, OutingInvite, Participant, Plan, PlanBlock
+from .models import Outing, OutingInvite, Participant, PlanBlock
 from .presentation import profile
 
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -91,14 +90,12 @@ class Range(fields.Serializer):
 
 
 def active_teams(place, start, end):
-    if not settings.IM_ENABLED or not settings.IM_TRAIL_TEAMS:
-        return Plan.objects.none()
-    return Plan.objects.filter(
-        join_state="open",
-        destination=place, visibility="public", hidden_at=None, organizer__is_active=True,
-        lifecycle="confirmed", trail_session__day__gte=max(today(), start), trail_session__day__lt=end,
-        trail_session__expires_at__gt=timezone.now(),
-    ).select_related("trail_session", "organizer", "route_version").order_by("trail_session__day", "pk")
+    from .presentation import public_plans
+    now = timezone.now()
+    return public_plans(now).filter(
+        destination=place, join_state="open", organizer__is_active=True,
+        starts_at__gte=instant(max(today(), start)), starts_at__lt=instant(end),
+    ).filter(Q(signup_ends_at=None) | Q(signup_ends_at__gt=now))
 
 
 def joined(place, day, user):
@@ -137,11 +134,12 @@ def calendar_data(v, place, user, *, admin=False):
     if detail:
         from map_chat.trail import available_routes
         plans = plans.annotate(route_visible=Exists(available_routes().filter(pk=OuterRef("route_version_id"))))
-        plans = plans.annotate(requested=Exists(TrailRequest.objects.filter(
-            team__plan_id=OuterRef("pk"), user_id=user.pk, state="pending", expires_at__gt=now)))
+        plans = plans.annotate(requested=Exists(Participant.objects.filter(
+            Q(application_expires_at=None) | Q(application_expires_at__gt=now),
+            plan_id=OuterRef("pk"), user_id=user.pk, status="pending")))
     for plan in plans:
-        team = plan.trail_session
-        day = team.day
+        departure = plan.starts_at.astimezone(ZONE)
+        day = departure.date()
         ids = {plan.organizer_id, *(m.user_id for m in plan.enrolled)}
         counts[day].update(ids - hidden)
         member = user.pk in ids
@@ -158,7 +156,7 @@ def calendar_data(v, place, user, *, admin=False):
             else:
                 # Discovery never exposes the roster, room, invitation code or exact meeting point.
                 teams.append(dict(id=str(plan.uuid), title=plan.title, size=len(ids), capacity=plan.max_people,
-                                  departure=team.departure.strftime("%H:%M") if team.departure else None,
+                                  departure=departure.strftime("%H:%M"),
                                   route_title=plan.route_version.title if plan.route_visible else None,
                                   member=member, pending=not member and plan.requested))
     my_pairs = {}

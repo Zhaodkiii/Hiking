@@ -24,10 +24,23 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
         XCTAssertEqual(stops.destination(start: stops.list, release: 100, projected: -30), 0)
     }
 
+    @MainActor func testHeaderPullIgnoresListOffsetAndDeceleration() {
+        let motion = HomeListMotion()
+        for phase in [ScrollPhase.idle, .decelerating] {
+            motion.update(phase, offset: 180)
+            let header = HomePanelStart(origin: .header, stop: .list, canPull: motion.canPull)
+            let content = HomePanelStart(origin: .content, stop: .list, canPull: motion.canPull)
+            XCTAssertTrue(header.movesPanel(x: 0, y: 60))
+            XCTAssertFalse(header.movesPanel(x: 0, y: -60))
+            XCTAssertFalse(header.movesPanel(x: 60, y: 5))
+            XCTAssertFalse(content.movesPanel(x: 0, y: 60))
+        }
+    }
+
     @MainActor func testListOwnsDragThroughOverscrollAndBounce() {
         let motion = HomeListMotion()
         motion.update(.tracking, offset: 28)
-        let start = HomePanelStart(stop: .list, canPull: motion.canPull)
+        let start = HomePanelStart(origin: .content, stop: .list, canPull: motion.canPull)
         motion.update(.interacting, offset: -35)
         XCTAssertFalse(start.movesPanel(x: 0, y: 100))
         XCTAssertFalse(motion.canPull)
@@ -37,7 +50,7 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
         XCTAssertFalse(motion.canPull)
         motion.update(.idle, offset: 0)
         motion.update(.tracking, offset: 0)
-        let next = HomePanelStart(stop: .list, canPull: motion.canPull)
+        let next = HomePanelStart(origin: .content, stop: .list, canPull: motion.canPull)
         XCTAssertTrue(next.movesPanel(x: 0, y: 60))
         XCTAssertFalse(next.movesPanel(x: 0, y: -60))
         XCTAssertFalse(next.movesPanel(x: 60, y: 5))
@@ -56,7 +69,7 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
     }
 
     @MainActor func testPreviewPrioritizesPanelAndLeavesPhotosHorizontal() {
-        let start = HomePanelStart(stop: .preview, canPull: false)
+        let start = HomePanelStart(origin: .content, stop: .preview, canPull: false)
         XCTAssertTrue(start.movesPanel(x: 1, y: -20))
         XCTAssertTrue(start.movesPanel(x: 1, y: 20))
         XCTAssertFalse(start.movesPanel(x: -20, y: 1))

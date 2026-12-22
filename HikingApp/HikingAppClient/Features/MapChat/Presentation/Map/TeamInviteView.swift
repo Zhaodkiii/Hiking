@@ -30,7 +30,7 @@ nonisolated enum TeamInviteLink {
 
 struct TeamInviteView: View {
     let session: TrailTeamSession
-    let value: TrailTeam
+    let value: PlanLiveSnapshot
     @State private var problem: String?
     @State private var busy = false
     @State private var replacing = false

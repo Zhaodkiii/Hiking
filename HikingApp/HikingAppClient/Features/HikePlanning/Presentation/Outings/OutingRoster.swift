@@ -13,11 +13,8 @@ struct OutingRoster: View {
     @State private var editor: OutingPerson?
     @State private var room: ChatRoom?
     @State private var target: OutingPerson?
-    @State private var teams = TrailTeamSession()
     @State private var creating = false
-    @State private var created: TrailTeam?
-    @State private var panel: TeamPanel?
-    @State private var withdrawing: OutingData.Listing?
+    @State private var showingPlans = false
     @State private var error: String?
     @State private var busy = false
     @State private var visible = true
@@ -31,16 +28,6 @@ struct OutingRoster: View {
 
     var body: some View {
         roster.toolbar(.hidden, for: .navigationBar)
-        .onAppear { teams.bind(runtime, recording: false) }
-        .task(id: panel) {
-            if panel != nil { await teams.run() }
-        }
-        .task(id: data?.teams.contains(where: { $0.pending }) == true && phase == .active) {
-            while phase == .active && data?.teams.contains(where: { $0.pending }) == true {
-                do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                if !busy && panel == nil && !creating { await load() }
-            }
-        }
         .task(id: "\(reload)-\(phase)") { if phase == .active { await load() } }
         .sheet(item: $editor) { person in
             NavigationStack {
@@ -50,41 +37,19 @@ struct OutingRoster: View {
                 }
             }
         }
-        .sheet(isPresented: $creating, onDismiss: {
-            guard let created else { return }
-            teams.enter(created)
-            self.created = nil
-            panel = .invite
-            refreshTeams()
-        }) {
+        .sheet(isPresented: $creating, onDismiss: refreshTeams) {
             NavigationStack {
-                UnifiedTeamForm(session: teams, destinationID: place.id, destinationName: place.name,
-                                day: OutingClock.wire.string(from: day)) { value in
-                    created = value
-                    creating = false
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { creating = false }
+                HikingPlanEditorView(api: api, initialPlace: place, initialDay: day)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { creating = false }
+                        }
                     }
-                }
             }
         }
-        .sheet(item: $panel, onDismiss: {
-            teams.close()
-            refreshTeams()
-        }) { page in
-            TeamPanelView(panel: page, team: teams, enter: { id in
-                let info = try await teams.fetch(planID: id)
-                teams.enter(info)
-            }, focus: { _ in }, follow: { _ in },
-                          recordingMode: false)
-        }
-        .confirmationDialog("撤回入队申请？", isPresented: Binding(
-            get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }
-        ), titleVisibility: .visible, presenting: withdrawing) { listing in
-            Button("撤回申请", role: .destructive) { perform(listing, withdraw: true) }
-            Button("取消", role: .cancel) {}
+        .navigationDestination(isPresented: $showingPlans) {
+            HikingMyPlansView(api: api, onStart: planning.start, onSignIn: planning.signIn)
+                .onDisappear(perform: refreshTeams)
         }
         .navigationDestination(item: $room) { HikingChatConversation(roomID: $0.id, outing: target) }
         .onChange(of: room?.id) { old, new in
@@ -102,7 +67,7 @@ struct OutingRoster: View {
                 }
                 Spacer()
                 if api.accountID != nil {
-                    Button("我的队伍") { panel = .join }
+                    Button("我的计划") { showingPlans = true }
                         .font(.subheadline.weight(.medium)).foregroundStyle(Color.outingGreen)
                         .frame(minHeight: 44).accessibilityIdentifier("outing.myTeams")
                 }
@@ -124,7 +89,7 @@ struct OutingRoster: View {
                     }
                 }
                 let teamCount = data.teams.count
-                OutingSegments(first: "队伍 \(teamCount)", second: "单人 \(data.days.first?.singles ?? 0)",
+                OutingSegments(first: "计划 \(teamCount)", second: "单人 \(data.days.first?.singles ?? 0)",
                                selection: $singles)
                     .padding(.horizontal).accessibilityIdentifier("outing.roster.tabs")
                 ScrollView {
@@ -155,7 +120,7 @@ struct OutingRoster: View {
     @ViewBuilder private func teamList(_ data: OutingData) -> some View {
         ForEach(data.teams) { teamRow($0) }
         if data.teams.isEmpty {
-            Text("当天还没有公开队伍").foregroundStyle(.secondary)
+            Text("当天还没有公开计划").foregroundStyle(.secondary)
         }
     }
 
@@ -175,7 +140,7 @@ struct OutingRoster: View {
                     Button("单人前往") { Task { await register() } }
                         .buttonStyle(OutingButton(secondary: true)).accessibilityIdentifier("outing.register")
                 }
-                Button("创建队伍") { creating = true }.buttonStyle(OutingButton())
+                Button("发起计划") { creating = true }.buttonStyle(OutingButton())
                     .accessibilityIdentifier("outing.createTeam")
             }
         }
@@ -218,43 +183,25 @@ struct OutingRoster: View {
     }
 
     private func teamRow(_ item: OutingData.Listing) -> some View {
-        let full = item.size >= item.capacity
-        let action = item.member ? "进入队伍" : item.pending ? "已申请" : full ? "已满员" : "申请加入"
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(item.title).font(.headline)
-                if let route = item.routeTitle { Text(route).font(.subheadline) }
-                Label("\(item.size)/\(item.capacity) 人 · " + (item.departure ?? "时间待定"), systemImage: "person.2")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(action) {
-                if api.accountID == nil { dismiss(); planning.signIn() }
-                else if item.pending { withdrawing = item }
-                else { perform(item) }
-            }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color.outingGreen)
-            .disabled(full && !item.member && !item.pending)
-            .accessibilityIdentifier("outing.team." + item.id)
-        }
-    }
-
-    private func perform(_ item: OutingData.Listing, withdraw: Bool = false) {
-        guard !busy else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                if item.member {
-                    let current = try await teams.fetch(planID: item.id)
-                    teams.enter(current)
-                    panel = .details
-                } else {
-                    _ = try await teams.join(planID: item.id, action: withdraw ? "withdraw" : "apply")
-                    refreshTeams()
+        NavigationLink {
+            HikingPlanDetailView(api: api, planID: item.id, onStart: planning.start, onSignIn: planning.signIn)
+                .onDisappear(perform: refreshTeams)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.title).font(.headline)
+                    if let route = item.routeTitle { Text(route).font(.subheadline) }
+                    Label("\(item.size)/\(item.capacity) 人 · " + (item.departure ?? "时间待定"), systemImage: "person.2")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-            } catch { self.error = error.localizedDescription }
+                Spacer()
+                Text(item.member ? "已加入" : item.pending ? "已申请" : item.size >= item.capacity ? "已满员" : "查看计划")
+                    .foregroundStyle(Color.outingGreen)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("outing.team." + item.id)
     }
 
     private func personRow(_ p: OutingPerson) -> some View {

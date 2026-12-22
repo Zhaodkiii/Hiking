@@ -13,6 +13,11 @@ struct HomeMapBrowse {
     let choose: ([HomeExploreGroup]) -> Void
     let updateArea: (MKMapRect) -> Void
     let closePreview: () -> Void
+    var opening: HomeMapOpening = .pending
+    var loading = false
+    var bottom: CGFloat = 0
+    var region: String?
+    var interrupt: () -> Void = {}
 }
 
 final class HomeMarker: NSObject, MKAnnotation {
@@ -73,14 +78,18 @@ final class HomeMarkerView: MKAnnotationView {
     private var overview: MKMapRect?
     private var reset = 0
     private var locationID: UUID?
-    private var initialCount = 0
+    private var framedOverview = false
+    private var savePan = false
+    private var interrupt: () -> Void = {}
     private var userFramed = false
     private var reportRegion = false
     private var restoring = false
     private var previousFocus: String?
 
     func update(_ map: MKMapView, input: HomeMapBrowse, animated: Bool) {
+        interrupt = input.interrupt
         if input.focus != nil {
+            interrupt()
             if previousFocus == nil {
                 overview = map.visibleMapRect
                 userFramed = true
@@ -102,18 +111,38 @@ final class HomeMarkerView: MKAnnotationView {
         if reset != input.reset {
             reset = input.reset
             userFramed = false
-            initialCount = 0
+            framedOverview = false
+            reportRegion = false
+            savePan = false
         }
+        guard map.bounds.width > 0, map.bounds.height > 0 else { return }
         if let target = input.location, target.id != locationID {
+            if input.region != nil { UserDefaults.standard.removeObject(forKey: HomeMapLaunch.historyKey) }
             locationID = target.id
             userFramed = true
             reportRegion = true
-            map.setRegion(.init(center: HikingCoordinates.display(target.coordinate),
-                                latitudinalMeters: 8000, longitudinalMeters: 8000), animated: animated)
+            savePan = false
+            let frame = HomeMapFrame(center: HikingCoordinates.display(target.coordinate), meters: 8_000)
+            map.setVisibleMapRect(frame.rect(size: map.bounds.size, bottom: input.bottom), animated: animated)
         }
-        if !userFramed, initialCount != input.groups.count, map.bounds.width > 0 {
-            initialCount = input.groups.count
-            fit(input.groups, on: map, animated: false)
+        if !userFramed {
+            let opening: HomeMapOpening = reset > 0 ? .overview : input.opening
+            switch opening {
+            case .history(let rect):
+                userFramed = true
+                map.setVisibleMapRect(rect, animated: false)
+            case .nearby(let frame):
+                userFramed = true
+                map.setVisibleMapRect(frame.rect(size: map.bounds.size, bottom: input.bottom), animated: false)
+            case .overview, .pending:
+                if case .overview = opening, !input.loading, input.groups.contains(where: { $0.coordinate != nil }) {
+                    userFramed = true
+                    fit(input.groups, on: map, animated: false, bottom: input.bottom)
+                } else if !framedOverview && input.region != nil {
+                    framedOverview = true
+                    map.setVisibleMapRect(HomeMapFrame.china.rect(size: map.bounds.size, bottom: input.bottom), animated: false)
+                }
+            }
         }
         render(map, groups: input.groups)
     }
@@ -124,11 +153,18 @@ final class HomeMarkerView: MKAnnotationView {
         if restoring { restoring = false; return }
         if reportRegion {
             reportRegion = false
+            if savePan, let region = input.region {
+                let history = HomeMapHistory(region: region, rect: map.visibleMapRect)
+                UserDefaults.standard.set(try? JSONEncoder().encode(history), forKey: HomeMapLaunch.historyKey)
+            }
+            savePan = false
             input.updateArea(map.visibleMapRect)
         }
     }
 
     func beganPan() {
+        interrupt()
+        savePan = true
         userFramed = true
         restoring = false
         reportRegion = true
@@ -141,18 +177,24 @@ final class HomeMarkerView: MKAnnotationView {
             input.choose(groups)
         } else {
             beganPan()
-            fit(groups, on: map, animated: animated)
+            fit(groups, on: map, animated: animated, bottom: input.bottom)
         }
     }
 
-    private func fit(_ groups: [HomeExploreGroup], on map: MKMapView, animated: Bool) {
+    private func fit(_ groups: [HomeExploreGroup], on map: MKMapView, animated: Bool, bottom: CGFloat) {
         let rect = groups.compactMap(\.coordinate).reduce(MKMapRect.null) {
             $0.union(MKMapRect(origin: MKMapPoint($1), size: .init(width: 1,height: 1)))
         }
         guard !rect.isNull else { return }
-        let pad = max(groups.count == 1 ? 7500 : 250, max(rect.width,rect.height) * 0.08)
+        let center = MKMapPoint(x: rect.midX, y: rect.midY).coordinate
+        if max(rect.width, rect.height) < 1000 * MKMapPointsPerMeterAtLatitude(center.latitude) {
+            let frame = HomeMapFrame(center: center, meters: 60_000)
+            map.setVisibleMapRect(frame.rect(size: map.bounds.size, bottom: bottom), animated: animated)
+            return
+        }
+        let pad = max(rect.width, rect.height) * 0.08
         map.setVisibleMapRect(rect.insetBy(dx: -pad, dy: -pad),
-                              edgePadding: .init(top: 100, left: 75, bottom: min(map.bounds.height*0.35,230), right: 75),
+                              edgePadding: .init(top: 100, left: 75, bottom: min(map.bounds.height * 0.55, bottom + 24), right: 75),
                               animated: animated)
     }
 

@@ -22,7 +22,7 @@ def home_plans(query, user, now):
     query = query.filter(hidden_at__isnull=True).annotate(
         home_notice=Subquery(cancelling_notice.values("uuid")[:1]),
         home_member=Exists(participation.filter(occupied_filter(now))),
-        home_pending=Exists(participation.filter(status=Participant.Status.PENDING)),
+        home_pending=Exists(participation.filter(status=Participant.Status.PENDING).exclude(application_expires_at__lte=now)),
         home_reconfirm_due=Subquery(participation.filter(
             status=Participant.Status.RECONFIRM, reconfirm_due_at__gt=now,
         ).values("reconfirm_due_at")[:1]),

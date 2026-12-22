@@ -117,15 +117,22 @@ nonisolated final class OutingCalendarTests: XCTestCase {
             try XCTUnwrap(png).write(to: folder.appendingPathComponent(name + ".png"))
         }
         try await capture("form", NavigationStack {
-            UnifiedTeamForm(session: applicant, destinationID: place.id, destinationName: place.name, day: day) { _ in }
+            HikingPlanEditorView(api: member, initialPlace: place, initialDay: date)
         })
-        let created = try await owner.create(title: "周末徒步队", destinationId: placeID, day: day,
-                                             departure: "08:00", recruiting: true, maxPeople: 6)
+        var draft = HikingPlanDraft()
+        draft.fields.destinationID = placeID
+        draft.fields.title = "周末徒步队"
+        draft.fields.visibility = .publicPlan
+        draft.fields.setSchedule(day: date)
+        let saved = try await host.createPlan(.init(draft: draft, isCreate: true), key: UUID())
+        let published = try await host.publishPlan(saved.id, revision: saved.revision, visibility: "public", key: UUID())
+        let created = try await owner.fetch(planID: published.id)
         owner.enter(created)
         let calendar = try await member.outingCalendar(place, date)
         XCTAssertTrue(calendar.teams.contains { $0.id == created.id && !$0.member })
         try await capture("public", NavigationStack { OutingRoster(api: member, place: place, day: date) })
-        _ = try await applicant.join(planID: created.id, action: "apply")
+        try await member.applyForPlan(created.id, itineraryRevision: published.itineraryRevision,
+                                      note: "已了解行程", key: UUID().uuidString)
         let updated = try await owner.fetch(planID: created.id)
         let request = try XCTUnwrap(updated.requests.first)
         try await owner.act("approve", targetId: request.id)
@@ -146,8 +153,9 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         try await live.enterTeam(created.id, runtime: memberRuntime)
         XCTAssertEqual(live.roomID, created.roomId)
         XCTAssertEqual(live.team.team?.members.count, 2)
-        try await owner.edit(title: created.title, destinationId: nil, day: nil, departure: nil,
-                             meeting: nil, recruiting: false, maxPeople: 6)
+        let current = try await host.plan(created.id)
+        try await host.changePlanState(created.id, action: "close-signup", revision: current.revision,
+                                       reason: nil, key: UUID().uuidString)
         let hidden = try await member.outingCalendar(place, date)
         XCTAssertFalse(hidden.teams.contains { $0.id == created.id })
         let retained = try await applicant.fetch(planID: created.id)

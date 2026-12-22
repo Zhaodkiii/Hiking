@@ -690,7 +690,7 @@ struct HikingRecordingView: View {
             } else {
                 Menu {
                     if session.phase == .recording {
-                        Button("我的队伍", systemImage: "person.2") {
+                        Button("选择同行计划", systemImage: "person.2") {
                             live.present(.team(live.activeTeam ? .details : .join))
                         }
                     }

@@ -4,8 +4,8 @@ import Observation
 /// Recording-scoped team membership is independent of the currently displayed chat room.
 @MainActor @Observable
 final class TrailTeamSession {
-    private(set) var team: TrailTeam?
-    private(set) var items: [TrailTeam] = []
+    private(set) var team: PlanLiveSnapshot?
+    private(set) var items: [PlanLiveSnapshot] = []
     private(set) var recording = true
     private(set) var mapPeople: [LivePerson] = []
     private(set) var positions: [ChatTeamPoint] = [] {
@@ -45,7 +45,6 @@ final class TrailTeamSession {
     @ObservationIgnored private var offset: TimeInterval = 0
     @ObservationIgnored private var remindedExpiry: String?
     @ObservationIgnored private var sequence = 0
-    @ObservationIgnored private var createRetry: (body: TrailTeamForm, key: String)?
     // Per-team correlation IDs keep a late completion from ending another recording.
     @ObservationIgnored private var activities: [String: (id: String, start: Task<Void, Never>)] = [:]
     @ObservationIgnored private var withdrawals: [String: Task<Void, Never>] = [:]
@@ -69,20 +68,20 @@ final class TrailTeamSession {
 
     func list() async throws {
         let token = binding
-        let page: TrailTeamDirectory = try await request { try await api.get("trail-teams/") }
+        let page: TrailTeamDirectory = try await request { try await api.get("plan-live/") }
         guard token == binding else { throw CancellationError() }
         items = page.items.filter { $0.lifecycle == "active" }
     }
 
-    func fetch(planID: String) async throws -> TrailTeam {
+    func fetch(planID: String) async throws -> PlanLiveSnapshot {
         let token = binding
-        let value: TrailTeam = try await request { try await api.get("trail-teams/\(planID)/") }
+        let value: PlanLiveSnapshot = try await request { try await api.get("plan-live/\(planID)/") }
         guard token == binding else { throw CancellationError() }
         guard value.id == planID, value.lifecycle == "active" else { throw TeamError("本次组队已结束。") }
         return value
     }
 
-    func enter(_ info: TrailTeam) {
+    func enter(_ info: PlanLiveSnapshot) {
         guard info.lifecycle == "active" else { return }
         if team?.id != info.id {
             setVisible(false)
@@ -97,7 +96,7 @@ final class TrailTeamSession {
         setVisible(true)
     }
 
-    private func resumeActivity(_ info: TrailTeam) {
+    private func resumeActivity(_ info: PlanLiveSnapshot) {
         guard recording, activities[info.id] == nil, let client = runtime?.api else { return }
         let id = UUID().uuidString.lowercased()
         let task = Task {
@@ -125,7 +124,7 @@ final class TrailTeamSession {
             do {
                 if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
                 try Task.checkCancellation()
-                let _: TrailTeam = try await client.post("trail-teams/\(plan)/",
+                let _: PlanLiveSnapshot = try await client.post("plan-live/\(plan)/",
                     body: ["action": action, "activity_id": id], key: key)
                 return
             } catch is URLError where !Task.isCancelled {
@@ -210,44 +209,7 @@ final class TrailTeamSession {
         offline = false
         offset = 0
         locationService.observe(nil)
-        createRetry = nil
         notice = nil
-    }
-
-    private func checkForm(_ form: TrailTeamForm) throws {
-        guard (2...1000).contains(form.maxPeople) else { throw TeamError("队伍人数上限应为 2 至 1000 人。") }
-        if form.recruiting && (form.destinationId?.isEmpty != false || form.day?.isEmpty != false) {
-            throw TeamError("公开招募需要选择地点和日期。")
-        }
-    }
-
-    func create(title: String? = nil, destinationId: String? = nil, day: String? = nil,
-                departure: String? = nil, meeting: String? = nil, recruiting: Bool = false,
-                maxPeople: Int = 20, routeVersionId: String? = nil) async throws -> TrailTeam {
-        let token = binding
-        let body = TrailTeamForm(editing: false, title: title, destinationId: destinationId, day: day,
-                                 departure: departure, meeting: meeting, recruiting: recruiting,
-                                 maxPeople: maxPeople, routeVersionId: routeVersionId)
-        try checkForm(body)
-        let key = createRetry.flatMap { $0.body == body ? $0.key : nil } ?? UUID().uuidString
-        createRetry = (body, key)
-        let value: TrailTeam = try await request { try await api.post("trail-teams/", body: body, key: key) }
-        guard token == binding else { throw CancellationError() }
-        if createRetry?.key == key { createRetry = nil }
-        return value
-    }
-
-    func edit(title: String, destinationId: String?, day: String?, departure: String?,
-              meeting: String?, recruiting: Bool, maxPeople: Int) async throws {
-        guard let current = team, current.isLeader else { throw TeamError("仅队长可以编辑。") }
-        let form = TrailTeamForm(editing: true, title: title, destinationId: destinationId, day: day,
-                                 departure: departure, meeting: meeting, recruiting: recruiting,
-                                 maxPeople: maxPeople, routeVersionId: nil,
-                                 expectedMemberRevision: current.memberRevision,
-                                 expectedItineraryRevision: current.itineraryRevision)
-        try checkForm(form)
-        guard maxPeople >= current.members.count else { throw TeamError("人数上限不能少于当前成员数。") }
-        try await change(current, action: "edit", command: form)
     }
 
     private(set) var nearby: [NearbyTeam] = []
@@ -297,7 +259,7 @@ final class TrailTeamSession {
         func coarse(_ value: Double) -> String { String((value * 100).rounded() / 100) }
         lastSearch = center
         do {
-            let page: NearbyTeamPage = try await api.get("trail-teams/nearby/",
+            let page: NearbyTeamPage = try await api.get("plan-live/nearby/",
                 query: ["lat": coarse(point.latitude), "lon": coarse(point.longitude)])
             guard key == discoveryKey, !Task.isCancelled else { return }
             let fresh = page.items.filter { $0.id != team?.id && $0.valid(at: Date()) }
@@ -323,7 +285,7 @@ final class TrailTeamSession {
     func joinFromMap(planID: String, action: String) async throws -> TrailTeamJoin {
         let token = binding
         let body = MapTeamJoinCommand(planId: planID, action: action)
-        let result: TrailTeamJoin = try await request { try await api.post("trail-teams/join/", body: body) }
+        let result: TrailTeamJoin = try await request { try await api.post("plan-live/join/", body: body) }
         guard token == binding else { throw CancellationError() }
         if let i = nearby.firstIndex(where: { $0.id == planID }) {
             discoveryKey = UUID()
@@ -333,39 +295,34 @@ final class TrailTeamSession {
         return result
     }
 
-    func join(planID: String, action: String) async throws -> TrailTeamJoin {
-        try await join(["plan_id": planID, "action": action])
-    }
-
     func join(code: String, action: String) async throws -> TrailTeamJoin {
         try await join(["code": code, "action": action])
     }
 
     private func join(_ body: [String: String]) async throws -> TrailTeamJoin {
         let token = binding
-        let value: TrailTeamJoin = try await request { try await api.post("trail-teams/join/", body: body) }
+        let value: TrailTeamJoin = try await request { try await api.post("plan-live/join/", body: body) }
         guard token == binding else { throw CancellationError() }
         return value
     }
 
-    func act(_ action: String, targetId: String? = nil, routeVersionId: String? = nil,
-             title: String? = nil) async throws {
+    func act(_ action: String, targetId: String? = nil, routeVersionId: String? = nil) async throws {
         guard let current = team else { throw ChatFailure.stale }
         if action == "adopt", let routeVersionId, routeVersionId != current.routeVersionId {
             throw TeamError("队伍线路已更新，请查看最新版。")
         }
         let command = TrailTeamAction(action: action, targetId: targetId,
             routeVersionId: action == "publish" ? routeVersionId : nil,
-            routeRevision: ["adopt", "publish", "clear"].contains(action) ? current.routeRevision : nil, title: title,
+            routeRevision: ["adopt", "publish", "clear"].contains(action) ? current.routeRevision : nil,
             expectedMemberRevision: current.memberRevision, expectedItineraryRevision: current.itineraryRevision)
         try await change(current, action: action, command: command)
     }
 
-    private func change<B: Encodable>(_ current: TrailTeam, action: String, command: B) async throws {
+    private func change<B: Encodable>(_ current: PlanLiveSnapshot, action: String, command: B) async throws {
         let key = UUID()
         revision = key
-        let updated: TrailTeam = try await request(action: action) {
-            try await api.post("trail-teams/\(current.id)/", body: command)
+        let updated: PlanLiveSnapshot = try await request(action: action) {
+            try await api.post("plan-live/\(current.id)/", body: command)
         }
         guard key == revision, team?.id == current.id else { throw ChatFailure.stale }
         revision = UUID()
@@ -376,7 +333,7 @@ final class TrailTeamSession {
         nextPoll = .distantPast
     }
 
-    private func apply(_ info: TrailTeam) {
+    private func apply(_ info: PlanLiveSnapshot) {
         guard let old = team, old.id == info.id, old.roomId == info.roomId,
               info.routeRevision >= old.routeRevision, info.memberRevision >= old.memberRevision else { return }
         if old.memberRevision != info.memberRevision {
@@ -452,11 +409,11 @@ final class TrailTeamSession {
         }
     }
 
-    private func poll(_ current: TrailTeam) async {
+    private func poll(_ current: PlanLiveSnapshot) async {
         let token = revision
         let screen = display
         do {
-            let updated: TrailTeam = try await api.get("trail-teams/\(current.id)/")
+            let updated: PlanLiveSnapshot = try await api.get("plan-live/\(current.id)/")
             guard revision == token else { return }
             guard updated.lifecycle == "active" else { invalidate(); return }
             let membershipChanged = team?.memberRevision != updated.memberRevision

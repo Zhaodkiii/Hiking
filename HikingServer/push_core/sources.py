@@ -265,8 +265,7 @@ def invitation(item, actor=None):
     )
 
 
-def trail(team, kind, users, *, entry=None):
-    plan = team.plan
+def trail(plan, kind, users, *, entry=None):
     key = entry.uuid if entry else uuid4()
     if kind == "ended":
         cancel("trail", plan.uuid)
@@ -280,7 +279,7 @@ def trail(team, kind, users, *, entry=None):
             revision=plan.revision,
             meta={
                 "request_id": str(entry.uuid) if entry else "",
-                "route_rev": team.route_revision,
+                "route_rev": plan.route_revision,
             },
         )
 

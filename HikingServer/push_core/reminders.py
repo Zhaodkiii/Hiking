@@ -65,7 +65,6 @@ def fire(plan_id):
         plan.lifecycle != "confirmed"
         or not plan.meet_at
         or plan.hidden_at
-        or hasattr(plan, "trail_session")
     ):
         due.update(state="superseded", updated_at=stamp)
         return

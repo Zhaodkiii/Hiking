@@ -266,7 +266,7 @@ struct RecordingChannelMenus: View {
                         live.select(.join, runtime: runtime)
                     }
                 } else {
-                    Button("加入或创建队伍", systemImage: "person.2.badge.plus") {
+                    Button("加入或发起计划", systemImage: "person.2.badge.plus") {
                         live.select(.join, runtime: runtime)
                     }
                     .accessibilityIdentifier("recording.channel.team")

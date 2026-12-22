@@ -151,11 +151,11 @@ class MobileJourney(_Mobile, Base, TestCase):
         return room, f"rooms/{room.uuid}/messages/"
 
     def team(self):
-        team = self.call("trail-teams/", {})
-        root = "trail-teams/" + team["plan_id"] + "/"
+        team = self.live_plan()
+        root = "plan-live/" + team["plan_id"] + "/"
         self.login(self.b)
         self.assertEqual(
-            self.call("trail-teams/join/", {"code": team["code"], "action": "apply"})[
+            self.call("plan-live/join/", {"code": team["code"], "action": "apply"})[
                 "status"
             ],
             "pending",
@@ -459,7 +459,7 @@ class MobileJourney(_Mobile, Base, TestCase):
     def test_t13_readonly_team_and_removed_member(self):
         root, team = self.team()
         self.login(self.c)
-        self.call("trail-teams/join/", {"code": team["code"], "action": "apply"})
+        self.call("plan-live/join/", {"code": team["code"], "action": "apply"})
         self.login(self.a)
         req = self.call(root)["requests"][0]
         self.call(root, {"action": "approve", "target_id": req["id"]})
@@ -705,7 +705,7 @@ class MobileJourney(_Mobile, Base, TestCase):
         )
         self.assertEqual(Notice.objects.count(), before)
         self.login(self.c)
-        self.call("trail-teams/join/", {"code": team["code"], "action": "apply"})
+        self.call("plan-live/join/", {"code": team["code"], "action": "apply"})
         self.login(self.a)
         pending = self.call(root)["requests"][0]["id"]
         notice = Notice.objects.get(

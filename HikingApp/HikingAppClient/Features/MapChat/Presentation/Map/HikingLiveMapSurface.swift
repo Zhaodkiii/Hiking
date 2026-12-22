@@ -129,6 +129,10 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             model.layer.apply(visible, on: map, now: next.now)
             if let home = next.home {
+                if home.focus == nil, home.location != nil, !map.showsUserLocation {
+                    let status = CLLocationManager().authorizationStatus
+                    map.showsUserLocation = status == .authorizedWhenInUse || status == .authorizedAlways
+                }
                 viewport.update(map, input: home, animated: initialized && !next.reduceMotion)
                 if home.focus == nil {
                     initialized = true

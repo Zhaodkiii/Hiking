@@ -102,7 +102,7 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         let live = RecordingLiveSession()
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        live.team.enter(try decoder.decode(TrailTeam.self, from: info))
+        live.team.enter(try decoder.decode(PlanLiveSnapshot.self, from: info))
         let now = Date()
         func snapshot(_ seconds: Double, _ ids: [String], revision: Int = 2) -> ChatPositions {
             let rows = ids.map { id in
@@ -144,7 +144,7 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
     @MainActor func testRouteChangeDoesNotAcknowledgeWrongVersion() async throws {
         var actions = 0
         let client = try runtime { method, path, _, body, _ in
-            XCTAssertEqual(path, "trail-teams/p/")
+            XCTAssertEqual(path, "plan-live/p/")
             if method == "POST" {
                 let value = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
                 if value["action"] as? String == "resume_activity" { return self.info }
@@ -175,7 +175,7 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         let model = TrailTeamSession()
         var revoked = false
         let client = try runtime { method, path, _, _, _ in
-            if path == "trail-teams/p/" { return self.info }
+            if path == "plan-live/p/" { return self.info }
             if method == "POST" {
                 XCTAssertEqual(path, "teams/p/live/")
                 model.stopSharing()
@@ -199,26 +199,17 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         XCTAssertFalse(model.starting)
     }
 
-    @MainActor func testCreateRetryUsesSameKeyAndDoesNotAutomaticallyEnter() async throws {
-        var keys: [String] = []
-        let client = try runtime { _, _, _, body, key in
-            keys.append(key)
-            let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
-            XCTAssertEqual(payload["title"] as? String, "小队")
-            XCTAssertEqual(payload["recruiting"] as? Bool, false)
-            XCTAssertEqual(payload["max_people"] as? Int, 20)
-            if keys.count == 1 { throw URLError(.timedOut) }
+    @MainActor func testOpeningPublishedPlanDoesNotAutomaticallyEnter() async throws {
+        let client = try runtime { method, path, _, _, _ in
+            XCTAssertEqual(method, "GET")
+            XCTAssertEqual(path, "plan-live/p/")
             return self.info
         }
         let model = TrailTeamSession()
         model.bind(client)
-        do { _ = try await model.create(title: "小队"); XCTFail("Expected timeout") }
-        catch is URLError {}
-        let created = try await model.create(title: "小队")
-        XCTAssertEqual(created.roomId, "r")
+        let published = try await model.fetch(planID: "p")
+        XCTAssertEqual(published.roomId, "r")
         XCTAssertNil(model.team)
-        XCTAssertEqual(keys.count, 2)
-        XCTAssertEqual(Set(keys).count, 1)
     }
 
     @MainActor func testRecordingFinishAfterImmediateCloseOrdersCalls() async throws {
@@ -248,17 +239,9 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
 
     @MainActor func testPlaceSessionDoesNotReplaceRecordingOrSharePosition() async throws {
         let client = try runtime { method, path, _, body, _ in
-            XCTAssertEqual(path, "trail-teams/p/")
-            if method == "GET" { return self.info }
-            let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
-            XCTAssertEqual(sent["action"] as? String, "edit")
-            for field in ["destination_id", "day", "departure", "meeting"] {
-                XCTAssertTrue(sent[field] is NSNull)
-            }
-            XCTAssertNil(sent["route_version_id"])
-            var updated = try XCTUnwrap(try JSONSerialization.jsonObject(with: self.info) as? [String: Any])
-            updated["title"] = "新队名"
-            return try JSONSerialization.data(withJSONObject: updated)
+            XCTAssertEqual(path, "plan-live/p/")
+            XCTAssertEqual(method, "GET")
+            return self.info
         }
         let recording = TrailTeamSession()
         recording.bind(client)
@@ -268,27 +251,17 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         place.enter(try await place.fetch(planID: "p"))
         XCTAssertTrue(client.recordingTeam === recording)
         do { try await place.startSharing(); XCTFail("A place session must not start team sharing") } catch {}
-        try await place.edit(title: "新队名", destinationId: nil, day: nil, departure: nil,
-                             meeting: nil, recruiting: false, maxPeople: 20)
-        XCTAssertEqual(place.team?.title, "新队名")
         place.finishActivity()
         await Task.yield()
     }
 
-    @MainActor func testRecruitmentValidationAndPublicJoin() async throws {
+    @MainActor func testMapApplicationUsesPlanID() async throws {
         var calls = 0
         let client = try runtime { _, path, _, data, _ in
             calls += 1
             let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
-            if path == "trail-teams/" {
-                XCTAssertEqual(payload["recruiting"] as? Bool, true)
-                XCTAssertEqual(payload["max_people"] as? Int, 8)
-                XCTAssertEqual(payload["route_version_id"] as? String, "v3")
-                XCTAssertEqual(payload["destination_id"] as? String, "d")
-                XCTAssertEqual(payload["day"] as? String, "2026-12-20")
-                return self.info
-            }
-            XCTAssertEqual(path, "trail-teams/join/")
+            XCTAssertEqual(payload["via_map"] as? Bool, true)
+            XCTAssertEqual(path, "plan-live/join/")
             XCTAssertEqual(payload["plan_id"] as? String, "p")
             XCTAssertEqual(payload["action"] as? String, "apply")
             XCTAssertNil(payload["code"])
@@ -296,13 +269,8 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         }
         let place = TrailTeamSession()
         place.bind(client, recording: false)
-        do { _ = try await place.create(recruiting: true); XCTFail("Missing destination and day") } catch {}
-        do { _ = try await place.create(maxPeople: 1); XCTFail("Invalid capacity") } catch {}
-        XCTAssertEqual(calls, 0)
-        _ = try await place.create(destinationId: "d", day: "2026-12-20", recruiting: true,
-                                   maxPeople: 8, routeVersionId: "v3")
-        let result = try await place.join(planID: "p", action: "apply")
+        let result = try await place.joinFromMap(planID: "p", action: "apply")
         XCTAssertEqual(result.status, "pending")
-        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(calls, 1)
     }
 }

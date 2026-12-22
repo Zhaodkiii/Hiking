@@ -13,7 +13,7 @@ def permitted(notice):
     from hiking_plans.models import OutingInvite, Participant, Plan, PlanAnnouncement
     from hiking_routes.models import HikingFollow
     from map_chat.core import Failure, blocked_ids, get_room, visible_messages
-    from map_chat.models import Inbox, TrailRequest
+    from map_chat.models import Inbox
     from map_chat.relationships import unrestricted
 
     source, user = notice.intent, notice.user
@@ -132,22 +132,22 @@ def permitted(notice):
                 return "recovered", None
         if scene == "trail.applied" and (
             not owner
-            or not TrailRequest.objects.filter(
-                team__plan=plan,
+            or not Participant.objects.filter(
+                plan=plan,
                 uuid=meta["request_id"],
-                state="pending",
-                expires_at__gt=now(),
+                status="pending",
+                application_expires_at__gt=now(),
             ).exists()
         ):
             return "already_decided", None
         if (
             scene == "trail.transfer_requested"
-            and plan.trail_session.transfer_to_id != user.pk
+            and plan.transfer_to_id != user.pk
         ):
             return "transfer_cancelled", None
         if (
             scene == "trail.route_changed"
-            and plan.trail_session.route_revision != meta["route_rev"]
+            and plan.route_revision != meta["route_rev"]
         ):
             return "route_changed", None
     if source.source_type == "invite":

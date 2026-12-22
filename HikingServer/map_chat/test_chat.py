@@ -52,6 +52,18 @@ class Base:
         self.api = APIClient()
         self.login(self.a)
 
+    def live_plan(self, title="同行测试计划", max_people=20):
+        from datetime import timedelta
+        from django.utils.timezone import now
+        from hiking_plans.models import Plan
+        plan = Plan.objects.create(
+            organizer=self.a, client_uuid=uid(), title=title, destination=self.dest,
+            visibility="invite", lifecycle="confirmed", confirmed_at=now(), published_at=now(),
+            max_people=max_people, starts_at=now(), meet_at=now(), ends_eta=now() + timedelta(days=1),
+        )
+        self.login(self.a)
+        return self.call(f"plan-live/{plan.uuid}/", {"action": "refresh_code"})
+
     def login(self, u):
         self.api.force_authenticate(user=u)
 

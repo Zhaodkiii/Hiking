@@ -78,7 +78,7 @@ nonisolated final class HikingPlanEditorTests: XCTestCase {
     @MainActor func testPrivateTripCanMoveItsMeetingBeforeAnUnusedSignupDeadline() throws {
         var fields = HikingPlanDraft.Fields()
         fields.destinationID = UUID().uuidString
-        fields.setSchedule(true)
+        fields.setSchedule()
         let meeting = try XCTUnwrap(fields.meetAt)
         fields.signupEndsAt = meeting.addingTimeInterval(900)
         XCTAssertTrue(fields.itineraryErrors.isEmpty)

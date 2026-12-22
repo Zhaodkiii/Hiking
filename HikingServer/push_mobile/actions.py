@@ -140,20 +140,14 @@ def destination(user, n):
             ),
         )
     if kind == "trail":
-        # A private on-trail team uses room membership, not published plan access.
         # Approval/transfer links must be rechecked against the exact pending command.
-        plan = (
-            Plan.objects.select_related("trail_session")
-            .filter(uuid=source, hidden_at=None, trail_session__isnull=False)
-            .first()
-        )
+        plan = Plan.objects.filter(uuid=source, hidden_at=None).first()
         if (
             plan
             and settings.IM_ENABLED
             and settings.IM_TRAIL_TEAMS
             and not DeviceLoginService.is_device_account(user=user)
         ):
-            team = plan.trail_session
             room_id = (
                 Room.objects.filter(plan=plan).values_list("uuid", flat=True).first()
             )
@@ -161,17 +155,17 @@ def destination(user, n):
                 room = get_room(user, room_id)
             except Failure:
                 room = None
-            active = plan.lifecycle == "confirmed" and team.expires_at > now()
+            active = plan.lifecycle in ("scheduled", "confirmed") and plan.ends_eta and plan.ends_eta > now()
             if (
                 room
                 and intent.scene == "trail.applied"
                 and not (
                     active
                     and plan.organizer_id == user.pk
-                    and team.applications.filter(
+                    and plan.participants.filter(
                         uuid=intent.meta.get("request_id"),
-                        state="pending",
-                        expires_at__gt=now(),
+                        status="pending",
+                        application_expires_at__gt=now(),
                     ).exists()
                 )
             ):
@@ -179,14 +173,14 @@ def destination(user, n):
             if (
                 room
                 and intent.scene == "trail.transfer_requested"
-                and (not active or team.transfer_to_id != user.pk)
+                and (not active or plan.transfer_to_id != user.pk)
             ):
                 room = None
             if room:
                 return _route("trail", plan.uuid, room.member_revision, "plans")
     if kind in ("plan", "approval"):
         plan = Plan.objects.filter(
-            uuid=source, hidden_at=None, trail_session=None
+            uuid=source, hidden_at=None
         ).first()
         if (
             plan
@@ -400,7 +394,6 @@ def confirmed(user):
             participants__confirmed_revision=F("itinerary_revision"),
         ),
         hidden_at=None,
-        trail_session=None,
         lifecycle="confirmed",
     ).distinct()
 
