@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     let session: UserSession?
+    let api: DestinationAPI
+    let pendingCount: Int
     let onAccountEntryTap: () -> Void
     let retryManagementPermissions: (() -> Void)?
 
@@ -35,6 +37,14 @@ struct SettingsView: View {
                 NavigationLink { NoticeSettingsView(signIn:onAccountEntryTap) } label: {
                     Label("消息通知",systemImage:"bell.badge")
                 }.accessibilityIdentifier("notice.settings")
+                if HikingCacheConfiguration.enabled {
+                    NavigationLink {
+                        HikingStorageView(api: api, pendingCount: pendingCount)
+                    } label: {
+                        Label("存储空间", systemImage: "internaldrive")
+                    }
+                    .accessibilityIdentifier("settings.storage")
+                }
                 if let retryManagementPermissions {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("地点管理权限加载失败")

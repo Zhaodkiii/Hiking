@@ -452,6 +452,7 @@ final class HikingPublicationCoordinator: ObservableObject {
             } else {
                 try remove(id)
             }
+            await HikingCatalogSync.shared.published()
         } else {
             try persist(value)
             schedulePoll(response)

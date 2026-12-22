@@ -1,4 +1,3 @@
-import ImageIO
 import SwiftUI
 
 /// Read-only gallery. The camera owns the zoom/pan implementation and the rail cell design.
@@ -6,6 +5,7 @@ struct SecondCameraPublicMediaPreview: View {
     let items: [FilePreviewInput?]
     @Binding var index: Int
     let thumbnail: UnifiedFilePreview.Thumbnail?
+    let placeholder: UnifiedFilePreview.Thumbnail?
     let failed: Bool
     let retry: () -> Void
     let close: () -> Void
@@ -15,12 +15,11 @@ struct SecondCameraPublicMediaPreview: View {
             ForEach(items.indices, id: \.self) { page in
                 Group {
                     if let item = items[page] {
-                        CameraPreviewPage(input: item)
-                    } else if failed && page == index {
-                        Button("加载失败，重试", systemImage: "arrow.clockwise", action: retry)
-                            .buttonStyle(.bordered)
+                        CameraPreviewPage(input: item).id(item.id)
+                    } else if page == index {
+                        PreviewImageLoading(page: page, load: placeholder, failed: failed, retry: retry)
                     } else {
-                        ProgressView().tint(.white)
+                        Color.clear
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,11 +80,12 @@ private struct CameraPreviewPage: View {
         }
         .task(id: attempt) {
             failed = false
-            let result = await CameraPreviewDecoder.image(input.fileURL, pixels: 4096)
+            let result = await HikingImageDecoder.shared.image(at: input.fileURL, pixels: 4096)
             guard !Task.isCancelled else { return }
             image = result
             failed = result == nil
         }
+        .onDisappear { image = nil }
     }
 }
 
@@ -107,25 +107,11 @@ private struct CameraPreviewThumbnail: View {
             guard image == nil else { return }
             let result: UIImage?
             if let input {
-                result = await CameraPreviewDecoder.image(input.fileURL, pixels: 144)
+                result = await HikingImageDecoder.shared.image(at: input.fileURL, pixels: 144)
             } else {
                 result = await load?(page)
             }
             if !Task.isCancelled { image = result }
         }
-    }
-}
-
-private enum CameraPreviewDecoder {
-    @concurrent static func image(_ url: URL, pixels: Int) async -> UIImage? {
-        guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
     }
 }

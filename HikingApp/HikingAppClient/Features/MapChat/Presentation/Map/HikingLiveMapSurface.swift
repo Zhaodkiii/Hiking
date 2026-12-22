@@ -17,6 +17,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     let recenter: Int
     let reduceMotion: Bool
     var home: HomeMapBrowse? = nil
+    var detail: LiveRouteDetail? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -61,6 +62,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let path: MKPolyline
             let casing: MKPolyline
         }
+        private var overview: [Track] = []
         private var tracks: [Track] = []
         private var inks: [ObjectIdentifier: (UIColor, CGFloat)] = [:]
         private var pins: [MKPointAnnotation] = []
@@ -82,7 +84,9 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             })
             let selection = !initialized || lastSelection != next.selectedID || model.home?.focus != next.home?.focus
             lastSelection = next.selectedID
-            let redraw = changed || selection || model.showTracks != next.showTracks
+            // Precision changes invalidate the overlay, never the user's camera.
+            let precisionChanged = model.detail?.versionID != next.detail?.versionID
+            let redraw = changed || precisionChanged || selection || model.showTracks != next.showTracks
             let mode: HikingLiveMapMode = next.home.map { $0.live ? next.mode : ($0.satellite ? .satellite : .terrain) } ?? next.mode
             let style = lastMode != mode
             lastMode = mode
@@ -103,14 +107,17 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 map.isPitchEnabled = mode == .tilted
             }
             if changed {
-                tracks.removeAll()
-                for (index, route) in next.routes.enumerated() {
-                    let color = UIColor(HikingTrailPalette.color(at: index))
-                    for line in HikingCoordinates.project(route.geometry?.lines ?? []) where line.count >= 2 {
-                        tracks.append(.init(id: route.versionId, color: color,
-                            path: .init(coordinates: line, count: line.count),
-                            casing: .init(coordinates: line, count: line.count)))
-                    }
+                overview = next.routes.enumerated().flatMap { index, route in
+                    let lines = route.geometry?.lines ?? []
+                    let preview = lines.contains { $0.count >= 320 } ? HikingGeometry.preview(lines).lines : lines
+                    return makeTracks(HikingCoordinates.project(preview), id: route.versionId, index: index)
+                }
+            }
+            if changed || precisionChanged {
+                tracks = overview
+                if let detail = next.detail, let index = next.routes.firstIndex(where: { $0.versionId == detail.versionID }) {
+                    tracks.removeAll { $0.id == detail.versionID }
+                    tracks += makeTracks(detail.lines, id: detail.versionID, index: index)
                 }
             }
             if redraw { draw(on: map) }
@@ -148,6 +155,14 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             initialized = true
         }
 
+        private func makeTracks(_ lines: [[CLLocationCoordinate2D]], id: String, index: Int) -> [Track] {
+            let color = UIColor(HikingTrailPalette.color(at: index))
+            return lines.filter { $0.count >= 2 }.map { line in
+                Track(id: id, color: color, path: .init(coordinates: line, count: line.count),
+                      casing: .init(coordinates: line, count: line.count))
+            }
+        }
+
         private func draw(on map: MKMapView) {
             map.removeOverlays(map.overlays.filter { $0 is MKPolyline })
             inks.removeAll()
@@ -173,11 +188,13 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             var entries: [(String, CLLocationCoordinate2D, String)] = []
             var names = Set<String>()
             if let destination = model.destination, let center = destination.center, model.home != nil, model.selectedID == nil {
-                entries.append((destination.name, center, "mountain.2.fill"))
+                entries.append((destination.name, HikingCoordinates.display(center), "mountain.2.fill"))
             }
             if model.home != nil, model.showTracks, let selected = model.selectedID {
-                let lines = model.routes.first { $0.versionId == selected }?.geometry?.lines ?? []
-                if let start = lines.first?.first, let end = lines.last?.last {
+                if let first = tracks.first(where: { $0.id == selected })?.path,
+                   let last = tracks.last(where: { $0.id == selected })?.path {
+                    let start = first.points()[0].coordinate
+                    let end = last.points()[last.pointCount - 1].coordinate
                     entries.append(("起点", start, "figure.hiking"))
                     if MKMapPoint(start).distance(to: MKMapPoint(end)) > 25 {
                         entries.append(("终点", end, "flag.checkered"))
@@ -186,14 +203,15 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             for area in model.areas {
                 names.insert(area.name)
-                entries.append(("\(area.name) · \(area.range) 人", .init(latitude: area.center.lat,
-                                                                         longitude: area.center.lon), "person.2.fill"))
+                let point = CLLocationCoordinate2D(latitude: area.center.lat, longitude: area.center.lon)
+                entries.append(("\(area.name) · \(area.range) 人", HikingCoordinates.display(point), "person.2.fill"))
             }
             for place in model.places where names.insert(place.name).inserted {
-                entries.append((place.name, .init(latitude: place.point.lat, longitude: place.point.lon), "mappin"))
+                let point = CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon)
+                entries.append((place.name, HikingCoordinates.display(point), "mappin"))
             }
             for sight in model.destination?.guide?.sights ?? [] where !names.contains(sight.name) {
-                if let point = sight.coordinate { entries.append((sight.name, point, "mountain.2.fill")) }
+                if let point = sight.coordinate { entries.append((sight.name, HikingCoordinates.display(point), "mountain.2.fill")) }
             }
             let keys = entries.map { "\($0.0)|\($0.1.latitude)|\($0.1.longitude)|\($0.2)" }
             guard markerKeys != keys else { return }
@@ -203,7 +221,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 guard CLLocationCoordinate2DIsValid(point) else { return nil }
                 let pin = MKPointAnnotation()
                 pin.title = name
-                pin.coordinate = HikingCoordinates.display(point)
+                pin.coordinate = point
                 pin.subtitle = symbol
                 return pin
             }

@@ -811,3 +811,48 @@ extension HikingRecordingSessionTests {
         XCTAssertEqual(h.ascent, 6, accuracy: 0.5)
     }
 }
+
+extension HikingRecordingSessionTests {
+    @MainActor func testRecordingAndPhotoOutboxDoNotDependOnReadableCache() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cacheRoot = root.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        let damaged = cacheRoot.appendingPathComponent("api.sqlite")
+        try Data("broken".utf8).write(to: damaged)
+        let cache = HikingCache(root: cacheRoot, enabled: false)
+        let key = HikingCacheKey(.api, scope: "public", parts: ["routes"])
+        let item = await cache.read(key)
+        XCTAssertNil(item)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "hiking.activityCloudSync.enabled.11")
+        let folder = root.appendingPathComponent("records")
+        let source = TestLocations()
+        let session = HikingRecordingSession(locationManager: source, storeDirectory: folder)
+        let cloud = HikingActivityCloudSync(preferences: defaults)
+        cloud.bind(nil, recording: session, offlineOwner: 11)
+        let photo = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAWQAAAAASUVORK5CYII="))
+        session.start()
+        let fix = CLLocation(latitude: 32, longitude: 119)
+        session.locationManager(source, didUpdateLocations: [fix])
+        for title in ["山脊","水源"] {
+            try session.addWaypoint(title: title, note: "", symbol: "flag", location: fix, photo: photo)
+        }
+        session.pause()
+        session.resume()
+        session.locationManager(source, didUpdateLocations: [CLLocation(latitude: 33, longitude: 120)])
+        let saved = try XCTUnwrap(session.finish())
+        let reopened = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: folder)
+        let after = HikingActivityCloudSync(preferences: defaults)
+        after.bind(nil, recording: reopened, offlineOwner: 11)
+        XCTAssertEqual(reopened.records.map(\.id), [saved.id])
+        XCTAssertEqual(reopened.segments(for: saved).map(\.count), [1, 1])
+        let points = reopened.waypoints(for: saved)
+        XCTAssertEqual(points.map(\.title), ["山脊", "水源"])
+        for point in points { XCTAssertEqual(try Data(contentsOf: XCTUnwrap(point.photoURL)), photo) }
+        XCTAssertEqual(after.pendingCount, 1)
+        XCTAssertEqual(try Data(contentsOf: damaged), Data("broken".utf8))
+    }
+}

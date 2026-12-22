@@ -8,22 +8,22 @@ actor PreviewImageFiles {
 
     deinit { try? FileManager.default.removeItem(at: directory) }
 
-    func image(at url: URL, title: String) throws -> FilePreviewInput {
+    func image(at url: URL, title: String, isThumbnail: Bool = false) throws -> FilePreviewInput {
         try Task.checkCancellation()
         let target = try destination(CGImageSourceCreateWithURL(url as CFURL, nil))
         try FileManager.default.linkItem(at: url, to: target)
-        return FilePreviewInput(fileURL: target, displayName: title)
+        return FilePreviewInput(fileURL: target, displayName: title, isThumbnail: isThumbnail)
     }
 
-    func image(data: Data, title: String) throws -> FilePreviewInput {
+    func image(data: Data, title: String, isThumbnail: Bool = false) throws -> FilePreviewInput {
         try Task.checkCancellation()
         let target = try destination(CGImageSourceCreateWithData(data as CFData, nil))
         try data.write(to: target, options: .atomic)
-        return FilePreviewInput(fileURL: target, displayName: title)
+        return FilePreviewInput(fileURL: target, displayName: title, isThumbnail: isThumbnail)
     }
 
     private func destination(_ source: CGImageSource?) throws -> URL {
-        guard let source, CGImageSourceGetCount(source) > 0,
+        guard let source, HikingImageDecoder.valid(source), CGImageSourceGetStatus(source) == .statusComplete,
               let type = CGImageSourceGetType(source),
               let ext = UTType(type as String)?.preferredFilenameExtension else {
             throw URLError(.cannotDecodeContentData)

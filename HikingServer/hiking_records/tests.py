@@ -1,20 +1,20 @@
-from hashlib import sha256
 import gzip
-from io import BytesIO
 import json
+from hashlib import sha256
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import oss2
-from PIL import Image
 from django.contrib.auth import get_user_model
 from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from file_manager.models import ManagedFile
-from .models import HikingUploadSession
 
+from .models import HikingUploadSession
 
 BASE = "/api/v1/hiking/"
 def _jpeg_fixture():
@@ -30,6 +30,11 @@ class FakeBucket:
     def __init__(self):
         self.objects = {}
         self.copy_count = 0
+
+    def get_object_acl(self, key):
+        if key not in self.objects:
+            raise AssertionError("unexpected ACL probe on absent key")
+        return SimpleNamespace(acl="private")
 
     def sign_url(self, method, key, expires, **kwargs):
         return f"https://fake-oss.invalid/{key}?method={method}"
@@ -202,3 +207,65 @@ class HikingFileTests(APITestCase):
         self.assertEqual(self.client.post(f"{BASE}uploads/{upload.uuid}/renew/").status_code, 404)
         self.assertEqual(self.links([response["file_id"]]).status_code, 404)
         self.assertEqual(self.client.get(f"{BASE}activities/{self.activity_id}/files/").status_code, 404)
+
+    def test_hk31_timeout_after_copy_recovers_single_attachment(self):
+        session = self.start().json()["data"]
+        row = HikingUploadSession.objects.get()
+        self.bucket.add(row.staging_key, PHOTO, row.mime_type)
+        original = self.bucket.copy_object
+
+        def lose_reply(*args, **kwargs):
+            original(*args, **kwargs)
+            raise oss2.exceptions.RequestError(TimeoutError())
+
+        with patch.object(self.bucket, "copy_object", side_effect=lose_reply):
+            self.assertEqual(self.complete(session["upload_id"]).status_code, 503)
+        self.assertEqual(self.bucket.objects[row.final_key][0], PHOTO)
+        self.assertIn(row.staging_key, self.bucket.objects)
+        self.assertFalse(ManagedFile.objects.exists())
+        self.assertEqual(self.start().json()["data"]["upload_id"], session["upload_id"])
+        for _ in range(2):
+            self.assertEqual(self.complete(session["upload_id"]).json()["data"]["file_id"], session["file_id"])
+        self.commit_photo(session["file_id"])
+        self.assertEqual(self.links([session["file_id"]]).status_code, 200)
+        self.assertEqual(self.bucket.copy_count, 1)
+        self.assertEqual(self.bucket.objects, {row.final_key: (PHOTO, row.mime_type)})
+        self.assertEqual(ManagedFile.objects.count(), 1)
+        self.assertEqual(HikingUploadSession.objects.count(), 1)
+        self.assertEqual(row.activity.revisions.get().revision_files.count(), 1)
+
+    def test_hk31_opaque_validator_and_corrupt_recovery(self):
+        session = self.start().json()["data"]
+        row = HikingUploadSession.objects.get()
+        self.bucket.add(row.final_key, PHOTO[:-1] + bytes([PHOTO[-1] ^ 1]), row.mime_type)
+        original = self.bucket.head_object
+
+        def multipart_head(key):
+            meta = original(key)
+            meta.etag = "opaque-final-object-7"
+            return meta
+
+        with patch.object(self.bucket, "head_object", side_effect=multipart_head):
+            self.assertEqual(self.complete(session["upload_id"]).status_code, 422)
+            self.assertFalse(ManagedFile.objects.exists())
+            self.bucket.add(row.final_key, PHOTO, row.mime_type)
+            self.assertEqual(self.complete(session["upload_id"]).status_code, 200)
+        self.assertEqual(ManagedFile.objects.count(), 1)
+        self.assertEqual(self.bucket.copy_count, 0)
+
+    def test_hk31_corrupt_original_reference_cannot_sign(self):
+        session = self.start().json()["data"]
+        row = HikingUploadSession.objects.get()
+        self.bucket.add(row.staging_key, PHOTO, row.mime_type)
+        self.assertEqual(self.complete(session["upload_id"]).status_code, 200)
+        self.commit_photo(session["file_id"])
+        with patch.object(self.bucket, "sign_url", wraps=self.bucket.sign_url) as sign:
+            self.assertEqual(self.links([session["file_id"]]).status_code, 200)
+            self.assertEqual(sign.call_args.kwargs["params"]["response-cache-control"], "private, no-store")
+        row.final_key = row.final_key.replace(self.activity_id, str(uuid4()))
+        row.save(update_fields=["final_key"])
+        with patch.object(self.bucket, "sign_url") as sign:
+            reply = self.links([session["file_id"]])
+            self.assertEqual(reply.status_code, 404)
+            self.assertNotIn(b"https://", reply.content)
+            sign.assert_not_called()

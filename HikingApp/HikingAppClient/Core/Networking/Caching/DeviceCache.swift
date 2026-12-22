@@ -147,37 +147,17 @@ final class DeviceCache: @unchecked Sendable {
         }
     }
 
-    fileprivate func metadataURL(for key: String) -> URL {
-        baseDirectory.appendingPathComponent("\(key).meta.json", isDirectory: false)
-    }
-
-    fileprivate func bodyURL(for key: String) -> URL {
-        baseDirectory.appendingPathComponent("\(key).body", isDirectory: false)
-    }
+    private var responses: FileETagStore { FileETagStore(baseDirectory: baseDirectory, fileManager: fileManager) }
 }
 
 extension DeviceCache: ETagStore {
-    func record(forKey key: String) -> ETagCacheRecord? {
-        let url = metadataURL(for: key)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder.default.decode(ETagCacheRecord.self, from: data)
+    func snapshot(forKey key: String) -> (metadata: ETagCacheRecord, body: Data)? {
+        responses.snapshot(forKey: key)
     }
-
-    func cachedBody(forKey key: String) -> Data? {
-        try? Data(contentsOf: bodyURL(for: key))
-    }
-
+    func record(forKey key: String) -> ETagCacheRecord? { responses.record(forKey: key) }
+    func cachedBody(forKey key: String) -> Data? { responses.cachedBody(forKey: key) }
     func store(record: ETagCacheRecord, body: Data, forKey key: String) throws {
-        if !fileManager.fileExists(atPath: baseDirectory.path) {
-            try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        }
-
-        try AtomicFileWriter.write(try JSONEncoder.default.encode(record), to: metadataURL(for: key))
-        try AtomicFileWriter.write(body, to: bodyURL(for: key))
+        try responses.store(record: record, body: body, forKey: key)
     }
-
-    func removeCache(forKey key: String) {
-        try? fileManager.removeItem(at: metadataURL(for: key))
-        try? fileManager.removeItem(at: bodyURL(for: key))
-    }
+    func removeCache(forKey key: String) { responses.removeCache(forKey: key) }
 }

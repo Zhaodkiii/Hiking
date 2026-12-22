@@ -1,0 +1,18 @@
+﻿用例,状态,实测与证据,剩余条件
+T007,部分通过,前轮 testWaypointRecoveryPhotosAndDeletion 和 testOfflinePendingCountTracksOnlyBoundAccount 分别通过。新增 testRecordingAndPhotoOutboxDoNotDependOnReadableCache 本轮通过。,尚需全局关闭缓存后冷启，逐条核对事件回执。
+T008,部分通过,前轮离线端到端验证断网后旧版可读。新增 testPartialHardLinkAccountingAndColdManualPause 本轮通过。,需飞行模式杀进程后核对缺图界面、使用参考线和实际签发请求计数。
+T009,部分通过,testIncompleteUpgradeDoesNotReplaceReadyVersionAndOfflineContentHasTwoSegments 验证不完整版本未列为可用。详情新增未下载项提示。独立开录走记录专项。,待按只浏览海报、断网、查看缺项、尝试跟线的顺序做整页验证。
+T012,部分通过,testChunkValidationAndReservationBoundaries 验证分块边界，新增 testPartialHardLinkAccountingAndColdManualPause 本轮通过。,真机多次 Wi-Fi 与蜂窝切换及通知计数未验证。
+T049,部分通过,testKMLKeepsGapsAndMetadata、testArchiveAndCRC、testRoundTripPreservesSegmentBoundariesAndSelectedWaypoints 检查 KML、KMZ 与 GPX；离线测试核对两段线路。,未做旧解析版本到新版本迁移及公开裁剪修订后整条重新导出对照。
+T050,部分通过,hk31_offline_checks.sh 实测超限、取消、重开、源文件不变、无解压落地。testBrokenDocuments 验证错误格式及损坏坐标。,仍需在系统选择器核对提示、取消和重选交互。
+T051,通过,hk31_offline_checks.sh 使用真实 SQLite 与 HikingRasterOverlay 逐层检查两个地区、三级缩放、TMS→XYZ→TMS 及两种样式，18 张逐字节匹配，18 个反向空洞均未命中，部分与未知范围未报完整。,覆盖本地瓦片读取与覆盖判定。未测真实设备帧率。
+T052,部分通过,前轮 testRasterImportAndFailedReplacementPreservePreviousFile 验证导入与替换保护。新增 testExplicitXYZAndTMSRoundTripAfterMapCacheClear 本轮通过。,需断网杀进程重启，核对未授权图源没有请求及底图覆盖提示。
+T053,部分通过,hk31_package_checks.sh 真实存储缺必需缩略图时拒绝打开，修复只申请 1 个文件并下载 1 次，重开通过。缺可选图可开。,仅在源码核对清晰度提示，仍需整页可见性验证。
+T054,部分通过,testOlderPackageStillOpensAfterAnInterruptedUpdateAndAppRestart 联调隔离服务和对象替身，升级中断后重建存储并使用旧版。,需录制中杀进程并恢复续传，核对旧参考未切换与新版提交时机。
+T055,部分通过,testActiveReferenceProtectsDownloadAndStopsOnRevocation 实测撤权去除已选参考和参考分段，保留本机文件。,仍需实际跟线时断网、恢复、继续记录和结束，逐点核对活动与偏航提示。
+T056,部分通过,前轮 testDeletingPausedTaskDoesNotTouchReadyOrLinkedPaths 验证已暂停暂存的识别与取消。新增 testPartialHardLinkAccountingAndColdManualPause 本轮通过。,现有下载使用前台任务。需强退、网络恢复、点击继续后的实际任务数和版本复验。
+T057,部分通过,hk31_package_checks.sh 真实 SQLite MBTiles 和硬链接。拒绝移除在用版本，显式解除非活动版本底图后删除该包，活动哨兵与共享底图字节不变，覆盖仍为 full。另有 testActiveReferenceProtectsDownloadAndStopsOnRevocation。,活动引用用替身，未核对实际云端操作日志。
+T074,部分通过,hk31_offline_checks.sh 检查 2 GB、1 GB 和 300 MB 边界及未知容量，testFinishWithoutTrackRetainsMarkerAndRetriesFailedCommit 用 SQLite 触发器模拟提交失败后重试。,需真机录制、拍照、并行下载和实际存储写失败联测。触发器不能代表真实磁盘耗尽。
+T078,部分通过,CLI 验证软链接边界。新增 testUnknownFilesAndStaleHandlesPreventRecursiveDeletion 本轮通过。,尚需清理中杀进程、锁屏、解锁与恢复失败项核账。
+T081,部分通过,CLI 独立验证硬链接去重。新增 testPartialHardLinkAccountingAndColdManualPause 本轮通过。,需同时模拟系统清除普通缓存，检查存储页保护项与可释放空间的显示。
+T088,阻塞,本地模拟器和短时记录测试不构成四小时真机证据。,需要真机、原版对照构建、两组完整四小时相同线路和网络脚本、能耗与峰值记录。

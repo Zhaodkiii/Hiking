@@ -26,6 +26,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private var changingDirection = false
     @Published private var lostFix = false
     private var referenceExpiry: Task<Void, Never>?
+    private var referenceRevocation: AnyCancellable?
     @Published private(set) var referenceSegments: [[CLLocationCoordinate2D]] = [] {
         didSet {
             if referenceSegments.isEmpty {
@@ -131,6 +132,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         mapAuthorization = locationManager.authorizationStatus
         liveActivity = HikingLiveActivityCoordinator(enabled: storeDirectory == nil)
         super.init()
+        if storeDirectory == nil { HikingOfflineRouteStore.shared.recording = self }
+        referenceRevocation = NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)
+            .sink { [weak self] notification in
+                guard let id = notification.object as? UUID else { return }
+                MainActor.assumeIsolated { self?.revokeReference(id) }
+            }
         manager.delegate = self
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -142,6 +149,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             if backgroundWrites { writer = HikingRecordingWriter(directory: database.directory) }
             records = try database.records()
             try restoreDraft(from: database)
+            if let publishedReference, let id = blockedReference(publishedReference) {
+                revokeReference(id)
+            }
             liveActivity.restore(canShowActiveActivity ? header : nil)
         } catch { store = nil; storageError(error) }
     }
@@ -404,6 +414,30 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         locationMessage = nil
     }
 
+    private func blockedReference(_ reference: HikingPublishedReference) -> UUID? {
+        let server = AppEnvironment.current.apiBaseURL
+        if let id = UUID(uuidString: reference.id), HikingRouteAccess.isBlocked(routeID: id, server: server) { return id }
+        if let id = UUID(uuidString: reference.versionId), HikingRouteAccess.isBlocked(versionID: id, server: server) { return id }
+        return nil
+    }
+
+    private func revokeReference(_ routeID: UUID) {
+        guard let current = publishedReference,
+              UUID(uuidString: current.id) == routeID || UUID(uuidString: current.versionId) == routeID else { return }
+        finishPendingWrite()
+        // Never terminate the user's own activity if its public reference is withdrawn.
+        do {
+            try saveReference(recordID: nil, published: nil, reversed: false)
+        } catch {
+            // Even a temporarily locked store must not keep a revoked reference on screen.
+            header?.publishedReference = nil
+            header?.referenceReversed = false
+            publishedReference = nil
+        }
+        referenceSegments = []
+        locationMessage = phase == .recording ? "参考内容已不可用，正在继续记录。" : "参考内容已不可用。"
+    }
+
     func selectReference(_ record: HikingSavedRecord?) {
         do { try applySavedReference(record) }
         catch { locationMessage = error.localizedDescription }
@@ -469,6 +503,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func selectGPXReference(_ reference: HikingPublishedReference, reversed: Bool = false) throws {
         finishPendingWrite()
+        if blockedReference(reference) != nil {
+            throw HikingOfflineRouteError.unavailable
+        }
         guard reference.geometry.hasValidReferenceGeometry else { throw TrackStoreError(message: "无法设置这条参考线路。") }
         try saveReference(recordID: nil, published: reference, reversed: reversed)
         referenceMarkers = reference.markers ?? []

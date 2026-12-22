@@ -99,7 +99,7 @@ class FileLinks(PrivateJSONView):
             serializer.validated_data["activity_id"], serializer.validated_data["file_ids"]
         )
         revision = serializer.validated_data["server_revision"]
-        uploads = revision_files(request.user, activity_id, revision, file_ids)
+        uploads = revision_files(request.user, activity_id, revision, file_ids).select_related("activity", "file")
         by_file = {upload.file_uuid: upload for upload in uploads}
         if len(by_file) != len(file_ids):
             raise APIError("FILE_NOT_FOUND", status_code=404)

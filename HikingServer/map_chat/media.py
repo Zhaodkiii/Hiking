@@ -281,7 +281,8 @@ def process(pk, generation):
             # Track before PUT so a lost success response still runs compensating DELETE.
             writes.append(key)
             oss.put_object(
-                key, content, headers={"Content-Type": "image/jpeg", "x-oss-object-acl": "private"}
+                key, content, headers={"Content-Type": "image/jpeg", "x-oss-object-acl": "private",
+                                       "Cache-Control": "private, no-store"}
             )
     except Failure as exc:
         error = exc.code

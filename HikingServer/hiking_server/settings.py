@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 from datetime import timedelta
 import os
+import re
 from pathlib import Path
 
 from celery.schedules import crontab
@@ -229,11 +230,27 @@ INSTALLED_APPS = [
     'backoffice',
 ]
 
+# HK-31. Only the legacy private file list is on before a public rollout.
+# An explicit empty value disables all conditional read projections.
+HIKING_CACHE_PROJECTIONS = frozenset(
+    item.strip() for item in os.getenv("HIKING_CACHE_PROJECTIONS", "files").split(",")
+    if item.strip()
+)
+
+# Keep this router ahead of any future read-replica routers.
+DATABASE_ROUTERS = ["common.middleware.catalog_guard.PrimaryCatalogRouter"]
+HIKING_CATALOG_AUTHORITY_READY = os.getenv("HIKING_CATALOG_AUTHORITY_READY", "1") == "1"
+# Per process, opt in after sizing the web worker pool. Zero disables the limit.
+_hiking_active = os.getenv("HIKING_BROWSE_MAX_ACTIVE", "0")
+HIKING_BROWSE_MAX_ACTIVE = int(_hiking_active) if re.fullmatch(r"[0-9]{1,5}", _hiking_active) else 0
+
 MIDDLEWARE = [
+    'common.middleware.representation_cache.RepresentationCacheMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'common.middleware.catalog_guard.CatalogGuard',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -670,3 +687,12 @@ for name, queue, interval in (
 ):
     CELERY_TASK_ROUTES[name] = {"queue": queue}
     CELERY_BEAT_SCHEDULE[name] = {"task": name, "schedule": interval, "options": {"queue": queue, "expires": interval}}
+
+# Optional catalog invalidation adapters. Only trusted deployment configuration
+# may name handlers (dotted Python callables). No external sinks by default.
+HIKING_CHANGE_CONSUMERS = {}
+# Optional non-sensitive region names keyed by consumer, never URLs.
+HIKING_CHANGE_REGIONS = {}
+CELERY_BEAT_SCHEDULE["hiking-catalog-delivery"] = {
+    "task": "hiking_routes.tasks.deliver_catalog_changes", "schedule": 5.0,
+}

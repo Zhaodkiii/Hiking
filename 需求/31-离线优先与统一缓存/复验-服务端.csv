@@ -1,0 +1,26 @@
+﻿用例,状态,实测与证据,剩余条件
+T028,通过,"testT028T030ColdValidatorBodyDisappearsDuringRequest 验证首次无条件读取 200，重建实例从磁盘读取过期正文，原样发送 W/""v1""。Django 八条路径分别核对首次和条件读取。",无
+T029,部分通过,八条路径 304 空体和缓存头一致，check_catalog_proxy 代理验证成功,未实测第三屏下拉后偏移与条目身份
+T030,通过,testT028T030ColdValidatorBodyDisappearsDuringRequest 条件请求在途时移除本地正文，连续两次 304 仅补发一次无条件请求，第二次终止并返回错误，修复计数 1，复用计数 0。,无
+T031,通过,前轮 testPolicyBoundaries 校正 Age 240 后新鲜期剩 60 秒。testT003T016T031TimeBoundariesRollbackAndAge 验证Age 240 的 59 秒仍新鲜、60 秒过期。,无
+T032,通过,前轮 testPolicyBoundaries 和 testNoStoreAndMissingBodyRepair 验证指令与旧条目处理。testT032NoCacheMustRevalidateNoStore 验证先存 200，分别切换三种指令，重建缓存实例并断网读取，均未使用旧内容。no-store 持久化为 0。,无
+T033,通过,test_t033_encoding_and_language 和 test_t033_t039_t040 检查 gzip、br、中文、英文、Vary 星号及未知变体，Apache 代理验证 gzip 与 identity 分隔,本机代理通过，正式网关见 T040
+T034,通过,TagTests 及 test_t034_contradictory_date_and_match_list 对 GET 和 HEAD 执行弱比较、多值、逗号、星号、冲突日期及缺失资源，全部符合预期,无
+T035,部分通过,AvatarTests.test_t035_stale_or_weak_mutation_cannot_delete_newer_avatar 验证版本 17 和弱版本 18 均被 412 拒绝，当前资源及版本 18 保持,双设备客户端头像编辑草稿与冲突文案待实测
+T036,部分通过,check_catalog_proxy 下架前标签在 Django 与 Apache 均返回 404，test_version_is_pinned_and_withdrawal_revokes_new_download_links 通过，前轮客户端发布撤回通过,三端同一请求完整链路及已签链接实际边缘鉴权待验证
+T037,部分通过,test_t037_same_second_parent_change_removal_and_unrelated_projection 验证同秒关联目的地变更、移除非最新线路、无关地区仍 304。test_t037_remove_non_latest_and_reorder 验证非最新文件删除及重排均更新标签,作者由独立接口查询，仍需验证实际作者与头像链路
+T038,部分通过,test_t038_t087_writer_pin_and_failover 加入候选只读路由后仍读主库，撤销后 404，不可信时 503 且不返回标签。iOS testT038UntrustedReplicaCannotServeFallback 验证权威源不可用时不再展示旧数据。,未搭建真实滞后数据库副本并切换
+T039,部分通过,test_t033_t039_t040 验证失败业务码、Cookie 与未知变体不发标签，test_t084_projection_rollback 验证成功无标签,还需同一客户端依次验证身份刷新失败与本地清旧
+T040,部分通过,macOS Apache 回环真实反代验证 gzip、空 304、Age 不存在、认证和 Cookie 旁路。另测源站写 Cookie 不生成标签,未接入实际预发布 Nginx 和 CDN
+T041,部分通过,test_t041_t085_t086 验证热点过载响应 429 并附 2 至 5 秒 Retry-After。testT041CooldownAndFallbackBudget 验证收到 429 后重复 8 次仅发出一次限流请求，12 秒后恢复，503 与断网按许可回退。,整页自动恢复和总耗时预算尚需真机复验。
+T064,部分通过,check_catalog_worker_crash.py 在接收端提交后 SIGKILL 真实 Celery 进程。租约内重启仅处理南区，到期后再重启补投北区。3 次接收、两地各生效 1 次。撤回后旧标签始终 404。,隔离数据库加速租约，使用测试消费者与内存消息中间件，外部实际消费者待验。
+T065,部分通过,test_t065_expired_cursor_and_deny 验证 31 天后重置、重发拒绝及已撤版本对账，test_bootstrap_preserves_denials_and_freezes_page 验证增量衔接,敏感域 APNs 关闭与跨设备离线重返待实测
+T066,部分通过,InboxSyncTests 与 TrailTests 覆盖撤销、成员与位置租约失效和历史可见性,旧推送与消息乱序在真实客户端的完整联调待执行
+T067,阻塞,未获得受控 CDN 访问日志及可验证的命中域名，OSS 直连不能作为边缘命中证据,需受控边缘、签名过期样本和脱敏访问日志
+T068,部分通过,test_t064_t068 两地区一成一败、影响评估、离线设备未知、仅失败目标重试、限制重发双审及审计通过，Vue 构建通过,待浏览器完整操作和真实分区清除作业
+T069,部分通过,test_t069_read_only_inventory_excludes_recovered_and_pending 验证活动旧版、未确认上传、孤儿、宽限期恢复引用，二次扫描不产出删除操作,限模拟库存和只读数据库核查，需客户端清理期间实桶操作日志证明
+T070,通过,test_version_is_pinned_and_withdrawal_revokes_new_download_links 注入 manifest 写入失败返回 503，旧版本与清单保持，补齐后切到版本 2。test_interrupted_variant_and_package_recovery 通过,测试采用内存对象替身，真实 OSS 异常仍需另验
+T084,部分通过,test_t084_projection_rollback 路由关闭和全关闭均为完整无标签响应，撤回前后权限保留,新旧端与新旧服务四种组合和损坏远程配置仍未完整覆盖
+T085,部分通过,test_t041_t085_t086 在热点满载后运行 32、128、512 个并发提交，共 672 个请求立即 429，归还名额后恢复,守卫级演练，无生产等价集群故障与假日峰值压测
+T086,部分通过,test_t041_t085_t086 已验证浏览限流不占用版本核权和写操作名额；test_t064_t068 重试消费幂等,真实重连峰值、队列积压、上传回执优先及排空能力待实测
+T087,部分通过,test_t038_t087_writer_pin_and_failover 覆盖备用源禁用、恢复后撤回不回流。test_version_is_pinned_and_withdrawal_revokes_new_download_links 验证服务故障旧版可用,真实跨区切流、OSS 超时和本机断网记录联合演练待实测

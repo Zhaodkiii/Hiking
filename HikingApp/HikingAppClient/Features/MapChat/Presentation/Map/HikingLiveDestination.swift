@@ -51,7 +51,8 @@ struct HikingLiveDestination: View {
                             areas: areas, places: places, now: now, selectedID: $selectedID,
                             showCards: $showCards, showPeople: $showPeople, showDanmaku: $showDanmaku,
                             onMention: onMention, onProfile: onProfile, live: chatBar != nil,
-                            sharing: composing ? nil : sharing)
+                            sharing: composing ? nil : sharing,
+                            hasFullVersions: destination != nil && loaded != nil && !failed)
             .simultaneousGesture(TapGesture().onEnded {
                 if composing {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),

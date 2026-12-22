@@ -155,15 +155,24 @@ struct HikingOfflineRouteContent {
     let photos: [HikingOfflineWaypoints.Waypoint.Photo]
 }
 
-enum HikingOfflineRouteError: LocalizedError {
-    case manifest, response, range, incomplete
+nonisolated enum HikingOfflineRouteError: LocalizedError {
+    case space(Int64), inUse, hasBaseMap, unavailable, paused, busy, locked
+    case manifest, response, range, incomplete, unmanaged
 
     var errorDescription: String? {
         switch self {
+        case .space(let missing): "本机空间不足，还需约 \(missing.formatted(.byteCount(style: .file)))。已下载内容会保留。"
+        case .inUse: "正在使用这条参考线路，请先结束跟线或切换线路。"
+        case .hasBaseMap: "请先单独移除此版本的离线底图，再移除线路。"
+        case .unavailable: "这份参考内容已不可用。"
+        case .paused: "下载已暂停，已完成的分块会保留。"
+        case .busy: "已有下载任务，请稍后再试。"
+        case .locked: "解锁后可继续读取本机文件。"
         case .manifest: "线路包格式无效，请重新下载。"
         case .response: "线路文件暂时无法下载，请重试。"
         case .range: "下载分片校验失败，请重试。"
-        case .incomplete: "该版本的本机文件已缺失或损坏，请重新下载。"
+        case .unmanaged: "目录中存在无法确认归属的文件。已保留原内容，请检查后再操作。"
+        case .incomplete: "该版本的本机文件已缺失或损坏，请检查并修复。"
         }
     }
 }

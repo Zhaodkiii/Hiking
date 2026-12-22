@@ -13,12 +13,12 @@ enum SupportAPIResponseDecoder {
         do {
             wrapped = try decoder.decode(BackendWrappedResponse<T>.self, from: response.data)
             logger.debug(
-                "响应解码成功 type=\(String(describing: T.self)) keys=\(jsonKeySummary(response.data))",
+                "响应解码成功 type=\(String(describing: T.self)) bytes=\(response.data.count)",
                 module: .network
             )
         } catch {
             logger.error(
-                "响应解码失败 type=\(String(describing: T.self)) error=\(CodableDiagnostics.describe(error)) keys=\(jsonKeySummary(response.data))",
+                "响应解码失败 type=\(String(describing: T.self)) bytes=\(response.data.count)",
                 module: .network
             )
             throw error
@@ -49,21 +49,4 @@ enum SupportAPIResponseDecoder {
         }
         return try decoder.decode(T.self, from: response.data)
     }
-
-    private static func jsonKeySummary(_ data: Data) -> String {
-        guard
-            let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-            let root = object as? [String: Any]
-        else {
-            return "<non-object>"
-        }
-
-        let rootKeys = root.keys.sorted().joined(separator: ",")
-        if let payload = root["data"] as? [String: Any] {
-            let dataKeys = payload.keys.sorted().joined(separator: ",")
-            return "root=[\(rootKeys)] data=[\(dataKeys)]"
-        }
-        return "root=[\(rootKeys)]"
-    }
-
 }

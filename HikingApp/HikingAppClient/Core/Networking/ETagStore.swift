@@ -3,6 +3,8 @@ import CryptoKit
 
 /// 本地 ETag 元数据与响应体的持久化抽象（内存或磁盘实现均可）。
 protocol ETagStore: Sendable {
+    /// 从同一次快照读取验证器和正文，防止并发替换时混用两代数据。
+    func snapshot(forKey key: String) -> (metadata: ETagCacheRecord, body: Data)?
     /// 读取缓存元数据（ETag、过期时间等）。
     func record(forKey key: String) -> ETagCacheRecord?
     /// 读取与键关联的完整响应体（供 304 合并）。
@@ -33,7 +35,7 @@ extension ETagStore {
     }
 }
 
-/// 将 ETag 元数据（`.meta.json`）与响应体（`.body`）写入 Caches 目录下的子文件夹。
+/// 在 Caches 下将 ETag 和正文原子写入同一份 .pair 文件。
 struct FileETagStore: ETagStore {
     /// 所有缓存文件的前缀目录。
     let baseDirectory: URL
@@ -54,31 +56,30 @@ struct FileETagStore: ETagStore {
         }
     }
 
-    func record(forKey key: String) -> ETagCacheRecord? {
-        let url = baseDirectory.appendingPathComponent("\(key).meta.json", isDirectory: false)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder.default.decode(ETagCacheRecord.self, from: data)
+    private struct Pair: Codable {
+        let metadata: ETagCacheRecord
+        let body: Data
     }
 
-    func cachedBody(forKey key: String) -> Data? {
-        let url = baseDirectory.appendingPathComponent("\(key).body", isDirectory: false)
-        return try? Data(contentsOf: url)
+    private func pair(_ key: String) -> Pair? {
+        guard let data = try? Data(contentsOf: baseDirectory.appendingPathComponent("\(key).pair")) else { return nil }
+        return try? PropertyListDecoder().decode(Pair.self, from: data)
     }
+
+    func snapshot(forKey key: String) -> (metadata: ETagCacheRecord, body: Data)? {
+        pair(key).map { ($0.metadata, $0.body) }
+    }
+    func record(forKey key: String) -> ETagCacheRecord? { pair(key)?.metadata }
+    func cachedBody(forKey key: String) -> Data? { pair(key)?.body }
 
     func store(record: ETagCacheRecord, body: Data, forKey key: String) throws {
-        if !fileManager.fileExists(atPath: baseDirectory.path) {
-            try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        }
-
-        // 元数据与 body 分文件，便于单独读取 ETag 或合并 304。
-        let metadataURL = baseDirectory.appendingPathComponent("\(key).meta.json", isDirectory: false)
-        try AtomicFileWriter.write(try JSONEncoder.default.encode(record), to: metadataURL)
-
-        let bodyURL = baseDirectory.appendingPathComponent("\(key).body", isDirectory: false)
-        try AtomicFileWriter.write(body, to: bodyURL)
+        try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        let data = try PropertyListEncoder().encode(Pair(metadata: record, body: body))
+        try AtomicFileWriter.write(data, to: baseDirectory.appendingPathComponent("\(key).pair"))
     }
 
     func removeCache(forKey key: String) {
+        try? fileManager.removeItem(at: baseDirectory.appendingPathComponent("\(key).pair"))
         try? fileManager.removeItem(at: baseDirectory.appendingPathComponent("\(key).meta.json", isDirectory: false))
         try? fileManager.removeItem(at: baseDirectory.appendingPathComponent("\(key).body", isDirectory: false))
     }
@@ -113,95 +114,54 @@ struct ETagHTTPInterceptor: Sendable {
         // 若需按更多请求头区分缓存，可在此扩展 fingerprint。
         let urlString = request.url?.absoluteString ?? "missing_url"
         let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
-        let fingerprint = "\(urlString)|Authorization:\(auth)"
+        let variant = ["Accept", "Accept-Language", "Accept-Encoding", "Cookie", "Origin"].map { request.value(forHTTPHeaderField: $0) ?? "" }
+        let fingerprint = "\(urlString)|Authorization:\(auth)|\(variant)"
         let digest = SHA256.hash(data: fingerprint.data(using: .utf8) ?? Data())
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 未过期则设置 `If-None-Match`；已过期则删除本地条目，避免错误复用。
-    /// 同时把客户端期望的 ETag 缓存秒数上送给服务端，用于服务端返回匹配的 `Cache-Control`。
+    // An expired but intact body can still be revalidated. Never send its tag without a body.
     func applyIfNoneMatch(to urlRequest: URLRequest, cacheKey: String, request: SupportNetworkRequest) -> URLRequest {
-        var req = urlRequest
-        if req.value(forHTTPHeaderField: "X-Cache-Max-Age") == nil,
-           let ttl = request.strategy.etagTTL,
-           ttl > 0 {
-            req.setValue(String(Int(ttl)), forHTTPHeaderField: "X-Cache-Max-Age")
+        var outgoing = urlRequest
+        if let snapshot = store.snapshot(forKey: cacheKey), !snapshot.body.isEmpty {
+            outgoing.setValue(snapshot.metadata.etag, forHTTPHeaderField: "If-None-Match")
         }
-        if let record = store.record(forKey: cacheKey) {
-            if record.isExpired() {
-                store.removeCache(forKey: cacheKey)
-                logger.debug(SupportNetworkingStrings.ETag.skipStaleCache(key: cacheKey), module: .cache)
-            } else {
-                req.setValue(record.etag, forHTTPHeaderField: "If-None-Match")
-                logger.debug(SupportNetworkingStrings.ETag.apply(tag: record.etag, key: cacheKey), module: .cache)
-            }
-        }
-        return req
+        return outgoing
     }
 
-    /// 处理传输层结果：`304` 合并本地 body；`2xx` 且带 ETag 则更新缓存。
-    /// - Returns: 合并后的响应；仅当用本地 body 填满 `data` 时 `didMerge304 == true`。
-    func intercept(
-        transportResponse: SupportTransportResponse,
-        cacheKey: String,
-        request: SupportNetworkRequest
-    ) -> SupportNetworkResponse {
-        let httpResponse = transportResponse.httpResponse
-
-        if httpResponse.statusCode == 304 {
-            if let cached = store.cachedBody(forKey: cacheKey) {
-                let presentation = JSONPayloadFormatting.prettyUTF8StringForLog(from: cached)
-                logger.verbose(
-                    SupportNetworkingStrings.ETag.merged304FullPayload(
-                        path: request.path,
-                        cacheKey: cacheKey,
-                        byteCount: cached.count,
-                        presentationBody: presentation
-                    ),
-                    module: .cache
-                )
-                return SupportNetworkResponse(
-                    data: cached,
-                    httpResponse: httpResponse,
-                    didMerge304: true
-                )
-            } else {
-                // 无本地 body 可合并，交由上层按 HTTP 错误处理。
-                return SupportNetworkResponse(
-                    data: transportResponse.data,
-                    httpResponse: httpResponse,
-                    didMerge304: false
-                )
-            }
+    func intercept(transportResponse: SupportTransportResponse, cacheKey: String,
+                   request: SupportNetworkRequest, sentTag: String?) -> SupportNetworkResponse {
+        let response = transportResponse.httpResponse
+        let body = transportResponse.data
+        let pass = SupportNetworkResponse(data: body, httpResponse: response, didMerge304: false)
+        let vary = (response.value(forHTTPHeaderField: "Vary") ?? "").lowercased().split(separator: ",")
+        let supported = Set(["accept", "accept-language", "accept-encoding", "authorization", "cookie", "origin"])
+        if response.value(forHTTPHeaderField: "Cache-Control")?.lowercased().contains("no-store") == true ||
+            !vary.allSatisfy({ supported.contains($0.trimmingCharacters(in: .whitespaces)) }) ||
+            response.value(forHTTPHeaderField: "Set-Cookie") != nil || [401,403,404,410].contains(response.statusCode) {
+            store.removeCache(forKey: cacheKey)
+            return pass
         }
-
-        // 成功响应：持久化新 ETag 与 body，供下次条件请求与 304 合并。
-        if (200...299).contains(httpResponse.statusCode) {
-            let maybeETag = httpResponse.value(forHTTPHeaderField: "ETag")
-            if let etag = maybeETag, !etag.isEmpty {
-                let expirationDate = self.computeExpirationDate(
-                    from: httpResponse,
-                    request: request
-                )
-                _ = try? store.store(
-                    record: ETagCacheRecord(
-                        etag: etag,
-                        lastUpdated: Date(),
-                        expirationDate: expirationDate
-                    ),
-                    body: transportResponse.data,
-                    forKey: cacheKey
-                )
-                logger.debug(SupportNetworkingStrings.ETag.store(tag: etag, key: cacheKey), module: .cache)
-            }
+        let tag = response.value(forHTTPHeaderField: "ETag")
+        if response.statusCode == 304 {
+            guard let sentTag, let snapshot = store.snapshot(forKey: cacheKey),
+                  sentTag == snapshot.metadata.etag, tag == nil || tag == sentTag,
+                  !snapshot.body.isEmpty else { return pass }
+            return SupportNetworkResponse(data: snapshot.body, httpResponse: response, didMerge304: true)
         }
-
-        // 非 304 或未写入缓存的其它路径：原样返回。
-        return SupportNetworkResponse(
-            data: transportResponse.data,
-            httpResponse: httpResponse,
-            didMerge304: false
-        )
+        if response.statusCode == 200 {
+            guard let tag, !tag.isEmpty, !body.isEmpty, body.count <= 3 * 1024 * 1024,
+                  let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  json["code"] as? Int == 0 else {
+                store.removeCache(forKey: cacheKey)
+                return pass
+            }
+            do {
+                try store.store(etag: tag, body: body, forKey: cacheKey,
+                                expirationDate: computeExpirationDate(from: response, request: request))
+            } catch { store.removeCache(forKey: cacheKey) }
+        }
+        return pass
     }
 
     /// 判定本地 ETag 缓存何时过期。优先级：`Cache-Control` → `Expires` → 请求/策略的 TTL。

@@ -351,7 +351,8 @@ class PendingSnapshotTests(APITestCase):
         self.assertEqual(self.client.post(BASE + f"uploads/{upload.uuid}/complete/").status_code, 200)
         asset = upload.photo_asset
         conflict = oss2.exceptions.ServerError(409, {}, b"", {"Code": "ObjectAlreadyExists"})
-        with patch.object(self.bucket, "get_object", side_effect=[BytesIO(PHOTO), BytesIO(b"wrong")]), \
+        with patch.object(self.bucket, "get_object_acl", return_value=self.bucket.get_object_acl(upload.final_key)), \
+                patch.object(self.bucket, "get_object", side_effect=[BytesIO(PHOTO), BytesIO(b"wrong")]), \
                 patch.object(self.bucket, "put_object", create=True, side_effect=conflict) as put:
             render_photo(asset.pk)
             self.assertEqual(put.call_count, 1)

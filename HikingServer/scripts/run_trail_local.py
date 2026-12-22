@@ -219,6 +219,18 @@ def seed(directory, port, as_leader, recruiting=False):
         latitude=27.45,
         longitude=114.14,
     )
+    if os.environ.get("HK31_PLANS_FIXTURE") == "1":
+        # The team route intentionally has a gap. Published plans require a complete route.
+        full = Route.objects.create(destination=d, status="published")
+        full_version = RouteVersion.objects.create(
+            route=full, version_no=1, primary_destination=d, title="金顶完整环线",
+            coverage="complete", distance_m=v.distance_m, difficulty="moderate",
+            route_type="loop", ascent_m=520, estimated_duration_s=10800,
+            geometry=dict(type="MultiLineString", coordinates=[points]),
+        )
+        full.published_version = full_version
+        full.save(update_fields=["published_version"])
+        info["plan_route"] = str(full_version.uuid)
     if os.environ.get("HK18K_ARCHIVE_FIXTURE") == "1":
         viewer, sender, empty = [
             get_user_model().objects.create_user(username=f"archive{i}", first_name=name)

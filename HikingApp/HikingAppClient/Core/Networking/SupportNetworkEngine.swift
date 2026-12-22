@@ -232,7 +232,7 @@ final class SupportNetworkEngine {
         }
 
         // 条件请求：在 transport 前附加 If-None-Match。
-        let cacheKey: String? = request.strategy.allowETag ? etagInterceptor.cacheKey(for: urlRequest) : nil
+        let cacheKey: String? = request.strategy.allowETag && urlRequest.httpMethod == "GET" ? etagInterceptor.cacheKey(for: urlRequest) : nil
         if let cacheKey, request.strategy.allowETag {
             urlRequest = etagInterceptor.applyIfNoneMatch(to: urlRequest, cacheKey: cacheKey, request: request)
         }
@@ -241,12 +241,17 @@ final class SupportNetworkEngine {
         let transportResponse = try await transport.send(urlRequest)
         if let generation, await authProvider.sessionGeneration() != generation { throw CancellationError() }
         if let cacheKey, request.strategy.allowETag {
-            // 更新本地 ETag/304 合并 body。
-            return (etagInterceptor.intercept(
-                transportResponse: transportResponse,
-                cacheKey: cacheKey,
-                request: request
-            ), header)
+            let result = etagInterceptor.intercept(transportResponse: transportResponse, cacheKey: cacheKey, request: request,
+                                                   sentTag: urlRequest.value(forHTTPHeaderField: "If-None-Match"))
+            if result.httpResponse.statusCode == 304 && (!result.didMerge304 || urlRequest.value(forHTTPHeaderField: "If-None-Match") == nil) {
+                try Task.checkCancellation()
+                urlRequest.setValue(nil, forHTTPHeaderField: "If-None-Match")
+                let full = try await transport.send(urlRequest)
+                if let generation, await authProvider.sessionGeneration() != generation { throw CancellationError() }
+                guard full.httpResponse.statusCode != 304 else { throw URLError(.badServerResponse) }
+                return (etagInterceptor.intercept(transportResponse: full, cacheKey: cacheKey, request: request, sentTag: nil), header)
+            }
+            return (result, header)
         }
 
         // 未启用 ETag：直通包装为 SupportNetworkResponse。

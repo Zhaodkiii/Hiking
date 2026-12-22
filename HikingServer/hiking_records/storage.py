@@ -9,9 +9,11 @@ from django.conf import settings
 from PIL import Image
 
 from common.exceptions import APIError
+from common.oss_acl import require_private_reuse
 
 from .content import process_photo, process_track
 from .models import HikingUploadSession
+from .serializers import PHOTO_EXTENSIONS
 
 SIGNED_URL_SECONDS = 600
 _CHUNK_SIZE = 256 * 1024
@@ -58,9 +60,32 @@ def sign_put(upload):
     return url, headers
 
 
+def original_key(activity_id, purpose, mime_type, file_id, client_file_uuid):
+    root = f"hiking/{settings.HIKING_OSS_ENV}/private/activities/{activity_id}"
+    if purpose == HikingUploadSession.Purpose.TRACK and mime_type == "application/gzip":
+        return f"{root}/snapshots/{client_file_uuid}/track.json.gz"
+    if purpose == HikingUploadSession.Purpose.PHOTO and mime_type in PHOTO_EXTENSIONS:
+        return f"{root}/photos/{file_id}/original.{PHOTO_EXTENSIONS[mime_type]}"
+    raise APIError("FILE_NOT_FOUND", status_code=404)
+
+
 def sign_get(upload):
+    options = {}
+    if isinstance(upload, HikingUploadSession):
+        # Reconstruct the server-issued key. A corrupted record must never
+        # sign a private file belonging to a different activity or environment.
+        if not upload.file_id or upload.file.is_deleted or upload.activity.deleted_at:
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+        if not (upload.owner_id == upload.file.user_id == upload.activity.owner_id):
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+        expected = original_key(upload.activity.uuid, upload.purpose, upload.mime_type,
+                                upload.file_uuid, upload.client_file_uuid)
+        if upload.final_key != expected or upload.file.object_key != expected:
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+        # Also cover older objects created before Cache-Control was set at copy.
+        options["params"] = {"response-cache-control": "private, no-store"}
     return bucket_for_upload(upload.bucket).sign_url(
-        "GET", upload.final_key, SIGNED_URL_SECONDS, slash_safe=True,
+        "GET", upload.final_key, SIGNED_URL_SECONDS, slash_safe=True, **options,
     )
 
 
@@ -106,6 +131,7 @@ def verify_and_promote(upload):
         except oss2.exceptions.NotFound:
             existing = None
         if existing is not None:
+            require_private_reuse(bucket, upload.final_key, head=existing)
             return _verify_object(bucket, upload.final_key, upload, existing)
         try:
             staged = bucket.head_object(upload.staging_key)
@@ -123,6 +149,7 @@ def verify_and_promote(upload):
                     "x-oss-object-acl": "private",
                     "x-oss-metadata-directive": "REPLACE",
                     "Content-Type": upload.mime_type,
+                    "Cache-Control": "private, no-store",
                 },
             )
         except oss2.exceptions.OssError as exc:
@@ -133,6 +160,7 @@ def verify_and_promote(upload):
             # SHA-256 and decoded format were just checked. A collision still needs a GET.
             return metadata
         final = bucket.head_object(upload.final_key)
+        require_private_reuse(bucket, upload.final_key, head=final)
         return _verify_object(bucket, upload.final_key, upload, final)
     except oss2.exceptions.PreconditionFailed:
         raise APIError("UPLOADED_OBJECT_CHANGED", status_code=409) from None

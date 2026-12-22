@@ -1,41 +1,17 @@
 import SwiftUI
-import ImageIO
-
-private actor WaypointImages {
-    static let shared = WaypointImages()
-    private let cache = NSCache<NSString, UIImage>()
-
-    init() {
-        cache.totalCostLimit = 20 * 1024 * 1024
-    }
-
-    func image(at url: URL, pixels: Int) -> UIImage? {
-        let key = "\(pixels):\(url.path)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels
-        ]
-        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let image = UIImage(cgImage: thumbnail)
-        cache.setObject(image, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
-        return image
-    }
-}
 
 struct HikingWaypointThumbnail: View {
     let url: URL
     var fit = false
+    var pixels: Int?
+    @State private var displayed: URL?
     @State private var image: UIImage?
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 Color(uiColor: .secondarySystemBackground)
-                if let image {
+                if let image, displayed == url {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 } else {
@@ -44,14 +20,16 @@ struct HikingWaypointThumbnail: View {
             }
         }
         .task(id: url) {
-            image = nil
-            let result = await WaypointImages.shared.image(at: url, pixels: fit ? 1280 : 144)
-            if !Task.isCancelled { image = result }
+            guard displayed != url || image == nil else { return }
+            let result = await HikingImageDecoder.shared.image(at: url, pixels: pixels ?? (fit ? 1280 : 320))
+            guard !Task.isCancelled else { return }
+            image = result
+            displayed = url
         }
     }
 
     static func mapImage(at url: URL) async -> UIImage? {
-        await WaypointImages.shared.image(at: url, pixels: 144)
+        await HikingImageDecoder.shared.image(at: url, pixels: 144)
     }
 }
 

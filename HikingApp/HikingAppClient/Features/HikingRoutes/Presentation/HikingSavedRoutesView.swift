@@ -55,25 +55,89 @@ struct HikingSavedRoutesView: View {
         }
     }
 
+    private enum Order: String, CaseIterable {
+        case recent = "最近下载"
+        case size = "占用空间"
+        case version = "版本号"
+    }
+
+    @State private var order = Order.recent
+    @State private var sizes: [HikingOfflineRouteKey: Int64] = [:]
+    @State private var cancelling: HikingPublishedRoute?
+    @State private var removalFailure: String?
+
     private var downloads: some View {
-        let packages = offline.packages(server: api.baseURL)
+        let packages = offline.packages(server: api.baseURL).sorted { left, right in
+            switch order {
+            case .recent: return left.downloadedAt > right.downloadedAt
+            case .size: return sizes[left.id, default: 0] > sizes[right.id, default: 0]
+            case .version: return left.id.versionNo > right.id.versionNo
+            }
+        }
+        let partials = offline.partials(server: api.baseURL)
         return Group {
-            if packages.isEmpty {
+            if packages.isEmpty && partials.isEmpty {
                 ContentUnavailableView("还没有下载线路", systemImage: "arrow.down.circle",
                                        description: Text("在线路详情下载指定版本，断网后可从这里打开。"))
             } else {
-                List(packages) { package in
-                    NavigationLink {
-                        HikingOfflineRouteView(api: api, package: package, selectRoute: selectRoute)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HikingPublicRouteRow(route: package.route)
-                            Text("下载于 " + package.downloadedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                List {
+                    if !partials.isEmpty {
+                        SwiftUI.Section("下载与修复任务") {
+                            ForEach(partials, id: \.versionId) { route in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("\(route.title) · 第 \(route.versionNo) 版").font(.headline)
+                                    HikingRouteSaveActions(route: route, api: api, repair: true, resuming: true)
+                                    if offline.progress(for: route, server: api.baseURL) == nil {
+                                        Button("取消并移除未完成的下载", role: .destructive) { cancelling = route }
+                                            .buttonStyle(.borderless)
+                                    }
+                                    if let removalFailure { Text(removalFailure).font(.footnote) }
+                                }
+                            }
+                        }
+                    }
+                    if !packages.isEmpty {
+                        Picker("排序", selection: $order) {
+                            ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        ForEach(packages) { package in
+                            NavigationLink {
+                                HikingOfflineRouteView(api: api, package: package, selectRoute: selectRoute)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HikingPublicRouteRow(route: package.route)
+                                    Text("第 \(package.id.versionNo) 版 · " + package.downloadedAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if let size = sizes[package.id] {
+                                        Text("本机占用 \(size.formatted(.byteCount(style: .file)))")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    if offline.damaged.contains(package.id) {
+                                        Label("需修复", systemImage: "exclamationmark.triangle")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+                .task(id: packages.map(\.id).sorted { $0.versionID.uuidString < $1.versionID.uuidString }) {
+                    for package in packages {
+                        let url = package.directory
+                        let size = await Task.detached(priority: .utility) { HikingOfflinePolicy.bytes(in: url) }.value
+                        guard !Task.isCancelled else { return }
+                        sizes[package.id] = size
+                    }
+                }
+                .confirmationDialog("取消此下载？", isPresented: Binding(
+                    get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }
+                ), presenting: cancelling) { route in
+                    Button("移除未完成的下载", role: .destructive) {
+                        do {
+                            try offline.cancelPartial(route, server: api.baseURL)
+                            removalFailure = nil
+                        } catch { removalFailure = error.localizedDescription }
+                    }
+                } message: { _ in Text("只移除暂存分块，已下载版本和活动记录会保留。") }
             }
         }
     }
@@ -157,6 +221,7 @@ struct HikingRouteSaveActions: View {
     var selectRoute: ((HikingPublishedRoute) -> Void)?
     var repair = false
     var inline = false
+    var resuming = false
 
     @ObservedObject private var offline = HikingOfflineRouteStore.shared
     @State private var preparing = false
@@ -187,7 +252,12 @@ struct HikingRouteSaveActions: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let error {
+            if inline, offline.downloaded(route, server: api.baseURL) == nil,
+               offline.progress(for: route, server: api.baseURL) == nil {
+                Label("未下载此版本的轨迹、点位和缩略图。断网后仍可独立开始记录。", systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let error = HikingOfflineRouteKey(route: route).flatMap({ offline.issues[$0] }) ?? error {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -195,13 +265,18 @@ struct HikingRouteSaveActions: View {
         }
         .confirmationDialog("下载第 \(route.versionNo) 版", isPresented: $showsConfirmation, titleVisibility: .visible) {
             if let prepared {
-                Button("下载（\(prepared.downloadBytes.formatted(.byteCount(style: .file)))）") {
-                    Task { await download(prepared) }
+                Button("仅 Wi-Fi 下载") {
+                    Task { await download(prepared, allowCellular: false) }
+                }
+                Button("本次允许使用蜂窝网络") {
+                    Task { await download(prepared, allowCellular: true) }
                 }
             }
             Button("取消", role: .cancel) { prepared = nil }
         } message: {
-            Text("下载完成后，可从「离线下载」断网查看并作为徒步参考。")
+            if let prepared {
+                Text("线路包 \(prepared.downloadBytes.formatted(.byteCount(style: .file)))，还需下载 \(prepared.missingCount) 个文件，预计 \(prepared.bytesToTransfer.formatted(.byteCount(style: .file)))。需预留约 \(prepared.peak.formatted(.byteCount(style: .file))) 工作空间。底图需单独导入。")
+            }
         }
     }
 
@@ -215,6 +290,10 @@ struct HikingRouteSaveActions: View {
             }
             .font(.footnote)
             .frame(maxWidth: inline ? 120 : .infinity)
+            Button("暂停") { offline.pause(route, server: api.baseURL) }
+                .accessibilityLabel("暂停线路下载")
+        } else if offline.isWaiting(route, server: api.baseURL) {
+            Button("停止自动继续") { offline.pause(route, server: api.baseURL) }
         } else if !repair, let package = offline.downloaded(route, server: api.baseURL) {
             NavigationLink {
                 HikingOfflineRouteView(api: api, package: package, selectRoute: selectRoute)
@@ -232,7 +311,7 @@ struct HikingRouteSaveActions: View {
             Button {
                 Task { await prepare() }
             } label: {
-                packageLabel(repair ? "重新下载线路包" : "下载第 \(route.versionNo) 版",
+                packageLabel(resuming ? "继续下载" : repair ? "检查并修复线路包" : "下载第 \(route.versionNo) 版",
                              shortTitle: "下载", symbol: "arrow.down.circle")
             }
             .accessibilityIdentifier("hikingRoute.download")
@@ -267,13 +346,13 @@ struct HikingRouteSaveActions: View {
         }
     }
 
-    private func download(_ value: HikingOfflineRouteStore.Prepared) async {
+    private func download(_ value: HikingOfflineRouteStore.Prepared, allowCellular: Bool) async {
         defer { prepared = nil }
         do {
-            try await offline.download(value, api: api)
+            try await offline.download(value, api: api, allowCellular: allowCellular)
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            self.error = offline.isWaiting(route, server: api.baseURL) ? nil : error.localizedDescription
         }
     }
 }

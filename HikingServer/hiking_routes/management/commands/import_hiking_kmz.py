@@ -19,6 +19,7 @@ from PIL import Image, ImageOps
 from shapely.geometry import MultiLineString, mapping
 
 from accounts.models import AccountProfile
+from common.oss_acl import require_private_reuse
 from hiking_routes.geometry import distance, normalize_geometry
 from hiking_routes.models import (
     Destination,
@@ -52,6 +53,7 @@ BOXES = {
 def put(key, data, mime):
     bucket = bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
     digest = hashlib.sha256(data).hexdigest()
+    created = False
     try:
         if not bucket.object_exists(key):
             bucket.put_object(
@@ -63,15 +65,14 @@ def put(key, data, mime):
                     "x-oss-forbid-overwrite": "true",
                 },
             )
+            created = True
     except oss2.exceptions.OssError as exc:
         if not already_exists(exc):
             raise
-    head = bucket.head_object(key)
-    if (
-        head.content_length != len(data)
-        or head.etag.lower().strip('"') != hashlib.md5(data).hexdigest()
-    ):
-        read_verified(bucket, key, len(data), digest)
+    if not created:
+        require_private_reuse(bucket, key)
+    # Existing, multipart and copied objects may have opaque provider ETags.
+    read_verified(bucket, key, len(data), digest)
     return {
         "bucket": settings.ALIYUN_OSS_BUCKET,
         "final_key": key,

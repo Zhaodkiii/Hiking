@@ -58,6 +58,7 @@ struct HikingHomeView: View {
     @State private var order = HomeRouteOrder.recommended
     private var routeKey: String { region }
     @State private var nextCursor: String?
+    @State private var recommendationFailed = false
     @State private var requestID: UUID?
     @State private var moreFailed = false
     @State private var selection: String?
@@ -161,6 +162,7 @@ struct HikingHomeView: View {
             area = nil
             selection = nil
             nextCursor = nil
+            recommendationFailed = false
             moreFailed = false
         }
         .toolbarVisibility(searching || liveGroup != nil ? .hidden : .automatic, for: .tabBar)
@@ -169,6 +171,16 @@ struct HikingHomeView: View {
         .onChange(of: selection) { if selection != nil { detent = .map } }
         .onChange(of: detent) { if detent != .map { selection = nil } }
         .tint(HikingHomeColor.ink)
+        .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notification in
+            if notification.object as? Bool == true {
+                routes = .init()
+                places = []
+                liveGroup = nil
+                selection = nil
+                nextCursor = nil
+            }
+            appearance += 1
+        }
         .onAppear { appearance += 1 }
         .task(id: HomeRefresh(region: routeKey, accountID: personalReadAccount,
                               signedIn: cloudReady && planning.api?.accountID != nil, active: scenePhase == .active,
@@ -213,7 +225,7 @@ struct HikingHomeView: View {
         routeLibrary
         if let downloadedRoute { offlineSummary(downloadedRoute) }
         if let record = recording.records.first { recentActivity(record) }
-        Button("刷新首页", systemImage: "arrow.clockwise") { Task { await refresh() } }
+        Button("刷新首页", systemImage: "arrow.clockwise") { Task { await HikingDiscoveryReader.$intent.withValue(.refresh) { await refresh() } } }
             .frame(maxWidth: .infinity, minHeight: 44)
             .disabled(requestID != nil)
     }
@@ -340,6 +352,11 @@ struct HikingHomeView: View {
             }
         case .ready(_, let cacheDate):
             if let cacheDate { cacheLabel(cacheDate) }
+            if recommendationFailed {
+                statusRow("线路暂时无法更新", symbol: "wifi.exclamationmark") {
+                    Button("重试") { Task { await loadRoutes(region) } }
+                }
+            }
             HStack {
                 let count = visible.reduce(0) { $0 + $1.routes.count }
                 let placeCount = visible.compactMap(\.place).count
@@ -359,7 +376,7 @@ struct HikingHomeView: View {
                     if layer != .mixed { Button(layer.rawValue, systemImage: "xmark.circle") { layer = .mixed } }
                 }.font(.subheadline)
             }
-            if visible.isEmpty && nextCursor == nil {
+            if visible.isEmpty && nextCursor == nil && !recommendationFailed {
                 ContentUnavailableView {
                     Label("当前范围暂无结果", systemImage: "map")
                 } description: {
@@ -536,6 +553,18 @@ struct HikingHomeView: View {
         let request = routes.start(region: key)
         requestID = request
         defer { if requestID == request { requestID = nil } }
+        if cursor == nil, !isReady, HikingCacheConfiguration.enabled {
+            // Allow the independent destination snapshot to paint even when recommendations time out.
+            var timestamp: Date?
+            let snapshot = try? await HikingDiscoveryReader.$intent.withValue(.localOnly) {
+                try await destinationAPI.destinations(region: current) { timestamp = $0 }
+            }
+            guard !Task.isCancelled, routeKey == key, requestID == request else { return }
+            if let snapshot, !snapshot.items.isEmpty {
+                places = snapshot.items
+                routes.complete(request, items: [], cacheDate: timestamp)
+            }
+        }
         var cacheDate: Date?
         do {
             var token = cursor
@@ -545,8 +574,16 @@ struct HikingHomeView: View {
             var ids = Set(destinations.map(\.id))
             var cursors = Set<String>()
             repeat {
-                let page = try await destinationAPI.explore(query: "", region: current, cursor: token) {
-                    if let date = $0 { cacheDate = date }
+                let firstPage = token == nil
+                let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
+                    guard firstPage, routeKey == key, requestID == request,
+                          let cached = snapshot as? HomeExplorePage else { return }
+                    places = cached.destinations ?? []
+                    routes.complete(request, items: cached.items, cacheDate: date)
+                }) {
+                    try await destinationAPI.explore(query: "", region: current, cursor: token) {
+                        if let date = $0 { cacheDate = date }
+                    }
                 }
                 guard !Task.isCancelled, routeKey == key, requestID == request else { return }
                 items += page.items.filter { seen.insert($0.id).inserted }
@@ -570,6 +607,7 @@ struct HikingHomeView: View {
                 if let token, !cursors.insert(token).inserted { throw DestinationAPIError.response }
                 nextCursor = token
                 moreFailed = false
+                recommendationFailed = false
                 places = destinations
                 routes.complete(request, items: items, cacheDate: cacheDate)
             } while token != nil
@@ -578,8 +616,17 @@ struct HikingHomeView: View {
             }
         } catch {
             guard !Task.isCancelled, routeKey == key, requestID == request else { return }
+            if case DestinationAPIError.http(let code, _) = error, [401, 403, 404, 410].contains(code) {
+                places = []
+                liveGroup = nil
+                selection = nil
+                nextCursor = nil
+                routes.deny(request)
+            } else {
+                routes.fail(request)
+            }
             moreFailed = nextCursor != nil
-            routes.fail(request)
+            recommendationFailed = isReady && !moreFailed
         }
     }
 
@@ -886,7 +933,7 @@ private extension HikingHomeView {
     }
 }
 
-private struct HikingHomeFeed<Item> {
+struct HikingHomeFeed<Item> {
     enum Content {
         case loading
         case failed
@@ -919,6 +966,12 @@ private struct HikingHomeFeed<Item> {
         guard request == id else { return }
         loadedAt = cacheDate ?? .now
         content = .ready(items, cacheDate: cacheDate)
+    }
+
+    mutating func deny(_ id: UUID) {
+        guard request == id else { return }
+        loadedAt = nil
+        content = .failed
     }
 
     mutating func fail(_ id: UUID) {

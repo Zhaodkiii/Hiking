@@ -28,6 +28,13 @@ def validated(serializer_class, data):
     return serializer.validated_data
 
 
+class BrowseCursorSigner(signing.TimestampSigner):
+    """Group public pagination tokens within thirty minutes, preserving signed expiry."""
+    def timestamp(self):
+        now = int(timezone.now().timestamp())
+        return signing.b62_encode(now - now % 1800)
+
+
 def page(request, records, filters):
     scope = s.fingerprint([request.path, {key: value for key, value in filters.items() if key != "cursor"}])
     limit = filters["limit"]
@@ -45,7 +52,10 @@ def page(request, records, filters):
         rows = list(records[offset:offset + limit + 1])
     else:
         rows = list(islice(records, offset, offset + limit + 1))
-    next_cursor = signing.dumps({"scope": scope, "offset": offset + limit}, salt="hiking.routes.cursor") if len(rows) > limit else None
+    next_cursor = None
+    if len(rows) > limit:
+        signer = BrowseCursorSigner if getattr(request.parser_context["view"], "cache_projection", None) else signing.TimestampSigner
+        next_cursor = signer(salt="hiking.routes.cursor").sign_object({"scope": scope, "offset": offset + limit})
     return rows[:limit], next_cursor
 
 
@@ -80,6 +90,8 @@ class Capabilities(ManagementJSONView):
 
 
 class DestinationList(JSONView):
+    cache_projection = "destinations"
+
     permission_classes = [AllowAny]
 
     def get_permissions(self):
@@ -111,6 +123,8 @@ class DestinationList(JSONView):
 
 
 class DestinationDetail(PublicJSONView):
+    cache_projection = "destinations"
+
     def get(self, request, destination_id):
         row = get_object_or_404(
             s.destination_query().filter(status__in=(Destination.Status.PUBLISHED, Destination.Status.MERGED)), uuid=destination_id
@@ -148,6 +162,8 @@ def region_page(request, codes, filters):
 
 
 class Regions(PublicJSONView):
+    cache_projection = "regions"
+
     def get(self, request):
         filters = validated(inputs.ListInput, request.query_params)
         query = s.visible_destinations().values_list("region_code", flat=True).distinct().order_by("region_code")
@@ -171,6 +187,8 @@ class AdminRegions(ManagementJSONView):
 
 
 class RouteList(PublicJSONView):
+    cache_projection = "routes"
+
     def get(self, request, destination_id=None):
         filters = validated(inputs.RouteListInput, request.query_params)
         destination = get_object_or_404(s.visible_destinations(), uuid=destination_id) if destination_id else None
@@ -276,6 +294,8 @@ class NearbyRoutes(PublicJSONView):
 
 
 class RouteDetail(PublicJSONView):
+    cache_projection = "detail"
+
     def get(self, request, route_id=None, version_id=None, version_no=None):
         if version_id or version_no:
             # A pinned version remains accessible while its parent is public and

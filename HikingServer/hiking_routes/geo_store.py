@@ -10,6 +10,7 @@ from django.db import models
 from django.db.models.query_utils import DeferredAttribute
 
 from common.exceptions import APIError
+from common.oss_acl import require_private_reuse
 from hiking_records.spatial import profile
 
 from .geometry import distance
@@ -88,17 +89,21 @@ def store(kind, geometry):
     if kind == "route":
         ref["profile"] = profile(geometry["coordinates"], distance)
     if cache.get(_cache_key(ref)) == raw:
+        if getattr(settings, "HIKING_TEST_GEO_STORE", None) is None:
+            require_private_reuse(_bucket(), ref["key"])
         return ref
     if getattr(settings, "HIKING_TEST_GEO_STORE", None) is not None:
         settings.HIKING_TEST_GEO_STORE[ref["key"]] = raw
     else:
+        bucket = _bucket()
         try:
-            _bucket().put_object(
+            bucket.put_object(
                 ref["key"], raw, headers={"Content-Type": "application/geo+json",
                                           "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true"})
         except oss2.exceptions.OssError as exc:
             if exc.status != 409 or exc.code not in ("FileAlreadyExists", "ObjectAlreadyExists"):
                 raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
+            require_private_reuse(bucket, ref["key"])
         try:
             verified = _fetch(ref)
         except oss2.exceptions.OssError as exc:

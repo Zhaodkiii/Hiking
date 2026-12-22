@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import json
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -31,6 +32,11 @@ class ObjectStorage:
     def __init__(self):
         self.objects = {}
         self.fail_path = None
+
+    def get_object_acl(self, key):
+        if key not in self.objects:
+            raise AssertionError("unexpected ACL probe on absent key")
+        return SimpleNamespace(acl="private")
 
     def get_object(self, key):
         return BytesIO(self.objects[key])
@@ -671,6 +677,34 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(job.state, "needs_review")
         self.assertEqual(Route.objects.get().published_version.version_no, 2)
 
+    def test_t069_read_only_inventory_excludes_recovered_and_pending(self):
+        from datetime import timedelta
+        from .management.commands.audit_route_inventory import inspect_inventory
+        from .models import RouteVersionFile
+        older = self.data(self.publish(self.data(self.preview(), 201)), 201)
+        self.data(self.publish(self.data(self.preview(
+            route_id=older["id"], expected_version_id=older["version_id"],
+            gpx='<gpx><trk><trkseg><trkpt lon="114.1" lat="27"/><trkpt lon="114.2" lat="27"/></trkseg></trk></gpx>',
+        ), 201)), 201)
+        track = RouteVersionFile.objects.get(version__uuid=older["version_id"], role="track")
+        _, _, _, images = self.activity_fixture()
+        image = images[0]
+        image.file = None
+        image.ready_at = None
+        image.save()
+        recovered, orphan = (track.final_key.replace(track.sha256, char * 64) for char in ("a", "b"))
+        objects = [{"bucket":track.bucket,"key":key,"version":"v1"} for key in (
+            track.final_key,image.final_key,image.staging_key,recovered,orphan)]
+        now = timezone.now()
+        with patch.object(self.storage,"delete_object") as delete:
+            first=inspect_inventory(objects, now=now)
+            self.assertEqual([r["result"] for r in first["rows"]], ["protected"] * 3 + ["grace"] * 2)
+            ManagedFile.objects.create(user=self.author,object_key=recovered,original_name="track.geojson")
+            second=inspect_inventory(objects,first,now=now+timedelta(days=8))
+            self.assertEqual([r["result"] for r in second["rows"]], ["protected"] * 4 + ["review_only"])
+            self.assertNotIn(orphan,json.dumps(second))
+            delete.assert_not_called()
+
     def test_deleted_activity_keeps_published_files_and_removes_only_unreferenced_variants(self):
         from datetime import timedelta
 
@@ -738,6 +772,29 @@ class UserRoutePublicationTests(APITestCase):
         reply = self.client.post(BASE + "route-publications/", body, format="json", HTTP_IDEMPOTENCY_KEY="snapshot")
         route = self.finish_job(self.data(reply, 202))
         self.assertEqual(len(route["waypoints"]), 2)
+
+    def test_hk31_batch_never_signs_private_source_or_rebound_id(self):
+        from .models import RouteVersionFile
+
+        first = self.data(self.publish(self.data(self.preview(), 201)), 201)
+        url = BASE + "route-versions/" + first["version_id"] + "/file-links/"
+        records = RouteVersionFile.objects.filter(version__uuid=first["version_id"])
+        track, points = records.get(role="track"), records.get(role="waypoints")
+        valid = points.final_key
+        for replaced in ("source", "identity"):
+            if replaced == "source":
+                points.final_key = "hiking/test/private/activities/example/track.json.gz"
+            else:
+                points.final_key = valid
+                points.uuid = uuid4()
+            points.save(update_fields=["final_key", "uuid"])
+            with patch.object(self.storage, "sign_url") as sign:
+                reply = self.anonymous.post(url, {"file_ids": [str(track.uuid), str(points.uuid)]}, format="json")
+                self.assertEqual(reply.status_code, 404)
+                self.assertEqual(reply["Cache-Control"], "private, no-store")
+                self.assertNotIn(b"https://", reply.content)
+                self.assertNotIn(b"private/activities/", reply.content)
+                sign.assert_not_called()
 
     def test_version_links_accept_only_unique_files_from_visible_version(self):
         first = self.data(self.publish(self.data(self.preview(), 201)), 201)

@@ -16,7 +16,6 @@ actor SupportCallbackCache {
         if let existing = inFlight[key] {
             logger.debug(
                 SupportNetworkingStrings.Backend.callbackCacheHit(
-                    key: key,
                     operation: operationName,
                     business: businessPurpose
                 ),
@@ -27,7 +26,6 @@ actor SupportCallbackCache {
 
         logger.debug(
             SupportNetworkingStrings.Backend.callbackCacheMiss(
-                key: key,
                 operation: operationName,
                 business: businessPurpose
             ),

@@ -15,6 +15,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from common.exceptions import APIError
+from common.oss_acl import require_private_reuse
 from hiking_records.storage import (
     SIGNED_URL_SECONDS,
     already_exists,
@@ -57,6 +58,7 @@ def _write(route_uuid, version_uuid, path, role, required, content, mime="applic
     except oss2.exceptions.OssError as exc:
         # Some SDK versions decode 409/FileAlreadyExists as a plain ServerError.
         if already_exists(exc):
+            require_private_reuse(bucket, key)
             read_verified(bucket, key, len(content), sha256)
         else:
             logger.warning("route package write failed version=%s role=%s status=%s code=%s oss_request=%s",
@@ -183,7 +185,32 @@ def get_manifest_file(version):
         return locked.offline_files.get(role="manifest")
 
 
-def sign_file(asset):
+def _validate_reference(asset, version):
+    # A database reference alone must never allow an original or staging key
+    # to be delivered in a public package.
+    expected_paths = {"track": "track.geojson", "waypoints": "waypoints.json", "manifest": "offline/manifest.json"}
+    if (asset.version_id != version.pk or asset.uuid != uuid5(version.uuid, asset.path)
+            or asset.size <= 0 or asset.bucket != settings.ALIYUN_OSS_BUCKET
+            or not re.fullmatch("[0-9a-f]{64}", asset.sha256)):
+        raise APIError("FILE_NOT_FOUND", status_code=404)
+    if asset.role in ("photo", "thumbnail"):
+        match = re.fullmatch(r"photos/([1-9][0-9]{0,8})/(?:display|thumb)\.jpg", asset.path)
+        if not match:
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+        try:
+            variant = _variant_reference(version.uuid, int(match[1]), asset.role, vars(asset))
+        except APIError:
+            raise APIError("FILE_NOT_FOUND", status_code=404) from None
+        if variant["path"] != asset.path:
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+    else:
+        expected = expected_paths.get(asset.role)
+        prefix = f"hiking/{settings.HIKING_OSS_ENV}/routes/{version.route.uuid}/versions/{version.uuid}"
+        if not expected or asset.path != expected or asset.final_key != f"{prefix}/{asset.sha256}/{expected}":
+            raise APIError("FILE_NOT_FOUND", status_code=404)
+
+
+def _issue_link(asset):
     return {
         "file_id": str(asset.uuid), "url": sign_get(asset),
         "expires_at": timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS),
@@ -191,11 +218,24 @@ def sign_file(asset):
     }
 
 
+def sign_file(asset, version):
+    _validate_reference(asset, version)
+    return _issue_link(asset)
+
+
 def version_links(version, ids):
     assets = {asset.uuid: asset for asset in version.offline_files.filter(uuid__in=ids)}
     if assets.keys() != set(ids):
         raise APIError("FILE_NOT_FOUND", status_code=404)
-    return [sign_file(assets[uid]) for uid in ids]
+    # Reject the entire batch before requesting even the first signature.
+    for asset in assets.values():
+        _validate_reference(asset, version)
+    if not visible_versions().filter(pk=version.pk).exists():
+        raise APIError("FILE_NOT_FOUND", status_code=404)
+    links = [_issue_link(assets[uid]) for uid in ids]
+    if not visible_versions().filter(pk=version.pk).exists():
+        raise APIError("FILE_NOT_FOUND", status_code=404)
+    return links
 
 
 GPX_TTL = 900

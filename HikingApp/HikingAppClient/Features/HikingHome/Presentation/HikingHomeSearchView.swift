@@ -312,6 +312,14 @@ private struct HikingHomeSearchResults: View {
             }
         }
         .listSectionSpacing(.compact)
+        .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notice in
+            if notice.object as? Bool == true { places.reset(); routes.reset() }
+            Task {
+                async let placeResults: Void = loadPlaces(more: false)
+                async let routeResults: Void = loadRoutes(more: false)
+                _ = await (placeResults, routeResults)
+            }
+        }
         .task {
             guard !initialLoadFinished else { return }
             do { try await Task.sleep(for: .milliseconds(280)) } catch { return }

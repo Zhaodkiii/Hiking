@@ -569,9 +569,7 @@ private struct ActivityPhoto: View {
         .task(id: url) {
             image = nil
             guard let url else { return }
-            let preview = await Task.detached(priority: .userInitiated) {
-                UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 1600, height: 1600))
-            }.value
+            let preview = await HikingImageDecoder.shared.image(at: url, pixels: 1600)
             if !Task.isCancelled { image = preview }
         }
     }

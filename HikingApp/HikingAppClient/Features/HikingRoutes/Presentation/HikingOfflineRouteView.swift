@@ -13,12 +13,18 @@ struct HikingOfflineRouteView: View {
     @State private var update: HikingPublishedRoute?
     @State private var error: String?
     @State private var showsRemove = false
+    @State private var checkedAt: Date?
+    @State private var removalError: String?
 
     var body: some View {
         List {
             Section {
                 HikingPublicRouteRow(route: content?.route ?? package.route)
-                Label("已保存到本机 · 第 \(package.route.versionNo) 版", systemImage: "checkmark.circle")
+                if content != nil {
+                    Label("本机可用 · 第 \(package.route.versionNo) 版", systemImage: "checkmark.circle")
+                } else if error != nil {
+                    Label("本机文件未通过检查", systemImage: "exclamationmark.triangle")
+                }
                 if let update {
                     NavigationLink {
                         HikingPublishedRouteView(api: api, initial: update, selectRoute: selectRoute)
@@ -44,6 +50,18 @@ struct HikingOfflineRouteView: View {
                 }
             }
             if let content {
+                Section("出发前检查") {
+                    LabeledContent("参考轨迹", value: "本机可用")
+                    LabeledContent("线路点位", value: "\(content.waypoints.count) 个")
+                    LabeledContent("必需缩略图", value: "\(content.photos.count) / \(content.photos.count)")
+                    if !content.photos.isEmpty {
+                        Text("离线包不含高清图片，查看大图可能需要联网。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let checkedAt {
+                        LabeledContent("最近检查", value: checkedAt.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
                 HikingOfflineBaseMap(package: package, content: content)
                 Section("轨迹") {
                     HikingRouteTrackDiagram(lines: content.route.geometry?.lines ?? [],
@@ -86,8 +104,13 @@ struct HikingOfflineRouteView: View {
                 ProgressView("正在校验本机线路")
             }
             Section {
-                Button("移除此设备的下载", role: .destructive) { showsRemove = true }
-                    .disabled(offline.progress(for: package.route, server: api.baseURL) != nil)
+                if offline.isInUse(package.id) {
+                    Text("当前正在跟线，结束或切换线路后才能移除。")
+                } else {
+                    Button("移除此设备的下载", role: .destructive) { showsRemove = true }
+                        .disabled(offline.progress(for: package.route, server: api.baseURL) != nil)
+                }
+                if let removalError { Text(removalError).font(.footnote).foregroundStyle(.secondary) }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -111,6 +134,15 @@ struct HikingOfflineRouteView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: package.downloadedAt) { await load() }
         .task { network.start() }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { note in
+            if let id = note.object as? UUID, id == package.id.routeID || id == package.id.versionID {
+                content = nil
+                dismiss()
+            }
+        }
+        .onChange(of: offline.progress(for: package.route, server: api.baseURL) != nil) { wasActive, active in
+            if wasActive && !active && offline.issues[package.id] == nil { Task { await load() } }
+        }
         .task(id: network.isSatisfied) {
             guard network.isSatisfied else { return }
             if let latest = try? await api.currentRoute(package.route.id), latest.versionNo > package.route.versionNo {
@@ -123,12 +155,11 @@ struct HikingOfflineRouteView: View {
                     try offline.remove(package)
                     dismiss()
                 } catch {
-                    self.error = error.localizedDescription
-                    content = nil
+                    removalError = error.localizedDescription
                 }
             }
         } message: {
-            Text("正在使用这条线路的活动仍保留参考轨迹。")
+            Text("离线轨迹、线路点位及缩略图将从本机移除。不会删除个人活动和原始照片。")
         }
     }
 
@@ -139,6 +170,7 @@ struct HikingOfflineRouteView: View {
     private func load() async {
         do {
             content = try await offline.open(package)
+            checkedAt = Date()
             error = nil
         } catch {
             if !Task.isCancelled {

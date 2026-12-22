@@ -24,6 +24,8 @@ struct HikingLiveMapCanvas: View {
     var live = true
     var sharing: ChatPublicShare?
     var home: HomeMapBrowse? = nil
+    // The place endpoint includes full geometry, while explore returns sampled paths.
+    var hasFullVersions = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
@@ -35,15 +37,49 @@ struct HikingLiveMapCanvas: View {
     @State private var pendingProfile: ChatAuthor?
     @State private var pendingMention: String?
     @State private var recenter = 0
+    @Environment(ChatRuntime.self) private var runtime
+    @State private var details: [LiveRouteDetail] = []
+    @State private var failedVersion: String?
+    @State private var retry = 0
+
+    private var focus: HikingPublishedRoute? {
+        guard showTracks else { return nil }
+        return LiveRouteDetail.focus(in: routes, selectedID: selectedID, standalone: home?.live == false)
+    }
+
+    private struct DetailRequest: Equatable {
+        let versionID: String?
+        let retry: Int
+        let full: Bool
+    }
 
     var body: some View {
+        let route = focus
+        let detail = details.first { $0.versionID == route?.versionId }
         HikingLiveMapSurface(layer: layer, people: people, destination: destination, routes: routes,
                              areas: showPeople ? areas : [], places: places, now: now,
                              selectedID: $selectedID, showCards: showCards, showTracks: showTracks,
-                             mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home)
+                             mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
+                             detail: detail)
             .ignoresSafeArea(.container)
             .overlay(alignment: .topTrailing) {
                 if home?.live != false { controls.padding(.top, home == nil ? 0 : 52) }
+            }
+            .task(id: DetailRequest(versionID: route?.versionId, retry: retry, full: hasFullVersions)) {
+                failedVersion = nil
+                guard let route, detail == nil else { return }
+                do {
+                    let result: LiveRouteDetail
+                    if hasFullVersions, route.geometry != nil {
+                        result = try await LiveRouteDetail.prepare(route, for: route)
+                    } else {
+                        result = try await LiveRouteDetail.load(route, api: runtime.destinationAPI)
+                    }
+                    try Task.checkCancellation()
+                    details = [result] + details.prefix(2)
+                } catch {
+                    if !Task.isCancelled { failedVersion = route.versionId }
+                }
             }
             .onChange(of: home?.live) {
                 location = nil
@@ -102,6 +138,16 @@ struct HikingLiveMapCanvas: View {
                     }
                     .glassEffect(.regular.interactive())
                     .accessibilityIdentifier("live.resetRoute")
+                    if let id = focus?.versionId, !details.contains(where: { $0.versionID == id }) {
+                        if failedVersion == id {
+                            Button("当前为简图，重试") { retry += 1 }
+                                .font(.caption.bold()).buttonStyle(.glass)
+                                .accessibilityIdentifier("live.retryTrack")
+                        } else {
+                            Label("正在加载完整轨迹", systemImage: "arrow.down.circle")
+                                .font(.caption).padding(8).glassEffect().allowsHitTesting(false)
+                        }
+                    }
                 }
             }
             Spacer(minLength: 4)

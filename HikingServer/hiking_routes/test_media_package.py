@@ -1,6 +1,7 @@
 import hashlib
 import json
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,6 +17,11 @@ class Bucket:
     def __init__(self):
         self.objects = {}
         self.error = "FileAlreadyExists"
+
+    def get_object_acl(self, key):
+        if key not in self.objects:
+            raise AssertionError("unexpected ACL probe on absent key")
+        return SimpleNamespace(acl="private")
 
     def put_object(self, key, data, headers):
         if key in self.objects:

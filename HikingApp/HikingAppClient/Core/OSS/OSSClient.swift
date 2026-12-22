@@ -13,6 +13,18 @@ final class OSSClientWrapper {
 
     // MARK: - 上传操作
 
+    static func privateUploadRequest(bucket: String, key: String, data: Data, mime: String) -> OSSPutObjectRequest {
+        let request = OSSPutObjectRequest()
+        request.bucketName = bucket
+        request.objectKey = key
+        request.uploadingData = data
+        request.contentType = mime
+        // 通用附件可能落在共享桶。拒绝后不得去掉 ACL 再试。
+        request.objectMeta = ["x-oss-object-acl": "private"]
+        request.cacheControl = "private, no-store"
+        return request
+    }
+
     /// 上传二进制数据到 OSS
     /// - Parameters:
     ///   - data: 要上传的 Data 对象
@@ -32,11 +44,9 @@ final class OSSClientWrapper {
         }
 
         // 2. 构建上传请求
-        let request = OSSPutObjectRequest()
-        request.bucketName = OSSConfiguration.bucket // 存储桶名称
-        request.objectKey = objectKey               // 对象路径
-        request.uploadingData = data               // 二进制数据
-        request.contentType = contentType           // 内容类型
+        let request = Self.privateUploadRequest(
+            bucket: OSSConfiguration.bucket, key: objectKey, data: data, mime: contentType
+        )
         
         // 3. 设置上传进度闭包
         request.uploadProgress = { _, sent, total in
