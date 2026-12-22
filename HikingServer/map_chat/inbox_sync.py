@@ -141,7 +141,7 @@ def versions(user, visibility):
         "room__plan__revision",
         "room__plan__itinerary_revision",
         "room__plan__lifecycle",
-        "room__plan__trail_session__expires_at",
+        "room__plan__ends_eta",
         "room__plan__hidden_at",
         "room__pair__revision",
         "room__pair__user_low__is_active",

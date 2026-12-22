@@ -81,7 +81,8 @@ def seed(directory, port, as_leader, recruiting=False):
     from rest_framework_simplejwt.tokens import AccessToken
 
     from accounts.models import SocialIdentity
-    from hiking_plans.outings import today
+    from django.utils.timezone import now
+    from hiking_plans.models import Plan, PlanMeeting
     from hiking_routes.geometry import distance
     from hiking_routes.models import (
         Destination,
@@ -90,7 +91,7 @@ def seed(directory, port, as_leader, recruiting=False):
         RouteVersion,
     )
     from map_chat.models import Room
-    from map_chat.trail import create, join
+    from map_chat.trail import join, new_code
 
     a, b, c, guide = [
         get_user_model().objects.create_user(username=f"fixture{i}", first_name=name)
@@ -163,24 +164,25 @@ def seed(directory, port, as_leader, recruiting=False):
     r.published_version = v
     r.save()
     leader, other = (a, b) if as_leader else (b, a)
-    team = create(
-        leader,
-        dict(
-            title="云海小队",
-            destination_id=str(d.uuid),
-            day=today().isoformat() if recruiting else None,
-            departure="07:30" if recruiting else None,
-            meeting="游客中心",
-            recruiting=recruiting,
-            max_people=8,
-            route_version_id=str(v.uuid),
-        ),
-    )
-    join(team.plan, other)
-    join(team.plan, c)
+    def create_plan(owner, title, *, route=None, public=False, capacity=6):
+        start = now() + timedelta(hours=1)
+        plan = Plan.objects.create(
+            organizer=owner, client_uuid=uuid4(), destination=d, title=title,
+            starts_at=start, meet_at=start, signup_ends_at=start, ends_eta=start + timedelta(days=1),
+            lifecycle="confirmed", visibility="public" if public else "invite", join_state="open",
+            published_at=now(), confirmed_at=now(), max_people=capacity,
+            route_version=route, route_revision=int(route is not None),
+        )
+        new_code(plan)
+        return plan
+
+    team = create_plan(leader, "云海小队", route=v, public=recruiting, capacity=8)
+    PlanMeeting.objects.create(plan=team, address="游客中心")
+    join(team, other)
+    join(team, c)
     from hiking_plans.extras_models import PlanNotification
-    PlanNotification.objects.create(recipient=a, plan=team.plan, kind="updated", plan_revision=team.plan.revision)
-    room = Room.objects.get(plan=team.plan)
+    PlanNotification.objects.create(recipient=a, plan=team, kind="updated", plan_revision=team.revision)
+    room = Room.objects.get(plan=team)
     for u, msg in [(b, "我在观景台"), (c, "马上到"), (b, "在岔路等你")]:
         post(u, f"rooms/{room.uuid}/messages/", dict(kind="text", client_message_id=str(uuid4()), body=msg))
     post(
@@ -194,23 +196,23 @@ def seed(directory, port, as_leader, recruiting=False):
             location=dict(state="omitted"),
         ),
     )
-    nearby = create(guide, dict(title="金顶日出队", route_version_id=str(v.uuid), max_people=6))
+    nearby = create_plan(guide, "金顶日出队", route=v)
     groups = [
         (team, room, [(b, 114.1409, 27.4508), (c, 114.1385, 27.449)], False),
-        (nearby, Room.objects.get(plan=nearby.plan), [(guide, 114.138, 27.453)], True),
+        (nearby, Room.objects.get(plan=nearby), [(guide, 114.138, 27.453)], True),
     ]
     leases = {}
     for group in groups:
         update_positions(*group, leases)
-    items = post(a, "trail-teams/nearby/", dict(lat=27.45, lon=114.14), "get")["items"]
-    if not any(item["plan_id"] == str(nearby.plan.uuid) for item in items):
+    items = post(a, "plan-live/nearby/", dict(lat=27.45, lon=114.14), "get")["items"]
+    if not any(item["plan_id"] == str(nearby.uuid) for item in items):
         raise RuntimeError("Nearby discovery fixture is unavailable")
     info = dict(
-        nearby_plan=str(nearby.plan.uuid),
+        nearby_plan=str(nearby.uuid),
         nearby_account=guide.pk,
         account=a.pk,
         peer_account=b.pk,
-        plan=str(team.plan.uuid),
+        plan=str(team.uuid),
         room=str(room.uuid),
         destination=str(d.uuid),
         place=str(Room.objects.get(destination=d).uuid),
@@ -242,13 +244,13 @@ def seed(directory, port, as_leader, recruiting=False):
                 provider_uid=f"{actor.username}@example.invalid",
             )
         for title, last in (("西海岸徒步小队", "今天辛苦啦，大家早点休息！"), ("金顶日出队", "下次一起去看云海吧！")):
-            ended = create(viewer, dict(title=title, max_people=6))
-            join(ended.plan, sender)
-            chat = Room.objects.get(plan=ended.plan)
+            ended = create_plan(viewer, title)
+            join(ended, sender)
+            chat = Room.objects.get(plan=ended)
             for msg in ("大家都到家了吗？", "今天的风景真不错。", "照片已经整理好了。", last):
                 post(sender, f"rooms/{chat.uuid}/messages/",
                      dict(kind="text", client_message_id=str(uuid4()), body=msg))
-            post(viewer, f"trail-teams/{ended.plan.uuid}/", dict(action="end"))
+            post(viewer, f"plan-live/{ended.uuid}/", dict(action="end"))
         info.update(archive_account=viewer.pk, empty_account=empty.pk)
         (directory / "archive-token").write_text(str(AccessToken.for_user(viewer)))
         (directory / "empty-token").write_text(str(AccessToken.for_user(empty)))
@@ -262,7 +264,7 @@ def seed(directory, port, as_leader, recruiting=False):
 def update_positions(team, room, peers, visible, leases):
     from django.utils.timezone import now
 
-    root = f"teams/{team.plan.uuid}/live/"
+    root = f"teams/{team.uuid}/live/"
     room.refresh_from_db()
     if room.state != "open":
         return
@@ -295,7 +297,7 @@ def update_positions(team, room, peers, visible, leases):
                 "put",
             )
             if visible and not lease.get("visible"):
-                post(u, f"trail-teams/{team.plan.uuid}/", dict(action="map_visibility", map_visible=True))
+                post(u, f"plan-live/{team.uuid}/", dict(action="map_visibility", map_visible=True))
                 lease["visible"] = True
         except RuntimeError:
             leases.pop(u, None)

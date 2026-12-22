@@ -8,6 +8,9 @@ struct HikingHomeMapLocation {
 
 struct HikingHomeMap: View {
     let groups: [HomeExploreGroup]
+    let launch: HomeMapLaunch
+    let region: String
+    let loading: Bool
     @Binding var layer: HomeLayer
     @Binding var area: MKMapRect?
     @Binding var selection: String?
@@ -26,6 +29,7 @@ struct HikingHomeMap: View {
     @State private var reset = 0
     @State private var satellite = false
     @State private var locating = false
+    @State private var locationFailed = false
     @State private var target: HikingHomeMapLocation?
     @State private var selectedID: String?
     @State private var showCards = true
@@ -51,7 +55,9 @@ struct HikingHomeMap: View {
     private var browse: HomeMapBrowse {
         HomeMapBrowse(groups: groups, focus: liveGroup?.id ?? selection, live: place != nil,
                       satellite: satellite, location: target, reset: reset, select: enter,
-                      choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = nil })
+                      choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = nil },
+                      opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
+                      interrupt: { launch.interrupt() })
     }
 
     var body: some View {
@@ -66,7 +72,7 @@ struct HikingHomeMap: View {
                 } else if selection == nil {
                     HStack {
                         Spacer()
-                        Button("定位到我", systemImage: "location") { locating = true }
+                        Button("定位到我", systemImage: "location") { launch.interrupt(); locating = true }
                             .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
                             .disabled(locating)
                     }.padding(.trailing, 16).padding(.bottom, controlsInset + 12)
@@ -79,15 +85,32 @@ struct HikingHomeMap: View {
                     Button(entry.place?.name ?? entry.routes.first?.title ?? entry.label) { enter(entry) }
                 }
             }
+            .alert("暂时无法定位", isPresented: $locationFailed) {
+                if CLLocationManager().authorizationStatus == .denied {
+                    Button("打开设置") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                } else {
+                    Button("重试") { locating = true }
+                }
+                Button("继续浏览", role: .cancel) {}
+            } message: {
+                Text("请检查定位权限和信号。你也可以手动选择地区。")
+            }
             .task(id: locating) {
                 guard locating else { return }
                 defer { locating = false }
                 do {
                     let fix = try await ChatLocationProbe().sample()
                     if !Task.isCancelled && place == nil { target = .init(coordinate: fix.coordinate) }
-                } catch { if !Task.isCancelled { live.notice = error.localizedDescription } }
+                } catch {
+                    if !Task.isCancelled {
+                        if case .pending = launch.opening { launch.opening = .overview }
+                        locationFailed = true
+                    }
+                }
             }
-            .onChange(of: locationTarget?.id) { target = locationTarget; selection = nil }
+            .onChange(of: locationTarget?.id) { launch.interrupt(); target = locationTarget; selection = nil }
             .task(id: "\(place?.id ?? "")-\(retry)") {
                 guard let place, loaded == nil || failed else { return }
                 // A complete explore group already has all overview paths. The place
@@ -181,7 +204,15 @@ struct HikingHomeMap: View {
                     Text("标准地图").tag(false)
                     Text("卫星地图").tag(true)
                 }
-                Button("显示全部标记", systemImage: "viewfinder") { selection = nil; area = nil; reset += 1 }
+                Button("显示全部标记", systemImage: "viewfinder") {
+                    launch.interrupt()
+                    launch.city = nil
+                    UserDefaults.standard.removeObject(forKey: HomeMapLaunch.historyKey)
+                    selection = nil
+                    area = nil
+                    target = nil
+                    reset += 1
+                }
             } label: { Label("图层", systemImage: "square.2.layers.3d") }
         }
         .labelStyle(.iconOnly).font(.title3).buttonStyle(.glass).controlSize(.large)

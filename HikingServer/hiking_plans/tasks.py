@@ -13,7 +13,6 @@ from .presentation import route_available
 def scan_plan_reminders():
     now = timezone.now()
     candidates = Plan.objects.filter(
-        trail_session__isnull=True,
         lifecycle__in=("scheduled", "confirmed"), hidden_at__isnull=True,
         meet_at__gt=now, meet_at__lte=now + MEETING_REMINDER_WINDOW,
     ).order_by("pk").values_list("pk", flat=True)

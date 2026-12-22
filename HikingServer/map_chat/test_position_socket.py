@@ -20,14 +20,14 @@ from .test_chat import Base, uid
 
 class PositionSocketTests(Base, TransactionTestCase):
     def test_two_hikers(self):
-        team = self.call("trail-teams/", {})
-        self.detail = "trail-teams/" + team["plan_id"] + "/"
+        team = self.live_plan()
+        self.detail = "plan-live/" + team["plan_id"] + "/"
         self.rid = team["room_id"]
         self.root = "teams/" + team["plan_id"] + "/live/"
         self.login(self.c)
         self.call("realtime-tickets/", {"room_id": self.rid}, status=403)
         self.login(self.b)
-        self.call("trail-teams/join/", {"code": team["code"], "action": "apply"})
+        self.call("plan-live/join/", {"code": team["code"], "action": "apply"})
         self.login(self.a)
         pending = self.call(self.detail)["requests"][0]
         self.rev = self.call(
@@ -186,7 +186,7 @@ class PositionSocketTests(Base, TransactionTestCase):
         return [saved[name] for name in names]
 
     def large_team(self):
-        team = self.call("trail-teams/", {"max_people": 1000})
+        team = self.live_plan(max_people=1000)
         self.rid = team["room_id"]
         self.root = "teams/" + team["plan_id"] + "/live/"
         room = Room.objects.get(uuid=self.rid)
@@ -218,7 +218,7 @@ class PositionSocketTests(Base, TransactionTestCase):
         )
         Author.objects.bulk_create([Author(room=room, user=u) for u in users])
         self.assertEqual(
-            len(self.call("trail-teams/" + team["plan_id"] + "/")["members"]), 1000
+            len(self.call("plan-live/" + team["plan_id"] + "/")["members"]), 1000
         )
         return room, [self.a, *users]
 

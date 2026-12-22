@@ -194,7 +194,7 @@ final class RecordingLiveSession {
         team.bind(runtime)
         let previous = generation
         entering = true
-        let info: TrailTeam
+        let info: PlanLiveSnapshot
         do { info = try await team.fetch(planID: id) }
         catch { if previous == generation { entering = false }; throw error }
         guard previous == generation else { throw CancellationError() }

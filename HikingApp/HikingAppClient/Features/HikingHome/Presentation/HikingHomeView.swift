@@ -47,6 +47,10 @@ struct HikingHomeView: View {
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var launch = HomeMapLaunch()
+    @AppStorage("HikingHome.regionName") private var selectedRegionName = ""
+    @AppStorage(HomeMapLaunch.ipKey) private var allowIP = false
+    @State private var confirmIP = false
     @AppStorage("HikingHome.region") private var region = ""
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var regions: [HikingRegion] = []
@@ -116,10 +120,13 @@ struct HikingHomeView: View {
             group.id == selection || group.routes.contains { $0.id == selection }
         }
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil) { inset in
-            HikingHomeMap(groups: groups, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
-                .id(routeKey)
+                .id(ObjectIdentifier(launch))
+                .task(id: ObjectIdentifier(launch)) {
+                    await launch.start(region: region, name: selectedRegionName, consent: allowIP)
+                }
                 .overlay(alignment: .top) {
                     if liveGroup == nil && !isReady && detent == .map {
                         Group {
@@ -139,7 +146,7 @@ struct HikingHomeView: View {
                     detent: $detent,
                     searchTitle: area == nil ? "搜索地点或线路" : "当前地图范围",
                     search: beginSearch,
-                    regionTitle: region.isEmpty ? "全部地区" : regionName(region),
+                    regionTitle: regionTitle,
                     distance: distance,
                     recordingTitle: hasActiveRecording ? (recording.phase == .paused ? "徒步已暂停" : "返回录制地图") : nil,
                     startRecording: startRecording,
@@ -158,9 +165,8 @@ struct HikingHomeView: View {
         .sheet(isPresented: $showsRegions) { regionPicker }
         .environment(\.placeOpenRecording, { startRecording() })
         .onChange(of: routeKey) {
+            restartMap()
             liveGroup = nil
-            area = nil
-            selection = nil
             nextCursor = nil
             recommendationFailed = false
             moreFailed = false
@@ -482,9 +488,42 @@ struct HikingHomeView: View {
             .foregroundStyle(HikingHomeColor.muted)
     }
 
+    private var regionTitle: String {
+        if !region.isEmpty { return regionName(region) }
+        guard area == nil, let city = launch.city else { return "全部地区" }
+        return launch.usedIP ? "约在\(city)" : "📍\(city)"
+    }
+
+    private func restartMap() {
+        launch.interrupt()
+        launch = HomeMapLaunch()
+        UserDefaults.standard.removeObject(forKey: HomeMapLaunch.historyKey)
+        locationTarget = nil
+        area = nil
+        selection = nil
+    }
+
+    private func setIP(_ enabled: Bool) {
+        allowIP = enabled
+        guard region.isEmpty, !launch.interrupted, area == nil else { return }
+        switch launch.opening {
+        case .history: return
+        case .nearby where !launch.usedIP: return
+        default:
+            restartMap()
+        }
+    }
+
     private var regionPicker: some View {
         NavigationStack {
             List {
+                Section {
+                    Toggle("用 IP 估算城市", isOn: Binding(get: { allowIP }, set: { enabled in
+                        if enabled { confirmIP = true } else { setIP(false) }
+                    }))
+                } footer: {
+                    Text("仅在尚未选择系统定位权限时用于首页地图，不改变地区筛选。拒绝定位后不查询。城市数据来自 IP Trust Check 和 DB-IP。")
+                }
                 regionOption(code: "", name: "全部地区")
                 ForEach(regions) { item in
                     regionOption(code: item.regionCode, name: item.name)
@@ -492,6 +531,12 @@ struct HikingHomeView: View {
                 if regionsError {
                     Button("重新加载地区") { Task { await loadRegions() } }
                 }
+            }
+            .alert("允许用 IP 估算城市？", isPresented: $confirmIP) {
+                Button("允许") { setIP(true) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("App 将直连第三方 IP Trust Check，对方会收到你的公网 IP。仅使用城市名称和大致坐标来展示附近地图，不发送 GPS 坐标或账号。结果可能受 VPN 影响，可随时在这里关闭。")
             }
             .navigationTitle("选择地区")
             .navigationBarTitleDisplayMode(.inline)
@@ -507,6 +552,8 @@ struct HikingHomeView: View {
 
     private func regionOption(code: String, name: String) -> some View {
         Button {
+            selectedRegionName = code.isEmpty ? "" : name
+            if code == region { restartMap() }
             region = code
             showsRegions = false
         } label: {

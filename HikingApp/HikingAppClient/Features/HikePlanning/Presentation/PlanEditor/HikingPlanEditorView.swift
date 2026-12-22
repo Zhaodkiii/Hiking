@@ -6,6 +6,9 @@ struct HikingPlanEditorView: View {
     var editing: HikingPlan?
     var initialRoute: HikingPublishedRoute?
     var initialDestination: HikingDestination?
+    var initialPlace: OutingPlace?
+    var initialDay: Date?
+    var onPublished: ((HikingPlan) -> Void)?
     var importGuestDraft = false
 
     @Environment(\.hikingPlanningActions) private var actions
@@ -17,6 +20,7 @@ struct HikingPlanEditorView: View {
         } else {
             HikingPlanEditor(api: current, editing: editing, initialRoute: initialRoute,
                              initialDestination: initialDestination,
+                             initialPlace: initialPlace, initialDay: initialDay, onPublished: onPublished,
                              importGuestDraft: importGuestDraft)
                 .id(current.accountID)
         }
@@ -28,15 +32,17 @@ private struct HikingPlanEditor: View {
     var editing: HikingPlan?
     var initialRoute: HikingPublishedRoute?
     var initialDestination: HikingDestination?
+    var initialPlace: OutingPlace?
+    var initialDay: Date?
+    var onPublished: ((HikingPlan) -> Void)?
     let importGuestDraft: Bool
 
     private enum Step: Int, CaseIterable {
-        case itinerary, recruitment, preview
+        case itinerary, preview
 
         var title: String {
             switch self {
             case .itinerary: "行程安排"
-            case .recruitment: "计划详情"
             case .preview: "发布预览"
             }
         }
@@ -56,6 +62,8 @@ private struct HikingPlanEditor: View {
     @State private var place: HikingDestination?
     @State private var step = Step.itinerary
     @State private var showingSheet: Sheet?
+    @State private var moreSettings = false
+    @State private var customSchedule = false
     @State private var loaded = false
     @State private var restored = false
     @State private var membershipPreview = false
@@ -126,10 +134,10 @@ private struct HikingPlanEditor: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(step.title).font(.title.bold())
                         Spacer()
-                        Text("\(step.rawValue + 1) / 3")
+                        Text("\(step.rawValue + 1) / 2")
                             .font(.subheadline.monospacedDigit().weight(.semibold))
                             .foregroundStyle(HikingHomeColor.ink)
-                            .accessibilityLabel("第 \(step.rawValue + 1) 步，共 3 步")
+                            .accessibilityLabel("第 \(step.rawValue + 1) 步，共 2 步")
                     }
                     if restored {
                         Label("已恢复本机草稿", systemImage: "clock.arrow.circlepath")
@@ -137,7 +145,7 @@ private struct HikingPlanEditor: View {
                     }
                     if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
                 }
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+                .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 4, trailing: 12))
                 .listRowBackground(Color.clear)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
@@ -151,7 +159,6 @@ private struct HikingPlanEditor: View {
             } else {
                 switch step {
                 case .itinerary: itinerary
-                case .recruitment: recruitment
                 case .preview: preview
                 }
             }
@@ -193,66 +200,84 @@ private struct HikingPlanEditor: View {
 
     private var itinerary: some View {
         Group {
-            Section("去哪里") {
+            Section("基本信息") {
+                TextField("计划名称", text: $draft.fields.title)
+                    .accessibilityIdentifier("hiking.plan.title")
                 Button { showingSheet = .destinations } label: {
                     selectionRow("目的地", value: draft.fields.destinationName ?? "选择目的地",
                                  symbol: "mountain.2.fill")
                 }
-                Button { showingSheet = .routes } label: {
-                    let version = draft.fields.routeVersionNo.map { " · 第 \($0) 版" } ?? ""
-                    selectionRow("徒步线路", value: draft.fields.routeTitle.map { $0 + version }
-                                 ?? (draft.fields.destinationID == nil ? "先选择目的地" : "选择线路"),
-                                 symbol: "point.topleft.down.to.point.bottomright.curvepath")
-                }
-                .disabled(draft.fields.destinationID == nil)
-                if let route = chosenRoute, let geometry = route.geometry {
-                    HikingDestinationMapPreview(geometry: nil, line: geometry)
-                        .accessibilityLabel("所选线路的起点与终点")
-                }
             }
             Section("谁可以参加") {
                 Picker("计划范围", selection: $draft.fields.visibility) {
-                    ForEach(HikingPlanVisibility.allCases) { Text($0.title).tag($0) }
+                    ForEach(HikingPlanVisibility.allCases.filter { $0 != .privatePlan || draft.fields.visibility == .privatePlan }) {
+                        Text($0.title).tag($0)
+                    }
                 }
                 .disabled(!isDraft)
             }
             Section("出发时间") {
-                Toggle("设置出发日期", isOn: hasSchedule)
-                if let startsAt = draft.fields.startsAt {
-                    datePicker("集合", field: $draft.fields.meetAt, fallback: startsAt)
-                    datePicker("出发", field: $draft.fields.startsAt, fallback: startsAt)
-                    datePicker("预计结束", field: $draft.fields.endsEta, fallback: startsAt)
-                    if draft.fields.visibility != .privatePlan {
-                        datePicker("报名截止", field: $draft.fields.signupEndsAt, fallback: startsAt)
-                    }
+                DatePicker("出发日期", selection: departureDate, in: OutingClock.today..., displayedComponents: .date)
+                    .disabled(!isDraft && pastStart)
+                if let start = draft.fields.startsAt {
+                    Text("\(start, style: .time) 出发 · 含发起人最多 \(draft.fields.seatMaximum) 人")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                NavigationLink {
-                    HikingPlanTimeZonePicker(selection: $draft.fields.timezone)
-                } label: {
-                    LabeledContent("当地时区", value: draft.fields.timezone)
-                }
-                .disabled(!isDraft && pastStart)
             }
             Section {
-                TextField("公开集合区域", text: $draft.fields.publicMeetArea, axis: .vertical)
-                    .accessibilityIdentifier("hiking.plan.publicMeetArea")
-                Button { showingSheet = .meeting } label: {
-                    LabeledContent("在地图设置集合点", value: draft.fields.meeting.coordinate == nil ? "待设置" : "已设置")
+                DisclosureGroup("更多设置", isExpanded: $moreSettings) {
+                    if let startsAt = draft.fields.startsAt {
+                        datePicker("集合", field: $draft.fields.meetAt, fallback: startsAt)
+                        datePicker("出发", field: $draft.fields.startsAt, fallback: startsAt)
+                        datePicker("预计结束", field: $draft.fields.endsEta, fallback: startsAt)
+                        if draft.fields.visibility != .privatePlan {
+                            datePicker("报名截止", field: $draft.fields.signupEndsAt, fallback: startsAt)
+                        }
+                    }
+                    NavigationLink {
+                        HikingPlanTimeZonePicker(selection: $draft.fields.timezone)
+                    } label: {
+                        LabeledContent("当地时区", value: draft.fields.timezone)
+                    }
+                    .disabled(!isDraft && pastStart)
                 }
-                if draft.fields.meeting.coordinate != nil {
-                    Button("清除集合点", role: .destructive) {
-                        draft.fields.meeting.lon = nil
-                        draft.fields.meeting.lat = nil
+            }
+            if moreSettings {
+                Section("徒步线路（选填）") {
+                    Button { showingSheet = .routes } label: {
+                        let version = draft.fields.routeVersionNo.map { " · 第 \($0) 版" } ?? ""
+                        selectionRow("徒步线路", value: draft.fields.routeTitle.map { $0 + version }
+                                     ?? (draft.fields.destinationID == nil ? "先选择目的地" : "选择线路"),
+                                     symbol: "point.topleft.down.to.point.bottomright.curvepath")
+                    }
+                    .disabled(draft.fields.destinationID == nil)
+                    if let route = chosenRoute, let geometry = route.geometry {
+                        HikingDestinationMapPreview(geometry: nil, line: geometry)
+                            .accessibilityLabel("所选线路的起点与终点")
                     }
                 }
-                TextField("成员集合地址", text: meetingField(\.address), axis: .vertical)
-                TextField("如何到达集合点", text: meetingField(\.instructions), axis: .vertical)
-                TextField("应急联络指引", text: meetingField(\.emergencyGuidance), axis: .vertical)
-                TextField(draft.fields.routeType == "point_to_point" ? "终点接驳与交通" : "往返交通", text: $draft.fields.transportNote, axis: .vertical)
-            } header: {
-                Text("集合与交通")
-            } footer: {
-                Text("公开集合区域可出现在招募页。精确坐标、成员地址和集合指引通过报名审核后可见。")
+                Section {
+                    TextField("公开集合区域", text: $draft.fields.publicMeetArea, axis: .vertical)
+                        .accessibilityIdentifier("hiking.plan.publicMeetArea")
+                    Button { showingSheet = .meeting } label: {
+                        LabeledContent("在地图设置集合点", value: draft.fields.meeting.coordinate == nil ? "待设置" : "已设置")
+                    }
+                    if draft.fields.meeting.coordinate != nil {
+                        Button("清除集合点", role: .destructive) {
+                            draft.fields.meeting.lon = nil
+                            draft.fields.meeting.lat = nil
+                        }
+                    }
+                    TextField("成员集合地址", text: meetingField(\.address), axis: .vertical)
+                    TextField("如何到达集合点", text: meetingField(\.instructions), axis: .vertical)
+                    TextField("应急联络指引", text: meetingField(\.emergencyGuidance), axis: .vertical)
+                    TextField(draft.fields.routeType == "point_to_point" ? "终点接驳与交通" : "往返交通", text: $draft.fields.transportNote, axis: .vertical)
+                } header: {
+                    Text("集合与交通")
+                } footer: {
+                    Text("公开集合区域可出现在招募页。精确坐标、成员地址和集合指引通过报名审核后可见。")
+                }
+                recruitment
             }
         }
         .listRowBackground(HikingHomeColor.surface)
@@ -282,8 +307,6 @@ private struct HikingPlanEditor: View {
     private var recruitment: some View {
         Group {
             Section("计划说明") {
-                TextField("标题", text: $draft.fields.title)
-                    .accessibilityIdentifier("hiking.plan.title")
                 TextField("行程简介", text: $draft.fields.intro, axis: .vertical).lineLimit(3...6)
                 TextField("报名要求与体能条件", text: $draft.fields.requirements, axis: .vertical)
                 TextField("装备与补给", text: $draft.fields.equipment, axis: .vertical)
@@ -291,8 +314,8 @@ private struct HikingPlanEditor: View {
             }
             if draft.fields.visibility != .privatePlan {
                 Section {
-                    Stepper("最少 \(draft.fields.minPeople) 人", value: $draft.fields.minPeople, in: 2...12)
-                    Stepper("最多 \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...12)
+                    Stepper("最少 \(draft.fields.minPeople) 人", value: $draft.fields.minPeople, in: 1...1000)
+                    Stepper("最多 \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...1000)
                 } header: {
                     Text("同行人数")
                 } footer: {
@@ -347,7 +370,7 @@ private struct HikingPlanEditor: View {
                     LabeledContent("预计结束", value: HikingPlanTimeZone.dateLabel(endsEta, timeZone: draft.fields.timeZone))
                 }
                 if draft.fields.visibility != .privatePlan {
-                    LabeledContent("集合区域", value: draft.fields.publicMeetArea)
+                    if !draft.fields.publicMeetArea.isEmpty { LabeledContent("集合区域", value: draft.fields.publicMeetArea) }
                     LabeledContent("人数", value: "\(draft.fields.minPeople)–\(draft.fields.maxPeople) 人")
                     if let closes = draft.fields.signupEndsAt {
                         LabeledContent("报名截止", value: HikingPlanTimeZone.dateLabel(closes, timeZone: draft.fields.timeZone))
@@ -434,12 +457,15 @@ private struct HikingPlanEditor: View {
     private var primaryTitle: String {
         if draft.pending != nil { return "核对提交结果" }
         switch step {
-        case .itinerary: return "下一步"
-        case .recruitment: return "预览计划"
+        case .itinerary: return "预览计划"
         case .preview:
             if api.accountID == nil { return "登录后继续" }
             if !isDraft { return "确认保存变更" }
-            return draft.fields.visibility == .privatePlan ? "保存私人计划" : "确认发布招募"
+            switch draft.fields.visibility {
+            case .privatePlan: return "保存私人计划"
+            case .publicPlan: return "确认发布招募"
+            case .invite: return "创建邀请计划"
+            }
         }
     }
 
@@ -451,11 +477,8 @@ private struct HikingPlanEditor: View {
         problem = nil
         switch step {
         case .itinerary:
-            issues = draft.fields.itineraryErrors
-            if issues.isEmpty { step = .recruitment }
-        case .recruitment:
-            issues = draft.fields.recruitmentErrors
-            if issues.isEmpty { step = .preview }
+            issues = draft.fields.itineraryErrors + draft.fields.recruitmentErrors
+            if issues.isEmpty { step = .preview } else { moreSettings = true }
         case .preview:
             if api.accountID == nil {
                 signInToContinue()
@@ -532,6 +555,9 @@ private struct HikingPlanEditor: View {
 
     private func use(_ destination: HikingDestination) {
         if draft.fields.destinationID != destination.id {
+            if draft.fields.title.isEmpty || draft.fields.title == String((draft.fields.destinationName ?? "").prefix(56)) + "徒步计划" {
+                draft.fields.title = String(destination.name.prefix(56)) + "徒步计划"
+            }
             chosenRoute = nil
             draft.fields.meeting = HikingPlanMeeting()
         }
@@ -539,12 +565,27 @@ private struct HikingPlanEditor: View {
         place = destination
     }
 
-    private var hasSchedule: Binding<Bool> {
-        Binding(get: { draft.fields.startsAt != nil }, set: { draft.fields.setSchedule($0) })
+    private var departureDate: Binding<Date> {
+        Binding(get: { draft.fields.startsAt ?? OutingClock.today }, set: { day in
+            guard let start = draft.fields.startsAt else { return }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = draft.fields.timeZone
+            let offset = calendar.dateComponents([.day], from: calendar.startOfDay(for: start),
+                                                  to: calendar.startOfDay(for: day)).day ?? 0
+            if !customSchedule {
+                draft.fields.setSchedule(day: day)
+            } else {
+                for key in [\HikingPlanDraft.Fields.startsAt, \.meetAt, \.endsEta, \.signupEndsAt] {
+                    if let value = draft.fields[keyPath: key] {
+                        draft.fields[keyPath: key] = OutingClock.add(offset, to: value)
+                    }
+                }
+            }
+        })
     }
 
     private func datePicker(_ title: String, field: Binding<Date?>, fallback: Date) -> some View {
-        DatePicker(title, selection: Binding(get: { field.wrappedValue ?? fallback }, set: { field.wrappedValue = $0 }),
+        DatePicker(title, selection: Binding(get: { field.wrappedValue ?? fallback }, set: { customSchedule = true; field.wrappedValue = $0 }),
                    displayedComponents: [.date, .hourAndMinute])
     }
 
@@ -568,6 +609,12 @@ private struct HikingPlanEditor: View {
         chosenRoute = editing?.route
         place = nil
         if editing == nil {
+            draft.fields.visibility = initialPlace == nil ? .invite : .publicPlan
+            draft.fields.setSchedule(day: initialDay)
+            if let initialPlace {
+                draft.fields.destinationID = initialPlace.id
+                draft.fields.destinationName = initialPlace.name
+            }
             if let initialDestination { use(initialDestination) }
             if let initialRoute, initialRoute.coverage == "complete", initialRoute.demo != true {
                 if draft.fields.destinationID == nil {
@@ -602,6 +649,14 @@ private struct HikingPlanEditor: View {
             }
         } catch {
             saveProblem = "本机草稿读取失败。\(error.localizedDescription)"
+        }
+        if draft.pending == nil {
+            if draft.fields.startsAt == nil { draft.fields.setSchedule(day: initialDay) }
+            if draft.fields.title.isEmpty, let name = draft.fields.destinationName {
+                draft.fields.title = String(name.prefix(56)) + "徒步计划"
+            }
+            moreSettings = editing != nil || restored
+            customSchedule = moreSettings
         }
         loaded = true
         if let id = draft.fields.routeVersionID, chosenRoute == nil {
@@ -676,6 +731,7 @@ private struct HikingPlanEditor: View {
             result = response
             do { try store.remove() }
             catch { saveProblem = "计划已保存，本机草稿清理失败。下次打开可核对提交结果。" }
+            if response.lifecycle != "draft", (response.maxPeople ?? 1) > 1 { onPublished?(response) }
         } catch {
             if case DestinationAPIError.http(let code, let reason) = error,
                (400..<500).contains(code), ![408, 429].contains(code) {

@@ -205,7 +205,13 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await snap("join")
         live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(600))
-        let temporary = try await live.team.create(title: "晨光小队")
+        var draft = HikingPlanDraft()
+        draft.fields.title = "晨光小队"
+        draft.fields.destinationID = fixture.destination
+        draft.fields.visibility = .invite
+        draft.fields.setSchedule()
+        let saved = try await api.createPlan(.init(draft: draft, isCreate: true), key: UUID())
+        let temporary = try await api.publishPlan(saved.id, revision: saved.revision, visibility: "invite", key: UUID())
         try await live.enterTeam(temporary.id, runtime: chat)
         XCTAssertTrue(live.team.team?.isLeader == true)
         fix()

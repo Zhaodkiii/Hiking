@@ -2,7 +2,6 @@
 
 from datetime import timedelta
 from math import cos, floor, radians
-
 from uuid import uuid4
 
 from django.conf import settings
@@ -10,17 +9,19 @@ from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.utils.timezone import now
 
+from hiking_plans.models import Participant, Plan
 from hiking_plans.outings import excluded
+from hiking_plans.presentation import effective_lifecycle
 from hiking_routes.geometry import distance
 
 from .core import fail, name
-from .models import Room, TeamMember, TrailRequest, TrailTeam
+from .models import Room, TeamMember
 from .sharing import CACHE, _live, _owner
 
 
 def clear(team):
     team.map_consent = None
-    team.applications.filter(via_map=True, state="pending").update(state="expired")
+    team.participants.filter(application_source="map", status="pending").update(status="expired")
 
 
 RETENTION = timedelta(minutes=30)
@@ -35,9 +36,9 @@ def remember(team, point):
     if not team.map_consent:
         return
     lon, lat = cell(point["point"])
-    if point["uid"] == team.plan.organizer_id:
+    if point["uid"] == team.organizer_id:
         CACHE.set(f"im:team-map-leader:{team.map_consent}", point["session_id"],
-                  max(1, int((team.expires_at - now()).total_seconds())))
+                  max(1, int((team.ends_eta - now()).total_seconds())))
     CACHE.set(
         marker_key(team.map_consent, point["uid"]),
         dict(lon=lon, lat=lat, sampled_at=point["sampled_at"], session_id=point["session_id"]),
@@ -47,7 +48,7 @@ def remember(team, point):
 
 @transaction.atomic
 def stop_sharing(plan_id, user_id, session_id):
-    team = TrailTeam.objects.select_related("plan").select_for_update().filter(plan__uuid=plan_id).first()
+    team = Plan.objects.select_for_update().filter(uuid=plan_id).first()
     if not team or not team.map_consent:
         return
     key = marker_key(team.map_consent, user_id)
@@ -55,27 +56,27 @@ def stop_sharing(plan_id, user_id, session_id):
     owner = CACHE.get(_owner("team", user_id))
     if owner and owner != session_id:
         active = CACHE.get(f"im:lease:{owner}")
-        if active and active["room"] == str(Room.objects.only("uuid").get(plan=team.plan).uuid):
+        if active and active["room"] == str(Room.objects.only("uuid").get(plan=team).uuid):
             return
         owner = None
     last_session = marker["session_id"] if marker else None
-    if user_id == team.plan.organizer_id:
+    if user_id == team.organizer_id:
         last_session = CACHE.get(f"im:team-map-leader:{team.map_consent}", last_session)
     if not owner and last_session != session_id:
         return
     CACHE.delete(key)
-    if team.plan.organizer_id == user_id:
+    if team.organizer_id == user_id:
         clear(team)
         team.save(update_fields=["map_consent"])
 
 
 def marker_for(team, room, blocked=()):
     if not (team.map_consent and settings.IM_TEAM_LIVE and room.state == "open"
-            and not room.operator_disabled and team.plan.lifecycle == "confirmed"
-            and not team.plan.hidden_at and team.expires_at > now()):
+            and not room.operator_disabled and effective_lifecycle(team, now()) in ("scheduled", "confirmed")
+            and not team.hidden_at and team.ends_eta > now()):
         return None
 
-    leader = team.plan.organizer_id
+    leader = team.organizer_id
     leader_live = next(samples([room]), None)
     if leader_live:
         point = leader_live[2]
@@ -165,62 +166,61 @@ def nearby(user, body):
     blocked = excluded(user)
     query = (
         Room.objects.filter(
-            plan__trail_session__map_consent__isnull=False,
-            plan__trail_session__expires_at__gt=now(),
+            plan__map_consent__isnull=False,
+            plan__ends_eta__gt=now(),
             plan__organizer__is_active=True,
             plan__hidden_at=None,
-            plan__lifecycle="confirmed",
+            plan__lifecycle__in=("scheduled", "confirmed"),
             state="open",
             operator_disabled=False,
         )
         .exclude(pk__in=mine)
         .exclude(plan__organizer_id__in=blocked)
         .select_related(
-            "plan__trail_session",
             "plan__organizer",
         )
     )
     results = []
     for room in query.iterator(chunk_size=128):
         plan = room.plan
-        team = plan.trail_session
-        marker = marker_for(team, room, blocked)
+        marker = marker_for(plan, room, blocked)
         if not marker:
             continue
         meters = distance((marker["lon"], marker["lat"]), (body["lon"], body["lat"]))
         if meters <= 5000:
             results.append((
                 meters,
-                team,
+                plan,
                 dict(
                     marker,
                     plan_id=str(plan.uuid),
                     title=plan.title,
                     leader_name=name(plan.organizer),
                     max_people=plan.max_people,
-                    expires_at=min(marker["sampled_at"] + RETENTION, team.expires_at),
+                    expires_at=min(marker["sampled_at"] + RETENTION, plan.ends_eta),
                 ),
             ))
     selected = sorted(results, key=lambda row: (row[0], row[1].pk))[:100]
     if not selected:
         return dict(items=[])
-    pending = TrailRequest.objects.filter(
-        team_id=OuterRef("pk"), user=user, state="pending", expires_at__gt=now()
+    pending = Participant.objects.filter(
+        Q(application_expires_at=None) | Q(application_expires_at__gt=now()),
+        plan_id=OuterRef("pk"), user=user, status="pending"
     )
     teams = (
-        TrailTeam.objects.filter(pk__in=[t.pk for _, t, _ in selected])
+        Plan.objects.filter(pk__in=[t.pk for _, t, _ in selected])
         .annotate(
             pending=Exists(pending),
             size=Count(
-                "plan__participants",
-                filter=Q(plan__participants__status="accepted", plan__participants__user__is_active=True),
+                "participants",
+                filter=Q(participants__status="accepted", participants__user__is_active=True),
             ),
         )
         .in_bulk()
     )
     titles = dict(
         available_routes()
-        .filter(pk__in=[t.plan.route_version_id for _, t, _ in selected])
+        .filter(pk__in=[t.route_version_id for _, t, _ in selected])
         .values_list("pk", "title")
     )
     items = []
@@ -229,7 +229,7 @@ def nearby(user, body):
         if not row or row.map_consent != team.map_consent or item["expires_at"] <= now():
             continue
         item.update(count=row.size + 1, pending=row.pending)
-        if team.plan.route_version_id in titles:
-            item["route_title"] = titles[team.plan.route_version_id]
+        if team.route_version_id in titles:
+            item["route_title"] = titles[team.route_version_id]
         items.append(item)
     return dict(items=items)

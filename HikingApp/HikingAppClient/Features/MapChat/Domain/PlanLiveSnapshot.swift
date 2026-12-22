@@ -17,7 +17,7 @@ nonisolated struct TrailTeamRoute: Identifiable, Hashable, Sendable {
     let title: String
 }
 
-nonisolated struct TrailTeam: Decodable, Identifiable, Hashable, Sendable {
+nonisolated struct PlanLiveSnapshot: Decodable, Identifiable, Hashable, Sendable {
     let planId: String
     let roomId: String
     let title: String
@@ -65,7 +65,7 @@ nonisolated struct TrailTeamJoin: Decodable, Hashable, Sendable {
 }
 
 nonisolated struct TrailTeamDirectory: Decodable, Sendable {
-    let items: [TrailTeam]
+    let items: [PlanLiveSnapshot]
 }
 
 nonisolated struct TrailTeamAction: Encodable, Sendable {
@@ -74,52 +74,8 @@ nonisolated struct TrailTeamAction: Encodable, Sendable {
     var targetId: String?
     var routeVersionId: String?
     var routeRevision: Int?
-    var title: String?
     var expectedMemberRevision: Int?
     var expectedItineraryRevision: Int?
-}
-
-/// Edits set cleared optional values explicitly; create omits absent fields.
-nonisolated struct TrailTeamForm: Encodable, Equatable, Sendable {
-    let editing: Bool
-    let title: String?
-    let destinationId: String?
-    let day: String?
-    let departure: String?
-    let meeting: String?
-    let recruiting: Bool
-    let maxPeople: Int
-    let routeVersionId: String?
-
-    var expectedMemberRevision: Int? = nil
-    var expectedItineraryRevision: Int? = nil
-
-    enum Key: String, CodingKey {
-        case expectedMemberRevision, expectedItineraryRevision
-        case action, title, destinationId, day, departure, meeting, recruiting, maxPeople, routeVersionId
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var values = encoder.container(keyedBy: Key.self)
-        try values.encodeIfPresent(expectedMemberRevision, forKey: .expectedMemberRevision)
-        try values.encodeIfPresent(expectedItineraryRevision, forKey: .expectedItineraryRevision)
-        try values.encodeIfPresent(title, forKey: .title)
-        try values.encode(recruiting, forKey: .recruiting)
-        try values.encode(maxPeople, forKey: .maxPeople)
-        if editing {
-            try values.encode("edit", forKey: .action)
-            try values.encode(destinationId, forKey: .destinationId)
-            try values.encode(day, forKey: .day)
-            try values.encode(departure, forKey: .departure)
-            try values.encode(meeting, forKey: .meeting)
-        } else {
-            try values.encodeIfPresent(destinationId, forKey: .destinationId)
-            try values.encodeIfPresent(day, forKey: .day)
-            try values.encodeIfPresent(departure, forKey: .departure)
-            try values.encodeIfPresent(meeting, forKey: .meeting)
-            try values.encodeIfPresent(routeVersionId, forKey: .routeVersionId)
-        }
-    }
 }
 
 nonisolated struct NearbyTeam: Decodable, Identifiable, Equatable, Sendable {
@@ -151,4 +107,13 @@ nonisolated struct NearbyTeamPage: Decodable { let items: [NearbyTeam] }
 nonisolated struct MapTeamJoinCommand: Encodable {
     let planId, action: String
     let viaMap = true
+}
+
+extension PlanLiveSnapshot {
+    var summaryLine: String {
+        let count = "\(members.count)/\(maxPeople) 人"
+        let badge = isLeader ? (requests.isEmpty ? "队长" : "\(requests.count) 条申请") : nil
+        return [badge, destinationName, day, departure, count].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }

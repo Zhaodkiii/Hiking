@@ -7,18 +7,19 @@ from django.utils.timezone import now
 from hiking_routes.models import Route, RouteVersion
 
 from .discovery import marker_key
-from .models import Block, TrailTeam
+from .models import Block
+from hiking_plans.models import Plan
 from .sharing import CACHE
 from .test_chat import Base, uid
 
-ROOT = "trail-teams/"
+ROOT = "plan-live/"
 NEAR = ROOT + "nearby/?lat=27.45&lon=114.14"
 
 
 class DiscoveryTests(Base, TestCase):
     def setUp(self):
         super().setUp()
-        self.team = self.call(ROOT, dict(title="日出队"))
+        self.team = self.live_plan(title="日出队")
         self.pid = self.team["plan_id"]
         self.detail = ROOT + self.pid + "/"
         self.join = dict(plan_id=self.pid, via_map=True, action="apply")
@@ -103,7 +104,7 @@ class DiscoveryTests(Base, TestCase):
         self.assertNotEqual(item["lon"], 114.142)
         self.assertEqual(item, self.call(NEAR)["items"][0])
         self.assertFalse(self.call(ROOT + "nearby/?lat=28.1&lon=114.14")["items"])
-        self.call(ROOT + "join/", dict(plan_id=self.pid, action="apply"), status=404)
+        self.call(ROOT + "join/", dict(plan_id=self.pid, action="apply"), status=400)
         self.call(ROOT + "join/", dict(code=self.team["code"], action="apply", via_map=True), status=400)
         self.assertEqual(self.call(ROOT + "join/", self.join)["status"], "pending")
         self.assertTrue(self.call(NEAR)["items"][0]["pending"])
@@ -127,7 +128,7 @@ class DiscoveryTests(Base, TestCase):
         self.call(self.detail, dict(action="approve", target_id=req["id"]))
         leader_url = self.share()
         self.call(self.detail, self.show)
-        consent = TrailTeam.objects.get().map_consent
+        consent = Plan.objects.get().map_consent
         leader_sid = leader_url.split("/")[-2]
         CACHE.delete_many(["im:lease:" + leader_sid, "im:point:" + leader_sid])
         self.login(self.c)
@@ -155,7 +156,7 @@ class DiscoveryTests(Base, TestCase):
         self.assertEqual(self.call(NEAR)["items"][0]["location_source"], "leader")
         self.login(self.a)
         self.call(restored, method="delete")
-        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.assertIsNone(Plan.objects.get().map_consent)
         self.login(self.c)
         self.assertFalse(self.call(NEAR)["items"])
 
@@ -181,12 +182,12 @@ class DiscoveryTests(Base, TestCase):
         self.assertFalse(self.call(NEAR)["items"])
         self.call(ROOT + "join/", self.join, status=403)
         self.login(self.a)
-        self.assertIsNotNone(TrailTeam.objects.get().map_consent)
+        self.assertIsNotNone(Plan.objects.get().map_consent)
         self.share()
         self.assertTrue(self.call(self.detail)["map_visible"])
         self.call(self.detail, self.show)
         self.call(self.detail, dict(action="end"))
-        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.assertIsNone(Plan.objects.get().map_consent)
 
     def test_transfer_clears_map_consent(self):
         self.login(self.b)
@@ -200,7 +201,7 @@ class DiscoveryTests(Base, TestCase):
         self.call(self.detail, dict(action="transfer", target_id=target["id"]))
         self.login(self.b)
         self.assertFalse(self.call(self.detail, dict(action="accept_transfer"))["map_visible"])
-        self.assertIsNone(TrailTeam.objects.get().map_consent)
+        self.assertIsNone(Plan.objects.get().map_consent)
 
     def test_partial_route_and_hidden_or_empty_geometry(self):
         route = Route.objects.create(destination=self.dest, status="published")
@@ -220,10 +221,10 @@ class DiscoveryTests(Base, TestCase):
             return str(v.uuid)
 
         for i, parts in enumerate([[], [[[110, 30]]], [[[110, 30], [110, 30]]]]):
-            self.call(ROOT, dict(route_version_id=version(i + 1, parts)), status=409)
+            self.call(self.detail, dict(action="publish", route_revision=0, route_version_id=version(i + 1, parts)), status=409)
         vid = version(4, [[[110, 30], [110, 31]], [[111, 30], [111, 31]]])
-        self.assertEqual(self.call(ROOT, dict(route_version_id=vid))["route_version_id"], vid)
-        body = dict(action="publish", route_version_id=vid, route_revision=0)
+        self.assertEqual(self.call(self.detail, dict(action="publish", route_revision=0, route_version_id=vid))["route_version_id"], vid)
+        body = dict(action="publish", route_version_id=vid, route_revision=1)
         self.assertEqual(self.call(self.detail, body)["route_title"], "分段")
         self.share()
         self.call(self.detail, self.show)

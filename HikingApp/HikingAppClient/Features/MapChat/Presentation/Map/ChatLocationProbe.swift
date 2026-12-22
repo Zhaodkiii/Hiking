@@ -84,17 +84,21 @@ final class ChatLocationProbe: NSObject, ObservableObject, CLLocationManagerDele
         manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
-    func sample() async throws -> CLLocation {
+    private var homeLookup = false
+
+    func sample(forHome: Bool = false) async throws -> CLLocation {
         guard waiting == nil else { throw ChatMapError.location }
+        homeLookup = forHome
+        manager.desiredAccuracy = forHome ? kCLLocationAccuracyKilometer : kCLLocationAccuracyBest
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 waiting = continuation
                 timeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(18)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(forHome ? 5 : 18)) } catch { return }
                     self?.finish(.failure(ChatMapError.location))
                 }
-                if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+                if !forHome && manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
                 else { locationManagerDidChangeAuthorization(manager) }
             }
         } onCancel: {
@@ -113,14 +117,14 @@ final class ChatLocationProbe: NSObject, ObservableObject, CLLocationManagerDele
         guard waiting != nil else { return }
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways: manager.startUpdatingLocation()
-        case .notDetermined: break
+        case .notDetermined: if homeLookup { finish(.failure(ChatMapError.location)) }
         default: finish(.failure(ChatMapError.location))
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let value = locations.last, value.horizontalAccuracy > 0, value.horizontalAccuracy <= 100,
-              abs(value.timestamp.timeIntervalSinceNow) < 8 else { return }
+        guard let value = locations.last, value.horizontalAccuracy > 0, value.horizontalAccuracy <= (homeLookup ? 20_000 : 100),
+              abs(value.timestamp.timeIntervalSinceNow) < (homeLookup ? 900 : 8) else { return }
         finish(.success(value))
     }
 

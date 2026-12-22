@@ -268,20 +268,18 @@ def service_rows(user_id):
 def counters(user_id):
     from hiking_plans.models import Participant
     from map_chat.inbox_sync import outing_service
-    from map_chat.models import TrailRequest
+    from django.db.models import Q
 
     clock, _ = Counter.objects.select_for_update().get_or_create(user_id=user_id)
     user = get_user_model().objects.get(pk=user_id)
     m, r = _chat_totals(user)
     p = (outing_service(user) or {}).get("pending", 0)
     p += Participant.objects.filter(
+        Q(application_expires_at=None) | Q(application_expires_at__gt=now()),
         plan__organizer=user,
         plan__hidden_at=None,
         plan__lifecycle__in=["scheduled", "confirmed"],
         status="pending",
-    ).count()
-    p += TrailRequest.objects.filter(
-        team__plan__organizer=user, state="pending", expires_at__gt=now()
     ).count()
     n = service_rows(user_id).filter(read_at=None, hidden_at=None).count()
     values = {"chat_main": m, "requests": r, "service_unread": n, "pending": p}

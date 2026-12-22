@@ -4,22 +4,21 @@ from django.test import TestCase
 from django.utils.timezone import now
 
 from hiking_plans.models import Participant, Plan
-from hiking_plans.outings import instant, today
 from hiking_plans.presentation import plan_query
 from hiking_routes.models import Route, RouteVersion
 
-from .models import Room, TrailTeam
+from .models import Room
 from .test_chat import Base, text, uid
 from .trail import expire_teams
 
-ROOT = "trail-teams/"
+ROOT = "plan-live/"
 
 
 class TrailTests(Base, TestCase):
     def setUp(self):
         super().setUp()
         self.key = uid()
-        self.team = self.call(ROOT, {}, key=self.key)
+        self.team = self.live_plan()
         self.detail = ROOT + self.team["plan_id"] + "/"
         self.roompath = "rooms/" + self.team["room_id"] + "/"
         self.code = self.team["code"]
@@ -35,8 +34,8 @@ class TrailTests(Base, TestCase):
         return self.call(self.detail, dict(action="approve", target_id=request["id"]))
 
     def test_lifecycle(self):
-        self.assertEqual(self.call(ROOT, {}, key=self.key), self.team)
-        self.assertFalse(plan_query().exists())
+        self.assertEqual(self.call(self.detail), self.team)
+        self.assertEqual(plan_query().get().uuid.hex, self.team["plan_id"].replace("-", ""))
         self.login(self.b)
         self.assertEqual(self.apply("preview")["status"], "available")
         self.call(self.detail, status=403)
@@ -100,7 +99,7 @@ class TrailTests(Base, TestCase):
         self.login(self.b)
         self.assertEqual(self.call(self.detail, dict(action="accept_transfer"))["role"], "leader")
         self.login(self.a)
-        self.call(self.detail, dict(action="rename", title="abc"), status=403)
+        self.call(self.detail, dict(action="refresh_code"), status=403)
         self.call(self.detail, dict(action="leave"))
         self.call(self.detail, status=403)
 
@@ -117,10 +116,6 @@ class TrailTests(Base, TestCase):
         )
         route.published_version = v
         route.save()
-        created = self.call(ROOT, dict(route_version_id=str(v.uuid)))
-        self.assertEqual(created["route_revision"], 1)
-        self.assertEqual(created["route_version_id"], str(v.uuid))
-        self.assertIsNone(created["destination_id"])
         body = dict(action="publish", route_version_id=str(v.uuid), route_revision=0)
         key = uid()
         self.assertEqual(self.call(self.detail, body, key=key)["route_revision"], 1)
@@ -135,120 +130,16 @@ class TrailTests(Base, TestCase):
             0,
         )
 
-    def public_details(self):
-        return dict(
-            title="云海",
-            destination_id=str(self.dest.uuid),
-            day=(today() + timedelta(days=5)).isoformat(),
-            departure="06:30",
-            meeting="东门",
-            recruiting=True,
-            max_people=3,
-        )
-
-    def test_edit_reschedule_clear_and_use_immediately(self):
-        details = self.public_details()
-        result = self.call(self.detail, dict(action="edit", **details))
-        self.assertEqual({k: result[k] for k in details}, details)
-        self.assertEqual(result["destination_name"], self.dest.name)
-        self.assertEqual(result["room_id"], self.team["room_id"])
-        plan = Plan.objects.get(uuid=result["plan_id"])
-        self.assertGreaterEqual(plan.ends_eta, instant(today() + timedelta(days=6)))
-        self.assertEqual(plan.visibility, "public")
-        self.assertEqual(self.call(ROOT), {"items": [result]})
-        self.call(self.roompath + "messages/", text(), status=201)
-        self.call(
-            "teams/" + result["plan_id"] + "/live/",
-            dict(
-                takeover=False,
-                policy_version=1,
-                client_session_id=uid(),
-                member_revision=result["member_revision"],
-                itinerary_revision=1,
-            ),
-        )
-        updated = self.call(
-            self.detail,
-            dict(
-                action="edit",
-                day=None,
-                destination_id=None,
-                departure=None,
-                meeting=None,
-                recruiting=False,
-            ),
-        )
-        for field in ["day", "destination_id", "destination_name", "departure"]:
-            self.assertIsNone(updated[field])
-        self.assertEqual(updated["meeting"], "")
-        self.assertEqual(updated["title"], result["title"])
-        self.assertFalse(updated["recruiting"])
+    def test_creation_and_editing_are_plan_only(self):
+        self.assertEqual(self.api.post("/api/v1/hiking/map-chat/trail-teams/", {}).status_code, 404)
+        self.call(self.detail, dict(action="edit", title="新计划名"), status=400)
         self.assertEqual(Plan.objects.count(), 1)
-
-    def test_invalid_team_fields(self):
-        for body in [
-            dict(source_id=uid()),
-            dict(day="2027-02-30"),
-            dict(departure="24:10"),
-            dict(max_people=1),
-            dict(max_people=1001),
-            dict(destination_id=uid()),
-            dict(recruiting=True, day=today().isoformat()),
-            dict(recruiting=True, destination_id=str(self.dest.uuid)),
-        ]:
-            self.call(ROOT, body, status=400)
-        self.call(self.detail, dict(action="edit", route_version_id=uid()), status=400)
-        self.call(ROOT, dict(route_version_id=uid()), status=409)
-        self.assertEqual(Plan.objects.count(), 1)
-
-    def test_public_join_same_plan_member_room_and_code_isolation(self):
-        result = self.call(ROOT, self.public_details())
-        detail = ROOT + result["plan_id"] + "/"
-        self.login(self.b)
-        body = dict(action="apply", plan_id=result["plan_id"])
-        path = ROOT + "join/"
-        self.call(path, dict(body, code=result["code"]), status=400)
-        self.call(path, dict(action="apply"), status=400)
-        self.call(path, dict(body, plan_id=self.team["plan_id"]), status=404)
-        self.assertEqual(self.call(path, dict(body, action="preview"))["status"], "available")
-        self.assertEqual(self.call(path, body)["status"], "pending")
-        self.assertEqual(self.call(path, dict(body, action="withdraw"))["status"], "available")
-        self.assertEqual(self.call(path, body)["status"], "pending")
-        self.call(detail, status=403)
-        self.login(self.a)
-        pending = self.call(detail, dict(action="revoke_code"))["requests"][0]
-        self.call(detail, dict(action="approve", target_id=pending["id"]))
-        self.login(self.b)
-        self.assertEqual(self.call(path, dict(body, action="status"))["status"], "member")
-        self.assertEqual(self.call(ROOT)["items"][0]["room_id"], result["room_id"])
-        self.assertEqual(
-            Participant.objects.get(user=self.b).plan.uuid.hex,
-            result["plan_id"].replace("-", ""),
-        )
-        self.call(detail, dict(action="edit", recruiting=False), status=403)
-
-    def test_public_applications_expire_on_close_but_invited_stay(self):
-        self.call(self.detail, dict(action="edit", **self.public_details()))
-        self.login(self.b)
-        body = dict(action="apply", plan_id=self.team["plan_id"])
-        self.call(ROOT + "join/", body)
-        self.login(self.a)
-        target = self.call(self.detail)["requests"][0]["id"]
-        self.login(self.c)
-        self.apply()
-        self.login(self.a)
-        data = self.call(self.detail, dict(action="edit", recruiting=False))
-        self.assertEqual(len(data["requests"]), 1)
-        self.call(self.detail, dict(action="approve", target_id=target), status=409)
-        self.call(self.detail, dict(action="approve", target_id=data["requests"][0]["id"]))
-        self.login(self.b)
-        self.call(ROOT + "join/", body, status=404)
 
     def test_expiration(self):
         self.call(self.detail, dict(action="refresh_code"))
         self.apply(status=404)
         self.call(self.detail, dict(action="extend"))
-        TrailTeam.objects.update(expires_at=now() - timedelta(seconds=1))
+        Plan.objects.update(ends_eta=now() - timedelta(seconds=1))
         self.call(self.roompath + "messages/", text(), status=409)
         expire_teams()
         self.assertEqual(Room.objects.get(uuid=self.team["room_id"]).state, "read_only")
@@ -301,7 +192,7 @@ class TrailTests(Base, TestCase):
             self.detail,
             dict(action="approve", target_id=self.call(self.detail)["requests"][0]["id"]),
         )
-        self.call(self.detail, dict(action="edit", max_people=2), status=409)
+        self.call(self.detail, dict(action="edit", max_people=2), status=400)
         p = Participant.objects.get(user=self.b)
         p.status = "removed"
         p.save()
@@ -352,7 +243,7 @@ class TrailTests(Base, TestCase):
         paths = []
         for index in range(2):
             if index:
-                self.team = self.call(ROOT, {})
+                self.team = self.live_plan()
                 self.code = self.team["code"]
                 self.detail = ROOT + self.team["plan_id"] + "/"
             self.approve()
@@ -363,7 +254,7 @@ class TrailTests(Base, TestCase):
                 self.call(path + "messages/", text(f"消息 {i}"), status=201)
             self.login(self.a)
             self.call(self.detail, {"action": "end"})
-        TrailTeam.objects.update(expires_at=now() - timedelta(days=3))
+        Plan.objects.update(ends_eta=now() - timedelta(days=3))
 
         def sync(token=None):
             data = {"mode": "bootstrap", "request_id": uid()}
@@ -412,7 +303,7 @@ class TrailTests(Base, TestCase):
         from django.utils.dateparse import parse_datetime
 
         due = now() + timedelta(seconds=45)
-        TrailTeam.objects.update(expires_at=due)
+        Plan.objects.update(ends_eta=due)
         active = self.call(self.roompath)
         self.assertFalse(active["team_ended"])
         self.assertEqual(parse_datetime(active["read_valid_until"]), due)
@@ -420,7 +311,7 @@ class TrailTests(Base, TestCase):
         first = self.call("inbox/sync/", {"mode": "bootstrap", "request_id": uid()})
         follow = self.call("inbox/sync/", {"mode": "delta", "request_id": uid(), "token": first["next_token"]})
         self.assertEqual(follow["upserts"], [])
-        TrailTeam.objects.update(expires_at=now() - timedelta(seconds=1))
+        Plan.objects.update(ends_eta=now() - timedelta(seconds=1))
         room = self.call(self.roompath)
         self.assertTrue(room["team_ended"])
         self.assertEqual(room["state"], "read_only")

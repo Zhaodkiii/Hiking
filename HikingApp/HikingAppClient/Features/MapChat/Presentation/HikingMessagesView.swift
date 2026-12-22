@@ -116,8 +116,7 @@ struct ChatInboxList: View {
     @State private var failure: String?
     @State private var frozen: [String]?
     @State private var paging = false
-    @State private var team = TrailTeamSession()
-    @State private var showingTeams = false
+    @Environment(\.hikingPlanningActions) private var planning
 
     private var rows: [InboxEntry] {
         let query = controls.search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -207,13 +206,6 @@ struct ChatInboxList: View {
             .padding(.horizontal)
             .background(.background)
         }
-        .sheet(isPresented: $showingTeams, onDismiss: { team.close() }) {
-            TeamPanelView(panel: .join, team: team, enter: { id in
-                let value = try await team.fetch(planID: id)
-                team.enter(value)
-            }, focus: { _ in }, follow: { _ in }, recordingMode: false)
-                .task { await team.run() }
-        }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh(); await NoticeHub.shared.current?.refresh(force:true) }
         .task { await refresh(ifStale: true) }
@@ -298,9 +290,8 @@ struct ChatInboxList: View {
                 switch controls.category {
                 case "direct": NavigationLink("查看联系人", value: ChatInboxDestination.contacts)
                 case "team":
-                    Button("我的队伍") {
-                        team.bind(runtime, recording: false)
-                        showingTeams = true
+                    NavigationLink("我的计划") {
+                        HikingMyPlansView(api: runtime.destinationAPI, onStart: planning.start, onSignIn: planning.signIn)
                     }
                 case "destination": NavigationLink("发现地点聊天室", value: ChatInboxDestination.discovery)
                 default: Button("查看全部会话") { controls.category = "all" }

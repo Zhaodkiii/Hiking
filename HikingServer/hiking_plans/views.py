@@ -137,7 +137,12 @@ class Applications(PrivateJSONView):
         query = plan.participants.select_related("user")
         status = filters.get("status")
         if status == Participant.Status.EXPIRED:
-            query = query.filter(Q(status=status) | Q(status=Participant.Status.RECONFIRM, reconfirm_due_at__lte=now))
+            query = query.filter(
+                Q(status=status) | Q(status=Participant.Status.RECONFIRM, reconfirm_due_at__lte=now)
+                | Q(status=Participant.Status.PENDING, application_expires_at__lte=now)
+            )
+        elif status == Participant.Status.PENDING:
+            query = query.filter(status=status).exclude(application_expires_at__lte=now)
         elif status == Participant.Status.RECONFIRM:
             query = query.filter(status=status, reconfirm_due_at__gt=now)
         elif status:
@@ -157,10 +162,10 @@ class Applications(PrivateJSONView):
         actions = []
         if not plan.hidden_at and s.effective_lifecycle(plan, now) in s.ACTIVE_TRIPS:
             status = member_status(person, now)
-            if status == Participant.Status.PENDING and (not plan.starts_at or now < plan.starts_at):
+            if status == Participant.Status.PENDING and (person.application_source != "plan" or not plan.starts_at or now < plan.starts_at):
                 if (
                     person.application_revision == plan.itinerary_revision and row["seats_remaining"] > 0
-                    and s.route_available(plan) and not blocked_between(plan.organizer, person.user)
+                    and (person.application_source != "plan" or s.itinerary_available(plan)) and not blocked_between(plan.organizer, person.user)
                 ):
                     actions.append("approve")
                 actions.append("reject")

@@ -79,13 +79,12 @@ def read_window(room, stamp):
     if not room.plan_id:
         return False, expiry
     plan = room.plan
-    session = getattr(plan, "trail_session", None)
-    if plan.lifecycle in ("completed", "cancelled", "expired") or (
-        session and session.expires_at <= stamp
-    ):
+    from hiking_plans.presentation import effective_lifecycle
+    if effective_lifecycle(plan, stamp) in ("completed", "cancelled", "expired"):
         # The activity deadline ends live features. History has its own renewable grant.
         return True, expiry
-    return False, min(expiry, session.expires_at) if session else expiry
+    end = plan.meet_at if plan.lifecycle == "scheduled" else plan.ends_eta
+    return False, min(expiry, end) if end else expiry
 
 
 def detail(room, user):
@@ -137,7 +136,7 @@ def detail(room, user):
         data["team_ended"] = ended
         data["team"] = dict(
             plan_id=str(plan.uuid),
-            team_kind="trail" if hasattr(plan, "trail_session") else "plan",
+            team_kind="plan",
             route_version_id=str(plan.route_version.uuid) if not ended and plan.route_version_id else None,
             membership_epoch=room.member.membership_epoch,
             itinerary_revision=plan.itinerary_revision,

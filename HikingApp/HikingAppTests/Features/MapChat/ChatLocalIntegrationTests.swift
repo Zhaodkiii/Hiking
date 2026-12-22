@@ -156,7 +156,7 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         let peer = ChatAPI(api: clientB)
         let team: ChatRoom = try await api.get("rooms/\(seed.room)/")
         let place: ChatRoom = try await api.get("rooms/\(seed.place)/")
-        XCTAssertEqual(team.team?.teamKind, "trail")
+        XCTAssertEqual(team.team?.teamKind, "plan")
         let author = try XCTUnwrap(team.team?.members.first { $0.name == "小溪" })
         let card: ChatCard = try await api.get("rooms/\(team.id)/authors/\(author.id)/card/")
         let direct: ChatRoom = try await api.post("direct/", body: ChatDirectInput(contactToken: XCTUnwrap(card.contactToken)))

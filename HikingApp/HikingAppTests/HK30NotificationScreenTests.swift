@@ -181,7 +181,7 @@ extension HK30NotificationScreenTests {
                     return try encoder.encode(ChatInbox(items: [request], serverTime: now, badge: 0, requestUnread: 1))
                 }
                 if path == "inbox/sync/" { return try encoder.encode(snapshot) }
-                if path == "trail-teams/\(journey)/" {
+                if path == "plan-live/\(journey)/" {
                     trailCalls += 1
                     return Data(
                         #"{"plan_id":"\#(journey)","room_id":"\#(id)","title":"西山小队","role":"leader","lifecycle":"active","expires_at":"2035-12-22T02:00:00Z","my_id":"demo_me","member_revision":2,"itinerary_revision":3,"route_revision":1,"recruiting":false,"max_people":8,"adopted_count":0,"adopted_by_me":false,"members":[{"id":"demo_me","role":"leader","name":"我"}],"requests":[{"id":"demo_request","name":"一位徒友"}]}"#

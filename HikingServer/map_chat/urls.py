@@ -173,7 +173,6 @@ def run(op, request, body, **params):
         if receipt.digest != digest:
             fail("CLIENT_ID_CONFLICT", 409)
         request.im_replay = not new
-        request.im_receipt = receipt
         if not new and receipt.result is not None and not request.path.startswith("/api/admin/"):
             return receipt.result
         result = dispatch_operation(op, request, body, **params)

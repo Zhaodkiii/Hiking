@@ -1039,7 +1039,7 @@ struct ChatRoomDetails: View {
                         people = page.items
                     } failed: { _ in people = [] }
                 }
-            } else if let info = room.team, info.teamKind == "trail" && room.state == "open" {
+            } else if let info = room.team, room.state == "open" {
                 team.bind(runtime, recording: false)
                 let data = try await team.fetch(planID: info.planId)
                 guard data.roomId == room.id else { throw ChatFailure.stale }
@@ -1078,7 +1078,7 @@ struct ChatRoomDetails: View {
 private struct ChatMemberDirectory: View {
     let room: ChatRoom
     let members: [ChatAuthor]
-    let details: TrailTeam?
+    let details: PlanLiveSnapshot?
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     @State private var query = ""
     var body: some View {

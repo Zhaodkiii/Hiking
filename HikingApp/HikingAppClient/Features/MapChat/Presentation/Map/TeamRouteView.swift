@@ -3,7 +3,7 @@ import SwiftUI
 
 struct TeamRouteView: View {
     let session: TrailTeamSession
-    let value: TrailTeam
+    let value: PlanLiveSnapshot
     let recordingMode: Bool
     let follow: (String) async throws -> Void
     let close: () -> Void

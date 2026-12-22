@@ -261,19 +261,10 @@ def _check(room, kind, user, body):
         if not settings.IM_TEAM_LIVE:
             fail("SHARING_DISABLED", 403)
         plan = room.plan
-        if hasattr(plan, "trail_session"):
-            if not settings.IM_TRAIL_TEAMS:
-                fail("SHARING_DISABLED", 403)
-            if body and plan.trail_session.attendance.get(str(user.pk), {}).get("finished"):
-                fail("OUTSIDE_WINDOW", 403)
-            if plan.trail_session.expires_at <= now():
-                fail("OUTSIDE_WINDOW", 403)
-        elif (
-            plan.lifecycle not in ("scheduled", "confirmed")
-            or not plan.starts_at
-            or not plan.ends_eta
-            or not plan.starts_at - timedelta(hours=2) <= now() < plan.ends_eta + timedelta(hours=2)
-        ):
+        from hiking_plans.presentation import effective_lifecycle
+        if effective_lifecycle(plan, now()) not in ("scheduled", "confirmed") or not plan.ends_eta:
+            fail("OUTSIDE_WINDOW", 403)
+        if body and plan.attendance.get(str(user.pk), {}).get("finished"):
             fail("OUTSIDE_WINDOW", 403)
         if body and (
             body["member_revision"] != room.member_revision
@@ -444,7 +435,7 @@ def handle(op, request, body, **kwargs):
     if read:
         return _snapshot(room, user, kind)
     current = CACHE.get(owner)
-    trail = getattr(room.plan, "trail_session", None) if kind == "team" else None
+    trail = room.plan if kind == "team" else None
     if op.endswith("Start"):
         if body["policy_version"] != POLICY:
             fail("POLICY_CHANGED", 409)
@@ -478,9 +469,9 @@ def handle(op, request, body, **kwargs):
             end = now() + timedelta(minutes=body.get("duration_minutes", 720))
         if kind == "team":
             if trail and "duration_minutes" not in body:
-                end = trail.expires_at
+                end = trail.ends_eta
             else:
-                end = min(end, room.plan.ends_eta + timedelta(hours=2))
+                end = min(end, room.plan.ends_eta)
         reply = dict(
             session_id=sid,
             generation=int(time.time() * 1000),
@@ -525,7 +516,7 @@ def handle(op, request, body, **kwargs):
         fail("STALE_SAMPLE", 409)
     end = lease["reply"]["lease_until"]
     if trail and lease.get("follow_window"):
-        end = trail.expires_at
+        end = trail.ends_eta
     if end <= now():
         fail("SESSION_EXPIRED", 409)
     if lease.get("renewable"):

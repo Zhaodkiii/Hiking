@@ -60,12 +60,15 @@ final class HomeListMotion {
 }
 
 struct HomePanelStart {
+    enum Origin { case header, content }
+
+    let origin: Origin
     let stop: HomePanelStop
     let canPull: Bool
 
     func movesPanel(x: CGFloat, y: CGFloat) -> Bool {
         guard abs(y) > abs(x) else { return false }
-        return stop != .list || (canPull && y > 0)
+        return stop != .list || ((origin == .header || canPull) && y > 0)
     }
 }
 
@@ -198,6 +201,8 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
 
                 VStack(spacing: 0) {
                     header
+                        .contentShape(.rect)
+                        .gesture(panelPan(from: .header))
                     ScrollView(.vertical) {
                         results
                             .padding(.bottom, 76)
@@ -214,12 +219,12 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                         motion.update(phase, offset: geometry.contentOffset.y + geometry.contentInsets.top)
                     }
                     .frame(height: stops.list)
+                    .gesture(panelPan(from: .content))
                     .opacity(travel > 0 ? 1 : 0)
                     .accessibilityHidden(travel <= 0)
                 }
                 .frame(width: proxy.size.width, height: height, alignment: .top)
                 .contentShape(.rect)
-                .gesture(panelPan)
                 // Keep the browse list mounted so closing search restores its scroll position.
                 .opacity(searching ? 0 : 1)
                 .accessibilityHidden(searching)
@@ -256,9 +261,9 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
         }
     }
 
-    private var panelPan: HomePanelPan {
+    private func panelPan(from origin: HomePanelStart.Origin) -> HomePanelPan {
         HomePanelPan {
-            HomePanelStart(stop: stop, canPull: motion.canPull)
+            HomePanelStart(origin: origin, stop: stop, canPull: motion.canPull)
         } move: { translation in
             let value = stops.y(stop) - translation
             drag = min(stops.list, max(0, value))

@@ -137,7 +137,7 @@ struct OutingCalendar: View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(past)
         .accessibilityLabel("\(OutingClock.label.string(from: date))，\(count)人预计前往")
-        .accessibilityHint("查看当天的队伍和单人名单")
+        .accessibilityHint("查看当天的计划和单人名单")
         .accessibilityIdentifier("outing.day." + key)
     }
 }
