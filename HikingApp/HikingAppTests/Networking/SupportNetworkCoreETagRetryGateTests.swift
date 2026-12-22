@@ -57,11 +57,28 @@ nonisolated final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         let merged = interceptor.intercept(
             transportResponse: transport,
             cacheKey: key,
-            request: networkRequest
+            request: networkRequest, sentTag: "\"etag-1\""
         )
         XCTAssertTrue(merged.didMerge304)
         XCTAssertEqual(merged.data, cached)
         XCTAssertEqual(merged.httpResponse.statusCode, 304)
+    }
+
+    @MainActor
+    func testDelayed304CannotMergeWithReplacementOrEraseIt() throws {
+        let store = InMemoryETagStore()
+        let interceptor = ETagHTTPInterceptor(store: store)
+        let url = URL(string: "https://example.org/catalog")!
+        let conditional = SupportNetworkRequest(method: .get, path: "/catalog", strategy: .init(allowETag: true))
+        let key = interceptor.cacheKey(for: URLRequest(url: url))
+        try store.store(etag: "\"old\"", body: Data([1]), forKey: key)
+        let sent = interceptor.applyIfNoneMatch(to: URLRequest(url: url), cacheKey: key, request: conditional)
+        try store.store(etag: "\"new\"", body: Data([2]), forKey: key)
+        let reply = HTTPURLResponse(url: url, statusCode: 304, httpVersion: nil, headerFields: nil)!
+        let result = interceptor.intercept(transportResponse: .init(data: Data(), httpResponse: reply),
+            cacheKey: key, request: conditional, sentTag: sent.value(forHTTPHeaderField: "If-None-Match"))
+        XCTAssertFalse(result.didMerge304)
+        XCTAssertEqual(store.snapshot(forKey: key)?.body, Data([2]))
     }
 
     @MainActor
@@ -83,7 +100,7 @@ nonisolated final class SupportNetworkCoreETagRetryGateTests: XCTestCase {
         let response = interceptor.intercept(
             transportResponse: transport,
             cacheKey: key,
-            request: networkRequest
+            request: networkRequest, sentTag: "\"etag-1\""
         )
         XCTAssertFalse(response.didMerge304)
         XCTAssertEqual(response.httpResponse.statusCode, 304)
@@ -162,6 +179,12 @@ private final class InMemoryETagStore: ETagStore, @unchecked Sendable {
     private var records: [String: ETagCacheRecord] = [:]
     private var bodies: [String: Data] = [:]
     private let lock = NSLock()
+
+    func snapshot(forKey key: String) -> (metadata: ETagCacheRecord, body: Data)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let meta = records[key], let body = bodies[key] else { return nil }
+        return (meta, body)
+    }
 
     func record(forKey key: String) -> ETagCacheRecord? {
         lock.lock(); defer { lock.unlock() }

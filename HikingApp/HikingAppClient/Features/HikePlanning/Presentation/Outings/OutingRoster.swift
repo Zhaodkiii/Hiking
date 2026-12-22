@@ -259,9 +259,10 @@ struct OutingRoster: View {
 
     private func personRow(_ p: OutingPerson) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            AsyncImage(url: p.avatarUrl.flatMap(URL.init(string:))) { image in image.resizable().scaledToFill() } placeholder: {
+            ZStack {
                 Text(String(p.name.prefix(1))).font(.title3.bold()).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(HikingHomeColor.moss)
+                AvatarPhoto(url: p.avatarUrl)
             }.frame(width: 52, height: 52).clipShape(Circle())
             VStack(alignment: .leading, spacing: 8) {
                 Text(p.name + (p.mine ? "（我）" : "")).font(.headline)

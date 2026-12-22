@@ -100,7 +100,7 @@ struct HikingHomePlaceCard: View {
                         TabView {
                             ForEach(photos, id: \.self) { url in
                                 Button { navigate(.place(place)) } label: {
-                                    AsyncImage(url: url) { phase in
+                                    DestinationPhotoImage(url: url, pixels: 1280) { phase in
                                         if let image = phase.image { image.resizable().scaledToFill() }
                                         else if phase.error != nil { fallback(frame.size.height) }
                                         else { Color.secondary.opacity(0.1).overlay { ProgressView() } }

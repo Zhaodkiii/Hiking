@@ -191,6 +191,11 @@ struct DestinationAPI {
         noContent: Value? = nil, timeout: TimeInterval = 15,
         avatar: Bool = false, ifMatch: String? = nil,
         onCache: ((Date?) -> Void)? = nil) async throws -> Value {
+        if HikingDiscoveryReader.intent == .localOnly,
+           admin || authenticated || avatar || method != "GET" || !HikingCacheConfiguration.enabled ||
+            DiscoveryPolicy(path: path, search: (query["q"] ?? nil)?.isEmpty == false) == nil {
+            throw URLError(.notConnectedToInternet)
+        }
         let prefix = avatar ? "api/v1/accounts/me/avatar/" : admin ? "api/admin/v1/" : "api/v1/hiking/"
         let cleanURL = baseURL.appending(path: prefix + path)
         guard var components = URLComponents(url: cleanURL, resolvingAgainstBaseURL: false) else {
@@ -221,13 +226,19 @@ struct DestinationAPI {
         let needsToken = avatar || admin || authenticated
         let generation = needsToken ? await tokens.sessionGeneration() : nil
         if needsToken { request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization") }
-        let cacheable = !needsToken && method == "GET" && onCache != nil
+        let anonymousRead = !needsToken && method == "GET"
+        let policy = DiscoveryPolicy(path: path, search: items.contains { $0.name == "q" })
+        if anonymousRead, let policy, HikingCacheConfiguration.enabled {
+            return try await HikingDiscoveryReader.shared.read(request, policy: policy, owner: accountID,
+                                                               onCache: onCache, decode: decode)
+        }
+        let cacheable = !HikingCacheConfiguration.enabled && policy != nil && anonymousRead && onCache != nil
         var data: Data
         var raw: URLResponse
         do {
             (data, raw) = try await URLSession.shared.data(for: request)
         } catch let failure as URLError where cacheable && failure.code != .cancelled && !Task.isCancelled {
-            guard let entry = HikingDiscoveryCache.load(url) else { throw failure }
+            guard let entry = HikingLegacyDiscoveryCache.load(url) else { throw failure }
             let value: Value = try decode(entry.data)
             onCache?(entry.modifiedAt)
             return value
@@ -244,13 +255,13 @@ struct DestinationAPI {
         if needsToken { _ = try await authorization(generation) }
         guard let response = raw as? HTTPURLResponse else { throw DestinationAPIError.response }
         if cacheable, (500...599).contains(response.statusCode), !Task.isCancelled,
-           let entry = HikingDiscoveryCache.load(url) {
+           let entry = HikingLegacyDiscoveryCache.load(url) {
             let value: Value = try decode(entry.data)
             onCache?(entry.modifiedAt)
             return value
         }
         guard (200..<300).contains(response.statusCode) else {
-            if cacheable && (response.statusCode == 404 || response.statusCode == 403) { HikingDiscoveryCache.remove(url) }
+            if cacheable && (response.statusCode == 404 || response.statusCode == 403) { HikingLegacyDiscoveryCache.remove(url) }
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let details = envelope?["data"] as? [String: Any]
             if let message = details?["message"] as? String,
@@ -272,7 +283,7 @@ struct DestinationAPI {
         }
         if response.statusCode == 204, let noContent { return noContent }
         let value: Value = try decode(data)
-        if cacheable { HikingDiscoveryCache.store(data, for: url); onCache?(nil) }
+        if cacheable { HikingLegacyDiscoveryCache.store(data, for: url); onCache?(nil) }
         return value
     }
 

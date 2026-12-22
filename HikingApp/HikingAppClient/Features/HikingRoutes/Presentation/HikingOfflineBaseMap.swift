@@ -6,6 +6,7 @@ struct HikingOfflineBaseMap: View {
     let package: HikingDownloadedRoute
     let content: HikingOfflineRouteContent
     @State private var tiles: HikingRasterTiles?
+    @State private var coverage: HikingRasterTiles.Coverage?
     @State private var importer = false
     @State private var removing = false
     @State private var busy = false
@@ -21,14 +22,23 @@ struct HikingOfflineBaseMap: View {
                                sites: content.waypoints.compactMap(\.location))
                     .id(tiles.version)
                     .frame(height: 270)
-                Text("\(ByteCountFormatter.string(fromByteCount: tiles.size, countStyle: .file)) · 缩放级别 \(tiles.minZoom)–\(tiles.maxZoom)")
+                Text("\(ByteCountFormatter.string(fromByteCount: tiles.size, countStyle: .file)) · \(tiles.scheme.rawValue.uppercased()) · 缩放级别 \(tiles.minZoom)–\(tiles.maxZoom)")
+                LabeledContent("离线覆盖", value: coverage?.rawValue ?? "正在检查线路…")
+                    .task(id: tiles.version) {
+                        coverage = nil
+                        let result = await tiles.coverage(of: content.route.geometry?.lines ?? [])
+                        if !Task.isCancelled { coverage = result }
+                    }
                 Text("范围外或缺少瓦片时仅显示轨迹和点位。")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("导入本机 WGS84 栅格 MBTiles（TMS，PNG 或 JPEG），即可配合这条参考线路离线使用。")
+                if !busy && failure == nil { Label("未导入离线底图", systemImage: "map") }
+                Text("导入本机 WGS84 栅格 MBTiles（TMS 或标注为 XYZ，PNG 或 JPEG），即可配合这条参考线路离线使用。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if busy {
+            if HikingOfflineRouteStore.shared.isInUse(package.id) {
+                Text("当前正在跟线，切换或结束后可管理底图。").font(.footnote)
+            } else if busy {
                 ProgressView("正在校验离线底图…")
             } else {
                 Button(tiles == nil ? "导入离线底图" : "替换离线底图") { importer = true }
@@ -63,6 +73,7 @@ struct HikingOfflineBaseMap: View {
         .confirmationDialog("移除底图并保留线路与点位？", isPresented: $removing) {
             Button("移除底图", role: .destructive) {
                 do {
+                    guard !HikingOfflineRouteStore.shared.isInUse(package.id) else { throw HikingOfflineRouteError.inUse }
                     try FileManager.default.removeItem(at: file)
                     tiles = nil
                     failure = nil

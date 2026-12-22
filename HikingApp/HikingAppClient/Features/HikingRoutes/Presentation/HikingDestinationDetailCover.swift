@@ -84,45 +84,9 @@ struct HikingDestinationDetailCover: View {
     }
 }
 
-/// Shared by the cover, gallery, sights and route cards. Keep decoded public
-/// photos bounded and reuse a single download when multiple views request one.
-@MainActor private enum DestinationPhotos {
-    static let cache: NSCache<NSURL, UIImage> = {
-        let cache = NSCache<NSURL, UIImage>()
-        cache.totalCostLimit = 48 * 1024 * 1024
-        return cache
-    }()
-    static var requests: [URL: Task<UIImage, Error>] = [:]
-
-    static func data(_ url: URL) async throws -> Data {
-        guard url.scheme == "https" else { throw URLError(.unsupportedURL) }
-        let (data, response) = try await URLSession.shared.data(from: url)
-        guard response.url?.scheme == "https", (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
-        return data
-    }
-
-    static func load(_ url: URL) async throws -> UIImage {
-        guard url.scheme == "https" else { throw URLError(.unsupportedURL) }
-        if let cached = cache.object(forKey: url as NSURL) { return cached }
-        if let pending = requests[url] { return try await pending.value }
-        let request = Task<UIImage, Error> {
-            let data = try await Self.data(url)
-            guard let source = UIImage(data: data),
-                  let image = await source.byPreparingThumbnail(ofSize: CGSize(width: 1800, height: 1800))
-            else { throw URLError(.cannotDecodeContentData) }
-            cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height) * 4)
-            return image
-        }
-        requests[url] = request
-        defer { requests[url] = nil }
-        return try await request.value
-    }
-}
-
 struct DestinationPhotoImage<Content: View>: View {
     let url: URL?
+    var pixels: Int = 640
     @ViewBuilder let content: (AsyncImagePhase) -> Content
     @State private var phase: AsyncImagePhase = .empty
     @State private var displayed: URL?
@@ -132,7 +96,7 @@ struct DestinationPhotoImage<Content: View>: View {
             .task(id: url) {
                 guard let url else { return }
                 do {
-                    let image = try await DestinationPhotos.load(url)
+                    let image = try await HikingImagePipeline.shared.image(HikingImagePipeline.external(url, publicPhoto: true), pixels: pixels)
                     guard !Task.isCancelled else { return }
                     phase = .success(Image(uiImage: image))
                 } catch {
@@ -150,7 +114,7 @@ struct DestinationPhoto: View {
 
     var body: some View {
         Color(uiColor: .secondarySystemBackground).overlay {
-            DestinationPhotoImage(url: url) { phase in
+            DestinationPhotoImage(url: url, pixels: isCover ? 1280 : 640) { phase in
                 if let image = phase.image {
                     image.resizable().scaledToFill()
                 } else if isCover {
@@ -173,11 +137,12 @@ struct DestinationGallery: View {
         let photos = destination.galleryPhotos
         UnifiedFilePreview(count: photos.count, startIndex: selection, onSelection: { selection = $0 },
                            thumbnail: { index in
-            let image = try? await DestinationPhotos.load(photos[index])
-            return await image?.byPreparingThumbnail(ofSize: CGSize(width: 144, height: 144))
+            try? await HikingImagePipeline.shared.image(HikingImagePipeline.external(photos[index], publicPhoto: true), pixels: 144)
+        }, placeholder: { index in
+            await HikingImagePipeline.shared.localImage(HikingImagePipeline.external(photos[index], publicPhoto: true), pixels: 640)
         }) { index, files in
             let url = photos[index]
-            let bytes = try await DestinationPhotos.data(url)
+            let bytes = try await HikingImagePipeline.shared.bytes(HikingImagePipeline.external(url, publicPhoto: true))
             let sight = destination.guide?.sights.first { $0.photoUrl == url.absoluteString }
             return try await files.image(data: bytes, title: sight?.name ?? destination.name)
         }

@@ -161,6 +161,7 @@ const hikingEntries = [
 const menus = computed(() => {
   const business = hikingEntries.filter((entry) => entry.permissions.some((code) => auth.hasPermission(code)))
     .map((entry) => ({ ...entry, children: [] }));
+  if (auth.user?.is_superuser) business.push({ path:'/cache-events', name:'公开资源刷新', permissions:[], children:[] });
   const retired = new Set(['/dashboard', '/map-chat', '/conversations']);
   const existing = (auth.user?.is_superuser ? systemMenus : auth.menus).filter((item) => !retired.has(item.path));
   const system = existing.filter((item) => ['/tasks', '/audit', '/rbac'].includes(item.path));

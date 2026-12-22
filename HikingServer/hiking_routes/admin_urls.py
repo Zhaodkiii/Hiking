@@ -5,8 +5,10 @@ from .admin_catalog import AdminRouteCatalog, AdminRouteVersionDetail, AdminRout
 from .publication_views import AdminWithdrawRoute
 
 from .community import CommunityAdmin
+from .catalog_operations import CatalogOperations
 
 urlpatterns = [
+    path("hiking/cache-events/", CatalogOperations.as_view()),
     path("destinations/boundary-search/", v.AdminBoundarySearch.as_view()),
     path("community/<str:section>/", CommunityAdmin.as_view()),
     path("community/<str:section>/<int:pk>/", CommunityAdmin.as_view()),

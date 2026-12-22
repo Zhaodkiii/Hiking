@@ -3,11 +3,13 @@ from django.urls import path
 from . import views as v
 from . import profiles
 from . import publication_views as s4
+from .catalog_changes import PublicChanges
 from .weather import DestinationForecast
 
 from .community import Report, Recommendations
 
 urlpatterns = [
+    path("resource-changes/", PublicChanges.as_view()),
     path("reports/", Report.as_view()),
     path("creators/recommended/", Recommendations.as_view()),
     path("me/profile/", profiles.MyProfile.as_view()),

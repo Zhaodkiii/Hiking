@@ -17,6 +17,11 @@ location = /hiking/ws/v1/hiking/map-chat/ {
 }
 
 location ^~ /hiking/api/admin/v1/map-chat/ {
+    # HK-31: keep authenticated bytes and query strings off shared storage.
+    proxy_cache off;
+    access_log off;
+    proxy_set_header If-None-Match $http_if_none_match;
+    proxy_set_header If-Match $http_if_match;
     proxy_pass http://127.0.0.1:28286/api/admin/v1/map-chat/;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;

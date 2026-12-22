@@ -74,9 +74,8 @@ struct HikingReviewPhotosView: View {
         return VStack(spacing: 2) {
             ZStack(alignment: .topTrailing) {
                 Group {
-                    if let url = session.photoURL(id, for: record, thumbnail: true),
-                       let image = UIImage(contentsOfFile: url.path) {
-                        Image(uiImage: image).resizable().scaledToFill()
+                    if let url = session.photoURL(id, for: record, thumbnail: true) {
+                        HikingWaypointThumbnail(url: url)
                     } else {
                         Image(systemName: "photo.badge.exclamationmark").frame(maxWidth: .infinity, maxHeight: .infinity)
                     }

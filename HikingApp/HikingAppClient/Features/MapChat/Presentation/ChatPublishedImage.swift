@@ -6,13 +6,6 @@ extension EnvironmentValues {
     @Entry var chatImageSharing: ChatPublicShare? = nil
 }
 
-private nonisolated final class ChatReadDelegate: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 enum ChatPublishedImage {
     nonisolated static func permits(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased(), host.hasSuffix(".aliyuncs.com"),
@@ -23,31 +16,26 @@ enum ChatPublishedImage {
 
     static func load(_ variant: String, id: String, runtime: ChatRuntime) async throws -> Data {
         let epoch = runtime.generation
-        let room = runtime.activeRoom?.id
-        guard room != nil, ["thumb", "display"].contains(variant) else { throw ChatFailure.stale }
-        guard let room else { throw ChatFailure.stale }
-        let key = [room,variant,id].joined(separator: "/")
+        guard let active = runtime.activeRoom, ["thumb", "display"].contains(variant) else { throw ChatFailure.stale }
+        let room = active.id
+        let key = [room, String(active.visibilityRevision), variant, id].joined(separator: "/")
         let data = try await runtime.mediaData(key: key) {
             try await download(variant, id: id, runtime: runtime, room: room, epoch: epoch)
         }
         try Task.checkCancellation()
-        guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
+        guard epoch == runtime.generation, room == runtime.activeRoom?.id,
+              active.visibilityRevision == runtime.activeRoom?.visibilityRevision else { throw ChatFailure.stale }
         return data
     }
 
     private static func download(_ variant: String, id: String, runtime: ChatRuntime, room: String, epoch: UUID) async throws -> Data {
-        let message = runtime.messages.first { $0.media?.id == id }
+        guard let active = runtime.activeRoom, active.id == room else { throw ChatFailure.stale }
+        let message = runtime.messages.first { $0.roomId == room && $0.media?.id == id }
         let cacheable = message != nil && (runtime.activeRoom?.peer?.foldMedia != true || message?.mine == true)
         if cacheable, let hit = try? await runtime.store().media(id, variant: variant, room: room) {
+            if (try? await HikingImageDecoder.shared.validate(hit)) != nil { return hit }
             try Task.checkCancellation()
-            return hit
         }
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCredentialStorage = nil
-        config.httpCookieStorage = nil
-        config.urlCache = nil
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
         for attempt in 0...1 {
             try Task.checkCancellation()
             guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
@@ -61,16 +49,23 @@ enum ChatPublishedImage {
             guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
             guard link.available, link.mediaId == id, link.variant == variant,
                   let raw = link.url, let url = URL(string: raw), permits(url) else { throw ChatFailure.permission }
-            let (bytes, response) = try await session.data(from: url, delegate: ChatReadDelegate())
+            let response = try await HikingImageTransfer.get(URLRequest(url: url, timeoutInterval: 20), limit: 8_388_608)
+            let bytes = response.bytes
             try Task.checkCancellation()
             guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
-            let status = (response as? HTTPURLResponse)?.statusCode
+            let status = response.http.statusCode
             if status == 401 || status == 403 {
                 if attempt == 0 { continue }
                 throw ChatFailure.permission
             }
             guard status == 200, bytes.count <= 8_388_608 else { throw ChatFailure.image }
-            if cacheable, let message, runtime.messages.contains(where: { $0.id == message.id && $0.media?.id == id }) {
+            _ = try await HikingImageDecoder.shared.validate(bytes, mime: response.http.mimeType)
+            try Task.checkCancellation()
+            guard runtime.generation == epoch, runtime.activeRoom?.id == room,
+                  runtime.activeRoom?.visibilityRevision == active.visibilityRevision else { throw ChatFailure.stale }
+            let control = response.http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
+            if cacheable, !control.contains("no-store"), !control.contains("no-cache"),
+               let message, runtime.messages.contains(where: { $0.id == message.id && $0.media?.id == id }) {
                 try? await runtime.store().saveMedia(bytes, link: link, room: room, messageID: message.id)
             }
             return bytes
@@ -86,15 +81,23 @@ struct ChatImage: View {
     var compact = false
     @Environment(\.chatImageSession) private var session
     @Environment(ChatRuntime.self) private var runtime
-    @State private var expanded = false
+    private var displayScope: String {
+        [runtime.generation.uuidString, runtime.activeRoom?.id ?? "",
+         String(runtime.activeRoom?.visibilityRevision ?? -1), attachment.id].joined(separator: "/")
+    }
+    @State private var revealedID: String?
+    @State private var shownID: String?
+    @State private var openedRoom: String?
+    @State private var openedVisibility: Int?
+    @State private var openedArchive: Int?
     @State private var failed = false
     @State private var image: UIImage?
     @State private var attempt = 0
     @State private var showPreview = false
 
     var body: some View {
-        if hiddenInitially && !expanded {
-            Button("查看陌生人图片", systemImage: "eye.slash") { expanded = true }
+        if hiddenInitially && revealedID != displayScope {
+            Button("查看陌生人图片", systemImage: "eye.slash") { revealedID = displayScope }
         } else {
             Group {
                 if compact {
@@ -108,26 +111,35 @@ struct ChatImage: View {
             }
             .clipShape(.rect(cornerRadius: compact ? 9 : 12))
             .contentShape(.rect(cornerRadius: compact ? 9 : 12))
-            .task(id: attempt) {
-                guard image == nil else { return }
+            .task(id: "\(displayScope)-\(attempt)") {
+                let scope = displayScope
+                guard image == nil || shownID != scope else { return }
                 failed = false
                 do {
                     let data = try await ChatPublishedImage.load("thumb", id: attachment.id, runtime: runtime)
-                    guard let thumbnail = UIImage(data: data) else { throw ChatFailure.image }
+                    guard let thumbnail = await HikingImageDecoder.shared.image(data, pixels: compact ? 320 : 640)
+                    else { throw ChatFailure.image }
+                    try Task.checkCancellation()
+                    guard scope == displayScope else { return }
                     image = thumbnail
+                    shownID = scope
                 }
                 catch { failed = !Task.isCancelled }
             }
             .imagePreviewPresentation(isPresented: $showPreview, onDismiss: { session?.viewingImage = false }) {
-                ChatPhotoPreview(attachment: attachment, message: message)
+                ChatPhotoPreview(attachment: attachment, message: message, room: openedRoom,
+                                 visibility: openedVisibility, archive: openedArchive, thumbnail: image)
             }
         }
     }
 
     private var thumbnail: some View {
         ChatConversationPalette.canvas.overlay {
-            if let image {
+            if let image, shownID == displayScope {
                 Button {
+                    openedRoom = runtime.activeRoom?.id
+                    openedVisibility = runtime.activeRoom?.visibilityRevision
+                    openedArchive = runtime.archiveRevision
                     session?.viewingImage = true
                     showPreview = true
                 } label: {
@@ -153,6 +165,10 @@ struct ChatImage: View {
 private struct ChatPhotoPreview: View {
     let attachment: ChatAttachment
     let message: ChatMessage?
+    let room: String?
+    let visibility: Int?
+    let archive: Int?
+    let thumbnail: UIImage?
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatImageRecording) private var recording
@@ -160,7 +176,8 @@ private struct ChatPhotoPreview: View {
     @State private var unavailable = false
 
     private var valid: Bool {
-        guard let message else { return true }
+        guard let active = runtime.activeRoom, active.id == room, active.visibilityRevision == visibility else { return false }
+        guard let message else { return runtime.archiveRevision == archive }
         return runtime.activeRoom?.id == message.roomId && runtime.messages.contains {
             $0.id == message.id && $0.media?.id == attachment.id && $0.kind != "withdrawn" && $0.kind != "revoked"
         }
@@ -173,7 +190,7 @@ private struct ChatPhotoPreview: View {
                 ContentUnavailableView("图片已不可用", systemImage: "photo.badge.exclamationmark")
                 Button("完成") { dismiss() }
             } else {
-                UnifiedFilePreview(count: 1) { _, files in
+                UnifiedFilePreview(count: 1, placeholder: { _ in valid ? thumbnail : nil }) { _, files in
                     do {
                         let bytes = try await ChatPublishedImage.load("display", id: attachment.id, runtime: runtime)
                         try Task.checkCancellation()

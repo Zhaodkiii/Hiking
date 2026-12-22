@@ -839,10 +839,9 @@ struct ChatRoomDetails: View {
 
     private var cover: some View {
         Color.clear.overlay {
-            AsyncImage(url: thread?.coverUrl.flatMap(URL.init(string:))) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
+            ZStack {
                 Image("TrailSky").resizable().scaledToFill()
+                AvatarPhoto(url: thread?.coverUrl)
             }
         }.clipped()
     }

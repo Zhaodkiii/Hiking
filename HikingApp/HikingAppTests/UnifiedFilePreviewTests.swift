@@ -102,3 +102,50 @@ nonisolated final class UnifiedFilePreviewTests: XCTestCase {
         XCTAssertEqual(pages, [1])
     }
 }
+
+extension UnifiedFilePreviewTests {
+    @MainActor func testT046TwoViewersSurviveClearWithoutChangingOriginal() async throws {
+        let source = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:source) }
+        let original = png
+        try original.write(to:source)
+        let before = try source.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate
+        var a: PreviewImageFiles? = PreviewImageFiles()
+        var b: PreviewImageFiles? = PreviewImageFiles()
+        let first = try await a!.image(at:source,title:"a")
+        let second = try await b!.image(at:source,title:"b")
+        a = nil
+        XCTAssertFalse(first.isLocalFileAvailable)
+        NotificationCenter.default.post(name:.hikingCacheDidClear,object:nil)
+        XCTAssertEqual(try Data(contentsOf:second.fileURL),original)
+        b = nil
+        XCTAssertFalse(second.isLocalFileAvailable)
+        XCTAssertEqual(try Data(contentsOf:source),original)
+        XCTAssertEqual(try source.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,before)
+    }
+
+    @MainActor func testT042T048RecoveryOnlyReloadsSeventhItemInBothModes() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [ImagePreviewStyle.quickLook, .secondCamera] {
+            let window = UIWindow(windowScene:scene)
+            defer { window.isHidden = true; window.rootViewController = nil }
+            let data = png
+            var pages: [Int] = []
+            let preview = UnifiedFilePreview(count:12,startIndex:6,style:style) { index, files in
+                pages.append(index)
+                return try await files.image(data:data,title:"item",isThumbnail:pages.count == 1)
+            }
+            window.rootViewController = UIHostingController(rootView:preview)
+            window.isHidden = false
+            for _ in 0..<60 where pages.isEmpty { try await Task.sleep(for:.milliseconds(40)) }
+            try await Task.sleep(for:.milliseconds(350))
+            XCTAssertEqual(pages,[6])
+            NotificationCenter.default.post(name:.hikingPreviewNetworkRestored,object:nil)
+            for _ in 0..<60 where pages.count < 2 { try await Task.sleep(for:.milliseconds(40)) }
+            try await Task.sleep(for:.milliseconds(200))
+            NotificationCenter.default.post(name:.hikingPreviewNetworkRestored,object:nil)
+            try await Task.sleep(for:.milliseconds(120))
+            XCTAssertEqual(pages,[6,6])
+        }
+    }
+}

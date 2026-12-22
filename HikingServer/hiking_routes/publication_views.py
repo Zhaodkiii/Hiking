@@ -220,12 +220,13 @@ class Favorites(PrivateJSONView):
 
 
 class OfflineManifest(PublicJSONView):
+    requires_catalog_authority = True
     def get(self, request, route_id, version_no):
         version = publication_files.version_for_download(route_id, version_no)
         asset = publication_files.get_manifest_file(version)
         # Recheck visibility after generating the offline package.
         publication_files.version_for_download(route_id, version_no)
-        signed = publication_files.sign_file(asset)
+        signed = publication_files.sign_file(asset, version)
         signed["manifest_file_id"] = signed.pop("file_id")
         return success_response({**signed, "version_id": str(version.uuid)})
 
@@ -236,6 +237,7 @@ class OfflineManifest(PublicJSONView):
 
 
 class VersionFileLinks(PublicJSONView):
+    requires_catalog_authority = True
     def post(self, request, version_id):
         values = validated(VersionFileLinksInput, request.data)
         version = get_object_or_404(publication_files.visible_versions(), uuid=version_id)

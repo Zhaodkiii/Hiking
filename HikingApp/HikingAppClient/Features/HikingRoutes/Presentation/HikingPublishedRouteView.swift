@@ -27,6 +27,12 @@ struct HikingPublishedRouteView: View {
     private let pageBackground = Color(uiColor: .systemBackground)
 
     private var route: HikingPublishedRoute { version ?? initial }
+    private var blocked: Bool {
+        guard let id = UUID(uuidString: initial.id), let versionID = UUID(uuidString: initial.versionId) else { return false }
+        return HikingRouteAccess.isBlocked(routeID: id, server: api.baseURL) ||
+               HikingRouteAccess.isBlocked(versionID: versionID, server: api.baseURL)
+    }
+
     private var downloaded: HikingDownloadedRoute? { offline.downloaded(route, server: api.baseURL) }
 
     private var selectableRoute: HikingPublishedRoute? {
@@ -45,17 +51,17 @@ struct HikingPublishedRouteView: View {
             let compact = offsets[.overview].map { scroll.top >= $0 - navigationBottom } ?? false
 
             Group {
-                if unavailable {
+                if unavailable || blocked {
                     unavailablePage
                 } else {
                     detailPage(navigationBottom: navigationBottom)
                 }
             }
-            .navigationTitle(unavailable ? "线路详情" : (compact ? route.title : ""))
+            .navigationTitle(unavailable || blocked ? "线路详情" : (compact ? route.title : ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackgroundVisibility(unavailable || compact ? .visible : .hidden, for: .navigationBar)
             .toolbar {
-                if !unavailable {
+                if !unavailable && !blocked {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         HikingRouteFavoriteButton(api: api, routeID: route.id)
                             .id(RouteFavoriteScope(server: api.baseURL, account: api.accountID, route: route.id))
@@ -71,6 +77,12 @@ struct HikingPublishedRouteView: View {
         .tint(HikingDiscoveryStyle.forest)
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: initial.versionId) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { note in
+            guard let id = note.object as? UUID,
+                  id == UUID(uuidString: initial.id) || id == UUID(uuidString: initial.versionId) else { return }
+            version = nil
+            unavailable = true
+        }
         .onAppear(perform: refreshBaseMapStatus)
         .onChange(of: downloaded?.directory) { refreshBaseMapStatus() }
     }
@@ -417,12 +429,18 @@ struct HikingPublishedRouteView: View {
     }
 
     private func load() async {
+        guard !blocked else { unavailable = true; return }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {
             var cacheDate: Date?
-            let loaded = try await api.routeVersion(initial.versionId) { cacheDate = $0 }
+            let loaded = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
+                guard !blocked, let cached = snapshot as? HikingPublishedRoute, cached.versionId == initial.versionId else { return }
+                version = cached
+                cachedVersion = date
+            }) { try await api.routeVersion(initial.versionId) { cacheDate = $0 } }
+            guard !blocked else { unavailable = true; return }
             try Task.checkCancellation()
             version = loaded
             cachedVersion = cacheDate
@@ -431,7 +449,7 @@ struct HikingPublishedRouteView: View {
         } catch {
             guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
-            if case DestinationAPIError.http(404, _) = error { unavailable = true }
+            if case DestinationAPIError.http(let code, _) = error, [401,403,404,410].contains(code) { version = nil; unavailable = true }
         }
     }
 }

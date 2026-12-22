@@ -45,3 +45,12 @@ def clean_deleted_activity_media():
     from hiking_records.tasks import audit_stale_uploads
     audit_stale_uploads()
     collect_unreferenced_photos()
+
+
+@shared_task(ignore_result=True)
+def deliver_catalog_changes():
+    from django.conf import settings
+    if settings.HIKING_CHANGE_CONSUMERS:
+        from .catalog_operations import drain_deliveries
+        return drain_deliveries(limit=100)
+    return 0

@@ -5,7 +5,6 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from common.http_cache import build_etag, normalize_etag
 from common.response import error_response, success_response
 from file_manager.business_access import user_can_access_business, user_can_access_file
 from file_manager.business_relations import bind_file_to_business, files_for_business
@@ -25,7 +24,7 @@ class ManagedFileListView(APIView):
     """文件列表查询接口。支持业务维度过滤与 ETag 缓存。"""
 
     permission_classes = [IsAuthenticated]
-    etag_max_age = 120
+    cache_projection = "files"
 
     def get(self, request):
         start_time = time.perf_counter()
@@ -54,22 +53,6 @@ class ManagedFileListView(APIView):
         if is_public is not None:
             queryset = queryset.filter(is_public=self._to_bool(is_public))
 
-        etag = build_etag(
-            {
-                "path": request.path,
-                "query": request.query_params.dict(),
-                "user_id": request.user.id,
-                "records": list(queryset.values_list("id", "updated_at")),
-            }
-        )
-        incoming = normalize_etag(request.headers.get("If-None-Match"))
-        if incoming and incoming == normalize_etag(etag):
-            duration_ms = int((time.perf_counter() - start_time) * 1000)
-            logger.info("文件列表命中ETag缓存", extra={"user_id": request.user.id, "duration_ms": duration_ms})
-            response = success_response(None, msg="not_modified", code=0, status_code=status.HTTP_304_NOT_MODIFIED)
-            response.content = b""
-            return response
-
         serializer = ManagedFileRecordSerializer(
             queryset,
             many=True,
@@ -80,10 +63,7 @@ class ManagedFileListView(APIView):
             "文件列表查询成功",
             extra={"user_id": request.user.id, "record_count": len(serializer.data), "duration_ms": duration_ms},
         )
-        response = success_response(serializer.data, msg="success", code=0, status_code=status.HTTP_200_OK)
-        response["ETag"] = etag
-        response["Cache-Control"] = f"private, max-age={self.etag_max_age}"
-        return response
+        return success_response(serializer.data, msg="success", code=0, status_code=status.HTTP_200_OK)
 
     def _to_bool(self, value):
         if isinstance(value, bool):

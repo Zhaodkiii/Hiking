@@ -341,6 +341,17 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
             }
         }
         XCTAssertEqual(tile, bytes)
+        let inside = CLLocationCoordinate2D(latitude: 78, longitude: -150)
+        let another = CLLocationCoordinate2D(latitude: 77, longitude: -151)
+        let outside = CLLocationCoordinate2D(latitude: 77, longitude: -50)
+        let full = await tiles.coverage(of: [[inside, another]])
+        let partial = await tiles.coverage(of: [[inside, outside]])
+        let missing = await tiles.coverage(of: [[outside, outside]])
+        let unknown = await tiles.coverage(of: [])
+        XCTAssertEqual(full, .full)
+        XCTAssertEqual(partial, .partial)
+        XCTAssertEqual(missing, .missing)
+        XCTAssertEqual(unknown, .unknown)
         let saved = try Data(contentsOf: target)
         try Data("invalid".utf8).write(to: source)
         do {
@@ -348,6 +359,64 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
             XCTFail("Invalid MBTiles replaced the working archive")
         } catch {
             XCTAssertEqual(try Data(contentsOf: target), saved)
+        }
+    }
+}
+
+extension HikingMapIntegrationTests {
+    @MainActor func testExplicitXYZAndTMSRoundTripAfterMapCacheClear() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        let cache = HikingCache(root: root.appendingPathComponent("cache"))
+        let key = HikingCacheKey(.tile, scope: "public", parts: ["example", "2/0/0"])
+        await cache.store(Data([1]), for: key, generation: 0)
+        let inside = CLLocationCoordinate2D(latitude: 78, longitude: -150)
+        let outside = CLLocationCoordinate2D(latitude: 77, longitude: -50)
+        let target = root.appendingPathComponent("basemap.mbtiles")
+        for scheme in ["tms", "xyz"] {
+            let source = root.appendingPathComponent(scheme + ".mbtiles")
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let data = UIGraphicsImageRenderer(size: .init(width: 256, height: 256), format: format).pngData { ctx in
+                (scheme == "xyz" ? UIColor.green : UIColor.blue).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+            }
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(source.path, &db), SQLITE_OK)
+            let sql = """
+            CREATE TABLE tiles(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
+            CREATE TABLE metadata(name TEXT, value TEXT);
+            INSERT INTO metadata VALUES ('scheme','\(scheme)');
+            """
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+            for zoom in 1...2 {
+                var stmt: OpaquePointer?
+                let row = scheme == "xyz" ? 0 : (1 << zoom) - 1
+                XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO tiles VALUES (\(zoom),0,\(row),?)", -1, &stmt, nil), SQLITE_OK)
+                data.withUnsafeBytes { bytes in
+                    XCTAssertEqual(sqlite3_bind_blob(stmt, 1, bytes.baseAddress, Int32(bytes.count), nil), SQLITE_OK)
+                    XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+                    sqlite3_finalize(stmt)
+                }
+            }
+            sqlite3_close(db)
+            _ = try await HikingRasterTiles.install(from: source, destination: target)
+            try await cache.clear(.tile)
+            let restored = try HikingRasterTiles.inspect(target)
+            XCTAssertEqual(restored.scheme.rawValue, scheme)
+            let overlay = try HikingRasterOverlay(tiles: restored)
+            for zoom in 1...2 {
+                let tile: Data? = await withCheckedContinuation { continuation in
+                    overlay.loadTile(at: MKTileOverlayPath(x: 0, y: 0, z: zoom, contentScaleFactor: 1)) { bytes, _ in
+                        continuation.resume(returning: bytes)
+                    }
+                }
+                XCTAssertEqual(tile, data)
+            }
+            let coverage = await restored.coverage(of: [[inside, outside]])
+            XCTAssertEqual(coverage, .partial)
         }
     }
 }

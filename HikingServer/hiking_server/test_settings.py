@@ -32,3 +32,6 @@ PUSH_ENVIRONMENT = "sandbox"
 PUSH_EXTERNAL_ENABLED = False
 APNS_TOPIC = "cn.zhaodk.DreamHua"
 APNS_USE_SANDBOX = True
+
+# Explicit opt-in for isolated contract tests and loopback fixtures.
+HIKING_CACHE_PROJECTIONS = frozenset({"regions", "destinations", "routes", "detail", "search", "files"})

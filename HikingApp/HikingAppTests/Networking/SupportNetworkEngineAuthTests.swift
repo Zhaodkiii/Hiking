@@ -2,6 +2,43 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class SupportNetworkEngineAuthTests: XCTestCase {
+    nonisolated private final class LogProbe: Logger, @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines = [String]()
+        var output: [String] { lock.withLock { lines } }
+        func info(_ message: String, module: LogModule) { lock.withLock { lines.append(message) } }
+        func debug(_ message: String, module: LogModule) { info(message, module: module) }
+        func verbose(_ message: String, module: LogModule) { info(message, module: module) }
+        func warning(_ message: String, module: LogModule) { info(message, module: module) }
+        func error(_ message: String, module: LogModule) { info(message, module: module) }
+    }
+
+    @MainActor func testT072SuppressesUnknownPathsHeadersQueriesAndBodies() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [URLProtocolStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); URLProtocolStub.reset() }
+        let log = LogProbe()
+        let transport = URLSessionNetworkTransport(session: session, logger: log)
+        URLProtocolStub.requestHandler = { _ in
+            StubHTTPResponse(statusCode: 403, headers: ["ETag": "marker-response"],
+                             body: Data("marker-content".utf8))
+        }
+        for path in ["search", "nearby", "map-chat", "custom-cdn"] {
+            var request = URLRequest(url: URL(string: "https://example.invalid/\(path)/marker-image?q=marker-place&lat=32.123456&Signature=marker-sign")!)
+            request.httpMethod = "POST"
+            request.httpBody = Data("marker-body".utf8)
+            request.setValue("marker-id", forHTTPHeaderField: "X-Request-ID")
+            request.setValue("marker-condition", forHTTPHeaderField: "If-None-Match")
+            let result = try await transport.send(request)
+            XCTAssertEqual(result.data, Data("marker-content".utf8))
+        }
+        let lines = log.output
+        XCTAssertEqual(lines.count, 8)
+        XCTAssertEqual(lines.filter { $0.contains("status=403") }.count, 4)
+        XCTAssertFalse(lines.contains { $0.contains("marker") || $0.contains("32.123456") || $0.contains("?") })
+    }
+
     nonisolated private struct StubHTTPResponse {
         var statusCode: Int
         var headers: [String: String]

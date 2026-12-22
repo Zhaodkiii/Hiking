@@ -3,6 +3,7 @@ import SwiftUI
 struct HikingDestinationTravel: View {
     let destination: HikingDestination
     let api: DestinationAPI
+    @Environment(\.scenePhase) private var phase
     @State private var forecast: [HikingForecastDay] = []
     @State private var expanded = false
     @State private var failed = false
@@ -73,8 +74,10 @@ struct HikingDestinationTravel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(20)
-        .task(id: "\(destination.id)-\(destination.forecastAvailable == true)-\(attempt)") {
-            guard destination.forecastAvailable == true else { return }
+        .onDisappear { forecast = [] }
+        .task(id: "\(phase)-\(destination.id)-\(destination.forecastAvailable == true)-\(attempt)") {
+            forecast = []
+            guard phase == .active, destination.forecastAvailable == true else { return }
             failed = false
             let days = try? await api.forecast(destination.id)
             guard !Task.isCancelled else { return }

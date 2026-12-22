@@ -171,6 +171,13 @@ struct SupportMainCoordinatorView: View {
     }
 
     var body: some View {
+        sessionRoot
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                Task { await HikingCache.shared.memoryWarning() }
+            }
+    }
+
+    private var primaryStack: some View {
         // The tab bar belongs to the root screen and moves with it on every push.
         NavigationStack(path: $path) {
             Group {
@@ -222,7 +229,7 @@ struct SupportMainCoordinatorView: View {
                 .navigationDestination(for: AccountRoute.self) { route in
                     switch route {
                     case .settings:
-                        SettingsView(session: session,
+                        SettingsView(session: session, api: destinationAPI, pendingCount: hikingCloud.pendingCount,
                                      onAccountEntryTap: handleAccountEntryTap,
                                      retryManagementPermissions: failedPermissionAccountID != nil && failedPermissionAccountID == session?.accountID
                                          ? { permissionRetry += 1 } : nil)
@@ -409,6 +416,9 @@ struct SupportMainCoordinatorView: View {
             }
         }
         .onChange(of: session?.accountID) { old, _ in
+            HikingDiscoveryReader.shared.reset()
+            HikingStorageManager.shared.stop()
+            NotificationCenter.default.post(name: .hikingCacheDidClear, object: nil)
             failedPermissionAccountID = nil
             adminAccountID = nil
             adminCapabilities = []
@@ -439,33 +449,33 @@ struct SupportMainCoordinatorView: View {
             guard !Task.isCancelled, canPresentRecovery, recordingSession.consumeLaunchRecovery() else { return }
             showsRecording = true
         }
+    }
+
+    private var sessionRoot: some View {
+        primaryStack
+        .onChange(of: isOffline) { wasOffline, offline in
+            guard wasOffline, !offline, scenePhase == .active else { return }
+            NotificationCenter.default.post(name: .hikingPreviewNetworkRestored, object: nil)
+        }
+        .onChange(of: recordingSession.phase) { _, phase in
+            if phase != .ready { HikingImagePipeline.shared.stopPrefetch() }
+        }
         .task(id: activityOwner) {
-            guard identityReady, !Task.isCancelled else { return }
-            let context = cloudOwner.flatMap(dependencies.makeHikingOSSContext)
-            hikingCloud.resumePublication = { [weak cloud = hikingCloud, weak recording = recordingSession, api = destinationAPI] in
-                guard let cloud, let recording else { return }
-                await HikingPublicationCoordinator.shared.resumeAfterTransfer(api: api, cloud: cloud, session: recording)
-            }
-            hikingCloud.bind(context, recording: recordingSession, offlineOwner: context == nil ? formalOwner : nil)
-            boundOwner = activityOwner
-            let files = HikingGPXFiles.library(owner: formalOwner)
-            recordingSession.historyImportIssues = []
-            do {
-                let entries = try await files.historyCandidates()
-                try Task.checkCancellation()
-                if let pending = try recordingSession.store?.remainingImports(entries), !pending.isEmpty {
-                    let issues = await recordingSession.addHistory(pending, files: files)
-                    if !Task.isCancelled { recordingSession.historyImportIssues = issues }
-                }
-            } catch {
-                if !Task.isCancelled { recordingSession.historyImportIssues = [error.localizedDescription] }
-            }
+            await bindRecordingOwner()
         }
         .task {
             hikingNetwork.start()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             Task { await dependencies.sessionStore.restoreIfNeeded() }
+        }
+        .task(id: LaunchWake(phase: scenePhase, reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)) {
+            guard scenePhase == .active, hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied,
+                  HikingCacheConfiguration.enabled else { return }
+            repeat {
+                await HikingCatalogSync.shared.refresh(api: destinationAPI)
+                do { try await Task.sleep(for: .seconds(Int.random(in: 90...150))) } catch { return }
+            } while !Task.isCancelled
         }
         .task(id: LaunchWake(phase: scenePhase, reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)) {
             if scenePhase == .background {
@@ -528,6 +538,30 @@ struct SupportMainCoordinatorView: View {
                 showsDeviceAccountUpgradeSheet = false
                 openPlanAfterSigningIn()
             }
+        }
+    }
+
+    private func bindRecordingOwner() async {
+        HikingImagePipeline.shared.isRecording = { [weak recordingSession] in recordingSession?.phase != .ready }
+        guard identityReady, !Task.isCancelled else { return }
+        let context = cloudOwner.flatMap(dependencies.makeHikingOSSContext)
+        hikingCloud.resumePublication = { [weak cloud = hikingCloud, weak recording = recordingSession, api = destinationAPI] in
+            guard let cloud, let recording else { return }
+            await HikingPublicationCoordinator.shared.resumeAfterTransfer(api: api, cloud: cloud, session: recording)
+        }
+        hikingCloud.bind(context, recording: recordingSession, offlineOwner: context == nil ? formalOwner : nil)
+        boundOwner = activityOwner
+        let files = HikingGPXFiles.library(owner: formalOwner)
+        recordingSession.historyImportIssues = []
+        do {
+            let entries = try await files.historyCandidates()
+            try Task.checkCancellation()
+            if let pending = try recordingSession.store?.remainingImports(entries), !pending.isEmpty {
+                let issues = await recordingSession.addHistory(pending, files: files)
+                if !Task.isCancelled { recordingSession.historyImportIssues = issues }
+            }
+        } catch {
+            if !Task.isCancelled { recordingSession.historyImportIssues = [error.localizedDescription] }
         }
     }
 

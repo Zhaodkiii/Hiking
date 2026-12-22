@@ -12,17 +12,13 @@ from file_manager.models import ManagedFile
 
 from .models import HikingActivity, HikingUploadSession
 from .photo_assets import schedule_photo
-from .serializers import PHOTO_EXTENSIONS
-from .storage import remove_staging, verify_and_promote
+from .storage import original_key, remove_staging, verify_and_promote
 
 
 def _file_keys(owner, activity, purpose, mime_type, upload_id, file_id, client_file_uuid):
     prefix = f"hiking/{settings.HIKING_OSS_ENV}"
-    root = f"{prefix}/private/activities/{activity.uuid}"
     staging = f"{prefix}/uploads/{owner.pk}/{upload_id}/{file_id}/source"
-    if purpose == HikingUploadSession.Purpose.TRACK:
-        return staging, f"{root}/snapshots/{client_file_uuid}/track.json.gz"
-    return staging, f"{root}/photos/{file_id}/original.{PHOTO_EXTENSIONS[mime_type]}"
+    return staging, original_key(activity.uuid, purpose, mime_type, file_id, client_file_uuid)
 
 
 @transaction.atomic

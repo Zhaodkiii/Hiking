@@ -82,9 +82,11 @@ extension DestinationAPI {
 
     func publishGPX(_ submission: HikingRoutePublicationDraft.Submission) async throws -> HikingPublishedRoute {
         struct Request: Encodable { let previewId: UUID }
-        return try await send("route-publications/", method: "POST",
+        let route: HikingPublishedRoute = try await send("route-publications/", method: "POST",
                               body: Request(previewId: submission.previewID), authenticated: true,
                               key: submission.key.uuidString, timeout: 120)
+        await HikingCatalogSync.shared.published()
+        return route
     }
 
     func withdrawPublishedRoute(_ route: HikingRoutePublicationDraft.Published, key: UUID) async throws {
@@ -93,6 +95,9 @@ extension DestinationAPI {
             "routes/\(route.routeID)/withdraw/", method: "POST", body: Request(expectedVersionId: route.versionID),
             authenticated: true, key: key.uuidString, noContent: PublicationEmpty()
         )
+        if let id = UUID(uuidString: route.routeID) {
+            await HikingCatalogSync.shared.withdrawn(id, server: baseURL)
+        }
     }
 }
 

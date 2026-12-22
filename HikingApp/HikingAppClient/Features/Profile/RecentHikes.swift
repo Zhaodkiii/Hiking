@@ -73,10 +73,8 @@ private struct RecentHikeCard: View {
                             ForEach(photos, id: \.self) { url in
                                 NavigationLink { destination } label: {
                                     GeometryReader { proxy in
-                                        AsyncImage(url: url) { phase in
-                                            if let image = phase.image { image.resizable().scaledToFill() }
-                                            else { map }
-                                        }.frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                                        HikingWaypointThumbnail(url: url, pixels: 1280)
+                                            .frame(width: proxy.size.width, height: proxy.size.height).clipped()
                                     }
                                 }
                             }

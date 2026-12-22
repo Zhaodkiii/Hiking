@@ -6,6 +6,7 @@ nonisolated struct FilePreviewInput: Identifiable, Equatable, Sendable {
     let id: UUID
     let fileURL: URL
     let displayName: String?
+    let isThumbnail: Bool
     let mimeType: String?
     let utTypeIdentifier: String?
 
@@ -13,12 +14,14 @@ nonisolated struct FilePreviewInput: Identifiable, Equatable, Sendable {
         id: UUID = UUID(),
         fileURL: URL,
         displayName: String? = nil,
+        isThumbnail: Bool = false,
         mimeType: String? = nil,
         utTypeIdentifier: String? = nil
     ) {
         self.id = id
         self.fileURL = fileURL
         self.displayName = displayName
+        self.isThumbnail = isThumbnail
         self.mimeType = mimeType
         self.utTypeIdentifier = utTypeIdentifier
     }

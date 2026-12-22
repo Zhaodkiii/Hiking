@@ -1,0 +1,43 @@
+﻿用例,状态,实测与证据,剩余条件
+T001,部分通过,testT001T013ChangingRegionIgnoresOldResults 和首页本地目的地独立读取。已有条目在刷新失败时仍可见，推荐失败有原位重试。,需真机冷启动登录、进入记录并返回的点击和录屏验证。
+T002,部分通过,testIsolatedDjangoReader 核验新鲜期间不重复访问。testConcurrentPreviewAndThumbnailDownloadOnceAndReuseDisk 验证图片复用。,需同一真实列表第 38 条往返 20 次，记录滚动偏移和白闪。
+T003,通过,testT003T016T031TimeBoundariesRollbackAndAge 注入时钟，299 秒新鲜、300 秒标时、86400 秒离线拒绝，清内存后不续期。,无
+T004,部分通过,testT004FiveSecondRefreshRetainsOldContent 实际等待五秒，旧内容和时间先交付，再回传 v2。,还需线路详情实际布局、滚动位置与导航切换复测。
+T005,部分通过,testPositionExpirationAndSelfFilter 覆盖位置过期。预报改为离开页面或失去前台时清空，恢复后重新请求。,未执行真实飞行模式重启后的天气和位置联测。
+T006,部分通过,Django test_public_workflow_privacy_final_seat_confirm_and_cancel 验证最后名额争抢。模拟器 testCreateApplyApproveAndRecordWithPinnedVersion 联调两个本地账号，报名、审核、集合点隔离、计划关联记录重开和取消通过。,需两个隔离账号断网报名与重新联网后的客户端提示。
+T010,阻塞,未招募用户。没有以自动化替代可用性研究。,需两轮独立参与者、任务记录与复测。
+T011,部分通过,testStorageScreenNormalAndAccessibility 和两种预览的界面测试已运行，调整了缩略图状态在大字号时的排布。,小屏最大字号、VoiceOver、减弱动态效果仍需人工交互。
+T013,部分通过,testT001T013ChangingRegionIgnoresOldResults 模拟手选地区、旧响应迟到、空结果、失败与历史保留。,需模拟拒绝定位后完整地区选择及快速返回。
+T014,部分通过,testAccountSwitchRejectsStaleBinding、testLogoutIgnoresInFlightHistory 和 testColdCacheCannotReplaceSystemBadgeOrClearChatCards 验证会话边界。,切换时私聊图首帧及重启旧通知实机联测。
+T015,部分通过,testPolicyBoundaries、test_sensitive_bypass_and_switch 和 testResponseLimitsAndPrivateContentNeverReused 验证白名单及私图旁路。,整组请求两遍并检查网络日志和崩溃附件尚缺。
+T016,部分通过,testT003T016T031TimeBoundariesRollbackAndAge 从磁盘读回后时间倒退 600 秒，拒绝历史并重新请求。增加单调时间交叉检查。,尚需系统后台、重启与敏感页面组合。
+T017,部分通过,testGuestDraftAndAccountDraftsStaySeparate、testBriefingCacheIsAccountAndServerScopedAndExpires、test_home_prioritizes_active_membership_before_pagination_and_redacts_details。,需实际登出后对本机快照及渲染逐项检查。
+T018,通过,testT018Cancel49Of50SingleDecodeAndTransfer 核对 50 个同图订阅，49 个已经合并，撤销 49 个后仅一次传输，最后一位正常取得图像。,无
+T019,部分通过,testT019Late200CannotRepopulateDiskAfterCleanup 模拟取消后继续返回 200，确认新代索引未被写入。,需全屏加载中退出时弹窗与临时目录同步取证。
+T020,通过,hk31_crash_check.py 用实际 Swift 缓存源在开始事务前、正文替换后、依赖索引写入后、提交后四点 SIGKILL。新进程前三次读 v2，最后一次读 v3，正文、ETag、依赖和占用核算一致。,本机 Swift 和 SQLite 测试，非物理断电。
+T021,通过,testT021OrderLanguageAndEnvironment 六组正反读取，语言、主机、顺序敏感数组、地区、游标区分，12 次读取仅 6 次发网。搜索只在内存。,无
+T022,通过,testT022LatePageCannotAppendToDifferentRegion 故意让 A 末页延后 120 ms。B 首屏及后续页去重，迟到数据丢弃，循环游标终止。,无
+T023,通过,testExpiredCursorPreservesItemsButRestartsAtFirstPage 模拟第三页 400，重查期间保留前两页，自动强制读取第一页一次且不再使用旧游标。,覆盖分页列表模型。
+T024,部分通过,testLateRestoreCannotUndoNewerDenial 验证拒绝 8、恢复 7、恢复 9、旧拒绝 8。testVersionAndRouteDenialsSurviveRestartAndKeepRecoveryIdentifiers 验证持久性。,需多端真实断网重放与重启组合。
+T025,部分通过,testT025EmptySearchCannotOutlive60Seconds 验证空页 59 秒复用、60 秒失效，403 与 503 不转空结果，搜索写盘为零，附近路径不进通用缓存。,尚缺定位请求和超时的实机网络记录。
+T026,部分通过,testPrefetchUsesRollingAdmissionBudget 验证滚动准入，已设置录制、低电量、后台和网络条件。,未启用真实预取对照，需验证滚图、滚动地图时的取消与写入时延。
+T027,部分通过,testT027LocalOnlyNeverFetchesOrSigns、testLocalOnlyPreviewAndRefreshWithoutDiskLeak、testIsolatedDjangoReader 覆盖仅本地时图片和签发旁路及强刷条件头。,待整页其他子请求与下拉时原视图稳定性验证。
+T042,部分通过,testT042T048RecoveryOnlyReloadsSeventhItemInBothModes 验证两种模式仅加载第 7 张。,待长列表快速复用与错序返回的逐帧验证。
+T043,部分通过,testCameraStyleUsesCameraZoomViewAtSelectedPage、testQuickLookLoadsSelectedPageAndNextPageOnDemand、testTypedPreviewFilesPreserveOriginalAndCleanUp。,真机缩放拖动、跨模式复用和关闭返回位置待实测。
+T044,部分通过,testExpiredImageWithMatchingETagReusesVerifiedBytes 验证过期后校验，testClearStopsLateResult 验证旧任务不能重入。,需头像换版与旧图慢返回结合验证。
+T045,部分通过,检查 ChatImage 的隐藏门槛、ChatPhotoPreview 的有效性判断及取消。testRemovalScrubsRepliesAndBlocksStalePages 和 testLogoutIgnoresInFlightHistory 验证旧数据被拒。,仍需双账号在大图传输中撤回和退群，核对下载次数及预览关闭。
+T046,通过,testT046TwoViewersSurviveClearWithoutChangingOriginal 用无扩展名原图打开两份独立预览，关闭第一份并发出清理信号，第二份仍可读。最终临时引用释放，原件字节和修改时间一致。,无
+T047,部分通过,testT047InvalidMIMEAndDamagedFramesDoNotPoisonNextImage 验证 PNG 伪装 JPEG、文本及截断数据被拒，下一张正常。,还需真实超大分块流和异常尺寸预览压力。
+T048,部分通过,testT042T048RecoveryOnlyReloadsSeventhItemInBothModes 模拟网络恢复事件，先显示缩略图再只更新当前项，重复恢复不再请求。,需真实飞行模式、蜂窝切换及返回列表的位置检查。
+T071,部分通过,testServerAndAccountIsolation、testT071T075DecodedCacheIsClearedOnSessionAndMemoryWarning 验证分区和主动清理。,待真实 token 刷新与同媒体 ID 跨环境直连验证。
+T072,部分通过,Django test_t35_redact_credentials_even_on_other_paths 与 test_t35_redact_serialized_bodies_headers_and_raw_routes 通过。检查公开缓存哈希键、网关日志模板、回环日志抑制和真实对象探针的脱敏记录。testT072SuppressesUnknownPathsHeadersQueriesAndBodies 模拟搜索、附近、私图和自定义域名，4 次 403 仅 8 条摘要，均无注入的敏感标记、查询或坐标。,需核查真实网关、崩溃平台、统计与客服包。
+T073,阻塞,开发工具显示已配对的两台 iPhone 均不可用。,需真机录制、锁屏重启、首次解锁前后的后台任务和文件保护验证。
+T075,部分通过,testT071T075DecodedCacheIsClearedOnSessionAndMemoryWarning 注入内存警告后解码缓存不再可读。,长轨迹和相册并行时的峰值、内存回落与操作时延仍需真机采样。
+T076,部分通过,testT076ProtectedFilesRemainByteIdenticalAcrossClearAndReopen 清除四类缓存，重开核对 8 个保护样本字节和缓存占用。,需真实活动、任务数据库、手动确认与飞行模式重启。
+T077,部分通过,testCleanupIsScopedAndRepeatedClicksAreCoalesced、testT046TwoViewersSurviveClearWithoutChangingOriginal 验证并发清理与预览引用。,需 38 MB 占用、半途停止、延迟释放复核。
+T079,部分通过,testPersistentAtomicEntryAndCleanupBoundary 和 T020 验证新库重启及保护边界。未知旧文件无自动导入。,缺历史构建、升级断点与重装全量对照。
+T080,部分通过,testRemovalScrubsRepliesAndBlocksStalePages、testAccountSwitchRejectsStaleBinding 和 testColdCacheCannotReplaceSystemBadgeOrClearChatCards。,需真实旧备份恢复、首次联网和 Widget 现场检查。
+T082,阻塞,本机对照关闭、磁盘、内存各 30 次读取，只测底层耗时。缺首帧数据。,缺旧端与新端开关三组、三档设备、相同内容 30 次以上采样。
+T083,部分通过,本机 HTTP 对照测 200 与 304 的传输、SQL 和耗时，iOS 对首次读取、命中、304 计数断言。,尚缺边缘账单、对象访问明细及每万次真实成本。
+T089,阻塞,滚动预算单测已执行。未开启预取，不以估算收益放量。,需要真实弱网与设备电量、卡顿和流量两组基线。
+T090,部分通过,hk31_rollout_check.py 在合成窗口运行 24 个判定检查，验证连续两个超标窗口、样本不足及严重事故优先冻结。仅输出决策，不修改线上开关。,未接入生产告警和值班人，缺真实定向停写、双人复核和恢复演练。

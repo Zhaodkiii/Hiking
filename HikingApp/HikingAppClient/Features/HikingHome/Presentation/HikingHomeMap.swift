@@ -90,6 +90,11 @@ struct HikingHomeMap: View {
             .onChange(of: locationTarget?.id) { target = locationTarget; selection = nil }
             .task(id: "\(place?.id ?? "")-\(retry)") {
                 guard let place, loaded == nil || failed else { return }
+                // A complete explore group already has all overview paths. The place
+                // endpoint would download every full track just to show this overview.
+                if let routes = liveGroup?.routes, !routes.isEmpty,
+                   routes.count == place.publishedRouteCount,
+                   routes.allSatisfy({ $0.geometry != nil }) { return }
                 await LiveRouteLoader.load(api: runtime.destinationAPI, destination: place, routes: liveGroup?.routes ?? [],
                                            loaded: $loaded, failed: $failed)
             }
@@ -125,7 +130,7 @@ struct HikingHomeMap: View {
                             now: Date(), selectedID: $selectedID, showCards: $showCards,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
-                            live: live.room != nil, home: browse)
+                            live: live.room != nil, home: browse, hasFullVersions: place != nil && loaded != nil && !failed)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
                 live.sharing.stop()

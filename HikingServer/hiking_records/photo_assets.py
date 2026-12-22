@@ -52,6 +52,7 @@ def _write(upload, filename, data):
     except oss2.exceptions.OssError as exc:
         if not storage.already_exists(exc):
             raise
+        storage.require_private_reuse(bucket, key)
         storage.read_verified(bucket, key, len(data), digest)
     return {"bucket": upload.bucket, "final_key": key, "size": len(data), "sha256": digest}
 
@@ -88,6 +89,10 @@ def _render(asset, claimed):
             and upload.owner_id == upload.activity.owner_id == upload.file.user_id
             and upload.purpose == HikingUploadSession.Purpose.PHOTO):
         raise APIError("FILE_NOT_FOUND", status_code=404)
+    # A retry may already have one derivative from an earlier worker lease.
+    for descriptor in (asset.display, asset.thumbnail):
+        if descriptor:
+            storage.require_private_reuse(storage.bucket_for_upload(upload.bucket), descriptor["final_key"])
     if not asset.display or not asset.thumbnail:
         display, thumb = image_derivatives(
             storage.read_original(upload), need_display=not asset.display, need_thumbnail=not asset.thumbnail,

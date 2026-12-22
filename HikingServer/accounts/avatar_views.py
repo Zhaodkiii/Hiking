@@ -13,6 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
+from common.http_cache import etag_matches
 from common.response import error_response, success_response
 
 from . import avatars as av
@@ -125,7 +126,7 @@ class AvatarView(APIView):
         if self.action == "profile":
             if not match:
                 raise av.Problem("PRECONDITION_REQUIRED", 428)
-            if match != f'"{p.revision}"':
+            if not etag_matches(match, f'"{p.revision}"', strong=True, allow_star=False):
                 raise av.Problem("REVISION_CONFLICT", 412)
             p = av.remove(user.pk, user)
         elif self.action == "create":

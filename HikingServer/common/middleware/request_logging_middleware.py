@@ -53,7 +53,7 @@ def _headers_for_log(headers: dict | None, *, redact_sensitive: bool = True) -> 
         for key in list(result):
             if key.lower() in {
                 "authorization", "proxy-authorization", "cookie", "set-cookie",
-                "idempotency-key", "x-api-key", "x-interaction-claim", "x-download-ref",
+                "etag", "if-none-match", "if-match", "if-range", "idempotency-key", "x-api-key", "x-interaction-claim", "x-download-ref",
                 "x-csrftoken", "x-device-token", "x-push-token", "referer", "location",
             }:
                 result[key] = "<redacted>"

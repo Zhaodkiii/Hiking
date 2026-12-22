@@ -9,9 +9,11 @@ final class DiscoveryResults<Item: Decodable> {
     var loading = true
     var error: String?
     private var requestID = UUID()
+    private var completedCursors = Set<String>()
 
     func reset() {
         requestID = UUID()
+        completedCursors.removeAll()
         items = []
         cursor = nil
         error = nil
@@ -24,22 +26,51 @@ final class DiscoveryResults<Item: Decodable> {
         let id = UUID()
         requestID = id
         let position = more ? cursor : nil
-        if !more { items = []; cursor = nil; cachedAt = nil }
+        defer { if requestID == id { loading = false } }
         error = nil
         loading = true
         do {
             var cacheDate: Date?
-            let page = try await fetch(position) { cacheDate = $0 }
+            let page = try await HikingDiscoveryReader.$preview.withValue({ [weak self] snapshot, date in
+                guard let self, !more, requestID == id, let page = snapshot as? HikingPage<Item> else { return }
+                items = page.items
+                cachedAt = date
+            }) {
+                try await fetch(position) { cacheDate = $0 }
+            }
             try Task.checkCancellation()
             guard requestID == id else { return }
-            items.append(contentsOf: page.items)
-            cursor = page.nextCursor
-            cachedAt = cacheDate
+            if !more { items = []; completedCursors.removeAll() }
+            if let position { completedCursors.insert(position) }
+            var seen = Set(items.compactMap(Self.identity))
+            items.append(contentsOf: page.items.filter { item in
+                guard let key = Self.identity(item) else { return true }
+                return seen.insert(key).inserted
+            })
+            cursor = page.nextCursor.flatMap { completedCursors.contains($0) ? nil : $0 }
+            cachedAt = more ? cachedAt ?? cacheDate : cacheDate
         } catch {
             guard !Task.isCancelled, requestID == id else { return }
-            self.error = error.localizedDescription
+            if case DestinationAPIError.http(let code, _) = error, [401,403,404,410].contains(code) {
+                items = []; cachedAt = nil; cursor = nil
+            }
+            if more, case DestinationAPIError.http(let code, _) = error, [400,409,422].contains(code) {
+                cursor = nil
+                guard HikingDiscoveryReader.intent != .localOnly else {
+                    self.error = "列表已更新，联网后请刷新。"
+                    return
+                }
+                await HikingDiscoveryReader.$intent.withValue(.refresh) {
+                    await load(more: false, fetch: fetch)
+                }
+            } else if !(error is CancellationError) {
+                self.error = error.localizedDescription
+            }
         }
-        loading = false
+    }
+
+    private static func identity(_ item: Item) -> String? {
+        (item as? HikingPublishedRoute)?.id ?? (item as? HikingDestination)?.id
     }
 }
 
@@ -140,6 +171,10 @@ struct HikingDestinationDiscoveryView: View {
                 .accessibilityLabel("选择地区")
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notice in
+            if notice.object as? Bool == true { places.reset(); trails.reset() }
+            Task { await refresh() }
+        }
         .task(id: searchKey) {
             if !term.isEmpty {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -147,7 +182,7 @@ struct HikingDestinationDiscoveryView: View {
             await refresh()
         }
         .task { await loadRegions() }
-        .refreshable { await refresh() }
+        .refreshable { await HikingDiscoveryReader.$intent.withValue(.refresh) { await refresh() } }
     }
 
     @ViewBuilder
@@ -258,14 +293,28 @@ struct HikingDestinationDetailView: View {
             HikingDestinationRouteList(api: api, destination: current, selectRoute: selectRoute,
                                        filters: request.filters, nearby: request.nearby)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingDestinationAccessRevoked)) { notice in
+            guard let id = notice.object as? UUID, id == UUID(uuidString: initial.id) else { return }
+            unavailable = true
+            destination = nil
+            selection = nil
+            routes.reset()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notice in
+            guard !unavailable else { return }
+            if notice.object as? Bool == true { routes.reset() }
+            Task { await loadRoutes() }
+        }
         .task { if destination == nil { await loadDestination() } }
-        .task(id: relation) { await loadRoutes() }
+        .task(id: relation) { routes.reset(); await loadRoutes() }
         .task(id: current.regionCode) { await loadRegion() }
         .refreshable {
             refreshID = UUID()
-            async let detail: Void = loadDestination()
-            async let trails: Void = loadRoutes()
-            _ = await (detail, trails)
+            await HikingDiscoveryReader.$intent.withValue(.refresh) {
+                async let detail: Void = loadDestination()
+                async let trails: Void = loadRoutes()
+                _ = await (detail, trails)
+            }
         }
     }
 
@@ -293,7 +342,11 @@ struct HikingDestinationDetailView: View {
     private func loadDestination() async {
         do {
             var cachedAt: Date?
-            let detail = try await api.destination(initial.id) { cachedAt = $0 }
+            let detail = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
+                guard let place = snapshot as? HikingDestination, place.id == initial.id else { return }
+                destination = place
+                cachedArea = date
+            }) { try await api.destination(initial.id) { cachedAt = $0 } }
             try Task.checkCancellation()
             destination = detail
             cachedArea = cachedAt
@@ -302,7 +355,7 @@ struct HikingDestinationDetailView: View {
         } catch {
             guard !Task.isCancelled else { return }
             detailError = error.localizedDescription
-            if case DestinationAPIError.http(404, _) = error { unavailable = true }
+            if case DestinationAPIError.http(let code, _) = error, [401,403,404,410].contains(code) { unavailable = true }
         }
     }
 }
@@ -380,8 +433,12 @@ struct HikingDestinationRouteList: View {
         .sheet(isPresented: $showsFilters) {
             HikingDiscoveryFilterSheet(draft: filters) { filters = $0 }
         }
-        .task(id: Query(filters: filters, nearby: nearby)) { await load() }
-        .refreshable { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notice in
+            if notice.object as? Bool == true { routes.reset() }
+            Task { await load() }
+        }
+        .task(id: Query(filters: filters, nearby: nearby)) { routes.reset(); await load() }
+        .refreshable { await HikingDiscoveryReader.$intent.withValue(.refresh) { await load() } }
     }
 
     private func load(more: Bool = false) async {
@@ -435,7 +492,7 @@ struct HikingBrowseCacheNotice: View {
     let date: Date
 
     var body: some View {
-        Label("缓存于 " + date.formatted(date: .abbreviated, time: .shortened), systemImage: "clock.arrow.circlepath")
+        Label("上次更新于 " + date.formatted(date: .abbreviated, time: .shortened), systemImage: "clock.arrow.circlepath")
             .font(.footnote).foregroundStyle(.secondary)
     }
 }

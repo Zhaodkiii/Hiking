@@ -65,7 +65,7 @@ struct HikingRoutePhotoStrip: View {
     @State private var selection: Photo?
 
     var body: some View {
-        if !photos.isEmpty {
+        if !photos.isEmpty && !route.blockedForImageRead(api) {
             Group {
                 if showsGrid {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
@@ -85,19 +85,39 @@ struct HikingRoutePhotoStrip: View {
                     if let url = package?.file(id), let local = await HikingWaypointThumbnail.mapImage(at: url) {
                         return local
                     }
-                    guard let data = try? await RouteImageDownload.data(api: api, route: route, fileID: id, limit: 4_000_000)
-                    else { return nil }
-                    return await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 144, height: 144))
+                    return try? await HikingImagePipeline.shared.image(route.resource(api, id: id), pixels: 144)
+                }, placeholder: { index in
+                    guard !route.blockedForImageRead(api) else { return nil }
+                    let id = photos[index].thumbnailFileId
+                    if let url = package?.file(id), let image = await HikingImageDecoder.shared.image(at: url, pixels: 640) {
+                        return image
+                    }
+                    return await HikingImagePipeline.shared.localImage(route.resource(api, id: id), pixels: 640)
                 }) { index, files in
                     let photo = photos[index]
+                    guard !route.blockedForImageRead(api) else { throw CancellationError() }
                     do {
-                        let data = try await RouteImageDownload.data(api: api, route: route, fileID: photo.fileId, limit: 16_000_000)
-                        return try await files.image(data: data, title: title)
-                    } catch {
+                        let data = try await HikingImagePipeline.shared.bytes(route.resource(api, id: photo.fileId, large: true))
                         try Task.checkCancellation()
-                        guard let package else { throw error }
-                        return try await files.image(at: package.file(photo.thumbnailFileId), title: "\(title) · 离线缩略图")
+                        guard !route.blockedForImageRead(api) else { throw CancellationError() }
+                        if photos.indices.contains(index + 1), package == nil {
+                            let next = photos[index + 1].thumbnailFileId
+                            HikingImagePipeline.shared.prefetchThumbnail(route.resource(api, id: next, prefetch: true))
+                        }
+                        return try await files.image(data: data, title: title)
+                    } catch let failure as URLError where [.notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost].contains(failure.code) {
+                        try Task.checkCancellation()
+                        guard !route.blockedForImageRead(api) else { throw CancellationError() }
+                        if let package {
+                            return try await files.image(at: package.file(photo.thumbnailFileId), title: title, isThumbnail: true)
+                        }
+                        let thumbnail = try await HikingImagePipeline.shared.cachedBytes(route.resource(api, id: photo.thumbnailFileId))
+                        return try await files.image(data: thumbnail, title: title, isThumbnail: true)
                     }
+                }
+                .onDisappear { HikingImagePipeline.shared.stopPrefetch() }
+                .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { event in
+                    if let id = event.object as? UUID, id == UUID(uuidString: route.id) || id == UUID(uuidString: route.versionId) { selection = nil }
                 }
             }
         }
@@ -129,31 +149,43 @@ struct HikingRoutePhotoStrip: View {
     }
 }
 
-private enum RouteImageDownload {
-    private static let transfers = HikingOSSFiles.makeTransferSession()
+private extension HikingPublishedRoute {
+    func blockedForImageRead(_ api: DestinationAPI) -> Bool {
+        guard let routeID = UUID(uuidString: id) else { return true }
+        guard let version = UUID(uuidString: versionId) else { return true }
+        return HikingRouteAccess.isBlocked(routeID: routeID, server: api.baseURL)
+            || HikingRouteAccess.isBlocked(versionID: version, server: api.baseURL)
+    }
 
-    static func data(api: DestinationAPI, route: HikingPublishedRoute, fileID: UUID, limit: Int) async throws -> Data {
-        for attempt in 0...1 {
-            do {
-                let links = try await api.offlineFileLinks(versionID: route.versionId, fileIDs: [fileID])
+    func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
+                  prefetch: Bool = false) -> HikingImagePipeline.Resource {
+        let key = HikingCacheKey(.image, scope: "public", parts: [
+            api.baseURL.absoluteString, "route", id.lowercased(), versionId, fileID.uuidString, large ? "display" : "thumb"
+        ])
+        let limit = large ? 16_000_000 : 4_000_000
+        return HikingImagePipeline.Resource(key: key, limit: limit, lifetime: 7 * 86_400, persist: true) { _ in
+            for attempt in 0...1 {
+                guard !blockedForImageRead(api) else { throw CancellationError() }
+                let links = try await api.offlineFileLinks(versionID: versionId, fileIDs: [fileID])
+                try Task.checkCancellation()
                 guard links.count == 1, let link = links.first, link.fileId == fileID,
                       (1...limit).contains(link.size) else { throw HikingOfflineRouteError.response }
                 var request = try HikingOSSFiles.signedRequest(link.url, method: "GET")
                 request.timeoutInterval = 20
-                let (temporary, response) = try await Self.transfers.download(for: request)
-                defer { try? FileManager.default.removeItem(at: temporary) }
-                try HikingOSSFiles.check(response)
-                let size = link.size
-                let sha256 = link.sha256
-                return try await Task.detached(priority: .utility) {
-                    try HikingOSSFiles.verify(temporary, size: size, sha256: sha256)
-                    return try Data(contentsOf: temporary)
-                }.value
-            } catch HikingOSSFileError.ossStatus(let status) where [401, 403].contains(status) && attempt == 0 {
-                continue
+                if prefetch {
+                    request.allowsCellularAccess = false
+                    request.allowsExpensiveNetworkAccess = false
+                    request.allowsConstrainedNetworkAccess = false
+                }
+                let response = try await HikingImageTransfer.get(request, limit: link.size)
+                if attempt == 0 && [401,403].contains(response.http.statusCode) { continue }
+                try HikingOSSFiles.check(response.http)
+                guard response.http.statusCode == 200, response.bytes.count == link.size,
+                      !blockedForImageRead(api) else { throw HikingOfflineRouteError.response }
+                return (response, link.sha256)
             }
+            throw HikingOfflineRouteError.response
         }
-        throw HikingOfflineRouteError.response
     }
 }
 
@@ -171,7 +203,7 @@ struct HikingRoutePublicThumbnail: View {
 
     var body: some View {
         ZStack {
-            if let image {
+            if let image, loadedThumbnail == identity, !route.blockedForImageRead(api) {
                 Image(uiImage: image).resizable().scaledToFill()
                     .accessibilityLabel("线路照片缩略图")
             }
@@ -186,10 +218,21 @@ struct HikingRoutePublicThumbnail: View {
             if showsLoadingStatus { Rectangle().fill(.quaternary) }
         }
         .clipShape(.rect(cornerRadius: showsLoadingStatus ? 8 : 0))
-        .task(id: TaskIdentity(version: route.versionId, file: fileID)) { await load() }
+        .task(id: identity) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { event in
+            guard let id = event.object as? UUID, id == UUID(uuidString: route.id) || id == UUID(uuidString: route.versionId) else { return }
+            image = nil
+            loadedThumbnail = nil
+            failed = true
+        }
+    }
+
+    private var identity: TaskIdentity {
+        TaskIdentity(server: api.baseURL, version: route.versionId, file: fileID)
     }
 
     private struct TaskIdentity: Equatable {
+        let server: URL
         let version: String
         let file: UUID
     }
@@ -197,19 +240,19 @@ struct HikingRoutePublicThumbnail: View {
     @State private var loadedThumbnail: TaskIdentity?
 
     private func load() async {
-        let identity = TaskIdentity(version: route.versionId, file: fileID)
-        if localURL == nil, loadedThumbnail == identity, image != nil { return }
-        loadedThumbnail = nil
-        image = nil
+        guard !route.blockedForImageRead(api) else { failed = true; return }
+        if loadedThumbnail == identity, image != nil { return }
         failed = false
-        if let localURL, let thumbnail = UIImage(contentsOfFile: localURL.path) {
-            image = thumbnail
-            return
-        }
         do {
-            let data = try await RouteImageDownload.data(api: api, route: route, fileID: fileID, limit: 4_000_000)
+            let pixels = max(width, height) > 180 ? 1280 : 640
+            let thumbnail: UIImage
+            if let localURL, let local = await HikingImageDecoder.shared.image(at: localURL, pixels: pixels) {
+                thumbnail = local
+            } else {
+                thumbnail = try await HikingImagePipeline.shared.image(route.resource(api, id: fileID), pixels: pixels)
+            }
             try Task.checkCancellation()
-            guard let thumbnail = UIImage(data: data) else { throw HikingOfflineRouteError.response }
+            guard !route.blockedForImageRead(api) else { return }
             image = thumbnail
             loadedThumbnail = identity
         } catch {

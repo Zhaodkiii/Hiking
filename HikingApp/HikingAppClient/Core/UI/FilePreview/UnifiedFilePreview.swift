@@ -5,6 +5,7 @@ struct UnifiedFilePreview: View {
     typealias Loader = @MainActor (Int, PreviewImageFiles) async throws -> FilePreviewInput
     typealias Thumbnail = @MainActor (Int) async -> UIImage?
     private let thumbnail: Thumbnail?
+    private let placeholder: Thumbnail?
     private let style: ImagePreviewStyle
     private let load: Loader
     private let onClose: (() -> Void)?
@@ -15,6 +16,9 @@ struct UnifiedFilePreview: View {
     @State private var index: Int
     @State private var retry = 0
     @State private var failedIndex: Int?
+    @State private var upgrading = false
+    @State private var upgradeIndex: Int?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(inputs: [FilePreviewInput], startIndex: Int = 0, onClose: (() -> Void)? = nil) {
         self.init(count: inputs.count, startIndex: startIndex, style: AppEnvironment.imagePreviewStyle.resolved(for: inputs), onClose: onClose) { index, _ in
@@ -25,11 +29,12 @@ struct UnifiedFilePreview: View {
 
     init(count: Int, startIndex: Int = 0, style: ImagePreviewStyle = AppEnvironment.imagePreviewStyle,
          onSelection: ((Int) -> Void)? = nil,
-         thumbnail: Thumbnail? = nil, onClose: (() -> Void)? = nil, load: @escaping Loader) {
+         thumbnail: Thumbnail? = nil, placeholder: Thumbnail? = nil, onClose: (() -> Void)? = nil, load: @escaping Loader) {
         _items = State(initialValue: Array(repeating: nil, count: count))
         _index = State(initialValue: min(max(0, startIndex), max(0, count - 1)))
         self.style = style
         self.thumbnail = thumbnail
+        self.placeholder = placeholder
         self.onSelection = onSelection
         self.onClose = onClose
         self.load = load
@@ -40,30 +45,64 @@ struct UnifiedFilePreview: View {
             if style == .secondCamera && !items.isEmpty {
                 SecondCameraPublicMediaPreview(
                     items: items, index: Binding(get: { index }, set: select),
-                    thumbnail: thumbnail, failed: failedIndex == index,
+                    thumbnail: thumbnail, placeholder: placeholder, failed: failedIndex == index,
                     retry: { retry += 1 }, close: close
                 )
             } else {
                 quickLook
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if items.indices.contains(index), items[index]?.isThumbnail == true {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                layout {
+                    Text(upgrading ? "缩略图 · 正在加载大图" : "当前为缩略图")
+                    if !upgrading {
+                        Button("重新加载大图", action: upgrade)
+                            .frame(minHeight: 44)
+                    }
+                }.font(.subheadline).padding(.horizontal, 10)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 12))
+                    .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in upgrade() }
+            }
+        }
         .task(id: [index, retry]) {
             failedIndex = nil
-            guard items.indices.contains(index), items[index] == nil else { return }
+            guard items.indices.contains(index), items[index] == nil || upgradeIndex == index else { return }
+            upgradeIndex = nil
             let page = index
+            let generation = retry
+            defer { if page == index && generation == retry { upgrading = false } }
             do {
                 let input = try await load(page, files)
                 try Task.checkCancellation()
                 guard input.isLocalFileAvailable else { throw CocoaError(.fileNoSuchFile) }
+                guard page == index, generation == retry else { return }
+                // Keep the existing thumbnail on network failure. A recovered page replaces only itself.
+                if input.isThumbnail && items[page]?.isThumbnail == true { return }
                 items[page] = input
             } catch {
-                if !Task.isCancelled { failedIndex = page }
+                if !Task.isCancelled, page == index, generation == retry {
+                    if case DestinationAPIError.http(let status, _) = error, [401,403,404,410].contains(status) {
+                        items[page] = nil
+                    }
+                    failedIndex = page
+                }
             }
         }
     }
 
+    private func upgrade() {
+        guard !upgrading, items.indices.contains(index), items[index]?.isThumbnail == true else { return }
+        upgrading = true
+        upgradeIndex = index
+        retry += 1
+    }
+
     private func select(_ selected: Int) {
         guard items.indices.contains(selected), selected != index else { return }
+        upgrading = false
+        upgradeIndex = nil
         index = selected
         onSelection?(selected)
     }
@@ -78,10 +117,16 @@ struct UnifiedFilePreview: View {
                     ContentUnavailableView("没有可预览的文件", systemImage: "doc")
                 } else if items[index] == nil {
                     Color(uiColor: .systemBackground).allowsHitTesting(false)
-                    if failedIndex == index {
-                        Button("加载失败，重试", systemImage: "arrow.clockwise") { retry += 1 }
-                    } else {
-                        ProgressView("正在加载")
+                    PreviewImageLoading(page: index, load: placeholder, failed: failedIndex == index) { retry += 1 }
+                    if !items.contains(where: { $0 != nil }), items.count > 1 {
+                        HStack {
+                            Button("上一张", systemImage: "chevron.left") { select(index - 1) }
+                                .disabled(index == 0)
+                            Spacer()
+                            Button("下一张", systemImage: "chevron.right") { select(index + 1) }
+                                .disabled(index + 1 == items.count)
+                        }
+                        .labelStyle(.iconOnly).buttonStyle(.bordered).padding()
                     }
                 }
             }
@@ -94,4 +139,47 @@ struct UnifiedFilePreview: View {
     private func close() {
         if let onClose { onClose() } else { dismiss() }
     }
+}
+
+
+/// Local-only, transient image while the selected original is being prepared.
+struct PreviewImageLoading: View {
+    let page: Int
+    let load: UnifiedFilePreview.Thumbnail?
+    let failed: Bool
+    let retry: () -> Void
+    @State private var frame: UIImage?
+    @State private var source: Int?
+    @State private var loading = false
+
+    var body: some View {
+        ZStack {
+            if let frame, source == page {
+                Image(uiImage: frame).resizable().scaledToFit()
+                    .accessibilityLabel("当前为缩略图").allowsHitTesting(false)
+            }
+            if failed {
+                Button("加载失败，重试", systemImage: "arrow.clockwise", action: retry)
+                    .buttonStyle(.borderedProminent)
+            } else if loading {
+                ProgressView(frame != nil && source == page ? "缩略图 · 正在加载大图" : "正在加载")
+                    .padding(12).background(.regularMaterial, in: .rect(cornerRadius: 14))
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: page) {
+            loading = false
+            let image = await load?(page)
+            guard !Task.isCancelled else { return }
+            frame = image
+            source = page
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { loading = true }
+        }
+    }
+}
+
+
+nonisolated extension Notification.Name {
+    static let hikingPreviewNetworkRestored = Notification.Name("hiking.preview.networkRestored")
 }

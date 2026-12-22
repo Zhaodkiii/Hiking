@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from django.conf import settings
-from django.db import models
+from django.db import models, router, transaction
 
 from .geo_store import GeoJSONField
 
@@ -16,7 +16,18 @@ class SpatialBounds(models.Model):
         abstract = True
 
 
-class Destination(models.Model):
+class CatalogObject(models.Model):
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        # The outbox signal must commit with this change even for admin saves.
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using, savepoint=False):
+            return super().save(*args, **kwargs)
+
+
+class Destination(CatalogObject):
     class Status(models.TextChoices):
         DRAFT = "draft"
         PUBLISHED = "published"
@@ -103,7 +114,7 @@ class DestinationPublication(models.Model):
         db_table = "hiking_destination_publication"
 
 
-class Route(models.Model):
+class Route(CatalogObject):
     class Status(models.TextChoices):
         DRAFT = "draft"
         PUBLISHED = "published"
@@ -375,3 +386,52 @@ class HikingMedal(models.Model):
     title = models.CharField(max_length=12)
     threshold = models.PositiveIntegerField()
     enabled = models.BooleanField(default=True)
+
+
+class CatalogStreamPartition(models.Model):
+    """Order commits per stripe without serializing unrelated catalog changes."""
+    id = models.PositiveSmallIntegerField(primary_key=True)
+    # A cursor older than this checkpoint must restart and re-check local IDs.
+    floor = models.PositiveBigIntegerField(default=0)
+    head = models.PositiveBigIntegerField(default=0)
+
+
+class CatalogChange(models.Model):
+    """Durable public outbox. Never store private data or signed URLs."""
+    partition = models.PositiveSmallIntegerField()
+    kind = models.CharField(max_length=16)
+    target = models.UUIDField()
+    operation = models.CharField(max_length=12)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["partition", "id"], name="hike_catalog_page"),
+            models.Index(fields=["kind", "target", "id"], name="hike_catalog_target"),
+        ]
+
+
+class CatalogDelivery(models.Model):
+    """One idempotent dispatch record per optional deployment integration."""
+    event = models.ForeignKey(CatalogChange, on_delete=models.PROTECT, related_name="deliveries")
+    consumer = models.CharField(max_length=64)
+    state = models.CharField(max_length=12, default="queued")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_at = models.DateTimeField()
+    lease = models.UUIDField(null=True)
+    error_code = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["event", "consumer"], name="hike_change_consumer")]
+        indexes = [models.Index(fields=["state", "next_at"], name="hike_delivery_ready")]
+
+
+class CatalogRefreshRequest(models.Model):
+    request_id = models.UUIDField(unique=True)
+    source = models.ForeignKey(CatalogChange, on_delete=models.PROTECT, related_name="refresh_requests")
+    issued = models.OneToOneField(CatalogChange, on_delete=models.PROTECT, null=True, related_name="+")
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    state = models.CharField(max_length=12, default="pending")
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True)

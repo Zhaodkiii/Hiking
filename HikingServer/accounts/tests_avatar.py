@@ -110,6 +110,17 @@ class AvatarTests(Base, TestCase):
         self.assertEqual(self.profile()["last_result"]["state"], "active")
         return asset
 
+    def test_t035_stale_or_weak_mutation_cannot_delete_newer_avatar(self):
+        self.publish()
+        AvatarProfile.objects.filter(user=self.a).update(revision=17)
+        old = self.api.get(ROOT)["ETag"]
+        AvatarProfile.objects.filter(user=self.a).update(revision=18)
+        current = AvatarProfile.objects.get(user=self.a).current_id
+        for tag in (old, 'W/"18"', '*', '"17",W/"18"'):
+            self.write("", expected=412, method="delete", HTTP_IF_MATCH=tag)
+            row = AvatarProfile.objects.get(user=self.a)
+            self.assertEqual((row.revision, row.current_id), (18, current))
+
     def test_replay_conflict_and_ownership(self):
         key = str(uuid4())
         asset = self.allocate(key)
