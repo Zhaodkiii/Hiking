@@ -86,7 +86,7 @@ struct ChatBubble: View {
                 if !message.mine { avatar }
                 bubble
             }
-            .padding(message.mine ? .leading : .trailing, typeSize.isAccessibilitySize ? 4 : message.mine ? 76 : 34)
+            .padding(message.mine ? .leading : .trailing, typeSize.isAccessibilitySize ? (message.mine ? 24 : 4) : message.mine ? 76 : 34)
             .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
             .chatNotice($notice)
         }
@@ -142,6 +142,11 @@ struct ChatBubble: View {
                 .accessibilityLabel(message.mine ? "我" : message.author?.name ?? "徒友")
                 .accessibilityValue(ChatDate.display(message.publishedAt))
                 .contextMenu { actions }
+                .overlay(alignment: .leading) {
+                    if message.mine, message.kind == "text", state == "sending" || state == "pending" {
+                        ChatDeliveryIndicator().offset(x: -28)
+                    }
+                }
             if let items = message.reactions, !items.isEmpty {
                 HStack {
                     ForEach(items, id: \.key) { item in
@@ -154,7 +159,7 @@ struct ChatBubble: View {
                     }
                 }
             }
-            if let state {
+            if let state, message.kind != "text" || !["sending", "pending"].contains(state) {
                 HStack(spacing: 6) {
                     Text(ChatDate.display(message.submittedAt))
                     switch state {
@@ -288,5 +293,21 @@ struct ChatBubble: View {
             do { try await action() }
             catch { notice = error.localizedDescription }
         }
+    }
+}
+
+/// Fast receipts show no flash. Slow sends use the existing leading gutter,
+/// so completion never takes a line of height away from the conversation.
+private struct ChatDeliveryIndicator: View {
+    @State private var visible = false
+    var body: some View {
+        ProgressView().controlSize(.small)
+            .accessibilityLabel("发送中")
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(false)
+            .task {
+                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                visible = true
+            }
     }
 }

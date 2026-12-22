@@ -83,6 +83,15 @@ class RelationshipTests(Base, TestCase):
         self.assertTrue(self.follow(self.b, self.a, False)["follows_me"])
         self.assertFalse(self.call("friends/")["items"])
 
+    def test_replied_text_burst_keeps_a_bounded_rate(self):
+        self.start()
+        self.login(self.b)
+        self.call(self.send, text(), status=201)
+        self.login(self.a)
+        for _ in range(12):
+            self.call(self.send, text("好"), status=201)
+        self.call(self.send, text("好"), status=429)
+
     def test_mutual_only_one_direction_preserves_saturation_and_manual_mute(self):
         self.start()
         self.follow(self.a, self.b)

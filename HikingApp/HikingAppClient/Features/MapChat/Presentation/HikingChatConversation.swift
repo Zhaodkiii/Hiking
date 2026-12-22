@@ -443,6 +443,93 @@ struct ChatUnreadPosition {
     }
 }
 
+/// Layout changes (keyboard, wrapping, insertions) do not mean the reader
+/// scrolled away. Only a gesture or an explicit navigation target detaches the tail.
+struct ChatTailPosition {
+    enum Distance {
+        case bottom, near, away
+        init(gap: CGFloat) {
+            self = gap <= 14 ? .bottom : gap < 76 ? .near : .away
+        }
+    }
+
+    // UIKit and accessibility can scroll without an interactive SwiftUI phase.
+    // Distinguish an offset change from layout growth, without publishing every pixel.
+    struct Sample: Equatable {
+        let distance: Distance
+        let content: CGFloat
+        let viewport: CGFloat
+        let band: Int
+
+        init(content: CGFloat, viewport: CGFloat, offset: CGFloat) {
+            distance = Distance(gap: content - viewport - offset)
+            self.content = content.rounded()
+            self.viewport = viewport.rounded()
+            band = Int((offset / 64).rounded(.down))
+        }
+
+        func movedIntoHistory(from old: Sample?) -> Bool {
+            guard let old, distance == .away, content == old.content, viewport == old.viewport else { return false }
+            return old.distance != .away || band < old.band
+        }
+    }
+
+    private(set) var following = true
+    private(set) var distance: Distance?
+    private var dragging = false
+    var atBottom: Bool { distance == .bottom }
+    var showsReturn: Bool { !following && distance == .away }
+
+    mutating func measure(_ value: Distance) {
+        distance = value
+        if value == .bottom { following = true }
+        else if dragging { following = false }
+    }
+
+    mutating func gesture(_ active: Bool) {
+        dragging = active
+        if active, distance != nil, !atBottom { following = false }
+    }
+
+    mutating func navigateToHistory() { following = false }
+    mutating func follow() { following = true }
+}
+
+struct ChatPreviewAnchor {
+    let key: String
+    let offset: CGFloat
+    let followsTail: Bool
+
+    init?(key: String, frame: CGRect?, followsTail: Bool) {
+        guard let frame, frame.height > 0, frame.minY.isFinite else { return nil }
+        self.key = key
+        offset = frame.minY
+        self.followsTail = followsTail
+    }
+
+    func needsRestore(current: CGRect?) -> Bool {
+        guard let current else { return true }
+        return abs(current.minY - offset) > 2
+    }
+}
+
+/// Geometry is sampled without publishing scroll events to the conversation.
+@MainActor final class ChatTimelineViewport {
+    var frames: [String: CGRect] = [:]
+    var height: CGFloat = 0
+    var restoring: (id: String, offset: CGFloat)?
+    var previewAnchor: ChatPreviewAnchor?
+}
+
+struct ChatPreviewCapture {
+    let viewport: ChatTimelineViewport
+    let followsTail: Bool
+
+    func callAsFunction(_ key: String) {
+        viewport.previewAnchor = ChatPreviewAnchor(key: key, frame: viewport.frames[key], followsTail: followsTail)
+    }
+}
+
 private struct ChatTimelineView: View {
     let room: ChatRoom
     let firstUnread: String?
@@ -456,14 +543,9 @@ private struct ChatTimelineView: View {
     let report: (ChatMessage) -> Void
     let context: (String) -> Void
     @Environment(ChatRuntime.self) private var runtime
-    // Geometry is sampled without publishing scroll events to the conversation.
-    @MainActor private final class VisibleRows {
-        var frames: [String: CGRect] = [:]
-        var height: CGFloat = 0
-        var restoring: (id: String, offset: CGFloat)?
-    }
-    @State private var viewport = VisibleRows()
-    @State private var atBottom = false
+    @State private var viewport = ChatTimelineViewport()
+    @State private var tail = ChatTailPosition()
+    private var atBottom: Bool { tail.atBottom }
     @State private var initial = true
     @State private var notice: String?
     @State private var loading = false
@@ -486,59 +568,89 @@ private struct ChatTimelineView: View {
                             .font(.footnote).padding(.bottom, 12)
                     }
                     let list = runtime.messages
-                    ForEach(list.enumerated(), id: \.element.id) { index, message in
+                    ForEach(list.enumerated(), id: \.element.liveKey) { index, message in
                         timelineRow(message, previous: index == 0 ? nil : list[index - 1])
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
-                                viewport.frames[message.id] = frame
-                                if viewport.restoring?.id == message.id { correctOffset(proxy) }
+                                viewport.frames[message.liveKey] = frame
+                                if viewport.restoring?.id == message.liveKey { correctOffset(proxy) }
                             }
-                            .onDisappear { viewport.frames.removeValue(forKey: message.id) }
-                            .id(message.id)
+                            .onDisappear { viewport.frames.removeValue(forKey: message.liveKey) }
+                            .id(message.liveKey)
                     }
-                    Color.clear.frame(height: 2).id("latest")
+                    Color.clear.frame(height: 14).id("latest")
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, 14).padding(.vertical, 12)
+                .padding(.horizontal, 14).padding(.top, 12)
             }
             .background(Color(uiColor: .systemBackground))
-            // The last row can be evicted by LazyVStack before its visibility callback
-            // fires. Observe the scroll view instead, allowing only the 12 pt padding
-            // and 2 pt jump target to extend below the viewport.
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.containerSize.height > 0 && geometry.contentSize.height > 0 &&
-                    geometry.visibleRect.maxY >= geometry.contentSize.height - 14
-            } action: { _, bottom in atBottom = bottom }
+            .accessibilityIdentifier("chat.timeline")
+            .environment(\.captureChatImagePosition, ChatPreviewCapture(
+                viewport: viewport, followsTail: tail.following || atBottom
+            ))
+            .task(id: visible && !session.viewingImage) {
+                guard visible, !session.viewingImage, viewport.previewAnchor != nil else { return }
+                await Task.yield()
+                guard !Task.isCancelled, let anchor = viewport.previewAnchor else { return }
+                viewport.previewAnchor = nil
+                guard runtime.activeRoom?.id == room.id, NoticeHub.shared.focus == nil,
+                      session.focusMessage == nil else { return }
+                if anchor.followsTail {
+                    if !atBottom { followLatest(proxy) }
+                } else if anchor.needsRestore(current: viewport.frames[anchor.key]),
+                          runtime.messages.contains(where: { $0.liveKey == anchor.key }) {
+                    tail.navigateToHistory()
+                    viewport.restoring = (anchor.key, anchor.offset)
+                    if viewport.frames[anchor.key] == nil { proxy.scrollTo(anchor.key, anchor: .top) }
+                    else { correctOffset(proxy) }
+                }
+            }
+            .onScrollGeometryChange(for: ChatTailPosition.Sample?.self) { geometry in
+                let bounds = geometry.visibleRect
+                guard bounds.height > 0, bounds.minY.isFinite, geometry.contentSize.height > 0 else { return nil }
+                return .init(content: geometry.contentSize.height, viewport: bounds.height, offset: bounds.minY)
+            } action: { old, current in
+                guard let current else { return }
+                if !initial, !session.viewingImage, current.movedIntoHistory(from: old) {
+                    tail.navigateToHistory()
+                }
+                if tail.distance != current.distance { tail.measure(current.distance) }
+            }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 viewport.height = height
                 correctOffset(proxy)
             }
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { viewport.restoring = nil }
+                tail.gesture(phase == .interacting || phase == .decelerating)
+                if phase == .interacting {
+                    viewport.restoring = nil
+                    viewport.previewAnchor = nil
+                }
                 if phase == .idle && visible && !initial { savePosition() }
             }
-            .onDisappear { if !initial { savePosition() } }
+            .onDisappear { if !initial && !session.viewingImage { savePosition() } }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
+            .defaultScrollAnchor(tail.following ? .bottom : nil, for: .sizeChanges)
             .overlay {
                 if runtime.messages.isEmpty {
                     ContentUnavailableView("暂无消息", systemImage: "bubble.left.and.bubble.right")
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !atBottom && !runtime.messages.isEmpty {
+                if tail.showsReturn && !runtime.messages.isEmpty {
                     Button {
                         if let first = unseen.first, runtime.messages.contains(where: { $0.id == first }) {
-                            proxy.scrollTo(first, anchor: .top)
+                            scrollToHistory(first, anchor: .top, proxy: proxy)
                             unseen = ChatUnreadPosition()
                         } else {
-                            proxy.scrollTo("latest", anchor: .bottom)
+                            followLatest(proxy)
                         }
                     } label: {
                         Label(unseen.count > 0 ? "有 \(unseen.count) 条新消息" : "回到底部", systemImage: "arrow.down")
                     }.font(.caption.bold()).buttonStyle(.borderedProminent).padding()
+                        .accessibilityIdentifier("chat.returnToBottom")
                 }
             }
             .task(id: visible ? NoticeHub.shared.focus?.id : nil) {
@@ -562,7 +674,7 @@ private struct ChatTimelineView: View {
                     return
                 }
                 highlighted = message.id
-                proxy.scrollTo(message.id, anchor: .center)
+                scrollToHistory(message.id, anchor: .center, proxy: proxy)
             }
             .task(id: highlighted) {
                 guard highlighted != nil else { return }
@@ -572,13 +684,14 @@ private struct ChatTimelineView: View {
             .task {
                 guard session.focusMessage?.roomId != room.id,NoticeHub.shared.focus?.target != room.id else { return }
                 if initial, let focus, runtime.messages.contains(where: { $0.id == focus }) {
-                    proxy.scrollTo(focus, anchor: .center)
+                    scrollToHistory(focus, anchor: .center, proxy: proxy)
                 } else if initial, let firstUnread, runtime.messages.contains(where: { $0.id == firstUnread }) {
-                    proxy.scrollTo(firstUnread, anchor: .top)
+                    scrollToHistory(firstUnread, anchor: .top, proxy: proxy)
                 } else if initial && firstUnread == nil, let top = runtime.anchor(for: room.id) {
-                    if runtime.messages.contains(where: { $0.id == top }) {
-                        viewport.restoring = (top, CGFloat(runtime.anchorOffset(for: room.id)))
-                        proxy.scrollTo(top, anchor: .top)
+                    if let row = runtime.messages.first(where: { $0.id == top }) {
+                        tail.navigateToHistory()
+                        viewport.restoring = (row.liveKey, CGFloat(runtime.anchorOffset(for: room.id)))
+                        proxy.scrollTo(row.liveKey, anchor: .top)
                         await Task.yield()
                         correctOffset(proxy)
                     } else {
@@ -587,18 +700,21 @@ private struct ChatTimelineView: View {
                 }
                 initial = false
             }
-            .onChange(of: jump) { proxy.scrollTo("latest", anchor: .bottom) }
+            .onChange(of: jump) {
+                if !tail.following { followLatest(proxy) }
+            }
+            .onChange(of: runtime.messages.last?.liveKey) { _, key in
+                // A top-aligned short thread has no bottom scroll offset to
+                // preserve when it first overflows. Only an append changes
+                // this key. Hydration and receipts keep the same identity.
+                guard key != nil, !initial, tail.following, visible, !session.viewingImage,
+                      viewport.restoring == nil, session.focusMessage == nil else { return }
+                proxy.scrollTo("latest", anchor: .bottom)
+            }
             .onChange(of: latestPublished) { last, current in
-                guard let current, current > (last ?? 0), !initial else { return }
-                let sentPhoto = runtime.messages.contains {
-                    $0.roomId == room.id && $0.mine && ($0.kind == "image" || $0.kind == "image_text")
-                        && (Int64($0.publishSeq) ?? 0) > (last ?? 0)
-                }
-                if canMarkRead && (atBottom || sentPhoto) { proxy.scrollTo("latest", anchor: .bottom) }
-                else {
-                    for message in runtime.messages where !message.mine && (Int64(message.publishSeq) ?? 0) > (last ?? 0) {
-                        unseen.append(message.id)
-                    }
+                guard let current, current > (last ?? 0), !initial, !tail.following else { return }
+                for message in runtime.messages where !message.mine && (Int64(message.publishSeq) ?? 0) > (last ?? 0) {
+                    unseen.append(message.id)
                 }
             }
             .task(id: atBottom && canMarkRead && NoticeHub.shared.focus?.target != room.id ? latestPublished : nil) {
@@ -613,6 +729,19 @@ private struct ChatTimelineView: View {
         }.chatNotice($notice)
     }
 
+    private func followLatest(_ proxy: ScrollViewProxy) {
+        viewport.restoring = nil
+        tail.follow()
+        proxy.scrollTo("latest", anchor: .bottom)
+    }
+
+    private func scrollToHistory(_ id: String, anchor: UnitPoint, proxy: ScrollViewProxy) {
+        guard let row = runtime.messages.first(where: { $0.id == id }) else { return }
+        viewport.restoring = nil
+        tail.navigateToHistory()
+        proxy.scrollTo(row.liveKey, anchor: anchor)
+    }
+
     private func correctOffset(_ proxy: ScrollViewProxy) {
         guard let target = viewport.restoring, let frame = viewport.frames[target.id], viewport.height > 0,
               frame.height > 0 else { return }
@@ -624,13 +753,14 @@ private struct ChatTimelineView: View {
     }
 
     private func savePosition() {
-        if atBottom {
+        if tail.following || atBottom {
             runtime.saveAnchor(room: room.id, messageID: nil)
             return
         }
         let frames = viewport.frames.filter { $0.value.maxY > 0 && $0.value.minY < viewport.height }
         guard let row = frames.min(by: { abs($0.value.minY) < abs($1.value.minY) }) else { return }
-        runtime.saveAnchor(room: room.id, messageID: row.key, offset: Double(row.value.minY))
+        guard let message = runtime.messages.first(where: { $0.liveKey == row.key }) else { return }
+        runtime.saveAnchor(room: room.id, messageID: message.id, offset: Double(row.value.minY))
     }
 
     private func timelineRow(_ message: ChatMessage, previous: ChatMessage?) -> some View {
@@ -674,9 +804,10 @@ private struct ChatTimelineView: View {
     }
 
     private func grouped(_ previous: ChatMessage, _ next: ChatMessage) -> Bool {
-        guard let author = previous.author, author.id == next.author?.id, previous.mine == next.mine,
+        guard previous.mine == next.mine,
+              previous.mine || (previous.author != nil && previous.author?.id == next.author?.id),
               !["revoked", "withdrawn", "system"].contains(previous.kind),
-              !["revoked", "withdrawn", "system"].contains(next.kind), previous.identity == next.identity,
+              !["revoked", "withdrawn", "system"].contains(next.kind), (previous.identity ?? "unknown") == (next.identity ?? "unknown"),
               firstUnread != next.id, let a = ChatDate.parse(previous.publishedAt),
               let b = ChatDate.parse(next.publishedAt) else { return false }
         return Calendar.current.isDate(a, inSameDayAs: b) && abs(b.timeIntervalSince(a)) <= 120
@@ -689,7 +820,7 @@ private struct ChatTimelineView: View {
             defer { loading = false }
             do {
                 try await runtime.loadEarlier()
-                if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                if let anchor { scrollToHistory(anchor, anchor: .top, proxy: proxy) }
             } catch { notice = error.localizedDescription }
         }
     }

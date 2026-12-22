@@ -149,3 +149,49 @@ extension UnifiedFilePreviewTests {
         }
     }
 }
+
+extension UnifiedFilePreviewTests {
+    @MainActor func testNeighborhoodKeepsVisibleFramesAndBoundsWork() async throws {
+        let frames = PreviewNeighborhood()
+        let image = try XCTUnwrap(UIImage(data: png))
+        var local = [Int]()
+        await frames.prepare(index: 3, count: 7) { page in
+            local.append(page)
+            return image
+        }
+        XCTAssertEqual(local, [3, 4, 2])
+        XCTAssertTrue(frames[4] === image)
+        XCTAssertTrue(frames[2] === image)
+        frames.offer(image, page: 0)
+        XCTAssertNil(frames[0])
+        await frames.prepare(index: 4, count: 7, local: nil)
+        XCTAssertTrue(frames[4] === image)
+        XCTAssertNil(frames[2])
+        frames.offer(image, page: 5)
+        XCTAssertTrue(frames[5] === image)
+        frames.trim(to: 4)
+        XCTAssertNil(frames[5])
+        XCTAssertTrue(frames[4] === image)
+        local.removeAll()
+        await frames.prepare(index: 0, count: 1) { page in local.append(page); return image }
+        XCTAssertEqual(local, [0])
+    }
+
+    @MainActor func testSupersededNeighborCannotReplaceNewSelection() async throws {
+        let frames = PreviewNeighborhood()
+        let image = try XCTUnwrap(UIImage(data: png))
+        let work = Task {
+            await frames.prepare(index: 3, count: 7) { _ in
+                try? await Task.sleep(for: .milliseconds(100))
+                return image
+            }
+        }
+        await Task.yield()
+        await frames.prepare(index: 6, count: 7, local: nil)
+        await work.value
+        XCTAssertNil(frames[3])
+        XCTAssertNil(frames[4])
+        frames.offer(image, page: 6)
+        XCTAssertTrue(frames[6] === image)
+    }
+}

@@ -413,10 +413,14 @@ def check_send_limits(user, room, body):
         normalized = unicodedata.normalize("NFKC", body["body"]).casefold()
         if any(term in normalized for term in settings.IM_BLOCKED_TERMS):
             fail("TEXT_REJECTED", 422)
-    sent = Message.objects.filter(author__user=user, submitted_at__gte=now() - timedelta(minutes=1))
+    stamp = now()
+    sent = Message.objects.filter(author__user=user, submitted_at__gte=stamp - timedelta(minutes=1))
+    # Allow conversational bursts only for established one-to-one text.
+    # Keep account, media, public rooms and pre-reply quotas unchanged.
+    burst = 12 if room.pair_id and body.get("kind") == "text" and unrestricted(room.pair) else 5
     if (
         sent.count() >= 20
-        or sent.filter(room=room, submitted_at__gte=now() - timedelta(seconds=10)).count() >= 5
+        or sent.filter(room=room, submitted_at__gte=stamp - timedelta(seconds=10)).count() >= burst
         or ("media_id" in body and sent.filter(kind__in=["image", "image_text"]).count() >= 3)
     ):
         fail("RATE_LIMITED", 429, retry_after=10)
