@@ -130,6 +130,11 @@ struct HomePanelPan: UIGestureRecognizerRepresentable {
     }
 }
 
+extension EnvironmentValues {
+    // Height from the top safe area to the moving edge of the drawer.
+    @Entry var homeMapVisibleHeight: CGFloat? = nil
+}
+
 struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
     @Binding var stop: HomePanelStop
     var search: HomeSearchDrawer? = nil
@@ -144,7 +149,7 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
         GeometryReader { proxy in
             let height = proxy.size.height
             let active = search?.session.stop ?? stop
-            let measured = search?.session.headerHeight ?? headerHeight
+            let measured = search?.session.collapsedHeight ?? headerHeight
             let inset = active == .map ? measured : max(measured, height * 0.56)
             HomePanelSurface(
                 stop: $stop, hasOpened: $hasOpened,
@@ -201,6 +206,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
             let top = max(0, stops.list - travel)
             ZStack(alignment: .bottom) {
                 map
+                    .environment(\.homeMapVisibleHeight, top)
                     .frame(width: proxy.size.width, height: height)
                     .accessibilityHidden(top < 1)
 
@@ -237,7 +243,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                 .overlay(alignment: .top) {
                     if let search {
                         HikingHomeSearchView(drawer: search, headerPan: panelPan(from: .header),
-                                             contentPan: panelPan(from: .content), collapsed: travel <= 0)
+                                             contentPan: panelPan(from: .content), travel: travel)
                     }
                 }
                 .background {

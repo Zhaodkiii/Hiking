@@ -69,8 +69,10 @@ struct HikingHomeMap: View {
                 else if let search {
                     if !search.term.isEmpty {
                         HStack {
-                            if let rect = search.pendingArea {
-                                Button("搜索此区域", systemImage: "magnifyingglass") { search.setArea(rect) }
+                            if let visibleArea = search.pendingArea {
+                                Button("搜索此区域", systemImage: "magnifyingglass") {
+                                    if let rect = visibleArea(controlsInset) { search.setArea(rect) }
+                                }
                             }
                             if search.area != nil {
                                 Button("清除范围", systemImage: "xmark.circle") { search.setArea(nil) }
@@ -94,11 +96,17 @@ struct HikingHomeMap: View {
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: place?.id)
             .sensoryFeedback(.selection, trigger: place?.id)
-            .confirmationDialog("选择地点或线路", isPresented: Binding(get: { !choices.isEmpty }, set: { if !$0 { choices = [] } })) {
-                ForEach(choices) { entry in
-                    Button(entry.place?.name ?? entry.routes.first?.title ?? entry.label) { enter(entry) }
+            .accessibilityHidden(!choices.isEmpty)
+            .allowsHitTesting(choices.isEmpty)
+            .overlay(alignment: .top) {
+                if !choices.isEmpty {
+                    HomeMapChoiceMenu(choices: choices, dismiss: { choices = [] }, select: enter)
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: choices.isEmpty)
+            .onChange(of: search?.frameID) { choices = [] }
+            .onChange(of: layer) { choices = [] }
             .alert("暂时无法定位", isPresented: $locationFailed) {
                 if CLLocationManager().authorizationStatus == .denied {
                     Button("打开设置") {
@@ -357,5 +365,67 @@ struct HikingHomeMap: View {
                 }
             }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }
+}
+
+/// The map extends under the drawer. Only the uncovered part hosts the chooser.
+struct HomeMapChoiceMenu: View {
+    let choices: [HomeExploreGroup]
+    let dismiss: () -> Void
+    let select: (HomeExploreGroup) -> Void
+    @Environment(\.homeMapVisibleHeight) private var visibleHeight
+
+    var body: some View {
+        GeometryReader { proxy in
+            let height = proxy.size.height
+            ZStack {
+                Color.black.opacity(0.12)
+                    .contentShape(.rect)
+                    .onTapGesture(perform: dismiss)
+                    .accessibilityHidden(true)
+                if height >= 96 {
+                    ViewThatFits(in: .vertical) {
+                        rows.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { rows }
+                            .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .padding(14)
+                    .frame(width: min(310, max(0, proxy.size.width - 32)))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 32))
+                    .padding(.vertical, 12)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("选择地点或线路")
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, dismiss)
+                }
+            }
+            .frame(width: proxy.size.width, height: height)
+            .onChange(of: height < 96, initial: true) { _, obscured in
+                if obscured { dismiss() }
+            }
+        }
+        .frame(height: visibleHeight)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 8) {
+            ForEach(choices) { entry in
+                Button {
+                    dismiss()
+                    select(entry)
+                } label: {
+                    Text(entry.place?.name ?? entry.routes.first?.title ?? entry.label)
+                        .font(.body.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+            }
+        }
     }
 }

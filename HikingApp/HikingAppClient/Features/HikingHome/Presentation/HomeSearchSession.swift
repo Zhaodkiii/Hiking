@@ -12,6 +12,8 @@ enum SearchScope: String, CaseIterable {
 final class HomeSearchSession {
     var stop: HomePanelStop = .list
     var headerHeight: CGFloat = 122
+    var previewHeight: CGFloat = 64
+    var collapsedHeight: CGFloat { headerHeight + (selected == nil ? 0 : previewHeight) }
     var focused = true
     var keyboardVisible = false
     var motion = HomeListMotion()
@@ -22,14 +24,12 @@ final class HomeSearchSession {
             routes = DiscoveryResults()
             motion = HomeListMotion()
             area = nil
-            pendingArea = nil
             resetSelection()
         }
     }
     var scope = SearchScope.all {
         didSet {
             if scope != oldValue {
-                pendingArea = nil
                 resetSelection()
                 motion = HomeListMotion()
             }
@@ -43,7 +43,9 @@ final class HomeSearchSession {
     }
     // Published versions are immutable. Reuse intersection checks across page loads and map redraws.
     @ObservationIgnored private var routeMatches: [String: Bool] = [:]
-    var pendingArea: MKMapRect?
+    // Resolve on tap so a change in drawer height or zoom cannot leave a stale crop.
+    var pendingArea: ((CGFloat) -> MKMapRect?)?
+    private(set) var restoreOverview = false
     private(set) var frameID = UUID()
     var term: String { Self.trim(query) }
     private static func trim(_ text: String) -> String {
@@ -88,19 +90,27 @@ final class HomeSearchSession {
     func submit() {
         focused = false
         stop = .list
-        pendingArea = nil
         resetSelection()
     }
 
     func select(_ group: HomeExploreGroup) {
         focused = false
+        restoreOverview = false
         selected = group
         pendingArea = nil
         stop = .map
         frameID = UUID()
     }
 
+    func dismissPreview() {
+        resetSelection()
+        restoreOverview = true
+        stop = .preview
+    }
+
     func resetSelection() {
+        restoreOverview = false
+        pendingArea = nil
         selected = nil
         frameID = UUID()
     }
@@ -108,7 +118,6 @@ final class HomeSearchSession {
     func setArea(_ rect: MKMapRect?) {
         motion = HomeListMotion()
         area = rect
-        pendingArea = nil
         resetSelection()
         stop = .preview
     }

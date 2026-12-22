@@ -140,15 +140,19 @@ private nonisolated struct CommentFrames: PreferenceKey {
 struct CommentHitMask: ViewModifier {
     @State private var frames: [CGRect] = []
 
+    nonisolated static func hitRect(in viewport: CGRect, frames: [CGRect]) -> CGRect {
+        guard let right = frames.lazy.filter({ $0.intersects(viewport) }).map(\.maxX).max() else {
+            return .zero
+        }
+        return CGRect(x: viewport.minX, y: viewport.minY,
+                      width: min(viewport.maxX, right + 8) - viewport.minX, height: viewport.height)
+    }
+
     private nonisolated struct ScrollStrip: Shape {
         let frames: [CGRect]
 
         func path(in rect: CGRect) -> Path {
-            // The list is 76% of the container. Reserve at least 55% for scrolling.
-            let minimum = rect.width * 55 / 76
-            let trailing = frames.lazy.filter { $0.intersects(rect) }.map(\.maxX).max() ?? 0
-            return Path(CGRect(x: rect.minX, y: rect.minY,
-                               width: min(rect.width, max(minimum, trailing)), height: rect.height))
+            Path(CommentHitMask.hitRect(in: rect, frames: frames))
         }
     }
 

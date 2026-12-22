@@ -168,7 +168,7 @@ extension HomeLiveMapTests {
                             latitudinalMeters: 5000, longitudinalMeters: 5000), animated: false)
         viewport.moved(map, input: input)
         XCTAssertEqual(search.visibleRoutes.count, 1)
-        let rect = try XCTUnwrap(search.pendingArea)
+        let rect = try XCTUnwrap(search.pendingArea?(input.bottom))
         XCTAssertLessThan(rect.height, map.visibleMapRect.height)
         search.setArea(rect)
         XCTAssertTrue(search.visibleRoutes.isEmpty)
@@ -208,5 +208,61 @@ extension HomeLiveMapTests {
         search.query = "湖"
         XCTAssertFalse(search.routes === old)
         XCTAssertTrue(search.groups.isEmpty)
+    }
+}
+
+extension HomeLiveMapTests {
+    @MainActor func testSearchDrawerKeepsRouteCameraAndReadsCurrentVisibleArea() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let viewport = HomeMapViewport()
+        let search = HomeSearchSession()
+        search.query = "山"
+        search.routes.items = [try route("a"), try route("b", coordinates: "[[[116,30],[116.01,30.01]]]")]
+        search.routes.loading = false
+        search.places.loading = false
+        search.submit()
+        search.stop = .preview
+        var input = HomeMapBrowse(groups: search.groups, focus: nil, live: false, satellite: false,
+                                  location: nil, reset: 0, select: search.select, choose: { _ in },
+                                  updateArea: { _ in XCTFail() }, closePreview: {}, bottom: 460, search: search)
+        viewport.update(map, input: input, animated: false)
+        let overview = map.visibleMapRect
+        XCTAssertFalse(map.annotations.compactMap { $0 as? HomeMarker }.isEmpty)
+        search.select(try XCTUnwrap(input.groups.first))
+        input.bottom = search.collapsedHeight
+        viewport.update(map, input: input, animated: false)
+        let focused = map.visibleMapRect
+        XCTAssertLessThan(focused.width, overview.width)
+        search.stop = .preview
+        input.bottom = 460
+        viewport.update(map, input: input, animated: false)
+        XCTAssertEqual(map.visibleMapRect.width, focused.width, accuracy: 1)
+        XCTAssertEqual(map.visibleMapRect.midY, focused.midY, accuracy: 1)
+        viewport.beganPan()
+        map.setRegion(.init(center: .init(latitude: 31.1, longitude: 117.1),
+                            latitudinalMeters: 2700, longitudinalMeters: 2700), animated: false)
+        viewport.moved(map, input: input)
+        let manual = map.visibleMapRect
+        let partial = try XCTUnwrap(search.pendingArea?(input.bottom))
+        for stop in [HomePanelStop.list, .preview, .map] {
+            search.stop = stop
+            input.bottom = stop == .map ? search.collapsedHeight : 460
+            viewport.update(map, input: input, animated: false)
+            viewport.moved(map, input: input)
+            XCTAssertEqual(search.selected?.id, "a")
+            XCTAssertTrue(map.annotations.compactMap { $0 as? HomeMarker }.isEmpty)
+            XCTAssertEqual(map.visibleMapRect.midX, manual.midX, accuracy: 1)
+            XCTAssertEqual(map.visibleMapRect.midY, manual.midY, accuracy: 1)
+            XCTAssertEqual(map.visibleMapRect.width, manual.width, accuracy: 1)
+        }
+        let expanded = try XCTUnwrap(search.pendingArea?(input.bottom))
+        XCTAssertGreaterThan(expanded.height, partial.height)
+        search.dismissPreview()
+        input.bottom = 460
+        viewport.update(map, input: input, animated: false)
+        XCTAssertNil(search.selected)
+        XCTAssertNil(search.pendingArea)
+        XCTAssertEqual(map.visibleMapRect.width, overview.width, accuracy: overview.width * 0.01)
+        XCTAssertFalse(map.annotations.compactMap { $0 as? HomeMarker }.isEmpty)
     }
 }
