@@ -36,6 +36,7 @@ struct HikingWaypointThumbnail: View {
 struct HikingWaypointDetail: View {
     let waypoint: HikingWaypoint
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var photoTransition
     @State private var showPhoto = false
 
     var body: some View {
@@ -52,7 +53,9 @@ struct HikingWaypointDetail: View {
                                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                                             .padding(9).background(.regularMaterial, in: Circle()).padding(8)
                                     }
-                            }.buttonStyle(.plain).accessibilityLabel("查看沿途照片原图")
+                            }.buttonStyle(.plain)
+                            .matchedTransitionSource(id: 0, in: photoTransition)
+                            .accessibilityLabel("查看沿途照片原图")
                         } else {
                             ContentUnavailableView("本机未找到照片文件", systemImage: "photo")
                         }
@@ -69,7 +72,7 @@ struct HikingWaypointDetail: View {
             }
             .navigationTitle("沿途标记").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .imagePreviewPresentation(isPresented: $showPhoto) {
+            .imagePreviewPresentation(isPresented: $showPhoto, in: photoTransition) {
                 if let url = waypoint.photoURL {
                     UnifiedFilePreview(count: 1) { _, files in
                         try await files.image(at: url, title: "沿途照片")
