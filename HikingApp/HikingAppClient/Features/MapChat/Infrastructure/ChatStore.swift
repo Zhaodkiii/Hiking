@@ -336,7 +336,7 @@ actor ChatStore {
         try check(room)
         let rows = try db.rows("""
             SELECT payload,client_id,state,server_id,version FROM message WHERE room=? AND (expires_ms IS NULL OR expires_ms>?)
-            ORDER BY publish_seq IS NULL DESC,publish_seq DESC,submitted_ms DESC LIMIT ?
+            ORDER BY publish_seq IS NULL DESC,publish_seq DESC,submitted_ms DESC,rowid DESC LIMIT ?
             """, [room.id, String(now), String(limit + 1)])
         var states = [String: String]()
         let items: [ChatMessage] = try rows.prefix(limit).reversed().map { row in
@@ -375,18 +375,30 @@ actor ChatStore {
                             hasLocalHistory: rows.count > limit)
     }
 
-    func enqueue(_ job: ChatJob, in room: ChatRoom, bytes: Data? = nil) throws {
+    func enqueue(_ job: ChatJob, in room: ChatRoom, bytes: Data? = nil, consumeDraft: Bool = false) throws {
         try check(room)
         guard room.id == job.room, UUID(uuidString: job.id) != nil else { throw ChatFailure.protocolMismatch }
         let date = Date().addingTimeInterval(clockOffset).ISO8601Format()
-        let item = ChatMessage(id: job.id, roomId: room.id, version: 0, publishSeq: "0", mine: true, clientMessageId: job.id,
+        var item = ChatMessage(id: job.id, roomId: room.id, version: 0, publishSeq: "0", mine: true, clientMessageId: job.id,
                                kind: job.command.kind, schemaVersion: 1, body: job.command.body, pin: job.command.pin,
                                sticker: job.command.sticker, submittedAt: date, publishedAt: date, expiresAt: Date.distantFuture.ISO8601Format())
+        if room.type == "destination" { item.identity = job.command.presenceSnapshot?.identity }
+        if let place = room.places?.first(where: { $0.id == job.command.topicPlaceId }) {
+            item.topic = ChatTopic(id: place.id, name: place.name)
+        }
+        if let target = job.command.replyToId {
+            let row = try db.rows("SELECT payload FROM message WHERE room=? AND server_id=? AND expires_ms>?",
+                                  [room.id, target, now]).first
+            let original: ChatMessage? = try row.map { try db.unseal($0[0]) }
+            item.replyTo = ChatReply(id: target, available: original != nil,
+                                     excerpt: original?.body.map { String($0.prefix(64)) })
+        }
         try db.transaction {
+                if consumeDraft { try db.rows("DELETE FROM draft WHERE room=?", [room.id]) }
                 try db.rows("""
-                    INSERT INTO message(local_id,room,client_id,kind,mine,state,submitted_ms,payload)
-                    VALUES(?,?,?,?,1,'sending',?,?)
-                    """, [job.id, room.id, job.id, item.kind, String(now), try db.seal(item)])
+                    INSERT INTO message(local_id,room,client_id,kind,mine,state,submitted_ms,reply_to,payload)
+                    VALUES(?,?,?,?,1,'sending',?,?,?)
+                    """, [job.id, room.id, job.id, item.kind, String(now), job.command.replyToId, try db.seal(item)])
                 try db.rows("""
                     INSERT INTO outbox(client_id,local_id,room,request_blob,request_digest,phase,generation,created_ms)
                     VALUES(?,?,?,?,?,?,1,?)
@@ -436,7 +448,7 @@ actor ChatStore {
     }
 
     func jobs() throws -> [ChatJob] {
-        try db.rows("SELECT request_blob,request_digest FROM outbox ORDER BY created_ms").map {
+        try db.rows("SELECT request_blob,request_digest FROM outbox ORDER BY created_ms,rowid").map {
             let job: ChatJob = try db.unseal($0[0])
             guard try digest(job) == $0[1] else { throw ChatFailure.storage }
             return job

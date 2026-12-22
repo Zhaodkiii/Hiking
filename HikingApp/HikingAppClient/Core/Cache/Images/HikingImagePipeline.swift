@@ -245,12 +245,15 @@ final class HikingImagePipeline {
         return try await load(resource).data
     }
 
-    func localImage(_ resource: Resource, pixels: Int) async -> UIImage? {
+    func memoryImage(_ resource: Resource, pixels: Int) -> UIImage? {
         let wrapped = WrappedKey(DecodeKey(source: resource.key, pixels: pixels))
-        if let frame = decoded.object(forKey: wrapped), frame.until > Date() {
-            counters.memoryHits += 1
-            return frame.image
-        }
+        guard let frame = decoded.object(forKey: wrapped), frame.until > Date() else { return nil }
+        counters.memoryHits += 1
+        return frame.image
+    }
+
+    func localImage(_ resource: Resource, pixels: Int) async -> UIImage? {
+        if let frame = memoryImage(resource, pixels: pixels) { return frame }
         guard let data = try? await cachedBytes(resource) else { return nil }
         return await HikingImageDecoder.shared.image(data, pixels: pixels)
     }

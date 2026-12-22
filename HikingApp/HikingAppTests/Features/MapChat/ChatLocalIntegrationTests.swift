@@ -105,6 +105,43 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         XCTAssertEqual(verified.counters?.badge, 0)
     }
 
+    // Exercise the rendered composer through the real local HTTP/socket stack.
+    // Confirm delivery from the other account, independent of optimistic rows.
+    @MainActor private func verifyBurst(in window: UIWindow, chat: ChatRuntime, peer: ChatAPI, room: ChatRoom) async throws {
+        func views(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap { views($0) } }
+        let field = try XCTUnwrap(views(window).compactMap { $0 as? (UIView & UIKeyInput) }.first)
+        XCTAssertTrue(field.becomeFirstResponder())
+        defer { field.resignFirstResponder() }
+        try await Task.sleep(for: .milliseconds(800))
+        let initialY = field.convert(field.bounds, to: window).minY
+        let timeline = try XCTUnwrap(views(window).compactMap { $0 as? UIScrollView }
+            .filter { !$0.isDescendant(of: field) }.max { $0.bounds.height < $1.bounds.height })
+        let before = chat.messages.count
+        let lines = ["带好水", "好", "好", "我到了", "在东门\n穿蓝色外套", "看到你了"]
+        for line in lines {
+            field.insertText(line)
+            try await Task.sleep(for: .milliseconds(145))
+            let button = try XCTUnwrap(views(window).first { $0.accessibilityIdentifier == "chat.send" } as? UIButton)
+            button.sendActions(for: .touchUpInside)
+            try await Task.sleep(for: .milliseconds(160))
+            XCTAssertTrue(field.isFirstResponder)
+            XCTAssertFalse(field.hasText)
+            XCTAssertEqual(field.convert(field.bounds, to: window).minY, initialY, accuracy: 1)
+            XCTAssertLessThanOrEqual(timeline.contentSize.height - timeline.bounds.maxY, 14, line)
+        }
+        for _ in 0..<100 {
+            if chat.messages.count == before + lines.count && chat.pending.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertTrue(chat.pending.isEmpty)
+        XCTAssertEqual(chat.messages.suffix(lines.count).compactMap(\.body), lines)
+        let history: ChatHistory = try await peer.get("rooms/\(room.id)/messages/", query: ["limit": "30"])
+        let received = history.items.sorted { $0.liveSequence < $1.liveSequence }
+        XCTAssertEqual(received.count, before + lines.count)
+        XCTAssertEqual(received.suffix(lines.count).compactMap(\.body), lines)
+    }
+
     @MainActor func testTwoAccountChatAndNativeScreens() async throws {
         struct Seed: Decodable { let account, peer_account: Int64; let room, place: String }
         let folder = URL.documentsDirectory.appendingPathComponent("HK27")
@@ -173,6 +210,7 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         XCTAssertTrue(chat.connected)
         try await render("direct", HikingChatConversation(roomID: direct.id))
         XCTAssertEqual(chat.messages.count, 5)
+        try await verifyBurst(in: window, chat: chat, peer: peer, room: opened)
         try await render("history", ChatArchive(room: opened, anchor: nil))
         try await render("profile", ChatProfilePage(room: team, author: author))
         try await render("team", HikingChatConversation(roomID: seed.room), dark: true)

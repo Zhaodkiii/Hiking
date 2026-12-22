@@ -80,6 +80,16 @@ final class ChatPublicShare {
         return result
     }
 
+    func confirmedIdentity(for room: ChatRoom, now: Date = Date()) -> ChatPresenceInput {
+        guard request != nil, let mine, let revision, room.boundaryRevision == revision,
+              let deadline, deadline > now, mine.expiresAt > now,
+              (0..<60).contains(now.timeIntervalSince(mine.sampledAt)) else {
+            return ChatPresenceInput(identity: "unknown")
+        }
+        return ChatPresenceInput(identity: "onsite", boundaryRevision: revision,
+                                 sampledAt: mine.sampledAt.ISO8601Format(), consentVersion: 1)
+    }
+
     func identity(for room: ChatRoom, probe: ChatLocationProbe) async -> ChatPresenceInput {
         let unknown = ChatPresenceInput(identity: "unknown")
         guard let token = request, let revision, let geometry, room.boundaryRevision == revision,

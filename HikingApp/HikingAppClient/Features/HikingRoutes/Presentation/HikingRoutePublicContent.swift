@@ -81,11 +81,14 @@ struct HikingRoutePhotoStrip: View {
             .imagePreviewPresentation(item: $selection) { selected in
                 let start = photos.firstIndex { $0.id == selected.id } ?? 0
                 UnifiedFilePreview(count: photos.count, startIndex: start, thumbnail: { index in
+                    guard !route.blockedForImageRead(api) else { return nil }
                     let id = photos[index].thumbnailFileId
                     if let url = package?.file(id), let local = await HikingWaypointThumbnail.mapImage(at: url) {
                         return local
                     }
-                    return try? await HikingImagePipeline.shared.image(route.resource(api, id: id), pixels: 144)
+                    let resource = route.resource(api, id: id)
+                    if let visible = HikingImagePipeline.shared.memoryImage(resource, pixels: 640) { return visible }
+                    return try? await HikingImagePipeline.shared.image(resource, pixels: 144)
                 }, placeholder: { index in
                     guard !route.blockedForImageRead(api) else { return nil }
                     let id = photos[index].thumbnailFileId
@@ -97,7 +100,7 @@ struct HikingRoutePhotoStrip: View {
                     let photo = photos[index]
                     guard !route.blockedForImageRead(api) else { throw CancellationError() }
                     do {
-                        let data = try await HikingImagePipeline.shared.bytes(route.resource(api, id: photo.fileId, large: true))
+                        let data = try await HikingImagePipeline.shared.bytes(route.resource(api, id: photo.fileId, large: true, deferMiss: index != start))
                         try Task.checkCancellation()
                         guard !route.blockedForImageRead(api) else { throw CancellationError() }
                         if photos.indices.contains(index + 1), package == nil {
@@ -158,12 +161,14 @@ private extension HikingPublishedRoute {
     }
 
     func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
-                  prefetch: Bool = false) -> HikingImagePipeline.Resource {
+                  prefetch: Bool = false, deferMiss: Bool = false) -> HikingImagePipeline.Resource {
         let key = HikingCacheKey(.image, scope: "public", parts: [
             api.baseURL.absoluteString, "route", id.lowercased(), versionId, fileID.uuidString, large ? "display" : "thumb"
         ])
         let limit = large ? 16_000_000 : 4_000_000
         return HikingImagePipeline.Resource(key: key, limit: limit, lifetime: 7 * 86_400, persist: true) { _ in
+            // Skip fleeting intermediate selections without delaying memory/disk hits or the opening page.
+            if deferMiss { try await Task.sleep(for: .milliseconds(120)) }
             for attempt in 0...1 {
                 guard !blockedForImageRead(api) else { throw CancellationError() }
                 let links = try await api.offlineFileLinks(versionID: versionId, fileIDs: [fileID])
@@ -210,7 +215,8 @@ struct HikingRoutePublicThumbnail: View {
             if failed && showsLoadingStatus {
                 Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
             } else if image == nil && showsLoadingStatus {
-                ProgressView().accessibilityLabel("正在加载线路照片")
+                Image(systemName: "photo").foregroundStyle(.tertiary)
+                    .accessibilityLabel("正在加载线路照片")
             }
         }
         .frame(width: width, height: height)

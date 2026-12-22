@@ -294,8 +294,30 @@ private struct HikingRouteDetailTrackSection: View {
     }
 }
 
+enum RouteCardCamera {
+    static func bounds(_ lines: [[CLLocationCoordinate2D]]) -> MKMapRect? {
+        var bounds = MKMapRect.null
+        for line in lines {
+            for point in line where CLLocationCoordinate2DIsValid(point) {
+                let p = MKMapPoint(point)
+                guard p.x.isFinite, p.y.isFinite else { continue }
+                bounds = bounds.union(MKMapRect(x: p.x, y: p.y, width: 1, height: 1))
+            }
+        }
+        guard !bounds.isNull, bounds.width < MKMapRect.world.width / 2 else { return nil }
+        let margin = 60 * MKMapPointsPerMeterAtLatitude(MKMapPoint(x: bounds.midX, y: bounds.midY).coordinate.latitude)
+        return bounds.insetBy(dx: -max(margin, bounds.width * 0.18), dy: -max(margin, bounds.height * 0.32))
+    }
+
+    static func initial(_ lines: [[CLLocationCoordinate2D]]) -> MapCameraPosition {
+        if let rect = bounds(lines) { return .rect(rect) }
+        return .automatic
+    }
+}
+
 private struct HikingRouteDetailMap: View {
     private let lines: [[CLLocationCoordinate2D]]
+    @State private var camera: MapCameraPosition
     private let waypoints: [HikingOfflineWaypoints.Waypoint]
     private let start: CLLocationCoordinate2D?
     private let end: CLLocationCoordinate2D?
@@ -329,7 +351,10 @@ private struct HikingRouteDetailMap: View {
          isPartial: Bool, isInteractive: Bool) {
         self.route = route
         self.api = api
-        self.lines = HikingCoordinates.project(lines)
+        let projected = HikingCoordinates.project(lines)
+        self.lines = projected
+        // Anchor a static card to its route, independent of marker grouping and selection changes.
+        _camera = State(initialValue: isInteractive ? .automatic : RouteCardCamera.initial(projected))
         self.waypoints = waypoints
         self.isPartial = isPartial
         self.isInteractive = isInteractive
@@ -347,7 +372,7 @@ private struct HikingRouteDetailMap: View {
     }
 
     private func routeMap(groups: [WaypointGroup]) -> some View {
-        Map(initialPosition: .automatic, interactionModes: isInteractive ? [.pan, .zoom] : [], selection: $selectedID) {
+        Map(position: $camera, interactionModes: isInteractive ? [.pan, .zoom] : [], selection: $selectedID) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 if line.count >= 2 {
                     MapPolyline(coordinates: line)
@@ -391,7 +416,10 @@ private struct HikingRouteDetailMap: View {
             }
         }
         .onMapCameraChange(frequency: .onEnd) { context in
-            visibleWidth = context.rect.width
+            let width = context.rect.width
+            guard width.isFinite, width > 0 else { return }
+            if let old = visibleWidth, abs(old - width) < 0.01 * old { return }
+            visibleWidth = width
         }
         .onChange(of: selectedID) { _, id in
             guard let id else { return }
@@ -402,7 +430,7 @@ private struct HikingRouteDetailMap: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+        .mapStyle(.standard(elevation: isInteractive ? .realistic : .flat, pointsOfInterest: .excludingAll))
         .mapControls {
             if isInteractive {
                 MapCompass()

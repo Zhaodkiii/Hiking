@@ -146,6 +146,8 @@ struct UnifiedFilePreview: View {
 struct PreviewImageLoading: View {
     let page: Int
     let load: UnifiedFilePreview.Thumbnail?
+    var prepared: UIImage? = nil
+    var selected = true
     let failed: Bool
     let retry: () -> Void
     @State private var frame: UIImage?
@@ -153,27 +155,36 @@ struct PreviewImageLoading: View {
     @State private var loading = false
 
     var body: some View {
-        ZStack {
-            if let frame, source == page {
-                Image(uiImage: frame).resizable().scaledToFit()
+        ZStack(alignment: .bottom) {
+            if let image = prepared ?? (source == page ? frame : nil) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel("当前为缩略图").allowsHitTesting(false)
+            } else {
+                Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(true)
             }
             if failed {
                 Button("加载失败，重试", systemImage: "arrow.clockwise", action: retry)
-                    .buttonStyle(.borderedProminent)
-            } else if loading {
-                ProgressView(frame != nil && source == page ? "缩略图 · 正在加载大图" : "正在加载")
-                    .padding(12).background(.regularMaterial, in: .rect(cornerRadius: 14))
-                    .allowsHitTesting(false)
+                    .buttonStyle(.borderedProminent).padding(.bottom, 12)
+            } else if loading && selected {
+                ProgressView().controlSize(.small).padding(9)
+                    .background(.regularMaterial, in: Circle()).padding(.bottom, 10)
+                    .allowsHitTesting(false).accessibilityLabel("正在加载大图")
             }
         }
         .task(id: page) {
-            loading = false
-            let image = await load?(page)
+            guard let load else { return }
+            let image = await load(page)
             guard !Task.isCancelled else { return }
             frame = image
             source = page
-            try? await Task.sleep(for: .milliseconds(150))
+        }
+        .task(id: selected ? page : nil) {
+            loading = false
+            guard selected else { return }
+            try? await Task.sleep(for: .milliseconds(500))
             if !Task.isCancelled { loading = true }
         }
     }

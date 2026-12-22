@@ -220,6 +220,9 @@ final class ChatRuntime {
     @ObservationIgnored private var maintenance: Task<Void, Never>?
     @ObservationIgnored var workers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var workerRooms: [String: String] = [:]
+    @ObservationIgnored var waitingJobs: [(job: ChatJob, recovering: Bool)] = []
+    @ObservationIgnored var sendingTextRooms = Set<String>()
+    @ObservationIgnored private var staging: [String: (chain: UUID, id: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var draftVersions: [String: UUID] = [:]
     @ObservationIgnored var generation = UUID()
 
@@ -333,6 +336,10 @@ final class ChatRuntime {
         }
         foreground = true
         let epoch = generation
+        // Finish any local commits accepted immediately before backgrounding
+        // before reading drafts and resuming the persistent outbox.
+        for entry in staging.values { await entry.task.value }
+        guard epoch == generation else { return }
         if localInbox == nil, let local = try? await cachedInbox(), epoch == generation, localInbox == nil {
             show(local)
         }
@@ -420,6 +427,8 @@ final class ChatRuntime {
         workers.values.forEach { $0.cancel() }
         workers = [:]
         workerRooms = [:]
+        waitingJobs.removeAll()
+        sendingTextRooms.removeAll()
         threads = []
         requestUnread = 0
         services = nil
@@ -443,6 +452,8 @@ final class ChatRuntime {
             avatarRetry?.cancel()
             avatarRetry = nil
             backgroundRoom = nil
+            staging.values.forEach { $0.task.cancel() }
+            staging.removeAll()
             draftVersions = [:]
             retireStore()
         }
@@ -604,11 +615,47 @@ final class ChatRuntime {
         drafts[roomID] = text
         let version = UUID()
         draftVersions[roomID] = version
+        let precedingSend = staging[roomID]?.task
         Task {
+            await precedingSend?.value
             guard draftVersions[roomID] == version else { return }
             do { try await store().saveDraft(text, room: roomID) }
             catch { lastError = error.localizedDescription }
         }
+    }
+
+    /// Consume this edit synchronously. Later keystrokes (even identical text)
+    /// belong to a new edit, never to the network acknowledgement.
+    func submitText(_ command: ChatSend, in room: ChatRoom) throws {
+        let id = room.id
+        guard let current = activeRoom, current.id == id, current.chatAllowsSend,
+              current.visibilityRevision == room.visibilityRevision, current.team?.membershipEpoch == room.team?.membershipEpoch,
+              imageDrafts[id] == nil,
+              command.kind == "text", command.mediaId == nil else { throw ChatFailure.stale }
+        let original = draft(for: id)
+        guard !original.isEmpty, command.body == original.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { throw ChatFailure.stale }
+        let edit = UUID()
+        let chain = staging[id]?.chain ?? UUID()
+        let previous = staging[id]?.task
+        let epoch = generation
+        drafts[id] = ""
+        draftVersions[id] = edit
+        let task = Task { @MainActor in
+            defer { if staging[id]?.id == edit { staging[id] = nil } }
+            await previous?.value
+            guard staging[id]?.chain == chain, !retired, !Task.isCancelled else { return }
+            do {
+                try await enqueueText(command, in: current, consumeDraft: true, epoch: epoch)
+            } catch {
+                guard staging[id]?.chain == chain, !retired else { return }
+                // Preserve both edits if local persistence fails while typing the next one.
+                let next = draft(for: id)
+                saveDraft(next.isEmpty ? original : original + "\n" + next, for: id)
+                lastError = error.localizedDescription
+            }
+        }
+        staging[id] = (chain, edit, task)
     }
 
     private func resetRoom() {
@@ -887,6 +934,9 @@ final class ChatRuntime {
         if roomLoad?.id == id { resetRoom() }
         anchors[id] = nil
         anchorOffsets[id] = nil
+        staging[id]?.task.cancel()
+        staging[id] = nil
+        waitingJobs.removeAll { $0.job.room == id }
         for (key, room) in workerRooms where room == id { workers[key]?.cancel() }
         draftVersions[id] = nil
         drafts[id] = nil

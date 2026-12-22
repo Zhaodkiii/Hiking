@@ -9,24 +9,26 @@ struct SecondCameraPublicMediaPreview: View {
     let failed: Bool
     let retry: () -> Void
     let close: () -> Void
+    @State private var frames = PreviewNeighborhood()
 
     var body: some View {
         TabView(selection: $index) {
             ForEach(items.indices, id: \.self) { page in
-                Group {
-                    if let item = items[page] {
-                        CameraPreviewPage(input: item).id(item.id)
-                    } else if page == index {
-                        PreviewImageLoading(page: page, load: placeholder, failed: failed, retry: retry)
-                    } else {
-                        Color.clear
-                    }
-                }
+                CameraPreviewPage(
+                    page: page, input: items[page], selected: page == index,
+                    preview: frames[page], failed: failed && page == index, retry: retry
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .tag(page)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        .task(id: index) {
+            await frames.prepare(index: index, count: items.count, local: placeholder)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            frames.trim(to: index)
+        }
         .overlay(alignment: .topLeading) {
             Button(action: close) {
                 Image(systemName: "xmark").font(.headline).foregroundStyle(.white)
@@ -47,7 +49,8 @@ struct SecondCameraPublicMediaPreview: View {
                 LazyHStack(spacing: 8) {
                     ForEach(items.indices, id: \.self) { page in
                         CameraPreviewThumbnail(input: items[page], page: page, count: items.count,
-                                               selected: page == index, load: thumbnail) {
+                                               selected: page == index, nearby: abs(page - index) <= 1, load: thumbnail,
+                                               publish: { frames.offer($0, page: page) }) {
                             index = page
                         }.id(page)
                     }
@@ -61,31 +64,80 @@ struct SecondCameraPublicMediaPreview: View {
     }
 }
 
+/// Only retain the current page and immediate neighbors. Never start network work here.
+@MainActor @Observable final class PreviewNeighborhood {
+    private var frames: [Int: UIImage] = [:]
+    private var center: Int?
+    private var revision = UUID()
+
+    subscript(_ page: Int) -> UIImage? { frames[page] }
+
+    func offer(_ image: UIImage, page: Int) {
+        guard let center, abs(page - center) <= 1 else { return }
+        if let old = frames[page], old.size.width * old.scale >= image.size.width * image.scale { return }
+        frames[page] = image
+    }
+
+    func trim(to page: Int) {
+        revision = UUID()
+        frames = frames.filter { $0.key == page }
+    }
+
+    func prepare(index: Int, count: Int, local: UnifiedFilePreview.Thumbnail?) async {
+        let token = UUID()
+        revision = token
+        center = index
+        frames = frames.filter { abs($0.key - index) <= 1 }
+        guard let local else { return }
+        for page in [index, index + 1, index - 1] where (0..<count).contains(page) {
+            guard !Task.isCancelled, revision == token else { return }
+            if let old = frames[page], old.size.width * old.scale >= 480 { continue }
+            let image = await local(page)
+            guard !Task.isCancelled, revision == token else { return }
+            if let image { offer(image, page: page) }
+        }
+    }
+}
+
 private struct CameraPreviewPage: View {
-    let input: FilePreviewInput
+    let page: Int
+    let input: FilePreviewInput?
+    let selected: Bool
+    let preview: UIImage?
+    let failed: Bool
+    let retry: () -> Void
     @State private var image: UIImage?
-    @State private var failed = false
+    @State private var decodeFailed = false
     @State private var attempt = 0
 
     var body: some View {
         Group {
-            if failed {
-                Button("解码失败，重试", systemImage: "arrow.clockwise") { attempt += 1 }
-            } else {
+            if let image, let input {
                 SecondCameraMediaPreviewViewport(item: .init(
                     id: input.id, title: input.resolvedDisplayName, revision: 0, thumbnail: nil,
-                    content: image.map { .image($0) } ?? .loading
+                    content: .image(image)
                 ), contentInsets: .zero)
+            } else {
+                PreviewImageLoading(page: page, load: nil, prepared: preview, selected: selected,
+                                    failed: failed || decodeFailed) {
+                    if decodeFailed { attempt += 1 } else { retry() }
+                }
             }
         }
-        .task(id: attempt) {
-            failed = false
+        .task(id: DecodeID(input: input?.id, attempt: attempt)) {
+            decodeFailed = false
+            guard let input else { image = nil; return }
             let result = await HikingImageDecoder.shared.image(at: input.fileURL, pixels: 4096)
             guard !Task.isCancelled else { return }
-            image = result
-            failed = result == nil
+            if let result { image = result }
+            else { image = nil; decodeFailed = true }
         }
         .onDisappear { image = nil }
+    }
+
+    private struct DecodeID: Equatable {
+        let input: UUID?
+        let attempt: Int
     }
 }
 
@@ -94,7 +146,9 @@ private struct CameraPreviewThumbnail: View {
     let page: Int
     let count: Int
     let selected: Bool
+    let nearby: Bool
     let load: UnifiedFilePreview.Thumbnail?
+    let publish: (UIImage) -> Void
     let select: () -> Void
     @State private var image: UIImage?
 
@@ -103,15 +157,18 @@ private struct CameraPreviewThumbnail: View {
             thumbnail: image, isSelected: selected,
             accessibilityLabelText: "第 \(page + 1) 张，共 \(count) 张", onSelect: select
         )
+        .onChange(of: nearby) {
+            if nearby, let image { publish(image) }
+        }
         .task(id: input?.id) {
-            guard image == nil else { return }
+            if let image { publish(image); return }
             let result: UIImage?
             if let input {
                 result = await HikingImageDecoder.shared.image(at: input.fileURL, pixels: 144)
             } else {
                 result = await load?(page)
             }
-            if !Task.isCancelled { image = result }
+            if let result, !Task.isCancelled { image = result; publish(result) }
         }
     }
 }

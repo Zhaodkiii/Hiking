@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import UIKit
 import XCTest
@@ -509,7 +510,7 @@ extension ChatStoreTests {
             if check() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTFail("图片状态未按预期变化")
+        XCTFail("聊天状态未按预期变化")
     }
 
     @MainActor func testDirectPhotoSendsOnceAfterPutWithoutConfirmation() async throws {
@@ -930,5 +931,273 @@ extension ChatStoreTests {
         XCTAssertEqual(runtime.badge, 0)
         XCTAssertEqual(modes, ["bootstrap", "bootstrap", "delta", "delta"])
         runtime.stop()
+    }
+}
+
+extension ChatStoreTests {
+    @MainActor func testBottomIntentTracksGesturesNotLayoutChanges() {
+        var tail = ChatTailPosition()
+        tail.measure(.bottom)
+        tail.measure(.away)
+        XCTAssertTrue(tail.following)
+        XCTAssertFalse(tail.showsReturn)
+        XCTAssertFalse(tail.atBottom)
+        tail.measure(.bottom)
+        tail.gesture(true)
+        tail.measure(.near)
+        XCTAssertFalse(tail.following)
+        XCTAssertFalse(tail.showsReturn)
+        tail.measure(.away)
+        tail.gesture(false)
+        XCTAssertTrue(tail.showsReturn)
+        tail.follow()
+        XCTAssertFalse(tail.showsReturn)
+        tail.measure(.bottom)
+        XCTAssertTrue(tail.atBottom)
+    }
+
+    @MainActor func testBurstKeepsOrderDraftAndRowKeysWhileFirstReceiptIsDelayed() async throws {
+        let store = try ChatStore(directory: nil)
+        let chat = room
+        try await store.history(page, in: chat)
+        var requests: [String] = []
+        let template = item
+        let result = receipt
+        @MainActor final class Gate { var open = false }
+        let gate = Gate()
+        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, data, id in
+            guard method == "POST", path.hasSuffix("/messages/") else { throw URLError(.notConnectedToInternet) }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let body = try decoder.decode(ChatSend.self, from: XCTUnwrap(data))
+            requests.append(id)
+            while !gate.open { try await Task.sleep(for: .milliseconds(5)) }
+            var msg = template
+            msg.body = body.body
+            msg.clientMessageId = id
+            msg.id = UUID().uuidString
+            msg.publishSeq = String(405 + requests.count)
+            var sent = result
+            sent.message = msg
+            sent.messageId = msg.id
+            sent.publishSeq = msg.publishSeq
+            sent.clientMessageId = id
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            return try encoder.encode(sent)
+        }, store: store)
+        defer { runtime.stop() }
+        runtime.activeRoom = chat
+        let lines = ["好", "好", "出发", "等一下", "到了", "好", "第七条", "好"]
+        let ids = lines.map { _ in UUID().uuidString.lowercased() }
+        for (id, line) in zip(ids, lines) {
+            runtime.saveDraft(line, for: chat.id)
+            try runtime.submitText(ChatSend(clientMessageId: id, kind: "text", body: line), in: chat)
+            XCTAssertEqual(runtime.draft(for: chat.id), "")
+        }
+        runtime.saveDraft("好", for: chat.id)
+        try await awaitState { runtime.messages.count == lines.count && !requests.isEmpty }
+        XCTAssertEqual(requests, [ids[0]])
+        XCTAssertEqual(runtime.messages.compactMap(\.body), lines)
+        let keys = runtime.messages.map(\.liveKey)
+        gate.open = true
+        try await awaitState { runtime.pending.isEmpty && runtime.workers.isEmpty }
+        XCTAssertEqual(requests, ids)
+        XCTAssertEqual(runtime.messages.map(\.liveKey), keys)
+        XCTAssertEqual(runtime.messages.compactMap(\.body), lines)
+        let draft = try await store.draft(chat.id)
+        XCTAssertEqual(draft, "好")
+        XCTAssertEqual(runtime.draft(for: chat.id), draft)
+    }
+
+    @MainActor func testSendImmediatelyBeforeBackgroundCommitsWithoutStartingNetwork() async throws {
+        let store = try ChatStore(directory: nil)
+        let current = room
+        try await store.history(page, in: current)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, _, _ in
+            XCTFail("后台不应继续发起发送请求")
+            throw URLError(.notConnectedToInternet)
+        }, store: store)
+        runtime.activeRoom = current
+        for text in ["第一条", "第二条"] {
+            runtime.saveDraft(text, for: current.id)
+            try runtime.submitText(ChatSend(clientMessageId: UUID().uuidString, kind: "text", body: text), in: current)
+        }
+        runtime.stop()
+        for _ in 0..<100 {
+            if try await store.jobs().count == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let jobs = try await store.jobs()
+        XCTAssertEqual(jobs.compactMap(\.command.body), ["第一条", "第二条"])
+        let draft = try await store.draft(current.id)
+        XCTAssertTrue(draft.isEmpty)
+        XCTAssertTrue(runtime.workers.isEmpty)
+    }
+
+    #if targetEnvironment(simulator)
+    @MainActor func testKeyboardStaysFocusedDuringRepeatedSends() async throws {
+        let store = try ChatStore(directory: nil)
+        var direct = room
+        direct.type = "direct"
+        direct.title = "小溪"
+        direct.peer = ChatPeer(contactId: "test", author: ChatAuthor(id: "a", name: "小溪"),
+                               isMutual: true, hasDialogue: true, chatMode: "mutual",
+                               reserved: 0, canSend: true, foldMedia: false, relationRevision: 1)
+        var initial = page
+        let history = ["明天几点集合？", "七点半", "地铁站见", "从哪个口出来？", "东门，记得带水", "收到", "我带了登山杖", "那我带点吃的", "可以早点出发吗？", "没问题"]
+        for seq in 1...56 {
+            var row = item
+            row.id = UUID().uuidString
+            row.clientMessageId = UUID().uuidString
+            row.publishSeq = String(seq)
+            row.mine = seq % 3 == 0
+            if !row.mine {
+                row.author = direct.peer?.author
+                row.clientMessageId = nil
+            }
+            row.body = history[(seq - 1) % history.count]
+            initial.items.append(row)
+        }
+        try await store.history(initial, in: direct)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, _, _ in
+            throw URLError(.notConnectedToInternet)
+        }, store: store)
+        runtime.transportOffline = true
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: NavigationStack { HikingChatConversation(roomID: direct.id) }
+            .environment(runtime).environment(\.destinationAPI, runtime.destinationAPI)
+            .environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; runtime.stop() }
+        func views(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap { views($0) } }
+        try await awaitState { runtime.messages.count == 50 && views(window).contains { $0 is UIKeyInput } }
+        let input = try XCTUnwrap(views(window).compactMap { $0 as? (UIView & UIKeyInput) }.first)
+        XCTAssertTrue(input.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(850))
+        let y = input.convert(input.bounds, to: window).minY
+        let list = try XCTUnwrap(views(window).compactMap { $0 as? UIScrollView }.first { $0.contentSize.height > 1000 })
+        @MainActor final class KeyboardObserver: NSObject {
+            var hides = 0
+            @objc func willHide(_ note: Notification) { hides += 1 }
+        }
+        let observer = KeyboardObserver()
+        NotificationCenter.default.addObserver(observer, selector: #selector(KeyboardObserver.willHide(_:)),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let lines = ["那就七点", "好", "好", "明天见"]
+        for (index, word) in lines.enumerated() {
+            input.insertText(word)
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertEqual(runtime.draft(for: direct.id), word)
+            let send = try XCTUnwrap(views(window).first { $0.accessibilityIdentifier == "chat.send" } as? UIButton)
+            send.sendActions(for: .touchUpInside)
+            XCTAssertEqual(runtime.draft(for: direct.id), "")
+            var height: CGFloat?
+            for frame in 0..<18 {
+                try await Task.sleep(for: .milliseconds(16))
+                XCTAssertTrue(input.isFirstResponder)
+                XCTAssertEqual(input.convert(input.bounds, to: window).minY, y, accuracy: 1)
+                if frame == 8 {
+                    // Replace the optimistic row with a different server ID and hydrated author.
+                    height = list.contentSize.height
+                    var row = item
+                    row.id = UUID().uuidString
+                    row.author = ChatAuthor(id: "me", name: "我")
+                    row.body = word
+                    row.clientMessageId = try XCTUnwrap(runtime.messages.last?.clientMessageId)
+                    row.publishSeq = String(406 + index)
+                    var ack = receipt
+                    ack.message = row
+                    ack.messageId = row.id
+                    ack.publishSeq = row.publishSeq
+                    ack.clientMessageId = try XCTUnwrap(row.clientMessageId)
+                    try await store.settle(ack, room: direct.id)
+                    try await runtime.publish(direct)
+                }
+                if let height {
+                    XCTAssertEqual(list.contentSize.height, height, accuracy: 1)
+                    XCTAssertEqual(list.bounds.maxY, height, accuracy: 1)
+                }
+            }
+            XCTAssertFalse(input.hasText)
+            XCTAssertFalse(views(window).contains { $0.accessibilityIdentifier == "chat.returnToBottom" })
+        }
+        XCTAssertEqual(observer.hides, 0)
+        XCTAssertEqual(runtime.messages.suffix(lines.count).compactMap(\.body), lines)
+        XCTAssertTrue(runtime.pending.isEmpty)
+    }
+    #endif
+}
+
+extension ChatStoreTests {
+    private struct PhotoCoverHarness: View {
+        let tap: ChatPreviewSelection
+        @State private var selection: ChatPreviewSelection?
+        @State private var opened = false
+        var body: some View {
+            Color.clear
+                .imagePreviewPresentation(item: $selection) { item in ChatPhotoPreview(selection: item) }
+                .task {
+                    guard !opened else { return }
+                    opened = true
+                    try? await Task.sleep(for: .milliseconds(80))
+                    selection = tap
+                }
+        }
+    }
+
+    @MainActor func testFirstPhotoCoverRendersCachedImageAndClosesOnRevocation() async throws {
+        let store = try ChatStore(directory: nil)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, _, _ in
+            XCTFail("A valid local picture must not ask for a new link")
+            throw ChatFailure.image
+        }, store: store)
+        defer { runtime.stop() }
+        var current = room
+        current.serverTime = Date().ISO8601Format()
+        runtime.activeRoom = current
+        var message = item
+        let attachment = ChatAttachment(id: UUID().uuidString, source: "album", width: 80, height: 60)
+        message.kind = "image"
+        message.media = attachment
+        message.expiresAt = Date().addingTimeInterval(3600).ISO8601Format()
+        let history = ChatHistory(items: [message], watermark: "406", visibilityRevision: 4, serverTime: current.serverTime)
+        try await store.history(history, in: current)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 60)).image { context in
+            UIColor.systemGreen.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 80, height: 60))
+        }
+        let data = try XCTUnwrap(image.pngData())
+        let full = ChatLink(mediaId: attachment.id, variant: "display", available: true,
+                            readValidUntil: message.expiresAt)
+        try await store.saveMedia(data, link: full, room: current.id, messageID: message.id)
+        try await runtime.publish(current)
+        let tap = ChatPreviewSelection(attachment: attachment, message: message, room: current.id,
+            visibility: current.visibilityRevision, archive: runtime.archiveRevision,
+            generation: runtime.generation, thumbnail: image)
+        XCTAssertTrue(tap.isValid(in: runtime))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: PhotoCoverHarness(tap: tap).environment(runtime))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func camera(_ view: UIView?) -> Bool {
+            guard let view else { return false }
+            if view.next is SecondCameraUIKitImagePreviewViewController { return true }
+            return view.subviews.contains(where: { camera($0) })
+        }
+        for _ in 0..<75 where !camera(host.presentedViewController?.view) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(camera(host.presentedViewController?.view))
+        runtime.activeRoom?.visibilityRevision += 1
+        for _ in 0..<60 where host.presentedViewController != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(host.presentedViewController)
     }
 }

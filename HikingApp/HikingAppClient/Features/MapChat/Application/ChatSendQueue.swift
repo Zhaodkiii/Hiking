@@ -5,9 +5,13 @@ extension ChatRuntime {
         guard let room = activeRoom, room.capabilities.contains("send") else { throw ChatFailure.permission }
         guard body.mediaId == nil, !["image", "image_text"].contains(body.kind),
               imageDrafts[room.id] == nil else { throw ChatFailure.image }
+        try await enqueueText(body, in: room, consumeDraft: false, epoch: generation)
+    }
+
+    func enqueueText(_ body: ChatSend, in room: ChatRoom, consumeDraft: Bool, epoch: UUID) async throws {
         var command = body
         command.clientMessageId = command.clientMessageId.lowercased()
-        try await queue(ChatJob(room: room.id, command: command), room: room, bytes: nil)
+        try await queue(ChatJob(room: room.id, command: command), room: room, bytes: nil, epoch: epoch, consumeDraft: consumeDraft)
     }
 
     func sendPreparedImage(metadata: ChatSend, draftID: String) async throws {
@@ -25,7 +29,7 @@ extension ChatRuntime {
         draft.phase = .sending
         do {
             try await queue(ChatJob(room: room.id, command: command, media: media, imageDraftID: draft.id,
-                                    preview: draft.thumbnail), room: room, bytes: bytes)
+                                    preview: draft.thumbnail), room: room, bytes: bytes, epoch: generation)
             draft.cancel()
             if imageDrafts[room.id] === draft { imageDrafts[room.id] = nil }
         } catch {
@@ -37,7 +41,8 @@ extension ChatRuntime {
         }
     }
 
-    private func queue(_ original: ChatJob, room: ChatRoom, bytes: Data?) async throws {
+    private func queue(_ original: ChatJob, room: ChatRoom, bytes: Data?, epoch: UUID,
+                       consumeDraft: Bool = false) async throws {
         var job = original
         job.membershipEpoch = room.team?.membershipEpoch
         job.itineraryRevision = room.team?.itineraryRevision
@@ -46,11 +51,10 @@ extension ChatRuntime {
             if job.command.presenceSnapshot == nil { job.command.presenceSnapshot = ChatPresenceInput(identity: "unknown") }
             if job.command.location == nil { job.command.location = ChatLocationInput(state: "omitted") }
         }
-        let epoch = generation
-        try await store().enqueue(job, in: room, bytes: bytes)
+        try await store().enqueue(job, in: room, bytes: bytes, consumeDraft: consumeDraft)
         guard epoch == generation else { return }
         try? await publish(room)
-        if !imageOffline { schedule(job) }
+        if epoch == generation, !imageOffline { schedule(job) }
     }
 
     func retry(_ message: ChatMessage) async throws {
@@ -68,6 +72,7 @@ extension ChatRuntime {
             throw ChatFailure.permission
         }
         let epoch = generation
+        waitingJobs.removeAll { $0.job.id == id }
         let worker = workers[id]
         worker?.cancel()
         await worker?.value
@@ -121,14 +126,32 @@ extension ChatRuntime {
         guard !imageOffline else { return }
         let epoch = generation
         guard let jobs = try? await store().jobs(), epoch == generation else { return }
-        for job in jobs where !["failed", "rejected"].contains(job.phase) && workers.count < 4 {
+        for job in jobs where !["failed", "rejected"].contains(job.phase) {
             schedule(job, recovering: true)
         }
     }
 
     private func schedule(_ job: ChatJob, recovering: Bool = false) {
+        guard workers[job.id] == nil, !waitingJobs.contains(where: { $0.job.id == job.id }) else { return }
+        waitingJobs.append((job, recovering))
+        drainJobs()
+    }
+
+    // Serialize text within a room only. Uploads and unrelated rooms remain parallel.
+    private func drainJobs() {
+        guard !imageOffline else { waitingJobs.removeAll(); return }
+        while workers.count < 4, let index = waitingJobs.firstIndex(where: {
+            $0.job.command.kind != "text" || !sendingTextRooms.contains($0.job.room)
+        }) {
+            let next = waitingJobs.remove(at: index)
+            startWorker(next.job, recovering: next.recovering)
+        }
+    }
+
+    private func startWorker(_ job: ChatJob, recovering: Bool) {
         let epoch = generation
-        guard workers[job.id] == nil, workers.count < 4 else { return }
+        let text = job.command.kind == "text"
+        if text { sendingTextRooms.insert(job.room) }
         workerRooms[job.id] = job.room
         workers[job.id] = Task { [weak self] in
             guard let self else { return }
@@ -137,6 +160,8 @@ extension ChatRuntime {
                     workers[job.id] = nil
                     workerRooms[job.id] = nil
                     uploadProgress[job.id] = nil
+                    if text { sendingTextRooms.remove(job.room) }
+                    drainJobs()
                 }
             }
             let owner = Int64.random(in: 2...Int64.max)
@@ -227,7 +252,13 @@ extension ChatRuntime {
                     guard epoch == generation else { return }
                     if receipt.state == "rejected" { lastError = receipt.reasonCode ?? ChatFailure.rejected.localizedDescription }
                     if let room = activeRoom, room.id == job.room { try await publish(room) }
-                    try? await refreshThreads()
+                    // Release the sending lane immediately. One inbox update suffices for a burst.
+                    if !waitingJobs.contains(where: { $0.job.room == job.room }) {
+                        Task { [weak self] in
+                            guard let self, self.generation == epoch else { return }
+                            try? await self.refreshThreads()
+                        }
+                    }
                     return
                 }
                 job.acceptedId = receipt.messageId

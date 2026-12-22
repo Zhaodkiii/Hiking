@@ -105,7 +105,7 @@ struct HikingPublishedRouteView: View {
                     content.overview(selectRoute: selectRoute)
                         .routePageOffset(.overview)
                     versionStatus
-                    if selectableRoute != nil && selectRoute != nil {
+                    if selectRoute != nil {
                         liveMapAction.padding(.horizontal, inset).padding(.bottom, 12)
                     }
                     chapterBar(selected: selected, navigationBottom: navigationBottom)
@@ -381,7 +381,7 @@ struct HikingPublishedRouteView: View {
                     }
                     .foregroundStyle(HikingDiscoveryStyle.forest)
                     .accessibilityIdentifier("hikingRoute.offlineShortcut")
-                    if canNavigateToStart {
+                    if canNavigateToStart || (selectRoute != nil && version == nil && error == nil) {
                         Button(action: openStart) {
                             Text("前往起点")
                                 .font(.subheadline.weight(.semibold))
@@ -390,10 +390,12 @@ struct HikingPublishedRouteView: View {
                                 .frame(minWidth: 72, minHeight: 42)
                         }
                         .buttonStyle(.glass)
+                        .disabled(!canNavigateToStart)
                         .accessibilityIdentifier("hikingRoute.directions")
                     }
-                    if let selectRoute, let selectableRoute {
+                    if let selectRoute {
                         Button {
+                            guard let selectableRoute else { return }
                             selectRoute(selectableRoute)
                         } label: {
                             Label("进入记录地图", systemImage: "figure.hiking")
@@ -404,7 +406,9 @@ struct HikingPublishedRouteView: View {
                                 .frame(minHeight: 42)
                         }
                         .buttonStyle(.glassProminent)
-                        .accessibilityHint("将这条线路带入地图，可在地图中开始记录")
+                        .disabled(selectableRoute == nil)
+                        .accessibilityHint(selectableRoute != nil ? "将这条线路带入地图，可在地图中开始记录" :
+                            (version == nil && error == nil ? "正在校验线路" : "当前线路暂不可用作参考"))
                         .accessibilityIdentifier("hikingRoute.useAsReference")
                     } else if fromLiveMap || route.destinationId != nil {
                         liveMapAction

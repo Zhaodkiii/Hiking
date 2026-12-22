@@ -1,3 +1,4 @@
+import UIKit
 import Foundation
 import XCTest
 @testable import HikingApp
@@ -79,5 +80,58 @@ nonisolated final class LiveCommentFeedTests: XCTestCase {
                      "https://unrelated.aliyuncs.com"] {
             XCTAssertFalse(ChatPublishedImage.permits(try XCTUnwrap(URL(string: base))))
         }
+    }
+}
+
+extension LiveCommentFeedTests {
+    @MainActor func testPhotoSelectionKeepsFirstTapAndRejectsChangedScope() {
+        let epoch = UUID()
+        let photo = ChatAttachment(id: "a1", source: "camera", width: 480, height: 720)
+        var row = message(3)
+        row.media = photo
+        row.kind = "image"
+        let snapshot = ChatPreviewSelection(attachment: photo, message: row, room: "a",
+            visibility: 4, archive: 0, generation: epoch, thumbnail: UIImage())
+        func valid(_ rows: [ChatMessage], room: String = "a", revision: Int = 4, generation: UUID? = nil) -> Bool {
+            snapshot.isValid(roomID: room, revision: revision, epoch: generation ?? epoch,
+                             archiveRevision: 0, messages: rows)
+        }
+        XCTAssertTrue(valid([row]))
+        XCTAssertFalse(valid([]))
+        XCTAssertFalse(valid([row], room: "b"))
+        XCTAssertFalse(valid([row], revision: 5))
+        XCTAssertFalse(valid([row], generation: UUID()))
+        row.kind = "withdrawn"
+        XCTAssertFalse(valid([row]))
+        row.kind = "revoked"
+        XCTAssertFalse(valid([row]))
+        row.kind = "image"
+        row.media?.id = "a2"
+        XCTAssertFalse(valid([row]))
+        let archived = ChatPreviewSelection(attachment: photo, message: nil, room: "a",
+            visibility: 4, archive: 9, generation: epoch, thumbnail: UIImage())
+        XCTAssertTrue(archived.isValid(roomID: "a", revision: 4, epoch: epoch, archiveRevision: 9, messages: []))
+        XCTAssertFalse(archived.isValid(roomID: "a", revision: 4, epoch: epoch, archiveRevision: 10, messages: []))
+    }
+
+    @MainActor func testPreviewScrollRestorationOnlyCorrectsDrift() throws {
+        let frame = CGRect(x: 0, y: -21, width: 130, height: 170)
+        let anchor = try XCTUnwrap(ChatPreviewAnchor(key: "msg", frame: frame, followsTail: false))
+        XCTAssertFalse(anchor.needsRestore(current: frame.offsetBy(dx: 0, dy: 1)))
+        XCTAssertTrue(anchor.needsRestore(current: frame.offsetBy(dx: 0, dy: 130)))
+        XCTAssertTrue(anchor.needsRestore(current: nil))
+        XCTAssertEqual(anchor.offset, -21)
+        XCTAssertNil(ChatPreviewAnchor(key: "unknown", frame: nil, followsTail: true))
+    }
+}
+
+extension LiveCommentFeedTests {
+    @MainActor func testScrollAwayWithoutDragDiffersFromKeyboardAndMessageGrowth() {
+        typealias Sample = ChatTailPosition.Sample
+        let bottom = Sample(content: 2000, viewport: 600, offset: 1400)
+        XCTAssertTrue(Sample(content: 2000, viewport: 600, offset: 200).movedIntoHistory(from: bottom))
+        XCTAssertFalse(Sample(content: 2000, viewport: 300, offset: 1400).movedIntoHistory(from: bottom))
+        XCTAssertFalse(Sample(content: 2200, viewport: 600, offset: 1400).movedIntoHistory(from: bottom))
+        XCTAssertFalse(Sample(content: 2000, viewport: 600, offset: 200).movedIntoHistory(from: nil))
     }
 }

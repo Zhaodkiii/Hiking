@@ -1,6 +1,7 @@
 import SwiftUI
 
 extension EnvironmentValues {
+    @Entry var captureChatImagePosition: ChatPreviewCapture? = nil
     @Entry var chatImageSession: ConversationSession? = nil
     @Entry var chatImageRecording: HikingRecordingSession? = nil
     @Entry var chatImageSharing: ChatPublicShare? = nil
@@ -80,6 +81,7 @@ struct ChatImage: View {
     var message: ChatMessage?
     var compact = false
     @Environment(\.chatImageSession) private var session
+    @Environment(\.captureChatImagePosition) private var capturePosition
     @Environment(ChatRuntime.self) private var runtime
     private var displayScope: String {
         [runtime.generation.uuidString, runtime.activeRoom?.id ?? "",
@@ -87,13 +89,10 @@ struct ChatImage: View {
     }
     @State private var revealedID: String?
     @State private var shownID: String?
-    @State private var openedRoom: String?
-    @State private var openedVisibility: Int?
-    @State private var openedArchive: Int?
+    @State private var preview: ChatPreviewSelection?
     @State private var failed = false
     @State private var image: UIImage?
     @State private var attempt = 0
-    @State private var showPreview = false
 
     var body: some View {
         if hiddenInitially && revealedID != displayScope {
@@ -126,9 +125,8 @@ struct ChatImage: View {
                 }
                 catch { failed = !Task.isCancelled }
             }
-            .imagePreviewPresentation(isPresented: $showPreview, onDismiss: { session?.viewingImage = false }) {
-                ChatPhotoPreview(attachment: attachment, message: message, room: openedRoom,
-                                 visibility: openedVisibility, archive: openedArchive, thumbnail: image)
+            .imagePreviewPresentation(item: $preview, onDismiss: { session?.viewingImage = false }) { selection in
+                ChatPhotoPreview(selection: selection)
             }
         }
     }
@@ -137,11 +135,20 @@ struct ChatImage: View {
         ChatConversationPalette.canvas.overlay {
             if let image, shownID == displayScope {
                 Button {
-                    openedRoom = runtime.activeRoom?.id
-                    openedVisibility = runtime.activeRoom?.visibilityRevision
-                    openedArchive = runtime.archiveRevision
+                    guard shownID == displayScope, let room = runtime.activeRoom else { return }
+                    let selection = ChatPreviewSelection(
+                        attachment: attachment, message: message, room: room.id,
+                        visibility: room.visibilityRevision, archive: runtime.archiveRevision,
+                        generation: runtime.generation, thumbnail: image
+                    )
+                    guard selection.isValid(in: runtime) else {
+                        self.image = nil
+                        failed = true
+                        return
+                    }
+                    if let message { capturePosition?(message.liveKey) }
                     session?.viewingImage = true
-                    showPreview = true
+                    preview = selection
                 } label: {
                     Color.clear.overlay {
                         Image(uiImage: image).resizable().scaledToFill()
@@ -162,37 +169,57 @@ struct ChatImage: View {
     }
 }
 
-private struct ChatPhotoPreview: View {
+/// Pass a single immutable presentation value. A Boolean cover can capture the previous row state.
+struct ChatPreviewSelection: Identifiable {
+    let id = UUID()
     let attachment: ChatAttachment
     let message: ChatMessage?
-    let room: String?
-    let visibility: Int?
-    let archive: Int?
-    let thumbnail: UIImage?
+    let room: String
+    let visibility: Int
+    let archive: Int
+    let generation: UUID
+    let thumbnail: UIImage
+
+    func isValid(in runtime: ChatRuntime) -> Bool {
+        guard let active = runtime.activeRoom else { return false }
+        return isValid(roomID: active.id, revision: active.visibilityRevision, epoch: runtime.generation,
+                       archiveRevision: runtime.archiveRevision, messages: runtime.messages)
+    }
+
+    func isValid(roomID: String, revision: Int, epoch: UUID, archiveRevision: Int, messages: [ChatMessage]) -> Bool {
+        guard generation == epoch, roomID == room, revision == visibility else { return false }
+        guard let message else { return archive == archiveRevision }
+        return message.roomId == room && messages.contains {
+            $0.roomId == room && $0.id == message.id && $0.media?.id == attachment.id &&
+                $0.kind != "withdrawn" && $0.kind != "revoked"
+        }
+    }
+}
+
+struct ChatPhotoPreview: View {
+    let selection: ChatPreviewSelection
+    private var message: ChatMessage? { selection.message }
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatImageRecording) private var recording
     @Environment(\.chatImageSharing) private var sharing
     @State private var unavailable = false
 
-    private var valid: Bool {
-        guard let active = runtime.activeRoom, active.id == room, active.visibilityRevision == visibility else { return false }
-        guard let message else { return runtime.archiveRevision == archive }
-        return runtime.activeRoom?.id == message.roomId && runtime.messages.contains {
-            $0.id == message.id && $0.media?.id == attachment.id && $0.kind != "withdrawn" && $0.kind != "revoked"
-        }
-    }
+    private var valid: Bool { selection.isValid(in: runtime) }
 
     var body: some View {
         VStack(spacing: 0) {
             if let recording { RecordingLiveChatStatus(recording: recording, sharing: sharing) }
-            if unavailable || !valid {
+            if !valid {
+                Color.black
+            } else if unavailable {
                 ContentUnavailableView("图片已不可用", systemImage: "photo.badge.exclamationmark")
                 Button("完成") { dismiss() }
             } else {
-                UnifiedFilePreview(count: 1, placeholder: { _ in valid ? thumbnail : nil }) { _, files in
+                UnifiedFilePreview(count: 1, placeholder: { _ in valid ? selection.thumbnail : nil }) { _, files in
                     do {
-                        let bytes = try await ChatPublishedImage.load("display", id: attachment.id, runtime: runtime)
+                        guard valid else { throw CancellationError() }
+                        let bytes = try await ChatPublishedImage.load("display", id: selection.attachment.id, runtime: runtime)
                         try Task.checkCancellation()
                         guard valid else { throw CancellationError() }
                         return try await files.image(data: bytes, title: message?.mine == true ? "我" : message?.author?.name ?? "图片")

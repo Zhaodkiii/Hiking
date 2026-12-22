@@ -27,13 +27,13 @@ extension View {
 
     @ViewBuilder
     func imagePreviewPresentation<Item: Identifiable, Content: View>(
-        item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> Content
+        item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Content
     ) -> some View {
         switch AppEnvironment.imagePreviewStyle {
         case .quickLook:
-            sheet(item: item, content: content)
+            sheet(item: item, onDismiss: onDismiss, content: content)
         case .secondCamera:
-            fullScreenCover(item: item) { content($0).preferredColorScheme(.dark) }
+            fullScreenCover(item: item, onDismiss: onDismiss) { content($0).preferredColorScheme(.dark) }
         }
     }
 
