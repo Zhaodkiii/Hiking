@@ -43,16 +43,19 @@ enum HikingQuickPublication {
         input.estimatedDurationMinutes = minutes > 0 ? Int(min(10_080, max(1, minutes.rounded()))) : nil
         // Approximate effort in km, with 100 m of climbing counting as 1 km.
         let effort = (path.length / 1_000 + max(0, record.ascentMeters) / 100) * fraction
-        let difficulty: HikingRouteDifficulty = switch effort {
+        input.difficulty = difficulty(effort: effort).rawValue
+    }
+
+    static func difficulty(effort: Double) -> HikingRouteDifficulty {
+        switch effort {
         case ..<6: .easy
         case ..<15: .moderate
         case ..<25: .hard
         default: .expert
         }
-        input.difficulty = difficulty.rawValue
     }
 
-    private static func routeType(_ path: PublicationPath) -> String {
+    nonisolated static func routeType(_ path: PublicationPath) -> String {
         guard let first = path.lines.first?.first, let last = path.lines.last?.last else { return "point_to_point" }
         let start = CLLocation(latitude: first.latitude, longitude: first.longitude)
         let end = CLLocation(latitude: last.latitude, longitude: last.longitude)

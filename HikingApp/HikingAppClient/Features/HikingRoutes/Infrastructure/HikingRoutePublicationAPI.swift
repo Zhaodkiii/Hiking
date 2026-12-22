@@ -53,10 +53,15 @@ extension DestinationAPI {
 
     func publicationPreview(input: HikingRoutePublicationInput, destinationID: String,
                             activity: HikingCloudActivityRevision?,
-                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil) async throws -> HikingRoutePublicationPreview {
+                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil, allowInline: Bool = false) async throws -> HikingRoutePublicationPreview {
+        var inline: String?
         var gpxToken: String?
         if activity == nil, let text = input.gpx {
-            gpxToken = try await uploadGPX(text)
+            if allowInline && input.includeGPXWaypoints == false && text.utf8.count <= 1_048_576 {
+                inline = text
+            } else {
+                gpxToken = try await uploadGPX(text)
+            }
         }
         let request = PublicationPreviewRequest(
             replacesPreviewId: replacing, destinationId: destinationID,
@@ -68,7 +73,7 @@ extension DestinationAPI {
             estimatedDurationS: input.estimatedDurationMinutes.map { $0 * 60 },
             activityId: activity?.activityID,
             sourceRevision: activity?.serverRevision,
-            gpxToken: gpxToken,
+            gpxToken: gpxToken, inlineGpx: inline,
             includeGpxWaypoints: activity == nil ? input.includeGPXWaypoints : nil,
             trimStartM: input.trimStartM,
             trimEndM: input.trimEndM,
@@ -115,6 +120,7 @@ private struct PublicationPreviewRequest: Encodable {
     let activityId: UUID?
     let sourceRevision: Int64?
     let gpxToken: String?
+    let inlineGpx: String?
     let includeGpxWaypoints: Bool?
     let trimStartM: Int?
     let trimEndM: Int?

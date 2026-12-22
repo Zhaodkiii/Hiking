@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import HealthKit
 
 @MainActor @Observable final class HikingImportInbox {
     var active = false
@@ -9,8 +10,6 @@ import UniformTypeIdentifiers
 struct HikingImportFlow: View {
     @Environment(HikingImportInbox.self) private var inbox
     @State private var saveErrors = [String]()
-    let session: HikingRecordingSession
-    @Environment(\.hikingActivityCloudSync) private var cloud
     let files: HikingGPXFiles
     let initialURL: URL?
     let openDetail: (HikingGPXFiles.Entry) -> Void
@@ -181,9 +180,14 @@ struct HikingImportFlow: View {
         guard inputs.count <= 20 else { warnings.append(HikingImportError.limit.localizedDescription); return }
         busy = true
         job = Task {
+            let originalCount = sources.count
             defer {
+                if Task.isCancelled { sources.removeLast(sources.count - originalCount) }
                 busy = false
-                if !Task.isCancelled, !sources.isEmpty, inputs.count > 1 || sources.count > 1 || sources.first?.entry.workoutID != nil || !warnings.isEmpty { save() }
+                if !Task.isCancelled, !sources.isEmpty,
+                   inputs.count > 1 || sources.count > 1 || sources.first?.entry.workoutID != nil || !warnings.isEmpty {
+                    save()
+                }
             }
             do {
                 let known = try files.list()
@@ -204,7 +208,7 @@ struct HikingImportFlow: View {
                         var candidate = source
                         switch input {
                         case .workout(let workout, _):
-                            candidate.entry.importAsHistory = workout.kind == "徒步"
+                            candidate.entry.importAsHistory = workout.activity.workoutActivityType == .hiking
                         case .file:
                             candidate.entry.importAsHistory = false
                         }
@@ -230,13 +234,6 @@ struct HikingImportFlow: View {
             saved.append(contentsOf: receipt.saved)
             sources = receipt.retry
             saveErrors = receipt.errors
-            let history = receipt.saved.filter(\.automaticHistory)
-            if !history.isEmpty {
-                progress = "正在生成徒步记录"
-                let issues = await session.addHistory(history, files: files)
-                saveErrors.append(contentsOf: issues)
-            }
-            guard !Task.isCancelled else { return }
             refresh(receipt.saved)
             if sources.isEmpty && warnings.isEmpty && saveErrors.isEmpty {
                 if saved.count == 1, let entry = saved.first, entry.workoutID == nil { openDetail(entry) }

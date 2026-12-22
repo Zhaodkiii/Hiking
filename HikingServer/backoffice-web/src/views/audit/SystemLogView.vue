@@ -15,12 +15,12 @@
 
   <a-space style="margin-bottom: 16px" wrap>
     <a-date-picker v-model:value="fileDate" @change="onFileDateChange" />
-    <a-select v-model:value="query.module" style="width: 180px" @change="loadLogs">
+    <a-select v-model:value="query.module" style="width: 180px" @change="applyFilters">
       <a-select-option v-for="item in modules" :key="item.value" :value="item.value">
         {{ item.label }}
       </a-select-option>
     </a-select>
-    <a-select v-model:value="query.status" style="width: 120px" allow-clear placeholder="状态" @change="loadLogs">
+    <a-select v-model:value="query.status" style="width: 120px" allow-clear placeholder="状态" @change="applyFilters">
       <a-select-option value="">全部</a-select-option>
       <a-select-option value="2xx">2xx</a-select-option>
       <a-select-option value="3xx">3xx</a-select-option>
@@ -30,26 +30,27 @@
       <a-select-option value="401">401</a-select-option>
       <a-select-option value="403">403</a-select-option>
       <a-select-option value="500">500</a-select-option>
-      <a-select-option value="failed">failed</a-select-option>
+      <a-select-option value="slow">慢请求</a-select-option>
+      <a-select-option value="failed">失败</a-select-option>
     </a-select>
-    <a-select v-model:value="query.level" style="width: 120px" allow-clear placeholder="级别" @change="loadLogs">
+    <a-select v-model:value="query.level" style="width: 120px" allow-clear placeholder="级别" @change="applyFilters">
       <a-select-option value="DEBUG">DEBUG</a-select-option>
       <a-select-option value="INFO">INFO</a-select-option>
       <a-select-option value="WARNING">WARNING</a-select-option>
       <a-select-option value="ERROR">ERROR</a-select-option>
       <a-select-option value="CRITICAL">CRITICAL</a-select-option>
     </a-select>
-    <a-input-search v-model:value="query.request_id" placeholder="request_id" enter-button @search="loadLogs" style="width: 240px" />
-    <a-input v-model:value="query.path" placeholder="路径" allow-clear @pressEnter="loadLogs" style="width: 220px" />
-    <a-input-search v-model:value="query.keyword" placeholder="关键字" enter-button @search="loadLogs" style="width: 200px" />
-    <a-segmented v-model:value="query.order" :options="orderOptions" @change="loadLogs" />
+    <a-input-search v-model:value="query.request_id" placeholder="request_id" enter-button @search="applyFilters" style="width: 240px" />
+    <a-input v-model:value="query.path" placeholder="路径" allow-clear @pressEnter="applyFilters" style="width: 220px" />
+    <a-input-search v-model:value="query.keyword" placeholder="关键字" enter-button @search="applyFilters" style="width: 200px" />
+    <a-segmented v-model:value="query.order" :options="orderOptions" @change="applyFilters" />
   </a-space>
 
   <a-alert
     v-if="scanLimited"
     type="warning"
     show-icon
-    message="日志文件较大，本次只扫描前 200000 行"
+    :message="query.order === 'desc' ? '仅查询最近 20 万行，最多解析 100 MB' : '仅查询最早 20 万行，最多解析 100 MB'"
     style="margin-bottom: 12px"
   />
 
@@ -76,7 +77,8 @@
     </a-table-column>
     <a-table-column title="耗时" key="duration_ms" :width="90">
       <template #default="{ record }">
-        {{ record.duration_ms === undefined || record.duration_ms === null ? '-' : `${record.duration_ms}ms` }}
+        <a-tag v-if="record.slow" color="orange">{{ record.duration_ms }}ms</a-tag>
+        <span v-else>{{ record.duration_ms === undefined || record.duration_ms === null ? '-' : `${record.duration_ms}ms` }}</span>
       </template>
     </a-table-column>
     <a-table-column title="request_id" data-index="request_id" :width="260" :ellipsis="true" />
@@ -207,22 +209,30 @@ function applyQueryContext(context?: SystemLogQueryContext) {
   pathInfo.file_exists = context.file_exists;
 }
 
+function applyFilters() {
+  query.page = 1;
+  return loadLogs();
+}
+
+let latestQuery = 0;
 async function loadLogs() {
+  const current = ++latestQuery;
   loading.value = true;
   try {
-    const data = await fetchSystemLogs(query);
+    const data = await fetchSystemLogs({ ...query });
+    if (current !== latestQuery) return;
     rows.value = data.items;
     Object.assign(pagination, data.pagination);
     scanLimited.value = Boolean(data.scan_limited);
     applyQueryContext(data.context);
   } finally {
-    loading.value = false;
+    if (current === latestQuery) loading.value = false;
   }
 }
 
 function onFileDateChange(value: Dayjs | string | null) {
   query.date = value ? dayjs(value).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD');
-  loadLogs();
+  applyFilters();
 }
 
 function onPageChange(page: number, pageSize: number) {

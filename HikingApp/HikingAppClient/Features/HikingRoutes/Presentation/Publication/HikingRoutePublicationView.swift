@@ -69,7 +69,7 @@ struct HikingRoutePublicationView: View {
     }
     if managing { return "管理公开线路" }
     if editing { return "发布新版" }
-    return initialSource.record == nil ? "从 GPX 发布" : "发布线路"
+    return "公开路线"
   }
 
   var body: some View {
@@ -280,9 +280,9 @@ struct HikingRoutePublicationView: View {
     Form {
       if let pending = draft.submission {
         Section("等待发布结果") {
-          Label("GPX 发布尚未确认", systemImage: "clock.arrow.circlepath")
-          Text("可以先离开。重试会使用同一请求，不会重复创建线路。").foregroundStyle(.secondary)
-          Button("重试 GPX 发布") { Task { await submit(pending.previewID) } }.disabled(sending)
+          Label("正在确认公开状态", systemImage: "clock.arrow.circlepath")
+          Text("可以先离开，稍后再查看公开结果。").foregroundStyle(.secondary)
+          Button("再次确认结果") { Task { await submit(pending.previewID) } }.disabled(sending)
         }
       } else if let published = draft.published, !editing {
         publishedSection(published)
@@ -394,7 +394,7 @@ struct HikingRoutePublicationView: View {
             } else {
               Text(
                 canPublish
-                  ? (editing ? "公开发布新版" : "公开发布")
+                  ? (editing ? "公开新版" : "确认公开")
                   : sourceError != nil && initialSource.record != nil ? "重新读取活动"
                   : !unlocated.isEmpty ? "核对无定位照片"
                   : draft.input.destinationId == nil ? "选择所属地点" : !validInput ? "补充线路信息" : "重试")
@@ -662,8 +662,8 @@ struct HikingRoutePublicationView: View {
         draft = saved
       } else if case .activity(let record, _, let destination) = initialSource {
         draft.input.title = record.activity == "徒步" ? (destination?.name ?? "") + record.activity : record.activity
-        draft.input.routeType = ""
-        draft.input.difficulty = ""
+        draft.input.routeType = "point_to_point"
+        draft.input.difficulty = HikingRouteDifficulty.moderate.rawValue
         draft.input.destinationId = destination?.id
         draft.input.destinationName = destination?.name
       }

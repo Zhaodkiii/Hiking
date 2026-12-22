@@ -1,22 +1,37 @@
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from common.request_context import request_id_var
+from common.request_context import request_id_var, task_id_var
 
 
-def _json_safe(value):
-    try:
-        json.dumps(value)
-        return value
-    except TypeError:
-        if isinstance(value, dict):
-            return {str(k): _json_safe(v) for k, v in value.items()}
-        if isinstance(value, (list, tuple, set)):
-            return [_json_safe(item) for item in value]
+_STANDARD_FIELDS = set(logging.makeLogRecord({}).__dict__) | {
+    "message",
+    "asctime",
+    "request_id",
+}
+
+
+def _json_safe(value, depth=0):
+    """Keep even unusual logging extras serializable without walking cyclic objects."""
+    if depth >= 12:
+        return "<max-depth>"
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v, depth + 1) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
         return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    try:
+        return str(value)
+    except Exception:
+        return f"<{type(value).__name__}>"
 
 
 class RequestIdFilter(logging.Filter):
@@ -25,7 +40,14 @@ class RequestIdFilter(logging.Filter):
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.request_id = request_id_var.get() or "-"
+        record.request_id = (
+            request_id_var.get()
+            or getattr(record, "request_id", None)
+            or getattr(getattr(record, "request", None), "request_id", None)
+            or "-"
+        )
+        if task_id_var.get() and not getattr(record, "task_id", None):
+            record.task_id = task_id_var.get()
         return True
 
 
@@ -36,7 +58,7 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload = {
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -49,68 +71,17 @@ class JsonFormatter(logging.Formatter):
             "thread": record.threadName,
         }
 
-        # Keep useful optional attributes if present.
-        for key in (
-            "path",
-            "method",
-            "status_code",
-            "duration_ms",
-            "user_id",
-            "client_ip",
-            "user_agent",
-            "response_bytes",
-            "error_message",
-            "task_id",
-            "request_headers",
-            "request_body",
-            "response_headers",
-            "response_body",
-            "content_type",
-        ):
-            if hasattr(record, key):
-                payload[key] = _json_safe(getattr(record, key))
-
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
-
-        reserved = {
-            "name",
-            "msg",
-            "args",
-            "levelname",
-            "levelno",
-            "pathname",
-            "filename",
-            "module",
-            "exc_info",
-            "exc_text",
-            "stack_info",
-            "lineno",
-            "funcName",
-            "created",
-            "msecs",
-            "relativeCreated",
-            "thread",
-            "threadName",
-            "processName",
-            "process",
-            "message",
-            "asctime",
-            "request_id",
-        }
-        # Preserve any custom fields passed via `extra=...`.
         for key, value in record.__dict__.items():
-            if key in reserved or key.startswith("_"):
-                continue
-            if value is None:
-                continue
-            if key not in payload:
+            if (
+                key not in _STANDARD_FIELDS
+                and not key.startswith("_")
+                and key not in payload
+                and value is not None
+            ):
                 payload[key] = _json_safe(value)
-
-        # Keep output clean for downstream tooling.
-        payload = {k: v for k, v in payload.items() if v is not None}
-
-        return json.dumps(payload, ensure_ascii=True)
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 class DateFolderTimedRotatingFileHandler(logging.FileHandler):
@@ -122,26 +93,27 @@ class DateFolderTimedRotatingFileHandler(logging.FileHandler):
         self,
         filename: str,
         log_root: str,
-        when: str = "midnight",
-        interval: int = 1,
-        backupCount: int = 0,
         encoding: str | None = None,
         delay: bool = False,
         utc: bool = False,
-        atTime=None,
+        timezone_name: str | None = None,
     ):
         self.log_root = Path(log_root)
         self.base_filename = Path(filename).name
-        self.use_utc_date = utc
+        self.zone = (
+            timezone.utc if utc else ZoneInfo(timezone_name) if timezone_name else None
+        )
         self.current_date = self._date_name()
-        super().__init__(str(self._dated_filename()), mode="a", encoding=encoding, delay=delay)
+        super().__init__(
+            str(self._dated_filename()), mode="a", encoding=encoding, delay=delay
+        )
 
     def _date_name(self) -> str:
-        now = datetime.now(timezone.utc) if self.use_utc_date else datetime.now()
+        now = datetime.now(self.zone)
         return now.strftime("%Y-%m-%d")
 
-    def _dated_filename(self) -> Path:
-        log_dir = self.log_root / self.current_date
+    def _dated_filename(self, day=None) -> Path:
+        log_dir = self.log_root / (day or self.current_date)
         log_dir.mkdir(parents=True, exist_ok=True)
         return log_dir / self.base_filename
 
@@ -149,8 +121,9 @@ class DateFolderTimedRotatingFileHandler(logging.FileHandler):
         date_name = self._date_name()
         if date_name == self.current_date:
             return
+        filename = self._dated_filename(date_name).absolute()
         self.current_date = date_name
-        self.baseFilename = os.fspath(self._dated_filename())
+        self.baseFilename = os.fspath(filename)
         if self.stream:
             self.stream.close()
             self.stream = None
@@ -158,5 +131,9 @@ class DateFolderTimedRotatingFileHandler(logging.FileHandler):
             self.stream = self._open()
 
     def emit(self, record: logging.LogRecord) -> None:
-        self._switch_date_if_needed()
-        super().emit(record)
+        try:
+            self._switch_date_if_needed()
+            super().emit(record)
+        except OSError:
+            # A full volume or failed midnight rollover must not fail the HTTP request.
+            self.handleError(record)

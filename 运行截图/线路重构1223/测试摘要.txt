@@ -1,0 +1,27 @@
+Ran 147 tests in 8.850s
+OK
+Test Suite 'HikingGPXFileTests' passed at 2026-12-23 04:08:22.941.
+Test Suite 'HikingImportTests' passed at 2026-12-23 04:08:23.003.
+Test Suite 'HikingPublishedReferenceTests' passed at 2026-12-23 04:08:23.101.
+Test Suite 'HikingQuickPublicationTests' passed at 2026-12-23 04:08:23.129.
+Test Suite 'HikingRecordingRouteTests' passed at 2026-12-23 04:08:23.147.
+Test Suite 'HikingRecordingSessionTests' passed at 2026-12-23 04:08:23.681.
+Test Suite 'HikingReferenceDeviationTests' passed at 2026-12-23 04:08:23.682.
+Test Suite 'HikingReviewPersistenceTests' passed at 2026-12-23 04:08:23.731.
+Test Suite 'HikingRoutePublicationTests' passed at 2026-12-23 04:08:23.788.
+Test Suite 'HikingTrackSyncSafetyTests' passed at 2026-12-23 04:08:23.889.
+Test Case '-[HikingAppTests.QuickRouteFlowTests testImportFollowPublishAndWithdrawOnLoopback]' passed (0.441 seconds).
+Test Case '-[HikingAppTests.QuickRouteFlowTests testLocalPreviewAndFollowDoNotSaveOrRecord]' passed (0.010 seconds).
+Test Case '-[HikingAppTests.QuickRouteFlowTests testLongRouteRetainsGapsAndDropsHiddenEndpoints]' passed (0.155 seconds).
+Test Suite 'QuickRouteFlowTests' passed at 2026-12-23 04:08:24.495.
+Test Suite 'HikingAppTests.xctest' passed at 2026-12-23 04:08:24.495.
+	 Executed 94 tests, with 0 failures (0 unexpected) in 5.349 (5.379) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 04:08:24.495.
+	 Executed 94 tests, with 0 failures (0 unexpected) in 5.349 (5.380) seconds
+** TEST EXECUTE SUCCEEDED **
+127.0.0.1 - - [23/Dec/2026 04:08:24] "POST /api/v1/hiking/route-previews/ HTTP/1.1" 201 927
+127.0.0.1 - - [23/Dec/2026 04:08:24] "POST /api/v1/hiking/route-publications/ HTTP/1.1" 201 861
+127.0.0.1 - - [23/Dec/2026 04:08:24] "GET /api/v1/hiking/route-versions/d6f565d9-1a54-4eb5-a953-b7d640987645/ HTTP/1.1" 200 811
+127.0.0.1 - - [23/Dec/2026 04:08:24] "GET /api/v1/hiking/me/routes/?route_id=8abec29a-b791-4ad0-a216-4ae2867cec0a HTTP/1.1" 200 889
+127.0.0.1 - - [23/Dec/2026 04:08:24] "POST /api/v1/hiking/routes/8abec29a-b791-4ad0-a216-4ae2867cec0a/withdraw/ HTTP/1.1" 204 0
+127.0.0.1 - - [23/Dec/2026 04:08:24] "GET /api/v1/hiking/route-versions/d6f565d9-1a54-4eb5-a953-b7d640987645/ HTTP/1.1" 404 121

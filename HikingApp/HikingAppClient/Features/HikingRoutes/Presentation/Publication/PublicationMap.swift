@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Keep the private segment offsets in the same coordinate system as crop_track.
 /// Neither recording gaps nor a jump across the date line contributes distance.
-struct PublicationPath {
+nonisolated struct PublicationPath: Sendable {
   let lines: [[CLLocationCoordinate2D]]
   private let offsets: [[Double]]
   private let ranges: [String: ClosedRange<Double>]
@@ -105,6 +105,8 @@ struct PublicationPath {
         let b = distances[i]
         if b <= low || a >= high || a == b { continue }
         func point(_ value: Double) -> CLLocationCoordinate2D {
+          if value == a { return line[i - 1] }
+          if value == b { return line[i] }
           let t = (value - a) / (b - a)
           let p = line[i - 1]
           let q = line[i]
