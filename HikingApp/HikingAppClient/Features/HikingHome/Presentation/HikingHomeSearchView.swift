@@ -2,37 +2,40 @@ import CoreLocation
 import SwiftUI
 import UIKit
 
-struct HikingHomeSearchView: View {
+struct HomeSearchDrawer {
+    let session: HomeSearchSession
     let api: DestinationAPI
     let region: String
     let close: () -> Void
     let openDetail: (HikingHomeDestination) -> Void
     let showLocation: (CLLocationCoordinate2D) -> Void
+}
 
+struct HikingHomeSearchView: View {
+    let drawer: HomeSearchDrawer
+    let headerPan: HomePanelPan
+    let contentPan: HomePanelPan
+    let collapsed: Bool
+    @Bindable private var session: HomeSearchSession
     @AppStorage private var historyData: Data
-    @State private var query = ""
-    @State private var scope = SearchScope.all
     @State private var confirmClear = false
     @State private var pendingRecent: RecentSearch?
     @State private var message: String?
     @State private var location = SearchLocation()
-    @State private var fieldFocused = true
-    @State private var keyboardVisible = false
     @State private var closingAfterKeyboard = false
 
-    init(api: DestinationAPI, region: String, close: @escaping () -> Void,
-         openDetail: @escaping (HikingHomeDestination) -> Void,
-         showLocation: @escaping (CLLocationCoordinate2D) -> Void) {
-        self.api = api
-        self.region = region
-        self.close = close
-        self.openDetail = openDetail
-        self.showLocation = showLocation
+    init(drawer: HomeSearchDrawer, headerPan: HomePanelPan, contentPan: HomePanelPan, collapsed: Bool) {
+        self.drawer = drawer
+        self.headerPan = headerPan
+        self.contentPan = contentPan
+        self.collapsed = collapsed
+        self.session = drawer.session
+        let api = drawer.api
         let owner = api.accountID.map(String.init) ?? "guest"
         _historyData = AppStorage(wrappedValue: Data(), "HikingHome.searchHistory.\(api.baseURL.absoluteString).\(owner)")
     }
 
-    private var term: String { String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)) }
+    private var term: String { session.term }
 
     private var history: [RecentSearch] {
         get { (try? JSONDecoder().decode([RecentSearch].self, from: historyData)) ?? [] }
@@ -43,66 +46,67 @@ struct HikingHomeSearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Capsule().fill(.tertiary).frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity, minHeight: 26)
+            searchHeader
+                .fixedSize(horizontal: false, vertical: true)
                 .contentShape(.rect)
-                .gesture(DragGesture().onEnded { value in
-                    if value.translation.height > 40 { close() }
-                })
-                .accessibilityHidden(true)
-            HStack(spacing: 4) {
-                DrawerSearchBar(query: $query, focused: $fieldFocused)
-                    .frame(height: 48)
-                Button("取消", action: cancelSearch)
-                    .frame(minHeight: 44)
-                    .fixedSize()
-            }
-            .padding(.leading, 8)
-            .padding(.trailing, 16)
-            if term.isEmpty {
-                List { startContent }
-            } else {
-                Picker("搜索范围", selection: $scope) {
-                    ForEach(SearchScope.allCases, id: \.self) { value in
-                        Text(value.rawValue).tag(value)
-                    }
+                .gesture(headerPan)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { session.headerHeight = $0 }
+            Group {
+                if term.isEmpty {
+                    List { startContent }
+                } else {
+                    HikingHomeSearchResults(api: drawer.api, region: drawer.region, term: term,
+                                            session: session, places: session.places, routes: session.routes, open: select)
+                        .id(term)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                HikingHomeSearchResults(api: api, region: region, term: term, scope: scope, open: select)
-                    .id(term)
             }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: {
+                session.motion.offset = $1
+            }
+            .onScrollPhaseChange { _, phase, context in
+                let geometry = context.geometry
+                session.motion.update(phase, offset: geometry.contentOffset.y + geometry.contentInsets.top)
+            }
+            .gesture(contentPan)
+            .opacity(collapsed ? 0 : 1)
+            .accessibilityHidden(collapsed)
+        }
+        .onChange(of: session.focused) {
+            if session.focused { session.stop = .list }
+        }
+        .onChange(of: session.stop) {
+            if session.stop != .map, session.selected != nil { session.resetSelection() }
         }
         .listStyle(.plain)
         .buttonStyle(.plain)
         .tint(HikingHomeColor.ink)
+        .scrollBounceBehavior(.always, axes: .vertical)
         .scrollDismissesKeyboard(.interactively)
         .allowsHitTesting(!closingAfterKeyboard)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
+            session.keyboardVisible = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-            keyboardVisible = false
-            if closingAfterKeyboard { close() }
+            session.keyboardVisible = false
+            if closingAfterKeyboard { drawer.close() }
         }
         .task(id: closingAfterKeyboard) {
             // A keyboard switch can interrupt dismissal without a didHide notification.
             guard closingAfterKeyboard else { return }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            if closingAfterKeyboard { close() }
+            if closingAfterKeyboard { drawer.close() }
         }
-        .accessibilityAction(.escape, close)
+        .accessibilityAction(.escape, cancelSearch)
         .task(id: pendingRecent) {
             if let pendingRecent { await openRecent(pendingRecent) }
         }
         .onChange(of: term) {
-            if term.isEmpty { scope = .all }
+            if term.isEmpty { session.scope = .all }
             pendingRecent = nil
             location.cancel()
         }
         .onDisappear {
-            keyboardVisible = false
+            session.keyboardVisible = false
             closingAfterKeyboard = false
             location.cancel()
         }
@@ -115,12 +119,60 @@ struct HikingHomeSearchView: View {
         }
     }
 
+    private var searchHeader: some View {
+        VStack(spacing: 0) {
+            Capsule().fill(.tertiary).frame(width: 36, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .accessibilityLabel("搜索面板")
+                .accessibilityAdjustableAction { direction in
+                    session.focused = false
+                    if direction == .increment { session.stop = session.stop == .map ? .preview : .list }
+                    if direction == .decrement { session.stop = session.stop == .list ? .preview : .map }
+                }
+            HStack(spacing: 4) {
+                DrawerSearchBar(query: $session.query, focused: $session.focused, submit: session.submit)
+                    .frame(height: 48)
+                Button("取消", action: cancelSearch).frame(minHeight: 44).fixedSize()
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 16)
+            if !term.isEmpty {
+                Picker("搜索范围", selection: $session.scope) {
+                    ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            }
+            if let group = session.selected {
+                HStack {
+                    Button {
+                        if let place = group.place { select(.place(place)) }
+                        else if let route = group.routes.first { select(.route(route)) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(group.place?.name ?? group.routes.first?.title ?? "").font(.headline).lineLimit(1)
+                            Text(group.routes.first?.homeMetrics ?? "\(group.place?.publishedRouteCount ?? 0) 条线路")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("查看详情").font(.subheadline).foregroundStyle(.tint)
+                    }
+                    Button("返回结果", systemImage: "xmark.circle.fill") {
+                        session.resetSelection()
+                        session.stop = .preview
+                    }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }.padding(.horizontal).padding(.vertical, 10)
+            }
+        }
+    }
+
     private func cancelSearch() {
         pendingRecent = nil
         location.cancel()
-        closingAfterKeyboard = keyboardVisible
-        fieldFocused = false
-        if !keyboardVisible { close() }
+        closingAfterKeyboard = session.keyboardVisible
+        session.focused = false
+        if !session.keyboardVisible { drawer.close() }
     }
 
     @ViewBuilder private var startContent: some View {
@@ -129,8 +181,8 @@ struct HikingHomeSearchView: View {
                 location.request { result in
                     switch result {
                     case .success(let coordinate):
-                        fieldFocused = false
-                        showLocation(coordinate)
+                        session.focused = false
+                        drawer.showLocation(coordinate)
                     case .failure(let error):
                         message = error.localizedDescription
                     }
@@ -174,8 +226,8 @@ struct HikingHomeSearchView: View {
     private func select(_ item: HikingHomeDestination) {
         guard let entry = RecentSearch(item) else { return }
         history = [entry] + Array(history.filter { $0.id != entry.id }.prefix(9))
-        fieldFocused = false
-        openDetail(item)
+        session.focused = false
+        drawer.openDetail(item)
     }
 
     private func openRecent(_ entry: RecentSearch) async {
@@ -183,8 +235,8 @@ struct HikingHomeSearchView: View {
         do {
             let item: HikingHomeDestination
             switch entry.kind {
-            case .place: item = .place(try await api.destination(entry.targetID))
-            case .route: item = .route(try await api.currentRoute(entry.targetID))
+            case .place: item = .place(try await drawer.api.destination(entry.targetID))
+            case .route: item = .route(try await drawer.api.currentRoute(entry.targetID))
             }
             try Task.checkCancellation()
             guard pendingRecent == entry else { return }
@@ -200,6 +252,7 @@ struct HikingHomeSearchView: View {
 private struct DrawerSearchBar: UIViewRepresentable {
     @Binding var query: String
     @Binding var focused: Bool
+    let submit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -234,7 +287,7 @@ private struct DrawerSearchBar: UIViewRepresentable {
 
         func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) { parent.focused = true }
         func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { parent.focused = false }
-        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { parent.submit(); searchBar.resignFirstResponder() }
 
         func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
             parent.query = searchText
@@ -242,29 +295,24 @@ private struct DrawerSearchBar: UIViewRepresentable {
     }
 }
 
-private enum SearchScope: String, CaseIterable {
-    case all = "全部"
-    case places = "地点"
-    case routes = "线路"
-}
-
 private struct HikingHomeSearchResults: View {
     let api: DestinationAPI
     let region: String
     let term: String
-    let scope: SearchScope
+    let session: HomeSearchSession
+    let places: DiscoveryResults<HikingDestination>
+    let routes: DiscoveryResults<HikingPublishedRoute>
+    private var scope: SearchScope { session.scope }
     let open: (HikingHomeDestination) -> Void
 
-    @State private var places = DiscoveryResults<HikingDestination>()
-    @State private var routes = DiscoveryResults<HikingPublishedRoute>()
     @State private var initialLoadFinished = false
 
     private var showPlaces: Bool {
-        scope != .routes && (!places.items.isEmpty || places.error != nil)
+        scope != .routes && (!session.visiblePlaces.isEmpty || places.error != nil || places.cursor != nil)
     }
 
     private var showRoutes: Bool {
-        scope != .places && (!routes.items.isEmpty || routes.error != nil)
+        scope != .places && (!session.visibleRoutes.isEmpty || routes.error != nil || routes.cursor != nil)
     }
 
     var body: some View {
@@ -278,23 +326,26 @@ private struct HikingHomeSearchResults: View {
             }
             if showPlaces {
                 Section("地点") {
-                    ForEach(places.items) { place in
-                        Button { open(.place(place)) } label: {
-                            SearchResultCard(title: place.name, term: term) {
-                                DestinationPhotoImage(url: place.galleryPhotos.first) { phase in
-                                    if let image = phase.image {
-                                        image.resizable().scaledToFill()
-                                    } else {
-                                        HikingHomeGeometrySample(geometry: place.geometry, fallback: "mountain.2.fill",
-                                                                 tint: HikingHomeColor.ink)
+                    ForEach(session.visiblePlaces) { place in
+                        HStack(spacing: 4) {
+                            Button { open(.place(place)) } label: {
+                                SearchResultCard(title: place.name, term: term) {
+                                    DestinationPhotoImage(url: place.galleryPhotos.first) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFill()
+                                        } else {
+                                            HikingHomeGeometrySample(geometry: place.geometry, fallback: "mountain.2.fill",
+                                                                     tint: HikingHomeColor.ink)
+                                        }
+                                    }
+                                } details: {
+                                    Text("\(place.publishedRouteCount) 条线路")
+                                    if let summary = place.summary, !summary.isEmpty {
+                                        Text(summary).lineLimit(1)
                                     }
                                 }
-                            } details: {
-                                Text("\(place.publishedRouteCount) 条线路")
-                                if let summary = place.summary, !summary.isEmpty {
-                                    Text(summary).lineLimit(1)
-                                }
                             }
+                            mapButton(HomeExploreGroup(place: place, routes: []))
                         }
                     }
                     footer(places) { await loadPlaces(more: $0) }
@@ -302,16 +353,26 @@ private struct HikingHomeSearchResults: View {
             }
             if showRoutes {
                 Section("线路") {
-                    ForEach(routes.items) { route in
-                        Button { open(.route(route)) } label: {
-                            SearchRouteCard(route: route, term: term)
+                    ForEach(session.visibleRoutes) { route in
+                        HStack(spacing: 4) {
+                            Button { open(.route(route)) } label: {
+                                SearchRouteCard(route: route, term: term)
+                            }
+                            mapButton(HomeExploreGroup(place: nil, routes: [route]))
                         }
                     }
                     footer(routes) { await loadRoutes(more: $0) }
                 }
             }
         }
+        .id(session.scope.rawValue + (session.area == nil ? "" : "-area"))
         .listSectionSpacing(.compact)
+        .task(id: session.area == nil || places.error != nil ? nil : places.cursor) {
+            if session.area != nil, places.cursor != nil, places.error == nil { await loadPlaces(more: true) }
+        }
+        .task(id: session.area == nil || routes.error != nil ? nil : routes.cursor) {
+            if session.area != nil, routes.cursor != nil, routes.error == nil { await loadRoutes(more: true) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notice in
             if notice.object as? Bool == true { places.reset(); routes.reset() }
             Task {
@@ -330,12 +391,24 @@ private struct HikingHomeSearchResults: View {
         }
     }
 
+    @ViewBuilder private func mapButton(_ group: HomeExploreGroup) -> some View {
+        if group.coordinate != nil {
+            Button("在地图上查看", systemImage: "map") { session.select(group) }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.tint)
+                .frame(width: 44, height: 44)
+                .accessibilityHint(group.place?.name ?? group.routes.first?.title ?? "")
+        }
+    }
+
     @ViewBuilder private func footer<Item>(_ page: DiscoveryResults<Item>,
                                           load: @escaping (Bool) async -> Void) -> some View {
         if let date = page.cachedAt { HikingBrowseCacheNotice(date: date) }
         if let error = page.error {
             Text(error).font(.footnote).foregroundStyle(.secondary)
             Button("重试") { Task { await load(page.cursor != nil) } }
+        } else if page.loading {
+            ProgressView()
         } else if page.cursor != nil {
             Button("加载更多") { Task { await load(true) } }.disabled(page.loading)
         }

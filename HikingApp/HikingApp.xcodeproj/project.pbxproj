@@ -226,7 +226,7 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		85EA7EE92FFB252D00137E68 = {
+		182DCD254C7C3BAB5F749A38 /* 现场定位 */ = {
 			isa = PBXGroup;
 			children = (
 				853D7CE930CE55CA00CD74F6 /* 武功山-现场定位.gpx */,
@@ -324,6 +324,14 @@
 				95639678BF58DBB6AA6229BF /* 雨崩村-现场定位.gpx */,
 				D9246AED3F2F43BEADA482FB /* 仁和集镇-现场定位.gpx */,
 				E9CF58D12ABE440F9A801D55 /* 包河区-现场定位.gpx */,
+			);
+			name = "现场定位";
+			sourceTree = "<group>";
+		};
+		85EA7EE92FFB252D00137E68 = {
+			isa = PBXGroup;
+			children = (
+				182DCD254C7C3BAB5F749A38 /* 现场定位 */,
 				85EA7EF42FFB252D00137E68 /* HikingAppClient */,
 				A1TEST062FFB401000137E68 /* HikingAppTests */,
 				162C23F356AD6852D2190002 /* HikingLiveWidget */,

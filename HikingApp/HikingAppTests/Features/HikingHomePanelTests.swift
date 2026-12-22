@@ -173,3 +173,81 @@ extension HikingHomePanelTests {
         }
     }
 }
+
+extension HikingHomePanelTests {
+    @MainActor func testSearchKeyboardAndContentPanOwnership() {
+        let search = HomeSearchSession()
+        search.keyboardVisible = true
+        XCTAssertTrue(search.start(from: .header).movesPanel(x: 1, y: 70))
+        XCTAssertFalse(search.start(from: .content).movesPanel(x: 1, y: 70))
+        search.keyboardVisible = false
+        search.motion.update(.idle, offset: 120)
+        XCTAssertTrue(search.start(from: .header).movesPanel(x: 1, y: 70))
+        XCTAssertFalse(search.start(from: .content).movesPanel(x: 1, y: 70))
+        search.motion.update(.idle, offset: 0)
+        XCTAssertTrue(search.start(from: .content).movesPanel(x: 1, y: 70))
+        search.submit()
+        XCTAssertFalse(search.focused)
+        XCTAssertEqual(search.stop, .list)
+        XCTAssertFalse(search.start(from: .content).movesPanel(x: 1, y: -70))
+        search.stop = .preview
+        XCTAssertTrue(search.start(from: .content).movesPanel(x: 1, y: -70))
+        XCTAssertFalse(search.start(from: .header).movesPanel(x: 70, y: 1))
+    }
+}
+
+extension HikingHomePanelTests {
+    @MainActor func testSearchBarMovesWithDrawerAndReturnsToEditing() async throws {
+        let base = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base,
+                                     keychainService: "Hiking.HomeLayoutTests")
+        let api = DestinationAPI(baseURL: base, accountID: nil, tokens: auth, cloudAllowed: { false })
+        let session = HomeSearchSession()
+        session.focused = false
+        let search = HomeSearchDrawer(session: session, api: api, region: "", close: {},
+                                      openDetail: { _ in }, showLocation: { _ in })
+        let panel = HikingHomePanel(stop: .constant(.map), search: search) { _ in
+            Color.green
+        } header: {
+            Text("首页")
+        } results: {
+            Text("首页结果")
+        }
+        let host = PanelTestHost(rootView: panel)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        func findBar(_ view: UIView) -> UISearchBar? {
+            if let bar = view as? UISearchBar { return bar }
+            for child in view.subviews {
+                if let bar = findBar(child) { return bar }
+            }
+            return nil
+        }
+        for _ in 0..<100 where !host.appeared { try await Task.sleep(for: .milliseconds(10)) }
+        let bar = try XCTUnwrap(findBar(host.view))
+        func barY() -> CGFloat { bar.convert(bar.bounds, to: window).midY }
+        let top = barY()
+        bar.delegate?.searchBar?(bar, textDidChange: "武功山")
+        bar.delegate?.searchBarSearchButtonClicked?(bar)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(session.stop, .list)
+        XCTAssertEqual(barY(), top, accuracy: 3)
+        session.stop = .preview
+        try await Task.sleep(for: .milliseconds(650))
+        let middle = barY()
+        XCTAssertGreaterThan(middle, top + window.bounds.height * 0.25)
+        session.stop = .map
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertGreaterThan(barY(), middle)
+        XCTAssertLessThan(barY(), window.bounds.height)
+        bar.delegate?.searchBarTextDidBeginEditing?(bar)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(session.stop, .list)
+        XCTAssertEqual(session.term, "武功山")
+        XCTAssertEqual(barY(), top, accuracy: 3)
+    }
+}

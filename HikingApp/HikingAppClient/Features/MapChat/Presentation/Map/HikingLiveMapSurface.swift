@@ -93,6 +93,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let locate = model.location?.timestamp != next.location?.timestamp
             let focusChanged = selection || model.recenter != next.recenter || model.destination?.id != next.destination?.id
             if focusChanged { manuallyPositioned = false }
+            let returningToPreview = model.home?.search != nil && next.home?.search == nil && next.home?.focus != nil
             let fit = focusChanged || (changed && !manuallyPositioned)
             model = next
             if style {
@@ -139,6 +140,11 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     hasFrame = false
                     return
                 }
+            }
+            if returningToPreview {
+                // The viewport already restored the camera, including any manual pan.
+                hasFrame = true
+                return
             }
             if fit { hasFrame = false }
             if locate && next.location != nil { manuallyPositioned = true }
@@ -259,6 +265,13 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let polygon = overlay as? MKPolygon {
+                let renderer = MKPolygonRenderer(polygon: polygon)
+                renderer.strokeColor = .systemGreen
+                renderer.fillColor = UIColor.systemGreen.withAlphaComponent(0.12)
+                renderer.lineWidth = 2
+                return renderer
+            }
             guard let path = overlay as? MKPolyline, let ink = inks[ObjectIdentifier(path)] else {
                 return MKOverlayRenderer(overlay: overlay)
             }
@@ -331,7 +344,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         @objc func tap(_ recognizer: UITapGestureRecognizer) {
             guard let map = recognizer.view as? MKMapView, model.showTracks else { return }
-            if let home = model.home, !home.live {
+            if let home = model.home, !home.live, home.search == nil {
                 if home.focus != nil { home.closePreview() }
                 return
             }
@@ -351,7 +364,14 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     if distance < best { best = distance; selected = track.id }
                 }
             }
-            if let selected { model.selectedID = selected }
+            if let home = model.home, let search = home.search {
+                if let selected, let group = home.groups.first(where: { $0.routes.first?.versionId == selected }) {
+                    home.select(group)
+                } else if search.selected != nil {
+                    search.resetSelection()
+                    search.stop = .preview
+                }
+            } else if let selected { model.selectedID = selected }
         }
     }
 }

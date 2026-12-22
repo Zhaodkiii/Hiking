@@ -74,7 +74,7 @@ struct HomePanelStart {
 
 /// Decide once, before the native scroll pan begins. A rejected recognizer
 /// cannot take over when the same touch subsequently bounces past the top.
-private struct HomePanelPan: UIGestureRecognizerRepresentable {
+struct HomePanelPan: UIGestureRecognizerRepresentable {
     let start: () -> HomePanelStart
     let move: (CGFloat) -> Void
     let finish: (CGFloat, CGFloat) -> Void
@@ -132,7 +132,7 @@ private struct HomePanelPan: UIGestureRecognizerRepresentable {
 
 struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
     @Binding var stop: HomePanelStop
-    var search: HikingHomeSearchView? = nil
+    var search: HomeSearchDrawer? = nil
     var hidden = false
     @ViewBuilder let map: (CGFloat) -> MapContent
     @ViewBuilder let header: () -> Header
@@ -143,10 +143,13 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let height = proxy.size.height
-            let inset = stop == .map ? headerHeight : max(headerHeight, height * 0.56)
+            let active = search?.session.stop ?? stop
+            let measured = search?.session.headerHeight ?? headerHeight
+            let inset = active == .map ? measured : max(measured, height * 0.56)
             HomePanelSurface(
                 stop: $stop, hasOpened: $hasOpened,
-                stops: HomePanelStops(height: height, header: headerHeight),
+                stops: HomePanelStops(height: height, header: measured),
+                browseHeight: max(0, height - headerHeight),
                 map: map(min(height, inset)),
                 header: panelHeader,
                 search: search, hidden: hidden,
@@ -178,9 +181,10 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     @Binding var stop: HomePanelStop
     @Binding var hasOpened: Bool
     let stops: HomePanelStops
+    let browseHeight: CGFloat
     let map: MapContent
     let header: Header
-    let search: HikingHomeSearchView?
+    let search: HomeSearchDrawer?
     let hidden: Bool
     let results: Results?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -191,9 +195,10 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     var body: some View {
         GeometryReader { proxy in
             let height = proxy.size.height
-            let travel = drag ?? stops.y(stop)
+            let active = search?.session.stop ?? stop
+            let travel = min(stops.list, max(0, stops.y(active) - (drag ?? 0)))
             let searching = search != nil
-            let top = searching ? 0 : max(0, stops.list - travel)
+            let top = max(0, stops.list - travel)
             ZStack(alignment: .bottom) {
                 map
                     .frame(width: proxy.size.width, height: height)
@@ -218,7 +223,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                         let geometry = context.geometry
                         motion.update(phase, offset: geometry.contentOffset.y + geometry.contentInsets.top)
                     }
-                    .frame(height: stops.list)
+                    .frame(height: browseHeight)
                     .gesture(panelPan(from: .content))
                     .opacity(travel > 0 ? 1 : 0)
                     .accessibilityHidden(travel <= 0)
@@ -229,7 +234,12 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                 .opacity(searching ? 0 : 1)
                 .accessibilityHidden(searching)
                 .allowsHitTesting(!searching)
-                .overlay { search }
+                .overlay(alignment: .top) {
+                    if let search {
+                        HikingHomeSearchView(drawer: search, headerPan: panelPan(from: .header),
+                                             contentPan: panelPan(from: .content), collapsed: travel <= 0)
+                    }
+                }
                 .background {
                     let radius = min(28, top)
                     UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
@@ -243,7 +253,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                 .accessibilityHidden(hidden)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: hidden)
                 .animation(reduceMotion ? nil : .snappy, value: searching)
-                .animation(reduceMotion || drag != nil ? nil : .snappy, value: stop)
+                .animation(reduceMotion || drag != nil ? nil : .snappy, value: active)
                 .onChange(of: stop, initial: true) { _, value in
                     if value != .map { hasOpened = true }
                     if value == .map { position.scrollTo(edge: .top) }
@@ -263,19 +273,27 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
 
     private func panelPan(from origin: HomePanelStart.Origin) -> HomePanelPan {
         HomePanelPan {
-            HomePanelStart(origin: origin, stop: stop, canPull: motion.canPull)
+            if let session = search?.session {
+                return session.start(from: origin)
+            }
+            return HomePanelStart(origin: origin, stop: stop, canPull: motion.canPull)
         } move: { translation in
-            let value = stops.y(stop) - translation
-            drag = min(stops.list, max(0, value))
-            if value > 0 && !hasOpened { hasOpened = true }
+            if origin == .header, search?.session.focused == true { search?.session.focused = false }
+            let value = stops.y(search?.session.stop ?? stop) - translation
+            drag = translation
+            if search == nil && value > 0 && !hasOpened { hasOpened = true }
         } finish: { translation, velocity in
-            let start = stops.y(stop)
+            let start = stops.y(search?.session.stop ?? stop)
             let release = min(stops.list, max(0, start - translation))
             let target = stops.destination(start: start, release: release, projected: release - velocity * 0.18)
-            panelTrace("end \(stop) dy \(translation) v \(velocity) to \(stops.nearest(target))")
+            panelTrace("end \(search?.session.stop ?? stop) dy \(translation) v \(velocity) to \(stops.nearest(target))")
             withAnimation(reduceMotion ? nil : .snappy) {
                 drag = nil
-                stop = stops.nearest(target)
+                if let session = search?.session {
+                    session.stop = stops.nearest(target)
+                } else {
+                    stop = stops.nearest(target)
+                }
             }
         }
     }
