@@ -64,7 +64,34 @@ struct HikingGPXLibraryView: View {
     @State private var showMap = false
     @State private var query = HikingLibraryQuery()
     @State private var referenceID: UUID?
-    @State private var confirmReference: HikingGPXFiles.Entry?
+    @State private var activities = false
+    @State private var importedNotice: String?
+
+    private var activityList: some View {
+        let workouts = items.filter { $0.workoutID != nil }
+        let linked = Set(workouts.map { HikingHistoryImport.identifier($0, owner: files.folder.lastPathComponent).lowercased() })
+        let records = session.records.filter { !linked.contains($0.id.lowercased()) }
+        return List {
+            ForEach(workouts.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+                .sorted { ($0.summary?.workoutStart ?? $0.date) > ($1.summary?.workoutStart ?? $1.date) }) { item in
+                NavigationLink { detail(item) } label: {
+                    ImportLibraryRow(entry: item, visibility: index.visibility(item.id))
+                }
+            }
+            ForEach(records.filter { search.isEmpty || $0.activity.localizedCaseInsensitiveContains(search) }) { record in
+                NavigationLink {
+                    HikingSavedActivityView(session: session, record: record, onOpenRecording: onOpenRecording)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(record.activity).font(.headline)
+                        Text(record.startedAt.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }.overlay {
+            if records.isEmpty && workouts.isEmpty { ContentUnavailableView("还没有活动", systemImage: "figure.hiking") }
+        }
+    }
 
     private func load(_ item: HikingGPXFiles.Entry, reference: Bool = false) {
         referenceID = reference ? item.id : nil
@@ -105,7 +132,7 @@ struct HikingGPXLibraryView: View {
         HikingLibraryGallery(index: index, search: $search, query: $query, message: message,
             loading: input != nil, cancel: { input = nil; openEntry = nil; referenceID = nil },
             makePrivate: { withdrawing = $0 }, edit: { editingRoute = $0 }, open: { focused = $0 },
-            use: { confirmReference = $0 },
+            use: { load($0, reference: true) },
             star: { item in perform { try files.toggleStar(item) } },
             rename: { name = $0.name; rename = $0 }, remove: { removing = $0 }, files: files, showMap: $showMap)
         .refreshable { await refreshRoutes() }
@@ -129,16 +156,37 @@ struct HikingGPXLibraryView: View {
             if embedded {
                 embeddedList(search: embeddedSearch)
             } else {
-                gallery
-                    .navigationTitle("我的线路")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $search, prompt: "搜索线路")
+                VStack(spacing: 0) {
+                    Picker("内容", selection: $activities) {
+                        Text("路线").tag(false)
+                        Text("活动").tag(true)
+                    }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
+                    if activities { activityList } else { gallery }
+                }
+                .navigationTitle("我的")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $search, prompt: activities ? "搜索活动" : "搜索路线")
+                .overlay(alignment: .bottom) {
+                    if let importedNotice {
+                        Label(importedNotice, systemImage: "checkmark.circle.fill")
+                            .padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
+                            .task(id: importedNotice) {
+                                try? await Task.sleep(for: .seconds(3))
+                                if !Task.isCancelled { self.importedNotice = nil }
+                            }
+                    }
+                }
             }
         }
         .toolbar {
-            if !embedded, items.contains(where: { $0.sourceActivityID == nil }) {
+            if !embedded {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("补录徒步") { converting = true }
+                    Button("导入", systemImage: "plus") { importing = true }
+                }
+                if items.contains(where: { $0.sourceActivityID == nil && $0.workoutID == nil }) {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("补记徒步") { converting = true }
+                    }
                 }
             }
             if !embedded, let api, pending || queue.intents.values.contains(where: { $0.account == api.accountID }) {
@@ -150,7 +198,7 @@ struct HikingGPXLibraryView: View {
             }
         }
         .sheet(isPresented: $converting) {
-            HistoryConversion(session: session, files: files, entries: items).id(files.folder)
+            HistoryConversion(session: session, files: files, entries: items.filter { $0.workoutID == nil }).id(files.folder)
         }
         .sheet(item: $editingRoute, onDismiss: { Task { await refreshRoutes() } }) { route in
             NavigationStack { OwnedRouteEditor(route: route, session: session) }
@@ -184,7 +232,11 @@ struct HikingGPXLibraryView: View {
                              setReference: { reference in
                 try session.selectGPXReference(reference)
                 openReference = true
-            }) {
+            }) { saved in
+                if !saved.isEmpty {
+                    activities = saved.allSatisfy { $0.workoutID != nil }
+                    importedNotice = "已导入 \(saved.count) 项"
+                }
                 search = ""
                 query = HikingLibraryQuery()
                 reload()
@@ -208,7 +260,8 @@ struct HikingGPXLibraryView: View {
         }
         .task(id: files.folder) {
             selection = nil
-            confirmReference = nil
+            activities = false
+            importedNotice = nil
             referenceID = nil
             input = nil
             openEntry = nil
@@ -243,13 +296,6 @@ struct HikingGPXLibraryView: View {
                     selection = source
                 }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-        }
-        .confirmationDialog("设为参考路线？", isPresented: Binding(
-            get: { confirmReference != nil }, set: { if !$0 { confirmReference = nil } }
-        ), titleVisibility: .visible, presenting: confirmReference) { item in
-            Button("设为参考路线") { load(item, reference: true) }
-        } message: { item in
-            Text("使用「\(item.name)」并打开记录地图，已有参考路线会被替换。")
         }
         .alert("重命名", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
             TextField("名称", text: $name)
@@ -408,7 +454,17 @@ struct HikingGPXPreview: View {
     private var key: String { "\(system.rawValue)-\(routesOnly)-\(chosenSegment ?? -1)" }
 
     @State private var fullMap = false
-    @State private var useReference = false
+    private func follow() {
+        guard let normalized else { return }
+        do {
+            if let remoteVersion, owned?.status == "published" {
+                guard session.selectPublishedReference(remoteVersion) else { throw HikingGPXDocument.SourceError.unavailable }
+            } else {
+                try session.selectGPXReference(normalized.reference(name: source.entry.name, libraryID: source.id))
+            }
+            onOpenRecording()
+        } catch { self.error = error.localizedDescription }
+    }
 
     @concurrent private static func geometrySummary(_ doc: HikingGPXDocument) async -> ImportSummary {
         ImportSummary(doc, origin: "GPX")
@@ -510,25 +566,12 @@ struct HikingGPXPreview: View {
         .safeAreaInset(edge: .bottom) {
             if normalized != nil {
                 HStack {
-                    Button { useReference = true } label: {
-                        Label("设为参考路线", systemImage: "location.north.fill").frame(maxWidth: .infinity)
+                    Button(action: follow) {
+                        Label(source.entry.workoutID == nil ? "沿此路线走" : "再走一次", systemImage: "location.north.fill").frame(maxWidth: .infinity)
                     }.buttonStyle(.glassProminent).tint(Color(red: 0, green: 0.4, blue: 0.27))
                         .disabled(!lines.contains { $0.count > 1 })
                     Button("地图", systemImage: "map") { fullMap = true }.buttonStyle(.glass)
                 }.controlSize(.large).padding(.horizontal).padding(.vertical, 8)
-            }
-        }
-        .confirmationDialog("使用这条线路并打开记录地图？已有参考路线会被替换。", isPresented: $useReference, titleVisibility: .visible) {
-            Button("设为参考路线") {
-                guard let normalized else { return }
-                do {
-                    if let remoteVersion, owned?.status == "published" {
-                        guard session.selectPublishedReference(remoteVersion) else { throw HikingGPXDocument.SourceError.unavailable }
-                    } else {
-                        try session.selectGPXReference(normalized.reference(name: source.entry.name, libraryID: source.id))
-                    }
-                    onOpenRecording()
-                } catch { self.error = error.localizedDescription }
             }
         }
         .navigationDestination(isPresented: $fullMap) {

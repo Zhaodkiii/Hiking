@@ -1,211 +1,87 @@
+name: hiking
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "3"}
+x-backend: &backend
+  image: localhost/hiking-backend:${HIKING_RELEASE:?set HIKING_RELEASE}
+  restart: unless-stopped
+  network_mode: host
+  env_file: ["${HIKING_BASE:-/opt/hiking}/shared/.deploy.env"]
+  environment:
+    DJANGO_SETTINGS_MODULE: hiking_server.settings.production
+    LOG_ROOT: /app/logs
+    MEDIA_ROOT: /app/media
+    STATIC_ROOT: /app/staticfiles
+  logging: *logging
+  volumes:
+    - ${HIKING_BASE:-/opt/hiking}/shared/logs:/app/logs
+    - ${HIKING_BASE:-/opt/hiking}/shared/media:/app/media
+    - ${HIKING_BASE:-/opt/hiking}/shared/staticfiles:/app/staticfiles
+    - ${HIKING_BASE:-/opt/hiking}/shared/credentials/apns:/run/hiking/apns:ro
+  mem_limit: 512m
+  stop_grace_period: 60s
+
+x-worker: &worker
+  <<: *backend
+  healthcheck:
+    test: ["CMD-SHELL", "celery -A hiking_server inspect ping -d celery@$$HOSTNAME --timeout=5 | grep -q pong"]
+    interval: 60s
+    timeout: 15s
+    retries: 3
+    start_period: 30s
+
 services:
   web:
+    <<: *backend
     build:
-      context: .
-      dockerfile: docker/backend.Dockerfile
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    restart: unless-stopped
-    network_mode: host
-    env_file:
-    - ./.deploy.env
-    environment:
-      DB_HOST: ${DB_HOST:-127.0.0.1}
-      DB_PORT: ${DB_PORT:-3306}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://127.0.0.1:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://127.0.0.1:6379/0}
-      REDIS_HOST: ${REDIS_HOST:-127.0.0.1}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      LOG_ROOT: /app/logs
-      MEDIA_ROOT: /app/media
-      STATIC_ROOT: /app/staticfiles
-    command:
-    - gunicorn
-    - hiking_server.wsgi:application
-    - --bind
-    - 127.0.0.1:${DJANGO_PORT:-12026}
-    - --workers
-    - '1'
-    - --threads
-    - '4'
-    - --timeout
-    - '90'
-    - --access-logfile
-    - '-'
-    - --error-logfile
-    - '-'
-    volumes:
-    - ./shared/credentials/apns:/run/hiking/apns:ro
-    - ./shared/logs:/app/logs
-    - ./shared/media:/app/media
-    - ./shared/staticfiles:/app/staticfiles
+      context: ../..
+      dockerfile: deployment/server/docker/backend.Dockerfile
+    command: [gunicorn, hiking_server.wsgi:application, --bind, '127.0.0.1:13026', --workers, '2', --threads, '4', --timeout, '90', --error-logfile, '-']
+    mem_limit: 1g
     healthcheck:
-      test:
-      - CMD-SHELL
-      - 'curl -fsS -H "X-Forwarded-Proto: https" http://127.0.0.1:$${DJANGO_PORT:-12026}/health/
-        >/dev/null'
-      interval: 30s
+      test: ["CMD", "curl", "-fsS", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1:13026/health/"]
+      interval: 15s
       timeout: 5s
       retries: 5
-    cpus: '0.80'
-    mem_limit: 768m
-    logging:
-      driver: json-file
-      options:
-        max-size: 20m
-        max-file: '3'
-    image: localhost/traveldiary-backend:latest
-  celery_worker:
-    restart: unless-stopped
-    network_mode: host
-    env_file:
-    - ./.deploy.env
-    environment:
-      DB_HOST: ${DB_HOST:-127.0.0.1}
-      DB_PORT: ${DB_PORT:-3306}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://127.0.0.1:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://127.0.0.1:6379/0}
-      REDIS_HOST: ${REDIS_HOST:-127.0.0.1}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      LOG_ROOT: /app/logs
-      MEDIA_ROOT: /app/media
-      STATIC_ROOT: /app/staticfiles
-    command:
-    - celery
-    - -A
-    - hiking_server
-    - worker
-    - --loglevel=INFO
-    - --concurrency=1
-    - --queues=celery,deactivation,cleanup,monitoring,notification.security.high,notification.receipt
-    volumes:
-    - ./shared/logs:/app/logs
-    - ./shared/media:/app/media
-    - ./shared/staticfiles:/app/staticfiles
-    cpus: '0.60'
-    mem_limit: 512m
-    logging:
-      driver: json-file
-      options:
-        max-size: 20m
-        max-file: '3'
-    image: localhost/traveldiary-backend:latest
-  push_worker: &push_worker
-    image: localhost/traveldiary-backend:latest
-    restart: unless-stopped
-    network_mode: host
-    env_file: [./.deploy.env]
-    environment:
-      LOG_ROOT: /app/logs
-    command: ["celery", "-A", "hiking_server", "worker", "--loglevel=INFO", "--concurrency=2", "--prefetch-multiplier=1", "--queues=notification.transactional,notification.reminder"]
-    volumes:
-    - ./shared/logs:/app/logs
-    - ./shared/credentials/apns:/run/hiking/apns:ro
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: '3'
-  chat_worker:
-    <<: *push_worker
-    command: ["celery", "-A", "hiking_server", "worker", "--loglevel=INFO", "--concurrency=2", "--prefetch-multiplier=1", "--queues=notification.chat"]
-  bulk_worker:
-    <<: *push_worker
-    command: ["celery", "-A", "hiking_server", "worker", "--loglevel=INFO", "--concurrency=1", "--prefetch-multiplier=1", "--queues=notification.bulk"]
-  celery_beat:
-    restart: unless-stopped
-    network_mode: host
-    env_file:
-    - ./.deploy.env
-    environment:
-      DB_HOST: ${DB_HOST:-127.0.0.1}
-      DB_PORT: ${DB_PORT:-3306}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://127.0.0.1:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://127.0.0.1:6379/0}
-      REDIS_HOST: ${REDIS_HOST:-127.0.0.1}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      LOG_ROOT: /app/logs
-      MEDIA_ROOT: /app/media
-      STATIC_ROOT: /app/staticfiles
-    command:
-    - celery
-    - -A
-    - hiking_server
-    - beat
-    - --loglevel=${CELERY_LOGLEVEL:-INFO}
-    - --scheduler=django_celery_beat.schedulers:DatabaseScheduler
-    volumes:
-    - ./shared/logs:/app/logs
-    - ./shared/media:/app/media
-    - ./shared/staticfiles:/app/staticfiles
-    cpus: '0.25'
-    mem_limit: 256m
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: '3'
-    image: localhost/traveldiary-backend:latest
-  frontend:
-    image: docker.m.daocloud.io/library/nginx:1.27-alpine
-    restart: unless-stopped
-    volumes:
-    - ./docker/nginx/backoffice.conf:/etc/nginx/templates/default.conf.template:ro
-    - ./shared/frontend-dist:/usr/share/nginx/html:ro
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - wget -qO- http://127.0.0.1:$${FRONTEND_PORT:-12018}/health >/dev/null
-      interval: 30s
-      timeout: 5s
-      retries: 5
-    cpus: '0.25'
-    mem_limit: 128m
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: '3'
-    network_mode: host
-    environment:
-      DJANGO_PORT: ${DJANGO_PORT:-12026}
-      FRONTEND_PORT: ${FRONTEND_PORT:-12018}
-      NGINX_ENVSUBST_FILTER: ^(DJANGO_PORT|FRONTEND_PORT)$
   im_asgi:
-    profiles: ["im"]
-    image: localhost/traveldiary-backend:latest
-    restart: unless-stopped
-    network_mode: host
-    env_file:
-      - ./.deploy.env
-    environment:
-      DB_HOST: ${DB_HOST:-127.0.0.1}
-      DB_PORT: ${DB_PORT:-3306}
-      REDIS_HOST: ${REDIS_HOST:-127.0.0.1}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      LOG_ROOT: /app/logs
-    command:
-      - uvicorn
-      - hiking_server.asgi:application
-      - --host=127.0.0.1
-      - --port=${IM_ASGI_PORT:-12027}
-      - --ws-max-size=65536
-      - --ws-max-queue=32
-      - --no-access-log
-      - --lifespan=off
-    volumes:
-      - ./shared/logs:/app/logs
+    <<: *backend
+    command: [uvicorn, hiking_server.asgi:application, --host=127.0.0.1, --port=13027, --ws-max-size=65536, --ws-max-queue=32, --no-access-log, --lifespan=off]
     healthcheck:
-      test:
-        - CMD-SHELL
-        - 'curl -fsS -H "X-Forwarded-Proto: https" http://127.0.0.1:${IM_ASGI_PORT:-12027}/health/ >/dev/null'
-      interval: 30s
+      test: ["CMD", "curl", "-fsS", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1:13027/health/"]
+      interval: 15s
       timeout: 5s
       retries: 5
-    cpus: '0.60'
-    mem_limit: 512m
-    logging:
-      driver: json-file
-      options:
-        max-size: 20m
-        max-file: '3'
+  celery_worker:
+    <<: *worker
+    command: [celery, -A, hiking_server, worker, --loglevel=INFO, --concurrency=1, "--queues=celery,deactivation,cleanup,monitoring,notification.security.high,notification.receipt"]
+  push_worker:
+    <<: *worker
+    command: [celery, -A, hiking_server, worker, --loglevel=INFO, --concurrency=2, --prefetch-multiplier=1, "--queues=notification.transactional,notification.reminder"]
+  chat_worker:
+    <<: *worker
+    command: [celery, -A, hiking_server, worker, --loglevel=INFO, --concurrency=2, --prefetch-multiplier=1, --queues=notification.chat]
+  bulk_worker:
+    <<: *worker
+    command: [celery, -A, hiking_server, worker, --loglevel=INFO, --concurrency=1, --prefetch-multiplier=1, --queues=notification.bulk]
+  celery_beat:
+    <<: *backend
+    command: [celery, -A, hiking_server, beat, --loglevel=INFO, --scheduler=django_celery_beat.schedulers:DatabaseScheduler]
+    mem_limit: 256m
+  frontend:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    network_mode: host
+    logging: *logging
+    volumes:
+      - ./docker/nginx/backoffice.conf:/etc/nginx/templates/default.conf.template:ro
+      - ../../frontend-dist:/usr/share/nginx/html:ro
+    environment:
+      DJANGO_PORT: '13026'
+      FRONTEND_PORT: '13018'
+      NGINX_ENVSUBST_FILTER: ^(DJANGO_PORT|FRONTEND_PORT)$$
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:13018/index.html >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m

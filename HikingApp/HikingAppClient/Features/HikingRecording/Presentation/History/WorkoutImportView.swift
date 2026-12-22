@@ -2,6 +2,7 @@ import SwiftUI
 import HealthKit
 
 struct WorkoutImportView: View {
+    let known: Set<UUID>
     var capacity = 20
     let accept: ([HikingWorkout], HikingHealthReader) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -10,8 +11,6 @@ struct WorkoutImportView: View {
     @State private var records = [HikingWorkout]()
     @State private var selected = Set<UUID>()
     @State private var kind = "全部"
-    @State private var distance = 0.0
-    @State private var byDistance = false
     @State private var loading = false
     @State private var requested = false
     @State private var more = true
@@ -19,42 +18,13 @@ struct WorkoutImportView: View {
     @State private var query: Task<Void, Never>?
 
     private var filtered: [HikingWorkout] {
-        let subset = records.filter { (kind == "全部" || $0.kind == kind) && $0.meters >= distance * 1000 }
-        return byDistance ? subset.sorted { $0.meters > $1.meters } : subset
+        records.filter { !$0.routes.isEmpty && !known.contains($0.id) && (kind == "全部" || $0.kind == kind) }
     }
 
     var body: some View {
-        Group {
-            if requested { workouts } else { permission }
-        }
-        .navigationTitle(requested ? "选择训练" : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .onDisappear { query?.cancel() }
-    }
-
-    private var permission: some View {
-        VStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    Image(systemName: "heart.fill").font(.system(size: 50)).foregroundStyle(.pink)
-                        .frame(width: 100, height: 100).background(.background, in: .rect(cornerRadius: 24))
-                    Text("从健康导入").font(.largeTitle.bold())
-                    Text("选择有 GPS 路线的体能训练。").foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 20) {
-                        Label { Text("体能训练") } icon: { Image(systemName: "figure.hiking").foregroundStyle(.green) }.font(.headline)
-                        Text("读取运动类型、时间和距离").foregroundStyle(.secondary)
-                        Divider()
-                        Label { Text("体能训练路线") } icon: { Image(systemName: "map").foregroundStyle(.blue) }.font(.headline)
-                        Text("读取所选训练的 GPS 轨迹").foregroundStyle(.secondary)
-                    }.padding().background(.background, in: .rect(cornerRadius: 20))
-                    Label("仅请求读取权限，不写入健康数据", systemImage: "lock").foregroundStyle(.secondary)
-                    if let problem { Text(problem) }
-                }.padding()
-            }
-            Button { fetch(first: true) } label: { Text(loading ? "读取中…" : "下一步").frame(maxWidth: .infinity) }
-                .buttonStyle(.glassProminent).controlSize(.large).disabled(loading)
-            Button("暂不导入") { dismiss() }.padding()
-        }.padding(.horizontal).background(Color(uiColor: .systemGroupedBackground))
+        workouts.navigationTitle("选择活动").navigationBarTitleDisplayMode(.inline)
+            .onAppear { if !requested { fetch(first: true) } }
+            .onDisappear { query?.cancel() }
     }
 
     private var workouts: some View {
@@ -63,12 +33,9 @@ struct WorkoutImportView: View {
                 Picker("运动类型", selection: $kind) {
                     ForEach(["全部","徒步","步行","跑步","骑行","其他"], id: \.self) { Text($0) }
                 }
-                Picker("排序", selection: $byDistance) {
-                    Text("日期").tag(false)
-                    Text("距离").tag(true)
-                }.pickerStyle(.segmented)
-                LabeledContent("最短距离", value: "\(Int(distance)) km")
-                Slider(value: $distance, in: 0...20, step: 1) { Text("最短距离") }
+                Button("全选当前列表（最多 20 项）") {
+                    selected.formUnion(filtered.lazy.map(\.id).filter { !selected.contains($0) }.prefix(max(0, capacity - selected.count)))
+                }
             }
             if let problem { Text(problem) }
             if records.isEmpty && !loading {
@@ -76,7 +43,7 @@ struct WorkoutImportView: View {
                 Button("打开设置") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                 Button("重新读取") { fetch(first: true) }
             } else if filtered.isEmpty {
-                Text("当前筛选下没有训练。")
+                Text("没有新的可用轨迹，请更改筛选或查看更早的活动。")
             }
             ForEach(filtered) { item in
                 Button {
@@ -95,11 +62,11 @@ struct WorkoutImportView: View {
                 }.disabled(item.routes.isEmpty || (selected.count >= capacity && !selected.contains(item.id)))
             }
             if loading { ProgressView() }
-            else if more && !records.isEmpty { Button("加载更早的训练") { fetch(first: false) } }
+            else if more && !records.isEmpty { Button("加载更早的活动") { fetch(first: false) }.onAppear { if !filtered.isEmpty { fetch(first: false) } } }
         }
         .safeAreaInset(edge: .bottom) {
             Button { accept(records.filter { selected.contains($0.id) }, reader) } label: {
-                Text("添加到待导入 · \(selected.count)").frame(maxWidth: .infinity)
+                Text("导入 \(selected.count) 条活动").frame(maxWidth: .infinity)
             }.buttonStyle(.glassProminent).controlSize(.large).disabled(selected.isEmpty).padding()
         }
     }

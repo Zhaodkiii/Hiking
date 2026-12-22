@@ -235,8 +235,8 @@ struct HikingRouteSaveActions: View {
                 HStack(spacing: 12) {
                     Label {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("线路包")
-                            Text("第 \(route.versionNo) 版 · 轨迹、点位和缩略图")
+                            Text("线路数据")
+                            Text("轨迹、点位和照片缩略图")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -251,11 +251,6 @@ struct HikingRouteSaveActions: View {
                 Text("线路包保存轨迹、点位和附带的缩略图。下载后可单独导入本机栅格底图。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-            if inline, offline.downloaded(route, server: api.baseURL) == nil,
-               offline.progress(for: route, server: api.baseURL) == nil {
-                Label("未下载此版本的轨迹、点位和缩略图。断网后仍可独立开始记录。", systemImage: "info.circle")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
             if let error = HikingOfflineRouteKey(route: route).flatMap({ offline.issues[$0] }) ?? error {
                 Label(error, systemImage: "exclamationmark.circle")
@@ -323,8 +318,10 @@ struct HikingRouteSaveActions: View {
         if inline {
             Text(shortTitle)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                .foregroundStyle(HikingDiscoveryStyle.forest)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(HikingDiscoveryStyle.muted, in: .capsule)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
                 .accessibilityLabel(title)
         } else {

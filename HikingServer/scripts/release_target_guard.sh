@@ -7,7 +7,7 @@ validate_release_target() {
   }
   if [[ "$target" != "39.106.39.110" && "$target" != "root@39.106.39.110" ]]; then
     echo "发布阻止：当前分支 ${branch}，唯一允许的发布服务器是 39.106.39.110。" >&2
-    echo "严禁将 TravelDiary 分支发布到 139.196.215.51；环境变量、SSH 别名或重试均不得绕过。" >&2
+    echo "严禁将 Hiking 分支发布到 139.196.215.51；环境变量、SSH 别名或重试均不得绕过。" >&2
     return 2
   fi
   effective="$(ssh -G "$target" 2>/dev/null | awk '$1 == "hostname" {host=$2} END {print host}')" || {

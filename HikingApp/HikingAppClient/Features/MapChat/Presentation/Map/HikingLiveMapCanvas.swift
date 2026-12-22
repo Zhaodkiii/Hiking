@@ -16,7 +16,7 @@ struct HikingLiveMapCanvas: View {
     let places: [ChatPlace]
     let now: Date
     @Binding var selectedID: String?
-    @Binding var showCards: Bool
+    @Binding var routeMode: Bool
     @Binding var showPeople: Bool
     @Binding var showDanmaku: Bool
     let onMention: (String) -> Void
@@ -29,7 +29,7 @@ struct HikingLiveMapCanvas: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
-    @State private var showTracks = true
+    private var showTracks: Bool { home?.live == false || routeMode }
     @State private var showLayers = false
     @State private var locating = false
     @State private var location: CLLocation?
@@ -58,7 +58,7 @@ struct HikingLiveMapCanvas: View {
         let detail = details.first { $0.versionID == route?.versionId }
         HikingLiveMapSurface(layer: layer, people: people, destination: destination, routes: routes,
                              areas: showPeople ? areas : [], places: places, now: now,
-                             selectedID: $selectedID, showCards: showCards, showTracks: showTracks,
+                             selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
                              detail: detail)
             .ignoresSafeArea(.container)
@@ -83,7 +83,6 @@ struct HikingLiveMapCanvas: View {
             }
             .onChange(of: home?.live) {
                 location = nil
-                showTracks = true
                 mode = home?.satellite == true ? .satellite : .terrain
             }
             .sheet(isPresented: $showLayers) { layerSheet }
@@ -115,7 +114,6 @@ struct HikingLiveMapCanvas: View {
                     if !Task.isCancelled { locationError = true }
                 }
             }
-            .onChange(of: selectedID) { if selectedID != nil { showTracks = true } }
             .onChange(of: routes.map(\.versionId)) {
                 if let selectedID, !routes.contains(where: { $0.versionId == selectedID }) {
                     self.selectedID = nil
@@ -126,10 +124,10 @@ struct HikingLiveMapCanvas: View {
     private var controls: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 10) {
-                if let sharing {
+                if let sharing, !routeMode || sharing.request != nil {
                     HikingLiveSharing(sharing: sharing).frame(maxWidth: 212)
                 }
-                if selectedID != nil {
+                if routeMode, selectedID != nil {
                     Button {
                         selectedID = nil
                     } label: {
@@ -163,14 +161,22 @@ struct HikingLiveMapCanvas: View {
                     }
                     .disabled(locating).accessibilityLabel("定位到我").accessibilityIdentifier("live.locate")
                 }.glassEffect(.regular, in: .capsule)
-                control(showCards ? "隐藏线路卡片" : "显示线路卡片",
-                        icon: showCards ? "rectangle.bottomhalf.filled" : "rectangle", id: "cards") {
-                    withAnimation(reduceMotion ? nil : .snappy) { showCards.toggle() }
+                if live || home?.live == true {
+                    control(routeMode ? "切换到现场" : "切换到线路",
+                            icon: routeMode ? "person.2" : "point.bottomleft.forward.to.point.topright.scurvepath",
+                            id: "switchMode") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { routeMode.toggle() }
+                    }
+                    .foregroundStyle(.white)
+                    .background(Color(red: 0.015, green: 0.34, blue: 0.17), in: Circle())
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
+                    .accessibilityValue(routeMode ? "线路模式" : "现场模式")
                 }
-                .foregroundStyle(showCards ? Color(uiColor: .systemGreen) : Color.primary)
-                .glassEffect(.regular.interactive(), in: .circle)
                 if location != nil {
-                    control("回到线路", icon: "scope", id: "recenter") {
+                    control(routeMode ? "回到线路" : "回到地点", icon: "scope", id: "recenter") {
                         location = nil
                         recenter += 1
                     }.glassEffect(.regular.interactive(), in: .circle)
@@ -216,15 +222,13 @@ struct HikingLiveMapCanvas: View {
                             .accessibilityIdentifier("live.layer.\(item.rawValue)")
                         }
                     }
-                    VStack(spacing: 10) {
-                        Toggle("显示线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath", isOn: $showTracks)
-                        if live {
-                            Divider()
+                    if live && !routeMode {
+                        VStack(spacing: 10) {
                             Toggle("现场头像", systemImage: "person.2", isOn: $showPeople)
                             Divider()
                             Toggle("显示弹幕", systemImage: "text.bubble", isOn: $showDanmaku)
-                        }
-                    }.padding().background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 18))
+                        }.padding().background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 18))
+                    }
                     Button("完成") { showLayers = false }.buttonStyle(OutingButton())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             }

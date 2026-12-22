@@ -1,22 +1,5 @@
 import SwiftUI
 
-struct HistoryPurposePicker: View {
-    @Binding var history: Bool
-    @Environment(\.hikingActivityCloudSync) private var cloud
-
-    var body: some View {
-        VStack(spacing: 6) {
-            Picker("导入为", selection: $history) {
-                Text("历史徒步记录").tag(true)
-                Text("参考线路").tag(false)
-            }.pickerStyle(.segmented)
-            Text(history ? (cloud?.isEnabled == true ? "按轨迹时间计入徒步，私密同步到当前账号。" : "按轨迹时间计入徒步，开启自动同步后私密上传。")
-                         : "仅保存到我的线路，不计入徒步。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-}
-
 struct HistoryConversion: View {
     @ObservedObject var session: HikingRecordingSession
     let files: HikingGPXFiles

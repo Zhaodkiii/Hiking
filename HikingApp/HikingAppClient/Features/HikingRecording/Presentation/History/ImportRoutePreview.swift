@@ -55,10 +55,9 @@ struct ImportLibraryRow: View {
 
 struct ImportRoutePreview: View {
     let source: HikingGPXFiles.Source
-    @Binding var history: Bool
-    let single: Bool
     let rename: (String) -> Void
     let save: () -> Void
+    let follow: () -> Void
     @State private var editing = false
     @State private var draft = ""
     @Environment(\.dismiss) private var dismiss
@@ -138,7 +137,7 @@ struct ImportRoutePreview: View {
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("取消", role: .cancel) {}
         }
-        .navigationTitle("核对线路").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("路线预览").navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $expanded) {
             ZStack(alignment: .topTrailing) {
                 map.ignoresSafeArea()
@@ -147,12 +146,12 @@ struct ImportRoutePreview: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack {
-                HistoryPurposePicker(history: $history)
-                Button {
-                    if single { save() } else { dismiss() }
-                } label: {
-                    Text(single ? "保存到我的线路" : "返回核对").frame(maxWidth: .infinity)
-                }.buttonStyle(.glassProminent).controlSize(.large)
+                Label("仅自己可见", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
+                Button(action: save) { Text("保存到路线").frame(maxWidth: .infinity) }
+                    .buttonStyle(.glassProminent).controlSize(.large)
+                if !lines.isEmpty {
+                    Button("直接跟走", systemImage: "location.north", action: follow).frame(minHeight: 44)
+                }
             }.padding().background(.bar)
         }
     }

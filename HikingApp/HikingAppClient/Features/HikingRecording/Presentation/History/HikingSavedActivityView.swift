@@ -268,13 +268,12 @@ struct HikingSavedActivityView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if segments.contains(where: { $0.count >= 2 }) {
-                            Button(session.canResume ? "设为当前活动的参考线路" : "以此为参考开始记录") {
+                            Button(session.canResume ? "沿此路线走" : "再走一次") {
                                 session.selectReference(record)
                                 guard session.referenceRecordID == record.id else {
                                     replayError = session.locationMessage
                                     return
                                 }
-                                if !session.canResume { session.start() }
                                 leaveMapForRecorder()
                             }.buttonStyle(.borderedProminent).tint(.green).foregroundStyle(.black)
                         }
