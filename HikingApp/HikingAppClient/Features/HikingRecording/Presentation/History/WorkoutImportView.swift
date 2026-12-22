@@ -5,7 +5,6 @@ struct WorkoutImportView: View {
     let known: Set<UUID>
     var capacity = 20
     let accept: ([HikingWorkout], HikingHealthReader) -> Void
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var reader = HikingHealthReader()
     @State private var records = [HikingWorkout]()
@@ -42,7 +41,7 @@ struct WorkoutImportView: View {
                 Text("没有可读取的训练。请确认健康中已有训练，并允许读取体能训练和训练路线。")
                 Button("打开设置") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                 Button("重新读取") { fetch(first: true) }
-            } else if filtered.isEmpty {
+            } else if filtered.isEmpty && !loading {
                 Text("没有新的可用轨迹，请更改筛选或查看更早的活动。")
             }
             ForEach(filtered) { item in
@@ -62,7 +61,7 @@ struct WorkoutImportView: View {
                 }.disabled(item.routes.isEmpty || (selected.count >= capacity && !selected.contains(item.id)))
             }
             if loading { ProgressView() }
-            else if more && !records.isEmpty { Button("加载更早的活动") { fetch(first: false) }.onAppear { if !filtered.isEmpty { fetch(first: false) } } }
+            else if more && !records.isEmpty { Button("加载更早的活动") { fetch(first: false) }.onAppear { if !filtered.isEmpty && problem == nil { fetch(first: false) } } }
         }
         .safeAreaInset(edge: .bottom) {
             Button { accept(records.filter { selected.contains($0.id) }, reader) } label: {

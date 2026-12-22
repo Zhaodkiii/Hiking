@@ -8,8 +8,8 @@
 |---|---|---|---|
 |I01 时间线|Presentation/ChatSurfaceController.swift、HikingChatConversation.swift|保留 UICollectionView 单一滚动所有权。图组、通知、语音草稿、选择态按稳定键局部重配，支持滑动和多选互斥。退出看图按消息键与偏移恢复|F01/04/05/09/20|
 |I02 编辑器|ChatTextEditor.swift、ChatComposer.swift|UITextView、UIInputView、UIKeyboardLayoutGuide 继续共用。新增展开编辑页、表情分类与搜索、定时菜单，地图输入适配同一草稿所有者|F02/03/18–20|
-|I03 附件|ChatComposer、ChatAttachmentPreview，新增 ChatAttachmentCoordinator / ChatAlbumGrid|去掉聊天系统拍摄与单 PhotosPickerItem 主流程。A/B 同容器、相簿切换、月份、选中和权限降级|[视觉稿](01-附件视觉与交互基线.md)|
-|I04 拍摄编辑|Features/SecondCamera 共享宿主与编辑桥|按 [02](02-相机编辑与图片交付.md) 实施，用途参数、结果枚举、严格导出、同一会话移交，运行独立入口回归|I03|
+|I03 附件|ChatComposer、ChatAttachmentPreview，新增 ChatAttachmentCoordinator / ChatAlbumGrid|删除聊天系统选图与系统拍摄入口。自研双档容器、三列布局、相簿菜单、月份和权限状态|[视觉稿](01-附件视觉与交互基线.md)|
+|I04 拍摄编辑|Features/SecondCamera 共享宿主与编辑桥|按 [02](02-相机编辑与图片交付.md) 实施，聊天内追加照片回原自研相册、用途参数、结果枚举、严格导出、同一会话移交，运行独立入口回归|I03|
 |I05 媒体草稿|Application/ChatImageDraft.swift、ChatSendQueue.swift、Infrastructure/ChatMediaTransfer.swift|将单项 draft、record、bytes、mediaID 改为有序集合，发送前不申请上传。任务中每个媒体有独立凭据续期和进度，父任务唯一提交|I04、B02|
 |I06 气泡与大图|ChatBubble、ChatPublishedImage、ChatThumbnailBatch|组件按内容类型渲染。单图与图组共用鉴权、批量缩略图、尺寸占位、折叠保护和撤权关闭。同一媒体的重复请求合并|I05|
 |I07 契约|Domain/ChatModels、Infrastructure/ChatAPI、ChatSocket|更新请求、响应、事件和错误映射。使用一个有序 attachments 输出。缺权、过期、未知卡片各有不可操作占位，禁止推断权限|B01、B03|
@@ -19,6 +19,19 @@
 |I11 资源|HikingRoutes、HikePlanning、Map/HikingLiveRouteCards、TeamRouteView|选公开资源、版本化卡片、已有详情导航与报名。详情返回保留选择、锚点及草稿|B06|
 |I12 私有工具|ChatArchive、ChatContacts、ChatPrivacySettings，新增收藏、转发和定时列表|多选、来源权限复核、私有同步、任务终态、失效处理。头像或用户名按原路由直达个人主页|B07、B08|
 |I13 质量|HikingAppTests/Features/MapChat/ChatStoreTests.swift、独立相机测试、真机 UI 测试|把连发、输入法、附件、组图、撤权、杀进程恢复写入自动化或标为真机必测。记录设备与测量口径|全部|
+
+### I03 自研相册实现约束
+
+|拟新增模块|职责与约束|
+|---|---|
+|ChatAlbumSession|由 ChatAttachmentCoordinator 持有，保存档位、相簿、分簿锚点、选择顺序、剩余名额与追加事务。只有一份有效队列，复用相机和编辑器时通过身份与版本传递结果|
+|ChatAlbumSource|以 PHPhotoLibrary 判断访问范围，PHAssetCollection 获取可见相簿，PHAsset 分页式按需读取。相簿内按日期倒序，时间相同按稳定标识排序。仅用本地标识去重，严禁传给服务端|
+|ChatAlbumGrid|UICollectionView 与定制布局。相机独立身份固定占第 1 列两行，前四项在右侧，其余每行三项。按可见区计算布局属性，拖档同步求宽高，不替换数据源或相机实例|
+|缩略与变更处理|使用 PHCachingImageManager，按显示像素、版本和裁切模式复用，预热前后一屏。离屏取消请求，回调校验资源、版本和当前绑定格。低清结果不能覆盖已到达的高清结果。内存告警先清预热|
+|相簿、权限与生命周期|面板活跃时注册 PHPhotoLibraryChangeObserver，退出注销。在前台重查授权，先遮挡失效照片，再合并差异。无法取得增量时重取当前相簿并按身份恢复锚点。禁止按旧下标直接替换|
+|滚动与预览|网格大图、选中角标分开响应。返回优先定位原资源，消失时取相邻项。相机预览层独立于 cell 生命周期，滚动回收不重建会话。系统弹窗只承担隐私授权及用户主动的权限管理|
+
+**服务端边界**　图库授权、分簿、选中、设备取图及追加事务均在设备端。不得新增远端相册索引或上传选择轨迹。iCloud 下载不属于 Hiking 媒体上传。用户明确发送后沿用 B02 的成片上传、顺序、权限、限额与幂等校验，不能依据客户端已选择就放行。
 
 ## 2. 输入与列表不变量
 

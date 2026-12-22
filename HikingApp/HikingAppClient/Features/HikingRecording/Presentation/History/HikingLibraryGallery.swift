@@ -37,7 +37,7 @@ nonisolated struct HikingLibraryQuery {
 struct HikingLibraryGallery: View {
     typealias Entry = HikingGPXFiles.Entry
     let index: HikingLibraryIndex
-    private var items: [Entry] { index.entries.filter { $0.workoutID == nil || index.owned[$0.id]?.status == "published" } }
+    private var items: [Entry] { index.routes }
     @Binding var search: String
     @Binding var query: HikingLibraryQuery
     let message: String?
@@ -82,7 +82,7 @@ struct HikingLibraryGallery: View {
                     ContentUnavailableView {
                         Label(items.isEmpty ? "暂无线路" : "没有匹配的线路", systemImage: items.isEmpty ? "map" : "magnifyingglass")
                     } description: {
-                        Text(items.isEmpty ? "可在「我的」导入线路，或从最近徒步生成。" : "试试其他名称。")
+                        Text(items.isEmpty ? "轻点右上角 + 导入路线，或从活动中生成。" : "试试其他名称。")
                     } actions: {
                         if !items.isEmpty {
                             Button("清除筛选") { search = ""; query.source = .all }

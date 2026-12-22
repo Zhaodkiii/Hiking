@@ -3,10 +3,17 @@ import time
 import json
 import os
 
+from django.conf import settings
+
 
 logger = logging.getLogger("accounts.request")
 io_logger = logging.getLogger("accounts.api_io")
-API_IO_ENABLED = os.getenv("LOG_API_IO_ENABLED", "true").lower() in ("1", "true", "yes", "y")
+API_IO_ENABLED = os.getenv("LOG_API_IO_ENABLED", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+    "y",
+)
 
 
 def _api_io_max_body_len() -> int | None:
@@ -45,6 +52,7 @@ def _short_repr(obj, max_len: int | None = None) -> str:
         return text[: limit - 20] + "...(truncated)"
     return text
 
+
 def _headers_for_log(headers: dict | None, *, redact_sensitive: bool = True) -> dict:
     if not headers:
         return {}
@@ -52,9 +60,23 @@ def _headers_for_log(headers: dict | None, *, redact_sensitive: bool = True) -> 
     if redact_sensitive:
         for key in list(result):
             if key.lower() in {
-                "authorization", "proxy-authorization", "cookie", "set-cookie",
-                "etag", "if-none-match", "if-match", "if-range", "idempotency-key", "x-api-key", "x-interaction-claim", "x-download-ref",
-                "x-csrftoken", "x-device-token", "x-push-token", "referer", "location",
+                "authorization",
+                "proxy-authorization",
+                "cookie",
+                "set-cookie",
+                "etag",
+                "if-none-match",
+                "if-match",
+                "if-range",
+                "idempotency-key",
+                "x-api-key",
+                "x-interaction-claim",
+                "x-download-ref",
+                "x-csrftoken",
+                "x-device-token",
+                "x-push-token",
+                "referer",
+                "location",
             }:
                 result[key] = "<redacted>"
     return result
@@ -117,7 +139,11 @@ def _redact_chat_ai_body(value):
         for key, child in value.items():
             if str(key).lower() in sensitive_keys:
                 if isinstance(child, (list, dict)):
-                    redacted[key] = {"count": len(child)} if isinstance(child, list) else "<redacted>"
+                    redacted[key] = (
+                        {"count": len(child)}
+                        if isinstance(child, list)
+                        else "<redacted>"
+                    )
                 else:
                     redacted[key] = "<redacted>"
             else:
@@ -163,179 +189,180 @@ def _redact_sensitive_auth_body(value):
 
 
 class RequestLoggingMiddleware:
-    """
-    Emit one structured access log per request.
-    """
+    """Log the final status after authentication, response rendering and cache handling."""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         start = time.perf_counter()
-        request_io_logger = self._io_logger_for_path(request.path)
-        # Include slashless redirects and malformed JSON/form submissions. Never
-        # try to parse credentials out of these requests before deciding to omit.
         path = request.path_info.rstrip("/") + "/"
-        is_chat_ai_path = path.startswith("/api/v1/ai/chat/")
-        if path.startswith((
-            "/api/v1/notifications/", "/api/admin/v1/notification-center/",
-            "/api/v1/device/register/",
-        )):
-            response = self.get_response(request)
-            if API_IO_ENABLED:
-                request_io_logger.info(
-                    "notification.api method=%s status=%s", request.method, response.status_code
+        grouped = next(
+            (
+                prefix
+                for prefix in (
+                    "/api/v1/notifications/",
+                    "/api/admin/v1/notification-center/",
+                    "/api/v1/device/register/",
                 )
-            return response
-
-        # Identity, administration, uploads and conversation content can also
-        # appear in error responses, nested values, or non-JSON requests.
-        omit_payload = _is_sensitive_auth_path(path) or path.startswith((
-            "/api/v1/otp/", "/api/otp/", "/api/v1/accounts/", "/api/v1/deactivation/",
-            "/api/v1/hiking/", "/api/v1/oss/", "/api/v1/files/",
-            "/api/admin/", "/admin/",
-        ))
-        request_headers = {} if omit_payload else _headers_for_log(dict(request.headers))
-        request_body = "<redacted>" if omit_payload else _body_for_log(request.body, request.content_type)
-        if is_chat_ai_path:
-            request_body = _redact_chat_ai_body(request_body)
-        user_id = None
-        client_ip = request.META.get("HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")) or ""
-        user_agent = request.META.get("HTTP_USER_AGENT", "") or ""
-        user = getattr(request, "user", None)
-        if user is not None and getattr(user, "is_authenticated", False):
-            user_id = user.id
-
-        if API_IO_ENABLED:
-            request_io_logger.info(
-                "HTTP 请求进入: %s %s headers=%s body=%s"
-                % (
-                    request.method,
-                    request.path,
-                    _short_repr(request_headers),
-                    _short_repr(request_body),
-                ),
+                if path.startswith(prefix)
+            ),
+            None,
+        )
+        health = path == "/health/"
+        log_path = grouped or request.path
+        io_enabled = (
+            API_IO_ENABLED and not health and io_logger.isEnabledFor(logging.INFO)
+        )
+        detailed = io_enabled and not grouped
+        base = {
+            "path": log_path,
+            "method": request.method,
+            "client_ip": request.META.get("HTTP_X_FORWARDED_FOR")
+            or request.META.get("REMOTE_ADDR", ""),
+            "user_agent": request.META.get("HTTP_USER_AGENT", ""),
+        }
+        if detailed:
+            omit = _is_sensitive_auth_path(path) or path.startswith(
+                (
+                    "/api/v1/otp/",
+                    "/api/otp/",
+                    "/api/v1/accounts/",
+                    "/api/v1/deactivation/",
+                    "/api/v1/hiking/",
+                    "/api/v1/oss/",
+                    "/api/v1/files/",
+                    "/api/admin/",
+                    "/admin/",
+                )
+            )
+            ai = path.startswith("/api/v1/ai/chat/")
+            headers = {} if omit else _headers_for_log(dict(request.headers))
+            body = (
+                "<redacted>"
+                if omit
+                else _body_for_log(request.body, request.content_type)
+            )
+            if ai:
+                body = _redact_chat_ai_body(body)
+            io_logger.info(
+                "HTTP 请求进入: %s %s headers=%s body=%s",
+                request.method,
+                log_path,
+                _short_repr(headers),
+                _short_repr(body),
                 extra={
-                    "path": request.path,
-                    "method": request.method,
-                    "user_id": user_id,
-                    "client_ip": client_ip,
-                    "user_agent": user_agent,
+                    **base,
                     "content_type": request.content_type or "",
-                    "request_headers": request_headers,
-                    "request_body": request_body,
+                    "request_headers": headers,
+                    "request_body": body,
                 },
             )
         try:
             response = self.get_response(request)
-            status_code = response.status_code
         except Exception:
-            status_code = 500
-            duration_ms = int((time.perf_counter() - start) * 1000)
             logger.exception(
-                "HTTP 请求处理异常: %s %s"
-                % (
-                    request.method,
-                    request.path,
-                ),
+                "HTTP 请求处理异常: %s %s status=500",
+                request.method,
+                log_path,
                 extra={
-                    "path": request.path,
-                    "method": request.method,
-                    "status_code": status_code,
-                    "duration_ms": duration_ms,
-                    "client_ip": client_ip,
-                    "user_agent": user_agent,
+                    **base,
+                    "status_code": 500,
+                    "duration_ms": int((time.perf_counter() - start) * 1000),
                 },
             )
-            if API_IO_ENABLED:
-                request_io_logger.exception(
-                    "HTTP 响应发送异常: %s %s headers=%s body=%s"
-                    % (
-                        request.method,
-                        request.path,
-                        _short_repr(request_headers),
-                        _short_repr(request_body),
-                    ),
-                    extra={
-                        "path": request.path,
-                        "method": request.method,
-                        "status_code": status_code,
-                        "duration_ms": duration_ms,
-                        "user_id": user_id,
-                        "client_ip": client_ip,
-                        "user_agent": user_agent,
-                        "request_headers": request_headers,
-                        "request_body": request_body,
-                    },
-                )
             raise
 
-        duration_ms = int((time.perf_counter() - start) * 1000)
+        duration = int((time.perf_counter() - start) * 1000)
+        status = response.status_code
+        threshold = settings.LOG_SLOW_REQUEST_MS
+        slow = threshold > 0 and duration >= threshold
+        if health and status == 200 and not slow and not settings.LOG_HEALTH_REQUESTS:
+            return response
 
-        response_headers = {} if omit_payload else _headers_for_log(dict(response.headers))
-        response_content_type = response_headers.get("Content-Type", "")
-        response_body = ""
-        response_bytes = 0
-        if hasattr(response, "streaming") and not getattr(response, "streaming", False):
-            response_content = getattr(response, "content", b"")
-            response_body = "<redacted>" if omit_payload else _body_for_log(response_content, response_content_type)
-            if is_chat_ai_path:
-                response_body = _redact_chat_ai_body(response_body)
-            response_bytes = len(response_content or b"")
-
-        summary_level = _log_level_by_status(status_code)
-        logger.log(
-            summary_level,
-            "HTTP 请求摘要: %s %s status=%s duration_ms=%s bytes=%s"
-            % (
-                request.method,
-                request.path,
-                status_code,
-                duration_ms,
-                response_bytes,
-            ),
-            extra={
-                "path": request.path,
-                "method": request.method,
-                "status_code": status_code,
-                "duration_ms": duration_ms,
-                "user_id": user_id,
-                "client_ip": client_ip,
-                "user_agent": user_agent,
-                "response_bytes": response_bytes,
-            },
+        user = getattr(request, "user", None)
+        user_id = (
+            getattr(user, "id", None)
+            if getattr(user, "is_authenticated", False)
+            else None
         )
-        if API_IO_ENABLED:
-            response_msg = (
-                "HTTP 响应摘要: %s %s status=%s duration_ms=%s bytes=%s headers=%s body=%s"
-                % (
-                    request.method,
-                    request.path,
-                    status_code,
-                    duration_ms,
-                    response_bytes,
-                    _short_repr(response_headers),
-                    _short_repr(response_body),
-                )
+        streaming = getattr(response, "streaming", False)
+        # Avoid joining a potentially large response just to count its bytes.
+        size = None
+        if not streaming:
+            length = response.headers.get("Content-Length")
+            if (
+                length
+                and str(length).isascii()
+                and str(length).isdigit()
+                and len(str(length)) <= 20
+            ):
+                size = int(length)
+            else:
+                size = len(getattr(response, "content", b"") or b"")
+        match = getattr(request, "resolver_match", None)
+        extra = {
+            **base,
+            "status_code": status,
+            "duration_ms": duration,
+            "response_bytes": size,
+            "user_id": user_id,
+            "slow": slow,
+            "streaming": streaming,
+            "route": getattr(match, "route", None),
+        }
+        level = _log_level_by_status(status)
+        logger.log(
+            max(level, logging.WARNING) if slow else level,
+            "HTTP 请求摘要: %s %s status=%s duration_ms=%s bytes=%s%s",
+            request.method,
+            log_path,
+            status,
+            duration,
+            size if size is not None else "-",
+            " slow=true" if slow else "",
+            extra=extra,
+        )
+        if io_enabled and grouped:
+            io_logger.info(
+                "notification.api method=%s status=%s",
+                request.method,
+                status,
+                extra=extra,
             )
-            response_extra = {
-                "path": request.path,
-                "method": request.method,
-                "status_code": status_code,
-                "duration_ms": duration_ms,
-                "user_id": user_id,
-                "client_ip": client_ip,
-                "user_agent": user_agent,
-                "response_bytes": response_bytes,
-                "response_headers": response_headers,
-                "response_body": response_body,
+        elif detailed:
+            out_headers = {} if omit else _headers_for_log(dict(response.headers))
+            out_body = ""
+            if not streaming:
+                out_body = (
+                    "<redacted>"
+                    if omit
+                    else _body_for_log(
+                        response.content, out_headers.get("Content-Type", "")
+                    )
+                )
+                if ai:
+                    out_body = _redact_chat_ai_body(out_body)
+            details = {
+                **extra,
+                "response_headers": out_headers,
+                "response_body": out_body,
             }
-            if status_code >= 400:
-                response_msg += " request_body=%s" % (_short_repr(request_body),)
-                response_extra["request_body"] = request_body
-            request_io_logger.log(summary_level, response_msg, extra=response_extra)
+            suffix = ""
+            if status >= 400:
+                details["request_body"] = body
+                suffix = f" request_body={_short_repr(body)}"
+            io_logger.log(
+                level,
+                "HTTP 响应摘要: %s %s status=%s duration_ms=%s bytes=%s headers=%s body=%s%s",
+                request.method,
+                log_path,
+                status,
+                duration,
+                size,
+                _short_repr(out_headers),
+                _short_repr(out_body),
+                suffix,
+                extra=details,
+            )
         return response
-
-    @staticmethod
-    def _io_logger_for_path(path: str):
-        return io_logger

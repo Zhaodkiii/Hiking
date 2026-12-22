@@ -1,10 +1,19 @@
+from array import array
+from collections import deque
 from dataclasses import dataclass
+from os import fstat
 
 from common.exceptions import APIError
 
 from .exposure import expose_log_value, raw_preview
 from .parsers import match_status, parse_log_line
-from .registry import LOG_MODULES, MAX_FILE_BYTES, build_log_context, list_module_dates, resolve_log_file
+from .registry import (
+    LOG_MODULES,
+    MAX_FILE_BYTES,
+    build_log_context,
+    list_module_dates,
+    resolve_log_file,
+)
 
 
 MAX_SCAN_LINES = 200_000
@@ -23,6 +32,45 @@ class SystemLogQuery:
     page: int = 1
     page_size: int = 50
     order: str = "desc"
+
+
+def _scan_window(fp, newest):
+    """Keep physical offsets, never a list of parsed log objects. Snapshot the file length."""
+    size = fstat(fp.fileno()).st_size
+    end = size if newest else min(size, MAX_FILE_BYTES)
+    start = max(0, end - MAX_FILE_BYTES)
+    skipped = 0
+    # Preserve absolute line numbers for the detail API, even when reading the tail.
+    while start:
+        chunk = fp.read(min(start, 1024 * 1024))
+        if not chunk:
+            return [], 0, True
+        skipped += chunk.count(b"\n")
+        start -= len(chunk)
+        if not start and not chunk.endswith(b"\n"):
+            while block := fp.readline(min(65536, end - fp.tell())):
+                if block.endswith(b"\n"):
+                    skipped += 1
+                    break
+    positions = deque(maxlen=MAX_SCAN_LINES)
+    count = 0
+    limited = size > MAX_FILE_BYTES
+    offset = fp.tell()
+    while offset < end:
+        if not newest and count == MAX_SCAN_LINES:
+            limited = True
+            break
+        line = fp.readline(end - offset)
+        if not line or (not line.endswith(b"\n") and end < size):
+            break
+        positions.append(offset)
+        count += 1
+        offset += len(line)
+    return (
+        positions,
+        skipped + count - len(positions),
+        limited or count > len(positions),
+    )
 
 
 class SystemLogService:
@@ -52,7 +100,12 @@ class SystemLogService:
         if not path.exists():
             return {
                 "items": [],
-                "pagination": {"page": page, "page_size": page_size, "total": 0, "total_pages": 0},
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": 0,
+                    "total_pages": 0,
+                },
                 "scan_limited": False,
                 "context": {
                     **build_log_context(date=query.date, module=query.module),
@@ -60,38 +113,42 @@ class SystemLogService:
                 },
             }
 
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise APIError("log_file_too_large", code=40074, status_code=400)
-
-        rows = []
-        scan_limited = False
-        with path.open("r", encoding="utf-8", errors="replace") as fp:
-            for line_no, line in enumerate(fp, start=1):
-                if line_no > MAX_SCAN_LINES:
-                    scan_limited = True
-                    break
-                row = parse_log_line(line)
-                if row.get("parse_status") == "empty":
-                    continue
-                row.update(
-                    {
-                        "line_no": line_no,
-                        "date": query.date,
-                        "module": query.module,
-                        "file": path.name,
-                    }
-                )
-                if not SystemLogService._match(row, query):
-                    continue
-                rows.append(row)
-
-        if query.order == "desc":
-            rows.reverse()
-
-        total = len(rows)
+        newest = query.order == "desc"
         start = (page - 1) * page_size
-        end = start + page_size
-        page_rows = rows[start:end]
+        page_rows = []
+        with path.open("rb") as fp:
+            positions, skipped, scan_limited = _scan_window(fp, newest)
+            # Only store the offsets and line numbers of matches. A 200k-line
+            # search must not retain 200k decoded JSON dictionaries.
+            offsets = array("Q")
+            numbers = array("Q")
+            filtered = any(
+                (query.level, query.status, query.request_id, query.path, query.keyword)
+            )
+            if positions:
+                fp.seek(positions[0])
+            for number, offset in enumerate(positions, skipped + 1):
+                raw = fp.readline()
+                if not raw.strip():
+                    continue
+                if filtered and not SystemLogService._match(
+                    parse_log_line(raw.decode("utf-8", "replace")), query
+                ):
+                    continue
+                offsets.append(offset)
+                numbers.append(number)
+            total = len(offsets)
+            indexes = range(total - 1, -1, -1) if newest else range(total)
+            for index in indexes[start : start + page_size]:
+                fp.seek(offsets[index])
+                row = parse_log_line(fp.readline().decode("utf-8", "replace"))
+                row.update(
+                    line_no=numbers[index],
+                    date=query.date,
+                    module=query.module,
+                    file=path.name,
+                )
+                page_rows.append(row)
 
         return {
             "items": [SystemLogService._serialize_list_item(row) for row in page_rows],
@@ -120,7 +177,9 @@ class SystemLogService:
             for current, line in enumerate(fp, start=1):
                 if current == line_no:
                     row = parse_log_line(line)
-                    return SystemLogService._serialize_detail(row, date=date, module=module, line_no=line_no, file=path.name)
+                    return SystemLogService._serialize_detail(
+                        row, date=date, module=module, line_no=line_no, file=path.name
+                    )
         raise APIError("log_line_not_found", code=40472, status_code=404)
 
     @staticmethod
@@ -160,6 +219,7 @@ class SystemLogService:
             "path": row.get("path"),
             "status_code": row.get("status_code"),
             "duration_ms": row.get("duration_ms"),
+            "slow": row.get("slow", False),
             "error_code": row.get("error_code"),
             "error_message": row.get("error_message"),
             "message": row.get("message") or "",
@@ -167,7 +227,9 @@ class SystemLogService:
         }
 
     @staticmethod
-    def _serialize_detail(row: dict, *, date: str, module: str, line_no: int, file: str) -> dict:
+    def _serialize_detail(
+        row: dict, *, date: str, module: str, line_no: int, file: str
+    ) -> dict:
         raw = row.get("raw", "")
         raw_text = raw if isinstance(raw, str) else str(raw)
         parsed = expose_log_value(

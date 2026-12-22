@@ -11,7 +11,12 @@ struct LibraryPublicationActions: View {
     @State private var value: HikingOwnedRoute?
     @State private var ready = false
     @State private var withdraw = false
-    @State private var confirm = false
+    @ObservedObject private var publisher = QuickRoutePublisher.shared
+    @State private var legacyPending = false
+    private var state: QuickRoutePublisher.State? {
+        guard let owner = api?.accountID else { return nil }
+        return publisher.states[.init(owner: owner, id: item.id)]
+    }
     @State private var publishing = false
     @State private var notice: String?
     private var record: HikingSavedRecord? {
@@ -21,11 +26,23 @@ struct LibraryPublicationActions: View {
     var body: some View {
         Section {
             if let owner = api?.accountID, files.folder == HikingGPXFiles.library(owner: owner).folder {
-                if !ready {
+                if state == .sending {
+                    Label("正在公开，可以离开此页", systemImage: "clock")
+                } else if state == .uncertain, let api {
+                    Button("确认公开结果", systemImage: "arrow.clockwise") {
+                        publisher.resume(.init(owner: owner, id: item.id), api: api)
+                    }
+                } else if !ready && notice == nil {
+                    ProgressView(state == .published ? "已公开，正在更新详情" : "正在读取可见范围")
+                } else if !ready {
                     Button("重新核实可见范围") { Task { await refresh() } }
                 } else if let value, value.status == "published" {
                     Button { withdraw = true } label: {
                         HStack { Label("公开", systemImage: "globe"); Spacer(); Text("设为私密") }
+                    }
+                    ShareLink(item: [value.route.title, value.route.destinationName, "第 \(value.route.versionNo) 版"]
+                        .compactMap { $0 }.joined(separator: " · ")) {
+                        Label("分享路线信息", systemImage: "square.and.arrow.up")
                     }
                     Button("编辑公开版本", systemImage: "pencil") { publishing = true }.disabled(value.operatorLocked)
                     if let api {
@@ -34,8 +51,8 @@ struct LibraryPublicationActions: View {
                         } label: { Label("预览访客看到的内容", systemImage: "eye") }
                     }
                 } else {
-                    Button { confirm = true } label: {
-                        HStack { Label("私密", systemImage: "lock"); Spacer(); Text("设为公开") }
+                    Button { publishing = true } label: {
+                        HStack { Label("私密", systemImage: "lock"); Spacer(); Text(legacyPending ? "确认公开结果" : "公开路线") }
                     }.disabled(item.summary?.samples.isEmpty == true || value?.operatorLocked == true)
                 }
             } else {
@@ -46,15 +63,12 @@ struct LibraryPublicationActions: View {
                     HikingSavedActivityView(session: session, record: record, onOpenRecording: openRecording)
                 } label: { Label("查看原徒步记录", systemImage: "figure.hiking") }
             }
+            if state == .rejected { Text("未能公开，请检查地点和轨迹后重试。").font(.footnote) }
             if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
         }
         .task(id: item.id) { await refresh() }
-        .confirmationDialog("准备公开线路？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("继续查看发布预览") { publishing = true }
-        } message: {
-            Text(record == nil
-                 ? "将轨迹和海拔私密上传以生成预览。请检查起终点，确认发布后才会公开。"
-                 : "将使用原活动生成预览，请检查裁剪范围、照片和标记点。确认发布后才会公开。")
+        .onChange(of: state) { _, next in
+            if next == .published { ready = false; Task { await refresh() } }
         }
         .confirmationDialog("设为私密？", isPresented: $withdraw, titleVisibility: .visible) {
             Button("设为私密") {
@@ -71,6 +85,8 @@ struct LibraryPublicationActions: View {
             NavigationStack {
                 if let value {
                     OwnedRouteEditor(route: value, session: session)
+                } else if let api, let owner = api.accountID, record == nil, !legacyPending {
+                    QuickRoutePublication(item: item, api: api, owner: owner)
                 } else if let owner = api?.accountID {
                     LibraryPublisher(item: item, session: session, owner: owner, record: record) { _ in }
                 }
@@ -82,6 +98,9 @@ struct LibraryPublicationActions: View {
         guard let api, let owner = api.accountID else { return }
         do {
             let draft = try HikingRoutePublicationFiles(accountID: owner, activityID: nil, libraryID: item.id).read()
+            legacyPending = draft?.submission != nil && draft?.quickKey == nil
+            let key = QuickRoutePublisher.Key(owner: owner, id: item.id)
+            if draft?.quickKey != nil, publisher.states[key] == nil { publisher.resume(key, api: api) }
             if let id = initial?.id ?? draft?.published?.routeID {
                 let result = try await api.ownedRoutes(route: id)
                 guard let match = result.items.first(where: { $0.id == id }) else { throw HikingGPXDocument.SourceError.unavailable }

@@ -223,6 +223,8 @@ _hiking_active = os.getenv("HIKING_BROWSE_MAX_ACTIVE", "0")
 HIKING_BROWSE_MAX_ACTIVE = int(_hiking_active) if re.fullmatch(r"[0-9]{1,5}", _hiking_active) else 0
 
 MIDDLEWARE = [
+    'common.middleware.request_id_middleware.RequestIdMiddleware',
+    'common.middleware.request_logging_middleware.RequestLoggingMiddleware',
     'common.middleware.representation_cache.RepresentationCacheMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
@@ -233,8 +235,6 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'common.middleware.request_id_middleware.RequestIdMiddleware',
-    'common.middleware.request_logging_middleware.RequestLoggingMiddleware',
 ]
 
 ROOT_URLCONF = 'hiking_server.urls'

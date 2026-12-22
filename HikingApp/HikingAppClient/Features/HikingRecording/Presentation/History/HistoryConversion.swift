@@ -64,6 +64,7 @@ struct HistoryConversion: View {
         do {
             pending = try session.store?.remainingImports(entries) ?? []
             selected.formIntersection(pending.map(\.id))
+            if entries.count == 1, let item = pending.first { selected = [item.id] }
         } catch { issues = [error.localizedDescription] }
     }
 }

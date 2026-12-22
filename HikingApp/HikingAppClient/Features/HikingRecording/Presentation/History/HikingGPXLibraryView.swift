@@ -64,8 +64,54 @@ struct HikingGPXLibraryView: View {
     @State private var showMap = false
     @State private var query = HikingLibraryQuery()
     @State private var referenceID: UUID?
+    @ObservedObject private var publisher = QuickRoutePublisher.shared
     @State private var activities = false
     @State private var importedNotice: String?
+    @State private var undoBatch: [HikingGPXFiles.Entry] = []
+    @State private var undoFolder: URL?
+    @State private var noticeID = UUID()
+
+    // Hold off creating history and enrolling it in cloud sync during the undo window.
+    // The saved file's importAsHistory flag also resumes the work after an app restart.
+    private func finishImport(undo: Bool = false) {
+        let batch = undoBatch
+        undoBatch = []
+        importedNotice = nil
+        guard !batch.isEmpty, undoFolder == files.folder else { return }
+        let library = files
+        if undo {
+            perform {
+                let current = try library.list()
+                for item in batch where current.contains(where: { $0.id == item.id && $0.digest == item.digest }) {
+                    try library.remove(item)
+                }
+            }
+        } else {
+            let history = batch.filter(\.automaticHistory)
+            if !history.isEmpty {
+                Task {
+                    let issues = await session.addHistory(history, files: library)
+                    if library.folder == files.folder, !issues.isEmpty {
+                        session.historyImportIssues = issues
+                        error = issues.joined(separator: "\n")
+                    }
+                }
+            }
+        }
+    }
+
+    private var importToast: some View {
+        HStack {
+            Label(importedNotice ?? "", systemImage: "checkmark.circle.fill")
+            if !undoBatch.isEmpty { Button("撤销") { finishImport(undo: true) }.fontWeight(.semibold) }
+        }
+        .padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
+        .task(id: noticeID) {
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { finishImport() }
+        }
+        .onDisappear { finishImport() }
+    }
 
     private var activityList: some View {
         let workouts = items.filter { $0.workoutID != nil }
@@ -140,7 +186,7 @@ struct HikingGPXLibraryView: View {
             if let focused { detail(focused) }
         }
         .navigationDestination(isPresented: $showMap) {
-            let routes = query.results(index.entries, search: search).filter { $0.summary?.samples.isEmpty == false }
+            let routes = query.results(index.routes, search: search).filter { $0.summary?.samples.isEmpty == false }
             HikingLibraryMap(items: routes, index: index) { item in detail(item) }
         }
         .navigationDestination(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil; reload() } })) {
@@ -167,14 +213,7 @@ struct HikingGPXLibraryView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $search, prompt: activities ? "搜索活动" : "搜索路线")
                 .overlay(alignment: .bottom) {
-                    if let importedNotice {
-                        Label(importedNotice, systemImage: "checkmark.circle.fill")
-                            .padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
-                            .task(id: importedNotice) {
-                                try? await Task.sleep(for: .seconds(3))
-                                if !Task.isCancelled { self.importedNotice = nil }
-                            }
-                    }
+                    if importedNotice != nil && !importing { importToast }
                 }
             }
         }
@@ -227,7 +266,7 @@ struct HikingGPXLibraryView: View {
                 onOpenRecording()
             }
         }) {
-            HikingImportFlow(session: session, files: files, initialURL: openedInitial ? nil : initialURL,
+            HikingImportFlow(files: files, initialURL: openedInitial ? nil : initialURL,
                              openDetail: { importedDetail = $0 },
                              setReference: { reference in
                 try session.selectGPXReference(reference)
@@ -235,12 +274,21 @@ struct HikingGPXLibraryView: View {
             }) { saved in
                 if !saved.isEmpty {
                     activities = saved.allSatisfy { $0.workoutID != nil }
+                    noticeID = UUID()
+                    undoFolder = files.folder
+                    undoBatch.append(contentsOf: saved.filter { $0.workoutID != nil })
                     importedNotice = "已导入 \(saved.count) 项"
                 }
                 search = ""
                 query = HikingLibraryQuery()
                 reload()
             }.id(files.folder)
+        }
+        .onChange(of: publisher.states) { _, states in
+            reload()
+            if states.contains(where: { $0.key.owner == api?.accountID && $0.value == .published }) {
+                Task { await refreshRoutes() }
+            }
         }
         .onChange(of: files.folder) { _, _ in
             openedInitial = true
@@ -261,6 +309,7 @@ struct HikingGPXLibraryView: View {
         .task(id: files.folder) {
             selection = nil
             activities = false
+            undoBatch = []
             importedNotice = nil
             referenceID = nil
             input = nil
@@ -269,6 +318,14 @@ struct HikingGPXLibraryView: View {
             removing = nil
             await refreshLocal()
             guard !Task.isCancelled else { return }
+            if let api, let owner = api.accountID {
+                for item in items {
+                    let key = QuickRoutePublisher.Key(owner: owner, id: item.id)
+                    if publisher.states[key] == nil, (try? key.files.read()?.quickKey) != nil {
+                        publisher.resume(key, api: api)
+                    }
+                }
+            }
             if !openedInitial, initialURL != nil || startImport { importing = true }
             if !embedded {
                 await refreshRoutes()
@@ -454,6 +511,7 @@ struct HikingGPXPreview: View {
     private var key: String { "\(system.rawValue)-\(routesOnly)-\(chosenSegment ?? -1)" }
 
     @State private var fullMap = false
+    @State private var supplement = false
     private func follow() {
         guard let normalized else { return }
         do {
@@ -560,8 +618,16 @@ struct HikingGPXPreview: View {
         .navigationTitle("线路详情").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let current, remoteVersion == nil {
-                ShareLink(item: files.original(current)) { Label("分享 GPX", systemImage: "square.and.arrow.up") }
+                if current.workoutID == nil && current.sourceActivityID == nil {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("补记徒步", systemImage: "figure.hiking") { supplement = true }
+                    }
+                }
+                ToolbarItem { ShareLink(item: files.original(current)) { Label("分享 GPX 原件", systemImage: "square.and.arrow.up") } }
             }
+        }
+        .sheet(isPresented: $supplement) {
+            if let current { HistoryConversion(session: session, files: files, entries: [current]) }
         }
         .safeAreaInset(edge: .bottom) {
             if normalized != nil {

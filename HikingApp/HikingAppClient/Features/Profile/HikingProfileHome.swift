@@ -37,7 +37,7 @@ struct HikingProfileHome: View {
                         NavigationLink {
                             HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording, startImport: true)
                         } label: {
-                            Text("导入线路").font(.subheadline.weight(.medium)).frame(minHeight: 34)
+                            Text("导入").font(.subheadline.weight(.medium)).frame(minHeight: 34)
                         }.buttonBorderShape(.capsule).accessibilityIdentifier("profile.import")
                         if let profile = data?.profile {
                             NavigationLink {
@@ -66,7 +66,7 @@ struct HikingProfileHome: View {
                         Divider()
                     }
                     if !recordingSession.historyImportIssues.isEmpty {
-                        Text("部分历史记录未能自动导入，请在「我的线路」中点「补录徒步」查看。")
+                        Text("部分历史记录未能自动导入，请在「路线与活动」中检查。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     shortcuts
@@ -137,7 +137,7 @@ struct HikingProfileHome: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 4)], spacing: 16) {
             NavigationLink {
                 HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording)
-            } label: { shortcut("我的线路", "map") }
+            } label: { shortcut("路线与活动", "map") }
             NavigationLink {
                 HikingSavedRoutesView(api: api, selectRoute: selectRoute, showFavorites: true)
             } label: { shortcut("收藏线路", "bookmark") }

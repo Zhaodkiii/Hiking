@@ -58,6 +58,7 @@ export interface SystemLogItem {
   path?: string;
   status_code?: number;
   duration_ms?: number;
+  slow?: boolean;
   error_code?: number;
   error_message?: string;
   message: string;

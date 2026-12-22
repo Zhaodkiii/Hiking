@@ -7,6 +7,9 @@ struct HikingLibraryIndex {
     var owned: [UUID: HikingOwnedRoute] = [:]
     var localIDs: Set<UUID> = []
     var unverified: Set<UUID> = []
+    private var submitting = Set<UUID>()
+    private var needsConfirmation = Set<UUID>()
+    var routes: [Entry] { entries.filter { $0.workoutID == nil || owned[$0.id]?.status == "published" } }
 
     init(local: [Entry], remote: [HikingOwnedRoute], owner: Int64?, verified: Bool) {
         entries = local
@@ -17,7 +20,12 @@ struct HikingLibraryIndex {
             if let id = item.sourceActivityID.flatMap(UUID.init(uuidString:)) { activities[id] = item.id }
             guard let owner else { continue }
             let files = HikingRoutePublicationFiles(accountID: owner, activityID: nil, libraryID: item.id)
-            if let route = try? files.read()?.published { linked[route.routeID.lowercased()] = item.id }
+            let draft = try? files.read()
+            if draft?.quickKey != nil { submitting.insert(item.id) }
+            if let route = draft?.published {
+                linked[route.routeID.lowercased()] = item.id
+                if !route.withdrawn { needsConfirmation.insert(item.id) }
+            }
             if !verified { unverified.insert(item.id) }
         }
         var seen = Set<String>()
@@ -40,7 +48,8 @@ struct HikingLibraryIndex {
     }
 
     func visibility(_ id: UUID) -> String {
-        if unverified.contains(id) { return "待核实" }
+        if submitting.contains(id) { return "正在公开" }
+        if unverified.contains(id) || (needsConfirmation.contains(id) && owned[id] == nil) { return "待核实" }
         return owned[id]?.status == "published" ? "公开" : "私密"
     }
 }

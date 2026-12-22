@@ -1,0 +1,129 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hiking · 自研相册</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;gap:clamp(30px,7vw,140px);background:radial-gradient(circle at 67% 42%,#dce9de,transparent 60%),#f5f6f0;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#163c32}button,select,input{font:inherit;color:inherit}button{background:none;border:0;padding:0;cursor:pointer}button:active{opacity:.68}button:focus-visible{outline:3px solid #3394ff;outline-offset:-3px}[hidden]{display:none!important}
+aside{width:min(330px,42vw)}aside b{font-size:12px;letter-spacing:3px;color:#52786b}h1{font-size:39px;letter-spacing:-1px;line-height:1.2;margin:14px 0}p{color:#577168;margin:12px 0 26px}aside label{display:block;font-size:13px;font-weight:600;margin:18px 0 6px}aside select,.seg{width:100%;background:#fff9;padding:5px;border:1px solid #1f473722;border-radius:14px;display:flex;gap:4px}aside select{padding:11px}.seg button{border-radius:10px;flex:1;height:37px;font-size:14px}.seg button.on{background:#175641;color:white}footer{margin-top:24px;font-size:13px;line-height:1.7;color:#58766c}a{color:#155e49;text-underline-offset:4px}footer button{color:#155e49;text-decoration:underline;margin-right:18px}
+#box{position:relative;flex:none}#phone{width:402px;height:874px;transform-origin:top left;position:absolute;overflow:hidden;border-radius:51px;box-shadow:0 24px 72px #0d311f33,0 0 0 1px #223b2822;background:linear-gradient(118deg,#85d8ba,#e6ec98 65%,#a0debd);color:#141515;isolation:isolate;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#wall{position:absolute;inset:0;opacity:.12}#wall svg{width:100%;height:100%}#status{height:64px;display:flex;align-items:center;padding:0 34px;justify-content:space-between;font-size:16px;font-weight:600}#island{position:absolute;left:126px;top:14px;width:150px;height:37px;background:#060606;border-radius:22px}.glass{background:#ffffff8c;border:1px solid #fffc;box-shadow:0 2px 8px #1728181a,inset 0 0 6px #ffffff50;backdrop-filter:blur(19px) saturate(1.5);-webkit-backdrop-filter:blur(19px) saturate(1.5)}
+#nav{display:flex;justify-content:space-between;padding:0 16px;align-items:center}#nav>*{height:44px;border-radius:25px;display:flex;align-items:center;justify-content:center}#nav strong{position:absolute;left:111px;width:180px;flex-direction:column;line-height:18px;font-size:17px}#nav small{font-size:12px;font-weight:400;color:#505755}#nav span{width:82px;gap:4px}#nav i{font-size:12px;font-style:normal;background-color:#111;color:white;padding:0 7px;border-radius:12px}#avatar{width:44px;overflow:hidden}#nav #avatar i{width:100%;height:100%;border-radius:0;background-color:transparent;padding:0}#shade{position:absolute;inset:0;background:#16251850}#reopen{position:absolute;bottom:25px;left:18px;right:18px;border-radius:28px;height:54px;font-weight:600}
+#sheet{position:absolute;inset:291px 5px 5px;border-radius:40px 40px 56px 56px;overflow:hidden;background:#f4f4f5;transition:inset .27s cubic-bezier(.22,.7,.21,1),border-radius .25s;touch-action:none;--bar:17px;--header:66px}#sheet.full{inset:64px 0 0;border-radius:40px 40px 0 0;--header:68px;--bar:22px}#sheet.drag{transition:none}
+#head{height:var(--header);display:grid;place-items:center;padding-top:8px;position:relative;cursor:grab;touch-action:none}#handle{position:absolute;top:0;width:110px;height:18px}#handle:before{content:"";display:block;background:#13131818;border-radius:10px;height:5px;width:36px;margin:auto}#x{position:absolute;left:15px;top:15px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;box-shadow:0 1px 6px #0001}#title{font-size:17px;font-weight:600;min-height:44px;padding:0 14px;display:flex;align-items:center;gap:6px}#title svg{color:#939393;width:15px}
+#scroller{position:absolute;inset:var(--header) 0 0;overflow:auto;overscroll-behavior:none;scrollbar-width:none;touch-action:none}#grid{display:grid;gap:1px;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:var(--unit,130px);padding-bottom:110px}#grid.multi{padding-bottom:150px}.tile{position:relative;overflow:hidden}.photo{display:block;background-image:url('相册样本.png');background-size:400% 400%;width:100%;height:100%}#cam{grid-row:span 2;overflow:hidden}#cam i{width:200%;margin-left:-50%}.check{position:absolute;right:0;top:0;width:44px;height:44px;display:flex;padding:5px;justify-content:flex-end}.check span{display:grid;place-items:center;width:25px;height:25px;border:1.7px solid white;box-shadow:0 0 2px #0004;border-radius:50%;color:white;font-size:14px;font-weight:600;background:#0001}.check[aria-pressed=true] span{background:#087fff}.tile:has([aria-pressed=true])>.photo{filter:brightness(.8)}.dim{opacity:.56}#month{pointer-events:none;position:absolute;top:77px;right:12px;width:112px;height:32px;display:grid;place-items:center;border-radius:18px;font-weight:600;font-size:14px;transition:opacity .2s;opacity:0}#indicator{position:absolute;right:3px;width:3px;border-radius:4px;height:48px;background:#0004;pointer-events:none;opacity:0}
+#bar{position:absolute;left:var(--bar);right:var(--bar);bottom:var(--bar);height:62px;display:flex;padding:3px 7px;border-radius:34px;overflow:auto;scrollbar-width:none;align-items:center;touch-action:pan-x;box-shadow:0 4px 16px #2222,inset 0 0 7px #fff8;background:#ffffff7f}#bar button{flex:none;width:62px;border-radius:27px;height:54px;display:grid;place-content:center;justify-items:center;font-size:11px;font-weight:500;gap:1px}#bar .current{background:#f3f6ffc9;color:#087fff}#bar.actions{justify-content:space-between}#bar.actions button{font-weight:600;font-size:15px;width:102px}#bar .send,#use,.primary{color:white;background:#007aff;border-radius:24px;height:46px}#merge{position:absolute;bottom:91px;right:22px;padding:7px 15px;border-radius:20px;font-size:14px}
+#albums{position:absolute;left:60px;right:60px;top:61px;padding:8px;border-radius:25px;background:#f9faf9ed}#albums button{display:flex;width:100%;align-items:center;padding:6px 9px;gap:12px;text-align:left;font-weight:500}#albums i{height:44px;width:44px;border-radius:8px}#albums small{margin-left:auto;color:#626b69}.state{grid-column:span 2;grid-row:span 2;display:grid;place-content:center;text-align:center;font-size:14px;padding:18px}.state button{color:#007aff;font-weight:600;margin-top:10px;min-height:44px}
+#layer{position:absolute;inset:0;background:#090909;color:white;padding:68px 18px 34px;display:flex;flex-direction:column;justify-content:space-between;text-align:center}#layer header,#tools{display:flex;justify-content:space-between;align-items:center;height:48px}#layer button{min-width:50px;height:44px}#big{width:402px;height:402px;margin-left:-18px}#use{padding:0 24px}#rail{display:flex;gap:7px;overflow:auto}#rail button{width:50px;flex:none;height:50px;border-radius:7px}#rail .focus{outline:3px solid #188aff;outline-offset:-3px}#dialog{position:absolute;inset:0;background:#0005;display:grid;place-items:center}#dialog section{width:284px;background:#f9fafaf5;border-radius:28px;padding:22px;text-align:center}#dialog button{width:100%;height:44px;color:#097aff;border-top:1px solid #1111;margin-top:8px}#dialog button:last-child{color:#dd3232}#toast{position:absolute;top:130px;left:50%;transform:translateX(-50%);border-radius:24px;padding:10px 18px;background:#181a1ce6;color:#fff;width:max-content;max-width:92%;pointer-events:none}
+@media(max-width:760px){body{flex-direction:column-reverse;gap:26px;padding:10px 0 30px}aside{width:min(90vw,402px)}h1{font-size:28px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<body>
+<aside><b>HIKING　 /　 06 + 07</b><h1>聊天相册</h1><p>上推展开，向下拖回半屏。点照片看大图，点右上角按顺序选择。点「最近」可以切换相簿。</p>
+<label>面板</label><div class="seg" id="levels"><button>半展开</button><button>展开</button></div>
+<label>会话</label><div class="seg" id="rooms"><button>私聊</button><button>地点群</button><button class="on">队伍群</button></div>
+<label for="perm">图库状态</label><select id="perm"><option>完整访问</option><option>有限访问</option><option>未请求</option><option>已拒绝</option><option>设备限制</option><option>空相簿</option><option>加载失败</option></select>
+<footer><button id="reset">重置演示</button><a href="评审版.html#s2">设计与验收规范 ↗</a><p>本地交互样例 · 402 × 874 pt<br>会话切换会重置选择。私聊演示回复前单图限制。相机与权限使用模拟数据，不访问设备或发送照片。</p></footer></aside>
+<div id="box"><div id="phone">
+<div id="wall"></div><div id="status">9:41<div id="island"></div><svg width="76" height="20" viewBox="0 0 76 20"><path d="M1 16v-4h3v4zm5 0V9h3v7zm5 0V6h3v10zm5 0V3h3v13zM24 8q9-10 19 0l-2 2q-7-7-15 0zm4 4q5-6 11 0l-2 2q-4-4-7 0zm3 3q2-3 5 0l-2.5 2z"/><rect x="49" y="4" width="24" height="12" rx="4" stroke="black" fill="none"/><rect x="51" y="6" width="20" height="8" rx="2"/></svg></div>
+<div id="nav"><span class="glass"><svg width="13" height="21"><path d="M11 2 3 10l8 8" stroke="currentColor" stroke-width="2.2" fill="none"/></svg><i>12</i></span><strong class="glass" id="who"></strong><div id="avatar" class="glass"></div></div>
+<button id="reopen" class="glass">＋　打开附件</button><div id="shade"></div>
+<section id="sheet"><div id="head"><button id="handle" aria-label="展开或收起"></button><button id="x" class="glass" aria-label="关闭"><svg width="22" height="22"><path d="M3 3 19 19M19 3 3 19" stroke="currentColor" stroke-width="2.3"/></svg></button><button id="title"></button></div>
+<div id="scroller"><div id="grid"></div></div><div class="glass" id="month"></div><div id="indicator"></div><button class="glass" id="merge" hidden></button><div class="glass" id="bar"></div><div class="glass" id="albums" hidden></div></section>
+<div id="layer" hidden><header><button id="back">返回</button><b id="counter"></b><button id="choose"></button></header><div id="big"></div><div><div id="rail"></div><div id="tools"><button id="prev">上一张</button><button id="use">完成</button><button id="next">下一张</button></div></div></div>
+<div id="dialog" hidden><section><b>放弃已选择的照片？</b><button id="stay">继续编辑</button><button id="discard">放弃照片</button></section></div>
+<div id="toast" role="status" hidden></div></div></div><script>
+const $=id=>document.getElementById(id),sheet=$('sheet'),scrollBox=$('scroller'),grid=$('grid'),bar=$('bar'),albums=$('albums');
+let scale=1,full=false,room=2,album=0,picked=[],pos={},orig=false,group=true,tabX=0,current=1,list=[],timer,monthTimer,drag=null,ignore=false;
+const names=['最近','山野徒步','露营','收藏夹'],ids=Array.from({length:15},(_,i)=>i+1),sets=[ids,[1,3,4,5,6,7,9,10,11,14],[2,8,12,15],[2,4,9,13]],tabs=[['相册','地点','路线','行程','收藏'],['相册','提到地点','大致位置','路线','行程'],['相册','位置','路线','行程','集合点','装备清单','重要通知']];
+const symbols=['<rect x="2" y="3" width="19" height="16" rx="3"/><rect x="6" y="7" width="20" height="17" rx="3" stroke="#eee"/><circle cx="12" cy="12" r="2" fill="white"/><path d="M7 22l6-6 3 3 4-5 5 8" fill="white"/>','<path d="M14 27S4 16 4 10a10 10 0 1 1 20 0q0 6-10 17"/><circle cx="14" cy="10" r="4" fill="white"/>','<path d="M5 22C27 21 1 9 22 6" stroke="currentColor" fill="none" stroke-width="3" stroke-dasharray="4 2"/><circle cx="5" cy="22" r="4"/><circle cx="22" cy="6" r="4"/>','<rect x="3" y="4" width="22" height="21" rx="4"/><path stroke="currentColor" stroke-width="3" d="M9 1v6m10-6v6"/><path stroke="white" stroke-width="2" d="M5 10h18M8 15h3m3 0h3m-9 5h3m3 0h3"/>','<path d="M4 26V3q5-3 10 0t11 0v14q-5 3-11 0t-7 0v9"/>','<rect x="2" y="2" width="24" height="24" rx="6"/><path d="m7 14 5 5 9-10" fill="none" stroke="white" stroke-width="3"/>','<path d="M3 21c6-4 0-16 10-18h2c10 2 4 14 10 18zM10 23h8q-4 8-8 0"/>','<path d="m14 1 4 9 10 1-8 7 2 9-8-5-8 5 2-9-8-7 10-1z"/>'];
+function icon(t){const i=t==='收藏'?7:t==='大致位置'?1:tabs[2].indexOf(t);return '<svg viewBox="0 0 28 28" width="27" height="27" fill="currentColor">'+symbols[i<0?1:i]+'</svg>'}
+function size(){scale=Math.min(1,(innerWidth-14)/402,(innerHeight-26)/874);$('box').style.cssText='width:'+402*scale+'px;height:'+874*scale+'px';$('phone').style.transform='scale('+scale+')'}
+size();window.addEventListener('resize',size);
+$('wall').innerHTML='<svg><defs><pattern id="p" width="143" height="118" patternUnits="userSpaceOnUse" patternTransform="rotate(-15)"><path d="M18 46 36 15l17 31zM28 29l5 3 4-4 5 4m60 48V47l-14 22h28l-14-22M27 106q8-14 20-7t19-7M77 19l5-1 3-5 2 5 6 1-5 4 1 6-5-4-5 3 2-6z" fill="none" stroke="#255c38" stroke-width="1.4"/></pattern></defs><rect width="100%" height="100%" fill="url(#p)"/></svg>';
+function photo(i){return 'background-position:'+((i%4)*100/3)+'% '+(Math.floor(i/4)*100/3)+'%'}
+$('avatar').innerHTML='<i class="photo" style="'+photo(4)+'"></i>';
+const perm=()=>$('perm').selectedIndex,limit=()=>room===0?1:9;
+function notice(t){clearTimeout(timer);$('toast').textContent=t;$('toast').hidden=false;timer=setTimeout(()=>$('toast').hidden=true,1750)}
+function selectButtons(id,active){[...$(id).children].forEach((b,i)=>{b.classList.toggle('on',i===active);b.setAttribute('aria-pressed',i===active)})}
+function visible(a){return perm()===0?sets[a]:perm()===1?sets[a].filter(i=>[1,2,3,4].includes(i)):[]}
+function date(){clearTimeout(monthTimer);const y=scrollBox.scrollTop;const el=[...grid.querySelectorAll('.tile')].find(e=>e.offsetTop+e.offsetHeight>y+1);let show=full&&!!el&&!sheet.hidden;$('month').style.opacity=$('indicator').style.opacity=show?'1':'0';if(!show)return;if(picked.length&&y===0)$('month').style.opacity=0;$('month').textContent='2026年'+(12-Math.min(3,Math.floor((Number(el.dataset.id)-1)/2)))+'月';$('indicator').style.top=71+y/Math.max(1,scrollBox.scrollHeight-scrollBox.clientHeight)*(scrollBox.clientHeight-55)+'px';monthTimer=setTimeout(()=>{$('month').style.opacity=$('indicator').style.opacity=0},950)}
+scrollBox.onscroll=date;
+function detent(v){full=v;sheet.classList.remove('drag');sheet.style.inset='';sheet.style.removeProperty('--bar');sheet.classList.toggle('full',v);selectButtons('levels',+v);date()}
+new ResizeObserver(()=>{if(grid.clientWidth)grid.style.setProperty('--unit',(grid.clientWidth-2)/3+'px')}).observe(grid);
+function draw(){
+ $('who').innerHTML=['林小溪<small>在线</small>','武功山<small>地点群</small>','武功山两日徒步<small>队伍群 · 12 人</small>'][room];
+ $('title').innerHTML=names[album]+' <svg width="14" height="10"><path d="M1 2 7 8 13 2" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>';
+ grid.innerHTML='<button aria-label="拍摄" id="cam"><i class="photo" style="'+photo(0)+'"></i></button>';
+ $('cam').onclick=()=>picked.includes(0)?preview(0,[0]):picked.length>=limit()?warn():preview(0,[0],true);
+ const set=visible(album);
+ if(!set.length){
+ let [msg,act]=[['这里还没有照片',''],['没有可访问的照片','管理可访问照片'],['访问照片，选择要发送的图片','允许访问'],['未获照片访问权限','前往设置'],['此设备限制了照片访问',''],['这里还没有照片',''],['暂时无法加载','重试']][perm()];
+ grid.insertAdjacentHTML('beforeend','<div class="state">'+msg+(act?'<button id="allow">'+act+'</button>':'')+'</div>');
+ if(act)$('allow').onclick=allow;
+ }
+ for(let i of set){
+ let el=document.createElement('div');el.className='tile';el.dataset.id=i;
+ el.innerHTML='<button class="photo" aria-label="预览照片 '+i+'" style="'+photo(i)+'"></button><button class="check"><span></span></button>';
+ el.firstChild.onclick=()=>preview(i,set);el.lastChild.onclick=()=>toggle(i);grid.append(el)
+ }
+ scrollBox.scrollTop=pos[album]||0;update()
+}
+function allow(){albums.hidden=true;$('perm').selectedIndex=0;draw();notice('演示已恢复完整访问')}
+function warn(){notice(limit()===1?'当前只能发送单张照片':'最多选择 9 张')}
+function toggle(i){$('month').style.opacity=0;if(picked.includes(i))picked=picked.filter(x=>x!==i);else if(picked.length>=limit())return warn();else picked.push(i);update()}
+function update(){
+ const n=picked.length;
+ for(const e of grid.querySelectorAll('.tile')){
+ const i=+e.dataset.id,k=picked.indexOf(i)+1,b=e.lastChild;
+ b.firstChild.textContent=k||'';b.setAttribute('aria-pressed',!!k);b.setAttribute('aria-label',k?'取消第 '+k+' 张':'选择照片 '+i);e.classList.toggle('dim',!k&&n===limit())}
+ $('merge').hidden=n<2;grid.classList.toggle('multi',n>1);$('merge').textContent=(group?'✓ ':'○ ')+'合并展示';$('merge').onclick=()=>{group=!group;update()};
+ bar.classList.toggle('actions',!!n);
+ if(n){bar.innerHTML='<button id="preview">预览('+n+')</button><button id="orig">'+(orig?'✓':'○')+' 原图</button><button id="send" class="send">发送('+n+')</button>';
+ $('preview').onclick=()=>preview(picked[0],[...picked]);$('orig').onclick=()=>{orig=!orig;update()};$('send').onclick=()=>{close();notice('已模拟发送 '+n+' 张，未上传')}}
+ else{bar.innerHTML=tabs[room].map((t,i)=>'<button class="'+(i?'':'current')+'">'+icon(t)+t+'</button>').join('');bar.scrollLeft=tabX;[...bar.children].forEach((b,i)=>b.onclick=()=>i?notice('进入「'+b.textContent+'」 · 仅演示相册'):menu())}
+}
+bar.addEventListener('wheel',e=>{if(!picked.length&&e.deltaY){bar.scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
+bar.onscroll=()=>{if(!picked.length)tabX=bar.scrollLeft};
+function menu(){if(!albums.hidden){albums.hidden=true;return}if(perm()>1)return notice('当前无法切换相簿');albums.hidden=false;albums.innerHTML='';names.forEach((t,i)=>{let a=visible(i),b=document.createElement('button');b.innerHTML='<i class="photo" style="'+(a.length?photo(a[0]):'background:none')+'"></i>'+t+'<small>'+a.length+(i===album?'　✓':'')+'</small>';b.onclick=()=>{pos[album]=scrollBox.scrollTop;album=i;albums.hidden=true;draw()};albums.append(b)});
+ if(perm()===1){let b=document.createElement('button');b.textContent='管理可访问照片';b.onclick=allow;albums.append(b)}}
+$('title').onclick=menu;
+function preview(i,set,camera=false){list=set;current=i;$('layer').hidden=false;
+ $('counter').textContent=camera?'拍摄结果 · 模拟':(list.indexOf(i)+1)+' / '+list.length;$('big').innerHTML='<i class="photo" style="'+photo(i)+'"></i>';
+ $('rail').innerHTML='';for(const id of set){let b=document.createElement('button');b.className='photo '+(id===i?'focus':'');b.style.cssText=photo(id);b.onclick=()=>preview(id,set);b.ariaLabel='查看照片 '+id;$('rail').append(b)}
+ $('rail').scrollLeft=Math.max(0,list.indexOf(i)*57-150);$('rail').hidden=camera;$('choose').hidden=camera;$('choose').textContent=picked.includes(i)?'取消选中':'选择';$('choose').onclick=()=>{toggle(i);preview(i,list)};
+ $('prev').disabled=list.indexOf(i)<=0;$('next').disabled=list.indexOf(i)===list.length-1;
+ $('prev').onclick=()=>preview(set[set.indexOf(i)-1],set);$('next').onclick=()=>preview(set[set.indexOf(i)+1],set);
+ $('use').textContent=camera?'使用照片':'完成';$('use').onclick=()=>{if(camera)toggle(0);$('layer').hidden=true}
+}
+$('back').onclick=()=>$('layer').hidden=true;
+function close(){picked=[];orig=false;group=true;pos={};tabX=album=0;for(let id of ['dialog','layer','sheet','shade','albums','toast'])$(id).hidden=true;selectButtons('levels',-1)}
+function ask(){if(!albums.hidden)albums.hidden=true;else if(picked.length)$('dialog').hidden=false;else close()}
+$('x').onclick=ask;$('stay').onclick=()=>$('dialog').hidden=true;$('discard').onclick=close;
+function openPanel(v){let closed=sheet.hidden;sheet.hidden=$('shade').hidden=false;if(closed)draw();detent(v)}
+$('reopen').onclick=()=>openPanel(false);$('handle').onclick=()=>detent(!full);
+[...$('levels').children].forEach((b,i)=>b.onclick=()=>openPanel(!!i));
+function changeRoom(i){close();room=i;selectButtons('rooms',i);openPanel(false)}
+[...$('rooms').children].forEach((b,i)=>b.onclick=()=>changeRoom(i));
+$('reset').onclick=()=>{$('perm').selectedIndex=0;changeRoom(2)};
+$('perm').onchange=()=>{const v=full;close();openPanel(v)};
+sheet.addEventListener('click',e=>{if(ignore){e.preventDefault();e.stopPropagation();return}if(!albums.hidden&&!albums.contains(e.target)&&!$('title').contains(e.target)){e.stopPropagation();albums.hidden=true}},true);
+sheet.addEventListener('pointerdown',e=>{
+ if(e.target.closest('#bar,#albums,#merge')||!albums.hidden)return;
+ ignore=false;drag={id:e.pointerId,y:e.clientY,time:performance.now(),offset:scrollBox.scrollTop,head:!!e.target.closest('#head'),dy:0,moved:false}
+});
+sheet.onpointermove=e=>{
+ if(!drag||drag.id!==e.pointerId)return;
+ let d=(e.clientY-drag.y)/scale;if(!drag.moved&&Math.abs(d)<5)return;
+ if(!drag.moved){sheet.setPointerCapture(e.pointerId);drag.moved=true;ignore=true}
+ let offset=drag.head?0:drag.offset;
+ let distance=(full?227:0)+offset-d;
+ if(!drag.head)scrollBox.scrollTop=Math.max(0,distance-227);
+ let progress=Math.max(0,Math.min(1,distance/227)),side=5*(1-progress);
+ sheet.classList.add('drag');sheet.style.inset=(291-progress*227+Math.max(0,-distance)*.38)+'px '+side+'px '+side+'px';sheet.style.setProperty('--bar',22-side+'px');drag.dy=d-offset
+};
+function release(e){if(!drag)return;let a=drag;drag=null;if(!a.moved)return;setTimeout(()=>ignore=false,0);
+ let d=a.dy,v=d/Math.max(1,performance.now()-a.time);
+ if(e.type==='pointercancel')detent(full);
+ else if(!full&&d>88){detent(false);ask()}
+ else detent(full?!(d>113||v>.65):d< -113||v< -.65)}
+sheet.onpointerup=sheet.onpointercancel=release;
+scrollBox.onwheel=e=>{if(!full&&e.deltaY>0){e.preventDefault();detent(true)}else if(full&&scrollBox.scrollTop<=0&&e.deltaY<0){e.preventDefault();detent(false)}};
+document.onkeydown=e=>{if(e.key==='Escape'){if(!$('dialog').hidden)$('dialog').hidden=true;else if(!$('layer').hidden)$('layer').hidden=true;else ask()}};
+draw();detent(false)
+</script></body></html>

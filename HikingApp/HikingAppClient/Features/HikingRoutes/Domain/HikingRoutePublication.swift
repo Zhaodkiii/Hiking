@@ -67,6 +67,7 @@ struct HikingRoutePublicationDraft: Codable, Equatable {
 
     var input = HikingRoutePublicationInput()
     var lastPreviewID: UUID?
+    var quickKey: UUID?
     var submission: Submission?
     var published: Published?
 }
