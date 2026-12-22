@@ -89,6 +89,7 @@ struct ChatImage: View {
     }
     @State private var revealedID: String?
     @State private var shownID: String?
+    @Namespace private var photoTransition
     @State private var preview: ChatPreviewSelection?
     @State private var failed = false
     @State private var image: UIImage?
@@ -110,6 +111,7 @@ struct ChatImage: View {
             }
             .clipShape(.rect(cornerRadius: compact ? 9 : 12))
             .contentShape(.rect(cornerRadius: compact ? 9 : 12))
+            .matchedTransitionSource(id: attachment.id, in: photoTransition)
             .task(id: "\(displayScope)-\(attempt)") {
                 let scope = displayScope
                 guard image == nil || shownID != scope else { return }
@@ -125,7 +127,8 @@ struct ChatImage: View {
                 }
                 catch { failed = !Task.isCancelled }
             }
-            .imagePreviewPresentation(item: $preview, onDismiss: { session?.viewingImage = false }) { selection in
+            .imagePreviewPresentation(item: $preview, sourceID: \.attachment.id, in: photoTransition,
+                                      onDismiss: { session?.viewingImage = false }) { selection in
                 ChatPhotoPreview(selection: selection)
             }
         }

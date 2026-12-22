@@ -45,6 +45,7 @@ struct HikingSavedActivityView: View {
     }
     @State private var mapPreview: MapPreview?
     @State private var showSaveFeedback = false
+    @Namespace private var photoTransition
     @State private var showPhotos = false
     @State private var source: HikingLocalPublication?
     @State private var input = HikingRoutePublicationInput()
@@ -297,7 +298,7 @@ struct HikingSavedActivityView: View {
                 } message: { Text(replayError ?? "") }
             }
         }
-        .imagePreviewPresentation(isPresented: $showPhotos) {
+        .imagePreviewPresentation(isPresented: $showPhotos, sourceID: photoPage, in: photoTransition) {
             let urls = visiblePhotos.map(originalURL)
             UnifiedFilePreview(count: urls.count, startIndex: photoPage, thumbnail: { index in
                 guard let url = urls[index] else { return nil }
@@ -636,7 +637,9 @@ private extension HikingSavedActivityView {
                                 .frame(height: 76)
                                 .containerRelativeFrame(.horizontal, count: 5, spacing: 6)
                                 .clipShape(.rect(cornerRadius: 12))
-                        }.buttonStyle(.plain).accessibilityLabel("查看照片 \(index + 1)")
+                        }.buttonStyle(.plain)
+                        .matchedTransitionSource(id: index, in: photoTransition)
+                        .accessibilityLabel("查看照片 \(index + 1)")
                     }
                 }
             }.scrollIndicators(.hidden)

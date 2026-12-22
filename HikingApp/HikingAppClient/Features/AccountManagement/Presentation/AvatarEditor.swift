@@ -20,6 +20,7 @@ private struct AvatarControls: View {
     @State private var choice: PhotosPickerItem?
     @State private var library = false
     @State private var camera = false
+    @Namespace private var photoTransition
     @State private var preview = false
     @State private var denied = false
     @State private var localPreview: UIImage?
@@ -85,7 +86,7 @@ private struct AvatarControls: View {
                             }
                         } label: {
                             VStack(spacing: 5) {
-                                portrait
+                                portrait.matchedTransitionSource(id: 0, in: photoTransition)
                                 Text(model.state?.current == nil ? "设置头像" : "更换头像").font(.subheadline)
                             }
                         }
@@ -102,7 +103,7 @@ private struct AvatarControls: View {
                     }
                     if let warning = model.warning { Text(warning).font(.caption).foregroundStyle(.secondary) }
                 }
-                .sheet(isPresented: $preview) {
+                .imagePreviewPresentation(isPresented: $preview, in: photoTransition) {
                     NavigationStack {
                         AvatarPhoto(url: model.state?.current?.largeUrl).aspectRatio(1, contentMode: .fit)
                             .clipped().padding().navigationTitle("当前头像").navigationBarTitleDisplayMode(.inline)

@@ -62,6 +62,7 @@ struct HikingRoutePhotoStrip: View {
     let title: String
     var package: HikingDownloadedRoute?
     var showsGrid = false
+    @Namespace private var photoTransition
     @State private var selection: Photo?
 
     var body: some View {
@@ -78,7 +79,7 @@ struct HikingRoutePhotoStrip: View {
                     .scrollIndicators(.hidden)
                 }
             }
-            .imagePreviewPresentation(item: $selection) { selected in
+            .imagePreviewPresentation(item: $selection, sourceID: \.id, in: photoTransition) { selected in
                 let start = photos.firstIndex { $0.id == selected.id } ?? 0
                 UnifiedFilePreview(count: photos.count, startIndex: start, thumbnail: { index in
                     guard !route.blockedForImageRead(api) else { return nil }
@@ -142,6 +143,7 @@ struct HikingRoutePhotoStrip: View {
                 }
             }
             .buttonStyle(.plain)
+            .matchedTransitionSource(id: photo.id, in: photoTransition)
             .accessibilityLabel("\(title)，第 \(index + 1) 张照片，共 \(photos.count) 张")
         }
     }

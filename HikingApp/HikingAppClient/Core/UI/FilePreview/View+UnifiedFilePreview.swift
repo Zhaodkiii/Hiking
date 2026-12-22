@@ -9,10 +9,25 @@ enum ImagePreviewStyle {
     }
 }
 
+private struct ImagePreviewTransition<ID: Hashable>: ViewModifier {
+    let sourceID: ID
+    let namespace: Namespace.ID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let namespace, !reduceMotion {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     @ViewBuilder
-    func imagePreviewPresentation<Content: View>(
+    func imagePreviewPresentation<ID: Hashable, Content: View>(
         isPresented: Binding<Bool>, style: ImagePreviewStyle = AppEnvironment.imagePreviewStyle,
+        sourceID: ID = 0, in namespace: Namespace.ID? = nil,
         onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         switch style {
@@ -21,19 +36,24 @@ extension View {
         case .secondCamera:
             fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
                 content().preferredColorScheme(.dark)
+                    .modifier(ImagePreviewTransition(sourceID: sourceID, namespace: namespace))
             }
         }
     }
 
     @ViewBuilder
-    func imagePreviewPresentation<Item: Identifiable, Content: View>(
-        item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Content
+    func imagePreviewPresentation<Item: Identifiable, ID: Hashable, Content: View>(
+        item: Binding<Item?>, sourceID: KeyPath<Item, ID>, in namespace: Namespace.ID,
+        onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Content
     ) -> some View {
         switch AppEnvironment.imagePreviewStyle {
         case .quickLook:
             sheet(item: item, onDismiss: onDismiss, content: content)
         case .secondCamera:
-            fullScreenCover(item: item, onDismiss: onDismiss) { content($0).preferredColorScheme(.dark) }
+            fullScreenCover(item: item, onDismiss: onDismiss) { value in
+                content(value).preferredColorScheme(.dark)
+                    .modifier(ImagePreviewTransition(sourceID: value[keyPath: sourceID], namespace: namespace))
+            }
         }
     }
 

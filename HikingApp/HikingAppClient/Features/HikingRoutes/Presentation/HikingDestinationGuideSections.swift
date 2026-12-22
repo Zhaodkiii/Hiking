@@ -14,6 +14,10 @@ struct HikingDestinationSights: View {
     private var sights: [HikingDestinationPoint] { destination.guide?.sights ?? [] }
 
     @State private var selectedPhoto = 0
+    // The featured sight can also appear in the gallery. Match the tapped view independently of paging.
+    private enum PhotoSource: Hashable { case featured, gallery(Int) }
+    @Namespace private var photoTransition
+    @State private var photoSource: PhotoSource = .featured
     @State private var showingPhotos = false
 
     var body: some View {
@@ -22,9 +26,11 @@ struct HikingDestinationSights: View {
             if let first = sights.first {
                 Text("必看景观").font(.title2.bold())
                 if let url = first.photoUrl.flatMap(URL.init(string:)), let index = photos.firstIndex(of: url) {
-                    Button { showPhoto(index) } label: {
+                    Button { showPhoto(index, featured: true) } label: {
                         photo(first).aspectRatio(1.94, contentMode: .fit)
-                    }.buttonStyle(.plain).accessibilityLabel("查看\(first.name)照片")
+                    }.buttonStyle(.plain)
+                    .matchedTransitionSource(id: PhotoSource.featured, in: photoTransition)
+                    .accessibilityLabel("查看\(first.name)照片")
                 }
                 NavigationLink { detail(first) } label: {
                     VStack(alignment: .leading, spacing: 6) {
@@ -59,7 +65,9 @@ struct HikingDestinationSights: View {
                             DestinationPhoto(url: url)
                                 .aspectRatio(1.1, contentMode: .fit)
                                 .clipShape(.rect(cornerRadius: 12))
-                        }.buttonStyle(.plain).accessibilityLabel("查看第 \(index + 1) 张照片")
+                        }.buttonStyle(.plain)
+                        .matchedTransitionSource(id: PhotoSource.gallery(index), in: photoTransition)
+                        .accessibilityLabel("查看第 \(index + 1) 张照片")
                     }
                 }
             }
@@ -69,12 +77,13 @@ struct HikingDestinationSights: View {
             }
         }
         .guideSection()
-        .imagePreviewPresentation(isPresented: $showingPhotos) {
+        .imagePreviewPresentation(isPresented: $showingPhotos, sourceID: photoSource, in: photoTransition) {
             DestinationGallery(destination: destination, selection: $selectedPhoto)
         }
     }
 
-    private func showPhoto(_ index: Int) {
+    private func showPhoto(_ index: Int, featured: Bool = false) {
+        photoSource = featured ? .featured : .gallery(index)
         selectedPhoto = index
         showingPhotos = true
     }

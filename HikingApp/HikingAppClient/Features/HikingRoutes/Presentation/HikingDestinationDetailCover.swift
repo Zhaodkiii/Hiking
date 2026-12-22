@@ -17,6 +17,7 @@ struct HikingDestinationDetailCover: View {
     let region: String?
     let height: CGFloat
     @State private var photo = 0
+    @Namespace private var photoTransition
     @State private var viewing = false
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 38
 
@@ -43,6 +44,7 @@ struct HikingDestinationDetailCover: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .matchedTransitionSource(id: 0, in: photoTransition)
             }
             LinearGradient(colors: [.black.opacity(0.25), .clear, .black.opacity(0.65)],
                            startPoint: .top, endPoint: .bottom)
@@ -78,7 +80,7 @@ struct HikingDestinationDetailCover: View {
             photo = 0
             viewing = false
         }
-        .imagePreviewPresentation(isPresented: $viewing) {
+        .imagePreviewPresentation(isPresented: $viewing, in: photoTransition) {
             DestinationGallery(destination: destination, selection: $photo)
         }
     }

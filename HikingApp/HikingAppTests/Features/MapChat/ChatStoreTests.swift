@@ -1135,11 +1135,15 @@ extension ChatStoreTests {
 extension ChatStoreTests {
     private struct PhotoCoverHarness: View {
         let tap: ChatPreviewSelection
+        @Namespace private var photoTransition
         @State private var selection: ChatPreviewSelection?
         @State private var opened = false
         var body: some View {
-            Color.clear
-                .imagePreviewPresentation(item: $selection) { item in ChatPhotoPreview(selection: item) }
+            Image(uiImage: tap.thumbnail).resizable().frame(width: 80, height: 60)
+                .matchedTransitionSource(id: tap.attachment.id, in: photoTransition)
+                .imagePreviewPresentation(item: $selection, sourceID: \.attachment.id, in: photoTransition) { item in
+                    ChatPhotoPreview(selection: item)
+                }
                 .task {
                     guard !opened else { return }
                     opened = true
