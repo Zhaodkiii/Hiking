@@ -7,6 +7,7 @@ struct HikingHomeMapLocation {
 }
 
 struct HikingHomeMap: View {
+    var search: HomeSearchSession? = nil
     let groups: [HomeExploreGroup]
     let launch: HomeMapLaunch
     let region: String
@@ -48,28 +49,41 @@ struct HikingHomeMap: View {
 
     private var place: HikingDestination? { liveGroup?.place }
     private var items: [HikingPublishedRoute] {
+        if let search { return search.visibleRoutes }
         if let liveGroup { return loaded ?? liveGroup.routes }
         guard let selection, let route = groups.lazy.flatMap(\.routes).first(where: { $0.id == selection }) else { return [] }
         return [route]
     }
     private var browse: HomeMapBrowse {
-        HomeMapBrowse(groups: groups, focus: liveGroup?.id ?? selection, live: place != nil,
+        HomeMapBrowse(groups: search?.groups ?? groups, focus: search == nil ? (liveGroup?.id ?? selection) : nil, live: place != nil,
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = nil },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
-                      interrupt: { launch.interrupt() })
+                      interrupt: { launch.interrupt() }, search: search)
     }
 
     var body: some View {
         canvas
             .overlay(alignment: .top) {
                 if let place { header(place).transition(.opacity) }
-                else { exploreHeader }
+                else if let search {
+                    if !search.term.isEmpty {
+                        HStack {
+                            if let rect = search.pendingArea {
+                                Button("搜索此区域", systemImage: "magnifyingglass") { search.setArea(rect) }
+                            }
+                            if search.area != nil {
+                                Button("清除范围", systemImage: "xmark.circle") { search.setArea(nil) }
+                            }
+                        }
+                        .buttonStyle(.glass).controlSize(.regular).padding(.top, 10)
+                    }
+                } else { exploreHeader }
             }
             .overlay(alignment: .bottom) {
                 if let place {
                     bottom(place).transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if selection == nil {
+                } else if selection == nil && search == nil {
                     HStack {
                         Spacer()
                         Button("定位到我", systemImage: "location") { launch.interrupt(); locating = true }
@@ -150,7 +164,8 @@ struct HikingHomeMap: View {
     private var canvas: some View {
         HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
                             destination: place, routes: items, areas: [], places: live.room?.places ?? [],
-                            now: Date(), selectedID: $selectedID, showCards: $showCards,
+                            now: Date(), selectedID: search.map { .constant($0.selected?.routes.first?.versionId) } ?? $selectedID,
+                            showCards: $showCards,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
                             live: live.room != nil, home: browse, hasFullVersions: place != nil && loaded != nil && !failed)
@@ -165,6 +180,7 @@ struct HikingHomeMap: View {
     }
 
     private func enter(_ group: HomeExploreGroup) {
+        if let search { search.select(group); return }
         guard place == nil else { return }
         guard group.place != nil else { selection = group.target; return }
         selection = nil

@@ -18,6 +18,7 @@ struct HomeMapBrowse {
     var bottom: CGFloat = 0
     var region: String?
     var interrupt: () -> Void = {}
+    var search: HomeSearchSession? = nil
 }
 
 final class HomeMarker: NSObject, MKAnnotation {
@@ -85,8 +86,36 @@ final class HomeMarkerView: MKAnnotationView {
     private var reportRegion = false
     private var restoring = false
     private var previousFocus: String?
+    private var beforeSearch: MKMapRect?
+    private var searchFrame: UUID?
+    private var beforeSelection: MKMapRect?
+    private var lastInset: CGFloat = 0
+    private var searchPan = false
+    private var boundaries: [MKPolygon] = []
+    private var boundaryKeys: [String] = []
 
     func update(_ map: MKMapView, input: HomeMapBrowse, animated: Bool) {
+        if let search = input.search {
+            if beforeSearch == nil {
+                beforeSearch = map.visibleMapRect
+                reportRegion = false
+                savePan = false
+                restoring = false
+            }
+            updateSearch(search, on: map, input: input, animated: animated)
+            return
+        }
+        if let original = beforeSearch {
+            beforeSearch = nil
+            searchFrame = nil
+            beforeSelection = nil
+            searchPan = false
+            map.removeOverlays(boundaries)
+            boundaries = []
+            boundaryKeys = []
+            removeMarkers(map)
+            map.setVisibleMapRect(original, animated: false)
+        }
         interrupt = input.interrupt
         if input.focus != nil {
             interrupt()
@@ -150,6 +179,14 @@ final class HomeMarkerView: MKAnnotationView {
     func moved(_ map: MKMapView, input: HomeMapBrowse) {
         guard input.focus == nil else { return }
         render(map, groups: input.groups)
+        if let search = input.search {
+            if searchPan {
+                searchPan = false
+                searchFrame = search.frameID
+                search.pendingArea = visibleArea(map, bottom: input.bottom)
+            }
+            return
+        }
         if restoring { restoring = false; return }
         if reportRegion {
             reportRegion = false
@@ -163,6 +200,7 @@ final class HomeMarkerView: MKAnnotationView {
     }
 
     func beganPan() {
+        if beforeSearch != nil { searchPan = true; return }
         interrupt()
         savePan = true
         userFramed = true
@@ -179,6 +217,73 @@ final class HomeMarkerView: MKAnnotationView {
             beganPan()
             fit(groups, on: map, animated: animated, bottom: input.bottom)
         }
+    }
+
+    private func visibleArea(_ map: MKMapView, bottom: CGFloat) -> MKMapRect {
+        var rect = map.visibleMapRect
+        let scale = rect.height / max(1, map.bounds.height)
+        rect.origin.y += map.safeAreaInsets.top * scale
+        rect.size.height = max(1, rect.height - (map.safeAreaInsets.top + bottom + map.safeAreaInsets.bottom) * scale)
+        return rect
+    }
+
+    private func updateSearch(_ search: HomeSearchSession, on map: MKMapView, input: HomeMapBrowse, animated: Bool) {
+        guard map.bounds.width > 0, map.bounds.height > 0 else { return }
+        if search.selected != nil, beforeSelection == nil {
+            beforeSelection = map.visibleMapRect
+        } else if search.selected == nil, let saved = beforeSelection {
+            beforeSelection = nil
+            if search.area != nil { map.setVisibleMapRect(saved, animated: animated) }
+        }
+        let places = input.groups.compactMap(\.place)
+        let keys = places.map { "\($0.id)-\($0.revision)" }
+        if keys != boundaryKeys {
+            map.removeOverlays(boundaries)
+            boundaryKeys = keys
+            boundaries = places.flatMap { place in
+                (place.geometry?.polygons ?? []).compactMap { polygon -> MKPolygon? in
+                    let rings = polygon.map { $0.compactMap(HikingGeometry.coordinate).map(HikingCoordinates.mapPoint) }
+                    guard let outer = rings.first, outer.count >= 3 else { return nil }
+                    let holes = rings.dropFirst().filter { $0.count >= 3 }.map { MKPolygon(coordinates: $0, count: $0.count) }
+                    return MKPolygon(coordinates: outer, count: outer.count, interiorPolygons: holes)
+                }
+            }
+            map.addOverlays(boundaries, level: .aboveRoads)
+        }
+        render(map, groups: input.groups)
+        guard search.stop != .list, !search.keyboardVisible, !searchPan,
+              searchFrame != search.frameID || (search.selected != nil && search.pendingArea == nil && lastInset != input.bottom),
+              search.ready || search.selected != nil,
+              search.area == nil || search.selected != nil else { return }
+        let targets = search.selected.map { [$0] } ?? input.groups
+        var rect = MKMapRect.null
+        for group in targets {
+            if let coordinate = group.coordinate {
+                rect = rect.union(MKMapRect(origin: MKMapPoint(coordinate), size: .init(width: 1, height: 1)))
+            }
+            for route in group.routes {
+                for line in HikingCoordinates.project(route.geometry?.lines ?? []) where line.count > 1 {
+                    rect = rect.union(MKPolyline(coordinates: line, count: line.count).boundingMapRect)
+                }
+            }
+            for polygon in group.place?.geometry?.polygons ?? [] {
+                for point in polygon.first ?? [] {
+                    if let coordinate = HikingGeometry.coordinate(point) {
+                        rect = rect.union(MKMapRect(origin: MKMapPoint(HikingCoordinates.display(coordinate)),
+                                                    size: .init(width: 1, height: 1)))
+                    }
+                }
+            }
+        }
+        guard !rect.isNull else { return }
+        searchFrame = search.frameID
+        lastInset = input.bottom
+        let meters = MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
+        if max(rect.width, rect.height) < 300 * meters { rect = rect.insetBy(dx: -1000 * meters, dy: -1000 * meters) }
+        let bottom = min(map.bounds.height * 0.7, input.bottom + map.safeAreaInsets.bottom + 28)
+        let top = min(map.bounds.height * 0.2, map.safeAreaInsets.top + 64)
+        map.setVisibleMapRect(rect, edgePadding: .init(top: top, left: 48, bottom: bottom, right: 48),
+                              animated: animated)
     }
 
     private func fit(_ groups: [HomeExploreGroup], on map: MKMapView, animated: Bool, bottom: CGFloat) {

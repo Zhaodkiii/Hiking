@@ -128,8 +128,8 @@ nonisolated struct LiveCommentFeed {
     }
 }
 
-// A transparent ScrollView still captures pans across its entire viewport.
-// Measure in viewport coordinates so each visible control follows the scroll.
+// Measure the padded bubbles, not individual buttons. One continuous strip
+// owns drags, including the gaps between rows, while the map stays usable on the right.
 private nonisolated struct CommentFrames: PreferenceKey {
     static let defaultValue: [CGRect] = []
     static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
@@ -137,35 +137,25 @@ private nonisolated struct CommentFrames: PreferenceKey {
     }
 }
 
-private struct CommentHitRegion: ViewModifier {
-    let enabled: Bool
-    var tapOnly = false
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if enabled {
-            content.background {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: CommentFrames.self, value: [proxy.frame(in: .scrollView)])
-                }
-            }
-            // Avatar and photo buttons still accept taps, but should win a
-            // drag before the enclosing scroll view starts reviewing messages.
-            .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in }, isEnabled: tapOnly)
-        } else {
-            content
-        }
-    }
-}
-
 struct CommentHitMask: ViewModifier {
     @State private var frames: [CGRect] = []
+
+    private nonisolated struct ScrollStrip: Shape {
+        let frames: [CGRect]
+
+        func path(in rect: CGRect) -> Path {
+            // The list is 76% of the container. Reserve at least 55% for scrolling.
+            let minimum = rect.width * 55 / 76
+            let trailing = frames.lazy.filter { $0.intersects(rect) }.map(\.maxX).max() ?? 0
+            return Path(CGRect(x: rect.minX, y: rect.minY,
+                               width: min(rect.width, max(minimum, trailing)), height: rect.height))
+        }
+    }
 
     func body(content: Content) -> some View {
         content
             .onPreferenceChange(CommentFrames.self) { frames = $0 }
-            .contentShape(.interaction, Path { path in
-                for frame in frames { path.addRect(frame) }
-            })
+            .contentShape(.interaction, ScrollStrip(frames: frames))
     }
 }
 
@@ -255,6 +245,7 @@ struct LiveMapComments: View {
                 }
                 .padding(.top, 12)
             }
+            .scrollBounceBehavior(.always, axes: .vertical)
             .modifier(CommentHitMask())
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.bottom)
@@ -349,7 +340,6 @@ struct LiveCommentRow: View {
                     .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.7))
                     .contentShape(Circle().inset(by: scrollable ? 0 : -12))
             }
-            .modifier(CommentHitRegion(enabled: scrollable, tapOnly: true))
             .accessibilityLabel(message.mine ? "我的消息" : "查看\(name)的资料")
             Button(action: show) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -361,18 +351,15 @@ struct LiveCommentRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle().inset(by: scrollable ? 0 : -8))
             }
-            .modifier(CommentHitRegion(enabled: scrollable))
             .accessibilityHint("在群聊中定位此消息")
             if let media = message.media, state == nil {
                 ChatImage(attachment: media, hiddenInitially: false, message: message, compact: true)
                     .id(media.id).layoutPriority(1)
-                    .modifier(CommentHitRegion(enabled: scrollable, tapOnly: true))
             } else if state != nil, message.mine, let preview = runtime.imagePreview(for: message) {
                 Button(action: show) {
                     Image(uiImage: preview).resizable().scaledToFill().frame(width: 76, height: 56)
                         .clipShape(.rect(cornerRadius: 9))
                 }.accessibilityLabel("图片").layoutPriority(1)
-                    .modifier(CommentHitRegion(enabled: scrollable, tapOnly: true))
             }
         }
         .buttonStyle(.plain)
@@ -380,5 +367,12 @@ struct LiveCommentRow: View {
         .foregroundStyle(.white)
         .padding(.leading, 9).padding(.trailing, 11).padding(.vertical, 6)
         .background(Color(white: 0.075).opacity(opaque ? 1 : 0.78), in: .rect(cornerRadius: 17))
+        .background {
+            if scrollable {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: CommentFrames.self, value: [proxy.frame(in: .scrollView)])
+                }
+            }
+        }
     }
 }

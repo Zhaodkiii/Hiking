@@ -130,3 +130,83 @@ extension HomeLiveMapTests {
         XCTAssertFalse(map.annotations.contains { $0.title == "起点" })
     }
 }
+
+extension HomeLiveMapTests {
+    @MainActor func testSearchPanIsExplicitAndCancelRestoresBrowseCamera() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        map.setRegion(.init(center: .init(latitude: 35, longitude: 110),
+                            latitudinalMeters: 7500, longitudinalMeters: 7500), animated: false)
+        let original = map.visibleMapRect
+        let viewport = HomeMapViewport()
+        let browse = HomeMapBrowse(groups: [], focus: nil, live: false, satellite: false,
+                                   location: nil, reset: 0, select: { _ in }, choose: { _ in },
+                                   updateArea: { _ in XCTFail("Search changed browse area") }, closePreview: {})
+        let search = HomeSearchSession()
+        search.query = "山"
+        search.routes.items = [try route("a")]
+        search.places.loading = false
+        search.routes.loading = false
+        let input = HomeMapBrowse(groups: search.groups, focus: nil, live: false, satellite: false,
+                                  location: nil, reset: 0, select: search.select, choose: { _ in },
+                                  updateArea: { _ in XCTFail("Search changed browse area") }, closePreview: {},
+                                  bottom: 460, search: search)
+        viewport.update(map, input: browse, animated: false)
+        viewport.update(map, input: input, animated: false)
+        XCTAssertEqual(map.visibleMapRect.midY, original.midY, accuracy: 1)
+        search.submit()
+        viewport.update(map, input: input, animated: false)
+        XCTAssertEqual(map.visibleMapRect.midX, original.midX, accuracy: 1)
+        XCTAssertEqual(map.visibleMapRect.midY, original.midY, accuracy: 1)
+        XCTAssertEqual(map.visibleMapRect.width, original.width, accuracy: 1)
+        search.stop = .preview
+        viewport.update(map, input: input, animated: false)
+        let point = try XCTUnwrap(search.routes.items.first?.homeStart)
+        let position = map.convert(point, toPointTo: map)
+        XCTAssertTrue((0...384).contains(position.y))
+        viewport.beganPan()
+        map.setRegion(.init(center: .init(latitude: 29, longitude: 116),
+                            latitudinalMeters: 5000, longitudinalMeters: 5000), animated: false)
+        viewport.moved(map, input: input)
+        XCTAssertEqual(search.visibleRoutes.count, 1)
+        let rect = try XCTUnwrap(search.pendingArea)
+        XCTAssertLessThan(rect.height, map.visibleMapRect.height)
+        search.setArea(rect)
+        XCTAssertTrue(search.visibleRoutes.isEmpty)
+        viewport.update(map, input: browse, animated: false)
+        viewport.moved(map, input: browse)
+        XCTAssertEqual(map.visibleMapRect.midY, original.midY, accuracy: original.height * 0.01)
+        XCTAssertEqual(map.visibleMapRect.width, original.width, accuracy: original.width * 0.01)
+    }
+
+    @MainActor func testSearchScopePreviewAndAreaKeepListAndMapInSync() throws {
+        let search = HomeSearchSession()
+        search.query = "  山  "
+        let place = """
+        {"id":"p","name":"山","aliases":[],"regionCode":"A","status":"published","revision":1,
+         "publishedRouteCount":1,"centerLon":117,"centerLat":31}
+        """
+        search.places.items = [try JSONDecoder().decode(HikingDestination.self, from: Data(place.utf8))]
+        search.routes.items = [try route("a"), try route("b", coordinates: "[[[113,29],[114,30]]]")]
+        search.submit()
+        XCTAssertEqual(search.stop, .list)
+        XCTAssertEqual(search.groups.map { $0.id }, ["place-p", "a", "b"])
+        search.scope = .routes
+        search.select(try XCTUnwrap(search.groups.first))
+        XCTAssertEqual(search.stop, .map)
+        XCTAssertEqual(search.selected?.id, "a")
+        search.scope = .places
+        XCTAssertNil(search.selected)
+        XCTAssertEqual(search.groups.map { $0.id }, ["place-p"])
+        search.scope = .all
+        let center = MKMapPoint(try XCTUnwrap(search.routes.items.first?.homeStart))
+        search.setArea(MKMapRect(x: center.x - 500, y: center.y - 500, width: 1000, height: 1000))
+        XCTAssertEqual(search.groups.map { $0.id }, ["place-p", "a"])
+        search.setArea(nil)
+        XCTAssertEqual(search.groups.count, 3)
+        XCTAssertEqual(search.term, "山")
+        let old = search.routes
+        search.query = "湖"
+        XCTAssertFalse(search.routes === old)
+        XCTAssertTrue(search.groups.isEmpty)
+    }
+}

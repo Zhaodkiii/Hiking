@@ -84,11 +84,16 @@ struct HikingHomeView: View {
 
     @State private var detent: HomePanelStop = .map
 
-    private func beginSearch() { searching = true }
+    @State private var searchSession = HomeSearchSession()
 
-    private var drawerSearch: HikingHomeSearchView? {
+    private func beginSearch() {
+        searchSession = HomeSearchSession()
+        searching = true
+    }
+
+    private var drawerSearch: HomeSearchDrawer? {
         guard searching else { return nil }
-        return HikingHomeSearchView(api: destinationAPI, region: region, close: { searching = false }) { item in
+        return HomeSearchDrawer(session: searchSession, api: destinationAPI, region: region, close: { searching = false }) { item in
             openDetail(item, false)
         } showLocation: { coordinate in
             detent = .map
@@ -120,7 +125,7 @@ struct HikingHomeView: View {
             group.id == selection || group.routes.contains { $0.id == selection }
         }
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil) { inset in
-            HikingHomeMap(groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(search: searching ? searchSession : nil, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
@@ -128,7 +133,7 @@ struct HikingHomeView: View {
                     await launch.start(region: region, name: selectedRegionName, consent: allowIP)
                 }
                 .overlay(alignment: .top) {
-                    if liveGroup == nil && !isReady && detent == .map {
+                    if !searching && liveGroup == nil && !isReady && detent == .map {
                         Group {
                             if case .failed = routes.content(for: routeKey) {
                                 Button("加载失败，重试") { Task { await loadRoutes(region) } }

@@ -3,7 +3,7 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class CommentHitTests: XCTestCase {
-    @MainActor func testPassThrough() async throws {
+    @MainActor func testContinuousCommentScrollStripLeavesMapInteractiveOnRight() async throws {
         let url = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
         let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
                                      keychainService: "Hiking.ChatTests.\(UUID())")
@@ -17,7 +17,7 @@ nonisolated final class CommentHitTests: XCTestCase {
                     ForEach(0..<12) { index in
                         let message = ChatMessage(id: String(index), roomId: "a", version: 1,
                                                   publishSeq: String(index), mine: false, kind: "text",
-                                                  schemaVersion: 1, body: index == 0 ? "这是比较长的消息" : "好",
+                                                  schemaVersion: 1, body: index == 0 ? String(repeating: "长消息", count: 12) : "好",
                                                   submittedAt: "", publishedAt: "", expiresAt: "")
                         LiveCommentRow(message: message, inspect: { _ in }, show: {}, scrollable: true)
                     }
@@ -38,18 +38,29 @@ nonisolated final class CommentHitTests: XCTestCase {
             let p = map.convert(CGPoint(x: x, y: y), to: window)
             return window.hitTest(p, with: nil)
         }
-        XCTAssertTrue(hit(250, 16) === map)
-        XCTAssertTrue(hit(4, 16) === map)
-        XCTAssertFalse(hit(19, 16) === map)
-        var target = hit(150, 16)
-        while let view = target, !(view is UIScrollView) { target = view.superview }
-        let scroll = try XCTUnwrap(target as? UIScrollView)
-        XCTAssertTrue(hit(150, 52) === map)
-        XCTAssertTrue(hit(50, 34) === map)
-        scroll.contentOffset.y = 36
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertTrue(hit(150, 16) === map)
-        XCTAssertFalse(hit(50, 16) === map)
+        func scrollOwner(_ x: CGFloat, _ y: CGFloat) -> UIScrollView? {
+            var target = hit(x, y)
+            while let view = target, !(view is UIScrollView) { target = view.superview }
+            return target as? UIScrollView
+        }
+        let scroll = try XCTUnwrap(scrollOwner(150, 16))
+        XCTAssertTrue(scroll.isScrollEnabled)
+        XCTAssertTrue(scroll.panGestureRecognizer.isEnabled)
+        for offset in [CGFloat.zero, 36, scroll.contentSize.height - scroll.bounds.height] {
+            scroll.contentOffset.y = offset
+            try await Task.sleep(for: .milliseconds(150))
+            if offset == 0 {
+                XCTAssertTrue(scrollOwner(270, 150) === scroll)
+            } else if offset > 100 {
+                XCTAssertTrue(hit(270, 16) === map)
+            }
+            // Avatar, padding, text, inter-row gap and the space after short messages.
+            for x in [4, 19, 50, 150, 210] {
+                for y in [1, 16, 34, 52, 90, 178] {
+                    XCTAssertTrue(scrollOwner(CGFloat(x), CGFloat(y)) === scroll, "x=\(x), y=\(y), offset=\(offset)")
+                }
+            }
+        }
     }
 }
 
