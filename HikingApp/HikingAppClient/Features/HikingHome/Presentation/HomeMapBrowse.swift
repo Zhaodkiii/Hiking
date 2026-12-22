@@ -19,6 +19,12 @@ struct HomeMapBrowse {
     var region: String?
     var interrupt: () -> Void = {}
     var search: HomeSearchSession? = nil
+
+    var markerGroups: [HomeExploreGroup] {
+        guard let selected = search?.selected else { return groups }
+        // A focused route already has start/end pins.
+        return selected.place == nil ? [] : [selected]
+    }
 }
 
 final class HomeMarker: NSObject, MKAnnotation {
@@ -89,7 +95,7 @@ final class HomeMarkerView: MKAnnotationView {
     private var beforeSearch: MKMapRect?
     private var searchFrame: UUID?
     private var beforeSelection: MKMapRect?
-    private var lastInset: CGFloat = 0
+    private var showingSelection = false
     private var searchPan = false
     private var boundaries: [MKPolygon] = []
     private var boundaryKeys: [String] = []
@@ -109,6 +115,7 @@ final class HomeMarkerView: MKAnnotationView {
             beforeSearch = nil
             searchFrame = nil
             beforeSelection = nil
+            showingSelection = false
             searchPan = false
             map.removeOverlays(boundaries)
             boundaries = []
@@ -178,12 +185,15 @@ final class HomeMarkerView: MKAnnotationView {
 
     func moved(_ map: MKMapView, input: HomeMapBrowse) {
         guard input.focus == nil else { return }
-        render(map, groups: input.groups)
+        render(map, groups: input.markerGroups)
         if let search = input.search {
             if searchPan {
                 searchPan = false
                 searchFrame = search.frameID
-                search.pendingArea = visibleArea(map, bottom: input.bottom)
+                search.pendingArea = { [weak map] bottom in
+                    guard let map else { return nil }
+                    return Self.visibleArea(map, bottom: bottom)
+                }
             }
             return
         }
@@ -219,7 +229,7 @@ final class HomeMarkerView: MKAnnotationView {
         }
     }
 
-    private func visibleArea(_ map: MKMapView, bottom: CGFloat) -> MKMapRect {
+    private static func visibleArea(_ map: MKMapView, bottom: CGFloat) -> MKMapRect {
         var rect = map.visibleMapRect
         let scale = rect.height / max(1, map.bounds.height)
         rect.origin.y += map.safeAreaInsets.top * scale
@@ -229,13 +239,17 @@ final class HomeMarkerView: MKAnnotationView {
 
     private func updateSearch(_ search: HomeSearchSession, on map: MKMapView, input: HomeMapBrowse, animated: Bool) {
         guard map.bounds.width > 0, map.bounds.height > 0 else { return }
-        if search.selected != nil, beforeSelection == nil {
+        if search.selected != nil, !showingSelection, searchFrame != nil {
             beforeSelection = map.visibleMapRect
         } else if search.selected == nil, let saved = beforeSelection {
             beforeSelection = nil
-            if search.area != nil { map.setVisibleMapRect(saved, animated: animated) }
+            if search.restoreOverview {
+                searchFrame = search.frameID
+                map.setVisibleMapRect(saved, animated: animated)
+            }
         }
-        let places = input.groups.compactMap(\.place)
+        showingSelection = search.selected != nil
+        let places = input.markerGroups.compactMap(\.place)
         let keys = places.map { "\($0.id)-\($0.revision)" }
         if keys != boundaryKeys {
             map.removeOverlays(boundaries)
@@ -250,9 +264,9 @@ final class HomeMarkerView: MKAnnotationView {
             }
             map.addOverlays(boundaries, level: .aboveRoads)
         }
-        render(map, groups: input.groups)
+        render(map, groups: input.markerGroups)
         guard search.stop != .list, !search.keyboardVisible, !searchPan,
-              searchFrame != search.frameID || (search.selected != nil && search.pendingArea == nil && lastInset != input.bottom),
+              searchFrame != search.frameID,
               search.ready || search.selected != nil,
               search.area == nil || search.selected != nil else { return }
         let targets = search.selected.map { [$0] } ?? input.groups
@@ -277,7 +291,6 @@ final class HomeMarkerView: MKAnnotationView {
         }
         guard !rect.isNull else { return }
         searchFrame = search.frameID
-        lastInset = input.bottom
         let meters = MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
         if max(rect.width, rect.height) < 300 * meters { rect = rect.insetBy(dx: -1000 * meters, dy: -1000 * meters) }
         let bottom = min(map.bounds.height * 0.7, input.bottom + map.safeAreaInsets.bottom + 28)

@@ -368,8 +368,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 if let selected, let group = home.groups.first(where: { $0.routes.first?.versionId == selected }) {
                     home.select(group)
                 } else if search.selected != nil {
-                    search.resetSelection()
-                    search.stop = .preview
+                    search.dismissPreview()
                 }
             } else if let selected { model.selectedID = selected }
         }

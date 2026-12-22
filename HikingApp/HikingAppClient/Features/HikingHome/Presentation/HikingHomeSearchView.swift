@@ -15,7 +15,7 @@ struct HikingHomeSearchView: View {
     let drawer: HomeSearchDrawer
     let headerPan: HomePanelPan
     let contentPan: HomePanelPan
-    let collapsed: Bool
+    let travel: CGFloat
     @Bindable private var session: HomeSearchSession
     @AppStorage private var historyData: Data
     @State private var confirmClear = false
@@ -24,11 +24,11 @@ struct HikingHomeSearchView: View {
     @State private var location = SearchLocation()
     @State private var closingAfterKeyboard = false
 
-    init(drawer: HomeSearchDrawer, headerPan: HomePanelPan, contentPan: HomePanelPan, collapsed: Bool) {
+    init(drawer: HomeSearchDrawer, headerPan: HomePanelPan, contentPan: HomePanelPan, travel: CGFloat) {
         self.drawer = drawer
         self.headerPan = headerPan
         self.contentPan = contentPan
-        self.collapsed = collapsed
+        self.travel = travel
         self.session = drawer.session
         let api = drawer.api
         let owner = api.accountID.map(String.init) ?? "guest"
@@ -68,14 +68,24 @@ struct HikingHomeSearchView: View {
                 session.motion.update(phase, offset: geometry.contentOffset.y + geometry.contentInsets.top)
             }
             .gesture(contentPan)
-            .opacity(collapsed ? 0 : 1)
-            .accessibilityHidden(collapsed)
+            .opacity(session.selected == nil ? (travel > 0 ? 1 : 0) : min(1, max(0, travel / 24 - 1)))
+            .allowsHitTesting(session.stop != .map)
+            .accessibilityHidden(session.stop == .map)
+            .overlay(alignment: .top) {
+                if let group = session.selected {
+                    previewCard(group)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentShape(.rect)
+                        .gesture(headerPan)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { session.previewHeight = $0 }
+                        .opacity(max(0, 1 - travel / 24))
+                        .allowsHitTesting(session.stop == .map)
+                        .accessibilityHidden(session.stop != .map)
+                }
+            }
         }
         .onChange(of: session.focused) {
             if session.focused { session.stop = .list }
-        }
-        .onChange(of: session.stop) {
-            if session.stop != .map, session.selected != nil { session.resetSelection() }
         }
         .listStyle(.plain)
         .buttonStyle(.plain)
@@ -144,27 +154,27 @@ struct HikingHomeSearchView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
             }
-            if let group = session.selected {
-                HStack {
-                    Button {
-                        if let place = group.place { select(.place(place)) }
-                        else if let route = group.routes.first { select(.route(route)) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(group.place?.name ?? group.routes.first?.title ?? "").font(.headline).lineLimit(1)
-                            Text(group.routes.first?.homeMetrics ?? "\(group.place?.publishedRouteCount ?? 0) 条线路")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text("查看详情").font(.subheadline).foregroundStyle(.tint)
-                    }
-                    Button("返回结果", systemImage: "xmark.circle.fill") {
-                        session.resetSelection()
-                        session.stop = .preview
-                    }.labelStyle(.iconOnly).frame(width: 44, height: 44)
-                }.padding(.horizontal).padding(.vertical, 10)
-            }
         }
+    }
+
+    private func previewCard(_ group: HomeExploreGroup) -> some View {
+        HStack {
+            Button {
+                if let place = group.place { select(.place(place)) }
+                else if let route = group.routes.first { select(.route(route)) }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(group.place?.name ?? group.routes.first?.title ?? "").font(.headline).lineLimit(1)
+                    Text(group.routes.first?.homeMetrics ?? "\(group.place?.publishedRouteCount ?? 0) 条线路")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("查看详情").font(.subheadline).foregroundStyle(.tint)
+            }
+            Button("返回结果", systemImage: "xmark.circle.fill") {
+                session.dismissPreview()
+            }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }.padding(.horizontal).padding(.vertical, 10)
     }
 
     private func cancelSearch() {

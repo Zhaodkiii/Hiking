@@ -244,10 +244,88 @@ extension HikingHomePanelTests {
         try await Task.sleep(for: .milliseconds(650))
         XCTAssertGreaterThan(barY(), middle)
         XCTAssertLessThan(barY(), window.bounds.height)
+        let headerOnly = barY()
+        let json = """
+        {"id":"r","versionId":"v","versionNo":1,"title":"武功山反穿","difficulty":"hard",
+         "coverage":"complete","distanceM":22800,"geometry":{"type":"LineString","coordinates":[[117,31],[117.01,31.01]]}}
+        """
+        let route = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        session.select(HomeExploreGroup(place: nil, routes: [route]))
+        try await Task.sleep(for: .milliseconds(650))
+        let withCard = barY()
+        XCTAssertLessThan(withCard, headerOnly - 40)
+        let frameID = session.frameID
+        session.stop = .preview
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(barY(), middle, accuracy: 3)
+        XCTAssertEqual(session.selected?.id, route.id)
+        session.stop = .map
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(barY(), withCard, accuracy: 3)
+        XCTAssertEqual(session.frameID, frameID)
         bar.delegate?.searchBarTextDidBeginEditing?(bar)
         try await Task.sleep(for: .milliseconds(650))
         XCTAssertEqual(session.stop, .list)
         XCTAssertEqual(session.term, "武功山")
         XCTAssertEqual(barY(), top, accuracy: 3)
+    }
+}
+
+extension HikingHomePanelTests {
+    @MainActor func testClusterMenuUsesOnlyUncoveredMapInBrowseAndSearch() async throws {
+        let base = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: base,
+                                     keychainService: "Hiking.HomeLayoutTests")
+        let api = DestinationAPI(baseURL: base, accountID: nil, tokens: auth, cloudAllowed: { false })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let choices = try ["武功山正穿（沈子村-龙山村）", "沈明线一日速穿 2026-09-19"].enumerated().map { i, title in
+            let data = """
+            {"id":"r\(i)","versionId":"v\(i)","versionNo":1,"title":"\(title)","difficulty":"hard",
+             "coverage":"complete","distanceM":22800}
+            """
+            return HomeExploreGroup(place: nil, routes: [try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(data.utf8))])
+        }
+        for searching in [false, true] {
+            for stop in [HomePanelStop.map, .preview] {
+                let session = HomeSearchSession()
+                session.focused = false
+                session.stop = stop
+                let search = HomeSearchDrawer(session: session, api: api, region: "", close: {},
+                                              openDetail: { _ in }, showLocation: { _ in })
+                var menu = CGRect.zero
+                var drawer = CGRect.zero
+                var map = CGRect.zero
+                let panel = HikingHomePanel(stop: .constant(stop), search: searching ? search : nil) { _ in
+                    Color.teal
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { map = $0 }
+                        .overlay(alignment: .top) {
+                            HomeMapChoiceMenu(choices: choices, dismiss: {}, select: { _ in })
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menu = $0 }
+                        }
+                } header: {
+                    Text("搜索地点或线路").frame(height: 96)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drawer = $0 }
+                } results: { Text("线路列表") }
+                let host = PanelTestHost(rootView: panel.preferredColorScheme(.dark))
+                let window = UIWindow(windowScene: scene)
+                window.rootViewController = host
+                window.isHidden = false
+                defer { window.isHidden = true }
+                window.layoutIfNeeded()
+                for _ in 0..<100 where !host.appeared { try await Task.sleep(for: .milliseconds(10)) }
+                try await Task.sleep(for: .milliseconds(180))
+                XCTAssertGreaterThan(menu.height, 140)
+                XCTAssertEqual(menu.minY, map.minY, accuracy: 1)
+                XCTAssertEqual(menu.maxY, drawer.minY - 26, accuracy: 1)
+                XCTAssertEqual(menu.midX, map.midX, accuracy: 1)
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Cluster-\(searching)-\(stop)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
     }
 }
