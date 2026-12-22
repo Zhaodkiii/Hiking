@@ -65,6 +65,24 @@ struct HomeExploreGroup: Identifiable {
     }
 }
 
+/// The drawer and map use the same route order, including while a single route is highlighted.
+struct HomeBrowsePreview {
+    let group: HomeExploreGroup
+    let route: HikingPublishedRoute?
+    let parentID: String?
+    var focusID: String { route?.id ?? group.id }
+
+    init?(groups: [HomeExploreGroup], selection: String?, layer: HomeLayer) {
+        guard let selection, let group = groups.first(where: {
+            $0.id == selection || $0.routes.contains { $0.id == selection }
+        }) else { return nil }
+        self.group = group
+        route = group.routes.first { $0.id == selection }
+        let hasPlaceCard = group.place != nil && (group.routes.count > 1 || layer == .places)
+        parentID = route != nil && hasPlaceCard ? group.id : nil
+    }
+}
+
 struct HomeMapCluster: Identifiable {
     let coordinate: CLLocationCoordinate2D
     var groups: [HomeExploreGroup]

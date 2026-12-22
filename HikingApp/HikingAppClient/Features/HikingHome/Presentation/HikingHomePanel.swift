@@ -234,6 +234,8 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                     .opacity(travel > 0 ? 1 : 0)
                     .accessibilityHidden(travel <= 0)
                 }
+                // Move the surface as a unit without cross-fading the old rows over the new header.
+                .animation(nil, value: stop)
                 .frame(width: proxy.size.width, height: height, alignment: .top)
                 .contentShape(.rect)
                 // Keep the browse list mounted so closing search restores its scroll position.
@@ -260,6 +262,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                 .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: hidden)
                 .animation(reduceMotion ? nil : .snappy, value: searching)
                 .animation(reduceMotion || drag != nil ? nil : .snappy, value: active)
+                .animation(reduceMotion || drag != nil || searching || stop != .map ? nil : .snappy, value: browseHeight)
                 .onChange(of: stop, initial: true) { _, value in
                     if value != .map { hasOpened = true }
                     if value == .map { position.scrollTo(edge: .top) }

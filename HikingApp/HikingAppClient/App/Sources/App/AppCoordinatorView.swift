@@ -234,6 +234,19 @@ struct SupportMainCoordinatorView: View {
                                      retryManagementPermissions: failedPermissionAccountID != nil && failedPermissionAccountID == session?.accountID
                                          ? { permissionRetry += 1 } : nil)
                             .toolbarVisibility(.visible, for: .navigationBar)
+                    case .destinations:
+                        if allowedToManage {
+                            HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities, controls: management)
+                                .navigationTitle("目的地管理")
+                                .toolbarVisibility(.visible, for: .navigationBar)
+                                .searchable(text: $management.query, prompt: "目的地或别名")
+                                .toolbar {
+                                    DestinationManagementToolbar(api: destinationAPI, capabilities: adminCapabilities, controls: management)
+                                }
+                        } else {
+                            ContentUnavailableView("暂时无法管理地点", systemImage: "lock")
+                                .toolbarVisibility(.visible, for: .navigationBar)
+                        }
                     case .management:
                         if let session {
                             AccountManagementView(viewModel: dependencies.makeAccountManagementViewModel(), session: session,
@@ -394,26 +407,12 @@ struct SupportMainCoordinatorView: View {
                 adminAccountID = account
                 adminCapabilities = []
                 failedPermissionAccountID = account
-                if selectedTab == .management {
-                    path = NavigationPath()
-                    selectedTab = .settings
-                }
                 return
             }
             guard !Task.isCancelled else { return }
             failedPermissionAccountID = nil
-            if selectedTab == .management, allowedToManage, !allowed.contains("view") {
-                path = NavigationPath()
-                selectedTab = .healthHome
-            }
             adminAccountID = account
             adminCapabilities = allowed
-        }
-        .onChange(of: cloudReady) { _, ready in
-            if !ready && selectedTab == .management {
-                path = NavigationPath()
-                selectedTab = .settings
-            }
         }
         .onChange(of: session?.accountID) { old, _ in
             HikingDiscoveryReader.shared.reset()
@@ -435,7 +434,6 @@ struct SupportMainCoordinatorView: View {
                 showsRecording = false
                 routeToApply = nil
                 recordingSession.clearPreparedPlan()
-                if selectedTab == .management { selectedTab = .healthHome }
             }
             openPlanAfterSigningIn()
         }
@@ -599,16 +597,12 @@ struct SupportMainCoordinatorView: View {
         } else if showsInbox && inbox.searching {
             Color.clear.searchable(text: $inbox.search, isPresented: $inbox.searching, prompt: "搜索会话")
                 .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
-        } else if selectedTab == .management && allowedToManage {
-            Color.clear.searchable(text: $management.query, prompt: "目的地或别名")
         }
     }
 
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
         if showsInbox && !inbox.searching {
             ChatInboxToolbar(inbox: inbox)
-        } else if selectedTab == .management && allowedToManage {
-            DestinationManagementToolbar(api: destinationAPI, capabilities: adminCapabilities, controls: management)
         }
     }
 
@@ -637,6 +631,11 @@ struct SupportMainCoordinatorView: View {
                                      openPreview: { path.append($0) })
             }
 
+            Tab("队伍", systemImage: "person.2.fill", value: SupportRootTab.teams) {
+                HikingTeamsView(api: planningActions.api ?? destinationAPI, openRecording: { showsRecording = true })
+                    .id(formalOwner)
+            }
+
             Tab("消息", systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
                 HikingMessagesView(controls: inbox, planning: planningActions, signIn: handleAccountEntryTap,
                                    validating: !isOffline && [.pending, .checking].contains(dependencies.lifecycle.authorization))
@@ -645,19 +644,13 @@ struct SupportMainCoordinatorView: View {
             }
             .badge(messageBadge > 0 ? Text(messageBadge > 99 ? "99+" : String(messageBadge)) : nil)
 
-            if allowedToManage {
-                Tab("地点管理", systemImage: "map", value: SupportRootTab.management) {
-                    HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities, controls: management)
-                }
-            }
-
             Tab("我的", systemImage: "person.fill", value: SupportRootTab.settings) {
                 HikingProfileHome(api: destinationAPI, formal: formalOwner != nil,
                                   localName: session?.accountLabel, cloudReady: cloudReady,
                                   offline: isOffline,
                                   cloudStatus: hikingCloud,
                                   recordingSession: recordingSession, openRecording: { showsRecording = true },
-                                  selectRoute: chooseRoute, signIn: handleAccountEntryTap)
+                                  selectRoute: chooseRoute, signIn: handleAccountEntryTap, canManage: allowedToManage)
                     .id(session?.accountID)
             }
         }
@@ -815,7 +808,7 @@ private enum SupportRootTab: Hashable {
     case recording
     case healthHome
     case messages
-    case management
+    case teams
     case settings
 
     var title: String {
@@ -823,12 +816,13 @@ private enum SupportRootTab: Hashable {
         case .healthHome, .settings: ""
         case .recording: "徒步记录"
         case .messages: "消息"
-        case .management: "目的地管理"
+        case .teams: ""
         }
     }
 }
 
 enum AccountRoute: Hashable {
+    case destinations
     case settings
     case management
 }

@@ -121,11 +121,9 @@ struct HikingHomeView: View {
 
     var body: some View {
         let groups = exploreGroups(distance)
-        let selected = groups.first { group in
-            group.id == selection || group.routes.contains { $0.id == selection }
-        }
+        let selected = HomeBrowsePreview(groups: groups, selection: selection, layer: layer)
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil) { inset in
-            HikingHomeMap(search: searching ? searchSession : nil, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(search: searching ? searchSession : nil, preview: selected, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
@@ -145,7 +143,7 @@ struct HikingHomeView: View {
                 }
         } header: {
             if let selected, detent == .map {
-                preview(selected, groups: groups)
+                preview(selected, groups: groups).transition(.identity)
             } else {
                 HikingHomeSearchHeader(
                     detent: $detent,
@@ -158,7 +156,7 @@ struct HikingHomeView: View {
                     selectRegion: { showsRegions = true },
                     selectDistance: { draftDistance = distance; showsDistance = true },
                     navigate: navigate
-                )
+                ).transition(.identity)
             }
         } results: {
             HikingHomeResultList {
@@ -206,7 +204,8 @@ struct HikingHomeView: View {
         return false
     }
 
-    @ViewBuilder private func preview(_ group: HomeExploreGroup, groups: [HomeExploreGroup]) -> some View {
+    @ViewBuilder private func preview(_ selected: HomeBrowsePreview, groups: [HomeExploreGroup]) -> some View {
+        let group = selected.group
         if let place = group.place, group.id == selection {
             HikingHomePlaceCard(api: destinationAPI, place: place, routes: group.routes,
                                 region: regionName(place.regionCode), preview: true, navigate: navigate,
@@ -218,10 +217,14 @@ struct HikingHomeView: View {
                     }.offset(y: -31).accessibilityLabel("关闭地点预览")
                 }
         } else {
-            let carousel = group.routes.count > 1 ? group.routes : groups.filter { $0.routes.count == 1 }.flatMap(\.routes).filter { $0.homeStart != nil || $0.id == selection }
-            HikingHomeRoutePreview(api: destinationAPI, routes: carousel, selection: $selection,
+            let carousel = selected.parentID != nil ? group.routes : groups.filter { $0.routes.count == 1 }.flatMap(\.routes).filter { $0.homeStart != nil || $0.id == selection }
+            let routeSelection = Binding<String?>(
+                get: { selection },
+                set: { selection = $0 ?? selected.parentID }
+            )
+            HikingHomeRoutePreview(api: destinationAPI, routes: carousel, selection: routeSelection,
                                    open: { navigate(.route($0)) }, place: group.place,
-                                   openPlace: { navigate(.place($0)) })
+                                   openPlace: { navigate(.place($0)) }, grouped: selected.parentID != nil)
                 .padding(.bottom, 8)
         }
     }

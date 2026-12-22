@@ -339,7 +339,7 @@ final class HikingTrackStore {
         try query("""
             SELECT id,activity,started,ended,seconds,distance,ascent,descent,
             (SELECT count(*) FROM fix WHERE fix.hike=hike.id),
-            moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15), stats_version, EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id)
+            moving_s, EXISTS(SELECT 1 FROM fix WHERE fix.hike=hike.id AND vacc BETWEEN 0 AND 15), stats_version, EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id), plan_context
             FROM hike WHERE ended IS NOT NULL AND (local_owner IS NULL OR local_owner=?)
             AND NOT EXISTS(SELECT 1 FROM hike_import i WHERE i.activity=hike.id AND i.owner != ?)
             AND NOT EXISTS(SELECT 1 FROM hike_sync_activity sync WHERE sync.hike_id=hike.id COLLATE NOCASE
@@ -352,7 +352,9 @@ final class HikingTrackStore {
                 ascentMeters: sqlite3_column_double(s,6), descentMeters: sqlite3_column_double(s,7), pointCount: Int(sqlite3_column_int64(s,8)),
                 importedHistory: sqlite3_column_int(s,12) != 0, hasElevation: sqlite3_column_int(s,10) != 0 || (Self.text(s,11) == "healthkit" && sqlite3_column_double(s,6) > 0),
                 movingSeconds: sqlite3_column_type(s,9) == SQLITE_NULL || sqlite3_column_int64(s,8) < 2 ? nil : min(Int(sqlite3_column_double(s,4)), Int(sqlite3_column_double(s,9))),
-                statsVersion: Self.text(s,11)))
+                statsVersion: Self.text(s,11),
+                planID: sqlite3_column_type(s,13) == SQLITE_NULL ? nil :
+                    (try? JSONDecoder().decode(HikingPlanRecordingContext.self, from: Data(Self.text(s,13).utf8)))?.planID))
         }
         return result
     }

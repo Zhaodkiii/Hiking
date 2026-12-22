@@ -67,7 +67,11 @@ struct HikingChatMap: View {
             if team {
                 teamMap
                     .overlay(alignment: .bottom) {
-                        VStack(spacing: 10) { comments; chatBar }
+                        VStack(spacing: 10) {
+                            comments
+                            if !composing { teamLocation }
+                            chatBar
+                        }
                     }
             } else {
                 HikingLiveDestination(layer: layer, destination: destination ?? destinationContext,
@@ -182,14 +186,6 @@ struct HikingChatMap: View {
                 if room.capabilities.contains("team_live") || room.capabilities.contains("avatar") {
                     Toggle(team ? "查看队员位置" : "显示现场头像", isOn: $showPeople)
                 }
-                if canShare && team {
-                    if duration > 0 || sharing.request != nil {
-                        Button("停止共享位置", role: .destructive) { duration = 0; sharing.stop() }
-                    } else {
-                        Button(recordingHere ? "向队员共享位置" : "开始本队徒步记录后可共享") { confirm = true }
-                            .disabled(!recordingHere)
-                    }
-                }
                 if !team && recordingHere && room.capabilities.contains("presence") {
                     Toggle("参与匿名人数统计（仅上传片区）", isOn: $anonymous)
                 }
@@ -209,6 +205,38 @@ struct HikingChatMap: View {
         }
     }
 
+    private var teamLocation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                focus = nil
+                teamList = true
+            } label: {
+                HStack {
+                    Text(room.title).font(.headline).lineLimit(1)
+                    Spacer()
+                    Text(showPeople ? "\(people.count) 人共享位置" : "\(room.team?.members.count ?? 0) 人同行")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if canShare {
+                Divider()
+                Toggle(isOn: Binding(get: { duration > 0 || sharing.request != nil }, set: { enabled in
+                    if enabled { confirm = true }
+                    else { duration = 0; sharing.stop() }
+                })) {
+                    Text("共享我的位置")
+                    if !recordingHere { Text("开始本队徒步记录后可开启").font(.caption) }
+                }
+                .disabled(!recordingHere && duration == 0 && sharing.request == nil)
+                .tint(.hikingPine)
+            }
+        }
+        .padding(16)
+        .background(.regularMaterial, in: .rect(cornerRadius: 24))
+        .padding(.horizontal, 14)
+    }
+
     private var controls: some View {
         VStack(alignment: .trailing, spacing: 8) {
             if !runtime.connected || refreshFailed {
@@ -219,16 +247,6 @@ struct HikingChatMap: View {
                     Label("现场更新延迟 · 重试", systemImage: "wifi.exclamationmark")
                         .font(.caption.bold()).padding(10)
                 }.buttonStyle(.glass)
-            }
-            if let info = room.team {
-                Button {
-                    focus = nil
-                    teamList = true
-                } label: {
-                    Label(showPeople ? "\(info.members.count) 人 · \(people.count) 人共享" : "队员 \(info.members.count) 人",
-                          systemImage: "person.3.fill")
-                        .font(.caption.bold()).padding(9).background(.regularMaterial, in: Capsule())
-                }
             }
             if duration > 0, let expires {
                 Button(role: .destructive) { duration = 0 } label: {

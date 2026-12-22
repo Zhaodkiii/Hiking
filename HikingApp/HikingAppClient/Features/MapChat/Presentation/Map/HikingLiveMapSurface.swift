@@ -73,6 +73,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         private var lastSelection: String?
         private var manuallyPositioned = false
         private var lastMode: HikingLiveMapMode?
+        private var placeCamera: (id: String, rect: MKMapRect)?
 
         init(_ model: HikingLiveMapSurface) { self.model = model }
 
@@ -94,7 +95,14 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let focusChanged = selection || model.recenter != next.recenter || model.destination?.id != next.destination?.id
             if focusChanged { manuallyPositioned = false }
             let returningToPreview = model.home?.search != nil && next.home?.search == nil && next.home?.focus != nil
-            let fit = focusChanged || (changed && !manuallyPositioned)
+            let previousPreview = model.home?.preview
+            let preview = next.home?.preview
+            if let previousPreview, previousPreview.route == nil, preview?.parentID == previousPreview.group.id {
+                placeCamera = (previousPreview.group.id, map.visibleMapRect)
+            }
+            if next.home?.search == nil, preview?.group.id != placeCamera?.id { placeCamera = nil }
+            let resized = preview != nil && model.home?.bottom != next.home?.bottom
+            let fit = focusChanged || ((changed || resized) && !manuallyPositioned)
             model = next
             if style {
                 switch mode {
@@ -140,6 +148,13 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     hasFrame = false
                     return
                 }
+            }
+            if let saved = placeCamera, preview?.focusID == saved.id {
+                placeCamera = nil
+                manuallyPositioned = true
+                hasFrame = true
+                map.setVisibleMapRect(saved.rect, animated: !next.reduceMotion)
+                return
             }
             if returningToPreview {
                 // The viewport already restored the camera, including any manual pan.
@@ -253,8 +268,16 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             if !bounds.isNull {
                 let top = min(map.bounds.height * 0.23, map.safeAreaInsets.top + 96)
-                let bottom = min(map.bounds.height * 0.49, (model.showCards ? 365 : 210) + map.safeAreaInsets.bottom)
-                map.setVisibleMapRect(bounds, edgePadding: .init(top: top, left: 38, bottom: bottom, right: 76),
+                let bottom: CGFloat
+                let right: CGFloat
+                if let home = model.home, home.preview != nil {
+                    bottom = min(max(0, map.bounds.height - top - 60), home.bottom + map.safeAreaInsets.bottom + 28)
+                    right = 38
+                } else {
+                    bottom = min(map.bounds.height * 0.49, (model.showCards ? 365 : 210) + map.safeAreaInsets.bottom)
+                    right = 76
+                }
+                map.setVisibleMapRect(bounds, edgePadding: .init(top: top, left: 38, bottom: bottom, right: right),
                                       animated: animated)
                 hasFrame = true
             } else if let center = model.destination?.center ?? model.people.first?.coordinate {
@@ -344,11 +367,14 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         @objc func tap(_ recognizer: UITapGestureRecognizer) {
             guard let map = recognizer.view as? MKMapView, model.showTracks else { return }
-            if let home = model.home, !home.live, home.search == nil {
+            if let home = model.home, !home.live, home.search == nil, home.preview == nil {
                 if home.focus != nil { home.closePreview() }
                 return
             }
-            let position = recognizer.location(in: map)
+            selectTrack(at: recognizer.location(in: map), on: map)
+        }
+
+        func selectTrack(at position: CGPoint, on map: MKMapView) {
             let point = MKMapPoint(map.convert(position, toCoordinateFrom: map))
             let tolerance = 12 * map.visibleMapRect.width / max(1, map.bounds.width)
             var best = tolerance * tolerance
@@ -370,6 +396,8 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 } else if search.selected != nil {
                     search.dismissPreview()
                 }
+            } else if let home = model.home, home.preview != nil {
+                home.handlePreviewTap(versionID: selected)
             } else if let selected { model.selectedID = selected }
         }
     }

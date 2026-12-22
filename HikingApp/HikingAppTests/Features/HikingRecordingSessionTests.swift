@@ -14,6 +14,18 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         override func stopUpdatingLocation() {}
     }
 
+    @MainActor func testFinishedTeamRecordKeepsPlanLink() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let id = UUID()
+        XCTAssertTrue(session.prepareForPlan(.init(planID: id, versionID: nil), route: nil))
+        session.start()
+        XCTAssertNotNil(session.finish())
+        let reopened = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        XCTAssertEqual(reopened.records.first?.planID, id)
+    }
+
     @MainActor func testOfflineWithoutBackupOwnsDraftAcrossSignOutAndRelaunch() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

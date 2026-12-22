@@ -16,6 +16,7 @@ struct HikingSavedRecord: Identifiable {
     var descentText: String { hasElevation ? "\(Int(descentMeters.rounded())) m" : "—" }
     var movingSeconds: Int? = nil
     var statsVersion = "1"
+    var planID: UUID? = nil
 }
 
 enum HikingPauseReason: String {

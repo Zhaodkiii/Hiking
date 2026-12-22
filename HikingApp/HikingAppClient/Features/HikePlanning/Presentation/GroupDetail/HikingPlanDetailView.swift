@@ -106,6 +106,36 @@ struct HikingPlanDetailView: View {
 
     private func details(_ plan: HikingPlan) -> some View {
         List {
+            Section {
+                VStack(alignment: .leading, spacing: 12) {
+                    TeamLandscape()
+                    Text(plan.displayTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    if let date = plan.startsAt {
+                        Text(HikingPlanTimeZone.dateLabel(date, timeZone: plan.timeZone) + " 出发")
+                            .foregroundStyle(.secondary)
+                    }
+                    if let route = plan.route {
+                        HStack(alignment: .top) {
+                            metric("距离", String(format: "%.1f km", route.distanceM / 1000))
+                            if let ascent = route.ascentM { metric("爬升", "\(Int(ascent)) m") }
+                            metric("难度", route.difficultyTitle)
+                        }.padding(.vertical, 6)
+                    }
+                    Divider()
+                    if let name = plan.destinationName { Label(name, systemImage: "mappin") }
+                    if let organizer = plan.organizer {
+                        Label(organizer.displayName + " 发起", systemImage: "person.crop.circle")
+                    }
+                    if let seats = plan.seatsRemaining, let max = plan.maxPeople, plan.visibility != "private" {
+                        Label("上限 \(max) 人 · 余 \(seats) 位", systemImage: "person.2")
+                    }
+                    Text(plan.statusLabel).font(.subheadline.weight(.medium)).foregroundStyle(Color.hikingPine)
+                    if plan.role != "organizer" && plan.applicationStatus != "accepted" && plan.visibility != "private" {
+                        Label("具体集合点仅队伍成员可见", systemImage: "lock")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }.listRowBackground(Color.clear)
+            }
             if (plan.role == "organizer" || plan.applicationStatus == "accepted"),
                plan.lifecycle != "draft", (plan.maxPeople ?? 2) > 1 {
                 Section {
@@ -116,40 +146,6 @@ struct HikingPlanDetailView: View {
                         }
                     }
                 }
-            }
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline) {
-                        if let name = plan.destinationName {
-                            Label(name, systemImage: "mappin").font(.subheadline.weight(.semibold))
-                        }
-                        Spacer()
-                        Text(plan.statusLabel)
-                            .font(.caption.bold())
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.white.opacity(0.14), in: Capsule())
-                    }
-                    Text(plan.displayTitle)
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    if let starts = plan.startsAt {
-                        Label(HikingPlanTimeZone.dateLabel(starts, timeZone: plan.timeZone), systemImage: "calendar")
-                            .font(.headline)
-                    }
-                    if let organizer = plan.organizer {
-                        Label(organizer.displayName + " 发起", systemImage: "person.crop.circle")
-                            .font(.subheadline)
-                    }
-                    if let seats = plan.seatsRemaining, let max = plan.maxPeople, plan.visibility != "private" {
-                        Divider().overlay(.white.opacity(0.35))
-                        Label("剩余 \(seats) 位 · 队伍上限 \(max) 人", systemImage: "person.2")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(HikingHomeColor.cream)
-                .padding(.vertical, 6)
-                .listRowBackground(HikingHomeColor.pine)
             }
             if let intro = plan.intro, !intro.isEmpty {
                 Section("行程介绍") { Text(intro) }
@@ -175,8 +171,15 @@ struct HikingPlanDetailView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(HikingHomeColor.paper)
+        .background(Color(uiColor: .systemBackground))
         .safeAreaInset(edge: .bottom, spacing: 0) { primaryAction(plan) }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func itinerary(_ plan: HikingPlan) -> some View {
@@ -312,7 +315,7 @@ struct HikingPlanDetailView: View {
                     if api.accountID == nil { planning.signInForPlan(plan.id) }
                     else { showingApplication = true }
                 } label: {
-                    footerLabel(api.accountID == nil ? "登录后报名" : "报名参加", icon: "person.badge.plus")
+                    footerLabel(api.accountID == nil ? "登录后报名" : "申请加入", icon: "person.badge.plus")
                 }
                 .accessibilityIdentifier("hiking.plan.apply")
             } else if plan.allowedActions.contains("refresh") {

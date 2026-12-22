@@ -994,6 +994,7 @@ extension ChatStoreTests {
             runtime.saveDraft(line, for: chat.id)
             try runtime.submitText(ChatSend(clientMessageId: id, kind: "text", body: line), in: chat)
             XCTAssertEqual(runtime.draft(for: chat.id), "")
+            XCTAssertEqual(runtime.transcript.last?.clientMessageId, id)
         }
         runtime.saveDraft("好", for: chat.id)
         try await awaitState { runtime.messages.count == lines.count && !requests.isEmpty }
@@ -1123,7 +1124,7 @@ extension ChatStoreTests {
                 }
             }
             XCTAssertFalse(input.hasText)
-            XCTAssertFalse(views(window).contains { $0.accessibilityIdentifier == "chat.returnToBottom" })
+            XCTAssertFalse(views(window).contains { $0.accessibilityIdentifier == "chat.returnToBottom" && !$0.isHidden })
         }
         XCTAssertEqual(observer.hides, 0)
         XCTAssertEqual(runtime.messages.suffix(lines.count).compactMap(\.body), lines)
@@ -1205,3 +1206,163 @@ extension ChatStoreTests {
         XCTAssertNil(host.presentedViewController)
     }
 }
+
+#if targetEnvironment(simulator)
+extension ChatStoreTests {
+    @MainActor func testDestinationShortTranscriptAndEmojiKeyboard() async throws {
+        try await verifyShortChat("destination")
+    }
+
+    @MainActor func testTeamShortTranscriptAndEmojiKeyboard() async throws {
+        try await verifyShortChat("team")
+    }
+
+    @MainActor func testDirectShortTranscriptAndEmojiKeyboard() async throws {
+        try await verifyShortChat("direct")
+    }
+
+    @MainActor private func verifyShortChat(_ kind: String) async throws {
+        let store = try ChatStore(directory: nil)
+        var chat = room
+        chat.type = kind
+        chat.title = kind == "direct" ? "小溪" : kind == "team" ? "大蜀山徒步队" : "大蜀山"
+        if kind == "direct" {
+            chat.peer = ChatPeer(contactId: "test", author: ChatAuthor(id: "a", name: "小溪"),
+                                 isMutual: true, hasDialogue: true, chatMode: "mutual",
+                                 reserved: 0, canSend: true, foldMedia: false, relationRevision: 1)
+        } else if kind == "team" {
+            chat.team = ChatPlanInfo(planId: "plan", membershipEpoch: 1, members: [])
+        }
+        var history = page
+        history.nextCursor = nil
+        for (index, line) in ["你好呀", "今天去爬山吗", "哈哈哈"].enumerated() {
+            var row = item
+            row.id = UUID().uuidString
+            row.clientMessageId = UUID().uuidString
+            row.publishSeq = String(index + 1)
+            row.body = line
+            history.items.append(row)
+        }
+        try await store.history(history, in: chat)
+        let runtime = ChatRuntime(api: try client(), exchange: { _, _, _, _, _ in
+            throw URLError(.notConnectedToInternet)
+        }, store: store)
+        runtime.transportOffline = true
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NavigationStack { HikingChatConversation(roomID: chat.id) }
+            .environment(runtime).environment(\.destinationAPI, runtime.destinationAPI)
+            .environment(\.scenePhase, .active))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; runtime.stop() }
+        func views(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap { views($0) } }
+        func find(_ id: String) -> UIView? { views(window).first { $0.accessibilityIdentifier == id } }
+        try await awaitState { find("chat.composer") != nil && runtime.messages.count == 3 }
+        let input = try XCTUnwrap(find("chat.composer") as? UITextView)
+        let list = try XCTUnwrap(find("chat.timeline") as? UICollectionView)
+        XCTAssertTrue(input.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(800))
+        let inputY = input.convert(input.bounds, to: window).minY
+        let surface = try XCTUnwrap(list.superview)
+        func keyboardTop() -> CGFloat {
+            surface.convert(surface.keyboardLayoutGuide.layoutFrame, to: window).minY
+        }
+        let hasSoftwareKeyboard = window.bounds.maxY - keyboardTop() > 130
+        let inputGap = keyboardTop() - input.convert(input.bounds, to: window).maxY
+        XCTAssertGreaterThanOrEqual(inputGap, 0)
+        XCTAssertLessThanOrEqual(inputGap, 14)
+        let initial = try XCTUnwrap(list.cellForItem(at: IndexPath(item: 0, section: 0)))
+        let origin = initial.convert(initial.bounds, to: window).minY
+        let originalHeight = input.bounds.height
+        let firstKey = initial.accessibilityIdentifier
+        XCTAssertTrue(list.clipsToBounds)
+        XCTAssertLessThan(list.contentSize.height, list.bounds.height)
+        func checkGeometry() throws {
+            XCTAssertTrue(input.isFirstResponder)
+            XCTAssertEqual(keyboardTop() - input.convert(input.bounds, to: window).maxY, inputGap, accuracy: 1)
+            let cells = list.visibleCells.sorted { $0.frame.minY < $1.frame.minY }
+            guard let first = cells.first else { return XCTFail("消息列表在过渡中变空") }
+            if list.contentSize.height <= list.bounds.height {
+                XCTAssertEqual(list.contentOffset.y, 0, accuracy: 1)
+                XCTAssertEqual(first.accessibilityIdentifier, firstKey)
+                XCTAssertEqual(first.convert(first.bounds, to: window).minY, origin, accuracy: 1)
+                XCTAssertEqual(cells.count, list.numberOfItems(inSection: 0))
+            }
+            for (one, two) in zip(cells, cells.dropFirst()) {
+                let a = one.layer.presentation()?.frame ?? one.frame
+                let b = two.layer.presentation()?.frame ?? two.frame
+                XCTAssertLessThanOrEqual(a.maxY, b.minY + 1)
+            }
+            XCTAssertLessThanOrEqual(list.contentSize.height - list.bounds.maxY, 1)
+            XCTAssertLessThanOrEqual(list.convert(list.bounds, to: window).maxY, input.convert(input.bounds, to: window).minY)
+        }
+        func sample(_ count: Int) async throws {
+            for _ in 0..<count {
+                try await Task.sleep(for: .milliseconds(16))
+                try checkGeometry()
+            }
+        }
+        func tap(_ id: String) throws {
+            let button = try XCTUnwrap(find(id) as? UIButton)
+            XCTAssertTrue(button.isEnabled)
+            button.sendActions(for: .touchUpInside)
+        }
+        let lines = ["哈哈哈宝宝", "到门口了", "好", "🏕️"]
+        for (index, line) in lines.enumerated() {
+            if index == 3 {
+                try tap("chat.emoji")
+                try await sample(26)
+                let panel = try XCTUnwrap(input.inputView as? ChatEmojiKeyboard)
+                let symbol = try XCTUnwrap(views(panel).first { $0.accessibilityIdentifier == "chat.emoji." + line } as? UIButton)
+                symbol.sendActions(for: .touchUpInside)
+            } else {
+                input.insertText(line)
+            }
+            try await Task.sleep(for: .milliseconds(130))
+            XCTAssertEqual(runtime.draft(for: chat.id), line)
+            try tap("chat.send")
+            XCTAssertEqual(runtime.transcript.count, 4 + index)
+            XCTAssertEqual(runtime.transcript.last?.body, line)
+            try await sample(8)
+            let staged = try XCTUnwrap(runtime.messages.last)
+            var row = item
+            row.id = UUID().uuidString
+            row.clientMessageId = try XCTUnwrap(staged.clientMessageId)
+            row.body = line
+            row.publishSeq = String(406 + index)
+            row.author = ChatAuthor(id: "me", name: "我")
+            var ack = receipt
+            ack.message = row
+            ack.messageId = row.id
+            ack.publishSeq = row.publishSeq
+            ack.clientMessageId = try XCTUnwrap(row.clientMessageId)
+            try await store.settle(ack, room: chat.id)
+            try await runtime.publish(chat)
+            try await sample(20)
+            XCTAssertEqual(runtime.transcript.count, 4 + index)
+            if index < 3 || hasSoftwareKeyboard {
+                XCTAssertEqual(input.convert(input.bounds, to: window).minY, inputY, accuracy: 1)
+            } else {
+                XCTAssertLessThan(input.convert(input.bounds, to: window).minY, inputY)
+            }
+            XCTAssertEqual(input.bounds.height, originalHeight, accuracy: 1)
+        }
+        try tap("chat.keyboard")
+        try await sample(26)
+        XCTAssertNil(input.inputView)
+        // A Chinese keyboard may return without its candidate strip. The
+        // invariant is the gap to the system guide, not a fixed screen Y.
+        XCTAssertEqual(window.bounds.maxY - keyboardTop() > 130, hasSoftwareKeyboard)
+        XCTAssertEqual(runtime.messages.suffix(lines.count).compactMap(\.body), lines)
+        XCTAssertTrue(runtime.pending.isEmpty)
+        input.insertText("到山脚了\n我穿蓝色外套\n东门见")
+        try await sample(12)
+        XCTAssertGreaterThan(input.bounds.height, originalHeight + 20)
+        try tap("chat.send")
+        try await sample(18)
+        XCTAssertFalse(input.hasText)
+        XCTAssertEqual(input.bounds.height, originalHeight, accuracy: 1)
+        XCTAssertEqual(runtime.transcript.last?.body, "到山脚了\n我穿蓝色外套\n东门见")
+    }
+}
+#endif

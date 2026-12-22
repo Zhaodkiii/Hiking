@@ -12,6 +12,7 @@ struct HikingProfileHome: View {
     let openRecording: () -> Void
     let selectRoute: (HikingPublishedRoute) -> Void
     let signIn: () -> Void
+    var canManage = false
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.hikingActivityCloudSync) private var cloud
     @State private var data: MyHikingProfile?
@@ -143,6 +144,9 @@ struct HikingProfileHome: View {
             NavigationLink {
                 HikingSavedRoutesView(api: api, selectRoute: selectRoute)
             } label: { shortcut("离线下载", "arrow.down.to.line") }
+            if canManage {
+                NavigationLink(value: AccountRoute.destinations) { shortcut("地点管理", "map.circle") }
+            }
             if let plans = planning.api {
                 NavigationLink {
                     HikingMyPlansView(api: plans, onStart: planning.start, onSignIn: planning.signIn)

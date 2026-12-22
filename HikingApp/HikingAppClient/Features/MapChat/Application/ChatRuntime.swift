@@ -77,6 +77,14 @@ final class ChatRuntime {
     var mentionTarget: ChatAuthor?
     var activeRoom: ChatRoom?
     private(set) var messages: [ChatMessage] = []
+    // Render in the same main-actor turn as clearing the editor. Only the
+    // durable outbox may initiate network requests or advance read cursors.
+    private var stagingRows: [ChatMessage] = []
+    @ObservationIgnored private var timelineClockOffset: TimeInterval = 0
+    var transcript: [ChatMessage] {
+        guard !stagingRows.isEmpty else { return messages }
+        return Array((messages + stagingRows).suffix(limit))
+    }
     private var acknowledgedRead: Int64 = 0
     private var historyUnreadID: String?
 
@@ -635,6 +643,18 @@ final class ChatRuntime {
         let original = draft(for: id)
         guard !original.isEmpty, command.body == original.trimmingCharacters(in: .whitespacesAndNewlines)
         else { throw ChatFailure.stale }
+        var command = command
+        command.clientMessageId = command.clientMessageId.lowercased()
+        let localID = command.clientMessageId
+        guard !transcript.contains(where: { $0.mine && $0.clientMessageId == localID }) else { throw ChatFailure.stale }
+        let date = Date().addingTimeInterval(timelineClockOffset).ISO8601Format()
+        var echo = ChatJob(room: id, command: command).localMessage(in: current, date: date)
+        if let reply = command.replyToId {
+            let original = messages.first { $0.id == reply }
+            echo.replyTo = ChatReply(id: reply, available: original != nil,
+                                     excerpt: original?.body.map { String($0.prefix(64)) })
+        }
+        stagingRows.append(echo)
         let edit = UUID()
         let chain = staging[id]?.chain ?? UUID()
         let previous = staging[id]?.task
@@ -649,6 +669,7 @@ final class ChatRuntime {
                 try await enqueueText(command, in: current, consumeDraft: true, epoch: epoch)
             } catch {
                 guard staging[id]?.chain == chain, !retired else { return }
+                stagingRows.removeAll { $0.id == localID }
                 // Preserve both edits if local persistence fails while typing the next one.
                 let next = draft(for: id)
                 saveDraft(next.isEmpty ? original : original + "\n" + next, for: id)
@@ -671,6 +692,8 @@ final class ChatRuntime {
         mentionTarget = nil
         activeRoom = nil
         messages = []
+        stagingRows.removeAll()
+        timelineClockOffset = 0
         acknowledgedRead = 0
         historyUnreadID = nil
         pending = [:]
@@ -785,6 +808,11 @@ final class ChatRuntime {
         timelineRequest = request
         let snapshot = try await store().timeline(room, limit: limit)
         guard timelineRequest == request, activeRoom?.id == room.id else { return }
+        timelineClockOffset = snapshot.clockOffset
+        if !stagingRows.isEmpty {
+            let persisted = Set(snapshot.messages.filter(\.mine).compactMap(\.clientMessageId))
+            stagingRows.removeAll { persisted.contains($0.id) }
+        }
         if messages != snapshot.messages { messages = snapshot.messages }
         if pending != snapshot.pending { pending = snapshot.pending }
         imagePreviews = imagePreviews.filter { snapshot.previews[$0.key] != nil }

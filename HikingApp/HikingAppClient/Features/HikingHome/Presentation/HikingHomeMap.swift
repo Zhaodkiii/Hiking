@@ -8,6 +8,7 @@ struct HikingHomeMapLocation {
 
 struct HikingHomeMap: View {
     var search: HomeSearchSession? = nil
+    let preview: HomeBrowsePreview?
     let groups: [HomeExploreGroup]
     let launch: HomeMapLaunch
     let region: String
@@ -51,15 +52,25 @@ struct HikingHomeMap: View {
     private var items: [HikingPublishedRoute] {
         if let search { return search.visibleRoutes }
         if let liveGroup { return loaded ?? liveGroup.routes }
-        guard let selection, let route = groups.lazy.flatMap(\.routes).first(where: { $0.id == selection }) else { return [] }
-        return [route]
+        return preview?.group.routes ?? []
     }
+    private var mapPreview: HomeBrowsePreview? {
+        search == nil && liveGroup == nil ? preview : nil
+    }
+
+    private var mapRouteID: Binding<String?> {
+        if let search { return .constant(search.selected?.routes.first?.versionId) }
+        if let mapPreview { return .constant(mapPreview.route?.versionId) }
+        return $selectedID
+    }
+
     private var browse: HomeMapBrowse {
-        HomeMapBrowse(groups: search?.groups ?? groups, focus: search == nil ? (liveGroup?.id ?? selection) : nil, live: place != nil,
+        HomeMapBrowse(groups: search?.groups ?? groups, focus: liveGroup?.id ?? mapPreview?.focusID, live: place != nil,
                       satellite: satellite, location: target, reset: reset, select: enter,
-                      choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = nil },
+                      choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
-                      interrupt: { launch.interrupt() }, search: search)
+                      interrupt: { launch.interrupt() }, search: search, preview: mapPreview,
+                      focusRoute: { selection = $0 })
     }
 
     var body: some View {
@@ -171,8 +182,8 @@ struct HikingHomeMap: View {
 
     private var canvas: some View {
         HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
-                            destination: place, routes: items, areas: [], places: live.room?.places ?? [],
-                            now: Date(), selectedID: search.map { .constant($0.selected?.routes.first?.versionId) } ?? $selectedID,
+                            destination: place ?? mapPreview?.group.place, routes: items, areas: [], places: live.room?.places ?? [],
+                            now: Date(), selectedID: mapRouteID,
                             showCards: $showCards,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
