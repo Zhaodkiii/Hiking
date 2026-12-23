@@ -10,27 +10,45 @@ private final class HKPhotoAPI: HikingOSSFileAPI {
     var starts = 0
     var confirmations = 0
     var fresh = false
+    var verifying = false
+    var mismatched = false
+    var statusChecks = 0
+    private var manifest: HikingOSSUploadRequest?
+
+    private func reply(_ request: HikingOSSUploadRequest, _ state: String) -> HikingOSSUpload {
+        .init(uploadID: uploadID, fileID: fileID, state: state,
+              url: fresh ? URL(string: "https://mock.oss-cn-hangzhou.aliyuncs.com/put") : nil,
+              headers: ["Content-Type": request.mimeType, "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true",
+                        "Content-Length": String(request.sizeBytes), "Content-MD5": request.contentMD5 ?? ""], isNew: fresh,
+              clientFileUUID: mismatched ? UUID() : request.clientFileUUID, sizeBytes: request.sizeBytes, sha256: request.sha256)
+    }
 
     func start(_ request: HikingOSSUploadRequest) async throws -> HikingOSSUpload {
         starts += 1
+        manifest = request
         if request.purpose == "activity_track" {
             XCTAssertEqual(request.clientFileUUID, request.activityID)
             XCTAssertEqual(request.mimeType, "application/gzip")
             XCTAssertEqual(request.sha256.count, 64)
-            return .init(uploadID: uploadID, fileID: fileID, state: "ready", url: nil, headers: nil, isNew: false)
+            return reply(request, verifying ? "verifying" : "ready")
         }
         XCTAssertEqual(request.purpose, "activity_photo")
         XCTAssertEqual(request.mimeType, "image/jpeg")
         XCTAssertEqual(request.sha256.count, 64)
-        return .init(uploadID: uploadID, fileID: fileID, state: "pending",
-                     url: fresh ? URL(string: "https://mock.aliyuncs.com/put") : nil,
-                     headers: nil, isNew: fresh ? true : nil)
+        XCTAssertEqual(Data(base64Encoded: request.contentMD5 ?? "")?.count, 16)
+        return reply(request, "pending")
+    }
+
+    func status(_ uploadID: UUID) async throws -> HikingOSSUpload {
+        XCTAssertEqual(uploadID, self.uploadID)
+        statusChecks += 1
+        return reply(try XCTUnwrap(manifest), "ready")
     }
 
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload {
         XCTAssertEqual(uploadID, self.uploadID)
         confirmations += 1
-        return .init(uploadID: uploadID, fileID: fileID, state: "ready", url: nil, headers: nil)
+        return reply(try XCTUnwrap(manifest), "ready")
     }
 
 }
@@ -54,6 +72,26 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         XCTAssertEqual(fileID, api.fileID)
         XCTAssertEqual(api.starts, 1)
         XCTAssertEqual(api.confirmations, 0)
+    }
+
+    @MainActor func testVerifyingTrackOnlyPollsStatusAndRejectsMismatchedReceipt() async throws {
+        let api = HKPhotoAPI()
+        api.verifying = true
+        let files = HikingOSSFiles(api: api, sourceAccount: { 11 })
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let digest = String(repeating: "a", count: 64)
+        let result = try await files.uploadTrack(activityID: UUID(), owner: 11, file: file, size: 1024,
+                                                 sha256: digest, validate: {})
+        XCTAssertEqual(result, api.fileID)
+        XCTAssertEqual(api.statusChecks, 1)
+        XCTAssertEqual(api.confirmations, 0)
+        api.mismatched = true
+        do {
+            _ = try await files.uploadTrack(activityID: UUID(), owner: 11, file: file, size: 1024,
+                                            sha256: digest, validate: {})
+            XCTFail("A receipt for a different source must not be accepted")
+        } catch HikingOSSFileError.badResponse {}
+        XCTAssertEqual(api.statusChecks, 1)
     }
 
     @MainActor func testFreshSessionSkipsReceiptProbeAndKeepsInterruptedPhoto() async throws {
@@ -115,7 +153,8 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
             try reopened.rememberDigest($0, for: retry, owner: 11)
         }, validate: {})
         XCTAssertEqual(api.starts, 1)
-        XCTAssertEqual(api.confirmations, 1)
+        XCTAssertEqual(api.confirmations, 0)
+        XCTAssertEqual(api.statusChecks, 1)
         try reopened.acknowledgePhoto(retry, owner: 12, fileID: UUID())
         XCTAssertTrue(try reopened.isPending(retry, owner: 11))
         try reopened.acknowledgePhoto(retry, owner: 11, fileID: receipt)

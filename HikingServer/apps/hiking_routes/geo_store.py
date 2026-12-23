@@ -17,8 +17,8 @@ from .geometry import distance
 
 
 def _bucket():
-    from hiking_records.storage import bucket_for_upload
-    return bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+    from hiking_records.storage import worker_bucket
+    return worker_bucket(settings.ALIYUN_OSS_BUCKET)
 
 
 def route_profile(version):
@@ -104,12 +104,14 @@ def store(kind, geometry):
             if exc.status != 409 or exc.code not in ("FileAlreadyExists", "ObjectAlreadyExists"):
                 raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
             require_private_reuse(bucket, ref["key"])
-        try:
-            verified = _fetch(ref)
-        except oss2.exceptions.OssError as exc:
-            raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
-        if verified != raw:
-            raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
+            # Successful conditional PUTs are already CRC-checked by the OSS SDK.
+            # Only collisions require proving existing contents and private ACL.
+            try:
+                verified = _fetch(ref)
+            except oss2.exceptions.OssError as exc:
+                raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
+            if verified != raw:
+                raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
     _remember(ref, raw)
     return ref
 

@@ -798,15 +798,6 @@
         },
         "parameters": [
           {
-            "name": "X-IM-Media-Protocol",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
-          },
-          {
             "name": "room_id",
             "in": "path",
             "required": true,
@@ -1525,15 +1516,6 @@
         },
         "parameters": [
           {
-            "name": "X-IM-Media-Protocol",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
-          },
-          {
             "name": "room_id",
             "in": "path",
             "required": true,
@@ -1737,15 +1719,6 @@
         },
         "parameters": [
           {
-            "name": "X-IM-Media-Protocol",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
-          },
-          {
             "name": "media_id",
             "in": "path",
             "required": true,
@@ -1764,120 +1737,6 @@
             }
           }
         ]
-      }
-    },
-    "/api/v1/hiking/map-chat/media/{media_id}/complete/": {
-      "post": {
-        "operationId": "completeMedia",
-        "summary": "声明上传结束并触发校验",
-        "tags": [
-          "media"
-        ],
-        "responses": {
-          "200": {
-            "description": "成功或幂等重放",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Media"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "已受理，等待处理",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Media"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "错误，见业务码表",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "X-IM-Media-Protocol",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
-          },
-          {
-            "name": "media_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompleteMediaBody"
-              }
-            }
-          }
-        }
       }
     },
     "/api/v1/hiking/map-chat/media/{media_id}/access/": {
@@ -8287,6 +8146,112 @@
           }
         }
       }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/media-batch/": {
+      "post": {
+        "operationId": "allocateBatch",
+        "summary": "为本条消息一次申请有序私有直传凭证",
+        "tags": [
+          "rooms"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功或幂等重放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 9,
+                          "items": {
+                            "$ref": "#/components/schemas/Media"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 9,
+                    "items": {
+                      "$ref": "#/components/schemas/AllocateMediaBody"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9536,6 +9501,16 @@
                 ]
               }
             ]
+          },
+          "upload_generations": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 1,
+            "maxItems": 9,
+            "description": "与 media_ids 同序。直传完成后一次提交，返回待发布回执。"
           }
         },
         "additionalProperties": false,
@@ -11757,8 +11732,7 @@
           },
           "bytes": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 8388608
+            "minimum": 1
           },
           "width": {
             "type": "integer",
@@ -11787,6 +11761,10 @@
               "standard",
               "high"
             ]
+          },
+          "content_md5": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{22}==$"
           }
         },
         "additionalProperties": false,
@@ -11798,28 +11776,8 @@
           "height",
           "sha256",
           "source",
-          "quality"
-        ]
-      },
-      "CompleteMediaBody": {
-        "type": "object",
-        "properties": {
-          "checksum": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "upload_receipt": {
-            "type": "string"
-          },
-          "generation": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "checksum",
-          "generation"
+          "quality",
+          "content_md5"
         ]
       },
       "GetLinkBody": {

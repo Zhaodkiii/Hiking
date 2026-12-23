@@ -15,7 +15,7 @@ from backoffice.rbac import get_user_permission_codes
 from common.exceptions import APIError
 from hiking_records.models import HikingIdempotencyReceipt
 
-from .geometry import Track, distance
+from .geometry import Track
 from .geo_store import preview_geometry
 from .models import (
     CatalogState, Destination, DestinationAlias, DestinationBoundary, DestinationPublication,

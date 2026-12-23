@@ -22,7 +22,7 @@ def main():
     from map_chat.test_media_draft import MediaDraftTests
 
     call_command("migrate", run_syncdb=True, verbosity=0, interactive=False, stdout=sys.stderr)
-    with override_settings(ALLOWED_HOSTS=["testserver"], IM_REQUIRE_MEDIA_V2=False, IM_SENDER_PREVIEW=True):
+    with override_settings(ALLOWED_HOSTS=["testserver"], IM_SENDER_PREVIEW=True):
         case = MediaDraftTests()
         try:
             case.setUp()

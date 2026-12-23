@@ -42,6 +42,7 @@ final class HikingBackgroundPhotos: NSObject, URLSessionTaskDelegate {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
@@ -87,6 +88,12 @@ final class HikingBackgroundPhotos: NSObject, URLSessionTaskDelegate {
                   Int64(parts[0]) == owner, let id = UUID(uuidString: String(parts[1])),
                   validIDs.contains(id) else { task.cancel(); continue }
         }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+                                willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                                completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

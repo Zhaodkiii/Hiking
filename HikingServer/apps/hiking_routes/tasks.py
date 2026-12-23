@@ -26,11 +26,14 @@ def recover_publications():
     from django.utils import timezone
 
     from hiking_records.photo_assets import RUNNABLE, HikingPhotoAsset
-    from hiking_records.tasks import recover_pending_snapshots
+    from hiking_records.tasks import recover_activity_files, recover_pending_snapshots
 
     from .publication_jobs import EXECUTABLE, RoutePublicationJob
+    from .models import RouteFileOperation
     recover_pending_snapshots()
+    recover_activity_files()
     for model, states, task in (
+        (RouteFileOperation, ("pending",), execute_file_operation),
         (HikingPhotoAsset, RUNNABLE, prepare_photo),
         (RoutePublicationJob, EXECUTABLE, execute_publication),
     ):
@@ -54,3 +57,9 @@ def deliver_catalog_changes():
         from .catalog_operations import drain_deliveries
         return drain_deliveries(limit=100)
     return 0
+
+
+@shared_task(ignore_result=True)
+def execute_file_operation(pk):
+    from .file_operations import process
+    process(pk)

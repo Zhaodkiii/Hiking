@@ -202,7 +202,7 @@ class RelationshipTests(Base, TestCase):
             client_media_id=uuid4(),
             state="ready",
             byte_count=1,
-            thumb_key="hiking/im/rendered/private", ordinal=0, width=100, height=200,source="camera",
+            source_key="hiking/im/master/private.jpg", ordinal=0, width=100, height=200,source="camera",
             expires_at=image.expires_at,
         )
         self.assertFalse(link(self.b, media.uuid, "thumb")["available"])

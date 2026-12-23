@@ -205,7 +205,6 @@ final class AppLifecycleCoordinator: ObservableObject {
                     return
                 case .submitted, .skippedSameLaunchSubmission: break
                 }
-                await appBootstrapper.bootstrapAccountIfNeeded(accountID: session.accountID)
                 guard !Task.isCancelled else { return }
                 preparedAccountID = session.accountID
             }

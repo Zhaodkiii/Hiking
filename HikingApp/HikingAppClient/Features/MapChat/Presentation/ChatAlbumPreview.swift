@@ -231,7 +231,10 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
                 if button.tag == dragIndex { rail.bringSubviewToFront(button); button.center.x = location.x; button.alpha = 0.8; break }
             }
         case .ended:
-            if let dragIndex { session.move(from: dragIndex, to: min(session.selected.count - 1, slot)) }
+            if let dragIndex {
+                ChatPhotoTiming.mark("reorder", album?.config.timingID ?? "")
+                session.move(from: dragIndex, to: min(session.selected.count - 1, slot))
+            }
             dragIndex = nil
             sync()
         default: dragIndex = nil; sync()
@@ -283,6 +286,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
     }
 
     private func toggle() {
+        ChatPhotoTiming.mark("select", album?.config.timingID ?? "")
         if let i = session.index(current.id) {
             session.selected.remove(at: i)
             if selectedOnly || current.asset == nil || current.edited || current.unavailable {
@@ -299,6 +303,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
     }
 
     private func editCurrent() {
+        ChatPhotoTiming.mark("edit", album?.config.timingID ?? "")
         guard !changing, let album, !album.stopped else { return }
         changing = true
         edit.isEnabled = false
@@ -343,6 +348,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
 
     private func finish(_ send: Bool) {
         guard caption.markedTextRange == nil else { return }
+        if send && !appending && !session.selected.isEmpty { album?.recordSendTap() }
         session.caption = caption.text ?? ""
         cancel()
         dismiss(animated: true) { [weak album] in

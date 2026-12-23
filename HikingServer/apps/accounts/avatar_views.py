@@ -17,7 +17,7 @@ from common.http_cache import etag_matches
 from common.response import error_response, success_response
 
 from . import avatars as av
-from .models import AvatarAsset, AvatarProfile, AvatarReceipt
+from .models import AvatarAsset, AvatarEvent, AvatarProfile, AvatarReceipt
 from .tasks import verify_avatar
 
 
@@ -102,11 +102,18 @@ class AvatarView(APIView):
         except ValueError:
             raise av.Problem("INVALID_IDEMPOTENCY_KEY")
         match = request.headers.get("If-Match")
+        # "uploaded" is a transport hint, never authority to publish. An app
+        # recovering after a crash may not know the outcome of the previous PUT.
+        identity = body
+        if self.action == "complete":
+            if type(body.get("uploaded", False)) is not bool:
+                raise av.Problem("INVALID_ARGUMENT")
+            identity = {name: value for name, value in body.items() if name != "uploaded"}
         fingerprint = hashlib.sha256(
-            json.dumps([request.path, body, match], sort_keys=True).encode()
+            json.dumps([request.path, identity, match], sort_keys=True).encode()
         ).hexdigest()
         p = av.locked(user.pk)
-        receipt = AvatarReceipt.objects.filter(user=user, key=key).first()
+        receipt = AvatarReceipt.objects.select_related("asset").filter(user=user, key=key).first()
         if receipt:
             if receipt.fingerprint != fingerprint:
                 raise av.Problem("IDEMPOTENCY_CONFLICT", 409)
@@ -128,7 +135,7 @@ class AvatarView(APIView):
                 raise av.Problem("PRECONDITION_REQUIRED", 428)
             if not etag_matches(match, f'"{p.revision}"', strong=True, allow_star=False):
                 raise av.Problem("REVISION_CONFLICT", 412)
-            p = av.remove(user.pk, user)
+            av.remove_locked(p, user)
         elif self.action == "create":
             if not settings.AVATAR_UPLOAD_ENABLED or not av.eligible(p.user):
                 raise av.Problem("UPLOAD_DISABLED", 403)
@@ -153,7 +160,7 @@ class AvatarView(APIView):
                 md5=body["md5_base64"],
                 expires_at=now() + timedelta(minutes=30),
             )
-            av.transition(asset, "allocated", user)
+            AvatarEvent.objects.create(asset=asset, actor=user, state=asset.state)
             p.pending = asset
             av.advance(p)
             status = 201
@@ -173,14 +180,12 @@ class AvatarView(APIView):
                     raise av.Problem("ACCOUNT_UNAVAILABLE", 403)
                 if asset.expires_at <= now():
                     raise av.Problem("UPLOAD_EXPIRED", 410)
-                obj = av.head(asset)
                 if self.action == "renew":
-                    if not settings.AVATAR_UPLOAD_ENABLED or obj:
+                    if not settings.AVATAR_UPLOAD_ENABLED or av.head(asset):
                         raise av.Problem("CANNOT_RENEW", 409)
                 else:
-                    if not obj:
+                    if not body.get("uploaded") and not av.head(asset):
                         raise av.Problem("OBJECT_MISSING", 409)
-                    av.register(asset, "source", asset.byte_count)
                     av.transition(asset, "verifying", user)
                     transaction.on_commit(
                         lambda: verify_avatar.delay(str(pk)), robust=True

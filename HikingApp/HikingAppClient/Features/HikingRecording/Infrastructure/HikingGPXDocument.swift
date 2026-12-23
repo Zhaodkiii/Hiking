@@ -41,18 +41,15 @@ nonisolated struct HikingGPXDocument: Sendable {
     var markers: [HikingGPXPoint] = []
     var warnings = 0
     var processed = false
-    static let privateLimit = 64 * 1024 * 1024
 
     enum SourceError: LocalizedError {
-        case fileTooLarge, invalid, noTrack, tooManyPoints, privateSize, privatePoints, noData, unavailable
+        case invalid, noTrack, tooManyPoints, privatePoints, noData, unavailable
         case timeOrder, continuationCapacity, markerSize
         var errorDescription: String? {
             switch self {
-            case .fileTooLarge: "公开发布限 50 MiB。可在本机 GPX 文件中打开原件。"
             case .invalid: "GPX 格式或坐标无效，请使用 UTF-8 编码的 GPX 1.0 或 1.1。"
             case .noTrack: "GPX 内没有至少包含两个坐标的连续轨迹段。"
             case .tooManyPoints: "公开发布最多 500,000 个轨迹点。"
-            case .privateSize: "个人 GPX 文件大小上限为 64 MiB。"
             case .privatePoints: "个人 GPX 文件最多支持 500,000 个定位点和 10,000 个航点。"
             case .noData: "没有可导出的轨迹点或航点。"
             case .timeOrder: "同一轨迹段的时间出现倒序，请修正后续录，或仅设为参考路线。"
@@ -63,19 +60,12 @@ nonisolated struct HikingGPXDocument: Sendable {
         }
     }
 
-    static func readBytes(_ url: URL, limit: Int = privateLimit) throws -> Data {
+    static func readBytes(_ url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let error = limit == privateLimit ? SourceError.privateSize : .fileTooLarge
-        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit { throw error }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        var bytes = Data()
-        while let block = try file.read(upToCount: 256 * 1024), !block.isEmpty {
-            try Task.checkCancellation()
-            guard bytes.count + block.count <= limit else { throw error }
-            bytes.append(block)
-        }
+        try Task.checkCancellation()
+        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        try Task.checkCancellation()
         return bytes
     }
 

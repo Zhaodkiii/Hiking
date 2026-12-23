@@ -32,8 +32,6 @@ class UserRoutePreviewInput(PublicationSourceInput):
     snapshot_id = serializers.UUIDField(required=False)
     source_revision = serializers.IntegerField(min_value=1, max_value=2**31 - 1, required=False)
     replaces_preview_id = serializers.UUIDField(required=False)
-    # Small, sanitised route exports can skip the signed upload round trip.
-    inline_gpx = serializers.CharField(max_length=1048576, required=False, trim_whitespace=False, write_only=True)
     gpx_token = serializers.CharField(max_length=1024, required=False)
     include_gpx_waypoints = serializers.BooleanField(required=False)
     route_id = serializers.UUIDField(required=False)
@@ -44,12 +42,8 @@ class UserRoutePreviewInput(PublicationSourceInput):
     def validate(self, attrs):
         activity = "activity_id" in attrs
         sources = int("source_revision" in attrs) + int("snapshot_id" in attrs)
-        if sum(key in attrs for key in ("activity_id", "inline_gpx", "gpx_token")) != 1 or sources != int(activity):
+        if sum(key in attrs for key in ("activity_id", "gpx_token")) != 1 or sources != int(activity):
             raise serializers.ValidationError("SELECT_ONE_ROUTE_SOURCE")
-        if "inline_gpx" in attrs:
-            if len(attrs["inline_gpx"].encode("utf-8")) > 1048576 or attrs.get("include_gpx_waypoints"):
-                raise serializers.ValidationError("INVALID_INLINE_ROUTE")
-            attrs["include_gpx_waypoints"] = False
         if not activity and attrs.get("confirmed_unlocated_photo_ids"):
             raise serializers.ValidationError("INVALID_PREVIEW_INPUT")
         if "snapshot_id" in attrs:

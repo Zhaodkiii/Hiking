@@ -122,8 +122,11 @@ nonisolated final class ChatMediaRoundTripTests: XCTestCase {
             let upload = try XCTUnwrap(grant.upload)
             do { try await ChatMediaTransfer.put(upload, media: part, bytes: data) { _ in } }
             catch { throw ChatFailure.upload }
-            let _: ChatMedia = try await runtime.api.post("media/\(grant.id)/complete/",
-                body: ChatCompleteMediaBody(checksum: part.sha256, generation: grant.generation))
+            let packet = ChatSend(clientMessageId: UUID().uuidString.lowercased(), kind: "image",
+                mediaIds: [grant.id], uploadGenerations: [try XCTUnwrap(grant.generation)],
+                presenceSnapshot: ChatPresenceInput(identity: "unknown"), location: ChatLocationInput(state: "omitted"))
+            let receipt: ChatReceipt = try await runtime.api.post(path + "messages/", body: packet)
+            XCTAssertEqual(receipt.state, "published")
             print("CHAT_OSS uploaded=\(index + 1)")
         }
         let page: ChatHistory = try await runtime.api.get(path + "messages/")

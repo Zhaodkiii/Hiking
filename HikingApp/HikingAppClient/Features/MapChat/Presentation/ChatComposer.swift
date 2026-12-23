@@ -47,6 +47,7 @@ struct ChatComposer: View {
     @State private var albumPreparation = ChatAlbumPreparation()
     @State private var albumStore: ChatStore?
     @State private var showPin = false
+    @State private var albumTrace = ""
     @State private var albumDraft = ""
     @State private var albumEpoch = UUID()
     @State private var resumeKeyboard = false
@@ -390,6 +391,8 @@ struct ChatComposer: View {
 
     private func presentAlbum() {
         guard albumPreparation.task == nil, !busy, !hasImage, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
+        albumTrace = UUID().uuidString
+        ChatPhotoTiming.mark("plus", albumTrace)
         albumDraft = text
         albumEpoch = runtime.generation
         resumeKeyboard = focused
@@ -410,7 +413,7 @@ struct ChatComposer: View {
         ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
                         categories: categories, onSend: { _,_,_,_,_ in throw ChatFailure.stale },
                         onCancel: { showAlbum = false }, roomTitle: room.title,
-                        draftStore: albumStore, roomID: room.id, page: attachmentPage, initial: initialCategory,
+                        draftStore: albumStore, roomID: room.id, timingID: albumTrace, page: attachmentPage, initial: initialCategory,
                         handoff: prepareAlbum, restorePending: { picker in
                             albumPreparation.restore(picker, room: room, epoch: albumEpoch)
                         })
@@ -472,6 +475,7 @@ struct ChatComposer: View {
                 active.team?.membershipEpoch == currentRoom.team?.membershipEpoch && active.chatImageLimit > 0
         }
         guard showAlbum, !busy, valid() else { return }
+        ChatPhotoTiming.mark("handoff", picker.config.timingID, link: metadata.clientMessageId, n: picker.session.selected.count)
         let started = albumPreparation.start(picker, room: currentRoom, epoch: epoch, validate: valid) {
             photos, _, original, grouped, sources in
             guard valid() else { throw ChatFailure.stale }

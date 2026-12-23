@@ -27,7 +27,7 @@ class ActivityRevisionRulesTests(TestCase):
         return HikingUploadSession.objects.create(
             activity=self.activity, owner=self.owner, client_file_uuid=uuid4(), purpose=purpose,
             file=file, file_uuid=file.file_uuid, mime_type=mime_type, size_bytes=100, sha256="f" * 64,
-            bucket="fixture-oss", staging_key=f"uploads/{file.file_uuid}", final_key=f"private/{file.file_uuid}",
+            bucket="fixture-oss", final_key=f"private/{file.file_uuid}",
             processed_metadata=metadata,
         )
 

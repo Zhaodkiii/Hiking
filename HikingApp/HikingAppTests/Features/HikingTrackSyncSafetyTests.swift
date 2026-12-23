@@ -41,6 +41,7 @@ private final class TrackSyncFixture: HikingCloudRestoreAPI, HikingActivityWrite
 
     func revisionFileLinks(activityID: UUID, revision: Int64, fileIDs: [UUID]) async throws -> [HikingOSSDownloadLink] { [] }
     func start(_ request: HikingOSSUploadRequest) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
+    func status(_ uploadID: UUID) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
     func pendingSnapshot(activityID: UUID, snapshotID: UUID) async throws -> HikingPendingSnapshotReceipt {
         throw HikingActivitySyncAPIError(status: 404, businessCode: nil, currentRevision: nil)

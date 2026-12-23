@@ -87,7 +87,7 @@ class AvatarAdmin(ImmutableAdmin):
                 return "预览暂不可用"
         return "—"
 
-    @admin.action(description="下架当前头像并取消待审头像", permissions=["removal"])
+    @admin.action(description="下架当前头像并取消进行中的上传", permissions=["removal"])
     def take_down(self, request, queryset):
         if not (reason := self.reason_for(request)):
             return

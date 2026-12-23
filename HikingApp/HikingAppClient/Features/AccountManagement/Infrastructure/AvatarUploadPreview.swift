@@ -43,17 +43,20 @@ final class AvatarUploadPreview {
 
     func stage(_ draft: AvatarDraft, for owner: Scope, generation stamp: UUID) {
         guard HikingCacheConfiguration.uploadReuseEnabled, generation == stamp,
-              let id = draft.id.flatMap(UUID.init(uuidString:)), (1...2_097_152).contains(draft.data.count),
+              let id = draft.id.flatMap(UUID.init(uuidString:)), !draft.data.isEmpty,
               draft.created.addingTimeInterval(1800) > Date() else { return }
         pending = Pending(scope: owner, uploadID: id, data: draft.data, until: draft.created.addingTimeInterval(1800))
     }
 
-    /// Only compare paths for the two signed variants explicitly supplied by the owner's
+    /// Only compare signed paths and image transforms explicitly supplied by the owner's
     /// latest snapshot. A renewed signature is not a new image.
     private static func identity(_ raw: String?) -> String? {
         guard let raw, let url = URL(string: raw), url.scheme == "https", url.user == nil,
               url.password == nil, let host = url.host, url.port == nil || url.port == 443 else { return nil }
-        return host.lowercased() + url.path(percentEncoded: true)
+        let transforms = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .filter { $0.name.lowercased() == "x-oss-process" } ?? []
+        guard transforms.count <= 1 else { return nil }
+        return host.lowercased() + url.path(percentEncoded: true) + "?" + (transforms.first?.value ?? "")
     }
 
     func image(_ raw: String?, for owner: Scope) -> UIImage? {

@@ -76,8 +76,11 @@ def confirmation_hash(values, manifest, payload):
 
 @transaction.atomic
 def accept_snapshot(owner, values, key):
+    from .models import RouteFileOperation
     _lock_owner(owner)
     digest = fingerprint(key)
+    if RouteFileOperation.objects.filter(owner=owner, kind="publish", digest=digest).exists():
+        raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
     body = {k: str(v) if k.endswith("_id") else v for k, v in values.items()}
     if not body.get("confirmed_unlocated_photo_ids"):
         body.pop("confirmed_unlocated_photo_ids", None)

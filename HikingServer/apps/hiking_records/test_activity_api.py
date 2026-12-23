@@ -64,7 +64,6 @@ class HikingActivityHTTPTests(APITestCase):
             owner=self.owner, activity=activity, client_file_uuid=uuid4(), file_uuid=file_id,
             purpose=HikingUploadSession.Purpose.PHOTO, mime_type="image/jpeg",
             size_bytes=22, sha256=sha, bucket="activity-http-test",
-            staging_key=f"hiking/dev/uploads/{self.owner.pk}/{file_id}/source",
             final_key=key, file=managed_file,
         )
 

@@ -16,6 +16,10 @@ struct AccountAvatarEntry: View {
 
 private struct AvatarControls: View {
     @Environment(\.scenePhase) private var phase
+    private struct RefreshKey: Equatable {
+        let phase: ScenePhase
+        let pendingID: String?
+    }
     @State private var model: AvatarTransfer
     @State private var choice: PhotosPickerItem?
     @State private var library = false
@@ -152,7 +156,8 @@ private struct AvatarControls: View {
                 }
             }
         }
-        .task(id: phase) {
+        // A newly submitted avatar should leave the idle 45-second cadence immediately.
+        .task(id: RefreshKey(phase: phase, pendingID: model.state?.pending?.uploadId)) {
             guard phase == .active else { return }
             while !Task.isCancelled {
                 if model.progress == nil { await model.refresh() }
@@ -168,7 +173,7 @@ private struct CropInput: Identifiable {
     let id = UUID()
     let image: UIImage
     @concurrent static func decode(_ data: Data) async -> UIImage? {
-        guard data.count <= 25 * 1024 * 1024,
+        guard !data.isEmpty,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) == 1,
               let type = CGImageSourceGetType(source) as String?,

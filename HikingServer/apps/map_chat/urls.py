@@ -132,10 +132,10 @@ def dispatch_operation(op, request, body, **params):
         from .messages import handle
     elif op in {
         "mediaStatus",
+        "allocateBatch",
         "allocateMedia",
         "getLink",
         "batchLinks",
-        "completeMedia",
         "abortMedia",
         "renewMedia",
     }:
@@ -306,7 +306,7 @@ class Endpoint(APIView):
         if not definition:
             fail("METHOD_NOT_ALLOWED", 405)
         op = definition["operationId"]
-        if op in {"allocateMedia", "renewMedia", "completeMedia", "abortMedia", "getLink", "batchLinks"}:
+        if op in {"allocateBatch", "allocateMedia", "renewMedia", "abortMedia", "getLink", "batchLinks"}:
             self._media_started = monotonic()
             self._media_operation = op
         privacy_ops = {
@@ -344,6 +344,7 @@ class Endpoint(APIView):
             "avatarLinks",
             "send",
             "ticket",
+            "allocateBatch",
             "allocateMedia",
             "searchMessages",
             "contactProfile",

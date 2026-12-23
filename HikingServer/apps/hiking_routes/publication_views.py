@@ -10,13 +10,13 @@ from common.exceptions import APIError
 from common.response import success_response
 from hiking_records.views import PrivateJSONView
 
-from . import publication, publication_files
+from . import file_operations, publication, publication_files
 from . import publication_jobs as jobs
 from .models import (
     Route,
     RouteFavorite,
     RoutePublicationJob,
-    RoutePublicationRequest,
+    RouteFileOperation,
     UserRoutePreview,
 )
 from .publication_inputs import (
@@ -65,8 +65,18 @@ class RoutePreviews(PrivateJSONView):
     def post(self, request, preview_id=None):
         if preview_id is not None:
             raise APIError("METHOD_NOT_ALLOWED", status_code=405)
-        preview = publication.make_preview(request.user, validated(UserRoutePreviewInput, request.data))
-        return success_response(publication.preview_data(preview), status_code=201)
+        validated(UserRoutePreviewInput, request.data)
+        operation = file_operations.accept(request.user, "preview", _key(request), request.data)
+        return file_operations.response(operation)
+
+
+class FileOperationDetail(PrivateJSONView):
+    def get(self, request, kind, operation_id=None):
+        query = {"uuid": operation_id} if operation_id else {"digest": publication.fingerprint(_key(request))}
+        rows = RouteFileOperation.objects.select_related(
+            "preview__destination", "preview__source_revision__activity", "owner",
+        )
+        return file_operations.response(get_object_or_404(rows, owner=request.user, kind=kind, **query))
 
 
 def _job_page(rows, filters, owner_id, active):
@@ -106,11 +116,8 @@ class RoutePublications(PrivateJSONView):
         if preview.source_revision_id:
             job = jobs.accept(request.user, preview.uuid, key)
             return success_response(jobs.job_data(job), status_code=202 if job.state in jobs.EXECUTABLE else 200)
-        if RoutePublicationRequest.objects.filter(owner=request.user, key_digest=publication.fingerprint(key)).exists():
-            raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
-        data = publication.publish_gpx_preview(request.user, preview.uuid, key)
-        return success_response(data, status_code=201)
-
+        operation = file_operations.accept(request.user, "publish", key, request.data, preview=preview)
+        return file_operations.response(operation)
 
     def get(self, request):
         filters = validated(OwnedRouteInput, request.query_params)

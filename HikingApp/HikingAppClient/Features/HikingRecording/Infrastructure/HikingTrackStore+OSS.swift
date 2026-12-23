@@ -112,8 +112,6 @@ extension HikingTrackStore {
         if previous != nil { try writer.append("]}") }
         try writer.append("]}")
         try writer.finish()
-        let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 50 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "压缩后 50 MiB") }
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
         } else {
@@ -137,7 +135,6 @@ nonisolated private struct HikingExportPoint: Encodable {
 
 nonisolated private final class HikingGzipTrackWriter {
     private var stream: gzFile?
-    private var expanded = 0
 
     init(url: URL) throws {
         try Data().write(to: url, options: [.completeFileProtectionUntilFirstUserAuthentication])
@@ -152,8 +149,6 @@ nonisolated private final class HikingGzipTrackWriter {
     }
 
     func append(_ data: Data) throws {
-        expanded += data.count
-        guard expanded <= 160 * 1024 * 1024 else { throw HikingTrackCapacityError(limit: "解压后 160 MiB") }
         guard let stream else { throw HikingOSSFileError.unavailable }
         let written = data.withUnsafeBytes { gzwrite(stream, $0.baseAddress, UInt32($0.count)) }
         guard written == data.count else { throw HikingOSSFileError.unavailable }

@@ -214,7 +214,6 @@ extension HikingGPXFiles {
             $0.digest == entry.digest || (entry.workoutID != nil && $0.workoutID == entry.workoutID)
         }) { return false }
         guard pending.count < 20,
-              pending.reduce(source.bytes.count, { $0 + $1.bytes.count }) <= HikingGPXDocument.privateLimit,
               pending.reduce(summary.count - source.document.markers.count, { $0 + ($1.entry.summary?.count ?? 0) - $1.document.markers.count }) <= 500_000 else {
             throw HikingImportError.limit
         }

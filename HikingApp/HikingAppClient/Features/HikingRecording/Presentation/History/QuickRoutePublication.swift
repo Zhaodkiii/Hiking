@@ -80,7 +80,7 @@ nonisolated struct PublicRouteGeometry: Sendable {
             do {
                 if draft.submission == nil {
                     let result = try await api.publicationPreview(input: draft.input, destinationID: destination,
-                        activity: nil, published: nil, allowInline: true)
+                        activity: nil, published: nil)
                     guard result.waypoints.isEmpty, result.photos.isEmpty,
                           result.destinationId == UUID(uuidString: destination) else {
                         throw DestinationAPIError.http(422, "SCOPE_CHANGED")

@@ -46,7 +46,7 @@ enum AppAssembly {
             guard let store = ossConfigurationStore else {
                 throw SupportOSSConfigurationError.incompleteSTSResponse
             }
-            let config = try await store.configurationForUpload(using: backend.oss)
+            let config = try await store.configurationForDownload(using: backend.oss)
             return OSSCredentials(
                 accessKeyId: config.accessKeyId,
                 accessKeySecret: config.accessKeySecret,

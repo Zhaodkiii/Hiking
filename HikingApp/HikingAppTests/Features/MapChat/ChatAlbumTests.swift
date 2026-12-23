@@ -71,16 +71,18 @@ nonisolated final class ChatAlbumTests: XCTestCase {
         let image = picture(3000, 900)
         for original in [true, false] {
             let data = try await ChatAlbumMedia.encode(image, original: original)
-            XCTAssertLessThanOrEqual(data.count, 8 * 1024 * 1024)
+            XCTAssertFalse(data.isEmpty)
             let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
             XCTAssertEqual(CGImageSourceGetCount(source), 1)
             let metadata = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
             XCTAssertNil(metadata[kCGImagePropertyGPSDictionary])
             XCTAssertEqual(metadata[kCGImagePropertyPixelWidth] as? Int, original ? 3000 : 2048)
         }
-        XCTAssertTrue(ChatAlbumMedia.allowed(6000, 4000))
-        XCTAssertFalse(ChatAlbumMedia.allowed(6001, 4000))
-        XCTAssertFalse(ChatAlbumMedia.allowed(16385, 30))
+        let large = 32 * 1024 * 1024
+        let grant = ChatUpload(method: "PUT", url: "https://bucket.oss-cn-hangzhou.aliyuncs.com/media",
+            headers: ["Content-Type":"image/jpeg", "x-oss-object-acl":"private", "x-oss-forbid-overwrite":"true"],
+            expiresAt: Date().addingTimeInterval(120).ISO8601Format(), maxBytes: large)
+        XCTAssertNoThrow(try ChatMediaTransfer.request(grant, count: large))
     }
 
     @MainActor func testRevokedOrInvalidAssetNeverFallsBack() async {

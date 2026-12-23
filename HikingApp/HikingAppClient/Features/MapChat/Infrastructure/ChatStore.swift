@@ -365,7 +365,7 @@ actor ChatStore {
                   let version = image.version, image.ordinal == index,
                   let deadline = try? ChatWire.date(proof.readValidUntil),
                   let end = try? ChatWire.date(message.expiresAt),
-                  (1...8_388_608).contains(proof.byteCount) else { continue }
+                  proof.byteCount > 0 else { continue }
             let expiry = min(ChatWire.milliseconds(min(deadline, end)), now + 300_000)
             guard expiry > now else { continue }
             if existing.contains(where: { $0[0] == image.id && $0[1] == String(version) }) {
@@ -428,8 +428,14 @@ actor ChatStore {
             try db.reclaim()
             return nil
         }
-        let sizes = variant == "thumb" ? [320] : (variant == "display" ? [2048] : [16384, 4096, 2048])
-        let projected = try await ChatMediaTransfer.jpeg(data, sizes: sizes)
+        // The uploaded high-quality JPEG already has orientation baked in and metadata removed.
+        // Keep the exact bytes once the sender lease, attachment version and digest match.
+        let projected: Data
+        if variant == "high" {
+            projected = data
+        } else {
+            projected = try await ChatMediaTransfer.jpeg(data, edge: variant == "thumb" ? 320 : 2048)
+        }
         try Task.checkCancellation()
         try check(room)
         guard try path() == file else { throw ChatFailure.stale }

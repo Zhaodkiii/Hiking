@@ -139,7 +139,7 @@ extension ChatRuntime {
             guard let self, let draft else { return }
             do {
                 if draft.thumbnail == nil, let raw = input ?? draft.bytes {
-                    let thumb = try await ChatMediaTransfer.jpeg(raw, sizes: [480])
+                    let thumb = try await ChatMediaTransfer.jpeg(raw, edge: 480)
                     try Task.checkCancellation()
                     draft.thumbnail = thumb
                     draft.preview = UIImage(data: thumb)
@@ -150,7 +150,8 @@ extension ChatRuntime {
                     guard let size = UIImage(data: bytes)?.size else { throw ChatFailure.image }
                     let media = ChatAllocateMediaBody(clientMediaId: draft.id, mime: "image/jpeg",
                                                        bytes: bytes.count, sha256: ChatDatabase.fingerprint(bytes), source: source,
-                                                       width: Int(size.width), height: Int(size.height))
+                                                       width: Int(size.width), height: Int(size.height),
+                                                       contentMd5: HikingDirectUpload.contentMD5(bytes))
                     draft.record = ChatImageRecord(room: draft.room, selection: draft.id, media: media,
                                                    expires: Date().addingTimeInterval(900))
                     draft.bytes = bytes

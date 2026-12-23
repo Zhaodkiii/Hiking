@@ -60,25 +60,34 @@
 		0BF922500F505AAE75E4442E /* 嵩山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "嵩山-现场定位.gpx"; path = "../需求/即时通讯/测试/嵩山-现场定位.gpx"; sourceTree = "<group>"; };
 		0C38A98F1D7F1C9E5C943C24 /* 白云山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "白云山-现场定位.gpx"; path = "../需求/即时通讯/测试/白云山-现场定位.gpx"; sourceTree = "<group>"; };
 		0CA9494E2080695CF993CB61 /* 水上公园-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "水上公园-现场定位.gpx"; path = "../需求/即时通讯/测试/水上公园-现场定位.gpx"; sourceTree = "<group>"; };
+		0F686E969290DAF4B1E944AF /* 高冠峪-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "高冠峪-现场定位.gpx"; path = "../需求/即时通讯/测试/高冠峪-现场定位.gpx"; sourceTree = "<group>"; };
 		0FA8812DE67B9622900E8824 /* 养马岛-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "养马岛-现场定位.gpx"; path = "../需求/即时通讯/测试/养马岛-现场定位.gpx"; sourceTree = "<group>"; };
 		131F138940BD56587F80A6A1 /* 北京西山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "北京西山-现场定位.gpx"; path = "../需求/即时通讯/测试/北京西山-现场定位.gpx"; sourceTree = "<group>"; };
 		162C23F356AD6852D2190001 /* HikingLiveWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HikingLiveWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		185EF4EAA1B1002A3CC6E522 /* 谷山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "谷山-现场定位.gpx"; path = "../需求/即时通讯/测试/谷山-现场定位.gpx"; sourceTree = "<group>"; };
 		18689085BB33134C22718946 /* 啬园-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "啬园-现场定位.gpx"; path = "../需求/即时通讯/测试/啬园-现场定位.gpx"; sourceTree = "<group>"; };
+		1B4CC8DD0BBDCE302B6E72EE /* 磁山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "磁山-现场定位.gpx"; path = "../需求/即时通讯/测试/磁山-现场定位.gpx"; sourceTree = "<group>"; };
 		1B912FBC2515E05ED20EB343 /* 泉山森林公园-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "泉山森林公园-现场定位.gpx"; path = "../需求/即时通讯/测试/泉山森林公园-现场定位.gpx"; sourceTree = "<group>"; };
 		1E112C2BBCB9E466642B744E /* 大城山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大城山-现场定位.gpx"; path = "../需求/即时通讯/测试/大城山-现场定位.gpx"; sourceTree = "<group>"; };
 		1E8C91BD3A0C7177686E1E9E /* 牛王寨-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "牛王寨-现场定位.gpx"; path = "../需求/即时通讯/测试/牛王寨-现场定位.gpx"; sourceTree = "<group>"; };
 		2419070EE43894E872886802 /* 紫金山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "紫金山-现场定位.gpx"; path = "../需求/即时通讯/测试/紫金山-现场定位.gpx"; sourceTree = "<group>"; };
+		2422C6E84FE1CCE79C0C8E1B /* 曹山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "曹山-现场定位.gpx"; path = "../需求/即时通讯/测试/曹山-现场定位.gpx"; sourceTree = "<group>"; };
+		2C27E888E98ABC80AB3D8883 /* 伏羲山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "伏羲山-现场定位.gpx"; path = "../需求/即时通讯/测试/伏羲山-现场定位.gpx"; sourceTree = "<group>"; };
 		2D304C5D25AB665E15C16AD5 /* 佛慧山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "佛慧山-现场定位.gpx"; path = "../需求/即时通讯/测试/佛慧山-现场定位.gpx"; sourceTree = "<group>"; };
+		2DE17211E9DDC702C3D6ACC8 /* 始祖山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "始祖山-现场定位.gpx"; path = "../需求/即时通讯/测试/始祖山-现场定位.gpx"; sourceTree = "<group>"; };
 		2F7DA07253E8FEFD54BA0F4E /* 都江堰-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "都江堰-现场定位.gpx"; path = "../需求/即时通讯/测试/都江堰-现场定位.gpx"; sourceTree = "<group>"; };
 		3291ECBEDC3C468322DCF82E /* 千佛山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "千佛山-现场定位.gpx"; path = "../需求/即时通讯/测试/千佛山-现场定位.gpx"; sourceTree = "<group>"; };
 		346FD24D819D5DC779E032FA /* 牛首山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "牛首山-现场定位.gpx"; path = "../需求/即时通讯/测试/牛首山-现场定位.gpx"; sourceTree = "<group>"; };
 		3A429EC50FD8279EA834B2DD /* 昆嵛山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "昆嵛山-现场定位.gpx"; path = "../需求/即时通讯/测试/昆嵛山-现场定位.gpx"; sourceTree = "<group>"; };
+		3AEF0F9BFEA217AF62035F3A /* 汉王拔剑泉-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "汉王拔剑泉-现场定位.gpx"; path = "../需求/即时通讯/测试/汉王拔剑泉-现场定位.gpx"; sourceTree = "<group>"; };
 		3E8DC786806EF0B616CF4313 /* 凤凰山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "凤凰山-现场定位.gpx"; path = "../需求/即时通讯/测试/凤凰山-现场定位.gpx"; sourceTree = "<group>"; };
+		3F74B45E0B52A1C877C7DB0E /* 旗山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "旗山-现场定位.gpx"; path = "../需求/即时通讯/测试/旗山-现场定位.gpx"; sourceTree = "<group>"; };
 		3F9BA765EDDF15B9B48152A0 /* 佘山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "佘山-现场定位.gpx"; path = "../需求/即时通讯/测试/佘山-现场定位.gpx"; sourceTree = "<group>"; };
 		425DC56889CD1A44BAB6DA90 /* 世纪公园-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "世纪公园-现场定位.gpx"; path = "../需求/即时通讯/测试/世纪公园-现场定位.gpx"; sourceTree = "<group>"; };
+		472398C265B2D542D3CEAE27 /* 水濂山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "水濂山-现场定位.gpx"; path = "../需求/即时通讯/测试/水濂山-现场定位.gpx"; sourceTree = "<group>"; };
 		478CD33B18050A0BF44652FD /* 九峰山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "九峰山-现场定位.gpx"; path = "../需求/即时通讯/测试/九峰山-现场定位.gpx"; sourceTree = "<group>"; };
 		489275B4280261CB326ED5E3 /* 浮山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "浮山-现场定位.gpx"; path = "../需求/即时通讯/测试/浮山-现场定位.gpx"; sourceTree = "<group>"; };
+		49456349732E1A59D25055C2 /* 云勇森林公园-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "云勇森林公园-现场定位.gpx"; path = "../需求/即时通讯/测试/云勇森林公园-现场定位.gpx"; sourceTree = "<group>"; };
 		51D36D383D634F4F799FB7AF /* 金佛山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "金佛山-现场定位.gpx"; path = "../需求/即时通讯/测试/金佛山-现场定位.gpx"; sourceTree = "<group>"; };
 		52397B73A049E76F9B7ECE51 /* 银瓶山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "银瓶山-现场定位.gpx"; path = "../需求/即时通讯/测试/银瓶山-现场定位.gpx"; sourceTree = "<group>"; };
 		5343A81EE0AB134FF5A13ABC /* 清源山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "清源山-现场定位.gpx"; path = "../需求/即时通讯/测试/清源山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -88,17 +97,24 @@
 		5AA1ADD5343B7E94F59B3253 /* 盘山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "盘山-现场定位.gpx"; path = "../需求/即时通讯/测试/盘山-现场定位.gpx"; sourceTree = "<group>"; };
 		5B9A8D3E5C9112782131EFBA /* 西湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "西湖-现场定位.gpx"; path = "../需求/即时通讯/测试/西湖-现场定位.gpx"; sourceTree = "<group>"; };
 		5CF18081FCEC8758C81C043C /* 大熊山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大熊山-现场定位.gpx"; path = "../需求/即时通讯/测试/大熊山-现场定位.gpx"; sourceTree = "<group>"; };
+		5E85438BBCD4A8BB600C16E4 /* 南五台-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "南五台-现场定位.gpx"; path = "../需求/即时通讯/测试/南五台-现场定位.gpx"; sourceTree = "<group>"; };
+		610C594317CEAC1DE4DF9BB7 /* 王子山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "王子山-现场定位.gpx"; path = "../需求/即时通讯/测试/王子山-现场定位.gpx"; sourceTree = "<group>"; };
 		63BFF13F8F623DBE13D8BB4A /* 梧桐山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "梧桐山-现场定位.gpx"; path = "../需求/即时通讯/测试/梧桐山-现场定位.gpx"; sourceTree = "<group>"; };
+		6800A898AC9F43E86E9BAE5C /* 银屏山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "银屏山-现场定位.gpx"; path = "../需求/即时通讯/测试/银屏山-现场定位.gpx"; sourceTree = "<group>"; };
 		6942670A243FBA6B261A252E /* 南山公园-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "南山公园-现场定位.gpx"; path = "../需求/即时通讯/测试/南山公园-现场定位.gpx"; sourceTree = "<group>"; };
 		6A100A0C7601D7886BDF48E8 /* 淀山湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "淀山湖-现场定位.gpx"; path = "../需求/即时通讯/测试/淀山湖-现场定位.gpx"; sourceTree = "<group>"; };
 		6CFA5BEC3241A05E2A397402 /* 东湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "东湖-现场定位.gpx"; path = "../需求/即时通讯/测试/东湖-现场定位.gpx"; sourceTree = "<group>"; };
+		6E1B39793D5A36CCAAD32981 /* 青龙山慈云寺-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "青龙山慈云寺-现场定位.gpx"; path = "../需求/即时通讯/测试/青龙山慈云寺-现场定位.gpx"; sourceTree = "<group>"; };
 		6F1CBE6A293E984855E8A34C /* 江心屿-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "江心屿-现场定位.gpx"; path = "../需求/即时通讯/测试/江心屿-现场定位.gpx"; sourceTree = "<group>"; };
+		710BDA35CA8CC7BAA2BF4ACA /* 木兰山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "木兰山-现场定位.gpx"; path = "../需求/即时通讯/测试/木兰山-现场定位.gpx"; sourceTree = "<group>"; };
 		71A21F725F5E35B82C79589A /* 顺峰山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "顺峰山-现场定位.gpx"; path = "../需求/即时通讯/测试/顺峰山-现场定位.gpx"; sourceTree = "<group>"; };
 		72D5C5DB765D176D17AAF61D /* 四明山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "四明山-现场定位.gpx"; path = "../需求/即时通讯/测试/四明山-现场定位.gpx"; sourceTree = "<group>"; };
 		7387E300C455DA9EA3923360 /* 惠山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "惠山-现场定位.gpx"; path = "../需求/即时通讯/测试/惠山-现场定位.gpx"; sourceTree = "<group>"; };
 		7635F38053481D0DFE4C2CF3 /* 狼山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "狼山-现场定位.gpx"; path = "../需求/即时通讯/测试/狼山-现场定位.gpx"; sourceTree = "<group>"; };
+		77A71D67BDD9BBFECD1E1CE8 /* 太平峪-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "太平峪-现场定位.gpx"; path = "../需求/即时通讯/测试/太平峪-现场定位.gpx"; sourceTree = "<group>"; };
 		77FD8C2F85224671F9A790CE /* 芳茂山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "芳茂山-现场定位.gpx"; path = "../需求/即时通讯/测试/芳茂山-现场定位.gpx"; sourceTree = "<group>"; };
 		79012B639B40C9486487482C /* 岳麓山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "岳麓山-现场定位.gpx"; path = "../需求/即时通讯/测试/岳麓山-现场定位.gpx"; sourceTree = "<group>"; };
+		79FAA6EBE7DFD8C719E0A9E3 /* 福道-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "福道-现场定位.gpx"; path = "../需求/即时通讯/测试/福道-现场定位.gpx"; sourceTree = "<group>"; };
 		79FE559A2762B22D2A8BC6CF /* 大蜀山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大蜀山-现场定位.gpx"; path = "../需求/即时通讯/测试/大蜀山-现场定位.gpx"; sourceTree = "<group>"; };
 		7AE6B680CAB4D76AC359DCAA /* 小珠山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "小珠山-现场定位.gpx"; path = "../需求/即时通讯/测试/小珠山-现场定位.gpx"; sourceTree = "<group>"; };
 		7C175263E0C2FDEFB2D2BD97 /* 黄旗山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "黄旗山-现场定位.gpx"; path = "../需求/即时通讯/测试/黄旗山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -110,6 +126,7 @@
 		89F768636CEBA65B6E294FAB /* 青城山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "青城山-现场定位.gpx"; path = "../需求/即时通讯/测试/青城山-现场定位.gpx"; sourceTree = "<group>"; };
 		8C5454A0C366F01B51C37BD9 /* 信号山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "信号山-现场定位.gpx"; path = "../需求/即时通讯/测试/信号山-现场定位.gpx"; sourceTree = "<group>"; };
 		8EEF1C99E8CFFB4C949ACECB /* 云龙山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "云龙山-现场定位.gpx"; path = "../需求/即时通讯/测试/云龙山-现场定位.gpx"; sourceTree = "<group>"; };
+		913919584C64154B8F8C531F /* 东钱湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "东钱湖-现场定位.gpx"; path = "../需求/即时通讯/测试/东钱湖-现场定位.gpx"; sourceTree = "<group>"; };
 		92E17AE54A83DF75F4126706 /* 幕府山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "幕府山-现场定位.gpx"; path = "../需求/即时通讯/测试/幕府山-现场定位.gpx"; sourceTree = "<group>"; };
 		93E276655CBD3F7284565F33 /* 八达岭-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "八达岭-现场定位.gpx"; path = "../需求/即时通讯/测试/八达岭-现场定位.gpx"; sourceTree = "<group>"; };
 		95639678BF58DBB6AA6229BF /* 雨崩村-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "雨崩村-现场定位.gpx"; path = "../需求/即时通讯/测试/雨崩村-现场定位.gpx"; sourceTree = "<group>"; };
@@ -120,12 +137,14 @@
 		A1OSS0132FFB252D00137E68 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		A1TEST012FFB401000137E68 /* HikingAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HikingAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1TEST0C2FFB401000137E68 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/iPhoneOS.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
+		A249A65CDA2F47A9BAF4DED4 /* 翠华山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "翠华山-现场定位.gpx"; path = "../需求/即时通讯/测试/翠华山-现场定位.gpx"; sourceTree = "<group>"; };
 		A3ED3522F68D4448AF32958B /* 马鞍山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "马鞍山-现场定位.gpx"; path = "../需求/即时通讯/测试/马鞍山-现场定位.gpx"; sourceTree = "<group>"; };
 		ACD7D00103B1087716B32122 /* 蟒山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "蟒山-现场定位.gpx"; path = "../需求/即时通讯/测试/蟒山-现场定位.gpx"; sourceTree = "<group>"; };
 		AD3AB8FA75F988B3C28A44C0 /* 西岭雪山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "西岭雪山-现场定位.gpx"; path = "../需求/即时通讯/测试/西岭雪山-现场定位.gpx"; sourceTree = "<group>"; };
 		ADFBA3E81A9B5B5F4BF0C68A /* 冶父山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "冶父山-现场定位.gpx"; path = "../需求/即时通讯/测试/冶父山-现场定位.gpx"; sourceTree = "<group>"; };
 		B08D6BD155DB027754E48104 /* 老山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "老山-现场定位.gpx"; path = "../需求/即时通讯/测试/老山-现场定位.gpx"; sourceTree = "<group>"; };
 		B2DCA3CA11679073E13AA3A5 /* 横山寺-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "横山寺-现场定位.gpx"; path = "../需求/即时通讯/测试/横山寺-现场定位.gpx"; sourceTree = "<group>"; };
+		B43D93A8EB3902EAFDD29AEC /* 军嶂山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "军嶂山-现场定位.gpx"; path = "../需求/即时通讯/测试/军嶂山-现场定位.gpx"; sourceTree = "<group>"; };
 		B75C7F239682DFB81A08195E /* 青龙山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "青龙山-现场定位.gpx"; path = "../需求/即时通讯/测试/青龙山-现场定位.gpx"; sourceTree = "<group>"; };
 		B7D5A39FE26ADBB6FE0430DA /* 大罗山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大罗山-现场定位.gpx"; path = "../需求/即时通讯/测试/大罗山-现场定位.gpx"; sourceTree = "<group>"; };
 		B9CAB00B05570A267A1C7A0A /* 鼋头渚-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "鼋头渚-现场定位.gpx"; path = "../需求/即时通讯/测试/鼋头渚-现场定位.gpx"; sourceTree = "<group>"; };
@@ -136,8 +155,10 @@
 		C11F07012FFB401000137E68 /* ChatPhotoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChatPhotoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C2F0C54D6F14F236789E4F1E /* 洋湖湿地-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "洋湖湿地-现场定位.gpx"; path = "../需求/即时通讯/测试/洋湖湿地-现场定位.gpx"; sourceTree = "<group>"; };
 		C43D702505749312854BFE6C /* 崂山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "崂山-现场定位.gpx"; path = "../需求/即时通讯/测试/崂山-现场定位.gpx"; sourceTree = "<group>"; };
+		C60E6D60AE044916FC6C2AE1 /* 黑麋峰-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "黑麋峰-现场定位.gpx"; path = "../需求/即时通讯/测试/黑麋峰-现场定位.gpx"; sourceTree = "<group>"; };
 		CF332BD12BAF24C05492EB3A /* 茅山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "茅山-现场定位.gpx"; path = "../需求/即时通讯/测试/茅山-现场定位.gpx"; sourceTree = "<group>"; };
 		CFA87E9611216EE0D1D98AF9 /* 火炉山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "火炉山-现场定位.gpx"; path = "../需求/即时通讯/测试/火炉山-现场定位.gpx"; sourceTree = "<group>"; };
+		D47564690B8B7BDE1B433CD7 /* 塔山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "塔山-现场定位.gpx"; path = "../需求/即时通讯/测试/塔山-现场定位.gpx"; sourceTree = "<group>"; };
 		D9246AED3F2F43BEADA482FB /* 仁和集镇-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "仁和集镇-现场定位.gpx"; path = "../需求/即时通讯/测试/仁和集镇-现场定位.gpx"; sourceTree = "<group>"; };
 		DA28B8836D600882D84A5912 /* 铁山坪-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "铁山坪-现场定位.gpx"; path = "../需求/即时通讯/测试/铁山坪-现场定位.gpx"; sourceTree = "<group>"; };
 		DD78ADFA5F4C01611630F91F /* 天目山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "天目山-现场定位.gpx"; path = "../需求/即时通讯/测试/天目山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -153,6 +174,7 @@
 		EC565AE630B1515B6E193720 /* 紫帽山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "紫帽山-现场定位.gpx"; path = "../需求/即时通讯/测试/紫帽山-现场定位.gpx"; sourceTree = "<group>"; };
 		EDE0103EB1A61889A9EA8917 /* 骊山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "骊山-现场定位.gpx"; path = "../需求/即时通讯/测试/骊山-现场定位.gpx"; sourceTree = "<group>"; };
 		F1297D8D57F81AA53D113076 /* 大明湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大明湖-现场定位.gpx"; path = "../需求/即时通讯/测试/大明湖-现场定位.gpx"; sourceTree = "<group>"; };
+		F1760ACABBD95990C441B811 /* 丹景山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "丹景山-现场定位.gpx"; path = "../需求/即时通讯/测试/丹景山-现场定位.gpx"; sourceTree = "<group>"; };
 		F177A440F7B14A7C5DD916AE /* 湘湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "湘湖-现场定位.gpx"; path = "../需求/即时通讯/测试/湘湖-现场定位.gpx"; sourceTree = "<group>"; };
 		F30AFC0FDC704E52E4F0C53D /* 军山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "军山-现场定位.gpx"; path = "../需求/即时通讯/测试/军山-现场定位.gpx"; sourceTree = "<group>"; };
 		FFE03A467C9C93F8F2D7DC95 /* 百花山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "百花山-现场定位.gpx"; path = "../需求/即时通讯/测试/百花山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -258,6 +280,28 @@
 				7C175263E0C2FDEFB2D2BD97 /* 黄旗山-现场定位.gpx */,
 				5973F03F8FD11A00C8CCFD5B /* 唐山青龙山-现场定位.gpx */,
 				0349DFF537427057F9BFA54E /* 塘朗山-现场定位.gpx */,
+				3F74B45E0B52A1C877C7DB0E /* 旗山-现场定位.gpx */,
+				6E1B39793D5A36CCAAD32981 /* 青龙山慈云寺-现场定位.gpx */,
+				6800A898AC9F43E86E9BAE5C /* 银屏山-现场定位.gpx */,
+				610C594317CEAC1DE4DF9BB7 /* 王子山-现场定位.gpx */,
+				2DE17211E9DDC702C3D6ACC8 /* 始祖山-现场定位.gpx */,
+				913919584C64154B8F8C531F /* 东钱湖-现场定位.gpx */,
+				C60E6D60AE044916FC6C2AE1 /* 黑麋峰-现场定位.gpx */,
+				3AEF0F9BFEA217AF62035F3A /* 汉王拔剑泉-现场定位.gpx */,
+				0F686E969290DAF4B1E944AF /* 高冠峪-现场定位.gpx */,
+				710BDA35CA8CC7BAA2BF4ACA /* 木兰山-现场定位.gpx */,
+				F1760ACABBD95990C441B811 /* 丹景山-现场定位.gpx */,
+				77A71D67BDD9BBFECD1E1CE8 /* 太平峪-现场定位.gpx */,
+				5E85438BBCD4A8BB600C16E4 /* 南五台-现场定位.gpx */,
+				2422C6E84FE1CCE79C0C8E1B /* 曹山-现场定位.gpx */,
+				79FAA6EBE7DFD8C719E0A9E3 /* 福道-现场定位.gpx */,
+				49456349732E1A59D25055C2 /* 云勇森林公园-现场定位.gpx */,
+				A249A65CDA2F47A9BAF4DED4 /* 翠华山-现场定位.gpx */,
+				2C27E888E98ABC80AB3D8883 /* 伏羲山-现场定位.gpx */,
+				D47564690B8B7BDE1B433CD7 /* 塔山-现场定位.gpx */,
+				B43D93A8EB3902EAFDD29AEC /* 军嶂山-现场定位.gpx */,
+				1B4CC8DD0BBDCE302B6E72EE /* 磁山-现场定位.gpx */,
+				472398C265B2D542D3CEAE27 /* 水濂山-现场定位.gpx */,
 				52397B73A049E76F9B7ECE51 /* 银瓶山-现场定位.gpx */,
 				131F138940BD56587F80A6A1 /* 北京西山-现场定位.gpx */,
 				6CFA5BEC3241A05E2A397402 /* 东湖-现场定位.gpx */,

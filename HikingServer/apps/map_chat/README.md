@@ -17,7 +17,7 @@ HK-18K V1.3 保持已执行的初始迁移不变。新增 hiking_routes 0017、m
 
 - 聊天室绑定地点和计划，位置引用边界和线路版本，均使用 PROTECT。账号注销走原有软停用流程，在清理关联数据时先撤回本人消息、撤销共享、释放未决额度、匿名化作者。不要直接删除组织者或计划。
 - 好友由 HikingFollow 双向边派生，普通回复发布后独立解锁对话。私信已用与预占总量受数据库约束。回执增加 result，用于有限操作的非敏感确认。媒体和消息每次按当前权限重新取状态，治理操作重放重新鉴权。后台受理人和处罚操作人沿用内部数字标识。
-- 缩略图与展示图直接使用专属 OSS 对象键。聊天文件不会通过通用文件注册接口入库，预留的 ManagedFile 外键可空。普通 STS 必须继续拒绝 `hiking/*`。部署前需要验证实际桶权限。
+- 每个附件仅记录一份私有主图。缩略图、展示图和高清图签发独立的 OSS 处理参数，普通 STS 拒绝访问 IM 路径。
 
 ### HK-18K 账号同步
 
@@ -92,9 +92,9 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 
 ## 上传、运维和回退
 
-1. 设置原有 ALIYUN_OSS_BUCKET、ALIYUN_OSS_ENDPOINT、ALIYUN_OSS_REGION 和服务端凭据。保持私有桶、HTTPS，使用 V4 受限 PUT，有效期至多 300 秒。只接受 JPEG 或 PNG，最大 8 MiB。签发时不用业务 JWT 请求 OSS。
-2. 明确点击发送后申请暂存凭证，PUT 后必须调用 complete，等待状态为 ready 再提交有序媒体数组。源文件不能签发读链接。
-3. 配置桶生命周期清除 staging/ 的迟到写入和旧版本，前缀为 `hiking/im/staging/`，最长 1 天。对 `hiking/im/rendered/` 设置 31 天兜底，包含非当前版本。若已启用版本控制，核实删除标记和历史版本清理。发生上传失败特别是第二份衍生图失败时会尝试删除已发 PUT 的对象，断电、删除重试失败与迟到写入仍需桶策略补偿。
+1. 设置 ALIYUN_OSS_BUCKET、ALIYUN_OSS_ENDPOINT、ALIYUN_OSS_REGION 和服务端凭据。私有桶仅接受指定路径的 HTTPS PUT，有效期至多 300 秒。固定内容类型、实际长度、Content-MD5、私有 ACL 及禁止覆盖。
+2. 确认发送后，一张图请求 media/，多张请求 media-batch/。PUT 成功后直接提交 messages/，传有序的 media_ids 和 upload_generations。202 代表已受理，WebSocket 通知后读取最终回执。只有上传结果不确定时才通过 renew/ 对账。
+3. 存储前缀为 hiking/im/master/。工作进程只读取 image/info，读链接只签发固定处理参数。定期核查过期记录、删除失败和迟到写入。启用桶版本控制时另外配置非当前版本清理。
 4. 检查 Beat 的 im-scheduled 和 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
 5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、真机弱网和长时续航仍需独立验收。
 
@@ -119,9 +119,9 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 
 ## HK-18L 图片、协作与私有任务
 
-- 应用 `0010_album_team_private` 后运行 `python manage.py check_im_schema`。检查包含图片外键、顺序唯一性、私有任务和队伍索引。运行版本必须与 iOS V1.4.1 同步。原单图媒体协议不再生效。
-- 客户端携带 `X-IM-Media-Protocol: 2`。配置 `IM_REQUIRE_MEDIA_V2=1` 可在新请求入口检查协议头。即使关闭头检查，上传源文件仍必须经过摘要校验、像素与格式检查和安全重编码。每个账号最多 8 个处理中对象、18 个未绑定对象、144 MiB。
-- 已上传不等于就绪。请求用 `media_ids` 传入 1–9 个 UUID，图组同时提交 `presentation`。未就绪返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED，已绑定返回 409 MEDIA_BOUND。取消和发送共用媒体行锁。接收端折叠媒体由明确点击后单独经上下文和读授权获取。
+- 应用迁移至 map_chat.0013 后运行 python manage.py check_im_schema。客户端和服务端同步发布。
+- 同一账号同时最多 9 个处理中对象、18 个未绑定对象。每次 1–9 张，按文件 ID 保序，按客户端消息 ID 去重。私信陌生人配额仍在绑定时预占，失败时释放。
+- 提交过期附件返回 410 MEDIA_EXPIRED，已绑定返回 409 MEDIA_BOUND。取消和发布共用行锁。接收端折叠媒体需点击并获得读授权。
 - 定时正文由 Django 应用密钥派生的独立用途密钥封装。轮换时务必保留旧密钥在 SECRET_KEY_FALLBACKS 直至任务不再依赖。集合点坐标由 IM_PIN_KEY 单独保护。禁止把配置、正文、相簿标识、坐标或私有签名写入联调日志。
 - 详见 [服务端交付核验](../../../需求/即时通讯/18L-聊天交互与队伍协作/服务端交付核验.md)。
 

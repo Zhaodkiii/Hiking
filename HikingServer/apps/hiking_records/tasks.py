@@ -41,3 +41,16 @@ def audit_stale_uploads():
     if count:
         logging.getLogger(__name__).warning("unconfirmed_uploads_over_24h=%s", count)
     return count
+
+
+@shared_task(ignore_result=True)
+def verify_activity_file(pk):
+    from .services import verify_pending
+    verify_pending(pk)
+
+
+def recover_activity_files():
+    from .models import HikingUploadSession
+    rows = HikingUploadSession.objects.filter(file__isnull=True, verification_due__lte=timezone.now())
+    for pk in rows.order_by("verification_due").values_list("pk", flat=True)[:100]:
+        verify_activity_file.delay(pk)

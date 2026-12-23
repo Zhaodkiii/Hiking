@@ -2,16 +2,6 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class OSSCredentialsBucketNameDecodeTests: XCTestCase {
-    @MainActor func testHK31GenericUploadOverridesPublicBucketDefaults() {
-        let request = OSSClientWrapper.privateUploadRequest(
-            bucket: "fixture", key: "test/object", data: Data([1, 2]), mime: "image/jpeg"
-        )
-        XCTAssertEqual(request.objectMeta["x-oss-object-acl"] as? String, "private")
-        XCTAssertEqual(request.cacheControl, "private, no-store")
-        XCTAssertEqual(request.contentType, "image/jpeg")
-        XCTAssertEqual(request.uploadingData, Data([1, 2]))
-    }
-
     /// 与生产路径一致：全局 `convertFromSnakeCase`。
     private let decoder = JSONDecoder.supportDefault
 

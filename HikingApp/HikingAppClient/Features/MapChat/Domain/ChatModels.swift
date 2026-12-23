@@ -177,6 +177,7 @@ nonisolated struct ChatSend: Codable, Hashable, Sendable, Identifiable {
     var entryKind: String? = nil
     var body: String? = nil
     var mediaIds: [String]? = nil
+    var uploadGenerations: [Int]? = nil
     var mediaId: String? {
         get { mediaIds?.first }
         set { mediaIds = newValue.map { [$0] } }
@@ -585,12 +586,7 @@ nonisolated struct ChatAllocateMediaBody: Codable, Hashable, Sendable {
     var width: Int? = nil
     var height: Int? = nil
     var quality = "standard"
-}
-
-nonisolated struct ChatCompleteMediaBody: Codable, Hashable, Sendable {
-    var checksum: String
-    var generation: Int? = nil
-    var uploadReceipt: String? = nil
+    var contentMd5: String? = nil
 }
 
 nonisolated struct ChatGetLinkBody: Codable, Hashable, Sendable {

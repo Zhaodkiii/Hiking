@@ -2,7 +2,13 @@ import Foundation
 
 extension ChatRoom {
     var canScheduleText: Bool {
-        chatAllowsSend && limits?.canSchedule != false && (type == "team" || (type == "direct" && (peer?.isMutual == true || peer?.hasDialogue == true)))
+        guard chatAllowsSend else { return false }
+        guard limits?.canSchedule != false else { return false }
+
+        if type == "team" { return true }
+        guard type == "direct", let peer else { return false }
+        if peer.isMutual == true { return true }
+        return peer.hasDialogue == true
     }
 }
 

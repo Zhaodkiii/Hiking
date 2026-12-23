@@ -8,8 +8,10 @@ nonisolated struct HikingOSSUploadRequest: Encodable, Sendable {
     let mimeType: String
     let sizeBytes: Int
     let sha256: String
+    var contentMD5: String?
 
     enum CodingKeys: String, CodingKey {
+        case contentMD5 = "content_md5"
         case activityID = "activity_id"
         case clientFileUUID = "client_file_uuid"
         case purpose
@@ -26,12 +28,20 @@ nonisolated struct HikingOSSUpload: Decodable, Sendable {
     let url: URL?
     let headers: [String: String]?
     var isNew: Bool?
+    var retryAfter: Int?
+    var clientFileUUID: UUID?
+    var sizeBytes: Int?
+    var sha256: String?
 
     enum CodingKeys: String, CodingKey {
         case uploadID = "upload_id"
         case fileID = "file_id"
         case state, url, headers
         case isNew = "is_new"
+        case retryAfter = "retry_after_s"
+        case clientFileUUID = "client_file_uuid"
+        case sizeBytes = "size_bytes"
+        case sha256
     }
 }
 
@@ -51,6 +61,7 @@ nonisolated struct HikingOSSDownloadLink: Decodable, Sendable {
 protocol HikingOSSFileAPI {
     func start(_ request: HikingOSSUploadRequest) async throws -> HikingOSSUpload
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload
+    func status(_ uploadID: UUID) async throws -> HikingOSSUpload
 }
 
 nonisolated enum HikingOSSFileError: LocalizedError {
@@ -92,7 +103,7 @@ final class HikingOSSFiles {
 
     private let api: any HikingOSSFileAPI
     private let sourceAccount: () async throws -> Int64
-    private let transferSession: URLSession
+    private let transferSession: URLSession?
     private let backgroundPhotos: Bool
 
     init(
@@ -103,7 +114,7 @@ final class HikingOSSFiles {
         self.api = api
         self.sourceAccount = sourceAccount
         self.backgroundPhotos = transferSession == nil && api is HikingOSSBackend
-        self.transferSession = transferSession ?? Self.makeTransferSession()
+        self.transferSession = transferSession
     }
 
     static func makeTransferSession() -> URLSession {
@@ -136,10 +147,10 @@ final class HikingOSSFiles {
 
     @concurrent private static func photoRequest(_ transfer: HikingPhotoTransfer, activityID: UUID) async throws -> HikingOSSUploadRequest {
         let source = try HikingTrackStore.backupPhoto(transfer.id, url: transfer.file)
-        let (size, hash) = try digest(transfer.file)
-        guard size > 0, size <= 15 * 1024 * 1024 else { throw HikingOSSFileError.unsupportedPhoto }
+        let (size, hash, md5) = try inspect(transfer.file, withMD5: true)
+        guard size > 0 else { throw HikingOSSFileError.unsupportedPhoto }
         return .init(activityID: activityID, clientFileUUID: transfer.id, purpose: source.purpose,
-                     mimeType: source.mimeType, sizeBytes: size, sha256: hash)
+                     mimeType: source.mimeType, sizeBytes: size, sha256: hash, contentMD5: md5)
     }
 
     private func uploadFile(_ request: HikingOSSUploadRequest, from local: URL, owner: Int64,
@@ -149,37 +160,71 @@ final class HikingOSSFiles {
         let upload = try await api.start(request)
         try await requireAccount(owner)
         try validate()
-        if upload.state != "ready" {
-            guard upload.state == "pending" else { throw HikingOSSFileError.badResponse }
-            // A resumed PUT may already have reached OSS when the app lost its receipt.
-            var recovered: HikingOSSUpload?
-            if upload.isNew != true {
-                do {
-                    recovered = try await api.complete(upload.uploadID)
-                } catch HikingOSSFileError.objectNotUploaded, HikingOSSFileError.invalidStagingObject {
-                    recovered = nil
+        func check(_ result: HikingOSSUpload) throws {
+            guard result.uploadID == upload.uploadID, result.fileID == upload.fileID,
+                  result.clientFileUUID == request.clientFileUUID, result.sizeBytes == request.sizeBytes,
+                  result.sha256 == request.sha256 else { throw HikingOSSFileError.badResponse }
+        }
+        try check(upload)
+        if upload.state == "ready" { return upload.fileID }
+        guard ["pending", "verifying"].contains(upload.state) else { throw HikingOSSFileError.badResponse }
+        var result = upload
+        // Lost the previous PUT response? Ask the verifier before sending any bytes.
+        if upload.state == "pending", upload.isNew != true {
+            do {
+                result = try await api.status(upload.uploadID)
+                try check(result)
+                if result.state == "pending" {
+                    try await requireAccount(owner)
+                    try validate()
+                    result = try await api.complete(upload.uploadID)
                 }
+                try check(result)
+            } catch HikingOSSFileError.objectNotUploaded {
+                result = upload
             }
-            let result: HikingOSSUpload
-            if let recovered {
-                result = recovered
-            } else {
-                try await requireAccount(owner)
-                try validate()
+        }
+        var didPut = false
+        for attempt in 0...7 {
+            try await requireAccount(owner)
+            try validate()
+            try check(result)
+            switch result.state {
+            case "ready": return result.fileID
+            case "pending":
+                guard !didPut else { throw HikingOSSFileError.objectNotUploaded }
+                guard upload.url != nil else { throw HikingOSSFileError.retryAfter(1) }
                 if photoWiFiOnly == nil {
-                    try Self.verify(local, size: request.sizeBytes, sha256: request.sha256)
+                    try await Self.validateTrack(local, size: request.sizeBytes, sha256: request.sha256)
+                    try await requireAccount(owner)
+                    try validate()
                 }
-                try await put(local, upload: upload, owner: owner, id: request.clientFileUUID, photoWiFiOnly: photoWiFiOnly)
+                do {
+                    try await put(local, upload: upload, manifest: request, owner: owner, photoWiFiOnly: photoWiFiOnly)
+                } catch HikingOSSFileError.ossStatus(409) {
+                    // A prior task may have completed concurrently. Only the verified receipt can settle it.
+                }
+                didPut = true
                 try await requireAccount(owner)
                 try validate()
                 result = try await api.complete(upload.uploadID)
+            case "verifying":
+                // Re-enter via start/status after a timeout. Never re-upload while the
+                // verifier owns this object, including across suspension or relaunch.
+                let seconds = min(30, max(result.retryAfter ?? 1, 1 << min(3, attempt / 2)))
+                guard attempt < 7 else { throw HikingOSSFileError.retryAfter(TimeInterval(seconds)) }
+                try await Task.sleep(for: .seconds(seconds))
+                try await requireAccount(owner)
+                try validate()
+                result = try await api.status(upload.uploadID)
+            default: throw HikingOSSFileError.badResponse
             }
-            try await requireAccount(owner)
-            try validate()
-            guard result.uploadID == upload.uploadID, result.fileID == upload.fileID,
-                  result.state == "ready" else { throw HikingOSSFileError.badResponse }
         }
-        return upload.fileID
+        throw HikingOSSFileError.busy
+    }
+
+    @concurrent private static func validateTrack(_ file: URL, size: Int, sha256: String) async throws {
+        try verify(file, size: size, sha256: sha256)
     }
 
     private func requireAccount(_ accountID: Int64) async throws {
@@ -187,25 +232,23 @@ final class HikingOSSFiles {
         guard try await sourceAccount() == accountID else { throw HikingOSSFileError.accountChanged }
     }
 
-    private func put(_ file: URL, upload: HikingOSSUpload, owner: Int64, id: UUID, photoWiFiOnly: Bool?) async throws {
-        guard let url = upload.url else { throw HikingOSSFileError.badResponse }
-        var request = try Self.signedRequest(url, method: "PUT")
-        let allowedHeaders: Set<String> = ["content-type", "content-md5", "x-oss-object-acl"]
-        for (field, value) in upload.headers ?? [:] {
-            guard allowedHeaders.contains(field.lowercased()) else { throw HikingOSSFileError.badResponse }
-            request.setValue(value, forHTTPHeaderField: field)
-        }
+    private func put(_ file: URL, upload: HikingOSSUpload, manifest: HikingOSSUploadRequest,
+                     owner: Int64, photoWiFiOnly: Bool?) async throws {
+        guard let url = upload.url, let headers = upload.headers else { throw HikingOSSFileError.badResponse }
+        var request = try HikingDirectUpload.request(url: url, headers: headers, mime: manifest.mimeType, size: manifest.sizeBytes)
         if let photoWiFiOnly {
+            guard let digest = manifest.contentMD5, request.value(forHTTPHeaderField: "Content-MD5") == digest
+            else { throw HikingOSSFileError.badResponse }
             request.allowsCellularAccess = !photoWiFiOnly
             if backgroundPhotos {
-                try await HikingBackgroundPhotos.shared.put(request, file: file, owner: owner, id: id)
+                try await HikingBackgroundPhotos.shared.put(request, file: file, owner: owner, id: manifest.clientFileUUID)
                 return
             }
         }
         do {
-            let (_, response) = try await transferSession.upload(for: request, fromFile: file)
-            try Self.check(response)
+            try await HikingDirectUpload.put(request, file: file, size: manifest.sizeBytes, session: transferSession)
         } catch is URLError {
+            try Task.checkCancellation()
             throw HikingOSSFileError.connectionInterrupted
         }
     }
@@ -237,15 +280,22 @@ final class HikingOSSFiles {
     }
 
     nonisolated static func digest(_ url: URL) throws -> (Int, String) {
+        let (size, hash, _) = try inspect(url, withMD5: false)
+        return (size, hash)
+    }
+
+    nonisolated private static func inspect(_ url: URL, withMD5: Bool) throws -> (Int, String, String?) {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
         var count = 0
         var sha = SHA256()
+        var md5 = withMD5 ? Insecure.MD5() : nil
         while let chunk = try input.read(upToCount: 128 * 1024), !chunk.isEmpty {
             count += chunk.count
             sha.update(data: chunk)
+            md5?.update(data: chunk)
         }
-        return (count, sha.finalize().map { String(format: "%02x", $0) }.joined())
+        return (count, sha.finalize().map { String(format: "%02x", $0) }.joined(), md5.map { Data($0.finalize()).base64EncodedString() })
     }
 
     nonisolated private final class NoRedirects: NSObject, URLSessionTaskDelegate {

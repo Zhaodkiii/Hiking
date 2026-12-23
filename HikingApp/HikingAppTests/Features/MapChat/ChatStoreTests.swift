@@ -126,7 +126,7 @@ nonisolated final class ChatStoreTests: XCTestCase {
 
     func testSignedUploadRejectsBusinessCredentialsAndWrongEndpoint() throws {
         var grant = ChatUpload(method: "PUT", url: "https://bucket.oss-cn-hangzhou.aliyuncs.com/test",
-                               headers: ["Content-Type": "image/jpeg", "x-oss-object-acl": "private"],
+                               headers: ["Content-Type": "image/jpeg", "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true"],
                                expiresAt: Date().addingTimeInterval(120).ISO8601Format(), maxBytes: 100)
         let valid = try ChatMediaTransfer.request(grant, count: 100)
         XCTAssertNil(valid.value(forHTTPHeaderField: "Authorization"))
@@ -552,126 +552,146 @@ extension ChatStoreTests {
         XCTFail("聊天状态未按预期变化")
     }
 
+    @MainActor private final class ImageTransport {
+        var steps: [String] = []
+        var submitted: [ChatSend] = []
+        weak var runtime: ChatRuntime?
+
+        func grant(id: String, for part: ChatAllocateMediaBody, generation: Int = 1) throws -> ChatMedia {
+            steps.append("allocate")
+            let expiry = Date().addingTimeInterval(600).ISO8601Format()
+            let headers = ["Content-Type": part.mime, "Content-Length": String(part.bytes),
+                           "Content-MD5": try XCTUnwrap(part.contentMd5),
+                           "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true"]
+            let grant = ChatUpload(method: "PUT", url: "https://bucket.oss-cn-hangzhou.aliyuncs.com/\(id)",
+                                   headers: headers, expiresAt: expiry, maxBytes: part.bytes)
+            return ChatMedia(mediaId: id, state: "allocated", phase: "awaiting_upload", retryable: true,
+                             expiresAt: expiry, upload: grant, generation: generation)
+        }
+
+        func install(on runtime: ChatRuntime) {
+            self.runtime = runtime
+            runtime.uploadImage = { [self] grant, part, bytes, progress in
+                let request = try ChatMediaTransfer.request(grant, count: bytes.count)
+                XCTAssertEqual(request.httpMethod, "PUT")
+                XCTAssertEqual(part.bytes, bytes.count)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-MD5"), HikingDirectUpload.contentMD5(bytes))
+                await recordUpload()
+                progress(1)
+            }
+        }
+
+        private func recordUpload() { steps.append("put") }
+    }
+
     @MainActor func testPhotoWaitsForExplicitConfirmation() async throws {
-        let store = try ChatStore(directory: nil)
-        var current = room
-        current.capabilities.append("image")
-        try await store.history(page, in: current)
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let expiry = Date().addingTimeInterval(600).ISO8601Format()
-        let grant = ChatUpload(method: "PUT", url: "https://oss.invalid", headers: [:], expiresAt: expiry, maxBytes: 100000)
-        let allocated = ChatMedia(mediaId: item.id, state: "allocated", phase: "awaiting_upload", retryable: true,
-                                  expiresAt: expiry, upload: grant, generation: 1)
-        var sent = [ChatSend]()
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        var uploaded = false
-        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, data, _ in
-            if path.hasSuffix("/media/") { return try encoder.encode(allocated) }
-            if path.hasSuffix("/complete/") {
-                var ready = allocated
-                ready.state = "ready"
-                ready.upload = nil
-                return try encoder.encode(ready)
-            }
-            if method == "POST", path.hasSuffix("/messages/") {
-                XCTAssertTrue(uploaded)
-                sent.append(try decoder.decode(ChatSend.self, from: XCTUnwrap(data)))
-                var ack = self.receipt
-                ack.clientMessageId = sent[0].clientMessageId
-                return try encoder.encode(ack)
-            }
-            if path == "inbox/sync/" {
-                XCTAssertEqual(sent.count, 1)
-                return Data(#"{"state":"delta","next_token":"v1","has_more":false,"visibility_revision":4,"server_time":"2026-12-13T02:00:00Z","removals":[],"invalidations":[],"upserts":[],"counters":{"badge":0,"unread_threads":0,"request_unread":0,"counter_rev":1}}"#.utf8)
-            }
-            XCTFail("Unexpected request \(path)")
-            throw ChatFailure.protocolMismatch
-        }, store: store)
-        runtime.activeRoom = current
-        runtime.uploadImage = { _, _, _, progress in progress(1) }
-        runtime.selectImage(photo(), source: "album", room: current)
-        let selected = try XCTUnwrap(runtime.imageDraft(for: current.id))
-        try await awaitState { selected.canSend }
-        XCTAssertTrue(sent.isEmpty)
-        try await runtime.sendPreparedImage(metadata: ChatSend(clientMessageId: key, kind: "image"), draftID: selected.id)
-        uploaded = true
-        try await awaitState { !sent.isEmpty }
-        XCTAssertEqual(sent.count, 1)
-        XCTAssertEqual(sent.first?.mediaId, item.id)
-        XCTAssertNil(sent.first?.body)
-        XCTAssertNil(runtime.imageDraft(for: current.id))
+        try await exerciseImageIntent(earlyEvent: false, rejected: false)
     }
 
     @MainActor func testImageConfirmationAndExplicitSendAreSeparate() async throws {
+        try await exerciseImageIntent(earlyEvent: false, rejected: true)
+    }
+
+    @MainActor func testReceiptSignalBeforePendingResponseIsNotLost() async throws {
+        try await exerciseImageIntent(earlyEvent: true, rejected: false)
+    }
+
+    @MainActor private func exerciseImageIntent(earlyEvent: Bool, rejected: Bool) async throws {
         let store = try ChatStore(directory: nil)
         var current = room
         current.capabilities.append("image")
         try await store.history(page, in: current)
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        let expiry = Date().addingTimeInterval(600).ISO8601Format()
-        let grant = ChatUpload(method: "PUT", url: "https://oss.invalid", headers: [:], expiresAt: expiry, maxBytes: 100000)
-        let allocated = ChatMedia(mediaId: item.id, state: "allocated", phase: "allocated", retryable: true,
-                                  expiresAt: expiry, upload: grant, generation: 1)
-        var uploaded = allocated
-        uploaded.state = "ready"
-        uploaded.upload = nil
-        var confirms = 0
-        var sent = [ChatSend]()
-        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, data, _ in
-            if path.hasSuffix("/media/") { return try encoder.encode(allocated) }
-            if path.hasSuffix("/complete/") {
-                confirms += 1
-                if confirms == 1 { throw URLError(.timedOut) }
-                return try encoder.encode(uploaded)
-            }
-            if path.contains("/receipts/") { throw DestinationAPIError.http(404, "NOT_FOUND") }
-            if method == "GET", path.hasPrefix("rooms/") { return try encoder.encode(current) }
-            if method == "GET", path.hasPrefix("media/") {
-                var state = allocated
-                state.upload = nil
-                return try encoder.encode(state)
-            }
-            if method == "POST", path.hasSuffix("/messages/") {
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
-                sent.append(try decoder.decode(ChatSend.self, from: XCTUnwrap(data)))
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let transport = ImageTransport()
+        let id = UUID().uuidString.lowercased()
+        let command = ChatSend(clientMessageId: key, kind: "image", body: rejected ? " 云海 " : nil)
+        let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, data, requestKey in
+            switch (method, path) {
+            case ("POST", "rooms/\(current.id)/media/"):
+                let part = try decoder.decode(ChatAllocateMediaBody.self, from: XCTUnwrap(data))
+                XCTAssertEqual(requestKey, part.clientMediaId)
+                return try encoder.encode(transport.grant(id: id, for: part, generation: 3))
+            case ("POST", "rooms/\(current.id)/messages/"):
+                XCTAssertEqual(transport.steps, ["allocate", "put"])
+                XCTAssertEqual(requestKey, self.key)
+                transport.steps.append("submit")
+                transport.submitted.append(try decoder.decode(ChatSend.self, from: XCTUnwrap(data)))
+                if earlyEvent { transport.runtime?.wakeReceipt(self.key) }
+                // ChatAPI.Exchange carries the decoded data envelope of HTTP 202.
+                return try encoder.encode(ChatReceipt(clientMessageId: self.key, messageId: self.item.id,
+                    state: "pending", version: 1, submittedAt: self.time, phase: "processing"))
+            case ("GET", "rooms/\(current.id)/receipts/\(self.key)/"):
+                transport.steps.append("receipt")
+                if rejected {
+                    return try encoder.encode(ChatReceipt(clientMessageId: self.key, messageId: self.item.id,
+                        state: "rejected", version: 2, submittedAt: self.time, reasonCode: "MEDIA_INVALID"))
+                }
                 var result = self.receipt
-                result.state = "rejected"
-                result.message = nil
+                result.message?.kind = "image"
+                result.message?.body = nil
+                result.message?.attachments = [ChatAttachment(id: id, source: "album", width: 10, height: 8,
+                                                               ordinal: 0, visibility: "visible")]
                 return try encoder.encode(result)
+            case ("GET", "inbox/sync/"), ("POST", "inbox/sync/"):
+                return Data(#"{"state":"delta","next_token":"v1","has_more":false,"visibility_revision":4,"server_time":"2026-12-13T02:00:00Z","removals":[],"invalidations":[],"upserts":[],"counters":{"badge":0,"unread_threads":0,"request_unread":0,"counter_rev":1}}"#.utf8)
+            default:
+                XCTFail("Unexpected image pipeline request \(method) \(path)")
+                throw ChatFailure.protocolMismatch
             }
-            throw ChatFailure.protocolMismatch
         }, store: store)
+        defer { runtime.stop() }
+        transport.install(on: runtime)
         runtime.activeRoom = current
-        runtime.uploadImage = { _, _, _, progress in progress(1) }
         runtime.selectImage(photo(), source: "album", room: current)
         let draft = try XCTUnwrap(runtime.imageDraft(for: current.id))
         try await awaitState { draft.canSend }
         XCTAssertNotNil(draft.preview)
-        XCTAssertEqual(confirms, 0)
-        XCTAssertTrue(sent.isEmpty)
+        XCTAssertTrue(transport.steps.isEmpty)
         let queued = try await store.jobs()
         XCTAssertTrue(queued.isEmpty)
-        let command = ChatSend(clientMessageId: key, kind: "image", body: " 云海 ")
         try await runtime.sendPreparedImage(metadata: command, draftID: draft.id)
-        try await awaitState { confirms == 1 }
-        runtime.uploadImage = { _, _, _, _ in XCTFail("确认超时后不应重复 PUT") }
-        try await awaitState { runtime.pending[self.key] == "rejected" }
+        if earlyEvent {
+            // A lost signal would eventually pass via fallback polling. Assert
+            // that this path never starts the fallback timer in the first place.
+            try await awaitState { transport.steps.contains("receipt") || runtime.receiptTimers[self.key] != nil }
+            XCTAssertNil(runtime.receiptTimers[key])
+        } else {
+            try await awaitState { runtime.receiptTimers[self.key] != nil }
+            let pending = try await store.jobs()
+            XCTAssertEqual(pending.first?.acceptedId, item.id)
+            XCTAssertEqual(pending.first?.phase, "pending")
+            XCTAssertEqual(transport.steps, ["allocate", "put", "submit"])
+            runtime.wakeReceipt(UUID().uuidString)
+            let timer = try XCTUnwrap(runtime.receiptTimers[key])
+            XCTAssertFalse(timer.isCancelled)
+            runtime.wakeReceipt(key)
+            XCTAssertTrue(timer.isCancelled)
+        }
+        try await awaitState { transport.steps.contains("receipt") && runtime.workers[self.key] == nil }
+        XCTAssertEqual(transport.steps, ["allocate", "put", "submit", "receipt"])
+        XCTAssertEqual(transport.submitted.count, 1)
+        let sent = try XCTUnwrap(transport.submitted.first)
+        XCTAssertEqual(sent.uploadGenerations, [3])
+        XCTAssertEqual(sent.mediaIds, [id])
+        XCTAssertEqual(sent.kind, rejected ? "image_text" : "image")
+        XCTAssertEqual(sent.body, rejected ? "云海" : nil)
         let consumed = try await store.image(current.id)
         XCTAssertNil(consumed)
         XCTAssertNil(runtime.imageDraft(for: current.id))
-        XCTAssertEqual(sent.first?.kind, "image_text")
-        XCTAssertEqual(sent.first?.body, "云海")
-        XCTAssertEqual(sent.first?.mediaId, item.id)
         let row = try XCTUnwrap(runtime.messages.first)
-        XCTAssertNotNil(runtime.imagePreview(for: row))
-        try await runtime.cancel(row)
-        XCTAssertTrue(runtime.messages.isEmpty)
-        XCTAssertEqual(sent.count, 1)
-        runtime.stop()
+        if rejected {
+            XCTAssertEqual(runtime.pending[key], "rejected")
+            XCTAssertNotNil(runtime.imagePreview(for: row))
+            try await runtime.cancel(row)
+            XCTAssertTrue(runtime.messages.isEmpty)
+        } else {
+            XCTAssertNil(runtime.pending[key])
+            XCTAssertEqual(row.attachments?.first?.id, id)
+            XCTAssertEqual(runtime.messages.count, 1)
+        }
     }
 
     @MainActor func testImageRestoreStaysLocalAndPreservesCaptionOnRemoval() async throws {
@@ -1451,15 +1471,15 @@ extension ChatStoreTests {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let expiry = Date().addingTimeInterval(600).ISO8601Format()
-        let grant = ChatUpload(method: "PUT", url: "https://oss.invalid", headers: [:], expiresAt: expiry, maxBytes: 100000)
+        let transport = ImageTransport()
         let ids = (0..<4).map { _ in UUID().uuidString.lowercased() }
         var allocations = [String]()
         var sent = [ChatSend]()
-        var confirms = 0
         let runtime = ChatRuntime(api: try client(), exchange: { method,path,_,data,_ in
             if path.contains("/receipts/") { throw DestinationAPIError.http(404, "NOT_FOUND") }
             if method == "GET", path.hasPrefix("rooms/") { return try encoder.encode(group) }
             if path.hasSuffix("/messages/") {
+                XCTAssertEqual(transport.steps, ["allocate", "put"])
                 sent.append(try decoder.decode(ChatSend.self, from: XCTUnwrap(data)))
                 return try encoder.encode(self.receipt)
             }
@@ -1471,18 +1491,19 @@ extension ChatStoreTests {
                 if media.mediaId == ids[1] { media.state = "expired" }
                 if media.mediaId == ids[0] { try await Task.sleep(for: .milliseconds(100)) }
             } else if path.hasSuffix("/media/") {
-                allocations.append(try decoder.decode(ChatAllocateMediaBody.self, from: XCTUnwrap(data)).clientMediaId)
-                media.upload = grant
-                media.state = "allocated"
-            } else if path == "media/\(ids[3])/complete/" {
-                confirms += 1
-            } else { throw ChatFailure.protocolMismatch }
+                let part = try decoder.decode(ChatAllocateMediaBody.self, from: XCTUnwrap(data))
+                allocations.append(part.clientMediaId)
+                media = try transport.grant(id: ids[3], for: part, generation: 2)
+            } else {
+                XCTFail("Unexpected album request \(method) \(path)")
+                throw ChatFailure.protocolMismatch
+            }
             return try encoder.encode(media)
         }, store: store)
         runtime.activeRoom = group
         runtime.imageOffline = true
         defer { runtime.stop() }
-        runtime.uploadImage = { _,_,_,progress in progress(1) }
+        transport.install(on: runtime)
         let bytes = try await ChatMediaTransfer.jpeg(photo())
         try await runtime.submitAlbum([bytes,bytes,bytes], sources: ["camera","album","camera"], highQuality: false,
             grouped: true, metadata: ChatSend(clientMessageId: key, kind: "image", body: "云海"),
@@ -1496,7 +1517,8 @@ extension ChatStoreTests {
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?.mediaIds, [ids[0],ids[3],ids[2]])
         XCTAssertEqual(sent.first?.presentation, "stack")
-        XCTAssertEqual(confirms, 1)
+        XCTAssertEqual(transport.steps, ["allocate", "put"])
+        XCTAssertEqual(sent.first?.uploadGenerations, [1, 2, 1])
         XCTAssertEqual(allocations.count, 1)
         XCTAssertNotEqual(allocations.first, job.parts[1].clientMediaId)
         let usage = try await store.usage()
@@ -1661,6 +1683,7 @@ extension ChatStoreTests {
             for variant in ["thumb","display","high"] {
                 let local = try await ChatPublishedImage.load(variant, id:image.id, runtime:runtime)
                 XCTAssertNotNil(UIImage(data:local))
+                if variant == "high" { XCTAssertEqual(local, bytes) }
             }
             let raw = try await store.media(image.id, variant:"sender", room:room.id)
             XCTAssertNil(raw)

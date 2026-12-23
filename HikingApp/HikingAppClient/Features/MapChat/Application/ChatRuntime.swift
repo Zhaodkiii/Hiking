@@ -250,6 +250,8 @@ final class ChatRuntime {
     @ObservationIgnored private var needsPull = false
     @ObservationIgnored private var socket: ChatSocket?
     @ObservationIgnored private var maintenance: Task<Void, Never>?
+    @ObservationIgnored var receiptTimers: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var receiptSignals = Set<String>()
     @ObservationIgnored var workers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var workerRooms: [String: String] = [:]
     @ObservationIgnored var waitingJobs: [(job: ChatJob, recovering: Bool)] = []
@@ -458,6 +460,9 @@ final class ChatRuntime {
         socket = nil
         connected = false
         workers.values.forEach { $0.cancel() }
+        receiptTimers.values.forEach { $0.cancel() }
+        receiptTimers.removeAll()
+        receiptSignals.removeAll()
         workers = [:]
         workerRooms = [:]
         waitingJobs.removeAll()
@@ -1189,6 +1194,10 @@ final class ChatRuntime {
             try? await flushReads()
         case "disconnected": connected = false
         case "subscribed", "room.event", "pong":
+            if let event = frame.event, event.kind == "message.published", event.message?.attachments?.isEmpty == false {
+                ChatPhotoTiming.mark("socket_received", event.subjectId)
+                if let id = event.message?.clientMessageId, event.message?.mine == true { wakeReceipt(id.lowercased()) }
+            }
             guard let room, frame.roomId == room.id else { return }
             if let revision = frame.visibilityRevision, revision != room.visibilityRevision { await resync(room) }
             else if let seq = frame.event?.seq, let number = Int64(seq), number <= after { return }
@@ -1199,7 +1208,10 @@ final class ChatRuntime {
             inboxDirty = true
             updateRevision += 1
             try? await refreshThreads()
-        case "receipt.changed": await resumeJobs()
+        case "receipt.changed":
+            if let id = frame.clientMessageId?.lowercased(), workers[id] != nil {
+                wakeReceipt(id)
+            } else { await resumeJobs() }
         case "access.revoked", "permission.changed", "room.closed":
             if let id = frame.roomId ?? room?.id { await invalidate(id) }
             try? await refreshThreads()

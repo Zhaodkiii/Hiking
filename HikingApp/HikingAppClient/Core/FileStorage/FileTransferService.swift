@@ -30,7 +30,7 @@ enum SupportFileTransferError: LocalizedError {
     }
 }
 
-/// 文件传输服务：负责文件的上传、下载、缓存管理及 MD5 校验
+/// 仅用于既有附件的下载、缓存和业务关联。新增资源统一使用 HikingDirectUpload。
 actor FileTransferService {
     private let api: SupportFileAPI
     private let ossAPI: SupportOSSAPI
@@ -67,85 +67,11 @@ actor FileTransferService {
         logger.info("文件传输运行时凭证已清理", module: .oss)
     }
 
-    @discardableResult
-    func upload(_ payload: ManagedFileUploadPayload) async throws -> ManagedFileRecord {
-        let fileUuid = UUID().uuidString
-        let fileMD5 = FileUtilities.md5Hex(payload.data)
-        let safeFileName = FileUtilities.sanitizeFileName(payload.fileName)
-
-        _ = try await cacheManager.save(
-            data: payload.data,
-            fileUUID: fileUuid,
-            fileName: safeFileName
-        )
-
-        let ymd = Self.dayFormatter.string(from: Date())
-        let objectKey = FileUtilities.makeObjectKey(
-            prefix: "HikingAppClient/\(ymd)",
-            uuidString: fileUuid,
-            filename: safeFileName
-        )
-        let mimeType = FileUtilities.mimeType(forName: safeFileName)
-
-        let runtimeConfig = try await ossConfigurationStore.configurationForUpload(using: ossAPI)
-        await MainActor.run {
-            ossRuntimeConfigurator.updateConfiguration(
-                endpoint: runtimeConfig.endpointURL,
-                bucket: runtimeConfig.bucketName,
-                region: runtimeConfig.region
-            )
-        }
-
-        try await ossClient.putObject(
-            data: payload.data,
-            objectKey: objectKey,
-            contentType: mimeType,
-            progressCallback: { [logger] progress in
-                logger.debug(
-                    "上传进度 progress=\(String(format: "%.2f", progress)) fileUUID=\(fileUuid)",
-                    module: .file
-                )
-                payload.onUploadProgress?(progress)
-            }
-        )
-
-        let uploaded = try await api.registerFile(
-            ManagedFileUploadRequest(
-                fileUUID: fileUuid,
-                originalName: safeFileName,
-                fileSize: payload.data.count,
-                mimeType: mimeType,
-                filePath: objectKey,
-                objectKey: objectKey,
-                storageType: "oss",
-                businessType: payload.businessType,
-                businessID: payload.businessID,
-                isPublic: payload.isPublic,
-                fileMD5: fileMD5
-            )
-        )
-
-        let cacheMatches = await cacheManager.validateMD5(
-            fileUUID: fileUuid,
-            fileName: safeFileName,
-            expectedMD5: fileMD5
-        )
-        if !cacheMatches {
-            logger.warning(
-                "上传完成后本地缓存 MD5 与预期不一致，uuid=\(fileUuid)，name=\(safeFileName)",
-                module: .cache
-            )
-        }
-
-        logger.info("文件上传完成，file_id=\(uploaded.id)，uuid=\(uploaded.fileUUID)", module: .cache)
-        return uploaded
-    }
-
     func publicHTTPSURLForObjectKey(_ objectKey: String?) async -> URL? {
         let trimmed = objectKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard trimmed.isEmpty == false else { return nil }
         do {
-            let cfg = try await ossConfigurationStore.configurationForUpload(using: ossAPI)
+            let cfg = try await ossConfigurationStore.configurationForDownload(using: ossAPI)
             return Self.makePublicObjectURL(endpoint: cfg.endpointURL, bucket: cfg.bucketName, objectKey: trimmed)
         } catch {
             logger.debug("无法拼接 OSS 公网 URL：\(error.localizedDescription)", module: .cache)
@@ -210,7 +136,7 @@ actor FileTransferService {
         guard trimmed.isEmpty == false else {
             throw SupportFileTransferError.emptyObjectKey
         }
-        let runtimeConfig = try await ossConfigurationStore.configurationForUpload(using: ossAPI)
+        let runtimeConfig = try await ossConfigurationStore.configurationForDownload(using: ossAPI)
         await MainActor.run {
             ossRuntimeConfigurator.updateConfiguration(
                 endpoint: runtimeConfig.endpointURL,
@@ -243,14 +169,6 @@ actor FileTransferService {
     func delete(fileID: Int) async throws {
         try await api.delete(fileID: fileID)
     }
-
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd"
-        return formatter
-    }()
 
     /// `https://{bucket}.{endpointHost}/{objectKey}`
     nonisolated static func makePublicObjectURL(endpoint: String, bucket: String, objectKey: String) -> URL? {
