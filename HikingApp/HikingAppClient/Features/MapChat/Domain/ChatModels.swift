@@ -69,6 +69,33 @@ nonisolated struct ChatAttachment: Codable, Hashable, Sendable, Identifiable {
     var source: String
     var width: Int
     var height: Int
+    var ordinal: Int? = nil
+    var quality: String? = nil
+    var availableVariants: [String]? = nil
+    var version: Int? = nil
+    var visibility: String? = nil
+    enum CodingKeys: String, CodingKey {
+        case id = "mediaId"
+        case source, width, height, ordinal, quality, availableVariants, version, visibility
+    }
+}
+
+extension ChatAttachment {
+    nonisolated init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let ordinal = try fields.decodeIfPresent(Int.self, forKey: .ordinal)
+        let visibility = try fields.decodeIfPresent(String.self, forKey: .visibility)
+        if visibility == "folded" {
+            self.init(id: "folded-\(ordinal ?? 0)", source: "", width: 1, height: 1, ordinal: ordinal, visibility: visibility)
+            return
+        }
+        self.init(id: try fields.decode(String.self, forKey: .id),
+                  source: try fields.decode(String.self, forKey: .source),
+                  width: try fields.decode(Int.self, forKey: .width), height: try fields.decode(Int.self, forKey: .height),
+                  ordinal: ordinal, quality: try fields.decodeIfPresent(String.self, forKey: .quality),
+                  availableVariants: try fields.decodeIfPresent([String].self, forKey: .availableVariants),
+                  version: try fields.decodeIfPresent(Int.self, forKey: .version), visibility: visibility)
+    }
 }
 
 nonisolated struct ChatSticker: Codable, Hashable, Sendable {
@@ -100,7 +127,14 @@ nonisolated struct ChatMessage: Codable, Hashable, Sendable, Identifiable {
     var identity: String? = nil
     var location: ChatLocation? = nil
     var pin: ChatPin? = nil
-    var media: ChatAttachment? = nil
+    var attachments: [ChatAttachment]? = nil
+    var presentation: String? = nil
+    var media: ChatAttachment? {
+        get { attachments?.first }
+        set { attachments = newValue.map { [$0] } }
+    }
+    var resource: ChatSharedResource? = nil
+    var card: ChatTeamCard? = nil
     var replyTo: ChatReply? = nil
     var sticker: ChatSticker? = nil
     var reactions: [ChatReaction]? = nil
@@ -127,7 +161,13 @@ nonisolated struct ChatSend: Codable, Hashable, Sendable, Identifiable {
     var kind: String
     var entryKind: String? = nil
     var body: String? = nil
-    var mediaId: String? = nil
+    var mediaIds: [String]? = nil
+    var mediaId: String? {
+        get { mediaIds?.first }
+        set { mediaIds = newValue.map { [$0] } }
+    }
+    var presentation: String? = nil
+    var resource: ChatSharedResource? = nil
     var pin: ChatPin? = nil
     var sticker: ChatSticker? = nil
     var replyToId: String? = nil
@@ -278,6 +318,13 @@ nonisolated struct ChatRoom: Codable, Hashable, Sendable, Identifiable {
     var team: ChatPlanInfo? = nil
     var peer: ChatPeer? = nil
     var id: String { roomId }
+    struct Limits: Codable, Sendable, Hashable {
+        let photosPerSend: Int
+        let canSchedule: Bool
+    }
+    var actions: [String]? = nil
+    var limits: Limits? = nil
+    var pinnedCards: [ChatTeamCard]? = nil
     var teamEnded: Bool? = nil
     var readValidUntil: String? = nil
     var writeValidUntil: String? = nil
@@ -344,6 +391,7 @@ nonisolated struct ChatMedia: Codable, Hashable, Sendable, Identifiable {
     var retryable: Bool
     var expiresAt: String? = nil
     var upload: ChatUpload? = nil
+    var generation: Int? = nil
     var reasonCode: String? = nil
     var messageId: String? = nil
     var id: String { mediaId }
@@ -521,15 +569,18 @@ nonisolated struct ChatAllocateMediaBody: Codable, Hashable, Sendable {
     var source: String
     var width: Int? = nil
     var height: Int? = nil
+    var quality = "standard"
 }
 
 nonisolated struct ChatCompleteMediaBody: Codable, Hashable, Sendable {
     var checksum: String
+    var generation: Int? = nil
     var uploadReceipt: String? = nil
 }
 
 nonisolated struct ChatGetLinkBody: Codable, Hashable, Sendable {
     var variant: String
+    var reveal: Bool? = nil
 }
 
 nonisolated struct ChatBatchLinksBody: Codable, Hashable, Sendable {
@@ -581,6 +632,8 @@ nonisolated struct ChatTeamStartBody: Codable, Hashable, Sendable {
     var clientSessionId: String
     var takeover: Bool
     var policyVersion: Int
+    var mode = "itinerary"
+    var durationMinutes: Int? = nil
     var memberRevision: Int
     var itineraryRevision: Int
 }

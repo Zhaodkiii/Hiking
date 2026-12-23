@@ -41,6 +41,14 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
 
     /// When set, completion/cancel dismisses via SwiftUI `fullScreenCover` instead of UIKit `dismiss`.
     var secondCameraFullScreenCoverDismissHandler: (() -> Void)?
+    enum ChatResult {
+        case completed(UIImage)
+        case cancelled
+        case failed
+    }
+    var onChatResult: ((ChatResult) -> Void)?
+    var selectedDrawingTool: SecondCameraImageEditorStrokeItem.StrokeType = .pen
+    private var isFinishing = false
 
     /**
      * Returns maximum width for the area with tool-specific UI elements in the toolbar at the bottom.
@@ -65,7 +73,9 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
         let toolbar = DrawToolbar(currentColor: model.color)
         toolbar.preservesSuperviewLayoutMargins = true
         toolbar.colorPickerView.delegate = self
-        toolbar.strokeTypeButton.addTarget(self, action: #selector(strokeTypeButtonTapped(sender:)), for: .touchUpInside)
+        toolbar.strokeTypeButton.accessibilityLabel = "画笔、形状与马赛克"
+        toolbar.strokeTypeButton.showsMenuAsPrimaryAction = true
+        toolbar.strokeTypeButton.menu = drawingMenu()
         return toolbar
     }()
 
@@ -258,6 +268,12 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
         updateSecondCameraEditorTopBar()
         topBar.undoButton.addTarget(self, action: #selector(didTapSecondCameraUndo(sender:)), for: .touchUpInside)
         topBar.clearAllButton.addTarget(self, action: #selector(didTapSecondCameraClearAll(sender:)), for: .touchUpInside)
+        topBar.undoButton.accessibilityLabel = "撤销"
+        topBar.redoButton.accessibilityLabel = "重做"
+        topBar.redoButton.addAction(UIAction { [weak self] _ in
+            guard let self, self.model.canRedo() else { return }
+            self.model.redo()
+        }, for: .touchUpInside)
         topBar.install(in: view)
 
         // Bottom toolbar
@@ -335,6 +351,7 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
     private func updateSecondCameraEditorTopBar() {
         let canUndo = canUndo
         topBar.isUndoButtonHidden = !canUndo
+        topBar.redoButton.alpha = model.canRedo() ? 1 : 0
         topBar.isClearAllButtonHidden = !canUndo
     }
 
@@ -444,7 +461,11 @@ extension SecondCameraImageEditorViewController {
     }
 
     private func dismissSecondCameraEditor() {
-        if let secondCameraFullScreenCoverDismissHandler {
+        if let onChatResult {
+            guard !isFinishing else { return }
+            isFinishing = true
+            onChatResult(.cancelled)
+        } else if let secondCameraFullScreenCoverDismissHandler {
             secondCameraFullScreenCoverDismissHandler()
         } else {
             dismiss(animated: false)
@@ -468,6 +489,18 @@ extension SecondCameraImageEditorViewController {
     }
 
     private func completeAndDismissSecondCameraEditor() {
+        if let onChatResult {
+            guard !isFinishing else { return }
+            isFinishing = true
+            if mode == .text { finishSecondCameraTextEditing() }
+            guard let image = model.renderOutput() else {
+                isFinishing = false
+                onChatResult(.failed)
+                return
+            }
+            onChatResult(.completed(image))
+            return
+        }
         prepareSecondCameraEditorToFinish { finished in
             guard finished else { return }
             self.dismissSecondCameraEditor()
@@ -602,7 +635,13 @@ extension SecondCameraImageEditorViewController: SecondCameraImageEditorBottomBa
         blurButton.tag = Mode.blur.rawValue
         blurButton.addTarget(self, action: #selector(didTapSecondCameraBlur(sender:)), for: .touchUpInside)
 
-        let buttons = [penButton, textButton, stickerButton, blurButton]
+        let cropButton = SecondCameraRoundMediaButton(image: UIImage(systemName: "crop.rotate"), backgroundStyle: .solid(.clear))
+        cropButton.accessibilityLabel = "裁剪与旋转"
+        cropButton.addAction(UIAction { [weak self] _ in self?.openChatCropEditor() }, for: .touchUpInside)
+        penButton.accessibilityLabel = "画笔"
+        textButton.accessibilityLabel = "文字"
+        blurButton.accessibilityLabel = "模糊"
+        let buttons = [penButton, textButton, model.requiresCompleteRender ? cropButton : stickerButton, blurButton]
         for button in buttons {
             button.setBackgroundColor(.secondCameraEditor_white, for: .highlighted)
             button.setBackgroundColor(.secondCameraEditor_white, for: .selected)
@@ -689,5 +728,46 @@ extension SecondCameraImageEditorViewController: SecondCameraStoryStickerPickerD
         let stickerItem = secondCameraImageEditorView.createNewStickerItem(with: .story(storySticker))
         selectSecondCameraStickerItem(stickerItem)
         // Do NOT call dismiss here — same reason as didSelectSecondCameraSticker above.
+    }
+}
+
+
+private extension SecondCameraImageEditorViewController {
+    func openChatCropEditor() {
+        if mode == .text { finishSecondCameraTextEditing() }
+        guard let source = SecondCameraImageEditorCanvasView.loadSrcImage(model: model),
+              let preview = SecondCameraImageEditorCanvasView.renderForOutput(
+                  model: model,
+                  transform: .defaultTransform(srcImageSizePixels: model.srcImageSizePixels)
+              ) else {
+            onChatResult?(.failed)
+            return
+        }
+        let crop = SecondCameraImageEditorCropViewController(model: model, srcImage: source, previewImage: preview)
+        crop.modalPresentationStyle = .fullScreen
+        present(crop, animated: true)
+    }
+
+    func drawingMenu() -> UIMenu {
+        let tools: [(SecondCameraImageEditorStrokeItem.StrokeType, String, String)] = [
+            (.pen, "画笔", "pencil.tip"),
+            (.highlighter, "荧光笔", "highlighter"),
+            (.arrow, "箭头", "arrow.up.right"),
+            (.ellipse, "圆形", "circle"),
+            (.rectangle, "矩形", "rectangle"),
+            (.mosaic, "马赛克", "checkerboard.rectangle")
+        ]
+        return UIMenu(title: "标注工具", children: tools.map { tool in
+            let (type, title, symbol) = tool
+            let icon = UIImage(systemName: symbol)
+            return UIAction(title: title, image: icon, state: type == selectedDrawingTool ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.selectedDrawingTool = type
+                self.secondCameraCurrentStrokeType = type
+                let button = self.secondCameraDrawToolbar.strokeTypeButton
+                button.setImage(icon, for: .normal)
+                button.menu = self.drawingMenu()
+            }
+        })
     }
 }

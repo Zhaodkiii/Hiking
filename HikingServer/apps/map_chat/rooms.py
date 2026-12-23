@@ -163,6 +163,28 @@ def detail(room, user):
             caps.append("image")
         if not room.pair_id or not data["peer"]["fold_media"]:
             caps.append("react")
+    from .personal import allowed
+    actions=["save"]
+    can_share="send" in caps and (not room.pair_id or allowed(room))
+    can_schedule="send" in caps and allowed(room)
+    if "image" in caps:
+        actions.append("album")
+    if can_share:
+        actions.append("resource")
+    if can_schedule:
+        actions.extend(["forward","schedule"])
+    if "team_live" in caps:
+        actions.append("team_live")
+    if room.plan_id and "send" in caps:
+        caps.append("team_card")
+        if room.plan.organizer_id==user.pk:
+            caps.append("team_card_manage")
+            actions.extend(["rally_publish","equipment_manage","notice_publish"])
+    data.update(actions=actions,limits=dict(photos_per_send=9 if can_share else 1,photo_bytes=8388608,text_graphemes=500,can_schedule=can_schedule),pinned_cards=[])
+    if room.plan_id and not ended:
+        from .collaboration import project_card,visible_cards
+        data["pinned_cards"]=[project_card(c,user) for c in visible_cards(room,user).filter(
+            state="active",pinned=True).order_by("-pk")[:5]]
     return data
 
 
@@ -179,6 +201,13 @@ def summarize_latest(latest, room, user, unread, inbox):
     preview = latest.body[:80] if latest.body else {
         "team_pin": "[位置]", "image": "[图片]"
     }.get(latest.kind, "[消息]")
+    if latest.kind=="album":
+        from .models import Media
+        preview=f"[图片] {Media.objects.filter(message=latest).count()} 张"
+    elif latest.kind=="team_card":
+        preview={"checklist":"[装备清单]","rally":"[集合点]","notice":"[重要通知]"}.get((latest.extension or {}).get("kind"),"[队伍]")
+    elif latest.kind=="resource":
+        preview="[分享]"
     if room.type != "direct" and latest.author_id:
         sender = "我" if inbox and latest.author.user_id == user.pk else name(latest.author.user)
         preview = f"{sender}：{preview}"

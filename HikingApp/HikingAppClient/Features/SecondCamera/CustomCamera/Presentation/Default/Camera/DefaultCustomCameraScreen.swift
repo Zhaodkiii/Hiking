@@ -96,7 +96,11 @@ private extension DefaultCustomCameraScreen {
             parent: self,
             onPresentPhotoLibrary: {
                 guard isCameraControlsEnabled else { return }
-                isPhotoPickerPresented = true
+                if let chat = cameraManager.attributes.multiCaptureStore.chatSession {
+                    chat.addFromAlbum()
+                } else {
+                    isPhotoPickerPresented = true
+                }
             }
         )
             .frame(maxHeight: .infinity, alignment: .bottom)

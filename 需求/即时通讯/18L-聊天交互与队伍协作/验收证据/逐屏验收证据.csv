@@ -1,0 +1,73 @@
+﻿验收编号,功能,状态,操作顺序,关键断言,责任组件,相关接口（组级）,原型依据,验收状态,证据
+L01,F01 三种会话,私聊与照片,会话列表点私聊→点头像→返回原消息,私聊重进不重拉,ChatSurfaceController、HikingChatConversation,getRoom/inbox/history/setThread/syncInbox,01-三种会话.png,有分项证据，待完整验收,私聊基础布局 direct.png，图片单独测缓存和撤权
+L02,F01 三种会话,地点群与现场身份,地点页进群→上滑阅读→点新消息角标,地点身份变更不污染旧消息,ChatSurfaceController、HikingChatConversation,getRoom/inbox/history/setThread/syncInbox,01-三种会话.png,有分项证据，待完整验收,地点群基础布局 place-chat.png、地点详情 place-details.png
+L03,F01 三种会话,队伍群与置顶集合卡,队伍页进群→点置顶条→查看集合版本,退队立即收起操作,ChatSurfaceController、HikingChatConversation,getRoom/inbox/history/setThread/syncInbox,01-三种会话.png,有分项证据，待完整验收,深色队伍会话 team-chat.png、队伍详情 team-details.png，未留置顶卡截图
+L04,F02 长文输入,单行输入,聚焦后输入拼音→选词→继续输入,拼音未选词按发送无提交,ChatTextEditor、ChatComposer,send,02-长文输入.png,有分项证据，待完整验收,双账号 verifyBurst 逐次检查第一响应者和输入框位置
+L05,F02 长文输入,多行展开入口,换行至第 4 行→输入到第 6 行,五行换行不挡末行,ChatTextEditor、ChatComposer,send,02-长文输入.png,有分项证据，待完整验收,verifyBurst 覆盖多行发送，不覆盖展开入口
+L06,F02 长文输入,全屏编辑与选区,展开→选中段落→撤销→收起,收起再展开保留选区,ChatTextEditor、ChatComposer,send,02-长文输入.png,待专项验证,
+L07,F03 表情切换,最近使用,点笑脸→插入组合表情→退格,删除家庭组合表情仅一次,ChatEmojiKeyboard、ChatInputBar,send,03-表情切换.png,有分项证据，待完整验收,testEmojiPanelReuseRequiresMatchingAccountAndKeyboardHeight 只验证复用条件
+L08,F03 表情切换,户外分类,切换户外→插入帐篷→切回键盘,户外页点帐篷回原光标,ChatEmojiKeyboard、ChatInputBar,send,03-表情切换.png,有分项证据，待完整验收,testOutdoorSearchReturnsOnlyCompleteGraphemes
+L09,F03 表情切换,搜索与输入法,搜索山→取消→回最近,取消搜索回原分类,ChatEmojiKeyboard、ChatInputBar,send,03-表情切换.png,有分项证据，待完整验收,testDirectShortTranscriptAndEmojiKeyboard 等三类会话键盘专项
+L10,F04 滑动回复,滑动露出回复,左滑一条消息→跨阈值→松手,竖滚和侧滑返回不误触,ChatBubble、ChatTimelineView,send/messageContext,04-滑动回复.png,待专项验证,
+L11,F04 滑动回复,引用输入,输入文字→换行→发送,引用与换行同存,ChatBubble、ChatTimelineView,send/messageContext,04-滑动回复.png,待专项验证,
+L12,F04 滑动回复,发送与定位原文,点击引用→定位高亮→回最新,撤回后定位给出占位,ChatBubble、ChatTimelineView,send/messageContext,04-滑动回复.png,有分项证据，待完整验收,testRemovalScrubsRepliesAndBlocksStalePages 仅验证撤回数据
+L13,F05 消息操作,长按与快捷回应,长按气泡→选择回应或复制,不可举报自己,ChatBubble、ChatSurfaceController,react/unreact/listReactionUsers/hideMessages/report/withdraw,05-消息操作.png,有分项证据，待完整验收,test_private_flags_and_reactions 仅服务端
+L14,F05 消息操作,回应成员,点计数→切筛选→取消本人回应,取消回应后计数一致,ChatBubble、ChatSurfaceController,react/unreact/listReactionUsers/hideMessages/report/withdraw,05-消息操作.png,有分项证据，待完整验收,test_private_flags_and_reactions 仅服务端
+L15,F05 消息操作,批量选择,选择两条→删除→确认仅本人,删除不影响对端,ChatBubble、ChatSurfaceController,react/unreact/listReactionUsers/hideMessages/report/withdraw,05-消息操作.png,有分项证据，待完整验收,test_ordered_forward_and_revoke 仅服务端
+L16,F06 附件入口,私聊附件,私聊点加号→首格拍摄→取消,私聊首格拍照取消回原档,ChatAttachmentCoordinator,getRoom/listTeamCards/listSaved,01 双档量尺 + 自研相册.html,有分项证据，待完整验收,testRestrictedAndNormalBudgetNeverTruncate 仅验证限额
+L17,F06 附件入口,地点群附件,地点群打开浮条→横滑选大致位置,公开群没有精确坐标,ChatAttachmentCoordinator,getRoom/listTeamCards/listSaved,01 双档量尺 + 自研相册.html,有分项证据，待完整验收,testDestinationShortTranscriptAndEmojiKeyboard 仅输入控件
+L18,F06 附件入口,队伍群附件,队伍打开面板→进入集合或装备,成员和领队入口不同,ChatAttachmentCoordinator,getRoom/listTeamCards/listSaved,01 双档量尺 + 自研相册.html,有分项证据，待完整验收,album-half.png，实际队伍聊天页与测试注入分类
+L19,F07 图片选择,自研相册双档,从任一聊天打开最近→上推展开→下拉收回,左叉、居中标题、三列贴边、首列双高相机与悬浮条符合 A/B，全程一个相册,ChatAlbumGrid、ChatAlbumSource、ChatAlbumSession,allocateMedia,01 双档量尺 + 自研相册.html,有分项证据，待完整验收,album-half.png、album-full.png、album-demo.mp4 和 testUIKitDetentsShareGridAndChoosePanOwner
+L20,F07 图片选择,跨相簿有序多选,跨月选三图→切相簿→取消第 2 张→重选,月份浮标不拦截选择，同图不重复，编号顺延且重选排末尾,ChatAlbumGrid、ChatAlbumSource、ChatAlbumSession,allocateMedia,01 双档量尺 + 自研相册.html,有分项证据，待完整验收,album-picked.png 和 testAtomicSelectionReorderAndDeduplication
+L21,F07 图片选择,大图预览与配文,点图预览→选择→修改配文→返回原网格,恢复相簿、档位、锚点、配文和序号，尚未发送时服务端媒体分配和上传为零,ChatAlbumGrid、ChatAlbumSource、ChatAlbumSession,allocateMedia,01 双档量尺 + 自研相册.html,有分项证据，待完整验收,album-preview.png，预览首图与配文
+L22,F08 图片编辑,画笔与路线箭头,编辑路口照片→画方向箭头→旋转,箭头旋转后仍指向岔路,SecondCamera 编辑桥与渲染器,allocateMedia/completeMedia,01 视觉覆盖 + 08-图片编辑.png,有分项证据，待完整验收,testNewToolsAreIncludedInFlattenedOutputAndUndo
+L23,F08 图片编辑,文字与裁剪,添加文字→裁剪→撤销重做,裁剪后撤销重做可逆,SecondCamera 编辑桥与渲染器,allocateMedia/completeMedia,01 视觉覆盖 + 08-图片编辑.png,有分项证据，待完整验收,已有编辑模块，缺端到端裁剪记录
+L24,F08 图片编辑,遮挡隐私,局部马赛克→完成→模拟导出失败,遮挡导出失败阻止上行,SecondCamera 编辑桥与渲染器,allocateMedia/completeMedia,01 视觉覆盖 + 08-图片编辑.png,有分项证据，待完整验收,testMissingEditLayerFailsClosedEvenWhenSourceIsAvailable
+L25,F09 图组浏览,双图与叠图,发两张及三张→查看接收端,双图并排和三图扇叠,ChatPublishedImage、ChatBubble,history/getLink/batchLinks/withdraw,09-图组浏览.png,有分项证据，待完整验收,test_album_order_atomic_binding_and_replay 仅验证次序
+L26,F09 图组浏览,原地展开,展开三张→收起→继续阅读,展开收起锚点偏差≤2pt,ChatPublishedImage、ChatBubble,history/getLink/batchLinks/withdraw,09-图组浏览.png,待专项验证,
+L27,F09 图组浏览,全屏切换,点第二张→缩放→原发送人撤回,撤回时大图自动关闭,ChatPublishedImage、ChatBubble,history/getLink/batchLinks/withdraw,09-图组浏览.png,有分项证据，待完整验收,testFirstPhotoCoverRendersCachedImageAndClosesOnRevocation 只覆盖首图
+L28,F10 异常与保护,离线与单图重试,断网入队→恢复→点单图重试,失败一项不重传整组,ChatSendQueue、ChatImageDraft,mediaStatus/renewMedia/abortMedia/lookupReceipt/createBlocks/report,10-异常与保护.png,有分项证据，待完整验收,testAlbumRecoveryReplacesOnlyExpiredSiblingBeforeSingleOrderedPublish
+L29,F10 异常与保护,取消选图确认,选三张后下拉→继续编辑→再次放弃,放弃照片保留正文,ChatSendQueue、ChatImageDraft,mediaStatus/renewMedia/abortMedia/lookupReceipt/createBlocks/report,10-异常与保护.png,有分项证据，待完整验收,testSnapshotFileRestoresProcessedImageAndCanBeDiscarded 仅覆盖清理
+L30,F10 异常与保护,陌生人折叠图片,接收陌生人图→未点开→举报,折叠图片未授权下载为零,ChatSendQueue、ChatImageDraft,mediaStatus/renewMedia/abortMedia/lookupReceipt/createBlocks/report,10-异常与保护.png,有分项证据，待完整验收,testFoldedMediaDoesNotBreakHistoryAndAlbumUsesOnlyNewWireKeys
+L31,F11 地点分享,大致范围,地点群选大致位置→拒权→发送纯文字,拒权后可不带位置发言,ChatPinPicker、ChatLocationProbe,presence/previewLocation/send/removeLocation,11-地点分享.png,有分项证据，待完整验收,testGridUsesFloorAndCoarseCell
+L32,F11 地点分享,队伍选点,队内手动选点→行程变化→重新选择,路线版本变化重新预览,ChatPinPicker、ChatLocationProbe,presence/previewLocation/send/removeLocation,11-地点分享.png,有分项证据，待完整验收,testTeamPinNeedsCurrentRouteAndWriteAccess
+L33,F11 地点分享,静态位置卡,点地址复制→发送人移除→再打开,移除后不可导航,ChatPinPicker、ChatLocationProbe,presence/previewLocation/send/removeLocation,11-地点分享.png,有分项证据，待完整验收,testPinIdentityAndExpiry
+L34,F12 实时共享,选择共享时长,选 1 小时→查看实际到期时间→授权,时长受行程截止约束,LocationSharingService、HikingLiveSharing,teamStart/teamUpdate/teamStop/positions,12-实时共享.png,有分项证据，待完整验收,test_duration_modes_end_by_itinerary
+L35,F12 实时共享,队伍实时地图,另一设备申请接管→确认→刷新,同账号第二设备接管,LocationSharingService、HikingLiveSharing,teamStart/teamUpdate/teamStop/positions,12-实时共享.png,有分项证据，待完整验收,testPositionExpirationAndSelfFilter 及位置订阅压力测试
+L36,F12 实时共享,共享结束,停止→旧设备补传→回到聊天,旧会话重发不能复活,LocationSharingService、HikingLiveSharing,teamStart/teamUpdate/teamStop/positions,12-实时共享.png,有分项证据，待完整验收,testTeamStopRetriesOnlyOpaqueLeaseAndExpiresLocally
+L37,F13 集合点,领队创建,创建集合点→填写时间与说明→发布,非领队发布被拒,TeamPanel、ChatRallyCard,createRally/updateRally/ackCard/readCard/closeCard,13-集合点.png,有分项证据，待完整验收,test_rally_resource_and_ack
+L38,F13 集合点,成员确认,点确认两次→看确认进度,重复确认只计一人,TeamPanel、ChatRallyCard,createRally/updateRally/ackCard/readCard/closeCard,13-集合点.png,有分项证据，待完整验收,test_rally_resource_and_ack
+L39,F13 集合点,地点变更与再确认,更改北门为东门→点旧卡→确认新卡,旧卡只读跳最新,TeamPanel、ChatRallyCard,createRally/updateRally/ackCard/readCard/closeCard,13-集合点.png,有分项证据，待完整验收,test_room_access_and_version_changes
+L40,F14 路线分享,选择收藏路线,附件选路线→搜索收藏→选中,私有路线不可分享,HikingLiveRouteCards、TeamRouteView,send/history,14-路线分享.png,待专项验证,
+L41,F14 路线分享,会话路线卡,发送→核对里程和爬升→点详情,摘要与详情版本一致,HikingLiveRouteCards、TeamRouteView,send/history,14-路线分享.png,有分项证据，待完整验收,test_resource_projection_and_visibility_shrink
+L42,F14 路线分享,路线详情,撤销路线公开→重开聊天与收藏,下架不显示缓存轨迹,HikingLiveRouteCards、TeamRouteView,send/history,14-路线分享.png,有分项证据，待完整验收,test_resource_projection_and_visibility_shrink
+L43,F15 行程分享,公开行程卡,地点群选公开行程→检查候选,私密行程不进入候选,HikingTeamsView、GroupDetail,send/messageContext,15-行程分享.png,有分项证据，待完整验收,test_resource_projection_and_visibility_shrink
+L44,F15 行程分享,查看与报名,点击查看行程→提交一次报名→再次点击,重复申请幂等,HikingTeamsView、GroupDetail,send/messageContext,15-行程分享.png,有分项证据，待完整验收,testAuthenticatedOutings 仅日程鉴权
+L45,F15 行程分享,已满员,名额已满→进入详情→尝试报名,满员保留可见行程,HikingTeamsView、GroupDetail,send/messageContext,15-行程分享.png,待专项验证,
+L46,F16 装备清单,领队创建清单,新建清单→增删排序→提交,重复项提示定位,ChatChecklist、TeamPanel,createChecklist/updateChecklist/markEquipment/cardMembers/remindMembers,16-装备清单.png,有分项证据，待完整验收,test_checklist_and_members
+L47,F16 装备清单,个人勾选,分别在两台设备勾选同一项,两端同时修改处理冲突,ChatChecklist、TeamPanel,createChecklist/updateChecklist/markEquipment/cardMembers/remindMembers,16-装备清单.png,有分项证据，待完整验收,test_checklist_and_members 和 testTeamCardCacheKeepsLatestPersonalRevisionWithoutActionGrant
+L48,F16 装备清单,队伍准备进度,点进度→筛未完成→提醒,提醒排除已完成成员,ChatChecklist、TeamPanel,createChecklist/updateChecklist/markEquipment/cardMembers/remindMembers,16-装备清单.png,有分项证据，待完整验收,test_checklist_and_members
+L49,F17 重要通知,发布与确认设置,发布需确认通知→选择置顶,发布一次只产生一张卡,ChatNoticeCard、GroupDetail,reviseNotice/ackCard/cardMembers/remindMembers/closeCard,17-重要通知.png,有分项证据，待完整验收,test_notice_source_of_truth
+L50,F17 重要通知,通知卡与确认,阅读消息→点确认→刷新,确认与普通已读无关,ChatNoticeCard、GroupDetail,reviseNotice/ackCard/cardMembers/remindMembers/closeCard,17-重要通知.png,有分项证据，待完整验收,test_notice_source_of_truth
+L51,F17 重要通知,确认名单与提醒,筛未确认→提醒→查看结果,退出成员不可被提醒,ChatNoticeCard、GroupDetail,reviseNotice/ackCard/cardMembers/remindMembers/closeCard,17-重要通知.png,有分项证据，待完整验收,test_notice_source_of_truth 仅公告与服务端
+L52,F18 语音转文字,按住说话,按住说话→上滑取消或模拟来电,打断不发送,ChatSpeechDraft、ChatTextEditor,send,18-语音转文字.png,有分项证据，待完整验收,testRepeatedSendDoesNotOpenMicrophone 只覆盖误触防护
+L53,F18 语音转文字,识别预览,松开预览→重录一次→识别失败,识别失败不抹草稿,ChatSpeechDraft、ChatTextEditor,send,18-语音转文字.png,待专项验证,
+L54,F18 语音转文字,校对后发送,转入正文→修正地名→发送,校对文字可继续编辑,ChatSpeechDraft、ChatTextEditor,send,18-语音转文字.png,有分项证据，待完整验收,testSpeechReplacesWholeUTF16SelectionAndPreservesSurroundingText
+L55,F19 定时发送,长按发送,长按发送→选定时,长按不触发立即发送,ChatScheduleList、ChatInputBar,createScheduled/listScheduled/changeScheduled/sendScheduledNow/cancelScheduled/syncPrivate,19-定时发送.png,待专项验证,
+L56,F19 定时发送,选择日期与时间,选择未来时刻→提交→切时区,跨时区显示实际时刻,ChatScheduleList、ChatInputBar,createScheduled/listScheduled/changeScheduled/sendScheduledNow/cancelScheduled/syncPrivate,19-定时发送.png,有分项证据，待完整验收,verifyPrivateTools 调用创建接口
+L57,F19 定时发送,管理待发送消息,改时间→立即发送与取消并发,取消与执行只赢一次,ChatScheduleList、ChatInputBar,createScheduled/listScheduled/changeScheduled/sendScheduledNow/cancelScheduled/syncPrivate,19-定时发送.png,有分项证据，待完整验收,verifyPrivateTools 创建、查询与取消，testScheduledCacheVersionsAndPrivateCursorAreAtomic
+L58,F20 连续发送,编辑中,打开短历史→输入第一句,短列表首行固定,ChatSendQueue、ChatSurfaceController,send/lookupReceipt/events,20-连续发送.png,有分项证据，待完整验收,verifyBurst 逐条发送
+L59,F20 连续发送,第一条发出,发送后不等回执输入第二句,首条未确认可继续输入,ChatSendQueue、ChatSurfaceController,send/lookupReceipt/events,20-连续发送.png,有分项证据，待完整验收,testBurstKeepsOrderDraftAndRowKeysWhileFirstReceiptIsDelayed
+L60,F20 连续发送,连发后回执,连发第三句→模拟 WS 先于 HTTP,三连发不收键盘且无重复,ChatSendQueue、ChatSurfaceController,send/lookupReceipt/events,20-连续发送.png,有分项证据，待完整验收,verifyBurst 六条发送与另一账号历史逐条对比
+L61,F21 转发与收藏,选择目标会话,多选→选择一个接收房间,目标失效禁止发送,ChatForwardSheet、ChatSavedList,forwardMessages/listSaved/saveMessages/removeSaved/syncPrivate,21-转发与收藏.png,有分项证据，待完整验收,test_ordered_forward_and_revoke 仅服务端
+L62,F21 转发与收藏,转发前确认,填写附言→确认→响应丢失后重试,重试不会重复生成,ChatForwardSheet、ChatSavedList,forwardMessages/listSaved/saveMessages/removeSaved/syncPrivate,21-转发与收藏.png,有分项证据，待完整验收,test_ordered_forward_and_revoke 仅服务端
+L63,F21 转发与收藏,我的收藏,收藏→按类型筛选→来源撤回,收藏源撤回后失效,ChatForwardSheet、ChatSavedList,forwardMessages/listSaved/saveMessages/removeSaved/syncPrivate,21-转发与收藏.png,有分项证据，待完整验收,verifyPrivateTools 收藏与账户变更
+L64,F22 夜间与弱网,深色队伍会话,暗色进入队伍群→阅读照片配文,深色气泡文字清楚,HikingLiveMapSurface、ChatStore,events/syncInbox/positions,01 视觉覆盖 + 22-夜间与弱网.png,有分项证据，待完整验收,team-chat.png
+L65,F22 夜间与弱网,深色相册选择,打开最近→多选→切系统外观,暗色浮条与选择环可辨,HikingLiveMapSurface、ChatStore,events/syncInbox/positions,01 视觉覆盖 + 22-夜间与弱网.png,有分项证据，待完整验收,album-dark.png
+L66,F22 夜间与弱网,断网地图与最后更新,共享中断网→等待过期→重新连接,断网旧位置不作当前点,HikingLiveMapSurface、ChatStore,events/syncInbox/positions,01 视觉覆盖 + 22-夜间与弱网.png,有分项证据，待完整验收,testOfflineAvatarStopRetriesOnlyAfterDisconnect 仅位置停止
+L67,F23 图组排序与配文,按选择顺序预览,预览三张→删中间→重新选中,删除再追加更新编号,SecondCameraPreviewRailView、ChatImageDraft,allocateMedia/send,23-图组排序与配文.png,有分项证据，待完整验收,album-picked.png、album-preview.png
+L68,F23 图组排序与配文,长按拖动重排,拖第二张到首位→检查封面,重排第一张修改封面,SecondCameraPreviewRailView、ChatImageDraft,allocateMedia/send,23-图组排序与配文.png,有分项证据，待完整验收,testAtomicSelectionReorderAndDeduplication 及 testUIKitAlbumSelectionToolbarAndSingleCommit
+L69,F23 图组排序与配文,配文与发送确认,改配文→核对对象→发送,确认前核对收件人,SecondCameraPreviewRailView、ChatImageDraft,allocateMedia/send,23-图组排序与配文.png,有分项证据，待完整验收,testUIKitAlbumSelectionToolbarAndSingleCommit
+L70,F24 私聊关系,回复前额度耗尽,陌生私聊连续发三条→尝试第四条,第 4 条服务端拒绝,ChatPresentation、ChatContacts,direct/getRoom/friends/contactProfile,24-私聊关系.png,有分项证据，待完整验收,testStrangerQuotaAndFriendshipAreIndependentFromCapabilities
+L71,F24 私聊关系,对方回复后解锁,对端发普通回复→继续发言,首个有效回复后继续聊天,ChatPresentation、ChatContacts,direct/getRoom/friends/contactProfile,24-私聊关系.png,有分项证据，待完整验收,testTwoAccountChatAndNativeScreens 对方回复解锁
+L72,F24 私聊关系,互关好友与主页,相互关注→点头像→单方取关,取关不关闭已解锁对话,ChatPresentation、ChatContacts,direct/getRoom/friends/contactProfile,24-私聊关系.png,有分项证据，待完整验收,testTwoAccountChatAndNativeScreens 与 test_mutual_conversation_survives_unfollow_and_disappears_on_deny

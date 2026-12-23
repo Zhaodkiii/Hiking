@@ -24,7 +24,7 @@ trap cleanup EXIT
 cd "$root/HikingApp"
 build=(xcodebuild -project HikingApp.xcodeproj -scheme HikingApp -destination "platform=iOS Simulator,id=$device"
        -derivedDataPath "$derived" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO)
-"${build[@]}" build-for-testing
+if [[ "${HK18L_ALREADY_BUILT:-0}" != 1 ]]; then "${build[@]}" build-for-testing; fi
 xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/HikingApp.app"
 app="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 [[ -n "$app" && -d "$app/Documents" ]]
@@ -42,7 +42,7 @@ grep -q 'Uvicorn running on http://127.0.0.1:18947' "$work/server.log"
 fixture="$(dirname "$(sed -n 's/^HK-27 info: //p' "$work/server.log" | head -1)")"
 cp "$fixture"/{info,token,peer-token,nearby-token,archive-token,empty-token} "$app/Documents/HK27/"
 tests=()
-for suite in ChatLocalIntegrationTests ChatContractTests ChatStoreTests ChatMapTests ChatPresentationTests \
+for suite in ChatLocalIntegrationTests ChatContractTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatMapTests ChatPresentationTests \
              TrailTeamSessionTests RecordingChannelTests LiveCommentFeedTests CommentHitTests OutingCalendarTests; do
     tests+=("-only-testing:HikingAppTests/$suite")
 done
@@ -52,4 +52,7 @@ echo "Evidence in $out"
 app="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 for screen in inbox waiting direct history team team-details place-details profile contacts privacy storage archived-inbox archived-room empty-inbox; do
     cp "$app/Documents/HK27/$screen.png" "$out/"
+done
+for screen in team-chat place-chat album-half album-full album-picked album-dark album-preview; do
+    if [[ -f "$app/Documents/HK27/$screen.png" ]]; then cp "$app/Documents/HK27/$screen.png" "$out/"; fi
 done

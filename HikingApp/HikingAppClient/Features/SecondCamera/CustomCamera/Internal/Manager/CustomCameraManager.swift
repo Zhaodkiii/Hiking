@@ -52,6 +52,9 @@ final class CustomCameraManager: NSObject, ObservableObject {
 
     private(set) var isAppBackgrounding = false
     private var isResumingSession = false
+    private var chatPaused = false
+    private var chatGeneration = 0
+    nonisolated private static let chatQueue = DispatchQueue(label: "hiking.camera.chat", qos: .userInitiated)
 
     // MARK: Initializer
     init<CS: CaptureSession, CDI: CaptureDeviceInput>(captureSession: CS, captureDeviceInputType: CDI.Type) {
@@ -105,6 +108,16 @@ private extension CustomCameraManager {
 // MARK: Setup
 extension CustomCameraManager {
     func setup() async throws(CustomCameraError) {
+        if let chat = attributes.multiCaptureStore.chatSession {
+            guard chat.active, !chat.isPicking, attributes.capturedMedia == nil, cameraView != nil else { return }
+            if chatPaused, photoOutput.parent != nil {
+                resumeChatPreview()
+                return
+            }
+            chatPaused = false
+            if attributes.sessionState == .starting { return }
+        }
+        let generation = chatGeneration
         // 内置确认页重拍等场景会再次触发 onCameraAppear → setup()；
         // session 仍在运行时跳过重复初始化，避免 PhotoOutput 与 Fig session 脱节。
         if captureSession.isRunning, photoOutput.parent != nil {
@@ -130,6 +143,7 @@ extension CustomCameraManager {
         attributes.error = nil
 
         try await permissionsManager.requestAccess(parent: self)
+        guard generation == chatGeneration else { return }
 
         setupCameraLayer()
         try setupDeviceInputs()
@@ -195,7 +209,10 @@ private extension CustomCameraManager {
 
         try captureSession.add(output: captureVideoOutput)
     }
-    func startSession() { Task {
+    func startSession() {
+        let generation = chatGeneration
+        Task {
+        guard generation == chatGeneration else { return }
         guard let device = getCameraInput()?.device else {
             SparkLogger.log(
                 level: .error,
@@ -214,6 +231,7 @@ private extension CustomCameraManager {
                 message: "CustomCameraManager: 开始启动会话 position=\(attributes.cameraPosition) preset=\(attributes.resolution.rawValue)"
             )
             try await startCaptureSession()
+            guard generation == chatGeneration else { return }
             SparkLogger.log(
                 level: .info,
                 module: .camera,
@@ -267,8 +285,9 @@ private extension CustomCameraManager {
     func startCaptureSession() async throws {
         let captureSession = captureSession
 
+        let queue = attributes.multiCaptureStore.chatSession != nil ? Self.chatQueue : DispatchQueue.global(qos: .userInitiated)
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            queue.async {
                 SparkLogger.log(
                     level: .info,
                     module: .camera,
@@ -370,6 +389,9 @@ extension CustomCameraManager {
 
     func resumeFromForegroundIfNeeded() async {
         guard !isResumingSession else { return }
+        if let chat = attributes.multiCaptureStore.chatSession {
+            guard chat.active, !chat.isPicking, attributes.capturedMedia == nil else { return }
+        }
 
         let shouldResume = switch attributes.sessionState {
         case .backgrounded, .interrupted, .resuming, .failed:
@@ -464,6 +486,10 @@ extension CustomCameraManager {
 // MARK: Capture Output
 extension CustomCameraManager {
     func captureOutput() {
+        guard attributes.multiCaptureStore.canAddMore else { return }
+        if let chat = attributes.multiCaptureStore.chatSession {
+            guard chat.active, !chat.isPicking, attributes.capturedMedia == nil else { return }
+        }
         SparkLogger.log(
             level: .info,
             module: .camera,
@@ -897,4 +923,67 @@ extension CustomCameraManager {
         case .front: frontCameraInput
         case .back: backCameraInput
     }}
+}
+
+
+// MARK: - Chat preview handoff
+extension CustomCameraManager {
+    /// The embedded tile only needs the existing preview layer and video input.
+    func configureChatTile(in view: UIView) -> Bool {
+        attributes.isAudioSourceAvailable = false
+        if backCameraInput == nil { attributes.cameraPosition = .front }
+        guard let session = captureSession as? AVCaptureSession,
+              let input = getCameraInput() as? AVCaptureDeviceInput,
+              session.canAddInput(input) else { return false }
+        session.addInput(input)
+        cameraLayer.session = session
+        cameraLayer.videoGravity = .resizeAspectFill
+        cameraLayer.frame = view.bounds
+        view.layer.addSublayer(cameraLayer)
+        Self.chatQueue.async { session.startRunning() }
+        return true
+    }
+
+    func stopChatTile() {
+        cameraLayer.removeFromSuperlayer()
+        guard let session = captureSession as? AVCaptureSession else { return }
+        Self.chatQueue.async { session.stopRunning() }
+    }
+
+    func pauseChatPreview() {
+        guard attributes.multiCaptureStore.chatSession != nil, !chatPaused else { return }
+        chatPaused = true
+        chatGeneration += 1
+        attributes.isSessionReady = false
+        guard let session = captureSession as? AVCaptureSession else { return }
+        Self.chatQueue.async { session.stopRunning() }
+    }
+
+    func resumeChatPreview() {
+        guard chatPaused, let chat = attributes.multiCaptureStore.chatSession, chat.active,
+              !chat.isPicking, attributes.capturedMedia == nil else { return }
+        chatPaused = false
+        attributes.sessionState = .starting
+        resumePreviewUI()
+        startSession()
+    }
+
+    func endChatCamera() {
+        guard attributes.multiCaptureStore.chatSession != nil else { return }
+        pauseChatPreview()
+        notificationCenterManager.reset()
+        motionManager.reset()
+        attributes.multiCaptureStore.clear()
+        attributes.capturedMedia = nil
+        cameraLayer.removeFromSuperlayer()
+        cameraMetalView.removeFromSuperview()
+        cameraGridView.removeFromSuperview()
+        // Discard back-references from session-owned helpers, including a late photo delegate.
+        photoOutput = .init()
+        videoOutput = .init()
+        notificationCenterManager = .init()
+        motionManager = .init()
+        cameraMetalView = .init()
+        cameraGridView = .init()
+    }
 }

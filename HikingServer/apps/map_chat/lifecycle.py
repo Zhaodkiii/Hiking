@@ -172,6 +172,9 @@ def deactivate_account(user):
             total += 1
     Media.objects.filter(owner=user, message=None).update(state="cancelled", phase="purge", expires_at=now())
     Author.objects.filter(user=user).update(user=None, disabled_at=now())
+    from .models import MessageFlag, ScheduledMessage, PrivateChange, CardProgress, CardReminder
+    for model in (MessageFlag, ScheduledMessage, PrivateChange, CardProgress, CardReminder):
+        model.objects.filter(user=user).delete()
     Receipt.objects.filter(user=user).delete()
     Inbox.objects.filter(user=user).delete()
     Reaction.objects.filter(user=user).delete()
@@ -191,3 +194,40 @@ def deactivate_account(user):
 def invite_changed(sender, instance, **kwargs):
     for uid in (instance.sender_id, instance.recipient_id):
         notify_user(uid, "services.changed", kind="outing")
+
+
+@transaction.atomic
+def invalidate_resources(kind, pk):
+    """Invalidate shared cards under the room lock, once per published message."""
+    from django.db.models import Q
+    from hiking_routes.models import RouteVersion
+    from .models import ResourceRef
+    from .collaboration import resource
+
+    target = Q(kind=kind, entity_id=pk)
+    if kind == "destination":
+        routes = RouteVersion.objects.filter(primary_destination__uuid=pk).values("route__uuid")
+        target |= Q(kind="route", entity_id__in=routes)
+    refs = ResourceRef.objects.filter(target, invalidated_at=None, message__state="published")
+    for ref in refs.select_related("message").order_by("message__room_id", "pk"):
+        fields = (ref.message.extension or {}).get("resource")
+        if not fields or resource(fields):
+            continue
+        room = Room.objects.select_for_update().get(pk=ref.message.room_id)
+        ref.message.refresh_from_db()
+        if ref.message.state != "published":
+            continue
+        if not ResourceRef.objects.filter(pk=ref.pk, invalidated_at=None).update(invalidated_at=now()):
+            continue
+        ref.message.version += 1
+        ref.message.save(update_fields=["version"])
+        emit(room, "resource.invalidated", ref.message.uuid, ref.message.version)
+        emit(room, "message.updated", ref.message.uuid, ref.message.version)
+
+
+@receiver(post_save, sender="hiking_routes.Route")
+@receiver(post_save, sender=Destination)
+@receiver(post_save, sender=Plan)
+def shared_resource_changed(sender, instance, created=False, raw=False, **kwargs):
+    if settings.IM_ENABLED and not raw and not created:
+        invalidate_resources(sender._meta.model_name, instance.uuid)

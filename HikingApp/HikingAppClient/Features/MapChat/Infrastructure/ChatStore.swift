@@ -3,7 +3,7 @@ import Foundation
 nonisolated struct ChatJob: Codable, Sendable {
     let room: String
     var command: ChatSend
-    var media: ChatAllocateMediaBody? = nil
+    var parts: [ChatAllocateMediaBody] = []
     var imageDraftID: String? = nil
     var preview: Data? = nil
     var phase = "sending"
@@ -19,6 +19,14 @@ nonisolated struct ChatJob: Codable, Sendable {
         var item = ChatMessage(id: id, roomId: room.id, version: 0, publishSeq: "0", mine: true, clientMessageId: id,
                                kind: command.kind, schemaVersion: 1, body: command.body, pin: command.pin,
                                sticker: command.sticker, submittedAt: date, publishedAt: date, expiresAt: Date.distantFuture.ISO8601Format())
+        item.presentation = command.presentation
+        item.resource = command.resource
+        if !parts.isEmpty {
+            item.attachments = parts.enumerated().map { index, part in
+                ChatAttachment(id: part.clientMediaId, source: part.source, width: part.width ?? 1,
+                               height: part.height ?? 1, ordinal: index, quality: part.quality)
+            }
+        }
         if room.type == "destination" { item.identity = command.presenceSnapshot?.identity }
         if let place = room.places?.first(where: { $0.id == command.topicPlaceId }) {
             item.topic = ChatTopic(id: place.id, name: place.name)
@@ -78,6 +86,23 @@ actor ChatStore {
         db.erase()
     }
 
+    func saveAlbum(_ data: Data?, room: String) throws {
+        if let data {
+            guard data.count <= 24 * 1024 * 1024, try self.room(room) != nil else { throw ChatFailure.storage }
+            try db.rows("INSERT OR REPLACE INTO attachment_draft VALUES(?,?,?)",
+                        [room, try db.seal(data), now + 900_000])
+        } else {
+            try db.rows("DELETE FROM attachment_draft WHERE room=?", [room])
+        }
+    }
+
+    func restoreAlbum(_ room: String) throws -> Data? {
+        guard let current = try self.room(room), current.capabilities.contains("image"),
+              let value = try db.rows("SELECT info FROM attachment_draft WHERE room=? AND expires_ms>?", [room,now]).first?.first
+        else { return nil }
+        return try db.unseal(value)
+    }
+
     func saveImage(_ record: ChatImageRecord, bytes: Data? = nil) throws {
         let expiry = String(ChatWire.milliseconds(record.expires))
         if let bytes {
@@ -106,6 +131,9 @@ actor ChatStore {
         let expired = Set(try db.rows("SELECT room FROM image_draft WHERE expires_ms<=?", [String(now)]).map { $0[0] })
         try db.transaction {
             try db.rows("DELETE FROM media_cache WHERE expires_ms<=?", [now])
+            try db.rows("DELETE FROM attachment_draft WHERE expires_ms<=?", [now])
+            try db.rows("DELETE FROM scheduled_job WHERE valid_ms<=?", [now])
+            try db.rows("DELETE FROM card_state WHERE valid_ms<=?", [now])
             try db.rows("DELETE FROM image_draft WHERE expires_ms<=?", [String(now)])
             try db.rows("DELETE FROM message WHERE expires_ms<=?", [String(now)])
             try db.rows("DELETE FROM tombstone WHERE purge_after_ms<=?", [String(now)])
@@ -187,6 +215,7 @@ actor ChatStore {
     func updateAccess(_ room: ChatRoom) throws {
         try check(room)
         var copy = room
+        copy.pinnedCards = nil  // Never persist precise meeting points or a stale action grant.
         copy.peer?.author.avatarUrl = nil
         copy.peer?.author.avatarExpiresAt = nil
         copy.team?.members = room.team?.members.map { member in
@@ -268,6 +297,7 @@ actor ChatStore {
 
     private func merge(_ value: ChatMessage, room: String) throws {
         guard value.roomId == room else { throw ChatFailure.protocolMismatch }
+        if try !db.rows("SELECT 1 FROM hidden_ref WHERE room=? AND server_id=?", [room, value.id]).isEmpty { return }
         let seq = try ChatWire.sequence(value.publishSeq)
         guard seq > 0 else { throw ChatFailure.protocolMismatch }
         let id = value.mine ? value.clientMessageId : nil
@@ -281,6 +311,13 @@ actor ChatStore {
         decoded[value.id] = nil
         var item = value
         item.pin = nil
+        item.card?.payload?.pin = nil
+        item.card?.myState = nil
+        item.card?.allowedActions = nil
+        if let card = item.card {
+            try db.rows("DELETE FROM card_state WHERE card_id=? AND room=? AND (version<? OR (version=? AND progress<?) OR (version=? AND ?<>'active'))",
+                [card.id,room,card.version,card.version,card.progressRevision ?? 0,card.version,card.state])
+        }
         // Signed avatars are transient. Never persist a reusable media credential.
         item.author?.avatarUrl = nil
         item.author?.avatarExpiresAt = nil
@@ -298,6 +335,141 @@ actor ChatStore {
                    item.mine ? "1" : "0", String(ChatWire.milliseconds(try ChatWire.date(item.submittedAt))),
                    String(ChatWire.milliseconds(try ChatWire.date(item.publishedAt))),
                    String(ChatWire.milliseconds(try ChatWire.date(item.expiresAt))), item.replyTo?.id, try db.seal(item)])
+    }
+
+    func rememberCard(_ item: ChatTeamCard, in room: ChatRoom) throws {
+        guard let current = try self.room(room.id), current.visibilityRevision == room.visibilityRevision,
+              current.team?.membershipEpoch == room.team?.membershipEpoch else { return }
+        let progress = item.progressRevision ?? 0
+        try db.transaction {
+            if item.state != "active" {
+                try db.rows("DELETE FROM card_state WHERE card_id=? AND room=? AND version<=?", [item.id,room.id,item.version])
+                return
+            }
+            var summary = item
+            summary.myState = nil
+            summary.allowedActions = nil
+            summary.payload?.pin = nil
+            if let old = try db.rows("SELECT version,progress FROM card_state WHERE card_id=?", [item.id]).first,
+               let version = Int(old[0]), let prior = Int(old[1]),
+               version > item.version || (version == item.version && prior > progress) { return }
+            try db.rows("""
+              INSERT INTO card_state VALUES(?,?,?,?,?,?,?,?)
+              ON CONFLICT(card_id) DO UPDATE SET version=excluded.version,progress=excluded.progress,
+              visibility_rev=excluded.visibility_rev,membership_epoch=excluded.membership_epoch,
+              valid_ms=excluded.valid_ms,summary=excluded.summary WHERE card_state.room=excluded.room
+              """, [item.id,room.id,item.version,progress,room.visibilityRevision,room.team?.membershipEpoch ?? 0,now+60000,try db.seal(summary)])
+            try db.rows("DELETE FROM card_personal WHERE card_id=? AND version<>?", [item.id,item.version])
+            if let personal = item.myState {
+                try db.rows("""
+                  INSERT INTO card_personal VALUES(?,?,?,?) ON CONFLICT(card_id) DO UPDATE SET
+                  revision=excluded.revision,payload=excluded.payload WHERE excluded.revision>=card_personal.revision
+                  """, [item.id,item.version,personal.personalRevision ?? 0,try db.seal(personal)])
+            } else {
+                try db.rows("DELETE FROM card_personal WHERE card_id=?", [item.id])
+            }
+        }
+    }
+
+    func cachedCard(_ item: ChatTeamCard, in room: ChatRoom) throws -> ChatTeamCard? {
+        guard item.state == "active", let current = try self.room(room.id), current.visibilityRevision == room.visibilityRevision,
+              current.team?.membershipEpoch == room.team?.membershipEpoch,
+              let row = try db.rows("""
+              SELECT s.summary,coalesce(p.payload,'') FROM card_state s LEFT JOIN card_personal p USING(card_id,version)
+              WHERE s.card_id=? AND s.room=? AND s.version=? AND s.progress>=? AND s.valid_ms>?
+                AND s.visibility_rev=? AND s.membership_epoch=?
+              """, [item.id,room.id,item.version,item.progressRevision ?? 0,now,room.visibilityRevision,room.team?.membershipEpoch ?? 0]).first
+        else { return nil }
+        var card: ChatTeamCard = try db.unseal(row[0])
+        if !row[1].isEmpty { card.myState = try db.unseal(row[1]) as ChatTeamCard.Personal }
+        return card
+    }
+
+    func privateCursor() throws -> String? {
+        guard let blob = try db.rows("SELECT cursor FROM personal_checkpoint").first?.first else { return nil }
+        return try db.unseal(blob)
+    }
+
+    func applyPrivate(_ delta: ChatPrivateChanges, after cursor: String?) throws {
+        try db.transaction {
+            guard try privateCursor() == cursor else { throw ChatFailure.stale }
+            for change in delta.changes {
+                guard let room = change.roomId else { throw ChatFailure.protocolMismatch }
+                switch change.kind {
+                case "hidden": try hide(change.entityId, room: room)
+                case "saved":
+                    if change.op == "remove" {
+                        try db.rows("DELETE FROM saved_ref WHERE saved_id=?", [change.entityId])
+                    } else {
+                        try db.rows("INSERT OR IGNORE INTO saved_ref(saved_id,room) VALUES(?,?)", [change.entityId,room])
+                    }
+                case "schedule":
+                    try db.rows("DELETE FROM scheduled_job WHERE schedule_id=?", [change.entityId])
+                default: throw ChatFailure.protocolMismatch
+                }
+            }
+            try db.rows("INSERT OR REPLACE INTO personal_checkpoint VALUES(1,?)", [try db.seal(delta.cursor)])
+        }
+    }
+
+    func resetPrivate(after cursor: String) throws {
+        try db.transaction {
+            guard try privateCursor() == cursor else { throw ChatFailure.stale }
+            // Never unhide a message while rebuilding a private cursor.
+            try db.rows("DELETE FROM personal_checkpoint")
+            try db.rows("DELETE FROM scheduled_job")
+            try db.rows("DELETE FROM saved_ref")
+        }
+    }
+
+    // Saved content is always authorized on read. Only index the source reference.
+    func indexSaved(_ items: [ChatSaved], after cursor: String?) throws {
+        try db.transaction {
+            guard try privateCursor() == cursor else { throw ChatFailure.stale }
+            for row in items {
+                guard let room = row.roomId, row.message == nil || row.message?.roomId == room else {
+                    throw ChatFailure.protocolMismatch
+                }
+                try db.rows("INSERT OR REPLACE INTO saved_ref VALUES(?,?,?)", [row.id,room,row.message?.id])
+            }
+        }
+    }
+
+    func storeSchedules(_ items: [ChatScheduled], in room: ChatRoom, after cursor: String?, replace: Bool) throws {
+        try db.transaction {
+            guard try privateCursor() == cursor else { throw ChatFailure.stale }
+            guard let current = try self.room(room.id), current.visibilityRevision == room.visibilityRevision,
+                  current.team?.membershipEpoch == room.team?.membershipEpoch else { return }
+            if replace { try db.rows("DELETE FROM scheduled_job WHERE room=?", [room.id]) }
+            for item in items {
+                guard item.roomId == room.id else { throw ChatFailure.protocolMismatch }
+                try db.rows("""
+                 INSERT INTO scheduled_job VALUES(?,?,?,?,?,?,?,?)
+                 ON CONFLICT(schedule_id) DO UPDATE SET version=excluded.version,send_at=excluded.send_at,
+                 payload=excluded.payload,valid_ms=excluded.valid_ms,visibility_rev=excluded.visibility_rev,
+                 membership_epoch=excluded.membership_epoch
+                 WHERE excluded.version>=scheduled_job.version AND scheduled_job.room=excluded.room
+                 """, [item.id,room.id,item.version,item.sendAt,try db.seal(item),now+60000,room.visibilityRevision,room.team?.membershipEpoch ?? 0])
+            }
+        }
+    }
+
+    func cachedSchedules(in room: ChatRoom) throws -> [ChatScheduled] {
+        guard let current = try self.room(room.id), current.visibilityRevision == room.visibilityRevision,
+              current.team?.membershipEpoch == room.team?.membershipEpoch else { return [] }
+        return try db.rows("""
+          SELECT payload FROM scheduled_job WHERE room=? AND valid_ms>? AND visibility_rev=? AND membership_epoch=?
+          ORDER BY send_at LIMIT 50
+          """, [room.id,now,room.visibilityRevision,room.team?.membershipEpoch ?? 0]).map { try db.unseal($0[0]) }
+    }
+
+    private func hide(_ id: String, room: String) throws {
+        try db.rows("INSERT OR IGNORE INTO hidden_ref VALUES(?,?)", [room, id])
+        try remove(id, room: room, version: 0)
+    }
+
+    func hide(_ ids: [String], room: String) throws {
+        try db.transaction { for id in ids { try hide(id, room: room) } }
     }
 
     private func remove(_ serverId: String, room: String, version: Int) throws {
@@ -329,6 +501,9 @@ actor ChatStore {
                 switch event.kind {
                 case "message.removed":
                     try remove(event.subjectId, room: room.id, version: event.version)
+                case "card.progress", "card.closed", "card.updated", "card.created":
+                    // Card events carry card identity. The message event carries its permission-filtered projection.
+                    break
                 case "message.location_removed", "message.published", "message.updated":
                     guard let item = event.message, item.id == event.subjectId else { throw ChatFailure.stale }
                     try merge(item, room: room.id)
@@ -387,7 +562,7 @@ actor ChatStore {
                             hasLocalHistory: rows.count > limit, clockOffset: clockOffset)
     }
 
-    func enqueue(_ job: ChatJob, in room: ChatRoom, bytes: Data? = nil, consumeDraft: Bool = false) throws {
+    func enqueue(_ job: ChatJob, in room: ChatRoom, bytes: Data? = nil, files: [Data] = [], consumeDraft: Bool = false) throws {
         try check(room)
         guard room.id == job.room, UUID(uuidString: job.id) != nil else { throw ChatFailure.protocolMismatch }
         let date = Date().addingTimeInterval(clockOffset).ISO8601Format()
@@ -399,8 +574,17 @@ actor ChatStore {
             item.replyTo = ChatReply(id: target, available: original != nil,
                                      excerpt: original?.body.map { String($0.prefix(64)) })
         }
+        guard files.count == (job.imageDraftID == nil ? job.parts.count : 0), files.count <= 9,
+              Set(job.parts.map(\.clientMediaId)).count == job.parts.count else { throw ChatFailure.image }
+        // Journal every protected file before BEGIN. Failed batches leave only reclaimable orphans.
+        defer { if !files.isEmpty { try? db.reclaim() } }
+        let paths = try zip(files, job.parts).map { data, part in
+            guard data.count == part.bytes, ChatDatabase.fingerprint(data) == part.sha256 else { throw ChatFailure.image }
+            return try db.stage(data, outbound: true)
+        }
         try db.transaction {
                 if consumeDraft { try db.rows("DELETE FROM draft WHERE room=?", [room.id]) }
+                if !job.parts.isEmpty { try db.rows("DELETE FROM attachment_draft WHERE room=?", [room.id]) }
                 try db.rows("""
                     INSERT INTO message(local_id,room,client_id,kind,mine,state,submitted_ms,reply_to,payload)
                     VALUES(?,?,?,?,1,'sending',?,?,?)
@@ -409,7 +593,14 @@ actor ChatStore {
                     INSERT INTO outbox(client_id,local_id,room,request_blob,request_digest,phase,generation,created_ms)
                     VALUES(?,?,?,?,?,?,1,?)
                     """, [job.id, job.id, room.id, try db.seal(job), try digest(job), job.phase, String(now)])
-                if let media = job.media {
+                for (index, part) in job.parts.enumerated() where job.imageDraftID == nil {
+                    try db.rows("""
+                        INSERT INTO transfer(client_media_id,client_id,ordinal,path,sha256,byte_count,state)
+                        VALUES(?,?,?,?,?,?,'queued')
+                        """, [part.clientMediaId, job.id, index, paths[index], part.sha256, part.bytes])
+                }
+                if job.imageDraftID != nil {
+                    guard job.parts.count == 1, let media = job.parts.first else { throw ChatFailure.image }
                     guard let bytes, bytes.count == media.bytes, ChatDatabase.fingerprint(bytes) == media.sha256,
                           let selection = job.imageDraftID,
                           let info = try db.rows("""
@@ -431,8 +622,32 @@ actor ChatStore {
         return ChatDatabase.fingerprint(try encoder.encode(job.command))
     }
 
-    func transferBytes(_ clientID: String) throws -> Data {
-        guard let row = try db.rows("SELECT path,sha256 FROM transfer WHERE client_id=?", [clientID]).first else { throw ChatFailure.image }
+    func transferState(_ clientID: String, ordinal: Int) throws -> (id: String?, ready: Bool, allocation: String) {
+        guard let row = try db.rows("SELECT coalesce(media_id,''),state,client_media_id FROM transfer WHERE client_id=? AND ordinal=?",
+                                    [clientID, ordinal]).first else { throw ChatFailure.stale }
+        return (row[0].isEmpty ? nil : row[0], row[1] == "ready", row[2])
+    }
+
+    // Keep the encrypted file and its position. Persist the replacement ID before any network request.
+    func replaceExpiredTransfer(_ clientID: String, ordinal: Int, allocation: String) throws -> String {
+        let next = UUID().uuidString.lowercased()
+        let changed = try db.rows("""
+          UPDATE transfer SET client_media_id=?,media_id=NULL,state='queued'
+          WHERE client_id=? AND ordinal=? AND client_media_id=?
+            AND EXISTS(SELECT 1 FROM outbox WHERE client_id=? AND phase='uploading')
+          RETURNING client_media_id
+          """, [next,clientID,ordinal,allocation,clientID])
+        guard !changed.isEmpty else { throw CancellationError() }
+        return next
+    }
+
+    func progress(_ clientID: String, ordinal: Int, mediaID: String, ready: Bool) throws {
+        try db.rows("UPDATE transfer SET state=?,media_id=? WHERE client_id=? AND ordinal=?",
+                    [ready ? "ready" : "uploading", mediaID, clientID, ordinal])
+    }
+
+    func transferBytes(_ clientID: String, ordinal: Int = 0) throws -> Data {
+        guard let row = try db.rows("SELECT path,sha256 FROM transfer WHERE client_id=? AND ordinal=?", [clientID, ordinal]).first else { throw ChatFailure.image }
         let data = try db.readFile(row[0])
         guard ChatDatabase.fingerprint(data) == row[1] else { throw ChatFailure.image }
         return data
@@ -467,7 +682,6 @@ actor ChatStore {
             try db.rows("UPDATE outbox SET phase=?,request_blob=?,request_digest=?,retry_count=? WHERE client_id=?",
                         [job.phase, try db.seal(job), try digest(job), String(job.attempts), job.id])
             try db.rows("UPDATE message SET state=?,server_id=? WHERE local_id=?", [job.phase, job.acceptedId, job.id])
-            try db.rows("UPDATE transfer SET state=?,media_id=? WHERE client_id=?", [job.phase, job.command.mediaId, job.id])
         }
     }
 
@@ -758,7 +972,7 @@ extension ChatStore {
             let bytes = Int64(row[1]) ?? 0
             switch row[0] {
             case "thumb": usage.thumbnails = bytes
-            case "display": usage.pictures = bytes
+            case "display", "high": usage.pictures += bytes
             default: usage.pending += bytes
             }
         }
@@ -790,7 +1004,7 @@ extension ChatStore {
     func saveMedia(_ bytes: Data, link: ChatLink, room: String, messageID: String) throws {
         guard let expires = link.readValidUntil ?? link.expiresAt else { return }
         let expiry = ChatWire.milliseconds(try ChatWire.date(expires))
-        guard expiry > now, ["thumb", "display"].contains(link.variant), link.available else { return }
+        guard expiry > now, ["thumb", "display", "high"].contains(link.variant), link.available else { return }
         let path = try db.stage(bytes, outbound: false)
         try db.transaction {
             try db.rows("""

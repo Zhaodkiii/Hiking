@@ -6,6 +6,8 @@ import UIKit
 @MainActor
 final class SecondCameraMultiCaptureStore: ObservableObject {
     static let maxCount = 10
+    var chatSession: ChatCameraSession?
+    var limit: Int { chatSession?.limit ?? Self.maxCount }
 
     @Published private(set) var items: [SecondCameraPreviewItem] = []
     @Published private(set) var selectedID: UUID?
@@ -21,8 +23,8 @@ final class SecondCameraMultiCaptureStore: ObservableObject {
     var isEmpty: Bool { items.isEmpty }
     /// 允许删除当前选中项；删到空队列时由预览页退出。
     var canRemoveSelected: Bool { !isEmpty }
-    var canAddMore: Bool { count < Self.maxCount }
-    var remainingCapacity: Int { max(0, Self.maxCount - count) }
+    var canAddMore: Bool { count < limit }
+    var remainingCapacity: Int { max(0, limit - count) }
 
     /// 拍照追加；选中新拍图片，便于立刻确认。
     func appendCamera(_ media: CustomCameraMedia) {
@@ -36,6 +38,9 @@ final class SecondCameraMultiCaptureStore: ObservableObject {
     func appendLibrary(_ picked: [SecondCameraPickedMedia]) {
         guard !picked.isEmpty else { return }
 
+        if chatSession != nil {
+            guard picked.count <= remainingCapacity, picked.allSatisfy({ $0.customCameraMedia?.getImage() != nil }) else { return }
+        }
         let before = count
         var firstNewID: UUID?
         var added = 0

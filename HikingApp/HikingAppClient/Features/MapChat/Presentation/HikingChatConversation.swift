@@ -255,6 +255,9 @@ struct ConversationPage: View {
                 if !runtime.connected {
                     connectionWarning
                 }
+                if room.type == "team", room.teamEnded != true {
+                    ChatPinnedCardBar(room: room)
+                }
                 if let peer = room.peer, let left = peer.remaining, left > 0, room.chatAllowsSend {
                     Text("对方回复前还可发送 \(left) 条消息")
                         .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)

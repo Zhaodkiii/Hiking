@@ -7,6 +7,9 @@ extension ChatMessage {
         if let body, !body.isEmpty { return body }
         if let sticker { return sticker.alt }
         if let pin { return "[位置] " + pin.label }
+        if kind == "album" { return "[图片] \(attachments?.count ?? 0) 张" }
+        if let card { return card.title }
+        if let resource { return resource.title ?? "分享的内容" }
         if kind == "image" || kind == "image_text" { return "[图片]" }
         if kind == "team_pin" { return "位置已不可见" }
         return "此消息暂不可显示"
@@ -44,6 +47,9 @@ enum ChatConversationPalette {
 }
 
 struct ChatBubble: View {
+    @State private var tool: ChatTool?
+    @State private var offset: CGFloat = 0
+    @State private var armed = false
     let room: ChatRoom
     let message: ChatMessage
     let grouped: Bool
@@ -62,7 +68,7 @@ struct ChatBubble: View {
     private var path: String { "rooms/\(room.id)/messages/\(message.id)/" }
     private var stranger: Bool { room.chatIsStranger }
     private var canReact: Bool { room.chatAllowsReaction }
-    private let reactions = ["like": "👍", "heart": "❤️", "thanks": "🙏"]
+    private let reactions = ["like": "👍", "heart": "❤️", "thanks": "🙏", "laugh": "😄", "check": "✅"]
 
     @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 17
     @ScaledMetric(relativeTo: .caption) private var senderSize: CGFloat = 13
@@ -92,6 +98,7 @@ struct ChatBubble: View {
             .padding(message.mine ? .leading : .trailing, typeSize.isAccessibilitySize ? (message.mine ? 24 : 4) : message.mine ? 76 : 34)
             .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
             .chatNotice($notice)
+            .sheet(item: $tool) { item in ChatToolView(tool: item, room: room) }
         }
     }
 
@@ -145,6 +152,23 @@ struct ChatBubble: View {
                 .accessibilityLabel(message.mine ? "我" : message.author?.name ?? "徒友")
                 .accessibilityValue(ChatDate.display(message.publishedAt))
                 .contextMenu { actions }
+                .offset(x: -offset)
+                .simultaneousGesture(DragGesture(minimumDistance: 18, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let dx = drag.translation.width
+                        guard drag.startLocation.x > 30, abs(dx) > abs(drag.translation.height) * 1.5,
+                              state == nil, room.chatAllowsSend else { offset = 0; armed = false; return }
+                        offset = min(82, max(0, -dx))
+                        if offset >= 60, !armed { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                        armed = offset >= 60
+                    }.onEnded { _ in
+                        if armed { reply(message) }
+                        armed = false
+                        withAnimation(.snappy) { offset = 0 }
+                    })
+                .background(alignment: .trailing) {
+                    if offset > 0 { Image(systemName: "arrowshape.turn.up.left.fill").opacity(offset / 82) }
+                }
                 .overlay(alignment: .leading) {
                     if message.mine, message.kind == "text", state == "sending" || state == "pending" {
                         ChatDeliveryIndicator().offset(x: -28)
@@ -153,12 +177,14 @@ struct ChatBubble: View {
             if let items = message.reactions, !items.isEmpty {
                 HStack {
                     ForEach(items, id: \.key) { item in
-                        Button("\(reactions[item.key] ?? item.key) \(item.count)") { react(item.key) }
+                        Button("\(reactions[item.key] ?? item.key) \(item.count)") { tool = ChatTool("查看回应", message: message) }
                             .font(.caption).padding(5)
                             .background(.teal.opacity(item.mine ? 0.20 : 0.05), in: .capsule)
                             .accessibilityAddTraits(item.mine ? .isSelected : [])
-                            .accessibilityHint(item.mine ? "取消回应" : "添加回应")
-                            .disabled(!canReact)
+                            .accessibilityHint("查看回应成员")
+                            .contextMenu {
+                                if canReact { Button(item.mine ? "取消回应" : "添加回应") { react(item.key) } }
+                            }
                     }
                 }
             }
@@ -195,7 +221,9 @@ struct ChatBubble: View {
                 }.font(.caption).disabled(!quote.available)
             }
             if let topic = message.topic { Label(topic.name, systemImage: "mappin").font(.caption) }
-            if let media = message.media, state == nil {
+            if let images = message.attachments, images.count > 1, state == nil {
+                ChatAlbumBubble(message: message, images: images)
+            } else if let media = message.media, state == nil {
                 ChatImage(attachment: media, hiddenInitially: stranger && !message.mine, message: message)
                     .id(media.id)
                     .padding(.horizontal, onlyImage ? 0 : -3)
@@ -213,9 +241,39 @@ struct ChatBubble: View {
                          latitudinalMeters: 1000, longitudinalMeters: 1000)), interactionModes: []) {
                         Marker(pin.label, coordinate: coordinate)
                     }.frame(width: 192, height: 118).clipShape(.rect(cornerRadius: 10))
-                    Label(pin.label, systemImage: "mappin.circle")
+                    Button {
+                        guard runtime.messages.contains(where: { $0.id == message.id && $0.pin == pin }) else { return }
+                        UIPasteboard.general.setItems([["public.utf8-plain-text":pin.label]], options: [.localOnly:true, .expirationDate:Date().addingTimeInterval(120)])
+                        notice = "已复制位置名称"
+                    } label: { Label(pin.label, systemImage: "mappin.circle") }.buttonStyle(.plain)
                     Text("静态位置 · " + ChatDate.display(pin.sampledAt)).font(.caption)
                 }
+            } else if let card = message.card {
+                Button { tool = ChatTool(card.name, card: card) } label: {
+                    Label(card.title, systemImage: card.kind == "rally" ? "flag" : card.kind == "notice" ? "megaphone" : "checklist")
+                }.buttonStyle(.plain)
+            } else if message.resource?.unavailable == true {
+                Label("内容已不可用", systemImage: "lock")
+            } else if let resource = message.resource {
+                Button { tool = ChatTool("查看分享", resource: resource) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(resource.title ?? "查看详情", systemImage: resource.type == "plan" ? "calendar" : "map")
+                            .font(.headline)
+                        if let distance = resource.distanceM {
+                            HStack {
+                                Text(String(format: "%.1f 公里", distance / 1000))
+                                if let ascent = resource.ascentM { Text("爬升 \(Int(ascent)) 米") }
+                            }.font(.subheadline)
+                        }
+                        if let starts = resource.startsAt {
+                            Text(ChatDate.display(starts)).font(.subheadline)
+                        }
+                        if let remaining = resource.seatsRemaining {
+                            Text(remaining == 0 ? "已满员" : "剩余 \(remaining) 个名额").font(.caption.bold())
+                        }
+                        Label("查看详情", systemImage: "chevron.right").font(.caption)
+                    }
+                }.buttonStyle(.plain)
             } else if message.body != nil || (message.media == nil && runtime.imagePreview(for: message) == nil) {
                 Text(message.shortText)
                     .lineSpacing(textSize * 0.10)
@@ -258,9 +316,14 @@ struct ChatBubble: View {
             if room.chatAllowsSend {
                 Button("回复", systemImage: "arrowshape.turn.up.left") { reply(message) }
             }
+            Button("收藏", systemImage: "star") { run { try await runtime.saveMessages([message], room: room) } }
+            Button("多选", systemImage: "checkmark.circle") { tool = ChatTool("多选", message: message) }
+            Button("转发", systemImage: "arrowshape.turn.up.right") { tool = ChatTool("转发", message: message) }
+            Button("仅对我隐藏", systemImage: "eye.slash", role: .destructive) { tool = ChatTool("隐藏", message: message) }
             if canReact {
+                Button("查看回应", systemImage: "person.2") { tool = ChatTool("查看回应", message: message) }
                 Menu("表态", systemImage: "face.smiling") {
-                    ForEach(["like", "heart", "thanks"], id: \.self) { key in
+                    ForEach(["like", "heart", "thanks", "laugh", "check"], id: \.self) { key in
                         Button((message.reactions?.contains { $0.key == key && $0.mine } == true ? "取消 " : "")
                                + (reactions[key] ?? key)) { react(key) }
                     }

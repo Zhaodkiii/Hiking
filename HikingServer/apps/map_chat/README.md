@@ -1,6 +1,6 @@
 # 徒步即时通信服务端
 
-本目录包含 30 张业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片后台处理以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../需求/即时通讯/技术设计/契约/) 和 iOS。
+本目录包含 IM 业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片后台处理以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../../需求/即时通讯/技术设计/契约/) 和 iOS。
 
 ## 先决条件
 
@@ -21,7 +21,7 @@ HK-18K V1.3 保持已执行的初始迁移不变。新增 hiking_routes 0017、m
 
 ### HK-18K 账号同步
 
-- 执行至 map_chat 0007 和 hiking_routes 0017，随后运行只读校验 `python manage.py check_im_schema`。本地启动脚本、开启 IM 的 runserver 和部署脚本均检查 IM 全部表的列、关注表的列、配对索引和旧申请表残留。AccountInboxClock 序列化账号变更与投影水位，InboxChange 只保留变更种类和标识。私聊、队伍、通知、邀请与关注事件在业务事务中批量写入，WebSocket 唤醒在事务提交后发出。公共地点发布只改变房间水位，按订阅版本向量比对。
+- 执行至 map_chat 0010 和 hiking_routes 0017，随后运行只读校验 `python manage.py check_im_schema`。本地启动脚本、开启 IM 的 runserver 和部署脚本均检查 IM 全部表的列、关注表的列、配对索引和旧申请表残留。AccountInboxClock 序列化账号变更与投影水位，InboxChange 只保留变更种类和标识。私聊、队伍、通知、邀请与关注事件在业务事务中批量写入，WebSocket 唤醒在事务提交后发出。公共地点发布只改变房间水位，按订阅版本向量比对。
 - 持续运行 im-maintain。服务端账号基线有效期七天，翻页游标一小时，日志至少八天。日志回收只处理完整版本。基线不可用或积压超过 5,000 条时返回 CURSOR_EXPIRED，重新建立摘要基线。
 - 运行 `.venv/bin/python manage.py test map_chat.test_journal map_chat.test_relationships --settings=hiking_server.test_settings` 验证事务回滚、日志回收、订阅补偿和对话解锁。预发布环境使用实际 MySQL、Redis 和并发设备另测锁等待与时延。
 
@@ -93,9 +93,9 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 ## 上传、运维和回退
 
 1. 设置原有 ALIYUN_OSS_BUCKET、ALIYUN_OSS_ENDPOINT、ALIYUN_OSS_REGION 和服务端凭据。保持私有桶、HTTPS，使用 V4 受限 PUT，有效期至多 300 秒。只接受 JPEG 或 PNG，最大 8 MiB。签发时不用业务 JWT 请求 OSS。
-2. 传入 width 和 height 申请 direct 凭证。客户端压缩去元数据后 PUT，成功直接提交消息，服务端只用 HEAD 确认对象存在，返回 201 published。读图用私有 OSS 图片处理签名，需启用 image/resize 和 format,jpg。
-3. 配置桶生命周期清除 staging/ 的迟到写入和旧版本，前缀为 `hiking/im/staging/`，最长 1 天。对 `hiking/im/direct/` 和 `hiking/im/rendered/` 设置 31 天兜底，包含非当前版本。若已启用版本控制，核实删除标记和历史版本清理。发生上传失败特别是第二份衍生图失败时会尝试删除已发 PUT 的对象，断电、删除重试失败与迟到写入仍需桶策略补偿。
-4. 检查 Beat 的 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
+2. 明确点击发送后申请暂存凭证，PUT 后必须调用 complete，等待状态为 ready 再提交有序媒体数组。源文件不能签发读链接。
+3. 配置桶生命周期清除 staging/ 的迟到写入和旧版本，前缀为 `hiking/im/staging/`，最长 1 天。对 `hiking/im/rendered/` 设置 31 天兜底，包含非当前版本。若已启用版本控制，核实删除标记和历史版本清理。发生上传失败特别是第二份衍生图失败时会尝试删除已发 PUT 的对象，断电、删除重试失败与迟到写入仍需桶策略补偿。
+4. 检查 Beat 的 im-scheduled 和 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
 5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、真机弱网和长时续航仍需独立验收。
 
 ## 记录中进入附近现场与共享开关
@@ -117,14 +117,13 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 
 专项覆盖重叠范围、内孔、定位误差、中心回退、游标、双账号可见性、跨租约续期、无效样本拒绝、换地点、迟到请求、重复关闭、权限撤回和旧版固定时限。
 
-## HK-24 图片直传与自动发送
+## HK-18L 图片、协作与私有任务
 
-- 直传路径不调用 complete。缺少尺寸的旧客户端仍可走原完成接口和异步图像转换。
-- 发送请求先查已有回执，再在同一事务中校验权限并锁定本人当前房间的媒体。未上传返回 409 `OBJECT_NOT_UPLOADED`（旧协议为 `MEDIA_NOT_UPLOADED`），过期返回 410 `MEDIA_EXPIRED`，已绑定返回 409 `MEDIA_BOUND`，其他账号或房间返回 409 `MEDIA_UNAVAILABLE`。取消和发送共用媒体行锁。未绑定附件只能由本人释放。
-- 新图片与消息原子绑定并发布。仅有权查看消息的用户可取图，签名最长有效 60 秒。
-- 新客户端携带 `X-IM-Media-Protocol: 2`。服务端始终严格校验上传状态。灰度时配置 `IM_REQUIRE_MEDIA_V2=1`，旧客户端申请新图或提交新图返回 403 `IMAGE_UPDATE_REQUIRED`。已绑定的旧任务仍可完成确认和回执重放。需要回滚时设置 `IM_IMAGES=0` 关闭图片发送，保留文字及已发布图片的授权读取。
-- 监控过期清理失败数和旧版转图积压。
-- 在 HikingServer 目录执行 `.venv/bin/python manage.py test map_chat --settings=hiking_server.test_settings`。测试使用进程内缓存和模拟存储，覆盖双账号、直接上传、取消、过期、拒审、重放、旧版限制及清理重试。
+- 应用 `0010_album_team_private` 后运行 `python manage.py check_im_schema`。检查包含图片外键、顺序唯一性、私有任务和队伍索引。运行版本必须与 iOS V1.4.1 同步。原单图媒体协议不再生效。
+- 客户端携带 `X-IM-Media-Protocol: 2`。配置 `IM_REQUIRE_MEDIA_V2=1` 可在新请求入口检查协议头。即使关闭头检查，上传源文件仍必须经过摘要校验、像素与格式检查和安全重编码。每个账号最多 8 个处理中对象、18 个未绑定对象、144 MiB。
+- 已上传不等于就绪。请求用 `media_ids` 传入 1–9 个 UUID，图组同时提交 `presentation`。未就绪返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED，已绑定返回 409 MEDIA_BOUND。取消和发送共用媒体行锁。接收端折叠媒体由明确点击后单独经上下文和读授权获取。
+- 定时正文由 Django 应用密钥派生的独立用途密钥封装。轮换时务必保留旧密钥在 SECRET_KEY_FALLBACKS 直至任务不再依赖。集合点坐标由 IM_PIN_KEY 单独保护。禁止把配置、正文、相簿标识、坐标或私有签名写入联调日志。
+- 详见 [服务端交付核验](../../../需求/即时通讯/18L-聊天交互与队伍协作/服务端交付核验.md)。
 
 ## 隔离验收记录
 

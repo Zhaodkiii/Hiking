@@ -89,6 +89,10 @@ struct ChatAPI {
         try await request(path, method: "DELETE", body: body)
     }
 
+    func delete<T: Decodable>(_ path: String, query: [String: String?]) async throws -> T {
+        try await request(path, method: "DELETE", query: query, body: nil as [String: String]?)
+    }
+
     func delete<T: Decodable>(_ path: String) async throws -> T {
         try await request(path, method: "DELETE", body: nil as [String: String]?)
     }

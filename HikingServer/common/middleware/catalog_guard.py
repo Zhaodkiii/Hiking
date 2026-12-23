@@ -12,7 +12,9 @@ class PrimaryCatalogRouter:
     """Catalog access checks must use the writer, even when replicas are added."""
 
     def db_for_read(self, model, **hints):
-        if model._meta.app_label in {"hiking_routes", "file_manager", "accounts"}:
+        # A route withdrawal also invalidates message references in the same
+        # transaction. A replica could miss a reference or revive an old grant.
+        if model._meta.app_label in {"hiking_routes", "file_manager", "accounts", "map_chat"}:
             return DEFAULT_DB_ALIAS
         return None
 

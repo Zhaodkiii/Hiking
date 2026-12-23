@@ -93,6 +93,7 @@ IM_TEAM_LIVE = os.getenv("IM_TEAM_LIVE","0") == "1"
 IM_MAINTAIN = os.getenv("IM_MAINTAIN", "0") == "1"
 if IM_ENABLED or IM_MAINTAIN:
     CELERY_BEAT_SCHEDULE.update({
+        "im-scheduled": {"task":"map_chat.tasks.send_due","schedule":5.0},
         "im-outbox": {"task": "map_chat.tasks.flush_events", "schedule": 5.0},
         "im-maintain": {"task": "map_chat.tasks.maintain", "schedule": 60.0},
     })

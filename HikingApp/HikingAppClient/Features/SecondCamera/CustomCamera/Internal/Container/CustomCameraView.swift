@@ -152,6 +152,8 @@ private extension CustomCameraView {
     func onDisappear() {
         lockScreenOrientation(nil)
 
+        // A nested album or editor can cover the camera. Chat teardown belongs to its host.
+        guard manager.attributes.multiCaptureStore.chatSession == nil else { return }
         let hasCapturedMedia = manager.attributes.capturedMedia != nil
         let storeCount = manager.attributes.multiCaptureStore.count
 
@@ -280,6 +282,7 @@ private extension CustomCameraView {
 // MARK: Captured Media Screen
 private extension CustomCameraView {
     func onCaptureMediaScreenAppear() {
+        manager.pauseChatPreview()
         lockScreenOrientation(nil)
     }
     func onCapturedMediaRejected() {
@@ -290,7 +293,7 @@ private extension CustomCameraView {
     }
     func onCapturedMediaAccepted() {
         let store = manager.attributes.multiCaptureStore
-        guard !store.isEmpty else { return }
+        guard !store.isEmpty, store.chatSession == nil else { return }
 
         let renderedMedia = store.items.compactMap { item -> CustomCameraMedia? in
             if item.isVideo {

@@ -12,6 +12,7 @@ enum SecondCameraImageRenderer {
                 return applySecondCameraOutputOptions(to: rendered, options: options)
             }
         }
+        if approvalItem.secondCameraImageEditorModel?.requiresCompleteRender == true { return nil }
         if let image = approvalItem.attachment.rawValue.image() {
             return applySecondCameraOutputOptions(to: image, options: options)
         }

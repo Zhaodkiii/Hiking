@@ -52,9 +52,25 @@ nonisolated enum ChatSchema {
      lease_until_ms INTEGER, generation INTEGER NOT NULL, error_code TEXT, created_ms INTEGER NOT NULL);
     CREATE INDEX due_outbox ON outbox(phase,next_ms,lease_until_ms);
     CREATE TABLE transfer(
-     client_media_id TEXT PRIMARY KEY, client_id TEXT UNIQUE NOT NULL REFERENCES outbox ON DELETE CASCADE,
+     client_media_id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES outbox ON DELETE CASCADE,
+     ordinal INTEGER NOT NULL DEFAULT 0 CHECK(ordinal BETWEEN 0 AND 8),
      media_id TEXT UNIQUE, path TEXT UNIQUE NOT NULL, sha256 TEXT NOT NULL, byte_count INTEGER NOT NULL,
-     state TEXT NOT NULL, task_id INTEGER, task_generation INTEGER NOT NULL DEFAULT 0, etag TEXT);
+     state TEXT NOT NULL, task_id INTEGER, task_generation INTEGER NOT NULL DEFAULT 0, etag TEXT,
+     UNIQUE(client_id,ordinal));
+    CREATE TABLE attachment_draft(room TEXT PRIMARY KEY REFERENCES thread ON DELETE CASCADE,
+     info BLOB NOT NULL, expires_ms INTEGER NOT NULL);
+    CREATE TABLE hidden_ref(room TEXT NOT NULL, server_id TEXT NOT NULL, PRIMARY KEY(room,server_id));
+    CREATE TABLE card_state(card_id TEXT PRIMARY KEY,room TEXT NOT NULL REFERENCES thread ON DELETE CASCADE,
+     version INTEGER NOT NULL,progress INTEGER NOT NULL,visibility_rev INTEGER NOT NULL,
+     membership_epoch INTEGER NOT NULL,valid_ms INTEGER NOT NULL,summary BLOB NOT NULL);
+    CREATE TABLE card_personal(card_id TEXT PRIMARY KEY REFERENCES card_state ON DELETE CASCADE,
+     version INTEGER NOT NULL,revision INTEGER NOT NULL,payload BLOB NOT NULL);
+    CREATE TABLE saved_ref(saved_id TEXT PRIMARY KEY, room TEXT NOT NULL, server_id TEXT);
+    CREATE TABLE scheduled_job(schedule_id TEXT PRIMARY KEY, room TEXT NOT NULL REFERENCES thread ON DELETE CASCADE,
+     version INTEGER NOT NULL, send_at TEXT NOT NULL, payload BLOB NOT NULL, valid_ms INTEGER NOT NULL,
+     visibility_rev INTEGER NOT NULL, membership_epoch INTEGER NOT NULL);
+    CREATE INDEX schedule_time ON scheduled_job(room,send_at);
+    CREATE TABLE personal_checkpoint(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cursor BLOB);
     CREATE TABLE pending_read(room TEXT PRIMARY KEY REFERENCES thread ON DELETE CASCADE,
      target_seq INTEGER NOT NULL, request_id TEXT NOT NULL, next_ms INTEGER NOT NULL);
     CREATE TABLE media_cache(media_id TEXT NOT NULL,variant TEXT NOT NULL,room TEXT NOT NULL REFERENCES thread ON DELETE CASCADE,
@@ -74,7 +90,7 @@ nonisolated enum ChatSchema {
     CREATE TRIGGER discard_cache AFTER DELETE ON media_cache BEGIN
       INSERT OR IGNORE INTO file_gc VALUES(old.path);
     END;
-    PRAGMA user_version=13;
+    PRAGMA user_version=14;
     COMMIT;
     """
 }

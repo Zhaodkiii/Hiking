@@ -78,3 +78,24 @@ private nonisolated final class ChatUploadDelegate: NSObject, URLSessionTaskDele
         if totalBytesExpectedToSend > 0 { progress(Double(totalBytesSent) / Double(totalBytesExpectedToSend)) }
     }
 }
+
+extension ChatMediaTransfer {
+    @concurrent static func describe(_ photos: [Data], sources: [String], high: Bool) async throws -> [ChatAllocateMediaBody] {
+        guard photos.count == sources.count else { throw ChatFailure.image }
+        return try zip(photos, sources).map { bytes, origin in
+            try Task.checkCancellation()
+            guard ["album", "camera"].contains(origin), (1...8_388_608).contains(bytes.count),
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
+                  CGImageSourceGetCount(source) == 1,
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  props[kCGImagePropertyGPSDictionary] == nil,
+                  let width = props[kCGImagePropertyPixelWidth] as? Int,
+                  let height = props[kCGImagePropertyPixelHeight] as? Int
+            else { throw ChatFailure.image }
+            return ChatAllocateMediaBody(clientMediaId: UUID().uuidString.lowercased(), mime: "image/jpeg",
+                bytes: bytes.count, sha256: ChatDatabase.fingerprint(bytes), source: origin,
+                width: width, height: height, quality: high ? "high" : "standard")
+        }
+    }
+}

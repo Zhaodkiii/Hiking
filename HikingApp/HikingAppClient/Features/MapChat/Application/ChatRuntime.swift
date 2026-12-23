@@ -122,6 +122,7 @@ final class ChatRuntime {
     @ObservationIgnored private var lastInboxSync: Date?
     private(set) var updateRevision = 0
     private(set) var archiveRevision = 0
+    var personalRevision = 0
 
     func invalidateArchive() { archiveRevision += 1 }
     var imageDrafts: [String: ChatImageDraft] = [:]
@@ -150,7 +151,19 @@ final class ChatRuntime {
     @ObservationIgnored private var foreground = false
     @ObservationIgnored private weak var publicShare: ChatPublicShare?
     @ObservationIgnored private var releaseTime: UIBackgroundTaskIdentifier = .invalid
-    @ObservationIgnored private var pendingAvatarStops = [String: Date]()
+    private var pendingAvatarStops = [String: Date]()
+
+    func stoppingLocation(_ endpoint: String) -> Bool { pendingAvatarStops[endpoint] != nil }
+
+    func revokeTeamShare(_ endpoint: String, until end: Date) {
+        // Session IDs are scoped to this account. Retrying an old DELETE cannot close a new lease.
+        pendingAvatarStops[endpoint] = end
+        beginLocationRelease()
+        Task {
+            await flushAvatarStops()
+            finishReleaseTime()
+        }
+    }
     @ObservationIgnored private var avatarFlush: Task<Void, Never>?
     @ObservationIgnored private var avatarRetry: Task<Void, Never>?
 
@@ -170,11 +183,19 @@ final class ChatRuntime {
     // sample. Retry after the map disappears and before any new public lease.
     func revokeAvatar(_ endpoint: String, owner: ChatPublicShare) {
         pendingAvatarStops[endpoint] = Date().addingTimeInterval(100)
+        beginLocationRelease()
+        flushPublicStop(endpoint, owner: owner)
+    }
+
+    private func beginLocationRelease() {
         if releaseTime == .invalid {
             releaseTime = UIApplication.shared.beginBackgroundTask(withName: "Stop live location") { [weak self] in
                 self?.finishReleaseTime()
             }
         }
+    }
+
+    private func flushPublicStop(_ endpoint: String, owner: ChatPublicShare) {
         Task { [weak owner] in
             await flushAvatarStops()
             finishReleaseTime()
@@ -1145,6 +1166,7 @@ final class ChatRuntime {
         case "ready":
             connected = true
             await flushAvatarStops()
+            try? await syncPrivateChanges(epoch: generation)
             try? await refreshThreads(ifStale: true)
             await resumeJobs()
             try? await flushReads()
@@ -1154,6 +1176,8 @@ final class ChatRuntime {
             if let revision = frame.visibilityRevision, revision != room.visibilityRevision { await resync(room) }
             else if let seq = frame.event?.seq, let number = Int64(seq), number <= after { return }
             else if frame.watermark != String(after) { await pull() }
+        case "personal.changed":
+            try? await syncPrivateChanges(epoch: generation)
         case "inbox.changed", "services.changed":
             inboxDirty = true
             updateRevision += 1

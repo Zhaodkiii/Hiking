@@ -3,7 +3,7 @@ import Foundation
 extension ChatRuntime {
     func send(_ body: ChatSend) async throws {
         guard let room = activeRoom, room.capabilities.contains("send") else { throw ChatFailure.permission }
-        guard body.mediaId == nil, !["image", "image_text"].contains(body.kind),
+        guard body.mediaId == nil, !["image", "image_text", "album"].contains(body.kind),
               imageDrafts[room.id] == nil else { throw ChatFailure.image }
         try await enqueueText(body, in: room, consumeDraft: false, epoch: generation)
     }
@@ -28,7 +28,7 @@ extension ChatRuntime {
         command.kind = caption.isEmpty ? "image" : "image_text"
         draft.phase = .sending
         do {
-            try await queue(ChatJob(room: room.id, command: command, media: media, imageDraftID: draft.id,
+            try await queue(ChatJob(room: room.id, command: command, parts: [media], imageDraftID: draft.id,
                                     preview: draft.thumbnail), room: room, bytes: bytes, epoch: generation)
             draft.cancel()
             if imageDrafts[room.id] === draft { imageDrafts[room.id] = nil }
@@ -41,7 +41,31 @@ extension ChatRuntime {
         }
     }
 
-    private func queue(_ original: ChatJob, room: ChatRoom, bytes: Data?, epoch: UUID,
+    func submitAlbum(_ photos: [Data], sources: [String], highQuality: Bool, grouped: Bool,
+                     metadata: ChatSend, room: ChatRoom, originalDraft: String, epoch: UUID) async throws {
+        let caption = (metadata.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !photos.isEmpty, photos.count <= room.chatImageLimit, sources.count == photos.count,
+              caption.count <= 500, caption.utf8.count <= 8192, !caption.contains("\0"),
+              caption.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count <= 8
+        else { throw ChatFailure.protocolMismatch }
+        var command = metadata
+        command.clientMessageId = command.clientMessageId.lowercased()
+        command.body = caption.isEmpty ? nil : caption
+        command.kind = photos.count == 1 ? (caption.isEmpty ? "image" : "image_text") : "album"
+        command.presentation = photos.count == 1 ? nil : grouped ? (photos.count == 4 ? "grid" : "stack") : "rows"
+        let parts = try await ChatMediaTransfer.describe(photos, sources: sources, high: highQuality)
+        let thumbnail = try await ChatMediaTransfer.jpeg(photos[0], sizes: [480])
+        try Task.checkCancellation()
+        guard epoch == generation, let current = activeRoom, current.id == room.id,
+              current.visibilityRevision == room.visibilityRevision, current.team?.membershipEpoch == room.team?.membershipEpoch,
+              current.chatAllowsSend, current.chatImageLimit >= parts.count, draft(for: room.id) == originalDraft
+        else { throw ChatFailure.stale }
+        try await queue(ChatJob(room: room.id, command: command, parts: parts, preview: thumbnail),
+                        room: current, bytes: nil, epoch: epoch, files: photos, consumeDraft: true)
+        if epoch == generation, draft(for: room.id) == originalDraft { saveDraft("", for: room.id) }
+    }
+
+    private func queue(_ original: ChatJob, room: ChatRoom, bytes: Data?, epoch: UUID, files: [Data] = [],
                        consumeDraft: Bool = false) async throws {
         var job = original
         job.membershipEpoch = room.team?.membershipEpoch
@@ -51,7 +75,12 @@ extension ChatRuntime {
             if job.command.presenceSnapshot == nil { job.command.presenceSnapshot = ChatPresenceInput(identity: "unknown") }
             if job.command.location == nil { job.command.location = ChatLocationInput(state: "omitted") }
         }
-        try await store().enqueue(job, in: room, bytes: bytes, consumeDraft: consumeDraft)
+        // submitText has already consumed the edit synchronously. A background transition
+        // stops network workers, but must still finish the chained local transaction.
+        if !job.parts.isEmpty || !consumeDraft {
+            guard epoch == generation, activeRoom?.id == room.id else { throw ChatFailure.stale }
+        }
+        try await store().enqueue(job, in: room, bytes: bytes, files: files, consumeDraft: consumeDraft)
         guard epoch == generation else { return }
         try? await publish(room)
         if epoch == generation, !imageOffline { schedule(job) }
@@ -103,7 +132,11 @@ extension ChatRuntime {
             }
             try await store.settle(result, room: job.room)
         } else {
-            if let id = job.command.mediaId {
+            var ids = Set(job.command.mediaIds ?? [])
+            for index in job.parts.indices {
+                if let id = try await store.transferState(job.id, ordinal: index).id { ids.insert(id) }
+            }
+            for id in ids {
                 do { let _: ChatMedia = try await api.delete("media/\(id)/") }
                 catch DestinationAPIError.http(404, _) {}
             }
@@ -137,11 +170,11 @@ extension ChatRuntime {
         drainJobs()
     }
 
-    // Serialize text within a room only. Uploads and unrelated rooms remain parallel.
+    // Publish in local order within a room. Parts of an album and unrelated rooms can run concurrently.
     private func drainJobs() {
         guard !imageOffline else { waitingJobs.removeAll(); return }
         while workers.count < 4, let index = waitingJobs.firstIndex(where: {
-            $0.job.command.kind != "text" || !sendingTextRooms.contains($0.job.room)
+            !sendingTextRooms.contains($0.job.room)
         }) {
             let next = waitingJobs.remove(at: index)
             startWorker(next.job, recovering: next.recovering)
@@ -150,8 +183,7 @@ extension ChatRuntime {
 
     private func startWorker(_ job: ChatJob, recovering: Bool) {
         let epoch = generation
-        let text = job.command.kind == "text"
-        if text { sendingTextRooms.insert(job.room) }
+        sendingTextRooms.insert(job.room)
         workerRooms[job.id] = job.room
         workers[job.id] = Task { [weak self] in
             guard let self else { return }
@@ -160,7 +192,7 @@ extension ChatRuntime {
                     workers[job.id] = nil
                     workerRooms[job.id] = nil
                     uploadProgress[job.id] = nil
-                    if text { sendingTextRooms.remove(job.room) }
+                    sendingTextRooms.remove(job.room)
                     drainJobs()
                 }
             }
@@ -206,29 +238,16 @@ extension ChatRuntime {
                         // A missing receipt never authorizes replay into a revoked room.
                         let room: ChatRoom = try await api.get("rooms/\(job.room)/")
                         try job.verifyReplay(in: room, at: ChatWire.date(room.serverTime))
-                        if !room.chatAllowsSend || (job.media != nil && !room.capabilities.contains("image")) {
+                        if !room.chatAllowsSend || (!job.parts.isEmpty && !room.capabilities.contains("image")) {
                             throw ChatFailure.permission
                         }
                     }
-                    if ["image", "image_text"].contains(job.command.kind) {
-                        guard let media = job.media else { throw ChatFailure.image }
-                        var grant: ChatUpload?
-                        var direct = false
-                        var alreadyUploaded = false
-                        if job.command.mediaId == nil {
-                            let allocated: ChatMedia = try await api.post("rooms/\(job.room)/media/", body: media)
-                            guard epoch == generation else { throw CancellationError() }
-                            _ = try allocated.verifiedExpiry(id: allocated.mediaId)
-                            job.command.mediaId = allocated.mediaId
-                            grant = allocated.upload
-                            direct = allocated.phase == "direct"
-                            alreadyUploaded = allocated.state == "uploaded"
-                            job.phase = "uploading"
-                            try await store.update(job)
-                        }
-                        if !alreadyUploaded {
-                            try await transfer(job, grant: grant, epoch: epoch, direct: direct)
-                        }
+                    if !job.parts.isEmpty {
+                        job.phase = "uploading"
+                        try await store.update(job)
+                        let ids = try await uploadParts(job, database: store, epoch: epoch)
+                        guard ids.count == job.parts.count, Set(ids).count == ids.count else { throw ChatFailure.protocolMismatch }
+                        job.command.mediaIds = ids
                         job.phase = "sending"
                         try await store.update(job)
                     }
@@ -242,7 +261,7 @@ extension ChatRuntime {
                     activeRoom?.peer?.canSend = remaining > 0
                 }
                 if receipt.state != "pending" {
-                    if receipt.state == "rejected", job.imageDraftID != nil {
+                    if receipt.state == "rejected", job.imageDraftID != nil || !job.parts.isEmpty {
                         job.phase = "rejected"
                         job.acceptedId = nil
                         try await store.update(job)
@@ -262,16 +281,9 @@ extension ChatRuntime {
                     return
                 }
                 job.acceptedId = receipt.messageId
-                let upload = receipt.phase == "awaiting_upload"
-                job.phase = upload ? "uploading" : "pending"
+                job.phase = "pending"
                 try await store.update(job)
                 if let room = activeRoom, room.id == job.room { try await publish(room) }
-                if upload {
-                    try await transfer(job, grant: nil, epoch: epoch)
-                    job.phase = "pending"
-                    try await store.update(job)
-                    if let room = activeRoom, room.id == job.room { try await publish(room) }
-                }
                 checkReceipt = true
                 try await Task.sleep(for: .seconds(delays[min(polls, delays.count - 1)]))
                 polls += 1
@@ -302,32 +314,98 @@ extension ChatRuntime {
         }
     }
 
-    private func transfer(_ job: ChatJob, grant: ChatUpload?, epoch: UUID, direct: Bool = false) async throws {
-        guard let media = job.media, let id = job.command.mediaId
-        else { throw ChatFailure.image }
-        let completion = ChatCompleteMediaBody(checksum: media.sha256)
-        var authorization = grant
-        if authorization == nil {
-            // A previous PUT may have succeeded despite a timeout. Confirm it before renewing.
-            do {
-                let _: ChatMedia = try await api.post("media/\(id)/complete/", body: completion)
-                return
-            } catch DestinationAPIError.http(409, let reason) where reason == "OBJECT_NOT_UPLOADED" {
-                let renewed: ChatMedia = try await api.post("media/\(id)/renew/")
-                guard renewed.mediaId == id else { throw ChatFailure.protocolMismatch }
-                authorization = renewed.upload
+}
+
+extension ChatRoom {
+    var chatImageLimit: Int {
+        guard chatAllowsSend, capabilities.contains("image") else { return 0 }
+        if let count = limits?.photosPerSend { return max(0, min(9, count)) }
+        if type == "direct", peer?.isMutual != true && peer?.hasDialogue != true { return 1 }
+        return 9
+    }
+}
+
+extension ChatRuntime {
+    private func uploadParts(_ job: ChatJob, database: ChatStore, epoch: UUID) async throws -> [String] {
+        var ids = [String]()
+        // Bounded fan-out. Persist each allocation before PUT. A retry skips every ready sibling.
+        for first in stride(from: 0, to: job.parts.count, by: 2) {
+            try Task.checkCancellation()
+            let index = first
+            async let a = uploadPart(job, index: index, database: database, epoch: epoch)
+            if index + 1 < job.parts.count {
+                async let b = uploadPart(job, index: index + 1, database: database, epoch: epoch)
+                ids += try await [a, b]
+            } else {
+                ids.append(try await a)
             }
+            uploadProgress[job.id] = Double(ids.count) / Double(job.parts.count)
         }
-        guard let authorization, epoch == generation else { throw ChatFailure.upload }
-        let bytes = try await store().transferBytes(job.id)
-        try Task.checkCancellation()
-        try await uploadImage(authorization, media, bytes) { [weak self] progress in
-            Task { @MainActor in
-                if let self, self.generation == epoch, self.workers[job.id] != nil { self.uploadProgress[job.id] = progress }
-            }
-        }
+        return ids
+    }
+
+    private func uploadPart(_ job: ChatJob, index: Int, database: ChatStore, epoch: UUID) async throws -> String {
+        var part = job.parts[index]
+        let saved = try await database.transferState(job.id, ordinal: index)
+        part.clientMediaId = saved.allocation
         guard epoch == generation else { throw CancellationError() }
-        if direct { return }
-        let _: ChatMedia = try await api.post("media/\(id)/complete/", body: completion)
+        var media: ChatMedia
+        do {
+            if let id = saved.id {
+                media = try await api.get("media/\(id)/")
+                guard media.mediaId == id else { throw ChatFailure.protocolMismatch }
+            } else {
+                media = try await api.post("rooms/\(job.room)/media/", body: part)
+                try await database.progress(job.id, ordinal: index, mediaID: media.mediaId, ready: false)
+            }
+            guard !["cancelled","rejected","failed"].contains(media.state) else { throw ChatFailure.rejected }
+            _ = try media.verifiedExpiry(id: media.mediaId)
+        } catch DestinationAPIError.http(let status, let code)
+                    where (status == 410 && code == "MEDIA_EXPIRED") ||
+                          (status == 404 && code == "MEDIA_NOT_FOUND" && saved.id != nil) {
+            try Task.checkCancellation()
+            guard epoch == generation else { throw CancellationError() }
+            part.clientMediaId = try await database.replaceExpiredTransfer(job.id, ordinal: index, allocation: saved.allocation)
+            media = try await api.post("rooms/\(job.room)/media/", body: part)
+            try await database.progress(job.id, ordinal: index, mediaID: media.mediaId, ready: false)
+        }
+        let id = media.mediaId
+        _ = try media.verifiedExpiry(id: id)
+        if media.state == "allocated" {
+            if media.upload == nil {
+                do {
+                    media = try await api.post("media/\(id)/complete/",
+                        body: ChatCompleteMediaBody(checksum: part.sha256, generation: media.generation))
+                } catch DestinationAPIError.http(409, let reason) where reason == "OBJECT_NOT_UPLOADED" {
+                    media = try await api.post("media/\(id)/renew/")
+                }
+            }
+            if let grant = media.upload {
+                let bytes = try await database.transferBytes(job.id, ordinal: index)
+                try Task.checkCancellation()
+                guard media.mediaId == id, epoch == generation else { throw ChatFailure.stale }
+                try await uploadImage(grant, part, bytes) { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, self.generation == epoch, self.workers[job.id] != nil else { return }
+                        let progress = (Double(index - index % 2) + fraction) / Double(job.parts.count)
+                        self.uploadProgress[job.id] = max(self.uploadProgress[job.id] ?? 0, progress)
+                    }
+                }
+                try Task.checkCancellation()
+                media = try await api.post("media/\(id)/complete/",
+                    body: ChatCompleteMediaBody(checksum: part.sha256, generation: media.generation))
+            }
+        }
+        for attempt in 0..<12 {
+            guard epoch == generation, media.mediaId == id else { throw ChatFailure.stale }
+            if media.state == "ready" {
+                try await database.progress(job.id, ordinal: index, mediaID: id, ready: true)
+                return id
+            }
+            guard ["uploaded", "processing", "pending"].contains(media.state) else { throw ChatFailure.rejected }
+            try await Task.sleep(for: .milliseconds(min(3000, 350 * (attempt + 1))))
+            media = try await api.get("media/\(id)/")
+        }
+        throw ChatFailure.upload
     }
 }

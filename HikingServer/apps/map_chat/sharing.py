@@ -478,6 +478,8 @@ def handle(op, request, body, **kwargs):
             lease_until=end,
             interval_seconds=INTERVAL[kind],
         )
+        if kind=="team":
+            reply.update(server_time=now(),sample_ttl_seconds=TTL[kind])
         lease = dict(
             uid=user.pk,
             kind=kind,

@@ -71,7 +71,7 @@ class Base:
         method = method or ("post" if body is not None else "get")
         body = body or {}
         headers = {}
-        if method in ("post", "patch", "put"):
+        if method in ("post", "patch", "put", "delete"):
             headers["HTTP_IDEMPOTENCY_KEY"] = key or next(
                 (body[k] for k in ("client_message_id", "client_request_id", "client_media_id") if k in body),
                 uid(),
@@ -234,10 +234,10 @@ class ChatTests(Base, TestCase):
         digest = sha256(data).hexdigest()
         media = self.call(
             self.r + "media/",
-            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest),
+            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, width=40,height=60,quality="standard"),
         )
         command = public()
-        command.update(kind="image_text", media_id=media["media_id"])
+        command.update(kind="image_text", media_ids=[media["media_id"]])
         self.call(self.msg, command, status=409)
         self.assertIsNone(Media.objects.get().message_id)
         self.assertFalse(self.call(self.msg)["items"])
@@ -246,12 +246,15 @@ class ChatTests(Base, TestCase):
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
         oss.get_object.return_value = BytesIO(data)
-        confirmed = self.call(path + "complete/", dict(checksum=digest), status=202)
+        confirmed = self.call(path + "complete/", dict(checksum=digest,generation=1), status=202)
         self.assertEqual(confirmed["state"], "uploaded")
         self.assertNotIn("message_id", confirmed)
         self.assertFalse(self.call(path + "access/", dict(variant="display"))["available"])
-        receipt = self.call(self.msg, command, status=202)
-        self.assertEqual(receipt["phase"], "processing")
+        self.call(self.msg,command,status=409)
+        item = Media.objects.get()
+        process_media(item.pk, item.generation)
+        receipt=self.call(self.msg,command,status=201)
+        self.assertEqual(receipt["state"],"published")
         self.assertEqual(self.call(self.msg, command)["message_id"], receipt["message_id"])
         self.call(self.msg, dict(command, client_message_id=uid()), status=409)
         item = Media.objects.get()
@@ -262,7 +265,7 @@ class ChatTests(Base, TestCase):
         self.assertEqual([f["available"] for f in files], [True, False])
         unused = self.call(
             self.r + "media/",
-            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest),
+            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, width=40,height=60,quality="standard"),
         )
         other = "media/" + unused["media_id"] + "/"
         oss.head_object.return_value = None
@@ -351,22 +354,22 @@ class ChatTests(Base, TestCase):
         digest = sha256(data).hexdigest()
         media = self.call(
             self.r + "media/",
-            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest),
+            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, width=32,height=32,quality="standard"),
         )
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
         oss.get_object.return_value = BytesIO(data)
         oss.put_object.side_effect = [None, OSError("network interruption")]
-        self.call("media/" + media["media_id"] + "/complete/", dict(checksum=digest), status=202)
-        receipt = self.call(
-            self.msg, dict(public(), kind="image_text", media_id=media["media_id"]), status=202
+        self.call("media/" + media["media_id"] + "/complete/", dict(checksum=digest,generation=1), status=202)
+        self.call(
+            self.msg, dict(public(), kind="image_text", media_ids=[media["media_id"]]), status=409
         )
         item = Media.objects.get()
         process_media(item.pk, item.generation)
         self.assertEqual(oss.delete_object.call_count, 2)
         self.assertFalse(self.call(self.msg)["items"])
-        self.call(self.msg + receipt["message_id"] + "/", method="delete")
+        self.call("media/"+media["media_id"]+"/", method="delete")
         process_media(item.pk, item.generation)
         self.assertFalse(self.call(self.msg)["items"])
 

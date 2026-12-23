@@ -11,6 +11,10 @@ class SecondCameraImageEditorStrokeItem: SecondCameraImageEditorItem {
         case pen
         case highlighter
         case blur
+        case arrow
+        case ellipse
+        case rectangle
+        case mosaic
     }
 
     // Until we need to serialize these items,
@@ -64,11 +68,11 @@ class SecondCameraImageEditorStrokeItem: SecondCameraImageEditorItem {
     // Second value is the power to raise adjustment factor (slider value) if the factor is greater than 1.
     private class func metrics(forStrokeType strokeType: StrokeType) -> (CGFloat, CGFloat) {
         switch strokeType {
-        case .pen:
+        case .pen, .arrow, .ellipse, .rectangle:
             return (0.02, 3)
         case .highlighter:
             return (0.04, 3)
-        case .blur:
+        case .blur, .mosaic:
             return (0.05, 2)
         }
     }

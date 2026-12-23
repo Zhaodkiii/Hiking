@@ -18,6 +18,8 @@ class SecondCameraImageEditorTopBar: SecondCameraMediaTopBar {
         set { undoButton.alpha = newValue ? 0 : 1 }
     }
 
+    let redoButton = SecondCameraRoundMediaButton(image: UIImage(systemName: "arrow.uturn.forward"), backgroundStyle: .blur)
+
     let clearAllButton = SecondCameraRoundMediaButton(image: nil, backgroundStyle: .blur)
     var isClearAllButtonHidden: Bool {
         get { clearAllButton.alpha == 0 }
@@ -35,7 +37,7 @@ class SecondCameraImageEditorTopBar: SecondCameraMediaTopBar {
         clearAllButton.setTitle(clearAllButtonTitle, for: .normal)
         clearAllButton.secondCameraEditor_contentEdgeInsets = UIEdgeInsets(hMargin: 26, vMargin: 15)
 
-        let stackView = UIStackView(arrangedSubviews: [undoButton, UIView.hStretchingSpacer(), clearAllButton])
+        let stackView = UIStackView(arrangedSubviews: [undoButton, redoButton, UIView.hStretchingSpacer(), clearAllButton])
         for button in stackView.arrangedSubviews {
             button.setContentHuggingPriority(.defaultHigh, for: .vertical)
             button.setCompressionResistanceVerticalHigh()

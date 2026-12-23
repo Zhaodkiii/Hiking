@@ -97,6 +97,21 @@ def permitted(notice):
             ).exists()
         ):
             return "already_decided", None
+        if scene=="plan.card_reminder":
+            from map_chat.models import CardReminder,CardProgress
+            from map_chat.collaboration import active
+            row=CardReminder.objects.filter(batch_id=meta["subject"],user=user,card__room__plan=plan).first()
+            if not row or row.version!=row.card.version or not active(row.card):
+                return "card_unavailable",None
+            try:
+                member=get_room(user,row.card.room.uuid).member
+            except Failure:
+                return "access_revoked",None
+            if member.membership_epoch!=row.membership_epoch:
+                return "membership_changed",None
+            progress=CardProgress.objects.filter(card=row.card,user=user,version=row.version,membership_epoch=row.membership_epoch).first()
+            if progress and (progress.acknowledged_at or (row.card.kind=="checklist" and len(progress.checked_ids)==len(row.card.payload["items"]))):
+                return "already_acknowledged",None
         if (
             scene == "plan.announcement"
             and not PlanAnnouncement.objects.filter(

@@ -1,6 +1,7 @@
 /* 隐私权限用途说明 */
 "NSCameraUsageDescription" = "使用相机扫描队伍码加入徒步队伍，拍摄照片和视频，或在本次活动地图上标记沿途照片。";
-"NSMicrophoneUsageDescription" = "允许访问麦克风后，可以录制带声音的视频。";
+"NSMicrophoneUsageDescription" = "允许使用麦克风录制有声视频，或将语音转为聊天文字草稿。";
+"NSSpeechRecognitionUsageDescription" = "仅在本机将语音转为可编辑的聊天草稿，不上传录音。";
 "NSPhotoLibraryUsageDescription" = "允许访问相册后，可以选择照片和视频进行预览与编辑。";
 "NSPhotoLibraryAddUsageDescription" = "允许保存到相册后，可以把拍摄和编辑结果保存到本机相册。";
 "NSMotionUsageDescription" = "录制期间使用步数和气压计测得的相对高度，减少定位漂移并估算爬升。拒绝后仍可使用 GPS 记录。";

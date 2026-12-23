@@ -177,7 +177,8 @@ def destination_batch(user, ids, revision, visibility):
     """Correlate each public thread with indexed visible keys, fetch their last messages together."""
     if not ids:
         return {}
-    visible = Message.objects.filter(
+    from .models import MessageFlag
+    visible = Message.objects.exclude(pk__in=MessageFlag.objects.filter(user=user, kind="hidden").values("message_id")).filter(
         room_id=OuterRef("room_id"), state="published", expires_at__gt=now()
     ).exclude(author__user_id__in=blocked_ids(user))
     unread = visible.filter(publish_seq__gt=OuterRef("last_read_seq")).exclude(

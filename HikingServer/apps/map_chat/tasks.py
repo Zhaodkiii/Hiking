@@ -42,6 +42,12 @@ def cleanup_locations(pk):
 
 
 @app.task(ignore_result=True)
+def send_due():
+    from .personal import drain
+    drain()
+
+
+@app.task(ignore_result=True)
 def flush_events():
     if not settings.IM_ENABLED:
         return
@@ -67,7 +73,7 @@ def maintain():
         state="uploaded", generation=F("generation") + 1, updated_at=stamp
     )
     if settings.IM_ENABLED and settings.IM_IMAGES:
-        for item in Media.objects.filter(state="uploaded", message__isnull=False, expires_at__gt=stamp)[:100]:
+        for item in Media.objects.filter(state="uploaded", message__isnull=True, expires_at__gt=stamp)[:100]:
             process_media.delay(item.pk, item.generation)
     expired_media = Media.objects.filter(expires_at__lte=stamp, message__isnull=False).values("message_id")
     for msg in Message.objects.filter(
@@ -90,7 +96,7 @@ def maintain():
         from .media import bucket
 
         try:
-            for key in dict.fromkeys((item.source_key, item.display_key, item.thumb_key)):
+            for key in dict.fromkeys((item.source_key, item.display_key, item.thumb_key, item.high_key)):
                 if key:
                     bucket().delete_object(key)
         except Exception:
@@ -103,10 +109,10 @@ def maintain():
             phase="purged",
             source_key="",
             thumb_key="",
-            display_key="",
+            display_key="", high_key="",
         )
     backlog = Media.objects.filter(state__in=["uploaded", "processing"], message__isnull=False).count()
-    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d legacy_render_backlog=%d", purged, failed, backlog)
+    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d render_backlog=%d", purged, failed, backlog)
     for pk in (
         Event.objects.filter(created_at__lt=stamp - timedelta(days=7))
         .values_list("room_id", flat=True)

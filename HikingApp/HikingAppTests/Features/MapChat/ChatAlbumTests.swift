@@ -1,0 +1,302 @@
+import UIKit
+import XCTest
+import ImageIO
+@testable import HikingApp
+
+nonisolated final class ChatAlbumTests: XCTestCase {
+    @MainActor private func picture(_ width: CGFloat = 48, _ height: CGFloat = 64) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: width, height: height)
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+    }
+
+    @MainActor func testScreenshotGridAndPanoramaWidths() {
+        for width: CGFloat in [320, 375, 392, 402, 430, 620] {
+            let items = (0..<8).map { ChatAlbumGrid.frame(item: $0, width: width, scale: 3) }
+            XCTAssertEqual(items[0].origin, .zero)
+            XCTAssertEqual(items[0].height, items[1].height * 2 + 1)
+            XCTAssertEqual(items[1].minX, items[0].maxX + 1)
+            XCTAssertEqual(items[3].minX, items[1].minX)
+            XCTAssertEqual(items[2].maxX, width, accuracy: 0.01)
+            XCTAssertEqual(items[4].maxX, width, accuracy: 0.01)
+            XCTAssertEqual(items[5].minX, 0)
+            XCTAssertEqual(items[5].minY, items[0].maxY + 1, accuracy: 0.01)
+            XCTAssertEqual(items[7].maxX, width, accuracy: 0.01)
+            for (i, item) in items.enumerated() {
+                for other in items.dropFirst(i + 1) { XCTAssertFalse(other.intersects(item)) }
+            }
+        }
+    }
+
+    @MainActor func testAtomicSelectionReorderAndDeduplication() throws {
+        let session = ChatAlbumSession(limit: 3, caption: "草稿")
+        let a = ChatAlbumItem(capture: picture())
+        let b = ChatAlbumItem(capture: picture())
+        let c = ChatAlbumItem(capture: picture())
+        try session.append([a])
+        XCTAssertThrowsError(try session.append([b, a]))
+        XCTAssertThrowsError(try session.append([b, b]))
+        XCTAssertEqual(session.selected.map(\.id), [a.id])
+        session.excluded.insert(b.id)
+        XCTAssertThrowsError(try session.append([b]))
+        session.excluded.removeAll()
+        try session.append([b, c])
+        session.move(from: 2, to: 0)
+        XCTAssertEqual(session.selected.map(\.id), [c.id, a.id, b.id])
+        session.selected.remove(at: 1)
+        try session.append([a])
+        XCTAssertEqual(session.selected.map(\.id), [c.id, b.id, a.id])
+        XCTAssertEqual(session.caption, "草稿")
+    }
+
+    @MainActor func testRestrictedAndNormalBudgetNeverTruncate() throws {
+        for limit in [0, 1, 9, 100] {
+            let session = ChatAlbumSession(limit: limit, caption: "")
+            let count = min(limit, 9)
+            let items = (0...count).map { _ in ChatAlbumItem(capture: picture()) }
+            XCTAssertThrowsError(try session.append(items))
+            XCTAssertTrue(session.selected.isEmpty)
+            try session.append(Array(items.dropLast()))
+            XCTAssertThrowsError(try session.append([items[count]]))
+            XCTAssertEqual(session.selected.count, count)
+        }
+    }
+
+    @MainActor func testEncodedDimensionsAndMetadata() async throws {
+        let image = picture(3000, 900)
+        for original in [true, false] {
+            let data = try await ChatAlbumMedia.encode(image, original: original)
+            XCTAssertLessThanOrEqual(data.count, 8 * 1024 * 1024)
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+            XCTAssertEqual(CGImageSourceGetCount(source), 1)
+            let metadata = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+            XCTAssertNil(metadata[kCGImagePropertyGPSDictionary])
+            XCTAssertEqual(metadata[kCGImagePropertyPixelWidth] as? Int, original ? 3000 : 2048)
+        }
+        XCTAssertTrue(ChatAlbumMedia.allowed(6000, 4000))
+        XCTAssertFalse(ChatAlbumMedia.allowed(6001, 4000))
+        XCTAssertFalse(ChatAlbumMedia.allowed(16385, 30))
+    }
+
+    @MainActor func testRevokedOrInvalidAssetNeverFallsBack() async {
+        var revoked = ChatAlbumItem(capture: picture())
+        revoked.unavailable = true
+        revoked.edited = true
+        do {
+            _ = try await ChatAlbumMedia.image(revoked, edge: 2048, progress: { _ in })
+            XCTFail("revoked asset exported")
+        } catch { XCTAssertTrue(error is ChatAlbumFailure) }
+        do {
+            _ = try await ChatAlbumMedia.decode(Data("invalid".utf8), edge: 2048, acceptStill: true)
+            XCTFail("invalid data decoded")
+        } catch { XCTAssertTrue(error is ChatAlbumFailure) }
+    }
+
+    @MainActor func testSnapshotHoldsReferencesAndRestoresSelectionOrder() throws {
+        let a = ChatAlbumSnapshot.Item(id: "a", fromLibrary: true, edited: true, acceptsStill: false, file: UUID())
+        let b = ChatAlbumSnapshot.Item(id: "b", fromLibrary: false, edited: false, acceptsStill: false, file: UUID())
+        let snapshot = ChatAlbumSnapshot(items: [b, a], key: Data(repeating: 7, count: 32),
+            caption: "明天出发", baseCaption: "集合", original: true, grouped: false, album: "A",
+            offset: 240, expanded: true)
+        let bytes = try JSONEncoder().encode(snapshot)
+        let restored = try JSONDecoder().decode(ChatAlbumSnapshot.self, from: bytes)
+        XCTAssertEqual(restored.items.map(\.id), ["b", "a"])
+        XCTAssertEqual(restored.caption, "明天出发")
+        XCTAssertEqual(restored.offset, 240)
+        XCTAssertTrue(restored.original && !restored.grouped && restored.expanded)
+        XCTAssertTrue(ChatAlbumItem(restoring: a, asset: nil, rendered: picture()).unavailable)
+        XCTAssertTrue(ChatAlbumItem(restoring: b, asset: nil, rendered: nil).unavailable)
+        XCTAssertFalse(ChatAlbumItem(restoring: b, asset: nil, rendered: picture()).unavailable)
+    }
+
+    @MainActor func testSnapshotFileRestoresProcessedImageAndCanBeDiscarded() async throws {
+        let id = UUID()
+        let key = Data(repeating: 8, count: 32)
+        let data = try await ChatAlbumMedia.encode(picture(144, 128), original: true)
+        try await ChatAlbumSnapshot.write(data, key: key, id: id)
+        let result = try await ChatAlbumSnapshot.read(id, key: key)
+        XCTAssertEqual(result.size.width, 144)
+        XCTAssertEqual(result.size.height, 128)
+        await ChatAlbumSnapshot.remove([id])
+        let discarded = try? await ChatAlbumSnapshot.read(id, key: key)
+        XCTAssertNil(discarded)
+    }
+}
+
+// Deterministic pan samples feed the production UIKit target without requiring
+// XCTest coordinate timing, real camera hardware or photo library permission.
+@MainActor
+private final class AlbumTestPan: UIPanGestureRecognizer {
+    var phase: UIGestureRecognizer.State = .possible
+    var movement: CGFloat = 0
+    var speed = CGPoint(x: 0, y: -725)
+    var point = CGPoint(x: 180, y: 28)
+    override var state: UIGestureRecognizer.State {
+        get { phase }
+        set { phase = newValue }
+    }
+    override func translation(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: movement) }
+    override func velocity(in view: UIView?) -> CGPoint { speed }
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
+extension ChatAlbumTests {
+    @MainActor private func controller(limit: Int = 9,
+                                       send: @escaping ([Data], String, Bool, Bool, [String]) async throws -> Void = { _,_,_,_,_ in XCTFail("未经确认就发送") }) -> ChatAlbumController {
+        let picker = ChatAlbumPicker(roomType: limit == 1 ? "direct" : "team",
+                                     limit: limit, caption: "明天见",
+                                     categories: ["位置", "路线", "行程", "集合点", "装备清单", "重要通知"],
+                                     onCategory: { _ in XCTFail() }, onSend: send,
+                                     onCancel: {}, roomTitle: "武功山两日徒步")
+        let controller = ChatAlbumController(config: picker)
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        return controller
+    }
+
+    @MainActor func testUIKitDetentsShareGridAndChoosePanOwner() throws {
+        let album = controller()
+        defer { album.stop() }
+        let originalGrid = album.grid
+        let originalCamera = album.camera
+        XCTAssertTrue(album.panel.gestureRecognizers?.contains { $0 is UIPanGestureRecognizer && $0.delegate === album } == true)
+        XCTAssertEqual(album.panel.frame.minY, 291, accuracy: 1)
+        XCTAssertEqual(album.panel.frame.minX, 5)
+        XCTAssertFalse(album.month.isUserInteractionEnabled)
+        let pan = AlbumTestPan()
+        let target = NSSelectorFromString("movePanel:")
+        XCTAssertTrue(album.responds(to: target))
+        func sample(_ phase: UIGestureRecognizer.State, _ travel: CGFloat) {
+            pan.phase = phase
+            pan.movement = travel
+            UIView.performWithoutAnimation {
+                XCTAssertTrue(UIApplication.shared.sendAction(target, to: album, from: pan, for: nil))
+                album.view.layoutIfNeeded()
+            }
+        }
+        pan.speed = CGPoint(x: 140, y: -40)
+        XCTAssertFalse(album.gestureRecognizerShouldBegin(pan))
+        pan.speed = CGPoint(x: 0, y: -700)
+        pan.point = album.bar.center
+        XCTAssertFalse(album.gestureRecognizerShouldBegin(pan))
+        pan.point = CGPoint(x: 180, y: 28)
+        XCTAssertTrue(album.gestureRecognizerShouldBegin(pan))
+        let frameA = album.panel.frame
+        let barA = album.bar.convert(album.bar.bounds, to: album.view)
+        sample(.began, 0)
+        sample(.changed, -100)
+        XCTAssertLessThan(album.panel.frame.minY, frameA.minY)
+        sample(.cancelled, -100)
+        XCTAssertEqual(album.panel.frame, frameA)
+        sample(.began, 0)
+        sample(.changed, -205)
+        sample(.ended, -205)
+        XCTAssertTrue(album.expanded)
+        XCTAssertEqual(album.panel.frame.minX, 0)
+        XCTAssertEqual(album.panel.frame.width, 402)
+        let barB = album.bar.convert(album.bar.bounds, to: album.view)
+        XCTAssertEqual(barB.minY, barA.minY, accuracy: 1)
+        XCTAssertEqual(barB.minX, 22, accuracy: 1)
+        XCTAssertTrue(album.grid === originalGrid)
+        XCTAssertTrue(album.camera === originalCamera)
+        pan.speed = CGPoint(x: 0, y: 760)
+        XCTAssertTrue(album.gestureRecognizerShouldBegin(pan))
+        sample(.began, 0)
+        sample(.changed, 170)
+        sample(.ended, 170)
+        XCTAssertFalse(album.expanded)
+        XCTAssertEqual(album.panel.frame, frameA)
+        XCTAssertTrue(album.grid === originalGrid)
+    }
+
+    @MainActor func testUIKitAlbumSelectionToolbarAndSingleCommit() async throws {
+        var calls = 0
+        let album = controller { files, caption, original, grouped, source in
+            calls += 1
+            XCTAssertEqual(caption, "明天见")
+            XCTAssertFalse(grouped)
+            XCTAssertTrue(original)
+            XCTAssertEqual(source, ["camera", "camera"])
+            XCTAssertEqual(files.compactMap { UIImage(data: $0)?.size.width }, [106, 64])
+        }
+        defer { album.stop() }
+        XCTAssertFalse(album.categories.isHidden)
+        XCTAssertTrue(album.actions.isHidden)
+        XCTAssertGreaterThan(album.categories.contentSize.width, album.bar.bounds.width)
+        try album.session.append([ChatAlbumItem(capture: picture(64))])
+        album.refreshSelection()
+        XCTAssertTrue(album.categories.isHidden)
+        XCTAssertFalse(album.actions.isHidden)
+        XCTAssertTrue(album.merge.isHidden)
+        XCTAssertEqual(album.recipient.accessibilityLabel, "发送给 武功山两日徒步")
+        try album.session.append([ChatAlbumItem(capture: picture(106))])
+        album.session.move(from: 1, to: 0)
+        album.refreshSelection()
+        XCTAssertFalse(album.merge.isHidden)
+        album.merge.sendActions(for: .touchUpInside)
+        XCTAssertFalse(album.session.grouped)
+        let quality = try XCTUnwrap(album.actions.arrangedSubviews[1] as? UIButton)
+        quality.sendActions(for: .touchUpInside)
+        XCTAssertTrue(album.session.original)
+        let submit = try XCTUnwrap(album.actions.arrangedSubviews.last as? UIButton)
+        XCTAssertEqual(submit.configuration?.title, "发送(2)")
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(calls, 0)
+        submit.sendActions(for: .touchUpInside)
+        submit.sendActions(for: .touchUpInside)
+        await album.export?.value
+        XCTAssertEqual(calls, 1)
+    }
+
+    @MainActor func testUIKitRevokedPlaceholderAndStrangerLimitBlockSubmit() throws {
+        let album = controller(limit: 1)
+        defer { album.stop() }
+        let removed = ChatAlbumSnapshot.Item(id: "removed", fromLibrary: true,
+                                               edited: true, acceptsStill: false, file: UUID())
+        try album.session.append([ChatAlbumItem(restoring: removed, asset: nil, rendered: nil)])
+        album.refreshSelection()
+        XCTAssertThrowsError(try album.session.append([ChatAlbumItem(capture: picture())]))
+        XCTAssertFalse(try XCTUnwrap(album.actions.arrangedSubviews.last as? UIButton).isEnabled)
+        album.commit()
+        XCTAssertNil(album.export)
+        album.session.selected.removeAll()
+        album.refreshSelection()
+        XCTAssertFalse(album.categories.isHidden)
+        XCTAssertTrue(album.recipient.isHidden)
+        XCTAssertTrue(album.actions.isHidden)
+    }
+}
+
+extension ChatAlbumTests {
+    @MainActor func testUIKitCameraAppendHasSeparateBudgetAndOnlyReturnsToCamera() async throws {
+        let parent = controller()
+        let append = controller(limit: 1)
+        defer { parent.stop(); append.stop() }
+        try parent.session.append((0..<7).map { _ in ChatAlbumItem(capture: picture()) })
+        let originalOrder = parent.session.selected.map(\.id)
+        let pendingCameraCount = 1
+        XCTAssertEqual(parent.session.limit - originalOrder.count - pendingCameraCount, append.session.limit)
+        append.session.excluded = Set(originalOrder)
+        var returned: [Int] = []
+        append.returningToCamera = { returned.append($0.count) }
+        XCTAssertThrowsError(try append.session.append([parent.session.selected[0]]))
+        try append.session.append([ChatAlbumItem(capture: picture())])
+        XCTAssertThrowsError(try append.session.append([ChatAlbumItem(capture: picture())]))
+        append.refreshSelection()
+        let add = try XCTUnwrap(append.actions.arrangedSubviews.last as? UIButton)
+        XCTAssertEqual(add.configuration?.title, "添加(1)")
+        XCTAssertTrue(append.merge.isHidden)
+        XCTAssertTrue(append.recipient.isHidden)
+        add.sendActions(for: .touchUpInside)
+        await append.export?.value
+        XCTAssertEqual(returned, [1])
+        XCTAssertEqual(parent.session.selected.map(\.id), originalOrder)
+        XCTAssertNil(parent.export)
+    }
+}

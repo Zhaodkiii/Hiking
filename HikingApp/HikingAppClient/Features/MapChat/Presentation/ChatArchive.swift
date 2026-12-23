@@ -156,7 +156,7 @@ private struct ArchivePage: View {
                         .accessibilityAddTraits(message.id == anchor ? .isSelected : [])
                 }
                 if let media = message.media {
-                    ChatImage(attachment: media, hiddenInitially: room.chatIsStranger && !message.mine)
+                    ChatImage(attachment: media, hiddenInitially: room.chatIsStranger && !message.mine, archivedID: message.id)
                         .id(media.id)
                 }
             }

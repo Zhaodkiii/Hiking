@@ -4,7 +4,10 @@ extension DefaultCustomCapturedMediaScreen {
 
     @ViewBuilder
     func createEditToolbarButtons() -> some View {
-        if previewStore.selectedItem?.isImage == true {
+        if previewStore.chatSession != nil {
+            createToolButton(systemName: "pencil.tip", action: openSecondCameraEditor)
+                .accessibilityLabel("编辑照片")
+        } else if previewStore.selectedItem?.isImage == true {
             createToolButton(systemName: "pencil.tip", action: openSecondCameraEditor)
             createToolButton(systemName: "crop.rotate", action: openSecondCameraCropEditor)
             createToolButton(

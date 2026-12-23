@@ -1,6 +1,7 @@
 /* Privacy permission usage descriptions */
 "NSCameraUsageDescription" = "Scan a team QR code, take photos and videos, or pin photos to your hike.";
-"NSMicrophoneUsageDescription" = "Allow microphone access to record videos with sound.";
+"NSMicrophoneUsageDescription" = "Use the microphone for video audio and on-device chat dictation.";
+"NSSpeechRecognitionUsageDescription" = "Transcribe speech into an editable chat draft on this device without uploading audio.";
 "NSPhotoLibraryUsageDescription" = "Allow photo library access to choose photos and videos for preview and editing.";
 "NSPhotoLibraryAddUsageDescription" = "Allow saving to Photos so captured and edited media can be stored on this device.";
 "NSMotionUsageDescription" = "During recording, Hiking uses step counts and relative altitude to reduce GPS drift and estimate elevation gain. You can still record using GPS alone.";
