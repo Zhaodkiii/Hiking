@@ -36,7 +36,7 @@ class Bucket:
 class MediaPackageTests(SimpleTestCase):
     def setUp(self):
         self.bucket = Bucket()
-        patcher = patch("hiking_routes.publication_files.bucket_for_upload", return_value=self.bucket)
+        patcher = patch("hiking_routes.publication_files.worker_bucket", return_value=self.bucket)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.version_id, self.route_id = uuid4(), uuid4()

@@ -26,6 +26,10 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         try await send("uploads/", method: "POST", body: request)
     }
 
+    func status(_ uploadID: UUID) async throws -> HikingOSSUpload {
+        try await send("uploads/\(uploadID.uuidString.lowercased())/", method: "GET", body: nil as Empty?)
+    }
+
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload {
         try await send("uploads/\(uploadID.uuidString.lowercased())/complete/", method: "POST", body: Empty())
     }
@@ -59,9 +63,6 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         guard await tokens.sessionGeneration() == generation else { throw HikingOSSFileError.accountChanged }
         try HikingOSSFiles.checkRetryAfter(response)
         let failure = try? JSONDecoder().decode(BackendError.self, from: data)
-        if response.statusCode == 202, path.hasSuffix("/complete/") {
-            throw HikingOSSFileError.busy
-        }
         if response.statusCode == 409, ["UPLOAD_VERIFICATION_IN_PROGRESS", "UPLOADED_OBJECT_CHANGED"].contains(failure?.msg ?? "") {
             throw HikingOSSFileError.busy
         }

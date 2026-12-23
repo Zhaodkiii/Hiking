@@ -38,8 +38,12 @@ class ObjectStorage:
             raise AssertionError("unexpected ACL probe on absent key")
         return SimpleNamespace(acl="private")
 
-    def get_object(self, key):
-        return BytesIO(self.objects[key])
+    def get_object(self, key, headers=None):
+        stream = BytesIO(self.objects[key])
+        stream.content_length = len(self.objects[key])
+        stream.content_type = "application/gpx+xml"
+        stream.etag = "opaque"
+        return stream
 
     def put_object(self, key, content, *, headers):
         assert headers["x-oss-object-acl"] == "private"
@@ -75,7 +79,8 @@ class UserRoutePublicationTests(APITestCase):
             name="武功山北线", region_code="CN-JX-PX", status=Destination.Status.PUBLISHED, revision=1,
         )
         self.storage = ObjectStorage()
-        for target in ("hiking_routes.publication_files.bucket_for_upload", "hiking_records.storage.bucket_for_upload"):
+        for target in ("hiking_routes.publication_files.bucket_for_upload", "hiking_records.storage.bucket_for_upload",
+                       "hiking_routes.publication_files.worker_bucket", "hiking_records.storage.worker_bucket"):
             self.enterContext(patch(target, return_value=self.storage))
 
     def data(self, reply, expected=200):
@@ -93,29 +98,40 @@ class UserRoutePublicationTests(APITestCase):
             key = signed["url"].split("https://test-oss.invalid/")[1]
             self.storage.put_object(key, raw, headers=signed["headers"])
             source["gpx_token"] = signed["token"]
-        return (client or self.client).post(BASE + "route-previews/", {
+        response = (client or self.client).post(BASE + "route-previews/", {
             "destination_id": str(self.destination.uuid), "title": "验证路线",
             "difficulty": "moderate", "route_type": "point_to_point", **source,
-        }, format="json")
+        }, format="json", HTTP_IDEMPOTENCY_KEY=str(uuid4()))
+        return self.await_operation(client or self.client, response, "route-previews")
+
+    def await_operation(self, client, response, route):
+        from .models import RouteFileOperation
+        from .tasks import execute_file_operation
+        if response.status_code != 202 or "operation_id" not in response.json()["data"]:
+            return response
+        uid = response.json()["data"]["operation_id"]
+        execute_file_operation(RouteFileOperation.objects.get(uuid=uid).pk)
+        return client.get(BASE + f"{route}/operations/{uid}/")
 
     def publish(self, preview, client=None, key=None):
-        return (client or self.client).post(
+        response = (client or self.client).post(
             BASE + "route-publications/", {"preview_id": preview["preview_id"]},
             format="json", HTTP_IDEMPOTENCY_KEY=key or str(uuid4()),
         )
+        return self.await_operation(client or self.client, response, "route-publications")
 
-    def test_inline_private_geometry_publish_and_replay(self):
+    def test_private_gpx_geometry_publish_and_replay(self):
         xml = ('<gpx><wpt lat="27" lon="114"><name>私人</name></wpt><trk><trkseg>'
                '<trkpt lat="27" lon="114"/><trkpt lat="27" lon="114.02"/></trkseg></trk></gpx>')
-        preview = self.data(self.preview(inline_gpx=xml, trim_start_m=100, trim_end_m=100), 201)
+        preview = self.data(self.preview(gpx=xml, include_gpx_waypoints=False, trim_start_m=100, trim_end_m=100), 200)
         self.assertEqual(preview["waypoints"], [])
         self.assertNotIn("私人", str(preview))
-        self.assertFalse(self.storage.objects)
+        self.assertFalse([key for key in self.storage.objects if not key.endswith("/source.gpx")])
         self.assertFalse(Route.objects.exists())
         self.assertEqual(self.publish(preview, self.other).status_code, 404)
         key = str(uuid4())
-        route = self.data(self.publish(preview, key=key), 201)
-        self.assertEqual(self.data(self.publish(preview, key=key), 201)["id"], route["id"])
+        route = self.data(self.publish(preview, key=key), 200)
+        self.assertEqual(self.data(self.publish(preview, key=key), 200)["id"], route["id"])
         self.assertEqual(Route.objects.count(), 1)
         self.assertEqual(route["distance_m"], preview["distance_m"])
         self.assertTrue(1700 < route["distance_m"] < 1850)
@@ -126,7 +142,7 @@ class UserRoutePublicationTests(APITestCase):
                         {"activity_id": str(uuid4()), "source_revision": 1}):
             self.assertEqual(self.preview(inline_gpx="<gpx/>", **options).status_code, 400)
         self.assertEqual(self.preview(inline_gpx="x" * 1048577).status_code, 400)
-        self.assertEqual(self.preview(inline_gpx="<gpx/>").status_code, 422)
+        self.assertEqual(self.preview(inline_gpx="<gpx/>").status_code, 400)
 
     def assert_manifest(self, route):
         descriptor = self.data(self.anonymous.get(
@@ -151,18 +167,19 @@ class UserRoutePublicationTests(APITestCase):
         return manifest, files
 
     def upload(self, activity, contents, purpose, mime, suffix):
-        file_uuid = uuid4()
-        final_key = f"private/{activity.uuid}/{file_uuid}.{suffix}"
+        from hiking_records.storage import original_key
+        file_uuid, client_uuid = uuid4(), uuid4()
+        final_key = original_key(activity.uuid, purpose, mime, file_uuid, client_uuid)
         managed = ManagedFile.objects.create(
             user=self.author, file_uuid=file_uuid, original_name=f"source.{suffix}", object_key=final_key,
             file_size=len(contents), mime_type=mime, is_public=False,
         )
         self.storage.objects[final_key] = contents
         return HikingUploadSession.objects.create(
-            owner=self.author, activity=activity, client_file_uuid=uuid4(), file_uuid=file_uuid,
+            owner=self.author, activity=activity, client_file_uuid=client_uuid, file_uuid=file_uuid,
             purpose=purpose, mime_type=mime, size_bytes=len(contents),
             sha256=hashlib.sha256(contents).hexdigest(), bucket="s4-test",
-            staging_key=f"uploads/{file_uuid}", final_key=final_key, file=managed, ready_at=timezone.now(),
+            final_key=final_key, file=managed, ready_at=timezone.now(),
         )
 
     def activity_fixture(self, *, cursor=1):
@@ -210,13 +227,13 @@ class UserRoutePublicationTests(APITestCase):
         return activity, waypoint_ids, attachment_ids, images
 
     def test_replaced_preview_cannot_publish_previous_crop(self):
-        first = self.data(self.preview(), 201)
+        first = self.data(self.preview(), 200)
         newer = self.data(self.preview(
             gpx='<gpx><rte><rtept lon="114" lat="27"/><rtept lon="114.005" lat="27"/></rte></gpx>',
             trim_start_m=100, replaces_preview_id=first["preview_id"],
-        ), 201)
+        ), 200)
         self.assertEqual(self.publish(first).status_code, 410)
-        self.assertEqual(self.publish(newer).status_code, 201)
+        self.assertEqual(self.publish(newer).status_code, 200)
         self.assertEqual(self.data(self.client.get(BASE + "route-previews/"))["items"], [])
 
     def test_large_gpx_measures_before_simplifying(self):
@@ -229,12 +246,96 @@ class UserRoutePublicationTests(APITestCase):
         points = ('<trkpt lon="114" lat="27"><ele>10</ele></trkpt>'
                   '<trkpt lon="114.00001" lat="27"><ele>11</ele></trkpt>') * 8000
         gpx = "<gpx><!--" + " " * (2 * 1024 * 1024) + "--><trk><trkseg>" + points + "</trkseg></trk></gpx>"
-        preview = self.data(self.preview(gpx=gpx), 201)
+        preview = self.data(self.preview(gpx=gpx), 200)
         self.assertLessEqual(len(preview["geometry"]["coordinates"][0]), 12000)
         self.assertEqual(preview["distance_m"], round(15999 * distance((114, 27), (114.00001, 27))))
         self.assertEqual(preview["ascent_m"], 8000)
-        route = self.data(self.publish(preview), 201)
+        route = self.data(self.publish(preview), 200)
         self.assertEqual(route["distance_m"], preview["distance_m"])
+
+    def test_route_operation_replays_without_worker_io_or_duplicate_access(self):
+        from .models import RouteFileOperation
+        from .tasks import execute_file_operation
+
+        raw = b'<gpx version="1.1"><rte><rtept lon="114" lat="27"/><rtept lon="114.005" lat="27"/></rte></gpx>'
+        signed = self.data(self.client.post(BASE + "route-gpx-uploads/", {
+            "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        }, format="json"), 201)
+        object_key = signed["url"].split("https://test-oss.invalid/")[1]
+        self.storage.put_object(object_key, raw, headers=signed["headers"])
+        payload = dict(destination_id=str(self.destination.uuid), title="Preview", difficulty="moderate",
+                       route_type="point_to_point", gpx_token=signed["token"])
+        url = BASE + "route-previews/"
+        headers = {"HTTP_IDEMPOTENCY_KEY": str(uuid4())}
+        with patch.object(self.storage, "get_object", wraps=self.storage.get_object) as read:
+            first = self.data(self.client.post(url, payload, format="json", **headers), 202)
+            retry = self.data(self.client.post(url, payload, format="json", **headers), 202)
+            self.assertEqual(first, retry)
+            self.assertEqual(first, self.data(self.client.get(url + "operations/by-key/", **headers), 202))
+            self.assertEqual(self.other.get(url + "operations/by-key/", **headers).status_code, 404)
+            result_url = url + "operations/" + first["operation_id"] + "/"
+            self.assertEqual(self.other.get(result_url).status_code, 404)
+            self.assertEqual(self.client.post(url, {**payload, "title": "Changed"},
+                                              format="json", **headers).status_code, 409)
+            read.assert_not_called()
+            op = RouteFileOperation.objects.get()
+            with self.captureOnCommitCallbacks(execute=True):
+                execute_file_operation(op.pk)
+            execute_file_operation(op.pk)
+            restored = self.data(self.client.get(result_url))
+            self.assertEqual(restored, self.data(self.client.post(url, payload, format="json", **headers)))
+            self.assertEqual(restored, self.data(self.client.get(url + "operations/by-key/", **headers)))
+            read.assert_called_once_with(object_key, headers={})
+            self.assertNotIn(object_key, self.storage.objects)
+            self.assertEqual(UserRoutePreview.objects.count(), 1)
+            op.refresh_from_db()
+            self.assertEqual((op.state, op.attempts, op.request_data), ("ready", 1, {}))
+
+    def test_terminal_preview_error_releases_key_and_explicit_publish_retry_recovers_receipt(self):
+        from .models import RouteFileOperation
+        from .tasks import execute_file_operation
+        with patch("hiking_routes.publication.make_preview", side_effect=APIError("OSS_UNAVAILABLE", status_code=503)):
+            pending = self.data(self.preview(), 202)
+            op = RouteFileOperation.objects.get(uuid=pending["operation_id"])
+            RouteFileOperation.objects.filter(pk=op.pk).update(attempts=4, next_at=timezone.now())
+            execute_file_operation(op.pk)
+            failed = self.client.get(BASE + f"route-previews/operations/{op.uuid}/")
+            self.assertEqual((failed.status_code, failed.json()["msg"]), (409, "ROUTE_OPERATION_RETRY_REQUIRED"))
+            op.refresh_from_db()
+            self.assertEqual(op.request_data, {})
+        preview = self.data(self.preview())
+        key = str(uuid4())
+        self.storage.fail_path = "offline/manifest.json"
+        pending = self.data(self.publish(preview, key=key), 202)
+        op = RouteFileOperation.objects.get(uuid=pending["operation_id"])
+        RouteFileOperation.objects.filter(pk=op.pk).update(attempts=4, next_at=timezone.now())
+        execute_file_operation(op.pk)
+        failed = self.client.get(BASE + f"route-publications/operations/{op.uuid}/")
+        self.assertEqual(failed.status_code, 503)
+        self.storage.fail_path = None
+        first = self.data(self.publish(preview, key=key))
+        retry = self.data(self.publish(preview, key=key))
+        self.assertEqual(first["version_id"], retry["version_id"])
+        self.assertEqual(Route.objects.count(), 1)
+        self.assertEqual(RouteFileOperation.objects.filter(kind="publish").count(), 1)
+
+    def test_owner_preview_without_assets_signs_only_fixed_oss_thumbnail(self):
+        activity, _, _, _ = self.activity_fixture()
+        with patch.object(self.storage, "sign_url", wraps=self.storage.sign_url) as sign:
+            result = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1))
+            self.assertTrue(result["photos"])
+            self.assertEqual(len(result["photos"]), sign.call_count)
+            for photo, call in zip(result["photos"], sign.call_args_list, strict=True):
+                self.assertIn("thumbnail_url", photo)
+                self.assertNotIn("thumbnail_sha256", photo)
+                self.assertNotIn("thumbnail_size", photo)
+                self.assertEqual(call.kwargs["params"], {
+                    "response-cache-control": "private, no-store",
+                    "x-oss-process": "image/auto-orient,1/resize,l_450/quality,Q_78/format,jpg",
+                })
+            sign.reset_mock()
+            self.assertEqual(self.other.get(BASE + "route-previews/" + result["preview_id"] + "/").status_code, 404)
+            sign.assert_not_called()
 
     def test_gpx_upload_bound_to_owner_size_and_digest(self):
         raw = b"<gpx/>"
@@ -266,7 +367,7 @@ class UserRoutePublicationTests(APITestCase):
     def test_preview_and_publish_reject_obsolete_selection_controls(self):
         activity, _, _, _ = self.activity_fixture()
         source = {"activity_id": str(activity.uuid), "source_revision": 1}
-        preview = self.data(self.preview(**source), 201)
+        preview = self.data(self.preview(**source), 200)
         for field in ("waypoint_ids", "attachment_ids"):
             self.assertEqual(self.preview(**source, **{field: []}).status_code, 400)
             result = self.client.post(
@@ -285,7 +386,7 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(self.preview(self.other, **source).status_code, 404)
         self.assertEqual(self.preview(**{**source, "attachment_ids": [str(uuid4())]}).status_code, 400)
         self.prepare_images(images)
-        preview = self.data(self.preview(**source), 201)
+        preview = self.data(self.preview(**source), 200)
         self.assertEqual([item["id"] for item in preview["waypoints"]], [waypoints[1]])
         self.assertEqual([item["id"] for item in preview["photos"]], [attachments[1]])
         self.assertTrue(preview["photos"][0]["thumbnail_url"].endswith("/thumb.jpg"))
@@ -342,18 +443,18 @@ class UserRoutePublicationTests(APITestCase):
                    <trkseg><trkpt lon="114.007" lat="27"/><trkpt lon="114.01" lat="27"/></trkseg></trk>
             </gpx>
         """
-        untouched = self.data(self.preview(gpx=gpx), 201)
+        untouched = self.data(self.preview(gpx=gpx), 200)
         self.assertEqual([p["name"] for p in untouched["waypoints"]], ["起点敏感点", "武功山岔路", "航点 3"])
-        disabled = self.data(self.preview(gpx=gpx, include_gpx_waypoints=False), 201)
+        disabled = self.data(self.preview(gpx=gpx, include_gpx_waypoints=False), 200)
         self.assertEqual(disabled["waypoints"], [])
         crowded = gpx.replace("<trk>", '<wpt lon="114.004" lat="27"/>' * 98 + "<trk>")
         overflow = self.preview(gpx=crowded)
         self.assertEqual((overflow.status_code, overflow.json()["msg"]), (422, "GPX_TOO_MANY_WAYPOINTS"))
-        self.assertEqual(self.data(self.preview(gpx=crowded, include_gpx_waypoints=False), 201)["waypoints"], [])
-        cropped = self.data(self.preview(gpx=gpx, trim_start_m=85), 201)
+        self.assertEqual(self.data(self.preview(gpx=crowded, include_gpx_waypoints=False), 200)["waypoints"], [])
+        cropped = self.data(self.preview(gpx=gpx, trim_start_m=85), 200)
         self.assertEqual([p["name"] for p in cropped["waypoints"]], ["武功山岔路", "航点 3"])
         self.assertTrue(any("起点敏感点" in warning for warning in cropped["warnings"]))
-        route = self.data(self.publish(cropped), 201)
+        route = self.data(self.publish(cropped), 200)
         _, files = self.assert_manifest(route)
         offline = json.loads(files["waypoints.json"])["waypoints"]
         self.assertEqual(offline, route["waypoints"])
@@ -377,7 +478,7 @@ class UserRoutePublicationTests(APITestCase):
               </trkseg>
             </trk></gpx>
         """
-        preview = self.data(self.preview(gpx=gpx, trim_start_m=45, trim_end_m=45), 201)
+        preview = self.data(self.preview(gpx=gpx, trim_start_m=45, trim_end_m=45), 200)
         profile = preview["elevation_profile"]
         self.assertEqual([[sample["altitude_m"] for sample in run] for run in profile],
                          [[101, 102], [104, 105], [201, 202]])
@@ -385,7 +486,7 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(sorted(distances), distances)
         self.assertGreater(distances[0], 0)
         self.assertLess(distances[-1], preview["distance_m"])
-        route = self.data(self.publish(preview), 201)
+        route = self.data(self.publish(preview), 200)
         detail = self.data(self.anonymous.get(BASE + f"routes/{route['id']}/versions/1/"))
         manifest, files = self.assert_manifest(route)
         for payload in (route, detail, manifest["route"]):
@@ -396,7 +497,7 @@ class UserRoutePublicationTests(APITestCase):
                             for point in feature["geometry"]["coordinates"]))
 
     def test_version_is_pinned_and_withdrawal_revokes_new_download_links(self):
-        old = self.data(self.publish(self.data(self.preview(), 201)), 201)
+        old = self.data(self.publish(self.data(self.preview(), 200)), 200)
         route_id = old["id"]
         favorite = BASE + f"me/favorites/{route_id}/"
         for _ in range(2):
@@ -408,12 +509,17 @@ class UserRoutePublicationTests(APITestCase):
         preview = self.data(self.preview(
             route_id=route_id, expected_version_id=old["version_id"],
             gpx='<gpx><trk><trkseg><trkpt lon="114.1" lat="27"/><trkpt lon="114.2" lat="27"/></trkseg></trk></gpx>',
-        ), 201)
+        ), 200)
         self.storage.fail_path = "offline/manifest.json"
-        self.assertEqual(self.publish(preview).status_code, 503)
+        from .models import RouteFileOperation
+        retry_key = str(uuid4())
+        pending = self.data(self.publish(preview, key=retry_key), 202)
+        retry = RouteFileOperation.objects.get(uuid=pending["operation_id"])
+        self.assertEqual(retry.attempts, 1)
         self.assertEqual(self.data(self.anonymous.get(BASE + f"routes/{route_id}/"))["version_id"], old["version_id"])
         self.storage.fail_path = None
-        new = self.data(self.publish(preview), 201)
+        RouteFileOperation.objects.filter(pk=retry.pk).update(next_at=timezone.now())
+        new = self.data(self.publish(preview, key=retry_key), 200)
         self.assertEqual(new["version_no"], 2)
         self.assertEqual(self.data(self.anonymous.get(BASE + f"routes/{route_id}/versions/1/"))["version_id"], old["version_id"])
         self.assertEqual(self.data(self.anonymous.get(BASE + f"routes/{route_id}/versions/2/"))["version_id"], new["version_id"])
@@ -438,9 +544,9 @@ class UserRoutePublicationTests(APITestCase):
 
     def test_old_preview_cannot_republish_withdrawn_route(self):
         gpx = '<gpx><rte><rtept lon="114" lat="27"/><rtept lon="114.005" lat="27"/></rte></gpx>'
-        route = self.data(self.publish(self.data(self.preview(gpx=gpx), 201)), 201)
+        route = self.data(self.publish(self.data(self.preview(gpx=gpx), 200)), 200)
         route_id, version_id = route["id"], route["version_id"]
-        old_preview = self.data(self.preview(route_id=route_id, expected_version_id=version_id, gpx=gpx), 201)
+        old_preview = self.data(self.preview(route_id=route_id, expected_version_id=version_id, gpx=gpx), 200)
         self.assertEqual(self.client.post(BASE + f"routes/{route_id}/withdraw/", {
             "expected_version_id": version_id,
         }, format="json").status_code, 204)
@@ -459,11 +565,11 @@ class UserRoutePublicationTests(APITestCase):
             gpx='<!DOCTYPE gpx [<!ENTITY x "marker">]><gpx>&x;</gpx>',
         ).status_code, 422)
         activity, _, _, _ = self.activity_fixture()
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         activity.sync_revision = 2
         activity.save(update_fields=["sync_revision"])
         self.assertEqual(self.publish(preview).status_code, 409)
-        preview = self.data(self.preview(), 201)
+        preview = self.data(self.preview(), 200)
         self.destination.revision += 1
         self.destination.save(update_fields=["revision"])
         self.assertEqual(self.publish(preview).status_code, 409)
@@ -552,7 +658,7 @@ class UserRoutePublicationTests(APITestCase):
     def test_wait_for_every_photo_replay_and_read_only_status(self):
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images[:1])
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         key = str(uuid4())
         task = self.data(self.publish(preview, key=key), 202)
         self.assertEqual(task["progress"]["ready_public_photos"], 1)
@@ -562,7 +668,7 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(job.state, "waiting_media")
         self.assertFalse(Route.objects.exists())
         self.assertEqual(self.data(self.publish(preview, key=key), 202)["job_id"], task["job_id"])
-        another = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        another = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         self.assertEqual(self.data(self.publish(another), 202)["job_id"], task["job_id"])
         self.assertEqual(self.publish(another, key=key).status_code, 409)
         url = BASE + "route-publications/"
@@ -597,7 +703,7 @@ class UserRoutePublicationTests(APITestCase):
     def test_cancel_before_accept_and_after_claim(self):
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images)
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         url = BASE + "route-publications/"
         key = str(uuid4())
         self.assertEqual(self.client.post(url + "cancel-by-key/", HTTP_IDEMPOTENCY_KEY=key).status_code, 204)
@@ -639,7 +745,7 @@ class UserRoutePublicationTests(APITestCase):
             self.assertEqual(put.call_count, 1)
             self.assertTrue(put.call_args.args[0].endswith("thumb.jpg"))
         self.prepare_images(images[1:])
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         task = self.data(self.publish(preview), 202)
         job = RoutePublicationJob.objects.get()
         self.storage.fail_path = "offline/manifest.json"
@@ -670,7 +776,7 @@ class UserRoutePublicationTests(APITestCase):
         revision.save(update_fields=["manifest"])
         source = {"activity_id": str(activity.uuid), "source_revision": 1}
         self.assertEqual(self.preview(**source, trim_start_m=10).json()["msg"], "ROUTE_PHOTO_POSITION_REQUIRED")
-        preview = self.data(self.preview(**source), 201)
+        preview = self.data(self.preview(**source), 200)
         self.assertEqual(len(preview["waypoints"]), 101)
         self.assertEqual(len(preview["photos"]), 13)
         self.prepare_images(images)
@@ -683,8 +789,8 @@ class UserRoutePublicationTests(APITestCase):
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images)
         source = {"activity_id": str(activity.uuid), "source_revision": 1}
-        old = self.finish_job(self.data(self.publish(self.data(self.preview(**source), 201)), 202))
-        preview = self.data(self.preview(**source, route_id=old["id"], expected_version_id=old["version_id"]), 201)
+        old = self.finish_job(self.data(self.publish(self.data(self.preview(**source), 200)), 202))
+        preview = self.data(self.preview(**source, route_id=old["id"], expected_version_id=old["version_id"]), 200)
         task = self.data(self.publish(preview), 202)
         new = self.finish_job(task)
         self.assertEqual(new["version_no"], 2)
@@ -692,7 +798,7 @@ class UserRoutePublicationTests(APITestCase):
         keys = [set(v.offline_files.filter(role="photo").values_list("final_key", flat=True)) for v in versions]
         self.assertEqual(keys[0], keys[1])
         self.assertEqual(len(keys[1]), 2)
-        preview = self.data(self.preview(**source, route_id=old["id"], expected_version_id=new["version_id"]), 201)
+        preview = self.data(self.preview(**source, route_id=old["id"], expected_version_id=new["version_id"]), 200)
         task = self.data(self.publish(preview), 202)
         job = RoutePublicationJob.objects.get(uuid=task["job_id"])
         HikingActivity.objects.filter(pk=activity.pk).update(sync_revision=2)
@@ -705,11 +811,11 @@ class UserRoutePublicationTests(APITestCase):
         from datetime import timedelta
         from .management.commands.audit_route_inventory import inspect_inventory
         from .models import RouteVersionFile
-        older = self.data(self.publish(self.data(self.preview(), 201)), 201)
+        older = self.data(self.publish(self.data(self.preview(), 200)), 200)
         self.data(self.publish(self.data(self.preview(
             route_id=older["id"], expected_version_id=older["version_id"],
             gpx='<gpx><trk><trkseg><trkpt lon="114.1" lat="27"/><trkpt lon="114.2" lat="27"/></trkseg></trk></gpx>',
-        ), 201)), 201)
+        ), 200)), 200)
         track = RouteVersionFile.objects.get(version__uuid=older["version_id"], role="track")
         _, _, _, images = self.activity_fixture()
         image = images[0]
@@ -718,7 +824,7 @@ class UserRoutePublicationTests(APITestCase):
         image.save()
         recovered, orphan = (track.final_key.replace(track.sha256, char * 64) for char in ("a", "b"))
         objects = [{"bucket":track.bucket,"key":key,"version":"v1"} for key in (
-            track.final_key,image.final_key,image.staging_key,recovered,orphan)]
+            track.final_key,image.final_key,"unknown/stage",recovered,orphan)]
         now = timezone.now()
         with patch.object(self.storage,"delete_object") as delete:
             first=inspect_inventory(objects, now=now)
@@ -735,7 +841,7 @@ class UserRoutePublicationTests(APITestCase):
         from hiking_records.photo_assets import collect_unreferenced_photos
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images)
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1, trim_start_m=90), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1, trim_start_m=90), 200)
         route = self.finish_job(self.data(self.publish(preview), 202))
         activity.deleted_at = timezone.now()
         activity.save(update_fields=["deleted_at"])
@@ -756,7 +862,7 @@ class UserRoutePublicationTests(APITestCase):
         from .tasks import recover_publications
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images)
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         task = self.data(self.publish(preview), 202)
         job = RoutePublicationJob.objects.get()
         from datetime import timedelta
@@ -783,7 +889,7 @@ class UserRoutePublicationTests(APITestCase):
         snap.save(update_fields=["state", "revision", "ready_count"])
         HikingActivity.objects.filter(pk=snap.activity_id).update(sync_revision=revision.revision)
         self.prepare_images(images)
-        preview = self.data(self.preview(**params), 201)
+        preview = self.data(self.preview(**params), 200)
         self.assertEqual(preview["snapshot_id"], body["snapshot_id"])
         self.assertEqual(preview["destination_revision"], self.destination.revision)
         self.assertEqual(preview["source_revision"], revision.revision)
@@ -802,7 +908,7 @@ class UserRoutePublicationTests(APITestCase):
 
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images)
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         route = self.finish_job(self.data(self.publish(preview), 202))
         path = BASE + "route-versions/" + route["version_id"] + "/"
         records = RouteVersionFile.objects.filter(version__uuid=route["version_id"])
@@ -830,7 +936,7 @@ class UserRoutePublicationTests(APITestCase):
     def test_hk31_batch_never_signs_private_source_or_rebound_id(self):
         from .models import RouteVersionFile
 
-        first = self.data(self.publish(self.data(self.preview(), 201)), 201)
+        first = self.data(self.publish(self.data(self.preview(), 200)), 200)
         url = BASE + "route-versions/" + first["version_id"] + "/file-links/"
         records = RouteVersionFile.objects.filter(version__uuid=first["version_id"])
         track, points = records.get(role="track"), records.get(role="waypoints")
@@ -851,8 +957,8 @@ class UserRoutePublicationTests(APITestCase):
                 sign.assert_not_called()
 
     def test_version_links_accept_only_unique_files_from_visible_version(self):
-        first = self.data(self.publish(self.data(self.preview(), 201)), 201)
-        second = self.data(self.publish(self.data(self.preview(), 201)), 201)
+        first = self.data(self.publish(self.data(self.preview(), 200)), 200)
+        second = self.data(self.publish(self.data(self.preview(), 200)), 200)
         def ids(route):
             return [item["file_id"] for item in self.assert_manifest(route)[0]["files"]]
         files, other = ids(first), ids(second)
@@ -897,7 +1003,7 @@ class UserRoutePublicationTests(APITestCase):
         manifest["review"] = {"notes": "PRIVATE_REVIEW", "photo_attachment_ids": [attachments[4]]}
         revision.save(update_fields=["manifest"])
         source = {"activity_id": str(activity.uuid), "source_revision": 1}
-        preview = self.data(self.preview(**source, trim_start_m=90), 201)
+        preview = self.data(self.preview(**source, trim_start_m=90), 200)
         self.assertEqual((preview["public_waypoints"], preview["public_photos"]), (4, 5))
         self.assertEqual((preview["hidden_waypoints"], preview["hidden_photos"]), (1, 3))
         self.assertEqual([item["id"] for item in preview["photos"]],
@@ -920,7 +1026,7 @@ class UserRoutePublicationTests(APITestCase):
     def test_status_without_storage_and_throttled_retry(self):
         activity, _, _, images = self.activity_fixture()
         self.prepare_images(images)
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         key = str(uuid4())
         tasks = [self.data(self.publish(preview, key=key), 202) for _ in range(10)]
         self.assertEqual(len({task["job_id"] for task in tasks}), 1)
@@ -998,7 +1104,7 @@ class UserRoutePublicationTests(APITestCase):
         ids = []
         for _ in range(3):
             activity, _, _, _ = self.activity_fixture(cursor=len(ids) + 1)
-            preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+            preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
             ids.append(self.data(self.publish(preview), 202)["job_id"])
         params = {"limit": 1, "active": 1}
         page = self.data(self.client.get(url, params))
@@ -1014,7 +1120,7 @@ class UserRoutePublicationTests(APITestCase):
         revision.manifest.update(waypoints=[], attachments=[])
         revision.save(update_fields=["manifest"])
         revision.revision_files.filter(upload__in=images).delete()
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         job = self.data(self.publish(preview), 202)
         self.assertEqual(job["progress"]["total"], 0)
         route = self.finish_job(job)
@@ -1036,7 +1142,7 @@ class UserRoutePublicationTests(APITestCase):
         revision.save(update_fields=["manifest"])
         HikingRevisionFile.objects.bulk_create(HikingRevisionFile(revision=revision, upload=i) for i in images[2:])
         self.prepare_images(images)
-        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 200)
         self.assertEqual((preview["public_waypoints"], preview["public_photos"]), (1000, 1000))
         with patch("hiking_records.storage.read_original") as read, \
                 patch("hiking_records.photo_assets.image_derivatives") as encode:
@@ -1063,7 +1169,7 @@ class UserRoutePublicationTests(APITestCase):
         attachments[-1].update(segment_id="0", offset_mm=5000)
         revision.save(update_fields=["manifest"])
         source = {"activity_id": str(activity.uuid), "source_revision": 1}
-        untouched = self.data(self.preview(**source), 201)
+        untouched = self.data(self.preview(**source), 200)
         self.assertEqual((untouched["public_photos"], untouched["hidden_photos"]), (5, 0))
         self.assertEqual(self.preview(**source, confirmed_unlocated_photo_ids=ids[2:4]).status_code, 422)
         source["trim_start_m"] = 90
@@ -1074,7 +1180,7 @@ class UserRoutePublicationTests(APITestCase):
                 self.assertEqual(response.status_code, 422)
                 self.assertEqual(response.json()["msg"], "ROUTE_PHOTO_CONFIRMATION_MISMATCH")
         self.assertEqual(self.preview(**source, confirmed_unlocated_photo_ids=[ids[2], ids[2]]).status_code, 400)
-        preview = self.data(self.preview(**source, confirmed_unlocated_photo_ids=ids[2:4]), 201)
+        preview = self.data(self.preview(**source, confirmed_unlocated_photo_ids=ids[2:4]), 200)
         self.assertEqual({p["id"] for p in preview["photos"]}, set(ids[1:4]))
         self.assertEqual((preview["hidden_waypoints"], preview["hidden_photos"]), (1, 2))
         self.prepare_images(images[1:4])

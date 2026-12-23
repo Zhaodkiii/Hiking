@@ -435,3 +435,26 @@ class CatalogRefreshRequest(models.Model):
     state = models.CharField(max_length=12, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True)
+
+
+class RouteFileOperation(models.Model):
+    """Persistent command; large input is always a private object, never broker payload."""
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=12)
+    digest = models.CharField(max_length=64)
+    request_hash = models.CharField(max_length=64)
+    request_data = models.JSONField()
+    preview = models.ForeignKey(UserRoutePreview, null=True, on_delete=models.CASCADE)
+    state = models.CharField(max_length=12, default="pending")
+    token = models.UUIDField(null=True)
+    attempts = models.PositiveIntegerField(default=0)
+    next_at = models.DateTimeField()
+    error_code = models.CharField(max_length=64, blank=True)
+    error_status = models.PositiveSmallIntegerField(null=True)
+    error_details = models.JSONField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "kind", "digest"], name="hike_file_operation_once")]
+        indexes = [models.Index(fields=["state", "next_at"], name="hike_file_operation_due")]

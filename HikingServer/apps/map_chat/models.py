@@ -277,22 +277,12 @@ class Media(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     room = models.ForeignKey("Room", on_delete=models.CASCADE, related_name="+")
     client_media_id = models.UUIDField()
+    upload_md5 = models.CharField(max_length=24, blank=True)
     message = models.ForeignKey("Message", on_delete=models.CASCADE, related_name="+", null=True)
     ordinal = models.PositiveSmallIntegerField(null=True)
     quality = models.CharField(max_length=12, default="standard")
-    high_key = models.CharField(max_length=240, blank=True)
     source = models.CharField(max_length=16)
-    source_file = models.ForeignKey(
-        "file_manager.ManagedFile", on_delete=models.SET_NULL, related_name="+", null=True
-    )
-    display_file = models.ForeignKey(
-        "file_manager.ManagedFile", on_delete=models.SET_NULL, related_name="+", null=True
-    )
-    thumb_file = models.ForeignKey(
-        "file_manager.ManagedFile", on_delete=models.SET_NULL, related_name="+", null=True
-    )
     object_version = models.CharField(max_length=256, null=True)
-    etag = models.CharField(max_length=128, null=True)
     mime = models.CharField(max_length=80)
     width = models.IntegerField(null=True)
     height = models.IntegerField(null=True)
@@ -305,8 +295,6 @@ class Media(models.Model):
     expires_at = models.DateTimeField()
     updated_at = models.DateTimeField(auto_now=True)
     source_key = models.CharField(max_length=240)
-    display_key = models.CharField(max_length=240)
-    thumb_key = models.CharField(max_length=240)
 
     class Meta:
         db_table = "map_chat_media"

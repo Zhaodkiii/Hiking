@@ -8,7 +8,6 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -40,12 +39,11 @@ def inspect_inventory(objects, previous=None, *, now=None):
         .filter(object_key__in=keys)
         .values_list("object_key", flat=True)
     )
-    for stage, final in (
+    protected.update(
         HikingUploadSession.objects.using("default")
-        .filter(Q(staging_key__in=keys) | Q(final_key__in=keys))
-        .values_list("staging_key", "final_key")
-    ):
-        protected.update([stage, final])
+        .filter(final_key__in=keys)
+        .values_list("final_key", flat=True)
+    )
     prior = {
         item["digest"]: item["first_seen"]
         for item in (previous or {}).get("rows", [])

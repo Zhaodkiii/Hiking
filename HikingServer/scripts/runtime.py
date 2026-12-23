@@ -53,7 +53,7 @@ def queues():
     config = settings()
     names = [config.CELERY_TASK_DEFAULT_QUEUE]
     names.extend(route['queue'] for route in config.CELERY_TASK_ROUTES.values() if isinstance(route, dict) and route.get('queue'))
-    return ','.join(dict.fromkeys(names))
+    return ','.join(q for q in dict.fromkeys(names) if q != config.HIKING_COMPUTE_QUEUE)
 
 
 def check_port(port):

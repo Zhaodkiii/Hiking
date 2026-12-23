@@ -6,7 +6,11 @@ from uuid import uuid4
 from django.test import SimpleTestCase
 from PIL import Image
 
-from .content import process_photo, process_track
+from common.exceptions import APIError
+from common.oss_image import inspect_image
+
+from .content import process_track
+from .tests import FakeBucket
 from .photo_assets import image_derivatives
 
 
@@ -48,11 +52,14 @@ class StoredContentTests(SimpleTestCase):
         data = BytesIO()
         Image.new("RGB", (13, 9), "blue").save(data, format="JPEG")
         original = data.getvalue()
-        self.assertEqual(process_photo(BytesIO(original), "image/jpeg"), {"width": 13, "height": 9})
-        with self.assertRaises(ValueError):
-            process_photo(BytesIO(original), "image/png")
-        with self.assertRaises(OSError):
-            process_photo(BytesIO(original[:-2]), "image/jpeg")
+        bucket = FakeBucket()
+        bucket.add("test", original, "image/jpeg")
+        meta = inspect_image(bucket, "test", size=len(original), mime="image/jpeg")
+        self.assertEqual((meta.width, meta.height), (13, 9))
+        with self.assertRaisesMessage(APIError, "FILE_VERIFICATION_FAILED"):
+            inspect_image(bucket, "test", size=len(original), mime="image/png")
+        with self.assertRaisesMessage(APIError, "INVALID_ROUTE_PHOTO"):
+            image_derivatives(original[:-2])
 
     def test_transparent_pixels_never_expose_hidden_colour_in_public_jpegs(self):
         data = BytesIO()

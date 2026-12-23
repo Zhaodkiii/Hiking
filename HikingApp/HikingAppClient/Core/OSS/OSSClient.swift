@@ -11,60 +11,6 @@ final class OSSClientWrapper {
         self.manager = manager
     }
 
-    // MARK: - 上传操作
-
-    static func privateUploadRequest(bucket: String, key: String, data: Data, mime: String) -> OSSPutObjectRequest {
-        let request = OSSPutObjectRequest()
-        request.bucketName = bucket
-        request.objectKey = key
-        request.uploadingData = data
-        request.contentType = mime
-        // 通用附件可能落在共享桶。拒绝后不得去掉 ACL 再试。
-        request.objectMeta = ["x-oss-object-acl": "private"]
-        request.cacheControl = "private, no-store"
-        return request
-    }
-
-    /// 上传二进制数据到 OSS
-    /// - Parameters:
-    ///   - data: 要上传的 Data 对象
-    ///   - objectKey: 存储在云端的文件路径（例如 "uploads/user123/avatar.png"）
-    ///   - contentType: 文件 MIME 类型（例如 "image/png"）
-    ///   - progressCallback: 进度回调，返回 0.0 ~ 1.0 的 Double
-    func putObject(
-        data: Data,
-        objectKey: String,
-        contentType: String,
-        progressCallback: (@MainActor @Sendable (Double) -> Void)? = nil
-    ) async throws {
-        // 1. 确保管理类已初始化（例如已获取 STS 临时凭证）
-        try await manager.ensureInitialized()
-        guard let client = manager.client else {
-            throw OSSError.clientNotInitialized
-        }
-
-        // 2. 构建上传请求
-        let request = Self.privateUploadRequest(
-            bucket: OSSConfiguration.bucket, key: objectKey, data: data, mime: contentType
-        )
-        
-        // 3. 设置上传进度闭包
-        request.uploadProgress = { _, sent, total in
-            // 计算进度比例
-            let progress = total > 0 ? Double(sent) / Double(total) : 0
-            // 切换到主线程调用回调，方便 UI 更新
-            Task { @MainActor in progressCallback?(progress) }
-        }
-
-        // 4. 执行异步任务
-        do {
-            let task = client.putObject(request)
-            try await awaitTask(task)
-        } catch {
-            throw OSSError.uploadFailed(error.localizedDescription)
-        }
-    }
-
     // MARK: - 下载操作
 
     /// 从 OSS 下载数据并直接返回 Data 对象

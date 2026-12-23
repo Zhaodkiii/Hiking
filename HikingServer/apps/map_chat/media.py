@@ -3,38 +3,36 @@
 import logging
 from collections import defaultdict
 from datetime import timedelta
-from hashlib import sha256
-from io import BytesIO
 from uuid import uuid4
 
 import oss2
 from django.conf import settings
 from django.db import transaction
 from django.utils.timezone import now
-from hiking_records.storage import bucket_for_upload
-from PIL import Image, ImageOps, UnidentifiedImageError
+from common.oss_direct import bucket_for_upload, sign_put, worker_bucket
+from common.exceptions import APIError
+from common.oss_image import inspect_image, render_params
 
+from .photo_timing import mark as photo_mark
 from .core import Failure, fail, get_room, visible_messages
 from .models import Media
 from .relationships import check_capacity, unrestricted
 
 
-def bucket():
-    return bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+def bucket(*, worker=False):
+    return worker_bucket() if worker else bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
 
 
 def source_key():
-    return f"hiking/im/staging/{uuid4().hex}"
+    return f"hiking/im/master/{uuid4().hex}.jpg"
 
 
 def allow_new_image(request, room):
     if not settings.IM_IMAGES or not room.image_enabled or not settings.IM_TEXT_ENABLED:
         fail("IMAGE_DISABLED", 403)
-    if settings.IM_REQUIRE_MEDIA_V2 and request.headers.get("X-IM-Media-Protocol") != "2":
-        fail("IMAGE_UPDATE_REQUIRED", 403)
 
 
-def response(media, issue=False):
+def response(media, issue=False, signer=None):
     expired = (
         media.message_id is None
         and media.state in ("allocated", "uploaded", "processing", "ready")
@@ -56,12 +54,7 @@ def response(media, issue=False):
         ttl = min(300, int((media.expires_at - now()).total_seconds()))
         if ttl <= 0:
             fail("MEDIA_EXPIRED", 410)
-        headers = {
-            "Content-Type": media.mime,
-            "x-oss-object-acl": "private",
-            "x-oss-forbid-overwrite": "true",
-        }
-        url = bucket().sign_url("PUT", media.source_key, ttl, headers=headers, slash_safe=True)
+        url, headers = sign_put(signer or bucket(), media.source_key, ttl, media.mime, md5=media.upload_md5, size=media.byte_count)
         data["upload"] = dict(
             method="PUT",
             url=url,
@@ -96,12 +89,10 @@ def _authorized(user, rows, *, reveal=False):
 
 
 def _links(user, ids, variant, *, reveal=False):
-    # Only immutable rendered bytes are signed. The source ETag belongs to a
-    # different object, so a client renews local access by matching resource_rev.
     ready = Media.objects.filter(
         state="ready", message__isnull=False, expires_at__gt=now()
     ).select_related("room", "message", "owner").only(
-        "uuid", "generation", "ordinal", "thumb_key", "display_key", "high_key", "expires_at",
+        "uuid", "generation", "ordinal", "object_version", "source_key", "quality", "expires_at",
         "room__uuid", "owner__is_active", "message__room_id", "message__uuid",
         "message__extension", "message__expires_at",
     )
@@ -130,8 +121,9 @@ def _links(user, ids, variant, *, reveal=False):
         if not entry:
             continue
         media, deadline, revision = entry
-        key = {"thumb": media.thumb_key, "display": media.display_key, "high": media.high_key}.get(variant)
-        if not key or not key.startswith("hiking/im/rendered/"):
+        key = media.source_key
+        if (not key.startswith("hiking/im/master/") or variant not in ("thumb", "display", "high")
+                or (variant == "high" and media.quality != "high")):
             continue
         stamp = now()
         ttl = min(60, int((deadline - stamp).total_seconds()))
@@ -140,21 +132,70 @@ def _links(user, ids, variant, *, reveal=False):
         if signer is None:
             signer = bucket()
         # Keep the stored object's no-store default. Only this authorized GET may
-        # override it, including for older derivatives. Explicit reveals never persist.
+        # override it. Explicit reveals never persist.
         read_until = min(deadline, stamp + timedelta(minutes=5))
         control = "private, no-store" if reveal else f"private, max-age={ttl}, must-revalidate"
+        # The private master is never served raw, even for high resolution.
+        # The signed GET binds the exact transformation and object version.
+        spec = {"thumb": (320, 82), "display": (2048, 85), "high": (None, 95)}
+        params = render_params(*spec[variant], version=media.object_version)
+        params["response-cache-control"] = control
         result.update(
             available=True,
             resource_rev=revision,
             read_valid_until=read_until,
-            url=signer.sign_url("GET", key, ttl, params={"response-cache-control": control}, slash_safe=True),
+            url=signer.sign_url("GET", key, ttl, params=params, slash_safe=True),
             expires_at=stamp + timedelta(seconds=ttl),
         )
+        photo_mark("read_grant", mid)
     return results
 
 
 def link(user, media_id, variant, *, reveal=False):
     return _links(user, [media_id], variant, reveal=reveal)[0]
+
+
+def allocate(user, room, parts):
+    """Share the room lock, quota snapshot, signer and INSERT across a whole album."""
+    from django.contrib.auth import get_user_model
+    from django.db.models import Count, Q
+
+    ids = [part["client_media_id"].lower() for part in parts]
+    if len(set(ids)) != len(ids):
+        fail("INVALID_ARGUMENT")
+    get_user_model().objects.select_for_update().only("pk").get(pk=user.pk)
+    existing = {str(m.client_media_id): m for m in Media.objects.filter(owner=user, client_media_id__in=ids)}
+    grants, new = [], []
+    expires = now() + timedelta(minutes=15)
+    for cid, part in zip(ids, parts):
+        if part["mime"] not in ("image/jpeg", "image/png"):
+            fail("UNSUPPORTED_MEDIA_TYPE", 415)
+        attrs = dict(room_id=room.pk, mime=part["mime"], byte_count=part["bytes"],
+                     sha256=part["sha256"], upload_md5=part["content_md5"], source=part["source"],
+                     quality=part["quality"], width=part["width"], height=part["height"])
+        item = existing.get(cid)
+        if item:
+            if any(getattr(item, key) != value for key, value in attrs.items()):
+                fail("CLIENT_ID_CONFLICT", 409)
+        else:
+            item = Media(owner=user, client_media_id=cid, source_key=source_key(),
+                         state="allocated", phase="awaiting_upload", expires_at=expires, **attrs)
+            new.append(item)
+        grants.append(item)
+    if new:
+        if room.pair_id:
+            check_capacity(room.pair, user)
+        usage = Media.objects.filter(
+            owner=user, message=None, expires_at__gt=now(),
+            state__in=["allocated", "uploaded", "processing", "ready"],
+        ).aggregate(active=Count("pk", filter=~Q(state="ready")), total=Count("pk"))
+        if usage["active"] + len(new) > 9 or usage["total"] + len(new) > 18:
+            fail("TOO_MANY_UPLOADS", 429, retry_after=5)
+        Media.objects.bulk_create(new)
+        for item in new:
+            photo_mark("grant", item.uuid, n=item.byte_count)
+    signer = bucket()
+    return [response(item, True, signer) for item in grants]
 
 
 def handle(op, request, body, **kwargs):
@@ -163,61 +204,12 @@ def handle(op, request, body, **kwargs):
         return link(user, kwargs["media_id"], body["variant"], reveal=body.get("reveal", False))
     if op == "batchLinks":
         return {"items": _links(user, body["media_ids"], "thumb")}
-    if op == "allocateMedia":
+    if op in ("allocateMedia", "allocateBatch"):
+        parts = body["items"] if op == "allocateBatch" else [body]
         room = get_room(user, kwargs["room_id"], write=True, lock=True)
         allow_new_image(request, room)
-        if body["mime"] not in ("image/jpeg", "image/png"):
-            fail("UNSUPPORTED_MEDIA_TYPE", 415)
-        from django.contrib.auth import get_user_model
-
-        get_user_model().objects.select_for_update().get(pk=user.pk)
-        existing = Media.objects.filter(owner=user, client_media_id=body["client_media_id"]).first()
-        if existing:
-            if (
-                existing.room_id != room.pk
-                or existing.sha256 != body["sha256"]
-                or existing.mime != body["mime"]
-                or existing.source != body["source"]
-                or existing.width != body.get("width")
-                or existing.height != body.get("height")
-                or existing.quality != body["quality"]
-                or existing.byte_count != body["bytes"]
-            ):
-                fail("CLIENT_ID_CONFLICT", 409)
-            return response(existing, True)
-        if room.pair_id:
-            check_capacity(room.pair, user)
-        from django.db.models import Count, Q, Sum
-
-        usage = Media.objects.filter(
-            owner=user,
-            message=None,
-            expires_at__gt=now(),
-            state__in=["allocated", "uploaded", "processing", "ready"],
-        ).aggregate(active=Count("pk", filter=~Q(state="ready")), total=Count("pk"), size=Sum("byte_count"))
-        if (
-            usage["active"] >= 8
-            or usage["total"] >= 18
-            or (usage["size"] or 0) + body["bytes"] > 144 * 1024 * 1024
-        ):
-            fail("TOO_MANY_UPLOADS", 429, retry_after=5)
-        item = Media.objects.create(
-            room=room,
-            owner=user,
-            client_media_id=body["client_media_id"],
-            mime=body["mime"],
-            byte_count=body["bytes"],
-            sha256=body["sha256"],
-            source=body["source"],
-            source_key=source_key(),
-            quality=body["quality"],
-            width=body.get("width"),
-            height=body.get("height"),
-            state="allocated",
-            phase="awaiting_upload",
-            expires_at=now() + timedelta(minutes=15),
-        )
-        return response(item, True)
+        grants = allocate(user, room, parts)
+        return {"items": grants} if op == "allocateBatch" else grants[0]
     media = Media.objects.filter(owner=user, uuid=kwargs["media_id"]).first()
     if not media:
         fail("MEDIA_NOT_FOUND", 404)
@@ -234,7 +226,7 @@ def handle(op, request, body, **kwargs):
             media.generation += 1
             media.save()
             return response(media)
-    room = get_room(user, media.room.uuid, write=op in ("renewMedia", "completeMedia"))
+    room = get_room(user, media.room.uuid, write=op == "renewMedia")
     if op == "mediaStatus":
         return response(media)
     if not media.message_id:
@@ -243,17 +235,15 @@ def handle(op, request, body, **kwargs):
             check_capacity(room.pair, user)
     elif not room.image_enabled or not settings.IM_IMAGES:
         fail("IMAGE_DISABLED", 403)
-    if op == "completeMedia" and body["generation"] != media.generation:
-        fail("STALE_GENERATION", 409)
-    if op == "completeMedia" and body["checksum"] != media.sha256:
-        fail("CHECKSUM_MISMATCH", 422)
     if media.expires_at <= now() and media.state in ("allocated", "uploaded", "expired"):
         fail("MEDIA_EXPIRED", 410)
     if media.state != "allocated":
         return response(media)
     generation = media.generation
     try:
+        photo_mark("head_begin", media.uuid)
         head = bucket().head_object(media.source_key)
+        photo_mark("head_done", media.uuid, n=head.content_length if head else 0)
     except oss2.exceptions.NotFound:
         head = None
     media = Media.objects.select_for_update().get(pk=media.pk)
@@ -264,8 +254,6 @@ def handle(op, request, body, **kwargs):
     if media.expires_at <= now():
         fail("MEDIA_EXPIRED", 410)
     if head is None:
-        if op == "completeMedia":
-            fail("OBJECT_NOT_UPLOADED", 409)
         if not request.im_replay:
             media.source_key = source_key()
             media.generation += 1
@@ -273,13 +261,13 @@ def handle(op, request, body, **kwargs):
         return response(media, True)
     if head.content_length != media.byte_count or head.content_type != media.mime or not head.etag:
         fail("FILE_VERIFICATION_FAILED", 422)
-    media.etag = head.etag
     media.object_version = head.headers.get("x-oss-version-id")
     media.state = "uploaded"
     media.phase = "uploaded"
     media.save()
+    photo_mark("uploaded", media.uuid)
     enqueue(media)
-    return response(media), 202 if op == "completeMedia" else 200
+    return response(media)
 
 
 def enqueue(media):
@@ -288,111 +276,106 @@ def enqueue(media):
     transaction.on_commit(lambda: process_media.delay(media.pk, media.generation), robust=True)
 
 
-def verify(media, oss):
-    params = {"versionId": media.object_version} if media.object_version else {}
-    obj = oss.get_object(media.source_key, headers={"If-Match": media.etag}, params=params)
+def verify(item, oss):
+    photo_mark("info_begin", item.uuid)
     try:
-        data = obj.read(media.byte_count + 1)
-    finally:
-        obj.close()
-    if len(data) != media.byte_count or sha256(data).hexdigest() != media.sha256:
-        fail("FILE_VERIFICATION_FAILED", 422)
-    try:
-        with Image.open(BytesIO(data)) as image:
-            if (
-                image.width * image.height > 24000000
-                or image.get_format_mimetype() != media.mime
-                or getattr(image, "n_frames", 1) > 1
-            ):
-                fail("INVALID_IMAGE", 422)
-            image = ImageOps.exif_transpose(image).convert("RGB")
-            if image.size != (media.width, media.height):
-                fail("INVALID_IMAGE", 422)
-            image.info.clear()
-            files = []
-            for size in ((16384, 2048, 320) if media.quality == "high" else (2048, 320)):
-                image.thumbnail((size, size), Image.Resampling.LANCZOS)
-                stream = BytesIO()
-                image.save(stream, "JPEG", quality=95 if size > 2048 else 85)
-                files.append((stream.getvalue(), image.size))
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+        info = inspect_image(oss, item.source_key, size=item.byte_count, mime=item.mime,
+                             version=item.object_version)
+    except APIError as exc:
+        if exc.status_code >= 500:
+            raise
+        fail(exc.msg, exc.status_code)
+    if (info.width, info.height) != (item.width, item.height) or info.has_gps:
         fail("INVALID_IMAGE", 422)
-    return files
-
-
-def cleanup_objects(oss, keys):
-    for key in keys:
-        try:
-            oss.delete_object(key)
-        except Exception:
-            logging.getLogger(__name__).warning("IM derivative cleanup deferred to bucket lifecycle")
+    item.object_version = info.version
+    photo_mark("info_done", item.uuid)
 
 
 def process(pk, generation):
-    """Validate immutable source, render sanitized variants before publication."""
+    """One small metadata request. Neither the web process nor the worker reads pixels."""
     with transaction.atomic():
-        media = (
-            Media.objects.select_for_update()
-            .filter(pk=pk, generation=generation, state="uploaded", message__isnull=True)
-            .first()
-        )
-        if not media or media.expires_at <= now():
+        item = Media.objects.select_for_update().filter(pk=pk, generation=generation, state="uploaded").first()
+        if not item or item.expires_at <= now():
             return
-        media.state = "processing"
-        media.save()
-    oss = bucket()
-    writes = []
+        item.state = "processing"
+        item.save()
+    photo_mark("processing", item.uuid, n=generation)
     error = None
     try:
-        for content, _ in verify(media, oss):
-            key = f"hiking/im/rendered/{uuid4().hex}.jpg"
-            # Track before PUT so a lost success response still runs compensating DELETE.
-            writes.append(key)
-            oss.put_object(
-                key,
-                content,
-                headers={
-                    "Content-Type": "image/jpeg",
-                    "x-oss-object-acl": "private",
-                    "Cache-Control": "private, no-store",
-                },
-            )
+        verify(item, bucket(worker=True))
     except Failure as exc:
         error = exc.code
+    except oss2.exceptions.NoSuchKey:
+        error = "OBJECT_NOT_UPLOADED"
     except Exception:
-        cleanup_objects(oss, writes)
-        # Keep the verified source for the next lease. Never log provider payloads.
-        logging.getLogger(__name__).warning("IM media task deferred pending retry")
+        # Only the owner of this lease may release it. Beat repairs a crashed worker.
+        photo_mark("deferred", item.uuid)
+        logging.getLogger(__name__).warning("IM master validation deferred")
+        Media.objects.filter(pk=pk, generation=generation, state="processing").update(
+            state="uploaded", updated_at=now())
+        return False
+    with transaction.atomic():
+        media = Media.objects.select_for_update().filter(pk=pk, generation=generation, state="processing").first()
+        if not media:
+            return
+        if media.expires_at <= now() or not media.owner.is_active or not media.room.image_enabled or not settings.IM_IMAGES:
+            error = "MEDIA_UNAVAILABLE"
+        if error:
+            media.state, media.phase = "rejected", "purge"
+            media.failure_code = error
+            media.expires_at = now()
+        else:
+            media.state = media.phase = "ready"
+            media.object_version = item.object_version
+        media.save()
+    photo_mark("failed" if error else "ready", media.uuid)
+    if media.message_id:
+        finish_intent(media.message_id)
+    return True
+
+
+def finish_intent(message_id):
+    """Serialize with room sends, cancellation and membership changes. Never hold locks over OSS."""
+    from .models import Message, Pair, Room
+    from .messages import publish, remove
+    from .journal import collect
+
+    pending = Message.objects.filter(pk=message_id, state="pending")
+    parent = pending.values("room_id", "room__pair_id").first()
+    if not parent:
         return
-    keep = False
-    try:
-        with transaction.atomic():
-            media = (
-                Media.objects.select_for_update()
-                .filter(pk=pk, generation=generation, state="processing", message__isnull=True)
-                .first()
-            )
-            if not media:
-                return
-            if (
-                media.expires_at <= now()
-                or not media.owner.is_active
-                or not media.room.image_enabled
-                or not settings.IM_IMAGES
-            ):
-                error = "MEDIA_UNAVAILABLE"
-            if error:
-                media.state, media.phase = "rejected", "purge"
-                media.failure_code = error
-                media.expires_at = now()
-            else:
-                media.state = media.phase = "ready"
-                media.display_key, media.thumb_key = writes[-2:]
-                if media.quality == "high":
-                    media.high_key = writes[0]
-            media.save()
-        keep = not error
-    finally:
-        if not keep:
-            cleanup_objects(oss, writes)
-    cleanup_objects(oss, [media.source_key])
+    with transaction.atomic(), collect():
+        if parent["room__pair_id"]:
+            Pair.objects.select_for_update().get(pk=parent["room__pair_id"])
+        room = Room.objects.select_for_update().get(pk=parent["room_id"])
+        message = pending.select_for_update().first()
+        if not message:
+            return
+        message.room = room
+        items = list(Media.objects.select_for_update().filter(message=message).order_by("ordinal"))
+        if not items:
+            return
+        reason = next((m.failure_code or "MEDIA_UNAVAILABLE" for m in items
+                       if m.state in ("cancelled", "rejected", "expired") or m.expires_at <= now()), None)
+        if not reason and any(m.state != "ready" for m in items):
+            return
+        if not reason:
+            try:
+                with transaction.atomic():
+                    if not (settings.IM_IMAGES and settings.IM_ENABLED and settings.IM_TEXT_ENABLED
+                            and room.image_enabled and message.author_id and message.author.user.is_active):
+                        fail("MEDIA_UNAVAILABLE", 403)
+                    if room.pair_id and len(items) > 1:
+                        from .relationships import unrestricted
+                        if not unrestricted(room.pair):
+                            fail("STRANGER_LIMIT_REACHED", 403)
+                    publish(message)
+                    Media.objects.filter(message=message).update(expires_at=message.expires_at)
+            except Failure as exc:
+                reason = exc.code
+                message.refresh_from_db()
+        if reason:
+            message.reason_code = reason
+            remove(message, "rejected")
+        else:
+            photo_mark("published", message.client_message_id, link=message.uuid)

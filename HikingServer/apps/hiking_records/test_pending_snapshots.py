@@ -22,7 +22,7 @@ from .models import (
 from .pending_snapshots import process
 from .photo_assets import render_photo
 from .tasks import recover_pending_snapshots
-from .tests import PHOTO, FakeBucket
+from .tests import PHOTO, PHOTO_MD5, FakeBucket
 
 BASE = "/api/v1/hiking/"
 
@@ -42,6 +42,7 @@ class PendingSnapshotTests(APITestCase):
         self.attachment = str(uuid4())
         self.bucket = FakeBucket()
         self.enterContext(patch("hiking_records.storage.bucket_for_upload", return_value=self.bucket))
+        self.enterContext(patch("hiking_records.storage.worker_bucket", return_value=self.bucket))
         self.assertEqual(self.client.put(self.root, {
             "started_at": self.start, "activity_type": "hiking",
         }, format="json", HTTP_IDEMPOTENCY_KEY="shell").status_code, 201)
@@ -50,7 +51,7 @@ class PendingSnapshotTests(APITestCase):
         self.track = HikingUploadSession.objects.create(
             activity=self.source, owner=self.owner, client_file_uuid=uuid4(), purpose="activity_track",
             file=managed, file_uuid=managed.file_uuid, mime_type="application/gzip", size_bytes=100,
-            sha256="b" * 64, bucket="test-file-bucket", staging_key="uploads/track", final_key="private/track",
+            sha256="b" * 64, bucket="test-file-bucket", final_key="private/track",
         )
 
     @property
@@ -78,7 +79,7 @@ class PendingSnapshotTests(APITestCase):
     def sign(self):
         photo = self.payload()["attachments"][0]
         self.assertEqual(self.client.post(BASE + "uploads/", {
-            **photo, "activity_id": str(self.activity_id), "purpose": "activity_photo",
+            **photo, "activity_id": str(self.activity_id), "purpose": "activity_photo", "content_md5": PHOTO_MD5,
         }, format="json").status_code, 201)
         return HikingUploadSession.objects.get(client_file_uuid=self.client_id)
 
@@ -87,11 +88,11 @@ class PendingSnapshotTests(APITestCase):
         self.assertEqual(response.status_code, expected, response.content)
         return response.json()["data"]
 
-    def test_staging_audit_preserves_offline_files_and_excludes_active_sessions(self):
+    def test_unconfirmed_upload_audit_preserves_offline_files_and_excludes_active_sessions(self):
         from .tasks import audit_stale_uploads
 
         upload = self.sign()
-        self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
+        self.bucket.add(upload.final_key, PHOTO, upload.mime_type)
         self.assertEqual(audit_stale_uploads(), 0)
         row = HikingUploadSession.objects.filter(pk=upload.pk)
         row.update(created_at=timezone.now() - timedelta(days=2),
@@ -101,7 +102,7 @@ class PendingSnapshotTests(APITestCase):
         self.assertEqual(audit_stale_uploads(), 1)
         self.register()
         self.assertEqual(audit_stale_uploads(), 0)
-        self.assertIn(upload.staging_key, self.bucket.objects)
+        self.assertIn(upload.final_key, self.bucket.objects)
 
     def test_offline_registration_then_worker_detects_put_and_commits_once(self):
         receipt = self.register()
@@ -118,7 +119,7 @@ class PendingSnapshotTests(APITestCase):
         self.assertEqual(HikingUploadSession.objects.count(), 1)
         self.assertFalse(HikingActivityRevision.objects.exists())
         upload = self.sign()
-        self.bucket.add(upload.staging_key, PHOTO, "image/jpeg")
+        self.bucket.add(upload.final_key, PHOTO, "image/jpeg")
         PendingActivitySnapshot.objects.update(next_at=timezone.now())
         process(row.pk)
         process(row.pk)
@@ -130,16 +131,23 @@ class PendingSnapshotTests(APITestCase):
         self.assertEqual(len(result["manifest_hash"]), 64)
         self.assertEqual(self.register(200), result)
         self.assertEqual(HikingActivityRevision.objects.count(), 1)
-        self.assertEqual(self.bucket.copy_count, 1)
+        self.assertEqual(self.bucket.copy_count, 0)
         detail = self.client.get(self.root).json()["data"]
         self.assertEqual(detail["waypoints"][0]["object_revision"], 1)
         self.assertEqual(detail["attachments"][0]["file_id"], str(upload.file_uuid))
         self.assertEqual(len(self.client.get(BASE + "changes/").json()["data"]["changes"]), 1)
 
+    def confirm(self, upload):
+        from .tasks import verify_activity_file
+        response = self.client.post(BASE + f"uploads/{upload.uuid}/complete/")
+        self.assertEqual(response.status_code, 202)
+        verify_activity_file(upload.pk)
+        return self.client.get(BASE + f"uploads/{upload.uuid}/")
+
     def test_already_confirmed_media_and_inherited_attachments(self):
         upload = self.sign()
-        self.bucket.add(upload.staging_key, PHOTO, "image/jpeg")
-        self.assertEqual(self.client.post(BASE + f"uploads/{upload.uuid}/complete/").status_code, 200)
+        self.bucket.add(upload.final_key, PHOTO, "image/jpeg")
+        self.assertEqual(self.confirm(upload).status_code, 200)
         data = self.payload()
         data["attachments"] = [{"attachment_id": self.attachment, "file_id": str(upload.file_uuid),
                                 "waypoint_id": self.marker, "role": "waypoint_photo", "object_revision": 0}]
@@ -187,40 +195,42 @@ class PendingSnapshotTests(APITestCase):
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(self.client.put(self.url, self.payload(), format="json").status_code, 404)
-        self.bucket.add(upload.staging_key, b"tamper", "image/jpeg")
+        self.bucket.add(upload.final_key, b"tamper", "image/jpeg")
         process(PendingActivitySnapshot.objects.get().pk)
         self.assertEqual(PendingActivitySnapshot.objects.get().state, "blocked")
         self.assertFalse(HikingActivityRevision.objects.exists())
 
-    def test_damaged_staging_can_be_replaced_only_by_verified_original(self):
+    def test_damaged_original_can_be_replaced_only_by_verified_original(self):
         upload = self.sign()
         self.register()
         row = PendingActivitySnapshot.objects.get()
-        self.bucket.add(upload.staging_key, b"tamper", upload.mime_type)
+        self.bucket.add(upload.final_key, b"tamper", upload.mime_type)
         process(row.pk)
         row.refresh_from_db()
         self.assertEqual((row.state, row.error_code), ("blocked", "FILE_VERIFICATION_FAILED"))
         changed = self.payload()["attachments"][0]
         changed["sha256"] = "f" * 64
         self.assertEqual(self.client.post(BASE + "uploads/", {
-            **changed, "activity_id": str(self.activity_id), "purpose": "activity_photo",
+            **changed, "activity_id": str(self.activity_id), "purpose": "activity_photo", "content_md5": PHOTO_MD5,
         }, format="json").status_code, 409)
-        self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
+        self.assertEqual(self.client.post(BASE + f"uploads/{upload.uuid}/renew/").status_code, 200)
+        upload.refresh_from_db()
+        self.bucket.add(upload.final_key, PHOTO, upload.mime_type)
         with self.captureOnCommitCallbacks(execute=True), patch("hiking_records.tasks.process_pending_snapshot.apply_async"):
-            response = self.client.post(BASE + f"uploads/{upload.uuid}/complete/")
+            response = self.confirm(upload)
         self.assertEqual(response.status_code, 200)
         row.refresh_from_db()
         self.assertEqual((row.state, row.error_code), ("pending", ""))
         process(row.pk)
         self.assertEqual(self.client.get(self.url).json()["data"]["state"], "ready")
         self.assertEqual(HikingActivityRevision.objects.count(), 1)
-        self.assertEqual(self.bucket.copy_count, 1)
+        self.assertEqual(self.bucket.copy_count, 0)
 
     def test_renewed_repair_recovers_when_phone_disappears_after_put(self):
         upload = self.sign()
         self.register()
         row = PendingActivitySnapshot.objects.get()
-        self.bucket.add(upload.staging_key, b"bad", upload.mime_type)
+        self.bucket.add(upload.final_key, b"bad", upload.mime_type)
         process(row.pk)
         row.refresh_from_db()
         self.assertEqual(row.state, "blocked")
@@ -229,7 +239,10 @@ class PendingSnapshotTests(APITestCase):
         row.refresh_from_db()
         self.assertEqual(row.state, "pending")
         self.assertGreater(row.next_at, timezone.now())
-        self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
+        rejected = upload.final_key
+        upload.refresh_from_db()
+        self.assertNotEqual(rejected, upload.final_key)
+        self.bucket.add(upload.final_key, PHOTO, upload.mime_type)
         PendingActivitySnapshot.objects.update(next_at=timezone.now())
         process(row.pk)
         self.assertEqual(self.client.get(self.url).json()["data"]["state"], "ready")
@@ -251,7 +264,7 @@ class PendingSnapshotTests(APITestCase):
         data["attachments"][0]["offset_mm"] = 17443
         self.assertEqual(self.client.put(self.url, data, format="json").status_code, 201)
         upload = self.sign()
-        self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
+        self.bucket.add(upload.final_key, PHOTO, upload.mime_type)
         process(PendingActivitySnapshot.objects.get().pk)
         detail = self.client.get(self.root).json()["data"]["attachments"][0]
         self.assertEqual((detail["segment_id"], detail["offset_mm"]), ("main", 17443))
@@ -297,8 +310,10 @@ class PendingSnapshotTests(APITestCase):
 
     def test_media_resume_skips_saved_variants_and_prevents_overwrite(self):
         upload = self.sign()
-        self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
-        self.assertEqual(self.client.post(BASE + f"uploads/{upload.uuid}/complete/").status_code, 200)
+        self.bucket.add(upload.final_key, PHOTO, upload.mime_type)
+        self.assertEqual(self.confirm(upload).status_code, 200)
+        upload.refresh_from_db()
+        photo_assets.schedule_photo(upload)
         asset = upload.photo_asset
 
         def read_stored(key):
@@ -347,8 +362,10 @@ class PendingSnapshotTests(APITestCase):
 
     def test_collision_different_content_is_never_accepted(self):
         upload = self.sign()
-        self.bucket.add(upload.staging_key, PHOTO, upload.mime_type)
-        self.assertEqual(self.client.post(BASE + f"uploads/{upload.uuid}/complete/").status_code, 200)
+        self.bucket.add(upload.final_key, PHOTO, upload.mime_type)
+        self.assertEqual(self.confirm(upload).status_code, 200)
+        upload.refresh_from_db()
+        photo_assets.schedule_photo(upload)
         asset = upload.photo_asset
         conflict = oss2.exceptions.ServerError(409, {}, b"", {"Code": "ObjectAlreadyExists"})
         with patch.object(self.bucket, "get_object_acl", return_value=self.bucket.get_object_acl(upload.final_key)), \
@@ -397,15 +414,13 @@ class PendingSnapshotTests(APITestCase):
         from hiking_routes.snapshot_publication import confirmation_hash
 
         class MediaBucket(FakeBucket):
-            def get_object(self, key, headers=None):
-                return super().get_object(key, headers) if headers else BytesIO(self.objects[key][0])
-
             def put_object(self, key, data, headers):
                 self.add(key, data, headers["Content-Type"])
 
         oss = MediaBucket()
         self.enterContext(patch("hiking_records.storage.bucket_for_upload", return_value=oss))
-        self.enterContext(patch("hiking_routes.publication_files.bucket_for_upload", return_value=oss))
+        self.enterContext(patch("hiking_routes.publication_files.worker_bucket", return_value=oss))
+        self.enterContext(patch("hiking_records.storage.worker_bucket", return_value=oss))
         track = gzip.compress(json.dumps({"segments": [{"id": "main", "points": [
             {"lat": 27, "lon": 114}, {"lat": 27, "lon": 114.005},
         ]}]}).encode())
@@ -434,14 +449,19 @@ class PendingSnapshotTests(APITestCase):
         self.assertEqual(job.state, "waiting_source")
         self.assertFalse(Route.objects.exists())
         upload = self.sign()
-        oss.add(upload.staging_key, PHOTO, upload.mime_type)
-        with self.captureOnCommitCallbacks(execute=True):
-            process(snapshot.pk)
+        oss.add(upload.final_key, PHOTO, upload.mime_type)
+        with patch.object(oss, "get_object", wraps=oss.get_object) as read:
+            with self.captureOnCommitCallbacks(execute=True):
+                process(snapshot.pk)
+            read.assert_called_once_with(upload.final_key, process="image/info", params={})
+            self.assertFalse(hasattr(upload, "photo_asset"))
         process_job(job.pk)
         job.refresh_from_db()
-        self.assertEqual(job.state, "waiting_media", job.error_code)
-        self.assertFalse(Route.objects.exists())
+        self.assertEqual(job.state, "waiting_media")
+        upload.refresh_from_db()
         render_photo(upload.photo_asset.pk)
+        job.refresh_from_db()
+        self.assertLessEqual(job.next_at, timezone.now())
         process_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.state, "published", job.error_code)

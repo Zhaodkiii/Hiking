@@ -20,6 +20,7 @@ nonisolated struct ChatFrame: Codable, Sendable {
     var heartbeatSeconds: Int? = nil
     var watermark: String? = nil
     var event: ChatEvent? = nil
+    var clientMessageId: String? = nil
     var positionsOnly: Bool? = nil
     var positions: ChatPositions? = nil
     var avatars: ChatAvatars? = nil

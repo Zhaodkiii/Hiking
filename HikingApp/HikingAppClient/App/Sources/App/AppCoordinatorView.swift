@@ -378,7 +378,9 @@ struct SupportMainCoordinatorView: View {
                                  accountID: planningActions.api?.accountID)) {
             let account = planningActions.api?.accountID
             if chatRuntime.destinationAPI.accountID != account {
-                if let previous = chatRuntime.destinationAPI.accountID { AvatarTransfer.clearDraft(owner: previous) }
+                if let previous = chatRuntime.destinationAPI.accountID {
+                    AvatarTransfer.clearDraft(server: chatRuntime.destinationAPI.baseURL, owner: previous)
+                }
                 AvatarImages.clear()
                 chatRuntime.stop(logout: true)
                 chatRuntime = ChatRuntime(api: dependencies.makeDestinationAPI(account))

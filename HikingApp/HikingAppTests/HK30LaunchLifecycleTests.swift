@@ -70,8 +70,7 @@ nonisolated final class HK30LaunchLifecycleTests: XCTestCase {
         let logger = ConsoleLogger()
         let lifecycle = AppLifecycleCoordinator(
             sessionStore: store,
-            appBootstrapper: AppBootstrapper(
-                ossConfigurationStore: SupportOSSConfigurationStore(), ossAPI: backend.oss, logger: logger),
+            appBootstrapper: AppBootstrapper(logger: logger),
             deviceRegistration: DeviceRegistrationCoordinator(backend: backend, logger: logger),
             accountSessionRuntime: AccountSessionRuntime(
                 routeCoordinator: RouteCoordinator(), storageRegistry: StorageRegistry(entries: []), logger: logger),
@@ -104,7 +103,8 @@ nonisolated final class HK30LaunchLifecycleTests: XCTestCase {
 
     @MainActor func testLocalInboxIdentityDoesNotWaitForRemoteChecksOrSlowUploadCredentials() async throws {
         let (lifecycle, _, transport, _) = try await launch(.slow)
-        try await online(lifecycle) { transport.reachedSTS && lifecycle.canUseCloud }
+        try await online(lifecycle) { lifecycle.canUseCloud }
+        XCTAssertFalse(transport.reachedSTS)
         XCTAssertTrue(lifecycle.canUseCloud)
         XCTAssertEqual(lifecycle.preparedAccountID, 55)
         transport.release()

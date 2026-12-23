@@ -2,6 +2,25 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class HikingOfflineRouteStoreTests: XCTestCase {
+    @MainActor func testOwnerPreviewRequiresExactSignedThumbnailAndNeverAcceptsAnOriginal() throws {
+        let id = UUID()
+        let url = "https://route.oss-cn-hangzhou.aliyuncs.com/photo.jpg?"
+        let transform = "x-oss-process=image/auto-orient,1/resize,l_450/quality,Q_78/format,jpg"
+        let signed = "Signature=test&" + transform
+        var photo = HikingRoutePublicationPreview.Photo(id: id, waypointId: nil, thumbnailUrl: URL(string: url + signed))
+        XCTAssertTrue(HikingPreviewThumbnails.isOwnerThumbnail(photo))
+        photo.thumbnailSize = 123
+        XCTAssertFalse(HikingPreviewThumbnails.isOwnerThumbnail(photo))
+        photo.thumbnailSize = nil
+        for query in ["Signature=test", transform, signed + "&" + transform,
+                      signed.replacingOccurrences(of: "l_450", with: "l_2000")] {
+            photo.thumbnailUrl = try XCTUnwrap(URL(string: url + query))
+            XCTAssertFalse(HikingPreviewThumbnails.isOwnerThumbnail(photo))
+        }
+        photo.thumbnailUrl = try XCTUnwrap(URL(string: "https://example.org/photo.jpg?" + signed))
+        XCTAssertFalse(HikingPreviewThumbnails.isOwnerThumbnail(photo))
+    }
+
     @MainActor func testIncompleteUpgradeDoesNotReplaceReadyVersionAndOfflineContentHasTwoSegments() async throws {
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: workspace) }

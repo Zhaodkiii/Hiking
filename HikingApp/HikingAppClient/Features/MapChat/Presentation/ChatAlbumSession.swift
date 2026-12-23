@@ -3,10 +3,9 @@ import ImageIO
 @preconcurrency import Photos
 
 enum ChatAlbumFailure: LocalizedError {
-    case tooLarge, unavailable, animated, cloud, permission, full
+    case unavailable, animated, cloud, permission, full
     nonisolated var errorDescription: String? {
         switch self {
-        case .tooLarge: "图片过大，请改用标准质量或裁剪后发送"
         case .unavailable: "照片不可用，请重新选择"
         case .animated: "动图仅发送当前静态画面，是否继续？"
         case .cloud: "照片下载中断，请检查网络后重试"
@@ -119,19 +118,18 @@ enum ChatAlbumMedia {
             (properties[kCGImagePropertyGIFDictionary] != nil || properties[kCGImagePropertyPNGDictionary] != nil) {
             throw ChatAlbumFailure.animated
         }
-        if edge == nil, !allowed(width, height) { throw ChatAlbumFailure.tooLarge }
+        // Bound the decoded pixel surface without rejecting a large source file.
+        let pixels = Double(width) * Double(height)
+        guard pixels > 0 else { throw ChatAlbumFailure.unavailable }
+        let edgeBudget = Int(Double(max(width, height)) * min(1, sqrt(48_000_000 / pixels)))
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(edge ?? 16384, max(width, height))
+            kCGImageSourceThumbnailMaxPixelSize: min(edge ?? 16384, max(1, edgeBudget))
         ] as CFDictionary
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { throw ChatAlbumFailure.unavailable }
         return UIImage(cgImage: cg)
-    }
-
-    nonisolated static func allowed(_ width: Int, _ height: Int) -> Bool {
-        width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 24_000_000
     }
 
     // Re-render pixels with no EXIF, location, embedded preview or source metadata.
@@ -140,8 +138,8 @@ enum ChatAlbumMedia {
         try Task.checkCancellation()
         let size = image.size.applying(.init(scaleX: image.scale, y: image.scale))
         guard size.width > 0, size.height > 0 else { throw ChatAlbumFailure.unavailable }
-        if original && !allowed(Int(size.width), Int(size.height)) { throw ChatAlbumFailure.tooLarge }
-        let ratio = original ? 1 : min(1, 2048 / max(size.width, size.height))
+        let maxEdge: CGFloat = original ? 16384 : 2048
+        let ratio = min(1, maxEdge / max(size.width, size.height), sqrt(48_000_000 / (size.width * size.height)))
         let target = CGSize(width: max(1, (size.width * ratio).rounded()), height: max(1, (size.height * ratio).rounded()))
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
@@ -154,7 +152,6 @@ enum ChatAlbumMedia {
             image.draw(in: rect)
         }
         guard !data.isEmpty else { throw ChatAlbumFailure.unavailable }
-        guard data.count <= 8 * 1024 * 1024 else { throw ChatAlbumFailure.tooLarge }
         return data
     }
 }

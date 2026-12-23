@@ -175,7 +175,7 @@ def _enqueue(pk):
 
 def notify_file(upload):
     rows = PendingActivitySnapshot.objects.filter(activity_id=upload.activity_id, owner_id=upload.owner_id, token=None)
-    # A damaged staging object can be replaced by the exact bytes of the same
+    # An invalid object can be replaced at a fresh key for the same
     # upload. Never reopen a superseded snapshot or a different validation error.
     blocked = rows.filter(state="blocked", error_code="FILE_VERIFICATION_FAILED")
     for row in blocked.only("id", "manifest"):

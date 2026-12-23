@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 extension DestinationAPI {
     func publicationActivity(_ id: UUID) async throws -> HikingCloudActivityRevision {
@@ -29,41 +28,25 @@ extension DestinationAPI {
             .activityRevision(activityID: id, revision: revision)
     }
 
-    private func uploadGPX(_ text: String) async throws -> String {
+    private func uploadGPX(_ source: GPXUploadSource) async throws -> String {
         struct Manifest: Encodable { let sizeBytes: Int; let sha256: String }
         struct Ticket: Decodable { let url: URL; let token: String; let headers: [String: String] }
-        let bytes = Data(text.utf8)
-        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         let signed: Ticket = try await send(
-            "route-gpx-uploads/", method: "POST", body: Manifest(sizeBytes: bytes.count, sha256: digest),
+            "route-gpx-uploads/", method: "POST", body: Manifest(sizeBytes: source.bytes.count, sha256: source.digest),
             authenticated: true
         )
-        var put = try HikingOSSFiles.signedRequest(signed.url, method: "PUT")
-        let allowed = ["content-type", "content-length", "x-oss-object-acl", "x-oss-forbid-overwrite"]
-        for (key, value) in signed.headers {
-            guard allowed.contains(key.lowercased()) else { throw HikingOSSFileError.badResponse }
-            put.setValue(value, forHTTPHeaderField: key)
-        }
-        let session = HikingOSSFiles.makeTransferSession()
-        defer { session.invalidateAndCancel() }
-        let (_, response) = try await session.upload(for: put, from: bytes)
-        try HikingOSSFiles.check(response)
+        let request = try HikingDirectUpload.request(url: signed.url, headers: signed.headers,
+            mime: "application/gpx+xml", size: source.bytes.count)
+        try await HikingDirectUpload.put(request, bytes: source.bytes)
         return signed.token
     }
 
     func publicationPreview(input: HikingRoutePublicationInput, destinationID: String,
                             activity: HikingCloudActivityRevision?,
-                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil, allowInline: Bool = false) async throws -> HikingRoutePublicationPreview {
-        var inline: String?
-        var gpxToken: String?
-        if activity == nil, let text = input.gpx {
-            if allowInline && input.includeGPXWaypoints == false && text.utf8.count <= 1_048_576 {
-                inline = text
-            } else {
-                gpxToken = try await uploadGPX(text)
-            }
-        }
-        let request = PublicationPreviewRequest(
+                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil) async throws -> HikingRoutePublicationPreview {
+        guard let accountID else { throw DestinationAPIError.signIn }
+        let source = try await GPXUploadSource.prepare(activity == nil ? input.gpx : nil)
+        var request = PublicationPreviewRequest(
             replacesPreviewId: replacing, destinationId: destinationID,
             title: input.title.trimmingCharacters(in: .whitespacesAndNewlines),
             description: input.description.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -73,7 +56,7 @@ extension DestinationAPI {
             estimatedDurationS: input.estimatedDurationMinutes.map { $0 * 60 },
             activityId: activity?.activityID,
             sourceRevision: activity?.serverRevision,
-            gpxToken: gpxToken, inlineGpx: inline,
+            gpxToken: nil,
             includeGpxWaypoints: activity == nil ? input.includeGPXWaypoints : nil,
             trimStartM: input.trimStartM,
             trimEndM: input.trimEndM,
@@ -81,15 +64,44 @@ extension DestinationAPI {
             routeId: published?.routeID,
             expectedVersionId: published?.versionID
         )
-        return try await send("route-previews/", method: "POST", body: request,
-                              authenticated: true, timeout: 60)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let attempt = try RoutePreviewAttempt(server: baseURL, owner: accountID, manifest: encoder.encode(request),
+                                              sourceDigest: source?.digest ?? "")
+        typealias Response = RouteFileOperation<HikingRoutePublicationPreview>
+        do {
+            var reply: Response?
+            if attempt.resumed {
+                do {
+                    let prior: Response = try await send("route-previews/operations/by-key/", method: "GET",
+                        body: nil as PublicationEmpty?, authenticated: true, key: attempt.key)
+                    reply = prior
+                } catch DestinationAPIError.http(404, _) {
+                    // No accepted operation. Obtain a new one-shot staging grant.
+                }
+            }
+            if reply == nil {
+                if let source { request.gpxToken = try await uploadGPX(source) }
+                try Task.checkCancellation()
+                let accepted: Response = try await send("route-previews/", method: "POST", body: request,
+                    authenticated: true, key: attempt.key, timeout: 20)
+                reply = accepted
+            }
+            guard let reply else { throw DestinationAPIError.response }
+            let preview = try await waitForRoute(reply, at: "route-previews/")
+            attempt.finish()
+            return preview
+        } catch DestinationAPIError.http(let status, let reason) {
+            if [400, 404, 409, 410, 413, 422].contains(status) { attempt.finish() }
+            throw DestinationAPIError.http(status, reason)
+        }
     }
 
     func publishGPX(_ submission: HikingRoutePublicationDraft.Submission) async throws -> HikingPublishedRoute {
         struct Request: Encodable { let previewId: UUID }
-        let route: HikingPublishedRoute = try await send("route-publications/", method: "POST",
-                              body: Request(previewId: submission.previewID), authenticated: true,
-                              key: submission.key.uuidString, timeout: 120)
+        let reply: RouteFileOperation<HikingPublishedRoute> = try await send("route-publications/", method: "POST",
+            body: Request(previewId: submission.previewID), authenticated: true, key: submission.key.uuidString, timeout: 20)
+        let route = try await waitForRoute(reply, at: "route-publications/")
         await HikingCatalogSync.shared.published()
         return route
     }
@@ -119,8 +131,7 @@ private struct PublicationPreviewRequest: Encodable {
     let estimatedDurationS: Int?
     let activityId: UUID?
     let sourceRevision: Int64?
-    let gpxToken: String?
-    let inlineGpx: String?
+    var gpxToken: String?
     let includeGpxWaypoints: Bool?
     let trimStartM: Int?
     let trimEndM: Int?

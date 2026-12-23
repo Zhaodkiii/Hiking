@@ -85,11 +85,7 @@ final class AppContainer {
         sessionStore.bindRestoreSessionUseCase(auth.restoreSessionUseCase)
 
         logger.info("AppAssembly 装配启动协调器", module: .app)
-        let bootstrapper = AppBootstrapper(
-            ossConfigurationStore: infrastructure.ossConfigurationStore,
-            ossAPI: backend.oss,
-            logger: logger
-        )
+        let bootstrapper = AppBootstrapper(logger: logger)
 
         let accountSessionRuntime = AccountSessionRuntime(
             routeCoordinator: notification.routeCoordinator,

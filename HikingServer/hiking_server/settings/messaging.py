@@ -81,7 +81,7 @@ CHANNEL_LAYERS = {"default": {"BACKEND": "channels_redis.core.RedisChannelLayer"
                               "CONFIG": {"hosts": [IM_REDIS_URL], "prefix": "hiking:im:ws:"}}}
 IM_IMAGES = os.getenv("IM_IMAGES","0") == "1"
 IM_SENDER_PREVIEW = os.getenv("IM_SENDER_PREVIEW", "1") == "1"
-IM_REQUIRE_MEDIA_V2 = os.getenv("IM_REQUIRE_MEDIA_V2", "0") == "1"
+
 IM_PRESENCE = os.getenv("IM_PRESENCE","0") == "1"
 IM_AVATARS = os.getenv("IM_AVATARS","0") == "1"
 IM_PIN_KEY = os.getenv("IM_PIN_KEY","")
@@ -137,3 +137,22 @@ for name, queue, interval in (
 CELERY_BEAT_SCHEDULE["hiking-catalog-delivery"] = {
     "task": "hiking_routes.tasks.deliver_catalog_changes", "schedule": 5.0,
 }
+
+# Optional dedicated worker in the OSS region. No queue split until explicitly
+# enabled on the producers, scheduler and workers together.
+HIKING_COMPUTE_QUEUE = os.getenv("HIKING_COMPUTE_QUEUE", "").strip()
+if HIKING_COMPUTE_QUEUE:
+    if (not all(c.isalnum() or c in "._-" for c in HIKING_COMPUTE_QUEUE)
+            or HIKING_COMPUTE_QUEUE == CELERY_TASK_DEFAULT_QUEUE
+            or any(r["queue"] == HIKING_COMPUTE_QUEUE for r in CELERY_TASK_ROUTES.values())):
+        raise ValueError("HIKING_COMPUTE_QUEUE must be a dedicated queue name")
+    for task in (
+        "hiking_records.tasks.verify_activity_file",
+        "hiking_records.tasks.process_pending_snapshot",
+        "hiking_routes.tasks.execute_file_operation",
+        "hiking_routes.tasks.execute_publication",
+        "hiking_routes.tasks.prepare_photo",
+        "hiking_routes.tasks.refresh_track_places",
+        "hiking_routes.tasks.clean_deleted_activity_media",
+    ):
+        CELERY_TASK_ROUTES[task] = {"queue": HIKING_COMPUTE_QUEUE}

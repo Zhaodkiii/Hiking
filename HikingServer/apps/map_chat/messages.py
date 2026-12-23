@@ -13,6 +13,7 @@ from django.db.models import F, Q
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_naive, now
 
+from .photo_timing import mark as photo_mark
 from .core import (
     author_for,
     avatar_page,
@@ -358,10 +359,8 @@ def _sender_preview(media, message, user):
         or media.state != "ready"
         or media.phase != "ready"
         or media.mime != "image/jpeg"
-        or not media.etag
-        or not media.source_key.startswith("hiking/im/staging/")
-        or not media.display_key.startswith("hiking/im/rendered/")
-        or not media.thumb_key.startswith("hiking/im/rendered/")
+        or not media.upload_md5
+        or not media.source_key.startswith("hiking/im/master/")
         or media.byte_count <= 0
         or not regex.fullmatch("[0-9a-f]{64}", media.sha256)
     ):
@@ -432,7 +431,7 @@ def _project(
                     width=m.width,
                     height=m.height,
                     quality=m.quality,
-                    available_variants=["thumb", "display"] + (["high"] if m.high_key else []),
+                    available_variants=["thumb", "display"] + (["high"] if m.quality == "high" else []),
                     version=m.generation,
                     visibility="visible",
                     **(_sender_preview(m, message, user) if mine else {}),
@@ -552,6 +551,8 @@ def check_send_limits(user, room, body):
 
 
 def send(request, body, room):
+    if body.get("media_ids"):
+        photo_mark("message_begin", body["client_message_id"])
     user = request.user
     old = Message.objects.filter(author__user=user, client_message_id=body["client_message_id"]).first()
     if old:
@@ -564,6 +565,9 @@ def send(request, body, room):
 
     validate_write(room, user)
     validate_body(body)
+    generations = body.get("upload_generations")
+    if generations is not None and len(generations) != len(body.get("media_ids", [])):
+        fail("INVALID_ARGUMENT")
     check_send_limits(user, room, body)
     reply = topic = None
     if "reply_to_id" in body:
@@ -602,7 +606,13 @@ def send(request, body, room):
                 fail("MEDIA_BOUND", 409, ordinal=ordinal)
             if m.expires_at <= now() or m.state == "expired":
                 fail("MEDIA_EXPIRED", 410, ordinal=ordinal)
-            if m.state != "ready" or not m.display_key or not m.thumb_key:
+            if generations and m.generation != generations[ordinal]:
+                fail("STALE_GENERATION", 409)
+            if generations and m.state in ("allocated", "uploaded", "processing"):
+                m.ordinal = ordinal
+                items.append(m)
+                continue
+            if m.state != "ready" or not m.source_key:
                 fail(
                     "MEDIA_NOT_READY",
                     409,
@@ -645,13 +655,28 @@ def send(request, body, room):
     attach(message, body)
     if room.pair_id:
         reserve(message)
+    if any(item.state != "ready" for item in items):
+        from .media import enqueue
+        for item in items:
+            item.message = message
+            if item.state == "allocated":
+                item.state = item.phase = "uploaded"
+            item.save()
+            if item.state == "uploaded":
+                enqueue(item)
+        photo_mark("intent", message.client_message_id, link=message.uuid)
+        return receipt(message, user), 202
     publish(message)
     if items:
+        photo_mark("published", message.client_message_id, link=message.uuid)
         for item in items:
             item.message = message
             item.expires_at = message.expires_at
         Media.objects.bulk_update(items, ["message", "ordinal", "expires_at"])
-    return receipt(message, user), 201
+    result = receipt(message, user)
+    if items:
+        photo_mark("receipt_built", message.client_message_id)
+    return result, 201
 
 
 def event_for(event, room, user, projections=None, removed=None):

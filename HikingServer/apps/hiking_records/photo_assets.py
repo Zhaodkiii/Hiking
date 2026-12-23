@@ -12,13 +12,16 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
 
 from common.exceptions import APIError
+from common.oss_acl import require_private_reuse
 
 from . import storage
 from .content import PHOTO_PIXEL_LIMIT
 from .models import HikingPhotoAsset, HikingUploadSession
 
+register_heif_opener(thumbnails=False)
 logger = logging.getLogger(__name__)
 RUNNABLE = ("queued", "processing", "retry_wait")
 
@@ -44,7 +47,7 @@ def _object_key(upload, filename, digest):
 def _write(upload, filename, data):
     digest = sha256(data).hexdigest()
     key = _object_key(upload, filename, digest)
-    bucket = storage.bucket_for_upload(upload.bucket)
+    bucket = storage.worker_bucket(upload.bucket)
     try:
         bucket.put_object(key, data, headers={
             "Content-Type": "image/jpeg", "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true",
@@ -52,7 +55,7 @@ def _write(upload, filename, data):
     except oss2.exceptions.OssError as exc:
         if not storage.already_exists(exc):
             raise
-        storage.require_private_reuse(bucket, key)
+        require_private_reuse(bucket, key)
         storage.read_verified(bucket, key, len(data), digest)
     return {"bucket": upload.bucket, "final_key": key, "size": len(data), "sha256": digest}
 
@@ -92,10 +95,11 @@ def _render(asset, claimed):
     # A retry may already have one derivative from an earlier worker lease.
     for descriptor in (asset.display, asset.thumbnail):
         if descriptor:
-            storage.require_private_reuse(storage.bucket_for_upload(upload.bucket), descriptor["final_key"])
+            require_private_reuse(storage.worker_bucket(upload.bucket), descriptor["final_key"])
     if not asset.display or not asset.thumbnail:
         display, thumb = image_derivatives(
-            storage.read_original(upload), need_display=not asset.display, need_thumbnail=not asset.thumbnail,
+            storage.read_original(upload),
+            need_display=not asset.display, need_thumbnail=not asset.thumbnail,
         )
         for attr, filename, data in (("display", "display.jpg", display), ("thumbnail", "thumb.jpg", thumb)):
             if data is None:
@@ -167,7 +171,7 @@ def collect_unreferenced_photos(limit=100):
             HikingPhotoAsset.objects.filter(pk=row.pk).update(state="retiring", next_at=now + timedelta(hours=1))
         try:
             for d, _ in media:
-                storage.bucket_for_upload(d["bucket"]).delete_object(d["final_key"])
+                storage.worker_bucket(d["bucket"]).delete_object(d["final_key"])
         except (oss2.exceptions.OssError, APIError) as exc:
             logger.warning("Photo cleanup retry asset=%s code=%s", asset.pk, getattr(exc, "code", None))
             continue

@@ -16,10 +16,12 @@ from django.utils import timezone
 
 from common.exceptions import APIError
 from common.oss_acl import require_private_reuse
+from common.oss_direct import read_checked, sign_put
 from hiking_records.storage import (
     SIGNED_URL_SECONDS,
     already_exists,
     bucket_for_upload,
+    worker_bucket,
     read_verified,
     sign_get,
 )
@@ -47,7 +49,7 @@ def _json(value):
 
 def _write(route_uuid, version_uuid, path, role, required, content, mime="application/json"):
     bucket_name = settings.ALIYUN_OSS_BUCKET
-    bucket = bucket_for_upload(bucket_name)
+    bucket = worker_bucket(bucket_name)
     sha256 = hashlib.sha256(content).hexdigest()
     key = f"hiking/{settings.HIKING_OSS_ENV}/routes/{route_uuid}/versions/{version_uuid}/{sha256}/{path}"
     try:
@@ -299,14 +301,12 @@ def sign_gpx(owner, size_bytes, sha256):
     from django.core import signing
     key = f"hiking/{settings.HIKING_OSS_ENV}/uploads/{owner.pk}/{uuid4()}/source.gpx"
     token = signing.dumps([owner.pk, key, size_bytes, sha256], salt=GPX_SALT)
-    headers = {"Content-Type": "application/gpx+xml", "Content-Length": str(size_bytes),
-               "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true"}
-    url = bucket_for_upload(settings.ALIYUN_OSS_BUCKET).sign_url(
-        "PUT", key, GPX_TTL, headers=headers, slash_safe=True, additional_headers=["content-length"])
+    url, headers = sign_put(bucket_for_upload(settings.ALIYUN_OSS_BUCKET), key, GPX_TTL,
+                            "application/gpx+xml", size=size_bytes)
     return {"url": url, "token": token, "headers": headers}
 
 
-def consume_gpx(owner, token):
+def gpx_source(owner, token):
     from django.core import signing
     try:
         user_id, key, size, digest = signing.loads(token, salt=GPX_SALT, max_age=GPX_TTL)
@@ -314,13 +314,21 @@ def consume_gpx(owner, token):
         raise APIError("INVALID_GPX_UPLOAD", status_code=422) from exc
     if user_id != owner.pk or not key.startswith(f"hiking/{settings.HIKING_OSS_ENV}/uploads/{owner.pk}/"):
         raise APIError("INVALID_GPX_UPLOAD", status_code=403)
-    bucket = bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
-    raw = read_verified(bucket, key, size, digest)
-    try:
-        bucket.delete_object(key)
-    except oss2.exceptions.OssError:
-        pass  # Staging lifecycle handles interrupted or abandoned uploads.
+    return key, size, digest
+
+
+def consume_gpx(owner, token):
+    key, size, digest = gpx_source(owner, token)
+    raw = read_checked(worker_bucket(), key, size=size, sha256=digest, mime="application/gpx+xml")
     try:
         return raw.decode("utf-8-sig")
     except UnicodeError as exc:
         raise APIError("INVALID_GPX", status_code=422) from exc
+
+
+def cleanup_gpx(owner, token):
+    try:
+        key, _, _ = gpx_source(owner, token)
+        worker_bucket().delete_object(key)
+    except (APIError, oss2.exceptions.OssError):
+        pass  # A lifecycle rule handles expired uploads and interrupted cleanup.

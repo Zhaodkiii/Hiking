@@ -21,6 +21,7 @@ from rest_framework.renderers import JSONRenderer
 from accounts.services.device_session_service import DeviceSessionService
 from accounts.services.web_session_service import WebSessionService
 
+from .photo_timing import mark as photo_mark
 from .core import Failure, fail, get_room, prefs
 from .messages import event_for
 from .models import Event, Inbox
@@ -328,5 +329,7 @@ class Socket(AsyncWebsocketConsumer):
             if kind == "inbox.changed" and rid and "i." + rid not in self.inboxes:
                 await self.join_inboxes()
             await self.frame(kind, **data)
+            if kind == "room.event" and data.get("event", {}).get("kind") == "message.published":
+                photo_mark("socket_write", data["event"].get("subject_id"))
         except Failure as exc:
             await self.revoke(exc)

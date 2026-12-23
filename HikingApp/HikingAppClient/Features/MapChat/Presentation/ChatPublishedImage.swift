@@ -82,7 +82,9 @@ enum ChatPublishedImage {
                 return data
             }
             try Task.checkCancellation()
-            let response = try await object(url, runtime: runtime)
+            ChatPhotoTiming.mark("get_begin", id)
+            let response = try await object(url, high: variant == "high", runtime: runtime)
+            ChatPhotoTiming.mark("get_done", id, n: response.bytes.count)
             let bytes = response.bytes
             try Task.checkCancellation()
             guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
@@ -91,7 +93,7 @@ enum ChatPublishedImage {
                 if attempt == 0 { continue }
                 throw ChatFailure.permission
             }
-            guard status == 200, bytes.count <= 8_388_608 else { throw ChatFailure.image }
+            guard status == 200 else { throw ChatFailure.image }
             _ = try await HikingImageDecoder.shared.validate(bytes, mime: response.http.mimeType)
             try Task.checkCancellation()
             guard runtime.generation == epoch, runtime.activeRoom?.id == room,
@@ -103,6 +105,7 @@ enum ChatPublishedImage {
                 do {
                     try await runtime.store().saveMedia(bytes, link: link, room: room, messageID: message.id,
                                                         expected: active, messageVersion: message.version)
+                                                        ChatPhotoTiming.mark("cache_saved", id)
                 } catch is CancellationError { throw CancellationError() }
                 catch ChatFailure.stale { throw ChatFailure.stale }
                 catch { performance.emitEvent("media_cache_write_failed") }
@@ -112,11 +115,12 @@ enum ChatPublishedImage {
         throw ChatFailure.permission
     }
 
-    private static func object(_ url: URL, runtime: ChatRuntime) async throws -> HikingImageTransfer.Response {
+    private static func object(_ url: URL, high: Bool, runtime: ChatRuntime) async throws -> HikingImageTransfer.Response {
         let interval = performance.beginInterval("media_oss_get", id: performance.makeSignpostID())
         defer { performance.endInterval("media_oss_get", interval) }
         runtime.thumbnails.recordRequest()
-        let response = try await HikingImageTransfer.get(URLRequest(url: url, timeoutInterval: 20), limit: 8_388_608)
+        let response = try await HikingImageTransfer.get(URLRequest(url: url, timeoutInterval: high ? 90 : 20),
+                                                       limit: high ? 96 * 1024 * 1024 : 8 * 1024 * 1024)
         runtime.thumbnails.recordBody(response.bytes.count)
         return response
     }
@@ -271,11 +275,15 @@ struct ChatImage: View {
         return Color(uiColor: .tertiarySystemFill).overlay {
             if let current {
                 ChatTimelinePhoto(image: current, identity: scope) { open(current, scope: scope) }
+                    .onAppear {
+                        ChatPhotoTiming.mark(message?.mine == true ? "sender_image" : "receiver_image", attachment.id, link: message?.id ?? "")
+                    }
             } else if !failed, let message, message.mine, runtime.activeRoom?.id == message.roomId,
                       let client = message.clientMessageId,
                       message.publishSeq == "0" || attachment.senderPreview != nil,
                       let pending = runtime.imagePreviews[attachment.localPreviewKey(client)] {
                 ChatTimelinePhoto(image: pending, identity: scope)
+                    .onAppear { ChatPhotoTiming.mark("bubble", client) }
             } else if failed {
                 Button { attempt += 1 } label: {
                     Text("图片加载失败，重试").font(.caption).multilineTextAlignment(.center)

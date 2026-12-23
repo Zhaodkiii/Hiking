@@ -431,9 +431,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
         let store = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
         let lifecycle = AppLifecycleCoordinator(
             sessionStore: store,
-            appBootstrapper: AppBootstrapper(
-                ossConfigurationStore: SupportOSSConfigurationStore(), ossAPI: backend.oss, logger: logger
-            ),
+            appBootstrapper: AppBootstrapper(logger: logger),
             deviceRegistration: DeviceRegistrationCoordinator(backend: backend, logger: logger),
             accountSessionRuntime: AccountSessionRuntime(
                 routeCoordinator: RouteCoordinator(), storageRegistry: StorageRegistry(entries: []), logger: logger
@@ -501,9 +499,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
         let store = AppSessionStore(snapshotStore: snapshot, tokenProvider: provider)
         let lifecycle = AppLifecycleCoordinator(
             sessionStore: store,
-            appBootstrapper: AppBootstrapper(
-                ossConfigurationStore: SupportOSSConfigurationStore(), ossAPI: backend.oss, logger: logger
-            ),
+            appBootstrapper: AppBootstrapper(logger: logger),
             deviceRegistration: DeviceRegistrationCoordinator(backend: backend, logger: logger),
             accountSessionRuntime: AccountSessionRuntime(
                 routeCoordinator: RouteCoordinator(), storageRegistry: StorageRegistry(entries: []), logger: logger

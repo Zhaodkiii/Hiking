@@ -27,6 +27,7 @@ extension ChatAlbumController {
         // from the in-camera rail releases its reservation for the next append.
         let additions = NSMapTable<UIImage, ChatAlbumOrigin>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
         var completed = false
+        ChatPhotoTiming.mark("camera", config.timingID)
         let screen = ChatCameraBridge.camera(limit: remaining) { [weak self] available, reply in
             guard let self, !self.stopped, available > 0, var host = self.presentedViewController else { reply([]); return }
             while let child = host.presentedViewController, !child.isBeingDismissed, !(child is UIAlertController) {
@@ -95,6 +96,11 @@ extension ChatAlbumController {
         present(ChatAlbumPreview(album: self, item: start, selectedOnly: asset == nil), animated: true)
     }
 
+    func recordSendTap() {
+        guard !appending else { return }
+        ChatPhotoTiming.mark("send_tap", config.timingID, n: session.selected.count)
+    }
+
     func commit() {
         guard !stopped, !handedOff, export == nil, !session.selected.isEmpty else { return }
         revalidate()
@@ -157,12 +163,6 @@ extension ChatAlbumController {
                 }
             } catch is CancellationError {
                 return
-            } catch ChatAlbumFailure.tooLarge {
-                albumAlert(ChatAlbumFailure.tooLarge.localizedDescription, action: "改用标准质量") { [weak self] in
-                    self?.session.original = false
-                    self?.refreshSelection()
-                    self?.commit()
-                }
             } catch ChatAlbumFailure.animated {
                 albumAlert(ChatAlbumFailure.animated.localizedDescription, action: "使用静态画面") { [weak self] in
                     self?.session.selected[index].acceptsStill = true
@@ -232,6 +232,7 @@ final class ChatAlbumPreparation {
         session.grouped = picker.session.grouped
         picker.restoreWork?.cancel()
         picker.saveSelectionOnBackground()
+        ChatPhotoTiming.mark("snapshot_wait", picker.config.timingID)
         let snapshot = picker.draftWork
         picker.handedOff = true
         picker.view.isUserInteractionEnabled = false
@@ -254,6 +255,7 @@ final class ChatAlbumPreparation {
             }
             // A late snapshot write must never resurrect an already enqueued album.
             await snapshot?.value
+            ChatPhotoTiming.mark("snapshot_done", picker.config.timingID)
             let files = picker.draftFiles
             var index = 0
             do {
@@ -264,11 +266,14 @@ final class ChatAlbumPreparation {
                     try Task.checkCancellation()
                     guard validate() else { throw ChatFailure.stale }
                     label = "正在准备照片 \(i + 1)/\(count)"
+                    ChatPhotoTiming.mark("read_begin", picker.config.timingID, n: i)
                     let image = try await ChatAlbumMedia.image(item, edge: session.original ? nil : 2048) { [weak self] value in
                         guard let self, self.task != nil, !self.committing else { return }
                         self.progress = max(self.progress, (Double(i) + value) / Double(count))
                     }
+                    ChatPhotoTiming.mark("encode_begin", picker.config.timingID, n: i)
                     payload.append(try await ChatAlbumMedia.encode(image, original: session.original))
+                    ChatPhotoTiming.mark("encode_done", picker.config.timingID, n: payload.last?.count ?? 0)
                     progress = Double(i + 1) / Double(count)
                 }
                 try Task.checkCancellation()
@@ -285,6 +290,7 @@ final class ChatAlbumPreparation {
                 await ChatAlbumSnapshot.remove(files)
             } catch {
                 guard belongs(to: room, epoch: epoch), validate() else { return }
+                ChatPhotoTiming.mark("prepare_failed", picker.config.timingID)
                 if case ChatAlbumFailure.animated = error { animatedID = session.selected[index].id }
                 recovery = session
                 recoveryFiles = files

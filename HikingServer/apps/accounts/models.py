@@ -546,16 +546,16 @@ class AvatarAsset(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     cleaned = models.BooleanField(default=False)
-    source_deleted = models.BooleanField(default=False)
+    object_version = models.CharField(max_length=1024, blank=True, default="")
 
     class Meta:
         permissions = (
             ("remove_avatar", "下架用户头像"),
         )
 
-    def key(self, variant):
-        folder = "staging" if variant == "source" else "ready"
-        return f"{self.prefix}/{folder}/{self.pk.hex}/{variant}.jpg"
+    @property
+    def source_key(self):
+        return f"{self.prefix}/master/{self.pk.hex}.jpg"
 
 
 class AvatarProfile(models.Model):

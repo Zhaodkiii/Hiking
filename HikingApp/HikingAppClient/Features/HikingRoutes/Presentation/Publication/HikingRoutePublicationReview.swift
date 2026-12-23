@@ -55,6 +55,21 @@ enum HikingPreviewThumbnails {
         return variants.object(forKey: key as NSString) as Data?
     }
 
+    /// Dynamic OSS thumbnails have no precomputed digest. Only an owner-bound
+    /// signed GET with this exact transform can be shown without one.
+    static func isOwnerThumbnail(_ item: HikingRoutePublicationPreview.Photo) -> Bool {
+        guard item.thumbnailSize == nil, item.thumbnailSha256 == nil,
+              let url = item.thumbnailUrl, url.scheme == "https",
+              let host = url.host, HikingDirectUpload.isBucket(host.lowercased()),
+              url.user == nil, url.password == nil, url.fragment == nil, url.port == nil || url.port == 443,
+              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        let process = query.filter { $0.name.lowercased() == "x-oss-process" }
+        let signatures = query.filter { ["signature", "x-oss-signature"].contains($0.name.lowercased()) }
+        return process.count == 1 && process[0].name == "x-oss-process" &&
+            process[0].value == "image/auto-orient,1/resize,l_450/quality,Q_78/format,jpg" &&
+            signatures.count == 1 && signatures[0].value?.isEmpty == false
+    }
+
     static let session = HikingOSSFiles.makeTransferSession()
     static var pending: [String: Task<HikingRoutePublicationPreview, Error>] = [:]
 
@@ -158,6 +173,13 @@ struct HikingPublicationPhotoRow: View {
     let choice: HikingPublicationPhotoChoice?
     let title: String
     var imageOnly = false
+    private struct Source: Equatable {
+        let server: URL?
+        let owner: Int64?
+        let id: UUID?
+        let local: URL?
+        let remote: URL?
+    }
     @State private var thumbnail: UIImage?
     @State private var failed = false
 
@@ -182,11 +204,13 @@ struct HikingPublicationPhotoRow: View {
                 }
             }
         }
-        .task(id: choice?.id) {
+        .task(id: Source(server: api?.baseURL, owner: api?.accountID, id: choice?.id,
+                         local: choice?.localURL, remote: choice?.remote?.thumbnailUrl)) {
             thumbnail = nil
             failed = false
             guard let choice else { failed = true; return }
             if let local = choice.localURL, let image = await Self.image(at: local) {
+                guard !Task.isCancelled else { return }
                 thumbnail = image
                 return
             }
@@ -210,16 +234,32 @@ struct HikingPublicationPhotoRow: View {
     }
 
     private static func download(_ item: HikingRoutePublicationPreview.Photo, api: DestinationAPI) async throws -> UIImage {
-        guard let url = item.thumbnailUrl, let size = item.thumbnailSize, let digest = item.thumbnailSha256,
-              (1...1_048_576).contains(size) else { throw HikingOSSFileError.unavailable }
-        let request = try HikingOSSFiles.signedRequest(url, method: "GET")
+        let ownerOnly = HikingPreviewThumbnails.isOwnerThumbnail(item)
+        guard let account = api.accountID, let url = item.thumbnailUrl,
+              ownerOnly || ((1...1_048_576).contains(item.thumbnailSize ?? 0) && item.thumbnailSha256?.count == 64)
+        else { throw HikingOSSFileError.unavailable }
+        var request = try HikingOSSFiles.signedRequest(url, method: "GET")
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         let (file, response) = try await HikingPreviewThumbnails.session.download(for: request)
         defer { try? FileManager.default.removeItem(at: file) }
         try Task.checkCancellation()
         try HikingOSSFiles.check(response)
-        try HikingOSSFiles.verify(file, size: size, sha256: digest)
-        if let account = api.accountID, let bytes = try? Data(contentsOf: file) {
-            HikingPreviewThumbnails.remember(bytes, server: api.baseURL, account: account, digest: digest)
+        if ownerOnly {
+            // Ephemeral owner preview, never eligible for reuse as a published asset.
+            guard let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  (1...1_048_576).contains(length), let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  CGImageSourceGetType(source) as String? == "public.jpeg",
+                  let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = metadata[kCGImagePropertyPixelWidth] as? Int,
+                  let height = metadata[kCGImagePropertyPixelHeight] as? Int,
+                  (1...450).contains(width), (1...450).contains(height)
+            else { throw HikingOSSFileError.unsupportedPhoto }
+        } else if let size = item.thumbnailSize, let digest = item.thumbnailSha256 {
+            try HikingOSSFiles.verify(file, size: size, sha256: digest)
+            if let bytes = try? Data(contentsOf: file) {
+                HikingPreviewThumbnails.remember(bytes, server: api.baseURL, account: account, digest: digest)
+            }
         }
         guard let decoded = await image(at: file) else { throw HikingOSSFileError.unsupportedPhoto }
         return decoded

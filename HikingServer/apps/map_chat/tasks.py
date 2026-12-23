@@ -15,12 +15,13 @@ from .messages import candidates, remove, remove_location
 from .models import Event, LocationCleanup, Media, Message, Pair, Receipt, Room
 
 
-@app.task(ignore_result=True)
-def process_media(pk, generation):
+@app.task(ignore_result=True, bind=True, max_retries=3)
+def process_media(self, pk, generation):
     from .media import process
 
     if settings.IM_ENABLED:
-        process(pk, generation)
+        if process(pk, generation) is False and not self.request.called_directly and self.request.retries < 3:
+            raise self.retry(countdown=2 ** self.request.retries)
 
 
 @app.task(ignore_result=True)
@@ -73,8 +74,13 @@ def maintain():
         state="uploaded", generation=F("generation") + 1, updated_at=stamp
     )
     if settings.IM_ENABLED and settings.IM_IMAGES:
-        for item in Media.objects.filter(state="uploaded", message__isnull=True, expires_at__gt=stamp)[:100]:
+        for item in Media.objects.filter(state="uploaded", expires_at__gt=stamp)[:100]:
             process_media.delay(item.pk, item.generation)
+    # Reconcile a crash between marking the final part ready and publishing.
+    from .media import finish_intent
+    for mid in Media.objects.filter(message__state="pending", state__in=["ready", "rejected"]).values_list(
+            "message_id", flat=True).distinct()[:100]:
+        finish_intent(mid)
     expired_media = Media.objects.filter(expires_at__lte=stamp, message__isnull=False).values("message_id")
     for msg in Message.objects.filter(
         Q(state="published", expires_at__lte=stamp)
@@ -96,9 +102,8 @@ def maintain():
         from .media import bucket
 
         try:
-            for key in dict.fromkeys((item.source_key, item.display_key, item.thumb_key, item.high_key)):
-                if key:
-                    bucket().delete_object(key)
+            if item.source_key:
+                bucket().delete_object(item.source_key)
         except Exception:
             # Retry this object on a later beat without starving the rest.
             failed += 1
@@ -108,11 +113,9 @@ def maintain():
             state="expired" if item.state not in ("rejected", "cancelled") else item.state,
             phase="purged",
             source_key="",
-            thumb_key="",
-            display_key="", high_key="",
         )
     backlog = Media.objects.filter(state__in=["uploaded", "processing"], message__isnull=False).count()
-    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d render_backlog=%d", purged, failed, backlog)
+    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d verification_backlog=%d", purged, failed, backlog)
     for pk in (
         Event.objects.filter(created_at__lt=stamp - timedelta(days=7))
         .values_list("room_id", flat=True)

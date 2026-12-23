@@ -46,8 +46,9 @@ class HikingUploadSession(models.Model):
     size_bytes = models.PositiveIntegerField()
     sha256 = models.CharField(max_length=64)
     bucket = models.CharField(max_length=63)
-    staging_key = models.CharField(max_length=300, unique=True)
-    final_key = models.CharField(max_length=300, unique=True)
+    content_md5 = models.CharField(max_length=24, blank=True)
+    generation = models.UUIDField(null=True, blank=True)
+    final_key = models.CharField(max_length=255, unique=True)
     file = models.OneToOneField(
         "file_manager.ManagedFile",
         on_delete=models.RESTRICT,
@@ -58,6 +59,8 @@ class HikingUploadSession(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     ready_at = models.DateTimeField(null=True, blank=True)
     processed_metadata = models.JSONField(default=dict, blank=True)
+    verification_due = models.DateTimeField(null=True, db_index=True)
+    verification_error = models.CharField(max_length=64, blank=True)
     verification_token = models.UUIDField(null=True, blank=True)
     verification_expires_at = models.DateTimeField(null=True, blank=True)
 

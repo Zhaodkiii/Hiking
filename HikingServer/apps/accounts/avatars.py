@@ -1,27 +1,25 @@
 """Private avatar assets. Writers always lock the account before the profile."""
 
-import hashlib
 import logging
 from datetime import timedelta
-from io import BytesIO
 
-import oss2
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q
 from django.utils.timezone import now
-from PIL import Image, ImageOps, UnidentifiedImageError
 
 from file_manager.models import ManagedFile, ManagedFileBusinessRelation
-from hiking_records.storage import bucket_for_upload
+from common.exceptions import APIError
+from common.oss_direct import bucket_for_upload, checked_head, sign_put, worker_bucket
+from common.oss_image import inspect_image, render_params
 
 from .models import AvatarAsset, AvatarEvent, AvatarProfile, AvatarReceipt
 from .services.deactivation_service import DeactivationService
 
 log = logging.getLogger(__name__)
-PENDING = ("allocated", "verifying", "reviewing")
-MAX_SIZE = 2 * 1024 * 1024
+PENDING = ("allocated", "verifying")
+MAX_SIZE = 20 * 1024 * 1024
 
 
 class Problem(Exception):
@@ -50,30 +48,32 @@ def locked(uid):
     return AvatarProfile.objects.select_for_update().get_or_create(user=user)[0]
 
 
-def register(asset, variant, size):
+def register(asset):
     # Called once per state transition under the profile lock. No generic file credentials.
-    usage = {"source": "source", "s128": "small", "s512": "large"}[variant]
     file = ManagedFile.objects.create(
         user_id=asset.user_id,
-        original_name=f"{variant}.jpg",
+        original_name="source.jpg",
         mime_type="image/jpeg",
         file_ext="jpg",
-        file_size=size,
-        object_key=asset.key(variant),
+        file_size=asset.byte_count,
+        object_key=asset.source_key,
         storage_type="hiking_oss",
         is_public=False,
     )
     ManagedFileBusinessRelation.objects.create(
         user_id=asset.user_id,
         file=file,
-        business_type=f"account_avatar_{usage}",
+        business_type="account_avatar_source",
         business_id=str(asset.pk),
     )
 
 
 def transition(asset, state, actor=None, reason=""):
     asset.state, asset.reason = state, reason
-    asset.save(update_fields=["state", "reason", "updated_at"])
+    fields = ["state", "reason", "updated_at"]
+    if state == "active":
+        fields.append("object_version")
+    asset.save(update_fields=fields)
     AvatarEvent.objects.create(asset=asset, actor=actor, state=state, reason=reason)
 
 
@@ -88,6 +88,10 @@ def remove(uid, actor=None, expected_asset=None, reason="REMOVED"):
     profile = locked(uid)
     if expected_asset and profile.current_id != expected_asset:
         return
+    return remove_locked(profile, actor, reason)
+
+
+def remove_locked(profile, actor, reason="REMOVED"):
     changed = bool(profile.current_id)
     if profile.pending_id:
         transition(profile.pending, "cancelled", actor, reason)
@@ -100,7 +104,14 @@ def remove(uid, actor=None, expected_asset=None, reason="REMOVED"):
 
 
 def sign(asset, variant, ttl=180):
-    return bucket().sign_url("GET", asset.key(variant), ttl, slash_safe=True)
+    # Never sign an untransformed source. The variant and optional verified
+    # object version are immutable parts of the OSS signature.
+    size = {"s128": 128, "s512": 512}.get(variant)
+    if not size or asset.state != "active":
+        raise Problem("AVATAR_UNAVAILABLE", 404)
+    params = render_params(size, 88, version=asset.object_version, upscale=True)
+    params["response-cache-control"] = "private, no-store"
+    return bucket().sign_url("GET", asset.source_key, ttl, params=params, slash_safe=True)
 
 
 def public_many(users):
@@ -135,21 +146,13 @@ def operation(asset, revision, issue=False):
         if asset.state in ("rejected", "expired")
         else None,
         expires_at=asset.expires_at,
-        retry_after_seconds=5,
+        retry_after_seconds=1,
     )
     if issue and asset.state == "allocated":
         ttl = min(300, int((asset.expires_at - now()).total_seconds()))
         if ttl <= 0:
             raise Problem("UPLOAD_EXPIRED", 410)
-        headers = {
-            "Content-Type": "image/jpeg",
-            "Content-MD5": asset.md5,
-            "x-oss-forbid-overwrite": "true",
-            "x-oss-object-acl": "private",
-        }
-        url = bucket().sign_url(
-            "PUT", asset.key("source"), ttl, headers=headers, slash_safe=True
-        )
+        url, headers = sign_put(bucket(), asset.source_key, ttl, "image/jpeg", md5=asset.md5, size=asset.byte_count)
         result["upload"] = dict(
             method="PUT",
             url=url,
@@ -184,9 +187,7 @@ def snapshot(profile):
             )
         except Exception:
             current = dict(availability="unavailable")
-    last = (
-        AvatarAsset.objects.filter(user_id=profile.pk).order_by("-created_at").first()
-    )
+    last = profile.pending or AvatarAsset.objects.filter(user_id=profile.pk).order_by("-created_at").first()
     return dict(
         revision=str(profile.revision),
         avatar_revision=str(profile.avatar_revision),
@@ -200,57 +201,31 @@ def snapshot(profile):
 
 
 def head(asset):
+    # Only resolve an ambiguous PUT result, e.g. when a reconnect needs a renewal.
     try:
-        obj = bucket().head_object(asset.key("source"))
-    except oss2.exceptions.ServerError as exc:
-        if exc.status == 404:
-            return None
+        return checked_head(worker_bucket(), asset.source_key, size=asset.byte_count, mime="image/jpeg")
+    except APIError as exc:
+        if exc.status_code == 422:
+            raise Problem("INVALID_IMAGE", 422) from None
         raise
-    if obj.content_length != asset.byte_count or obj.content_type != "image/jpeg":
-        raise Problem("INVALID_IMAGE", 422)
-    return obj
 
 
-def variants(asset):
-    obj = head(asset)
-    if not obj:
-        raise Problem("OBJECT_MISSING", 409)
-    raw = (
-        bucket()
-        .get_object(asset.key("source"), headers={"If-Match": obj.etag})
-        .read(MAX_SIZE + 1)
-    )
-    if len(raw) != asset.byte_count or hashlib.sha256(raw).hexdigest() != asset.sha256:
-        raise Problem("DIGEST_MISMATCH", 422)
+def verify_master(asset, storage):
+    # Content-MD5 and length are covered by the upload signature and checked
+    # by OSS. The client-provided SHA-256 is only an owner-local preview hint.
     try:
-        with Image.open(BytesIO(raw), formats=["JPEG"]) as img:
-            if (
-                img.size != (asset.width, asset.width)
-                or getattr(img, "n_frames", 1) != 1
-            ):
-                raise ValueError
-            clean = ImageOps.exif_transpose(img).convert("RGB")
-            clean.info.clear()
-            result = {}
-            for size in (128, 512):
-                buf = BytesIO()
-                clean.resize((size, size), Image.Resampling.LANCZOS).save(
-                    buf, "JPEG", quality=88
-                )
-                result[f"s{size}"] = buf.getvalue()
-            return result
-    except (
-        UnidentifiedImageError,
-        Image.DecompressionBombError,
-        ValueError,
-        OSError,
-        SyntaxError,
-    ):
+        info = inspect_image(storage, asset.source_key, size=asset.byte_count, mime="image/jpeg")
+    except APIError as exc:
+        if exc.msg == "OBJECT_NOT_UPLOADED":
+            raise Problem("OBJECT_MISSING", 409) from None
+        raise
+    if (info.width, info.height) != (asset.width, asset.width) or info.has_gps:
         raise Problem("INVALID_IMAGE", 422)
+    return info.version or ""
 
 
 @transaction.atomic
-def finish(asset, expected, state, actor=None, reason="", images=None):
+def finish(asset, expected, state, *, reason="", version=None):
     if not asset.user_id:
         return
     p = locked(asset.user_id)
@@ -261,10 +236,12 @@ def finish(asset, expected, state, actor=None, reason="", images=None):
         state, reason = "expired", "UPLOAD_EXPIRED"
     elif not eligible(p.user):
         state, reason = "cancelled", "ACCOUNT_UNAVAILABLE"
-    if images and state == "active":
-        for variant, image in images.items():
-            register(asset, variant, len(image))
-    transition(asset, state, actor, reason)
+    if state == "active":
+        if version is None:
+            raise Problem("UNVERIFIED_AVATAR", 422)
+        asset.object_version = version
+        register(asset)
+    transition(asset, state, reason=reason)
     if state == "active":
         if p.current_id:
             transition(p.current, "retired")
@@ -279,37 +256,22 @@ def process(pk):
     ).first()
     if not asset:
         return
+    if asset.expires_at <= now():
+        finish(asset, "verifying", "expired", reason="UPLOAD_EXPIRED")
+        return
     try:
-        images = variants(asset)
-        # Never serve private candidates until both objects exist and publication wins the lock.
-        for name, data in images.items():
-            bucket().put_object(
-                asset.key(name),
-                data,
-                headers={
-                    "Content-Type": "image/jpeg",
-                    "x-oss-object-acl": "private",
-                    "Cache-Control": "private, no-store",
-                },
-            )
-        finish(asset, "verifying", "active", images=images)
+        version = verify_master(asset, worker_bucket())
+        finish(asset, "verifying", "active", version=version)
     except Problem as exc:
         finish(asset, "verifying", "rejected", reason=exc.code)
-
-
-def publish_legacy_avatars():
-    # The previous worker entered this state only after validation and both private writes.
-    # finish rechecks ownership, expiry, pending pointer and account eligibility under lock.
-    for asset in AvatarAsset.objects.filter(state="reviewing", user__isnull=False)[
-        :200
-    ]:
-        finish(asset, "reviewing", "active")
+    except APIError as exc:
+        if exc.status_code >= 500:
+            raise
+        finish(asset, "verifying", "rejected", reason=exc.msg)
 
 
 def maintenance():
     from .tasks import verify_avatar
-
-    publish_legacy_avatars()
 
     for a in AvatarAsset.objects.filter(state__in=PENDING, expires_at__lte=now())[:200]:
         finish(a, a.state, "expired", reason="UPLOAD_EXPIRED")
@@ -321,25 +283,19 @@ def maintenance():
     due = AvatarAsset.objects.filter(
         cleaned=False, expires_at__lt=now() - timedelta(minutes=10)
     ).filter(
-        Q(user=None)
-        | ~Q(state__in=(*PENDING, "active"))
-        | Q(state="active", source_deleted=False)
+        Q(user=None) | ~Q(state__in=(*PENDING, "active"))
     )
     for asset in due.order_by("updated_at")[:200]:
         try:
-            if AvatarProfile.objects.filter(pending=asset).exists():
+            if AvatarProfile.objects.filter(Q(pending=asset) | Q(current=asset)).exists():
                 continue
-            keep = AvatarProfile.objects.filter(current=asset).exists()
-            for variant in ("source",) if keep else ("source", "s128", "s512"):
-                bucket().delete_object(asset.key(variant))
-                ManagedFile.objects.filter(
-                    storage_type="hiking_oss",
-                    object_key=asset.key(variant),
-                    is_deleted=False,
-                ).update(is_deleted=True, deleted_at=now())
-            AvatarAsset.objects.filter(pk=asset.pk).update(
-                cleaned=not keep, source_deleted=True
-            )
+            key = asset.source_key
+            params = {"versionId": asset.object_version} if asset.object_version else {}
+            worker_bucket().delete_object(key, params=params)
+            ManagedFile.objects.filter(
+                storage_type="hiking_oss", object_key=key, is_deleted=False,
+            ).update(is_deleted=True, deleted_at=now())
+            AvatarAsset.objects.filter(pk=asset.pk).update(cleaned=True)
         except Exception as exc:
             log.warning("avatar cleanup failed %s %s", asset.pk, type(exc).__name__)
     AvatarReceipt.objects.filter(created_at__lt=now() - timedelta(days=2)).delete()

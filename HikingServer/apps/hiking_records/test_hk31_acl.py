@@ -19,9 +19,9 @@ class ExistingObjectConsentTests(SimpleTestCase):
         self.bucket = MagicMock()
         self.bucket.get_object_acl.return_value = Row(acl="default")
         self.conflict = oss2.exceptions.ServerError(409, {}, b"", {"Code": "FileAlreadyExists"})
-        self.upload = Row(bucket="test", final_key="final", staging_key="stage", uuid=uuid4(), mime_type="image/jpeg")
-        self.enterContext(patch.object(storage, "bucket_for_upload", return_value=self.bucket))
-        self.enterContext(patch.object(publication_files, "bucket_for_upload", return_value=self.bucket))
+        self.upload = Row(bucket="test", final_key="final", uuid=uuid4(), mime_type="image/jpeg")
+        self.enterContext(patch.object(storage, "worker_bucket", return_value=self.bucket))
+        self.enterContext(patch.object(publication_files, "worker_bucket", return_value=self.bucket))
 
     def tearDown(self):
         self.bucket.put_object_acl.assert_not_called()
@@ -40,23 +40,16 @@ class ExistingObjectConsentTests(SimpleTestCase):
         with self.assertRaisesMessage(APIError, "OSS_ACL_UNAVAILABLE"):
             require_private_reuse(self.bucket, "key")
 
-    def test_private_copy_check_only_for_collisions(self):
-        missing = oss2.exceptions.NotFound(404, {}, b"", {})
-        staged = Row(etag="opaque")
-        self.bucket.head_object.side_effect = [missing, staged, missing, staged, staged]
-        with patch.object(storage, "_verify_object") as verify:
-            storage.verify_and_promote(self.upload)
-            self.bucket.get_object_acl.assert_not_called()
-            self.bucket.copy_object.side_effect = self.conflict
-            with self.assertRaisesMessage(APIError, "OSS_OBJECT_NOT_PRIVATE"):
-                storage.verify_and_promote(self.upload)
-            self.bucket.get_object_acl.assert_called_once_with("final")
-            self.assertEqual(verify.call_count, 2)
-
-    def test_original_recovery_never_reads_default_content(self):
-        self.bucket.head_object.return_value = Row()
-        with self.assertRaisesMessage(APIError, "OSS_OBJECT_NOT_PRIVATE"):
-            storage.verify_and_promote(self.upload)
+    def test_altered_direct_upload_path_fails_before_grant_or_validation(self):
+        self.upload.activity = Row(uuid=uuid4(), owner_id=2)
+        self.upload.owner_id = 2
+        self.upload.file_uuid = uuid4()
+        self.upload.client_file_uuid = uuid4()
+        self.upload.generation = None
+        self.upload.purpose = "activity_photo"
+        for action in (storage.sign_put, storage.verify_upload):
+            with self.assertRaisesMessage(APIError, "FILE_NOT_FOUND"):
+                action(self.upload)
         self.bucket.get_object.assert_not_called()
         self.bucket.copy_object.assert_not_called()
 
@@ -91,7 +84,7 @@ class ExistingObjectConsentTests(SimpleTestCase):
     def test_kmz_import_and_race(self):
         from hiking_routes.management.commands import import_hiking_kmz as command
 
-        with patch.object(command, "bucket_for_upload", return_value=self.bucket):
+        with patch.object(command, "worker_bucket", return_value=self.bucket):
             self.bucket.object_exists.return_value = True
             with self.assertRaisesMessage(APIError, "OSS_OBJECT_NOT_PRIVATE"):
                 command.put("key", b"photo", "image/jpeg")

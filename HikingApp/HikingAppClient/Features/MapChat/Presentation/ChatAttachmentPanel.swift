@@ -132,6 +132,7 @@ final class AttachmentTabs {
 
 extension ChatAlbumController {
     func animateEntry() {
+        ChatPhotoTiming.mark("panel_visible", config.timingID)
         view.layoutIfNeeded()
         backdrop.alpha = 0
         let reduced = UIAccessibility.isReduceMotionEnabled
@@ -169,7 +170,10 @@ extension ChatAlbumController {
             self.backgroundMaterial.effect = nil
             self.backdrop.alpha = 0
             if reduced { self.panel.alpha = 0 }
-        } completion: { _ in completion() }
+        } completion: { [id = config.timingID] _ in
+            ChatPhotoTiming.mark("panel_closed", id)
+            completion()
+        }
     }
 
     func installTabs() {

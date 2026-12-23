@@ -16,7 +16,6 @@ import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from unittest.mock import patch
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +35,7 @@ def cleanup(keys, bucket):
                 time.sleep(2 ** (attempt - 1))
             client = None
             for key in sorted(pending):
-                if not re.fullmatch(r"hiking/im/(staging/[a-f0-9]{32}|rendered/[a-f0-9]{32}\.jpg)", key):
+                if not re.fullmatch(r"hiking/im/master/[a-f0-9]{32}\.jpg", key):
                     continue
                 try:
                     if client is None:
@@ -74,8 +73,8 @@ def run(args):
         raise RuntimeError("Isolated settings required")
     django.setup()
     logging.disable(logging.CRITICAL)
-    from map_chat.test_chat import Base, public
-    from map_chat.media import process, bucket, cleanup_objects
+    from map_chat.test_chat import Base
+    from map_chat.media import process, bucket
     from map_chat.models import Media
 
     env = {**dotenv_values(ROOT / ".env"), **os.environ}
@@ -93,13 +92,7 @@ def run(args):
     case = Case()
     token = "/" + secrets.token_urlsafe(24) + "/"
     ids = {}
-    discarded = set()
     counts = {"published": 0, "batch": 0, "full": 0}
-
-    def track_discarded(oss, keys):
-        # A timeout during rendition PUT can leave a key outside the database.
-        discarded.update(keys)
-        cleanup_objects(oss, keys)
 
     def dispatch(path, body):
         case.login(case.a)
@@ -116,32 +109,20 @@ def run(args):
             ids[grant["media_id"]] = sender
             return grant
         parts = path.strip("/").split("/")
-        if len(parts) == 3 and parts[0] == "media" and parts[1] in ids and parts[2] == "complete":
-            mid = parts[1]
+        if path == case.msg and body.get("media_ids"):
+            mid, = body["media_ids"]
             case.login(ids[mid])
-            result = case.call(path, body, status=202)
+            case.call(path, body, status=202)
             item = Media.objects.get(uuid=mid)
-            # No Celery beat in this isolated transaction. Run its processing
-            # lease recovery early, only after the synchronous worker returned.
-            with patch("map_chat.media.cleanup_objects", track_discarded):
-                for attempt in range(3):
-                    process(item.pk, item.generation)
-                    item.refresh_from_db()
-                    if item.state != "processing" or attempt == 2:
-                        break
-                    print("OSS_CHAT_WORKER_RETRY", attempt + 1, flush=True)
-                    time.sleep(2 ** attempt)
-                    item.state = "uploaded"
-                    item.generation += 1
-                    item.save()
+            for attempt in range(3):
+                if process(item.pk, item.generation) is not False:
+                    break
+                time.sleep(2 ** attempt)
+            item.refresh_from_db()
             if item.state != "ready":
-                raise ValueError("Derivative not ready")
-            packet = public()
-            del packet["body"]
-            packet.update(kind="image", media_ids=[mid])
-            case.call(case.msg, packet, status=201)
+                raise ValueError("Master not ready")
             counts["published"] += 1
-            return result
+            return case.call(path, body)
         case.login(case.b)
         if path == case.msg:
             return case.call(path)
@@ -181,7 +162,7 @@ def run(args):
     products = args.products.resolve()
     (source,) = products.glob("HikingApp_*.xctestrun")
     config = plistlib.loads(source.read_bytes())
-    with override_settings(**credentials, ALLOWED_HOSTS=["testserver"], IM_REQUIRE_MEDIA_V2=False), \
+    with override_settings(**credentials, ALLOWED_HOSTS=["testserver"]), \
             HTTPServer(("127.0.0.1", 0), Bridge) as server, transaction.atomic():
         case.setUp()
         senders = [case.a, case.c, get_user_model().objects.create_user(username="qa3", first_name="qa3")]
@@ -209,10 +190,9 @@ def run(args):
                 print("OSS_CHAT_SUMMARY", counts)
                 return child.returncode == 0 and counts == {"published": 8, "batch": 1, "full": 1}
         finally:
-            keys = {k for row in Media.objects.filter(uuid__in=list(ids)).values_list(
-                "source_key", "thumb_key", "display_key", "high_key") for k in row if k}
+            keys = set(Media.objects.filter(uuid__in=list(ids)).values_list("source_key", flat=True))
             transaction.set_rollback(True)
-            cleanup(keys | discarded, bucket)
+            cleanup(keys, bucket)
 
 
 if __name__ == "__main__":

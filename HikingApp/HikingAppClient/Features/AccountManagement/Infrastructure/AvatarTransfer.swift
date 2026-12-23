@@ -55,24 +55,13 @@ nonisolated struct AvatarDraft: Codable {
         let sha256, md5Base64: String
     }
 
+    @concurrent func prepareMetadata() async -> Metadata { metadata }
+
     var metadata: Metadata {
         Metadata(expectedRevision: revision, byteCount: data.count, width: side, height: side,
                  sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                 md5Base64: Data(Insecure.MD5.hash(data: data)).base64EncodedString())
+                 md5Base64: HikingDirectUpload.contentMD5(data))
     }
-}
-
-private final class AvatarUploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    let update: @MainActor @Sendable (Double) -> Void
-    init(_ update: @escaping @MainActor @Sendable (Double) -> Void) { self.update = update }
-    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
-                                totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        guard totalBytesExpectedToSend > 0 else { return }
-        Task { @MainActor in update(Double(totalBytesSent) / Double(totalBytesExpectedToSend)) }
-    }
-    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
 @MainActor @Observable
@@ -91,7 +80,7 @@ final class AvatarTransfer {
     init(api: DestinationAPI, owner: Int64) {
         self.api = api
         scope = .init(server: api.baseURL, owner: owner)
-        file = URL.cachesDirectory.appending(path: "avatar-\(owner).draft")
+        file = Self.draftURL(server: api.baseURL, owner: owner)
     }
 
     func refresh() async {
@@ -123,8 +112,13 @@ final class AvatarTransfer {
         retry = false
     }
 
-    static func clearDraft(owner: Int64) {
-        try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "avatar-\(owner).draft"))
+    private static func draftURL(server: URL, owner: Int64) -> URL {
+        let origin = SHA256.hash(data: Data(server.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        return URL.cachesDirectory.appending(path: "avatar-\(origin)-\(owner).draft")
+    }
+
+    static func clearDraft(server: URL, owner: Int64) {
+        try? FileManager.default.removeItem(at: draftURL(server: server, owner: owner))
     }
 
     func stop() {
@@ -150,9 +144,10 @@ final class AvatarTransfer {
         try PropertyListEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
     }
 
-    private func complete(_ id: String) async throws {
-        let _: AvatarOperation = try await api.send("uploads/\(id)/complete/", method: "POST",
-                                                     body: [String:String](), avatar: true)
+    private func complete(_ id: String, uploaded: Bool = false) async throws {
+        let operation: AvatarOperation = try await api.send("uploads/\(id)/complete/", method: "POST",
+            body: uploaded ? ["uploaded": true] : [String: Bool](), avatar: true)
+        guard operation.uploadId == id else { throw HikingOSSFileError.badResponse }
     }
 
     private func start(_ original: AvatarDraft) {
@@ -166,18 +161,22 @@ final class AvatarTransfer {
             var draft = original
             do {
                 try Task.checkCancellation()
+                guard api.accountID == scope.owner else { throw HikingOSSFileError.accountChanged }
                 try persist(draft)
+                let metadata = await draft.prepareMetadata()
+                try Task.checkCancellation()
                 var op: AvatarOperation
                 if let id = draft.id {
                     op = try await api.send("uploads/\(id)/", method: "GET", body: nil as String?, avatar: true)
                 } else {
-                    op = try await api.send("uploads/", method: "POST", body: draft.metadata, key: draft.key, avatar: true)
+                    op = try await api.send("uploads/", method: "POST", body: metadata, key: draft.key, avatar: true)
                     try Task.checkCancellation()
                     localUploadID = op.uploadId
                     draft.id = op.uploadId
                     try persist(draft)
                 }
                 try Task.checkCancellation()
+                guard draft.id == op.uploadId else { throw HikingOSSFileError.badResponse }
                 if op.state == "allocated" {
                     // A previous PUT may have succeeded even if its response was lost.
                     if op.upload == nil {
@@ -190,21 +189,26 @@ final class AvatarTransfer {
                     }
                     if let grant = op.upload {
                         try Task.checkCancellation()
-                        guard grant.url.scheme == "https", grant.url.user == nil else { throw URLError(.badURL) }
-                        var request = URLRequest(url: grant.url, timeoutInterval: 60)
-                        request.httpMethod = "PUT"
-                        for (name, value) in grant.headers { request.setValue(value, forHTTPHeaderField: name) }
-                        let session = URLSession(configuration: .ephemeral)
-                        defer { session.invalidateAndCancel() }
-                        let delegate = AvatarUploadDelegate { value in
-                            guard self.generation == stamp, self.progress != nil else { return }
-                            self.progress = value
+                        guard draft.id == op.uploadId, api.accountID == scope.owner,
+                              !draft.data.isEmpty,
+                              grant.headers.first(where: { $0.key.lowercased() == "content-md5" })?.value == metadata.md5Base64
+                        else { throw HikingOSSFileError.badResponse }
+                        let request = try HikingDirectUpload.request(url: grant.url, headers: grant.headers,
+                            mime: "image/jpeg", size: draft.data.count)
+                        var uploaded = false
+                        do {
+                            try await HikingDirectUpload.put(request, bytes: draft.data) { [weak self] value in
+                                Task { @MainActor in
+                                    guard let self, self.generation == stamp, self.progress != nil else { return }
+                                    self.progress = value
+                                }
+                            }
+                            uploaded = true
+                        } catch HikingOSSFileError.ossStatus(409) {
+                            // Reconcile a lost response against the already committed object.
                         }
-                        let (_, response) = try await session.upload(for: request, from: draft.data, delegate: delegate)
-                        guard let status = (response as? HTTPURLResponse)?.statusCode,
-                              (200...299).contains(status) || status == 409 else { throw URLError(.badServerResponse) }
                         try Task.checkCancellation()
-                        try await complete(op.uploadId)
+                        try await complete(op.uploadId, uploaded: uploaded)
                     }
                 }
                 try Task.checkCancellation()

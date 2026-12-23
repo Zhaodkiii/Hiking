@@ -90,7 +90,6 @@ final class OSSManager {
 enum OSSError: LocalizedError {
     case credentialsProviderNotSet
     case clientNotInitialized
-    case uploadFailed(String)
     case downloadFailed(String)
     case invalidResponse
 
@@ -100,8 +99,6 @@ enum OSSError: LocalizedError {
             return "OSS credentials provider not set"
         case .clientNotInitialized:
             return "OSS client not initialized"
-        case .uploadFailed(let message):
-            return "OSS upload failed: \(message)"
         case .downloadFailed(let message):
             return "OSS download failed: \(message)"
         case .invalidResponse:

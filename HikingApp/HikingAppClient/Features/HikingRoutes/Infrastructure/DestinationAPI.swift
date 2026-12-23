@@ -209,7 +209,6 @@ struct DestinationAPI {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         if path.hasPrefix("map-chat/") {
-            request.setValue("2", forHTTPHeaderField: "X-IM-Media-Protocol")
             if method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -221,7 +220,8 @@ struct DestinationAPI {
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         }
 
-        if method == "GET", path == "route-publications/by-key/" {
+        if method == "GET", ["route-publications/by-key/", "route-previews/operations/by-key/",
+                             "route-publications/operations/by-key/"].contains(path) {
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         }
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }

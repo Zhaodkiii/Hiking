@@ -9,7 +9,7 @@ nonisolated enum HikingImportError: LocalizedError {
         case .kml: "KML 格式或坐标无效。"
         case .archive: "KMZ 损坏、加密或没有可读取的 KML。"
         case .empty: "没有包含至少两个有效坐标的线路。"
-        case .limit: "一次最多选 20 条线路，共 64 MiB、50 万个点。请分批导入。"
+        case .limit: "一次最多选 20 条线路，共 50 万个点。请分批导入。"
         case .health: "设备不支持健康数据或无法读取训练路线。请检查健康权限。"
         case .full: "轨迹点数超过 50 万，请拆分文件。"
         }
@@ -53,7 +53,7 @@ nonisolated enum HikingKMZ {
         let size = try number(c + 24, 4), length = try number(c + 20, 4)
         let start = try local + 30 + number(local + 26) + number(local + 28)
         guard try number(local, 4) == 0x04034b50, try number(local + 8) == method,
-              size > 0, size <= HikingGPXDocument.privateLimit, length > 0, start + length <= cursor else { throw bad }
+              size > 0, size <= 64 * 1024 * 1024, length > 0, start + length <= cursor else { throw bad }
         let result: Data
         switch method {
         case 0:

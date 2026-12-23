@@ -14,8 +14,8 @@ BASE = Path(__file__).resolve().parents[1]
 
 
 def inventory():
-    calls = []
-    for package in ("accounts", "file_manager", "hiking_routes", "hiking_records", "map_chat"):
+    calls = set()
+    for package in ("common", "apps/accounts", "apps/file_manager", "apps/hiking_routes", "apps/hiking_records", "apps/map_chat"):
         for path in sorted((BASE / package).rglob("*.py")):
             if path.name.startswith("test") or "migrations" in path.parts:
                 continue
@@ -42,9 +42,18 @@ def inventory():
                                   for k, v in zip(value.keys, value.values, strict=True)}
                     private = fields.get("x-oss-object-acl") == "private"
                     no_store = "no-store" in (fields.get("Cache-Control") or "")
-                    calls.append(private)
+                    if not private:
+                        raise AssertionError(f"Missing ACL: {path.name} {function.name}")
+                    calls.add((path.name, function.name, method))
                     print(path.relative_to(BASE), function.name, method, "private", private, "no-store", no_store)
-    if len(calls) < 10 or not all(calls):
+    required = {
+        ("oss_direct.py", "sign_put", "sign_url"),
+        ("geo_store.py", "store", "put_object"),
+        ("publication_files.py", "_write", "put_object"),
+        ("photo_assets.py", "_write", "put_object"),
+        ("import_hiking_kmz.py", "put", "put_object"),
+    }
+    if not required.issubset(calls):
         raise AssertionError("Unrecognized ACL or missing write path")
     print("Explicit private declarations", len(calls))
 
@@ -67,21 +76,27 @@ def offline():
 
     from accounts import avatars
     from common.exceptions import APIError
+    from common.oss_acl import require_private_reuse
     from hiking_records import photo_assets, storage
-    from hiking_records.tests import PHOTO, FakeBucket
+    from hiking_records.tests import PHOTO, PHOTO_MD5, FakeBucket
     from hiking_routes import publication_files as files
     from map_chat import media
 
     settings.ALIYUN_ACCESS_KEY_ID = settings.ALIYUN_ACCESS_KEY_SECRET = ""
     settings.ALIYUN_OSS_BUCKET = "local-test"
     pending = Row(pk=1, uuid=uuid4(), state="allocated", expires_at=now() + timedelta(seconds=120),
-                  md5="stub", key=lambda name: "source", mime="image/jpeg", byte_count=len(PHOTO),
+                  content_md5=PHOTO_MD5, md5=PHOTO_MD5, upload_md5=PHOTO_MD5, mime="image/jpeg", byte_count=len(PHOTO),
                   phase="direct", failure_code="", message_id=None, source_key="source",
-                  bucket=settings.ALIYUN_OSS_BUCKET, staging_key="stage", mime_type="image/jpeg",
+                  bucket=settings.ALIYUN_OSS_BUCKET, owner_id=1, activity=Row(uuid=uuid4(), owner_id=1),
+                  file_uuid=uuid4(), client_file_uuid=uuid4(), generation=None, mime_type="image/jpeg",
                   final_key="final", size_bytes=len(PHOTO), sha256=sha256(PHOTO).hexdigest(),
                   purpose="activity_photo")
+    pending.final_key = storage.original_key(pending.activity.uuid, pending.purpose, pending.mime_type,
+                                              pending.file_uuid, pending.client_file_uuid)
     fake = FakeBucket()
     with patch.object(storage, "bucket_for_upload", return_value=fake), \
+            patch.object(storage, "worker_bucket", return_value=fake), \
+            patch.object(files, "worker_bucket", return_value=fake), \
             patch.object(files, "bucket_for_upload", return_value=fake), \
             patch.object(avatars, "bucket", return_value=fake), patch.object(media, "bucket", return_value=fake):
         with patch.object(fake, "sign_url", wraps=fake.sign_url) as signed:
@@ -94,17 +109,16 @@ def offline():
             if len(signed.call_args_list) != 4:
                 raise AssertionError("missing signed request")
             for call, fields in zip(signed.call_args_list, replies, strict=True):
-                if fields["x-oss-object-acl"] != "private" or call.kwargs["headers"] != fields:
+                if (fields["x-oss-object-acl"] != "private" or fields["x-oss-forbid-overwrite"] != "true"
+                        or call.kwargs["headers"] != fields):
                     raise AssertionError("private header absent or changed")
         print("PASS four signed upload header pairs")
-        fake.add("stage", PHOTO, "image/jpeg")
-        with patch.object(fake, "copy_object", wraps=fake.copy_object) as copy:
-            storage.verify_and_promote(pending)
-            fields = copy.call_args.kwargs["headers"]
-            assert fields["x-oss-object-acl"] == "private"
-            assert fields["Cache-Control"] == "private, no-store"
-            assert fields["x-oss-metadata-directive"] == "REPLACE"
-        print("PASS private conditional copy")
+        fake.add(pending.final_key, PHOTO, "image/jpeg")
+        with patch.object(fake, "copy_object") as copy, patch.object(fake, "get_object", wraps=fake.get_object) as get:
+            storage.verify_upload(pending)
+            get.assert_called_once_with(pending.final_key, process="image/info", params={})
+            copy.assert_not_called()
+        print("PASS metadata-only private original validation")
         with patch.object(fake, "put_object", create=True) as put:
             for variant in ("thumb.jpg", "display.jpg"):
                 photo_assets._write(pending, variant, PHOTO)
@@ -116,7 +130,7 @@ def offline():
                 patch.object(fake, "copy_object", wraps=fake.copy_object) as copy:
             acl.return_value = Row(acl="default")
             try:
-                storage.verify_and_promote(pending)
+                require_private_reuse(fake, pending.final_key)
             except APIError as error:
                 assert error.msg == "OSS_OBJECT_NOT_PRIVATE"
             else:
@@ -124,7 +138,7 @@ def offline():
             acl.assert_called_once_with(pending.final_key)
             copy.assert_not_called()
             acl.return_value = Row(acl="private")
-            storage.verify_and_promote(pending)
+            require_private_reuse(fake, pending.final_key)
             copy.assert_not_called()
             print("PASS existing object: default blocked, private recovered, no ACL mutation")
 

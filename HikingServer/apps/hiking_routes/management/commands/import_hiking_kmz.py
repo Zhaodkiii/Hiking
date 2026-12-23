@@ -30,7 +30,7 @@ from hiking_routes.models import (
 )
 from hiking_routes.publication_files import (
     already_exists,
-    bucket_for_upload,
+    worker_bucket,
     create_package,
     read_verified,
 )
@@ -51,7 +51,7 @@ BOXES = {
 
 
 def put(key, data, mime):
-    bucket = bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+    bucket = worker_bucket(settings.ALIYUN_OSS_BUCKET)
     digest = hashlib.sha256(data).hexdigest()
     created = False
     try:
@@ -71,8 +71,8 @@ def put(key, data, mime):
             raise
     if not created:
         require_private_reuse(bucket, key)
-    # Existing, multipart and copied objects may have opaque provider ETags.
-    read_verified(bucket, key, len(data), digest)
+        # Existing, multipart and copied objects may have opaque provider ETags.
+        read_verified(bucket, key, len(data), digest)
     return {
         "bucket": settings.ALIYUN_OSS_BUCKET,
         "final_key": key,
@@ -351,7 +351,7 @@ def publish(batch):
 def verify(batch):
     from hiking_routes.publication_files import visible_versions
 
-    bucket = bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+    bucket = worker_bucket(settings.ALIYUN_OSS_BUCKET)
     for path, (sha, parts, points, images) in batch.items():
         v = visible_versions().get(
             route__seed_key="hf-kmz-" + sha,

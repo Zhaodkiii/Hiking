@@ -157,7 +157,7 @@ def preview_fields(owner, values):
         segments = activity_segments(read_original(upload))
     else:
         from .publication_files import consume_gpx
-        content = values.get("inline_gpx") or consume_gpx(owner, values["gpx_token"])
+        content = consume_gpx(owner, values["gpx_token"])
         segments, waypoints = parse_publication_gpx(content, include_waypoints=values.get("include_gpx_waypoints", True))
     retained = crop_track(segments, values["trim_start_m"], values["trim_end_m"])
     warnings = []
@@ -194,7 +194,7 @@ def preview_fields(owner, values):
     }
 
 
-def make_preview(owner, values):
+def make_preview(owner, values, *, claim=None):
     if UserRoutePreview.objects.filter(owner=owner, published_version=None, expires_at__gt=timezone.now()).exclude(uuid=values.get("replaces_preview_id")).count() >= 100:
         raise APIError("ROUTE_PREVIEW_LIMIT", status_code=429)
     snapshot = None
@@ -217,9 +217,14 @@ def make_preview(owner, values):
         confirmation = {**values, "destination_revision": fields["destination_revision"]}
         fields["payload"]["_scope_hash"] = confirmation_hash(confirmation, snapshot.manifest, fields["payload"])
         fields["payload"]["_snapshot_id"] = str(snapshot.snapshot_uuid)
+    # All object I/O precedes the short SQL transaction. A stale task must
+    # never retire the prior draft after another worker has taken its lease.
+    fields["payload"]["geometry"] = PreparedRouteGeometry.prepare(fields["payload"]["geometry"])
     # Invalidate only the previous private preview of this draft. A stale open
     # review must never publish a less restrictive crop after it was replaced.
     with transaction.atomic():
+        if claim is not None and not claim.select_for_update().first():
+            return None
         if previous := values.get("replaces_preview_id"):
             old = UserRoutePreview.objects.select_for_update().filter(owner=owner, uuid=previous).first()
             if old and old.published_version_id:
@@ -230,6 +235,11 @@ def make_preview(owner, values):
                 old.expires_at = timezone.now()
                 old.save(update_fields=["expires_at"])
         row = UserRoutePreview.objects.create(**fields)
+        if claim is not None:
+            claim.update(state="ready", token=None, preview=row, request_data={})
+        if token := values.get("gpx_token"):
+            from .publication_files import cleanup_gpx
+            transaction.on_commit(lambda: cleanup_gpx(owner, token), robust=True)
         # Use the same immutable descriptor for the initial and restored scope hash.
         return UserRoutePreview.objects.select_related("source_revision__activity", "destination").get(pk=row.pk)
 
@@ -241,11 +251,16 @@ def preview_data(preview, *, thumbnails=True):
     if thumbnails and source and data["photos"]:
         uploads = photo_uploads(preview)
         for photo, original in zip(data["photos"], preview.__dict__["payload"]["photos"]):
-            asset = getattr(uploads[original["source_file_id"]], "photo_asset", None)
+            upload = uploads[original["source_file_id"]]
+            asset = getattr(upload, "photo_asset", None)
             if asset and asset.state == "ready" and asset.thumbnail:
                 descriptor = asset.thumbnail
                 photo.update(thumbnail_url=sign_get(SimpleNamespace(**descriptor)),
                              thumbnail_size=descriptor["size"], thumbnail_sha256=descriptor["sha256"])
+            else:
+                # Private owner-only preview. OSS transforms lazily and the URL
+                # cannot be repurposed to fetch the full-resolution original.
+                photo["thumbnail_url"] = sign_get(upload, preview_thumbnail=True)
     return {
         **data, "scope_hash": preview.payload.get("_scope_hash") or scope_hash(preview),
         "scope_schema": 1 if "_scope_hash" in preview.payload else None,
@@ -283,7 +298,7 @@ def photo_uploads(preview):
     identifiers = {photo["source_file_id"] for photo in photos}
     source = preview.source_revision
     uploads = {
-        str(upload.file_uuid): upload for upload in HikingUploadSession.objects.select_related("photo_asset").filter(
+        str(upload.file_uuid): upload for upload in HikingUploadSession.objects.select_related("photo_asset", "activity", "file").filter(
             pk__in=source.revision_files.values("upload_id"), owner_id=preview.owner_id,
             activity_id=source.activity_id, file_uuid__in=identifiers,
             purpose=HikingUploadSession.Purpose.PHOTO, file__user_id=preview.owner_id, file__is_deleted=False,
@@ -333,8 +348,7 @@ def _prepare_assets(preview, version_no, uploads=None):
     )
 
 
-def publish_gpx_preview(owner, preview_uuid, key):
-    digest = fingerprint(key)
+def publish_gpx_preview(owner, preview_uuid, digest):
     request_hash = fingerprint(str(preview_uuid))
     if response := _receipt(owner, digest, request_hash):
         return response
@@ -352,11 +366,12 @@ def publish_gpx_preview(owner, preview_uuid, key):
             status=preview.payload.get("expected_status"),
         )
     package = _prepare_assets(preview, version_no)
-    return _store_publication(owner, preview_uuid, digest, request_hash, package)
+    return _store_publication(owner, preview_uuid, digest, request_hash, package,
+                              prepared=PreparedRouteGeometry(preview))
 
 
 @transaction.atomic
-def _store_publication(owner, preview_uuid, digest, request_hash, package, *, accepted=None):
+def _store_publication(owner, preview_uuid, digest, request_hash, package, *, accepted=None, prepared=None):
     lock_catalog()
     if not accepted and (response := _receipt(owner, digest, request_hash)):
         return response
@@ -375,7 +390,9 @@ def _store_publication(owner, preview_uuid, digest, request_hash, package, *, ac
         if accepted is not None and scope_hash(preview) != scope_hash(accepted):
             raise APIError("SCOPE_CHANGED", status_code=409)
         payload = preview.__dict__["payload"]
-        geometry = PreparedRouteGeometry(accepted) if accepted else preview.payload["geometry"]
+        geometry = PreparedRouteGeometry(accepted) if accepted else prepared
+        if geometry is None or geometry.ref != payload["geometry"]:
+            raise APIError("SCOPE_CHANGED", status_code=409)
         if preview.expected_version_uuid:
             route, version_no = _check_update(
                 owner, preview.route_uuid, preview.expected_version_uuid, destination, lock=True,

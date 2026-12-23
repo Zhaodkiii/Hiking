@@ -1,5 +1,6 @@
 import json
-from hashlib import sha256
+import base64
+from hashlib import md5, sha256
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,6 +25,14 @@ from .tasks import cleanup_locations, process_media
 from .urls import spec, validate
 
 BASE = "/api/v1/hiking/map-chat/"
+
+
+def image_info(size, width, height):
+    import json
+    data = dict(FileSize=size, ImageWidth=width, ImageHeight=height, Format="jpg", FrameCount=1)
+    stream = BytesIO(json.dumps({k: {"value": str(v)} for k, v in data.items()}).encode())
+    stream.content_type, stream.etag, stream.headers = "application/json", "info", {}
+    return stream
 
 
 def uid():
@@ -234,7 +243,7 @@ class ChatTests(Base, TestCase):
         digest = sha256(data).hexdigest()
         media = self.call(
             self.r + "media/",
-            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, width=40,height=60,quality="standard"),
+            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, content_md5=base64.b64encode(md5(data).digest()).decode(), width=40,height=60,quality="standard"),
         )
         command = public()
         command.update(kind="image_text", media_ids=[media["media_id"]])
@@ -245,8 +254,8 @@ class ChatTests(Base, TestCase):
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
-        oss.get_object.return_value = BytesIO(data)
-        confirmed = self.call(path + "complete/", dict(checksum=digest,generation=1), status=202)
+        oss.get_object.return_value = image_info(len(data), 40, 60)
+        confirmed = self.call(path + "renew/", {})
         self.assertEqual(confirmed["state"], "uploaded")
         self.assertNotIn("message_id", confirmed)
         self.assertFalse(self.call(path + "access/", dict(variant="display"))["available"])
@@ -265,7 +274,7 @@ class ChatTests(Base, TestCase):
         self.assertEqual([f["available"] for f in files], [True, False])
         unused = self.call(
             self.r + "media/",
-            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, width=40,height=60,quality="standard"),
+            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, content_md5=base64.b64encode(md5(data).digest()).decode(), width=40,height=60,quality="standard"),
         )
         other = "media/" + unused["media_id"] + "/"
         oss.head_object.return_value = None
@@ -345,7 +354,7 @@ class ChatTests(Base, TestCase):
             consume_ticket(ticket)
 
     @patch("map_chat.media.bucket")
-    def test_partial_render_write_retry_then_cancel(self, mock_bucket):
+    def test_master_read_retry_then_cancel(self, mock_bucket):
         oss = mock_bucket.return_value
         oss.sign_url.return_value = "https://test.invalid/upload"
         buf = BytesIO()
@@ -354,20 +363,22 @@ class ChatTests(Base, TestCase):
         digest = sha256(data).hexdigest()
         media = self.call(
             self.r + "media/",
-            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, width=32,height=32,quality="standard"),
+            dict(client_media_id=uid(), mime="image/jpeg", source="album", bytes=len(data), sha256=digest, content_md5=base64.b64encode(md5(data).digest()).decode(), width=32,height=32,quality="standard"),
         )
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
         oss.get_object.return_value = BytesIO(data)
-        oss.put_object.side_effect = [None, OSError("network interruption")]
-        self.call("media/" + media["media_id"] + "/complete/", dict(checksum=digest,generation=1), status=202)
+        oss.get_object.side_effect = OSError("network interruption")
+        self.call("media/" + media["media_id"] + "/renew/", {})
         self.call(
             self.msg, dict(public(), kind="image_text", media_ids=[media["media_id"]]), status=409
         )
         item = Media.objects.get()
         process_media(item.pk, item.generation)
-        self.assertEqual(oss.delete_object.call_count, 2)
+        oss.delete_object.assert_not_called()
+        oss.put_object.assert_not_called()
+        self.assertEqual(Media.objects.get(pk=item.pk).state, "uploaded")
         self.assertFalse(self.call(self.msg)["items"])
         self.call("media/"+media["media_id"]+"/", method="delete")
         process_media(item.pk, item.generation)

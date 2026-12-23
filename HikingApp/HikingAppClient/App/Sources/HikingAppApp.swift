@@ -15,6 +15,7 @@ struct HikingAppApp: App {
                     Color.clear
                 } else {
                     ContentView(dependencies: container.contentDependencies)
+                        .onAppear { ChatPhotoTiming.mark("launch", UUID().uuidString) }
                 }
             #else
                 ContentView(dependencies: container.contentDependencies)

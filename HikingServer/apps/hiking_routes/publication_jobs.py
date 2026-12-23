@@ -118,8 +118,11 @@ def by_key(owner, key):
 
 @transaction.atomic
 def accept(owner, preview_uuid, key):
+    from .models import RouteFileOperation
     _lock_owner(owner)
     digest = fingerprint(key)
+    if RouteFileOperation.objects.filter(owner=owner, kind="publish", digest=digest).exists():
+        raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
     keys = RoutePublicationRequest.objects.filter(owner=owner, key_digest=digest)
     if alias := keys.first():
         return _check_alias(alias, preview_uuid)

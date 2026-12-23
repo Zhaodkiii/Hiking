@@ -14,6 +14,7 @@ struct ChatAlbumPicker {
     var roomTitle: String = ""
     var draftStore: ChatStore? = nil
     var roomID: String = ""
+    var timingID: String = ""
 
     var page: ((String) -> AnyView)?
     var initial: String?
@@ -525,7 +526,10 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
                 quality.accessibilityValue = session.original ? "已开启" : "未开启"
                 actions.addArrangedSubview(quality)
             }
-            let submit = UIButton.albumButton("") { [weak self] in self?.commit() }
+            let submit = UIButton.albumButton("") { [weak self] in
+                self?.recordSendTap()
+                self?.commit()
+            }
             submit.configuration = .prominentGlass()
             submit.configuration?.title = (appending ? "添加" : "发送") + "(\(count))"
             submit.accessibilityIdentifier = "chat.album.send"
@@ -775,6 +779,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
                 grid.reloadItems(at: [path])
             }
         } else {
+            ChatPhotoTiming.mark("select", config.timingID)
             do { try session.append([ChatAlbumItem(asset: asset)]) }
             catch { albumAlert(session.limit == 1 ? "当前只能发送单张照片" : "最多选择 \(session.limit) 张"); return }
         }

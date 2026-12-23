@@ -11,7 +11,8 @@ from common.response import success_response
 from .activity_services import revision_files
 from .serializers import DownloadRequest, UploadRequest
 from .services import (
-    complete_upload,
+    request_verification,
+    renew_upload,
     ensure_file_visible,
     lookup_upload,
     open_upload,
@@ -45,12 +46,14 @@ def _upload_data(upload, issue_put=False, *, is_new=False):
         "upload_id": upload.uuid,
         "state": "ready" if upload.file_id else "pending",
     }
-    verifying = not upload.file_id and upload.verification_expires_at and upload.verification_expires_at > timezone.now()
-    data["retry_after_s"] = 3 if verifying else 0
+    if upload.verification_error and not upload.file_id:
+        raise APIError(upload.verification_error, status_code=422)
+    verifying = not upload.file_id and (
+        upload.verification_due or (upload.verification_expires_at and upload.verification_expires_at > timezone.now())
+    )
+    data["retry_after_s"] = 1 if verifying else 0
     if verifying:
         data["state"] = "verifying"
-    if upload.purpose == "activity_photo":
-        data["variant_state"] = getattr(getattr(upload, "photo_asset", None), "state", "pending")
     if issue_put and not upload.file_id and not verifying:
         expires_at = timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS)
         url, headers = sign_put(upload)
@@ -66,6 +69,8 @@ class Uploads(PrivateJSONView):
         serializer = UploadRequest(data=request.data)
         serializer.is_valid(raise_exception=True)
         upload, created = open_upload(request.user, **serializer.validated_data)
+        if upload.verification_error:
+            upload = renew_upload(request.user, upload.uuid)
         return success_response({**_upload_data(upload, issue_put=True, is_new=created), "is_new": created},
                                 status_code=201 if created else 200)
 
@@ -77,17 +82,12 @@ class UploadDetail(PrivateJSONView):
 
 class UploadRenew(PrivateJSONView):
     def post(self, request, upload_id):
-        return success_response(_upload_data(lookup_upload(request.user, upload_id), issue_put=True))
+        return success_response(_upload_data(renew_upload(request.user, upload_id), issue_put=True))
 
 
 class UploadComplete(PrivateJSONView):
     def post(self, request, upload_id):
-        try:
-            upload = complete_upload(request.user, upload_id)
-        except APIError as exc:
-            if exc.msg != "UPLOAD_VERIFICATION_IN_PROGRESS":
-                raise
-            upload = lookup_upload(request.user, upload_id)
+        upload = request_verification(request.user, upload_id)
         return success_response(_upload_data(upload), status_code=200 if upload.file_id else 202)
 
 

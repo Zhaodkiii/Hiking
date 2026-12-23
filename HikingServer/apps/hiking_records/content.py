@@ -1,16 +1,10 @@
-"""Decode accepted private originals and extract server-observed metadata."""
+"""Extract trusted measurements and place profiles from bounded track data."""
 
 import gzip
 import json
 import math
 from datetime import datetime, timedelta
 from uuid import UUID
-
-from PIL import Image
-from pillow_heif import register_heif_opener
-
-
-register_heif_opener(thumbnails=False)
 
 TRACK_EXPANDED_LIMIT = 160 * 1024 * 1024
 TRACK_POINT_LIMIT = 500_000
@@ -21,13 +15,6 @@ EARTH_RADIUS_M = 6_371_008.8
 _TRACK_SOURCES = {"phone_gps", "gpx_import"}
 _SEGMENT_REASONS = {"start", "resume", "signal_recovered", "app_recovered", "imported", "legacy_unknown"}
 _EVENT_TYPES = {"start", "pause", "resume", "finish"}
-_PHOTO_FORMATS = {
-    "image/jpeg": "JPEG",
-    "image/png": "PNG",
-    "image/webp": "WEBP",
-    "image/heic": "HEIF",
-    "image/heif": "HEIF",
-}
 
 
 def _number(value, lower=None, upper=None):
@@ -153,19 +140,3 @@ def process_track(stream, activity_id):
         "first_sample_at": first_time.isoformat().replace("+00:00", "Z") if first_time else None,
         "last_sample_at": last_time.isoformat().replace("+00:00", "Z") if last_time else None,
     }
-
-
-def process_photo(stream, mime_type):
-    with Image.open(stream) as photo:
-        width, height = photo.size
-        if (
-            photo.format != _PHOTO_FORMATS[mime_type]
-            or width < 1 or height < 1 or width * height > PHOTO_PIXEL_LIMIT
-        ):
-            raise ValueError("Invalid photo format or dimensions")
-        # Verify structural data, then decode the image to catch truncated originals.
-        photo.verify()
-    stream.seek(0)
-    with Image.open(stream) as photo:
-        photo.load()
-    return {"width": width, "height": height}

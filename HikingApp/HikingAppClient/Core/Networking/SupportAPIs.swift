@@ -81,32 +81,6 @@ struct SupportDeviceAPI {
     }
 }
 
-struct ManagedFileUploadPayload: Sendable {
-    let data: Data
-    let fileName: String
-    let businessType: String
-    let businessID: String
-    let isPublic: Bool
-    /// 上传进度 0.0 ... 1.0；在 OSS `putObject` 阶段回调（`OSSClientWrapper` 已在主线程派发）。
-    let onUploadProgress: (@Sendable (Double) -> Void)?
-
-    init(
-        data: Data,
-        fileName: String,
-        businessType: String,
-        businessID: String,
-        isPublic: Bool,
-        onUploadProgress: (@Sendable (Double) -> Void)? = nil
-    ) {
-        self.data = data
-        self.fileName = fileName
-        self.businessType = businessType
-        self.businessID = businessID
-        self.isPublic = isPublic
-        self.onUploadProgress = onUploadProgress
-    }
-}
-
 struct ManagedFileRecord: Codable, Identifiable, Sendable {
     let id: Int
     let fileUUID: String
@@ -152,20 +126,6 @@ struct SupportFileAPI {
 
     init(engine: SupportNetworkEngine) {
         self.configuration = SupportBackendConfiguration(engine: engine, logger: engine.networkLogger)
-    }
-
-    func registerFile(_ request: ManagedFileUploadRequest) async throws -> ManagedFileRecord {
-        let operation = CacheableSupportNetworkOperation(
-            name: "File.Register",
-            apiName: "FileAPI",
-            request: .init(
-                method: .post,
-                path: "/api/v1/files/register/",
-                body: .json(AnyEncodable(request)),
-                strategy: .init(requiresAuth: true)
-            )
-        )
-        return try await configuration.executeDecoded(ManagedFileRecord.self, operation: operation)
     }
 
     func list(
@@ -227,34 +187,6 @@ struct SupportFileAPI {
             )
         )
         _ = try await configuration.execute(operation)
-    }
-}
-
-struct ManagedFileUploadRequest: Encodable, Sendable {
-    let fileUUID: String
-    let originalName: String
-    let fileSize: Int
-    let mimeType: String
-    let filePath: String
-    let objectKey: String
-    let storageType: String
-    let businessType: String
-    let businessID: String
-    let isPublic: Bool
-    let fileMD5: String
-
-    enum CodingKeys: String, CodingKey {
-        case fileUUID = "fileUuid"
-        case originalName = "originalName"
-        case fileSize = "fileSize"
-        case mimeType = "mimeType"
-        case filePath = "filePath"
-        case objectKey = "objectKey"
-        case storageType = "storageType"
-        case businessType = "businessType"
-        case businessID = "businessId"
-        case isPublic = "isPublic"
-        case fileMD5 = "fileMd5"
     }
 }
 

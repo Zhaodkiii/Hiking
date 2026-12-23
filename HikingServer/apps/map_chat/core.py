@@ -12,6 +12,7 @@ from django.db.models import F, Q
 from django.utils.module_loading import import_string
 from django.utils.timezone import now
 
+from .photo_timing import mark as photo_mark
 from .models import (
     Author,
     Block,
@@ -242,7 +243,11 @@ def dispatch(event_id):
         return
     event = events.select_related("room").get()
     room_id = str(event.room.uuid)
+    if event.kind == "message.published":
+        photo_mark("dispatch_begin", event.subject_uuid)
     send_group("r." + room_id, dict(type="room.event", room_id=room_id, seq=event.seq))
+    if event.kind == "message.published":
+        photo_mark("dispatch_done", event.subject_uuid)
     events.filter(lease_token=token).update(dispatch_state="done", lease_until=None, lease_token=None)
 
 
