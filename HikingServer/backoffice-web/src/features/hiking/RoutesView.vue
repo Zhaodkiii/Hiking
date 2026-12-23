@@ -1,6 +1,8 @@
 <template>
   <PageHeading title="线路管理" description="核对公开线路、版本和归属，维护可供用户下载的线路。">
-    <template #actions><RouterLink v-if="auth.hasPermission('hiking:sync:diagnose')" to="/routes/publication-jobs"><a-button>发布任务</a-button></RouterLink><a-button v-if="canPublish" type="primary" @click="router.push('/routes/new')"><PlusOutlined /> 发布运营线路</a-button></template>
+    <template #actions>
+      <a-button v-if="canPublish" type="primary" @click="router.push('/routes/new')"><PlusOutlined /> 发布运营线路</a-button>
+    </template>
   </PageHeading>
   <a-card :body-style="{ padding: 0 }">
     <a-alert v-if="router.currentRoute.value.query.owner_id" :message="'发布者 #'+router.currentRoute.value.query.owner_id" type="info"><template #action><a-button @click="router.replace('/routes').then(reset)">全部发布者</a-button></template></a-alert>

@@ -5,8 +5,9 @@ chat and hiking fixture helpers use their normal service routes. Every test owns
 its own database transaction and local cache.
 """
 
+from base64 import b64encode
 from datetime import datetime, timedelta
-from hashlib import sha256
+from hashlib import md5, sha256
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -30,9 +31,8 @@ from hiking_plans.models import OutingInvite, Participant, Plan
 from hiking_routes.models import Destination, HikingProfile
 from map_chat import test_relationships
 from map_chat.core import author_for
-from map_chat.models import Inbox, Media, Message, Room
+from map_chat.models import Inbox, Message, Room
 from map_chat.relationships import lock_pair
-from map_chat.tasks import process_media
 from map_chat.test_chat import Base, public, text, uid
 from push_admin import tests as admin
 from push_core import dispatch, reminders
@@ -533,16 +533,11 @@ class MobileJourney(_Mobile, Base, TestCase):
                 "height": 60,
                 "bytes": len(data),
                 "sha256": checksum,
+                "content_md5": b64encode(md5(data).digest()).decode(),
             },
         )
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
-        )
-        oss.get_object.return_value = BytesIO(data)
-        self.call(
-            "media/" + media["media_id"] + "/complete/",
-            {"checksum": checksum, "generation": media["generation"]},
-            status=202,
         )
         command = dict(
             public("照片"),
@@ -550,15 +545,10 @@ class MobileJourney(_Mobile, Base, TestCase):
             media_ids=[media["media_id"]],
             mention_author_ids=[ref],
         )
-        # Unverified bytes and the media worker alone must not publish or push.
         self.call(self.msg, command, status=409)
         self.drain()
         self.outgoing.assert_called_once()
-        item = Media.objects.get()
-        process_media(item.pk, item.generation)
-        process_media(item.pk, item.generation)
-        self.drain()
-        self.outgoing.assert_called_once()
+        command["upload_generations"] = [media["generation"]]
         accepted = self.call(self.msg, command, status=201)
         self.assertEqual(accepted["message"]["attachments"][0]["sender_preview"]["sha256"], checksum)
         self.assertEqual(self.call(self.msg, command)["message_id"], accepted["message_id"])

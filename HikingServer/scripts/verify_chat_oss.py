@@ -74,7 +74,7 @@ def run(args):
     django.setup()
     logging.disable(logging.CRITICAL)
     from map_chat.test_chat import Base
-    from map_chat.media import process, bucket
+    from map_chat.media import bucket
     from map_chat.models import Media
 
     env = {**dotenv_values(ROOT / ".env"), **os.environ}
@@ -112,15 +112,7 @@ def run(args):
         if path == case.msg and body.get("media_ids"):
             mid, = body["media_ids"]
             case.login(ids[mid])
-            case.call(path, body, status=202)
-            item = Media.objects.get(uuid=mid)
-            for attempt in range(3):
-                if process(item.pk, item.generation) is not False:
-                    break
-                time.sleep(2 ** attempt)
-            item.refresh_from_db()
-            if item.state != "ready":
-                raise ValueError("Master not ready")
+            case.call(path, body, status=201)
             counts["published"] += 1
             return case.call(path, body)
         case.login(case.b)

@@ -62,30 +62,10 @@ def run():
             raise RuntimeError("Upload failed")
         print("AVATAR_PUT_MS", elapsed(t), flush=True)
         t = perf_counter()
-        complete = post(f"uploads/{op['upload_id']}/complete/", {"uploaded": True}, 202)
-        assert complete["state"] == "verifying"
-        print("AVATAR_ACK_MS", elapsed(t), flush=True)
-        t = perf_counter()
-        # An in-memory broker does not have a separate process. Run the
-        # identical worker after the ACK, inside the disposable test database.
-        storage = worker_bucket()
-        get = storage.get_object
-        metadata_sizes = []
-
-        def observe(key, **kwargs):
-            if kwargs.get("process") != "image/info":
-                raise AssertionError("Unexpected source GET")
-            obj = get(key, **kwargs)
-            metadata_sizes.append(obj.content_length)
-            return obj
-
-        with patch.object(avatars, "worker_bucket", return_value=storage), \
-                patch.object(storage, "get_object", observe), \
-                patch.object(storage, "put_object", side_effect=AssertionError("Duplicate PUT")), \
-                patch.object(storage, "head_object", side_effect=AssertionError("Redundant HEAD")):
-            avatars.process(op["upload_id"])
-        print("AVATAR_TASK_MS", elapsed(t), "through_task_ms", elapsed(start),
-              "metadata_bytes", metadata_sizes, flush=True)
+        with patch.object(avatars, "worker_bucket", side_effect=AssertionError("Unexpected server OSS call")):
+            complete = post(f"uploads/{op['upload_id']}/complete/", {"uploaded": True}, 200)
+        assert complete["state"] == "active"
+        print("AVATAR_ACK_MS", elapsed(t), "through_activation_ms", elapsed(start), flush=True)
         profile = client.get(ROOT).json()["data"]
         assert profile["last_result"]["state"] == "active"
         assert worker_bucket().get_object_acl(key).acl == "private"

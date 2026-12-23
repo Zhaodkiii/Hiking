@@ -1,0 +1,13 @@
+﻿版本,轮次,业务,字节,iPhone 17 Pro 直传 OSS 毫秒,Mac 隔离服务端确认至就绪毫秒,OSS 权限与长度核验,测试文件清理
+HK31.4,1,activity_photo,632139,851.0,397.78,通过,已清理
+HK31.4,1,activity_track,14605,89.0,103.32,通过,已清理
+HK31.4,2,activity_photo,632139,871.0,420.35,通过,已清理
+HK31.4,2,activity_track,14605,79.0,102.97,通过,已清理
+HK31.4,3,activity_photo,632139,760.0,334.12,通过,已清理
+HK31.4,3,activity_track,14605,130.0,108.31,通过,已清理
+HK32,1,activity_photo,632139,756.0,6.41,通过,已清理
+HK32,1,activity_track,14605,136.0,3.64,通过,已清理
+HK32,2,activity_photo,632139,827.0,5.98,通过,已清理
+HK32,2,activity_track,14605,113.0,3.37,通过,已清理
+HK32,3,activity_photo,632139,572.0,7.62,通过,已清理
+HK32,3,activity_track,14605,59.0,3.03,通过,已清理

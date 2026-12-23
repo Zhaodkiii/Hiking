@@ -2,14 +2,13 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from backoffice.models import AdminAuditLog
 from hiking_plans.models import Outing
 from hiking_plans.outings import today
 from hiking_records.models import HikingActivity
-from hiking_routes.models import Destination, RoutePublicationJob
+from hiking_routes.models import Destination
 
 
 class HikingWorkspaceTests(TestCase):
@@ -22,10 +21,6 @@ class HikingWorkspaceTests(TestCase):
         cls.place = Destination.objects.create(name="验收地点", region_code="CN-JX-PX", status="published")
         cls.activity = HikingActivity.objects.create(
             uuid=uuid4(), owner=cls.solo, destination_id=cls.place.uuid, sync_revision=3,
-        )
-        cls.job = RoutePublicationJob.objects.create(
-            owner=cls.solo, activity=cls.activity, next_at=timezone.now(),
-            scope_hash="test", progress={"ready": 7, "total": 8, "private_field": "must not be returned"},
         )
 
     def setUp(self):
@@ -53,15 +48,11 @@ class HikingWorkspaceTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()["data"]
         self.assertEqual(data["revision"], 3)
-        self.assertEqual(data["jobs"][0]["progress"], {"ready": 7, "total": 8})
+        self.assertEqual(data["publications"], [])
+        self.assertEqual(data["uploads"], [])
+        self.assertNotIn("snapshots", data)
+        self.assertNotIn("jobs", data)
         self.assertNotIn("owner", data)
         self.assertTrue(AdminAuditLog.objects.filter(
             user=self.operator, action="hiking.sync.diagnose", resource_id=str(self.activity.uuid),
         ).exists())
-
-    def test_filter_publication_task_by_uuid(self):
-        self.api.force_authenticate(self.operator)
-        response = self.api.get("/api/admin/v1/hiking/publication-jobs/", {"job_id": str(self.job.uuid)})
-        self.assertEqual(response.status_code, 200)
-        rows = response.json()["data"]["items"]
-        self.assertEqual([row["id"] for row in rows], [str(self.job.uuid)])

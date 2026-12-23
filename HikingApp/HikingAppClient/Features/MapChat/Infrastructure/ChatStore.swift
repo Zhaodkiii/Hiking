@@ -8,7 +8,6 @@ nonisolated struct ChatJob: Codable, Sendable {
     var preview: Data? = nil
     var phase = "sending"
     var attempts = 0
-    var acceptedId: String? = nil
     var membershipEpoch: Int? = nil
     var itineraryRevision: Int? = nil
     var visibilityRevision: Int? = nil
@@ -802,7 +801,7 @@ actor ChatStore {
         try db.transaction {
             try db.rows("UPDATE outbox SET phase=?,request_blob=?,request_digest=?,retry_count=? WHERE client_id=?",
                         [job.phase, try db.seal(job), try digest(job), String(job.attempts), job.id])
-            try db.rows("UPDATE message SET state=?,server_id=? WHERE local_id=?", [job.phase, job.acceptedId, job.id])
+            try db.rows("UPDATE message SET state=? WHERE local_id=?", [job.phase, job.id])
         }
     }
 

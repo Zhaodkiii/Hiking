@@ -28,13 +28,13 @@ from hiking_routes.models import (
     RouteVersion,
     RouteVersionFile,
 )
-from hiking_routes.publication_files import (
+from hiking_routes.management.catalog_package import (
     already_exists,
     worker_bucket,
     create_package,
     read_verified,
 )
-from hiking_routes.publication_geometry import crop_track, published_elevation_profile
+from hiking_routes.management.kmz_elevation import crop_track, published_elevation_profile
 from hiking_routes.services import lock_catalog, route_data
 
 ROOT = (

@@ -203,23 +203,10 @@ def _collect_uploads(activity, payload, waypoints, attachments):
             processed_metadata=upload.processed_metadata,
         )
 
-    if track is not None:
-        meta = track.processed_metadata
-    else:
-        meta = {}
-    if "track_endpoints" in payload:
-        import math
-        observed = meta.get("place_profile") or {}
-        for point, key in zip(payload["track_endpoints"], ("start", "end")):
-            if key not in observed or not all(math.isfinite(v) and abs(v - w) <= 1e-6
-                                               for v, w in zip(point, observed[key])):
-                raise APIError("TRACK_ENDPOINT_MISMATCH", status_code=422)
-    segment_lengths = meta.get("segment_lengths_m", {})
-    for item in waypoints:
-        if item["geometry_kind"] == "track_segment":
-            length = segment_lengths.get(item.get("segment_id"))
-            if length is None or not 0 <= item["start_offset_m"] < item["end_offset_m"] <= length:
-                raise APIError("INVALID_WAYPOINT_SEGMENT", status_code=422)
+    if track is None and ("track_endpoints" in payload or any(
+        x.get("segment_id") is not None for x in attachments + waypoints
+    )):
+        raise APIError("TRACK_REQUIRED", status_code=422)
     return track, photos.values()
 
 
@@ -229,12 +216,10 @@ def _advance(state):
     return state.change_cursor
 
 
-def finalize_snapshot(state, activity, snapshot, payload, attachments):
-    """Materialize the registered inventory under the caller's owner and activity locks."""
-    waypoints = snapshot.manifest["waypoints"]
-    owner = snapshot.owner
-    snapshot_id = snapshot.snapshot_uuid
-    _assert_version(activity.sync_revision, snapshot.base_revision)
+def finalize_snapshot(state, activity, payload, waypoints, attachments):
+    """Store the phone's measurements as user-supplied private activity data."""
+    owner = state.owner
+    snapshot_id = payload["snapshot_id"]
     _validate_body(activity, payload)
     if "destination_assignment" in payload:
         from hiking_routes.models import Destination
@@ -246,16 +231,15 @@ def finalize_snapshot(state, activity, snapshot, payload, attachments):
         activity.assignment_boundary_id = None
     head = _head(activity)
     track, photos = _collect_uploads(activity, payload, waypoints, attachments)
-    if track and (not head or head.track_upload_id != track.pk) and track.processed_metadata.get(
-            "place_profile") and "track_endpoints" not in payload:
-        raise APIError("TRACK_ENDPOINTS_REQUIRED", status_code=422)
+    if track and "track_endpoints" not in payload:
+        if head and head.track_upload_id == track.pk and head.manifest.get("track_endpoints"):
+            payload["track_endpoints"] = head.manifest["track_endpoints"]
     manifest = _normalized({
         **payload, "activity_id": str(activity.uuid), "activity_type": activity.activity_type,
         "reference_activity_uuid": activity.reference_activity_uuid,
         "reference_version_id": activity.reference_version_id, "plan_uuid": activity.plan_uuid,
         "destination_id": activity.destination_id, "assignment_boundary_id": activity.assignment_boundary_id,
         "destination_assignment": activity.destination_assignment, "waypoints": waypoints, "attachments": attachments,
-        "track_metadata": {k: v for k, v in track.processed_metadata.items() if k != "place_profile"} if track else None,
     })
     revision = HikingActivityRevision.objects.create(
         activity=activity, owner=owner, revision=activity.sync_revision + 1, base_revision=activity.sync_revision,
@@ -271,11 +255,6 @@ def finalize_snapshot(state, activity, snapshot, payload, attachments):
     activity.sync_revision = revision.revision
     activity.save(update_fields=["status", "ended_at", "sync_revision", "updated_at",
                                  "destination_id", "destination_assignment", "assignment_boundary_id"])
-    from hiking_routes.publication_jobs import invalidate_activity
-    activity.pending_snapshots.filter(state__in=("pending", "blocked")).exclude(pk=snapshot.pk).update(
-        state="conflict", error_code="SOURCE_CHANGED", token=None, updated_at=timezone.now(),
-    )
-    invalidate_activity(activity.pk, snapshot_id=snapshot_id)
     return revision
 
 
@@ -330,11 +309,6 @@ def set_activity_destination(owner, A, payload, key):
         activity.save(update_fields=[
             "destination_id", "assignment_boundary_id", "destination_assignment", "sync_revision", "updated_at",
         ])
-        from hiking_routes.publication_jobs import invalidate_activity
-        activity.pending_snapshots.filter(state__in=("pending", "blocked")).update(
-            state="conflict", error_code="SOURCE_CHANGED", token=None, updated_at=timezone.now(),
-        )
-        invalidate_activity(activity.pk)
         data = _revision_detail(revision)
 
     _receipt(owner, "activity.destination", key, digest, data)
@@ -368,11 +342,6 @@ def delete_activity(owner, A, base_revision, key):
         activity=activity, owner=owner, revision=activity.sync_revision, base_revision=base_revision,
         change_cursor=_advance(state), kind="delete", manifest=data, manifest_hash=_digest(data),
     )
-    from hiking_routes.publication_jobs import invalidate_activity
-    activity.pending_snapshots.filter(state__in=("pending", "blocked")).update(
-        state="conflict", error_code="ACTIVITY_DELETED", token=None, updated_at=timezone.now(),
-    )
-    invalidate_activity(activity.pk, deleted=True)
     _receipt(owner, "activity.delete", key, digest, data)
     return data
 

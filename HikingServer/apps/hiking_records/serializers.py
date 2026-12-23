@@ -19,29 +19,32 @@ class UploadRequest(serializers.Serializer):
     client_file_uuid = serializers.UUIDField()
     purpose = serializers.ChoiceField(choices=HikingUploadSession.Purpose.choices)
     mime_type = serializers.CharField(max_length=32)
-    size_bytes = serializers.IntegerField(min_value=1)
+    size_bytes = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
-    content_md5 = serializers.CharField(max_length=24, required=False, trim_whitespace=False)
+    content_md5 = serializers.CharField(max_length=24, trim_whitespace=False)
+    width = serializers.IntegerField(min_value=1, required=False)
+    height = serializers.IntegerField(min_value=1, required=False)
 
     def validate(self, attrs):
         track = attrs["purpose"] == HikingUploadSession.Purpose.TRACK
         allowed = {"application/gzip"} if track else PHOTO_EXTENSIONS
         if attrs["mime_type"] not in allowed:
             raise serializers.ValidationError({"mime_type": "UNSUPPORTED_MIME_TYPE"})
-        size_limit = (50 if track else 15) * 1024 * 1024
-        if attrs["size_bytes"] > size_limit:
-            raise serializers.ValidationError({"size_bytes": "FILE_TOO_LARGE"})
         if track:
-            if "content_md5" in attrs:
-                raise serializers.ValidationError({"content_md5": "NOT_ALLOWED_FOR_TRACK"})
+            if "width" in attrs or "height" in attrs:
+                raise serializers.ValidationError("INVALID_TRACK_METADATA")
+            attrs["processed_metadata"] = {}
         else:
-            value = attrs.get("content_md5", "")
-            try:
-                checksum = base64.b64decode(value, validate=True)
-                if len(checksum) != 16 or base64.b64encode(checksum).decode("ascii") != value:
-                    raise ValueError
-            except ValueError:
-                raise serializers.ValidationError({"content_md5": "INVALID_CONTENT_MD5"}) from None
+            if "width" not in attrs or "height" not in attrs:
+                raise serializers.ValidationError("PHOTO_DIMENSIONS_REQUIRED")
+            attrs["processed_metadata"] = {"width": attrs.pop("width"), "height": attrs.pop("height")}
+        value = attrs["content_md5"]
+        try:
+            checksum = base64.b64decode(value, validate=True)
+            if len(checksum) != 16 or base64.b64encode(checksum).decode("ascii") != value:
+                raise ValueError
+        except ValueError:
+            raise serializers.ValidationError({"content_md5": "INVALID_CONTENT_MD5"}) from None
         return attrs
 
 

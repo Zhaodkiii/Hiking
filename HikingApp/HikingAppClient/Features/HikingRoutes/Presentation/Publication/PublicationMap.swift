@@ -45,7 +45,7 @@ nonisolated struct PublicationPath: Sendable {
     length = sum
   }
 
-  private static func meters(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+  static func meters(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
     let radians = Double.pi / 180
     let latA = a.latitude * radians
     let latB = b.latitude * radians

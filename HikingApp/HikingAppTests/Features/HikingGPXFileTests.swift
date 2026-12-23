@@ -129,7 +129,7 @@ nonisolated final class HikingGPXFileTests: XCTestCase {
         XCTAssertTrue(try store.remainingImports([source.entry]).isEmpty)
         XCTAssertTrue(try XCTUnwrap(store.syncActivityState(recordID: record.id)).isPending)
         let output = dir.appending(path: "history.gz")
-        _ = try store.backupSources(recordID: record.id, trackURL: output)
+        try HikingTrackStore.exportTrack(directory: store.directory, activityID: XCTUnwrap(UUID(uuidString: record.id)), recordID: record.id, to: output)
         let stream = try XCTUnwrap(gzopen(output.path, "rb"))
         defer { gzclose(stream) }
         var bytes = [UInt8](repeating: 0, count: 4096)

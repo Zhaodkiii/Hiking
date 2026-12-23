@@ -1,6 +1,5 @@
 """Single-object OSS authorizations. No generic file-owner access to staging or derivatives."""
 
-import logging
 from collections import defaultdict
 from datetime import timedelta
 from uuid import uuid4
@@ -9,9 +8,8 @@ import oss2
 from django.conf import settings
 from django.db import transaction
 from django.utils.timezone import now
-from common.oss_direct import bucket_for_upload, sign_put, worker_bucket
-from common.exceptions import APIError
-from common.oss_image import inspect_image, render_params
+from common.oss_direct import bucket_for_upload, sign_put
+from common.oss_image import render_params
 
 from .photo_timing import mark as photo_mark
 from .core import Failure, fail, get_room, visible_messages
@@ -19,8 +17,8 @@ from .models import Media
 from .relationships import check_capacity, unrestricted
 
 
-def bucket(*, worker=False):
-    return worker_bucket() if worker else bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+def bucket():
+    return bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
 
 
 def source_key():
@@ -35,19 +33,17 @@ def allow_new_image(request, room):
 def response(media, issue=False, signer=None):
     expired = (
         media.message_id is None
-        and media.state in ("allocated", "uploaded", "processing", "ready")
+        and media.state in ("allocated", "ready")
         and media.expires_at <= now()
     )
     data = dict(
         media_id=str(media.uuid),
         generation=media.generation,
         state="expired" if expired else media.state,
-        phase="purge" if expired else media.phase,
+        phase="purge" if expired else "awaiting_upload" if media.state == "allocated" else media.state,
         expires_at=media.expires_at,
-        retryable=not expired and media.state in ("allocated", "uploaded", "processing"),
+        retryable=not expired and media.state in ("allocated",),
     )
-    if media.failure_code:
-        data["reason_code"] = media.failure_code
     if media.message_id:
         data["message_id"] = str(media.message.uuid)
     if issue and media.state == "allocated":
@@ -179,7 +175,7 @@ def allocate(user, room, parts):
                 fail("CLIENT_ID_CONFLICT", 409)
         else:
             item = Media(owner=user, client_media_id=cid, source_key=source_key(),
-                         state="allocated", phase="awaiting_upload", expires_at=expires, **attrs)
+                         state="allocated", expires_at=expires, **attrs)
             new.append(item)
         grants.append(item)
     if new:
@@ -187,7 +183,7 @@ def allocate(user, room, parts):
             check_capacity(room.pair, user)
         usage = Media.objects.filter(
             owner=user, message=None, expires_at__gt=now(),
-            state__in=["allocated", "uploaded", "processing", "ready"],
+            state__in=["allocated", "ready"],
         ).aggregate(active=Count("pk", filter=~Q(state="ready")), total=Count("pk"))
         if usage["active"] + len(new) > 9 or usage["total"] + len(new) > 18:
             fail("TOO_MANY_UPLOADS", 429, retry_after=5)
@@ -221,7 +217,6 @@ def handle(op, request, body, **kwargs):
             if media.state in ("cancelled", "expired"):
                 return response(media)
             media.state = "cancelled"
-            media.phase = "purge"
             media.expires_at = now()
             media.generation += 1
             media.save()
@@ -235,7 +230,7 @@ def handle(op, request, body, **kwargs):
             check_capacity(room.pair, user)
     elif not room.image_enabled or not settings.IM_IMAGES:
         fail("IMAGE_DISABLED", 403)
-    if media.expires_at <= now() and media.state in ("allocated", "uploaded", "expired"):
+    if media.expires_at <= now() and media.state in ("allocated", "ready", "expired"):
         fail("MEDIA_EXPIRED", 410)
     if media.state != "allocated":
         return response(media)
@@ -262,120 +257,6 @@ def handle(op, request, body, **kwargs):
     if head.content_length != media.byte_count or head.content_type != media.mime or not head.etag:
         fail("FILE_VERIFICATION_FAILED", 422)
     media.object_version = head.headers.get("x-oss-version-id")
-    media.state = "uploaded"
-    media.phase = "uploaded"
+    media.state = "ready"
     media.save()
-    photo_mark("uploaded", media.uuid)
-    enqueue(media)
     return response(media)
-
-
-def enqueue(media):
-    from .tasks import process_media
-
-    transaction.on_commit(lambda: process_media.delay(media.pk, media.generation), robust=True)
-
-
-def verify(item, oss):
-    photo_mark("info_begin", item.uuid)
-    try:
-        info = inspect_image(oss, item.source_key, size=item.byte_count, mime=item.mime,
-                             version=item.object_version)
-    except APIError as exc:
-        if exc.status_code >= 500:
-            raise
-        fail(exc.msg, exc.status_code)
-    if (info.width, info.height) != (item.width, item.height) or info.has_gps:
-        fail("INVALID_IMAGE", 422)
-    item.object_version = info.version
-    photo_mark("info_done", item.uuid)
-
-
-def process(pk, generation):
-    """One small metadata request. Neither the web process nor the worker reads pixels."""
-    with transaction.atomic():
-        item = Media.objects.select_for_update().filter(pk=pk, generation=generation, state="uploaded").first()
-        if not item or item.expires_at <= now():
-            return
-        item.state = "processing"
-        item.save()
-    photo_mark("processing", item.uuid, n=generation)
-    error = None
-    try:
-        verify(item, bucket(worker=True))
-    except Failure as exc:
-        error = exc.code
-    except oss2.exceptions.NoSuchKey:
-        error = "OBJECT_NOT_UPLOADED"
-    except Exception:
-        # Only the owner of this lease may release it. Beat repairs a crashed worker.
-        photo_mark("deferred", item.uuid)
-        logging.getLogger(__name__).warning("IM master validation deferred")
-        Media.objects.filter(pk=pk, generation=generation, state="processing").update(
-            state="uploaded", updated_at=now())
-        return False
-    with transaction.atomic():
-        media = Media.objects.select_for_update().filter(pk=pk, generation=generation, state="processing").first()
-        if not media:
-            return
-        if media.expires_at <= now() or not media.owner.is_active or not media.room.image_enabled or not settings.IM_IMAGES:
-            error = "MEDIA_UNAVAILABLE"
-        if error:
-            media.state, media.phase = "rejected", "purge"
-            media.failure_code = error
-            media.expires_at = now()
-        else:
-            media.state = media.phase = "ready"
-            media.object_version = item.object_version
-        media.save()
-    photo_mark("failed" if error else "ready", media.uuid)
-    if media.message_id:
-        finish_intent(media.message_id)
-    return True
-
-
-def finish_intent(message_id):
-    """Serialize with room sends, cancellation and membership changes. Never hold locks over OSS."""
-    from .models import Message, Pair, Room
-    from .messages import publish, remove
-    from .journal import collect
-
-    pending = Message.objects.filter(pk=message_id, state="pending")
-    parent = pending.values("room_id", "room__pair_id").first()
-    if not parent:
-        return
-    with transaction.atomic(), collect():
-        if parent["room__pair_id"]:
-            Pair.objects.select_for_update().get(pk=parent["room__pair_id"])
-        room = Room.objects.select_for_update().get(pk=parent["room_id"])
-        message = pending.select_for_update().first()
-        if not message:
-            return
-        message.room = room
-        items = list(Media.objects.select_for_update().filter(message=message).order_by("ordinal"))
-        if not items:
-            return
-        reason = next((m.failure_code or "MEDIA_UNAVAILABLE" for m in items
-                       if m.state in ("cancelled", "rejected", "expired") or m.expires_at <= now()), None)
-        if not reason and any(m.state != "ready" for m in items):
-            return
-        if not reason:
-            try:
-                with transaction.atomic():
-                    if not (settings.IM_IMAGES and settings.IM_ENABLED and settings.IM_TEXT_ENABLED
-                            and room.image_enabled and message.author_id and message.author.user.is_active):
-                        fail("MEDIA_UNAVAILABLE", 403)
-                    if room.pair_id and len(items) > 1:
-                        from .relationships import unrestricted
-                        if not unrestricted(room.pair):
-                            fail("STRANGER_LIMIT_REACHED", 403)
-                    publish(message)
-                    Media.objects.filter(message=message).update(expires_at=message.expires_at)
-            except Failure as exc:
-                reason = exc.code
-                message.refresh_from_db()
-        if reason:
-            message.reason_code = reason
-            remove(message, "rejected")
-        else:
-            photo_mark("published", message.client_message_id, link=message.uuid)

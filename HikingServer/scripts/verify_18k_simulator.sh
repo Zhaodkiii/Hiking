@@ -42,7 +42,7 @@ grep -q 'Uvicorn running on http://127.0.0.1:18947' "$work/server.log"
 fixture="$(dirname "$(sed -n 's/^HK-27 info: //p' "$work/server.log" | head -1)")"
 cp "$fixture"/{info,token,peer-token,nearby-token,archive-token,empty-token} "$app/Documents/HK27/"
 tests=()
-for suite in ChatLocalIntegrationTests ChatContractTests ChatTimelineImageTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatTileCaptureTests ChatAttachmentResourceTests ChatAttachmentMapTests ChatMapTests ChatPresentationTests \
+for suite in ChatLocalIntegrationTests ChatContractTests ChatTimelineImageTests ChatUploadOverlayTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatTileCaptureTests ChatAttachmentResourceTests ChatAttachmentMapTests ChatMapTests ChatPresentationTests \
              TrailTeamSessionTests RecordingChannelTests LiveCommentFeedTests CommentHitTests OutingCalendarTests; do
     tests+=("-only-testing:HikingAppTests/$suite")
 done

@@ -1,6 +1,6 @@
 # 徒步即时通信服务端
 
-本目录包含 IM 业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片后台处理以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../../需求/即时通讯/技术设计/契约/) 和 iOS。
+本目录包含 IM 业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片直传授权以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../../需求/即时通讯/技术设计/契约/) 和 iOS。
 
 ## 先决条件
 
@@ -93,8 +93,8 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 ## 上传、运维和回退
 
 1. 设置 ALIYUN_OSS_BUCKET、ALIYUN_OSS_ENDPOINT、ALIYUN_OSS_REGION 和服务端凭据。私有桶仅接受指定路径的 HTTPS PUT，有效期至多 300 秒。固定内容类型、实际长度、Content-MD5、私有 ACL 及禁止覆盖。
-2. 确认发送后，一张图请求 media/，多张请求 media-batch/。PUT 成功后直接提交 messages/，传有序的 media_ids 和 upload_generations。202 代表已受理，WebSocket 通知后读取最终回执。只有上传结果不确定时才通过 renew/ 对账。
-3. 存储前缀为 hiking/im/master/。工作进程只读取 image/info，读链接只签发固定处理参数。定期核查过期记录、删除失败和迟到写入。启用桶版本控制时另外配置非当前版本清理。
+2. 确认发送后，一张图请求 media/，多张请求 media-batch/。PUT 成功后直接提交 messages/，传有序的 media_ids 和 upload_generations。首次发布返回 201 和正式消息，重复提交按客户端消息 ID 恢复。只有上传结果不确定时才通过 renew/ 对账。
+3. 存储前缀为 hiking/im/master/。手机完成脱敏和编码，服务端事务内绑定文件并发布，不下载对象、不读取 image/info。读链接只签发固定处理参数。定期核查过期记录、删除失败和迟到写入。启用桶版本控制时另外配置非当前版本清理。
 4. 检查 Beat 的 im-scheduled 和 im-outbox 每 5 秒和 im-maintain 每 60 秒。监控已提交未投递事件、卡住的处理代次、15 分钟未上传、过期文件删除失败、清理水位和权限错误。图文有效 30 天，事件按连续已派发前缀保留 7 天，回执保留 31 天。恢复备份时先对齐删除水位和账号状态，再开放读取。
 5. 回退先关图片和位置，再关写入及总开关。保持 IM_MAINTAIN=1、Redis、Worker 和 Beat 运行，确保已受理清理和过期流程继续工作。单独停止可选网关使用 `docker compose --env-file .deploy.env --profile im stop im_asgi`。生产不要反向删除聊天表。后台 APNs、真实 OSS、真机弱网和长时续航仍需独立验收。
 
@@ -119,8 +119,8 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 
 ## HK-18L 图片、协作与私有任务
 
-- 应用迁移至 map_chat.0013 后运行 python manage.py check_im_schema。客户端和服务端同步发布。
-- 同一账号同时最多 9 个处理中对象、18 个未绑定对象。每次 1–9 张，按文件 ID 保序，按客户端消息 ID 去重。私信陌生人配额仍在绑定时预占，失败时释放。
+- 应用迁移至 map_chat.0014 后运行 python manage.py check_im_schema。客户端和服务端同步发布。
+- 同一账号同时最多 9 个未完成上传、18 个未绑定对象。每次 1–9 张，按文件 ID 保序，按客户端消息 ID 去重。私信陌生人配额在正式发布事务中检查并计入，失败回滚。
 - 提交过期附件返回 410 MEDIA_EXPIRED，已绑定返回 409 MEDIA_BOUND。取消和发布共用行锁。接收端折叠媒体需点击并获得读授权。
 - 定时正文由 Django 应用密钥派生的独立用途密钥封装。轮换时务必保留旧密钥在 SECRET_KEY_FALLBACKS 直至任务不再依赖。集合点坐标由 IM_PIN_KEY 单独保护。禁止把配置、正文、相簿标识、坐标或私有签名写入联调日志。
 - 详见 [服务端交付核验](../../../需求/即时通讯/18L-聊天交互与队伍协作/服务端交付核验.md)。

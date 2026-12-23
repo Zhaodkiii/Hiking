@@ -18,7 +18,6 @@ from common.response import error_response, success_response
 
 from . import avatars as av
 from .models import AvatarAsset, AvatarEvent, AvatarProfile, AvatarReceipt
-from .tasks import verify_avatar
 
 
 class AvatarThrottle(UserRateThrottle):
@@ -102,8 +101,8 @@ class AvatarView(APIView):
         except ValueError:
             raise av.Problem("INVALID_IDEMPOTENCY_KEY")
         match = request.headers.get("If-Match")
-        # "uploaded" is a transport hint, never authority to publish. An app
-        # recovering after a crash may not know the outcome of the previous PUT.
+        # The client can lose the PUT response. A retry may not know whether
+        # the previous PUT completed. It still addresses the same asset.
         identity = body
         if self.action == "complete":
             if type(body.get("uploaded", False)) is not bool:
@@ -184,13 +183,9 @@ class AvatarView(APIView):
                     if not settings.AVATAR_UPLOAD_ENABLED or av.head(asset):
                         raise av.Problem("CANNOT_RENEW", 409)
                 else:
-                    if not body.get("uploaded") and not av.head(asset):
-                        raise av.Problem("OBJECT_MISSING", 409)
-                    av.transition(asset, "verifying", user)
-                    transaction.on_commit(
-                        lambda: verify_avatar.delay(str(pk)), robust=True
-                    )
-                    status = 202
+                    if not settings.AVATAR_UPLOAD_ENABLED:
+                        raise av.Problem("UPLOAD_DISABLED", 403)
+                    av.activate(p, asset, user, uploaded=body.get("uploaded", False))
             elif self.action == "renew":
                 raise av.Problem("CANNOT_RENEW", 409)
         AvatarReceipt.objects.create(

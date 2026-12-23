@@ -14,8 +14,8 @@ from PIL import Image
 from hiking_routes.models import Destination
 
 from .models import DmQuota, Event, Media, Message, Receipt, Room
-from .tasks import maintain, process_media
-from .test_chat import BASE, Base, public, uid, image_info
+from .tasks import maintain
+from .test_chat import BASE, Base, public, uid
 
 
 class MediaDraftTests(Base, TestCase):
@@ -33,7 +33,6 @@ class MediaDraftTests(Base, TestCase):
         self.oss.head_object.return_value = SimpleNamespace(
             etag="e", headers={}, content_type="image/jpeg", content_length=len(self.data)
         )
-        self.oss.get_object.side_effect = lambda *a, **kw: image_info(len(self.data), 100, 200)
         self.grant = self.allocate()
         self.mid = self.grant["media_id"]
         self.target = f"media/{self.mid}/"
@@ -71,7 +70,7 @@ class MediaDraftTests(Base, TestCase):
 
         self.render(self.mid)
         media = Media.objects.get(uuid=self.mid)
-        self.oss.get_object.assert_called_once_with(media.source_key, process="image/info", params={})
+        self.oss.get_object.assert_not_called()
         self.oss.sign_url.reset_mock()
         ack = self.call(self.msg, self.packet, status=201)
         attachment = ack["message"]["attachments"][0]
@@ -124,11 +123,9 @@ class MediaDraftTests(Base, TestCase):
         self.assertLess(self.grant["upload"]["expires_at"], self.grant["expires_at"])
         self.reject("MEDIA_NOT_READY")
         self.assertFalse(Receipt.objects.filter(operation="send").exists())
-        self.assertEqual(self.recover_upload()["state"], "uploaded")
-        self.assertEqual(self.call(self.target + "renew/", {})["state"], "uploaded")
+        self.assertEqual(self.recover_upload()["state"], "ready")
+        self.assertEqual(self.call(self.target + "renew/", {})["state"], "ready")
         self.assertFalse(self.call(self.target + "access/", {"variant": "thumb"})["available"])
-        media = Media.objects.get()
-        process_media(media.pk, media.generation)
         self.assertFalse(Message.objects.exists())
         self.assertFalse(Event.objects.exists())
         self.login(self.b)
@@ -143,7 +140,6 @@ class MediaDraftTests(Base, TestCase):
         self.call(self.target, method="delete", status=409)
         self.login(self.b)
         self.assertTrue(self.call(self.target + "access/", {"variant": "display"})["available"])
-        process_media(media.pk, media.generation)
         self.assertEqual(len(self.call(self.msg)["items"]), 1)
         self.login(self.a)
         with override_settings(IM_IMAGES=False):
@@ -161,7 +157,7 @@ class MediaDraftTests(Base, TestCase):
         self.call(self.msg, self.packet, status=410)
         maintain()
         self.oss.delete_object.assert_called_once_with(key)
-        self.assertEqual(Media.objects.get().phase, "purged")
+        self.assertFalse(Media.objects.get().source_key)
         self.assertFalse(Message.objects.exists())
 
     def test_expired_even_before_beat_and_bad_length(self):
@@ -174,7 +170,7 @@ class MediaDraftTests(Base, TestCase):
         self.call(self.target + "renew/", {}, status=410)
         self.reject("MEDIA_EXPIRED", 410)
 
-    def test_friend_photo_is_visible_only_after_worker(self):
+    def test_friend_photo_visible_only_after_publish(self):
         author = self.call(self.msg, public(), status=201)["message"]["author"]["id"]
         self.login(self.b)
         token = self.call(self.r + f"authors/{author}/card/")["contact_token"]
@@ -212,8 +208,6 @@ class MediaDraftTests(Base, TestCase):
 
     def render(self, mid):
         self.call(f"media/{mid}/renew/", {})
-        item = Media.objects.get(uuid=mid)
-        process_media(item.pk, item.generation)
 
     def test_missing_upload_rejected_and_no_bypass(self):
         import oss2
@@ -321,7 +315,7 @@ class MediaDraftTests(Base, TestCase):
         message.save(force_insert=True)
         proxy = Media.objects.create(
             room=self.room, owner=self.a, client_media_id=uid(), message=message,
-            ordinal=source.ordinal, state="ready", phase="reference", generation=7,
+            ordinal=source.ordinal, state="ready", generation=7,
             byte_count=source.byte_count, expires_at=message.expires_at,
         )
         result = link(self.a, proxy.uuid, "thumb")
@@ -333,25 +327,8 @@ class MediaDraftTests(Base, TestCase):
         Media.objects.filter(pk=source.pk).update(state="cancelled")
         self.assertFalse(link(self.a, proxy.uuid, "thumb")["available"])
 
-    def test_worker_rejects_unprocessed_or_malformed_info(self):
-        self.recover_upload()
-        self.call(self.msg, self.packet, status=409)
-        item = Media.objects.get()
-        self.oss.get_object.side_effect = lambda *a, **kw: BytesIO(b"x" * len(self.data))
-        process_media(item.pk, item.generation)
-        item.refresh_from_db()
-        self.assertEqual(item.state, "rejected")
-        self.assertEqual(item.failure_code, "FILE_VERIFICATION_FAILED")
-        self.oss.put_object.assert_not_called()
-        self.login(self.b)
-        self.assertFalse(self.call(self.msg)["items"])
-        self.assertFalse(self.call(self.target + "access/", {"variant": "display"})["available"])
-
     def test_published_image_links_follow_block_and_disable(self):
         self.recover_upload()
-        self.call(self.msg, self.packet, status=409)
-        item = Media.objects.get()
-        process_media(item.pk, item.generation)
         self.call(self.msg, self.packet, status=201)
         self.login(self.b)
         author = self.call(self.msg)["items"][0]["author"]["id"]
@@ -378,15 +355,14 @@ class MediaDraftTests(Base, TestCase):
 
     def test_expired_upload_and_retry_purge(self):
         self.recover_upload()
-        self.call(self.msg, self.packet, status=409)
         Media.objects.update(expires_at=now() - timedelta(seconds=1))
         self.oss.delete_object.side_effect = OSError("unavailable")
         maintain()
         self.assertFalse(Message.objects.exists())
-        self.assertNotEqual(Media.objects.get().phase, "purged")
+        self.assertTrue(Media.objects.get().source_key)
         self.oss.delete_object.side_effect = None
         maintain()
-        self.assertEqual(Media.objects.get().phase, "purged")
+        self.assertFalse(Media.objects.get().source_key)
         self.assertFalse(Event.objects.filter(kind="message.published").exists())
 
     def test_nine_images_processed_before_binding_ordinal_and_ws_contract(self):
@@ -421,7 +397,7 @@ class MediaDraftTests(Base, TestCase):
         self.assertTrue(self.call(f"media/{high}/access/", dict(variant="high"))["available"])
         self.assertFalse(self.call(self.target + "access/", dict(variant="high"))["available"])
         self.oss.put_object.assert_not_called()
-        self.assertEqual(self.oss.get_object.call_count, 9)
+        self.oss.get_object.assert_not_called()
         event = self.call(self.r + "events/?after=0&visibility_revision=1")["events"][-1]
         frame = dict(
             type="room.event", id=uid(), room_id=str(self.room.uuid), visibility_revision=1, event=event
@@ -445,8 +421,7 @@ class MediaDraftTests(Base, TestCase):
         self.call(self.r + "media/", data, status=409)
         self.assertEqual(Media.objects.get().state, "allocated")
 
-    def test_direct_batch_async_publish_once_and_no_raw_read(self):
-        from .media import finish_intent
+    def test_direct_batch_publish_once_without_oss_roundtrip(self):
         parts = [dict(client_media_id=uid(), mime="image/jpeg", source="album",
                       width=100, height=200, quality="high", bytes=len(self.data), sha256=self.digest, content_md5=self.md5)
                  for _ in range(2)]
@@ -454,19 +429,11 @@ class MediaDraftTests(Base, TestCase):
         ids = [x["media_id"] for x in grants]
         self.assertEqual(len(set(ids)), 2)
         self.packet.update(kind="album", presentation="stack", media_ids=ids, upload_generations=[1,1])
-        receipt = self.call(self.msg, self.packet, status=202)
-        self.assertEqual(receipt["state"], "pending")
+        receipt = self.call(self.msg, self.packet, status=201)
+        self.assertEqual(receipt["state"], "published")
         self.assertEqual(self.call(self.msg, self.packet)["message_id"], receipt["message_id"])
-        self.assertFalse(self.call(self.msg)["items"])
-        self.assertFalse(self.call(f"media/{ids[0]}/access/", {"variant": "high"})["available"])
         self.oss.head_object.assert_not_called()
-        rows = [Media.objects.get(uuid=i) for i in ids]
-        process_media(rows[1].pk, 1)
-        self.assertFalse(self.call(self.msg)["items"])
-        process_media(rows[0].pk, 1)
-        process_media(rows[0].pk, 1)
-        finish_intent(rows[0].message_id)
-        self.assertEqual(self.oss.get_object.call_count, 2)
+        self.oss.get_object.assert_not_called()
         self.oss.put_object.assert_not_called()
         self.assertEqual(Event.objects.filter(kind="message.published").count(), 1)
         ready = self.call(self.msg, self.packet)
@@ -475,23 +442,11 @@ class MediaDraftTests(Base, TestCase):
         self.assertTrue(self.call(f"media/{ids[0]}/access/", {"variant": "high"})["available"])
         self.assertIn("quality,Q_95", self.oss.sign_url.call_args.kwargs["params"]["x-oss-process"])
 
-    def test_pending_cancel_fences_late_worker(self):
-        self.packet.update(upload_generations=[1])
-        result = self.call(self.msg, self.packet, status=202)
-        self.call(self.msg + result["message_id"] + "/", method="delete")
-        process_media(Media.objects.get(uuid=self.mid).pk, 1)
-        self.oss.get_object.assert_not_called()
-        self.assertFalse(Event.objects.filter(kind="message.published").exists())
-
-    def test_direct_rejects_mismatched_size_and_wrong_generation(self):
+    def test_cancelled_or_stale_grant_does_not_publish(self):
         self.packet.update(upload_generations=[2])
         self.reject("STALE_GENERATION")
+        self.call(self.target, method="delete")
         self.packet.update(upload_generations=[1])
-        self.call(self.msg, self.packet, status=202)
-        self.oss.get_object.side_effect = None
-        bad = image_info(len(self.data) + 1, 100, 200)
-        self.oss.get_object.return_value = bad
-        process_media(Media.objects.get(uuid=self.mid).pk, 1)
-        self.assertEqual(self.call(self.msg, self.packet)["state"], "rejected")
+        self.reject("MEDIA_EXPIRED", 410)
         self.assertFalse(self.call(self.msg)["items"])
-        self.oss.put_object.assert_not_called()
+        self.oss.get_object.assert_not_called()

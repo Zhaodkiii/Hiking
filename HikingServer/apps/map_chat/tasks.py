@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils.timezone import now
 
 from hiking_server.celery import app
@@ -13,15 +13,6 @@ from hiking_server.celery import app
 from .core import dispatch
 from .messages import candidates, remove, remove_location
 from .models import Event, LocationCleanup, Media, Message, Pair, Receipt, Room
-
-
-@app.task(ignore_result=True, bind=True, max_retries=3)
-def process_media(self, pk, generation):
-    from .media import process
-
-    if settings.IM_ENABLED:
-        if process(pk, generation) is False and not self.request.called_directly and self.request.retries < 3:
-            raise self.retry(countdown=2 ** self.request.retries)
 
 
 @app.task(ignore_result=True)
@@ -70,23 +61,7 @@ def maintain():
     for pk in LocationCleanup.objects.filter(state="pending").values_list("pk", flat=True)[:30]:
         cleanup_locations(pk)
     Receipt.objects.filter(expires_at__lt=stamp).delete()
-    Media.objects.filter(state="processing", updated_at__lt=stamp - timedelta(minutes=3)).update(
-        state="uploaded", generation=F("generation") + 1, updated_at=stamp
-    )
-    if settings.IM_ENABLED and settings.IM_IMAGES:
-        for item in Media.objects.filter(state="uploaded", expires_at__gt=stamp)[:100]:
-            process_media.delay(item.pk, item.generation)
-    # Reconcile a crash between marking the final part ready and publishing.
-    from .media import finish_intent
-    for mid in Media.objects.filter(message__state="pending", state__in=["ready", "rejected"]).values_list(
-            "message_id", flat=True).distinct()[:100]:
-        finish_intent(mid)
-    expired_media = Media.objects.filter(expires_at__lte=stamp, message__isnull=False).values("message_id")
-    for msg in Message.objects.filter(
-        Q(state="published", expires_at__lte=stamp)
-        | Q(state="pending", submitted_at__lte=stamp - timedelta(minutes=15))
-        | Q(state="pending", pk__in=expired_media)
-    ).order_by("pk")[:300]:
+    for msg in Message.objects.filter(state="published", expires_at__lte=stamp).order_by("pk")[:300]:
         with transaction.atomic():
             if msg.room.pair_id:
                 Pair.objects.select_for_update().get(pk=msg.room.pair_id)
@@ -94,11 +69,8 @@ def maintain():
             msg.refresh_from_db()
             if msg.state == "published" and msg.expires_at <= stamp:
                 remove(msg, "expired")
-            elif msg.state == "pending":
-                msg.reason_code = "UPLOAD_EXPIRED"
-                remove(msg, "rejected")
     purged = failed = 0
-    for item in Media.objects.filter(expires_at__lte=stamp).exclude(phase="purged").order_by("updated_at")[:100]:
+    for item in Media.objects.filter(expires_at__lte=stamp).exclude(source_key="").order_by("updated_at")[:100]:
         from .media import bucket
 
         try:
@@ -111,11 +83,9 @@ def maintain():
             continue
         purged += Media.objects.filter(pk=item.pk, generation=item.generation).update(
             state="expired" if item.state not in ("rejected", "cancelled") else item.state,
-            phase="purged",
             source_key="",
         )
-    backlog = Media.objects.filter(state__in=["uploaded", "processing"], message__isnull=False).count()
-    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d verification_backlog=%d", purged, failed, backlog)
+    logging.getLogger(__name__).info("im.media purged=%d purge_failed=%d", purged, failed)
     for pk in (
         Event.objects.filter(created_at__lt=stamp - timedelta(days=7))
         .values_list("room_id", flat=True)

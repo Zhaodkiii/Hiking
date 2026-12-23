@@ -66,7 +66,6 @@ interface Workbench {
   updated_at: string;
   pending_plan_reports?: number;
   pending_chat_reports?: number;
-  publication_reviews?: number;
   upcoming_plans?: number;
 }
 const workbench = ref<Workbench>();
@@ -74,7 +73,6 @@ const workbenchError = ref('');
 const workbenchMetrics = computed(() => [
   { label: '待处理计划举报', value: workbench.value?.pending_plan_reports, path: '/hiking-cases', allowed: auth.hasPermission('hiking:plans:moderate') },
   { label: '待处理聊天举报', value: workbench.value?.pending_chat_reports, path: '/map-chat?tab=cases', allowed: auth.hasPermission('map_chat.moderate') },
-  { label: '发布待用户复核', value: workbench.value?.publication_reviews, path: '/routes/publication-jobs?state=needs_review', allowed: auth.hasPermission('hiking:sync:diagnose') },
   { label: '未来七天公开计划', value: workbench.value?.upcoming_plans, path: '/outings?tab=plans&window=7', allowed: auth.hasPermission('hiking:outings:view') },
 ].filter((metric) => metric.allowed && auth.hasPermission('menu:dashboard')));
 const catalogError = ref('');

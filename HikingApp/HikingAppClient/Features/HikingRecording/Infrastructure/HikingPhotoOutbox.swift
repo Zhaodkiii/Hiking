@@ -36,12 +36,6 @@ extension HikingTrackStore {
     // derived from local IDs, never from a server response or an absolute sandbox path.
     func installPhotoOutbox() throws {
         try execute("""
-            CREATE TABLE IF NOT EXISTS hike_registered_snapshot (
-                hike TEXT PRIMARY KEY REFERENCES hike(id) ON DELETE CASCADE,
-                owner INTEGER NOT NULL, local_revision INTEGER NOT NULL, base_revision INTEGER NOT NULL,
-                receipt TEXT NOT NULL)
-            """)
-        try execute("""
             CREATE TABLE IF NOT EXISTS hike_photo_transfer (
                 hike TEXT NOT NULL REFERENCES hike(id) ON DELETE CASCADE,
                 photo_id TEXT NOT NULL, waypoint INTEGER NOT NULL,

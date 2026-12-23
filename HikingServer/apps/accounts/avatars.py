@@ -12,13 +12,13 @@ from django.utils.timezone import now
 from file_manager.models import ManagedFile, ManagedFileBusinessRelation
 from common.exceptions import APIError
 from common.oss_direct import bucket_for_upload, checked_head, sign_put, worker_bucket
-from common.oss_image import inspect_image, render_params
+from common.oss_image import render_params
 
 from .models import AvatarAsset, AvatarEvent, AvatarProfile, AvatarReceipt
 from .services.deactivation_service import DeactivationService
 
 log = logging.getLogger(__name__)
-PENDING = ("allocated", "verifying")
+PENDING = ("allocated",)
 MAX_SIZE = 20 * 1024 * 1024
 
 
@@ -146,7 +146,6 @@ def operation(asset, revision, issue=False):
         if asset.state in ("rejected", "expired")
         else None,
         expires_at=asset.expires_at,
-        retry_after_seconds=1,
     )
     if issue and asset.state == "allocated":
         ttl = min(300, int((asset.expires_at - now()).total_seconds()))
@@ -210,76 +209,31 @@ def head(asset):
         raise
 
 
-def verify_master(asset, storage):
-    # Content-MD5 and length are covered by the upload signature and checked
-    # by OSS. The client-provided SHA-256 is only an owner-local preview hint.
-    try:
-        info = inspect_image(storage, asset.source_key, size=asset.byte_count, mime="image/jpeg")
-    except APIError as exc:
-        if exc.msg == "OBJECT_NOT_UPLOADED":
-            raise Problem("OBJECT_MISSING", 409) from None
-        raise
-    if (info.width, info.height) != (asset.width, asset.width) or info.has_gps:
-        raise Problem("INVALID_IMAGE", 422)
-    return info.version or ""
-
-
-@transaction.atomic
-def finish(asset, expected, state, *, reason="", version=None):
-    if not asset.user_id:
-        return
-    p = locked(asset.user_id)
-    if p.pending_id != asset.pk or p.pending.state != expected:
-        return
-    asset = p.pending
-    if asset.expires_at <= now():
-        state, reason = "expired", "UPLOAD_EXPIRED"
-    elif not eligible(p.user):
-        state, reason = "cancelled", "ACCOUNT_UNAVAILABLE"
-    if state == "active":
-        if version is None:
-            raise Problem("UNVERIFIED_AVATAR", 422)
-        asset.object_version = version
-        register(asset)
-    transition(asset, state, reason=reason)
-    if state == "active":
-        if p.current_id:
-            transition(p.current, "retired")
-        p.current = asset
-    p.pending = None
-    advance(p, changed=state == "active")
-
-
-def process(pk):
-    asset = AvatarAsset.objects.filter(
-        pk=pk, state="verifying", user__isnull=False
-    ).first()
-    if not asset:
-        return
-    if asset.expires_at <= now():
-        finish(asset, "verifying", "expired", reason="UPLOAD_EXPIRED")
-        return
-    try:
-        version = verify_master(asset, worker_bucket())
-        finish(asset, "verifying", "active", version=version)
-    except Problem as exc:
-        finish(asset, "verifying", "rejected", reason=exc.code)
-    except APIError as exc:
-        if exc.status_code >= 500:
-            raise
-        finish(asset, "verifying", "rejected", reason=exc.msg)
+def activate(profile, asset, user, *, uploaded):
+    # The signed, write-once upload binds length, digest and private access.
+    # A resumed client with an unknown PUT result must reconcile before switching.
+    if not uploaded:
+        meta = head(asset)
+        if not meta:
+            raise Problem("OBJECT_MISSING", 409)
+        asset.object_version = meta.headers.get("x-oss-version-id") or ""
+    register(asset)
+    transition(asset, "active", user)
+    if profile.current_id:
+        transition(profile.current, "retired", user)
+    profile.current, profile.pending = asset, None
+    advance(profile, changed=True)
 
 
 def maintenance():
-    from .tasks import verify_avatar
-
-    for a in AvatarAsset.objects.filter(state__in=PENDING, expires_at__lte=now())[:200]:
-        finish(a, a.state, "expired", reason="UPLOAD_EXPIRED")
-    for pk in AvatarAsset.objects.filter(
-        state="verifying", updated_at__lt=now() - timedelta(minutes=2)
-    ).values_list("pk", flat=True)[:100]:
-        verify_avatar.delay(str(pk))
-    # Wait out signed PUTs and running workers before the final sweep.
+    for a in AvatarAsset.objects.filter(state="allocated", user__isnull=False, expires_at__lte=now())[:200]:
+        with transaction.atomic():
+            profile = locked(a.user_id)
+            if profile.pending_id == a.pk and profile.pending.state == "allocated":
+                transition(profile.pending, "expired", reason="UPLOAD_EXPIRED")
+                profile.pending = None
+                advance(profile)
+    # Wait for outstanding PUT grants to expire before cleanup.
     due = AvatarAsset.objects.filter(
         cleaned=False, expires_at__lt=now() - timedelta(minutes=10)
     ).filter(

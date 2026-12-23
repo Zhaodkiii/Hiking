@@ -34,7 +34,7 @@ def memberships(segments, destinations, primary_id=None, infer=False):
     rows = []
     for dest in destinations:
         boundary = dest.active_boundary
-        info = track.evidence(boundary) if boundary and boundary.geometry and segments else {}
+        info = track.evidence(boundary) if segments and boundary and boundary.geometry else {}
         primary = dest.uuid == primary_id
         via = info.get("inside_m", 0) >= 500
         if not (via or primary or info.get("start_hit") or info.get("end_hit")):
@@ -52,19 +52,12 @@ def memberships(segments, destinations, primary_id=None, infer=False):
 
 
 def private_track(activity):
-    head = HikingActivityRevision.objects.select_related("track_upload__file").get(
+    head = HikingActivityRevision.objects.only("manifest", "owner_id").get(
         activity=activity, revision=activity.sync_revision, kind="upsert")
-    upload = head.track_upload
-    summary = {k: head.manifest.get(k) or 0 for k in ("distance_m", "ascent_m", "active_s")}
     if head.owner_id != activity.owner_id:
         raise ValueError("Activity owner mismatch")
-    if not upload:
-        return {}, summary
-    if (upload.owner_id != activity.owner_id or upload.activity_id != activity.pk
-            or upload.purpose != upload.Purpose.TRACK or not upload.file_id
-            or upload.file.user_id != activity.owner_id or upload.file.is_deleted):
-        raise ValueError("Invalid private track reference")
-    return upload.processed_metadata["place_profile"], summary
+    # Never fetch a private track. Only its explicitly selected destination is indexed.
+    return {}, {k: head.manifest.get(k) or 0 for k in ("distance_m", "ascent_m", "active_s")}
 
 
 def enqueue(kind, pk):

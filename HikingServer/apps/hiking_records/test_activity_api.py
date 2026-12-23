@@ -45,7 +45,7 @@ class HikingActivityHTTPTests(APITestCase):
         }
 
     def register(self, payload, *, url=None, waypoints=(), attachments=()):
-        endpoint = (url or self.activity_url) + f"pending-snapshots/{payload['snapshot_id']}/"
+        endpoint = (url or self.activity_url) + f"snapshots/{payload['snapshot_id']}/"
         return self.client.put(endpoint, {
             "revision": payload, "waypoints": waypoints, "attachments": attachments,
         }, format="json")
@@ -67,29 +67,27 @@ class HikingActivityHTTPTests(APITestCase):
             final_key=key, file=managed_file,
         )
 
-    def test_verified_track_endpoints_drive_private_index(self):
-        from hiking_routes.models import TrackIndex
-        from hiking_routes.place_index import drain
+    def test_atomic_client_snapshot_without_separate_shell(self):
+        payload = self.revision_payload(distance_m=42)
+        url = self.activity_url + f"snapshots/{payload['snapshot_id']}/"
+        body = {"shell": {"started_at": START, "activity_type": "hiking"},
+                "revision": payload, "waypoints": [], "attachments": []}
+        first = self.client.put(url, body, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(self.client.put(url, body, format="json").json(), first.json())
+        self.assertEqual(self.client.get(self.activity_url).json()["data"]["distance_m"], 42)
+
+    def test_track_endpoints_are_client_supplied(self):
         self.assertEqual(self.shell().status_code, 201)
         upload = self.ready_file()
         upload.purpose = HikingUploadSession.Purpose.TRACK
         upload.mime_type = "application/gzip"
-        pair = [[117.0, 31.0], [117.5, 31.5]]
-        upload.processed_metadata = {"place_profile": {
-            "start": pair[0], "end": pair[1], "samples": [pair], "bounds": pair[0]+pair[1],
-        }}
         upload.save()
-        payload = self.revision_payload(track_file_id=str(upload.file_uuid))
-        self.assertEqual(self.register(payload).status_code, 422)
-        self.assertEqual(self.register({**payload, "track_endpoints": pair[::-1]}).status_code, 422)
+        pair = [[117.0, 31.0], [117.5, 31.5]]
+        payload = self.revision_payload(track_file_id=str(upload.file_uuid), track_endpoints=pair)
         with patch("hiking_records.storage.bucket_for_upload", side_effect=AssertionError("OSS read")):
-            self.assertEqual(self.register({**payload, "track_endpoints": pair}).status_code, 201)
-            self.assertEqual(drain(), {"indexed": 1, "failed": 0})
-            index = TrackIndex.objects.get(activity=upload.activity)
-            self.assertEqual([index.start_lon, index.start_lat], pair[0])
-            self.assertEqual([index.end_lon, index.end_lat], pair[1])
-            self.assertNotIn("samples", index.summary)
-            self.assertEqual(drain()["indexed"], 0)
+            self.assertEqual(self.register(payload).status_code, 201)
+            self.assertEqual(self.client.get(self.activity_url).json()["data"]["track_endpoints"], pair)
 
     def test_destination_in_activity_commit(self):
         from hiking_routes.models import Destination
@@ -146,8 +144,6 @@ class HikingActivityHTTPTests(APITestCase):
         self.assertEqual(self.register(payload).json()["data"], receipt)
         self.assertEqual(self.register({**payload, "distance_m": 1}).status_code, 409)
         self.assertEqual(self.register(self.revision_payload()).status_code, 409)
-        lookup = self.activity_url + f"pending-snapshots/{payload['snapshot_id']}/"
-        self.assertEqual(self.client.get(lookup).json()["data"], receipt)
         latest = self.client.get(self.activity_url).json()["data"]
         self.assertEqual(latest["server_revision"], 1)
         archived = self.client.get(self.activity_url + "revisions/1/")
@@ -158,7 +154,6 @@ class HikingActivityHTTPTests(APITestCase):
 
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.get(self.activity_url).status_code, 404)
-        self.assertEqual(self.client.get(lookup).status_code, 404)
         self.assertEqual(self.client.get(self.activity_url + "revisions/1/").status_code, 404)
         self.assertEqual(self.register(self.revision_payload()).status_code, 404)
         self.assertEqual(self.client.get(BASE + "changes/").json()["data"]["changes"], [])

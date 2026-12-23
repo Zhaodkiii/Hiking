@@ -10,16 +10,15 @@ private final class HKPhotoAPI: HikingOSSFileAPI {
     var starts = 0
     var confirmations = 0
     var fresh = false
-    var verifying = false
+    var replay = false
     var mismatched = false
-    var statusChecks = 0
     private var manifest: HikingOSSUploadRequest?
 
     private func reply(_ request: HikingOSSUploadRequest, _ state: String) -> HikingOSSUpload {
         .init(uploadID: uploadID, fileID: fileID, state: state,
               url: fresh ? URL(string: "https://mock.oss-cn-hangzhou.aliyuncs.com/put") : nil,
               headers: ["Content-Type": request.mimeType, "x-oss-object-acl": "private", "x-oss-forbid-overwrite": "true",
-                        "Content-Length": String(request.sizeBytes), "Content-MD5": request.contentMD5 ?? ""], isNew: fresh,
+                        "Content-Length": String(request.sizeBytes), "Content-MD5": request.contentMD5 ?? ""], isNew: fresh && !replay,
               clientFileUUID: mismatched ? UUID() : request.clientFileUUID, sizeBytes: request.sizeBytes, sha256: request.sha256)
     }
 
@@ -30,19 +29,15 @@ private final class HKPhotoAPI: HikingOSSFileAPI {
             XCTAssertEqual(request.clientFileUUID, request.activityID)
             XCTAssertEqual(request.mimeType, "application/gzip")
             XCTAssertEqual(request.sha256.count, 64)
-            return reply(request, verifying ? "verifying" : "ready")
+            return reply(request, "ready")
         }
         XCTAssertEqual(request.purpose, "activity_photo")
         XCTAssertEqual(request.mimeType, "image/jpeg")
         XCTAssertEqual(request.sha256.count, 64)
         XCTAssertEqual(Data(base64Encoded: request.contentMD5 ?? "")?.count, 16)
-        return reply(request, "pending")
-    }
-
-    func status(_ uploadID: UUID) async throws -> HikingOSSUpload {
-        XCTAssertEqual(uploadID, self.uploadID)
-        statusChecks += 1
-        return reply(try XCTUnwrap(manifest), "ready")
+        XCTAssertGreaterThan(request.width ?? 0, 0)
+        XCTAssertGreaterThan(request.height ?? 0, 0)
+        return reply(request, fresh ? "pending" : "ready")
     }
 
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload {
@@ -62,36 +57,68 @@ nonisolated private final class OfflinePhotoProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+nonisolated private final class ExistingPhotoProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 nonisolated final class HikingPhotoTransferTests: XCTestCase {
     @MainActor func testConfirmedTrackReusesSessionWithoutOpeningBytesOrCompletingAgain() async throws {
         let api = HKPhotoAPI()
         let files = HikingOSSFiles(api: api, sourceAccount: { 11 })
         let fileID = try await files.uploadTrack(activityID: UUID(), owner: 11,
             file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
-            size: 1024, sha256: String(repeating: "a", count: 64), validate: {})
+            size: 1024, sha256: String(repeating: "a", count: 64), md5: "1B2M2Y8AsgTpgAmY7PhCfg==", validate: {})
         XCTAssertEqual(fileID, api.fileID)
         XCTAssertEqual(api.starts, 1)
         XCTAssertEqual(api.confirmations, 0)
     }
 
-    @MainActor func testVerifyingTrackOnlyPollsStatusAndRejectsMismatchedReceipt() async throws {
+    @MainActor func testTrackRejectsMismatchedReceipt() async throws {
         let api = HKPhotoAPI()
-        api.verifying = true
+        api.mismatched = true
         let files = HikingOSSFiles(api: api, sourceAccount: { 11 })
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let digest = String(repeating: "a", count: 64)
-        let result = try await files.uploadTrack(activityID: UUID(), owner: 11, file: file, size: 1024,
-                                                 sha256: digest, validate: {})
-        XCTAssertEqual(result, api.fileID)
-        XCTAssertEqual(api.statusChecks, 1)
-        XCTAssertEqual(api.confirmations, 0)
-        api.mismatched = true
         do {
             _ = try await files.uploadTrack(activityID: UUID(), owner: 11, file: file, size: 1024,
-                                            sha256: digest, validate: {})
+                                           sha256: String(repeating: "a", count: 64),
+                                           md5: "1B2M2Y8AsgTpgAmY7PhCfg==", validate: {})
             XCTFail("A receipt for a different source must not be accepted")
         } catch HikingOSSFileError.badResponse {}
-        XCTAssertEqual(api.statusChecks, 1)
+        XCTAssertEqual(api.confirmations, 0)
+    }
+
+    @MainActor func testOnlyReissuedImmutableGrantCanRecoverAfterLostPUTResponse() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try photo().write(to: file)
+        let transfer = HikingPhotoTransfer(id: UUID(), activity: UUID().uuidString, file: file,
+                                           remoteID: nil, attempts: 0, retryAt: nil, blocked: false, sha256: nil)
+        let api = HKPhotoAPI()
+        api.fresh = true
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ExistingPhotoProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let files = HikingOSSFiles(api: api, sourceAccount: { 11 }, transferSession: session)
+        do {
+            _ = try await files.uploadPhoto(transfer, owner: 11, wifiOnly: false, prepared: { _ in }, validate: {})
+            XCTFail("A new grant must not accept a conflicting object")
+        } catch HikingOSSFileError.badResponse {}
+        XCTAssertEqual(api.confirmations, 0)
+        api.replay = true
+        let fileID = try await files.uploadPhoto(transfer, owner: 11, wifiOnly: false, prepared: { _ in }, validate: {})
+        XCTAssertEqual(api.fileID, fileID)
+        XCTAssertEqual(api.confirmations, 1)
     }
 
     @MainActor func testFreshSessionSkipsReceiptProbeAndKeepsInterruptedPhoto() async throws {
@@ -154,7 +181,6 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         }, validate: {})
         XCTAssertEqual(api.starts, 1)
         XCTAssertEqual(api.confirmations, 0)
-        XCTAssertEqual(api.statusChecks, 1)
         try reopened.acknowledgePhoto(retry, owner: 12, fileID: UUID())
         XCTAssertTrue(try reopened.isPending(retry, owner: 11))
         try reopened.acknowledgePhoto(retry, owner: 11, fileID: receipt)
@@ -163,9 +189,8 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         try reopened.save(header)
         let state = try XCTUnwrap(reopened.syncActivityState(recordID: header.id))
         let id = try XCTUnwrap(UUID(uuidString: header.id))
-        let job = try reopened.makeFrozenActivityUpload(state: state, activityID: id,
-                                                        directory: root, track: root.appendingPathComponent("track.gz"))
-        XCTAssertTrue(job.sources.isEmpty)
+        let job = try reopened.makeFrozenActivityUpload(state: state, activityID: id)
+        XCTAssertNil(job.track)
         XCTAssertEqual(job.attachments.count, 1)
         XCTAssertEqual(job.attachments.first?.existingFileID, api.fileID)
         XCTAssertEqual(job.attachments.first?.waypointID, transfer.id)
@@ -251,14 +276,13 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         XCTAssertEqual(restored.attachment.segmentID, "field-a")
         XCTAssertEqual(restored.attachment.offsetMM, 12345)
         XCTAssertEqual(restored.url.path, file.path)
-        let job = try store.makeFrozenActivityUpload(state: state, activityID: hike, directory: root,
-                                                      track: root.appendingPathComponent("track.gz"))
-        let request = try HikingPendingSnapshotRequest(job: job, trackFileID: nil)
+        let job = try store.makeFrozenActivityUpload(state: state, activityID: hike)
+        let request = try HikingSnapshotRequest(job: job, trackFileID: nil)
         XCTAssertEqual(request.attachments.first?.segment_id, "field-a")
         XCTAssertEqual(request.attachments.first?.offset_mm, 12345)
         XCTAssertEqual(request.attachments.first?.role, "review_photo")
         XCTAssertEqual(request.attachments.first?.file_id, fileID)
-        XCTAssertTrue(job.sources.isEmpty)
+        XCTAssertNil(job.track)
         store.setCloudVisibility(owner: 12)
         XCTAssertThrowsError(try store.restoredPublicationPhotos(state: state))
     }
@@ -343,36 +367,12 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
 @MainActor
 private final class CaptureSnapshotAPI: HikingActivityWriteAPI {
     let track = UUID()
-    let trackSHA = String(repeating: "a", count: 64)
     let backendConfirmedPhoto = UUID()
-    var requests: [HikingPendingSnapshotRequest] = []
-    var lookups = 0
-    var ready = false
-
-    func putShell(activityID: UUID, request: HikingActivityShellUpload, key: UUID) async throws -> HikingActivityRevisionReceipt {
-        .init(activity_id: activityID, server_revision: 0)
-    }
-
-    func registerSnapshot(activityID: UUID, request: HikingPendingSnapshotRequest) async throws -> HikingPendingSnapshotReceipt {
+    var requests: [HikingSnapshotRequest] = []
+    func commitSnapshot(activityID: UUID, request: HikingSnapshotRequest) async throws -> HikingSnapshotReceipt {
         requests.append(request)
-        return try result(activityID: activityID, snapshotID: request.revision.snapshot_id)
-    }
-
-    func pendingSnapshot(activityID: UUID, snapshotID: UUID) async throws -> HikingPendingSnapshotReceipt {
-        lookups += 1
-        return try result(activityID: activityID, snapshotID: snapshotID)
-    }
-
-    private func result(activityID: UUID, snapshotID: UUID) throws -> HikingPendingSnapshotReceipt {
-        let request = try XCTUnwrap(requests.first(where: { $0.revision.snapshot_id == snapshotID }))
-        var hashes = [String: String]()
-        for photo in request.attachments {
-            hashes[photo.attachment_id.uuidString.lowercased()] = try XCTUnwrap(photo.sha256)
-        }
-        return .init(activity_id: activityID, snapshot_id: snapshotID, state: ready ? "ready" : "pending",
-                     server_revision: ready ? 1 : nil, manifest_hash: ready ? String(repeating: "b", count: 64) : nil,
-                     track_file_id: track, track_sha256: trackSHA, photo_hashes: hashes,
-                     photo_file_ids: ready ? hashes.mapValues { _ in backendConfirmedPhoto } : nil)
+        return .init(activity_id: activityID, snapshot_id: request.revision.snapshot_id,
+                     server_revision: 1, manifest_hash: String(repeating: "b", count: 64), track_file_id: track)
     }
 
     func delete(activityID: UUID, baseRevision: Int, key: UUID) async throws -> HikingActivityRevisionReceipt {
@@ -382,7 +382,7 @@ private final class CaptureSnapshotAPI: HikingActivityWriteAPI {
 }
 
 extension HikingPhotoTransferTests {
-    @MainActor func testPendingManifestPrecedesUploadAndResumesViaGetAfterRestart() async throws {
+    @MainActor func testSingleSnapshotCommitAfterPhotoReceiptSurvivesRestart() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try HikingTrackStore(directory: root)
@@ -404,8 +404,17 @@ extension HikingPhotoTransferTests {
         try store.execute("UPDATE hike_sync_activity SET track_file_id=? WHERE hike_id=?",
                           [.text(server.track.uuidString), .text(header.id)])
         try await first.flush(activityID: id)
-        XCTAssertEqual(server.requests.count, 1)
+        XCTAssertTrue(server.requests.isEmpty)
         XCTAssertEqual(filesAPI.starts, 0)
+        let reopened = try HikingTrackStore(directory: root)
+        reopened.setCloudVisibility(owner: 11)
+        let state = try XCTUnwrap(reopened.syncActivityState(recordID: header.id))
+        XCTAssertTrue(state.isPending)
+        let photo = try XCTUnwrap(reopened.photoTransfers(owner: 11, pendingOnly: true).first)
+        XCTAssertEqual(photo.id, photoID)
+        try reopened.acknowledgePhoto(photo, owner: 11, fileID: server.backendConfirmedPhoto)
+        let replay = HikingActivitySyncUploader(store: reopened, ownerID: 11, api: server, files: files, sourceAccount: { 11 })
+        try await replay.flush(activityID: id)
         let sent = try XCTUnwrap(server.requests.first)
         let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(sent)) as? [String: Any])
         let waypoint = try XCTUnwrap((encoded["waypoints"] as? [[String: Any]])?.first)
@@ -414,29 +423,13 @@ extension HikingPhotoTransferTests {
         XCTAssertNil(waypoint["snapshot_id"])
         XCTAssertNil(encoded["track"])
         XCTAssertEqual(sent.revision.track_file_id, server.track)
-        XCTAssertEqual(sent.attachments.first?.client_file_uuid, photoID)
-        XCTAssertEqual(sent.attachments.first?.sha256?.count, 64)
-        XCTAssertNil(sent.attachments.first?.file_id)
-        let reopened = try HikingTrackStore(directory: root)
-        reopened.setCloudVisibility(owner: 11)
-        let state = try XCTUnwrap(reopened.syncActivityState(recordID: header.id))
-        XCTAssertTrue(state.isPending)
-        let registered = try XCTUnwrap(reopened.confirmedPublicationSnapshot(state: state))
-        XCTAssertEqual(registered.photoSHA256[photoID], sent.attachments.first?.sha256)
-        XCTAssertEqual(registered.trackSHA256, server.trackSHA)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: reopened.activityUploadJobFolder(ownerID: 11, activityID: id)
-            .appendingPathComponent(marker.id).path))
-        let replay = HikingActivitySyncUploader(store: reopened, ownerID: 11, api: server, files: files, sourceAccount: { 11 })
-        XCTAssertEqual(try reopened.photoTransfers(owner: 11, pendingOnly: true).count, 1)
-        server.ready = true
-        try await replay.flush(activityID: id)
+        XCTAssertEqual(sent.attachments.first?.file_id, server.backendConfirmedPhoto)
+        XCTAssertEqual(sent.shell?.activity_type, "徒步")
         let saved = try XCTUnwrap(reopened.syncActivityState(recordID: header.id))
         XCTAssertEqual(saved.serverRevision, 1)
         XCTAssertEqual(try reopened.photoTransfers(owner: 11).first?.remoteID, server.backendConfirmedPhoto)
         XCTAssertFalse(saved.isPending)
-        XCTAssertEqual(try reopened.confirmedPublicationSnapshot(state: saved), registered)
         XCTAssertEqual(server.requests.count, 1)
-        XCTAssertEqual(server.lookups, 1)
         XCTAssertNil(try reopened.frozenActivityUpload(ownerID: 11, activityID: id))
     }
 }

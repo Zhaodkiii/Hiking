@@ -8,7 +8,7 @@ from django.utils.timezone import now
 from rest_framework.test import APIClient
 
 from hiking_records.models import HikingActivity
-from hiking_records.spatial import profile
+from .catalog_sampling import profile
 from .geometry import distance
 from .models import Destination, DestinationBoundary, RouteVersion, TrackIndex
 from .place_index import memberships, drain

@@ -63,6 +63,7 @@ struct ChatBubble: View {
 
     private var state: String? {
         if let id = message.clientMessageId, let state = runtime.pending[id] { return state }
+        if message.mine, message.publishSeq == "0", message.media != nil { return "preparing" }
         return message.mine && message.publishSeq == "0" && message.kind == "text" ? "sending" : nil
     }
     private var path: String { "rooms/\(room.id)/messages/\(message.id)/" }
@@ -184,16 +185,13 @@ struct ChatBubble: View {
                     }
                 }
             }
-            if let state, message.kind != "text" || !["sending", "pending"].contains(state) {
+            if let state, message.media == nil || ["rejected", "cancel_requested"].contains(state),
+               message.kind != "text" || !["sending", "pending"].contains(state) {
                 HStack(spacing: 6) {
                     Text(ChatDate.display(message.submittedAt))
                     switch state {
                     case "failed":
                         Button("发送失败，重试") { run { try await runtime.retry(message) } }.tint(.red)
-                    case "uploading":
-                        if let id = message.clientMessageId, let progress = runtime.uploadProgress[id] {
-                            Text("上传 " + progress.formatted(.percent.precision(.fractionLength(0))))
-                        } else { Text("上传中") }
                     case "pending": Text("发送中")
                     case "rejected": Text("图片发送失败")
                     case "cancel_requested": Text("取消中")
@@ -221,7 +219,7 @@ struct ChatBubble: View {
                 ChatAlbumBubble(message: message, images: images)
             } else if let media = message.media, state == nil || message.publishSeq == "0" {
                 ChatImage(attachment: media, hiddenInitially: stranger && !message.mine, message: message)
-                    .id(media.id)
+                    .id(message.liveKey)
                     .padding(.horizontal, onlyImage ? 0 : -3)
             } else if state != nil, message.mine, let preview = runtime.imagePreview(for: message) {
                 let size = ChatPhotoLayout.size(width: preview.size.width, height: preview.size.height)
@@ -305,6 +303,9 @@ struct ChatBubble: View {
                     guard runtime.draft(for: room.id).isEmpty else { return }
                     runtime.saveDraft(body, for: room.id)
                 }
+            }
+            if state == "preparing", let id = message.clientMessageId, let cancel = runtime.cancelPreparation[id] {
+                Button("取消发送", role: .destructive) { cancel() }
             }
             if state != "cancel_requested", let id = message.clientMessageId, runtime.pending[id] != nil {
                 Button("取消发送", role: .destructive) { run { try await runtime.cancel(message) } }

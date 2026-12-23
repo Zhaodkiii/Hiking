@@ -1,8 +1,7 @@
 """Run .venv/bin/python -m scripts.verify_direct_chat_oss to exercise real OSS.
 
 Two isolated destination users. The test sends one high-quality photo, then
-two ordered photos. The Celery handler is invoked synchronously in the local
-transaction, with real OSS image/info and signed transformations.
+two ordered photos. The receipt is published synchronously with no server-side reads.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -51,8 +50,7 @@ def put(slot):
 def run_case(case, sizes, keys, log):
     from django.conf import settings
     from common.oss_direct import worker_bucket
-    from map_chat import media
-    from map_chat.models import Media, Message
+    from map_chat.models import Media
     from map_chat.test_chat import public, uid
 
     case.login(case.a)
@@ -89,47 +87,15 @@ def run_case(case, sizes, keys, log):
     if len(rows) > 1:
         packet["presentation"] = "stack"
     t = perf_counter()
-    pending = case.call(case.msg, packet, status=202)
-    assert pending["state"] == "pending"
-    intent_ms = elapsed(t)
-    through_intent = elapsed(start)
     storage = worker_bucket()
-    get = storage.get_object
-    metadata = []
-
-    def info_only(key, **kwargs):
-        if kwargs.get("process") != "image/info":
-            raise AssertionError("Worker attempted to read master bytes")
-        result = get(key, **kwargs)
-        metadata.append(result.content_length)
-        return result
-
-    t = perf_counter()
-    with patch.object(media, "worker_bucket", return_value=storage), \
-            patch.object(storage, "get_object", info_only), \
-            patch.object(storage, "head_object", side_effect=AssertionError("Redundant HEAD")), \
-            patch.object(storage, "put_object", side_effect=AssertionError("Redundant PUT")):
-        # Complete in reverse order to catch changes to the message's album order.
-        for i, item in enumerate(reversed(rows)):
-            for attempt in range(3):
-                if media.process(item.pk, item.generation):
-                    break
-                print("OSS_WORKER_RETRY", attempt + 1, flush=True)
-                sleep(1)
-            item.refresh_from_db()
-            assert item.state == "ready"
-            if i < len(rows) - 1:
-                assert Message.objects.get(uuid=pending["message_id"]).state == "pending"
-    worker_ms = elapsed(t)
-    through_publish = elapsed(start)
-    assert len(metadata) == len(rows)
-    published = case.call(case.msg, packet)
-    assert published["state"] == "published" and published["message_id"] == pending["message_id"]
-    assert [a["media_id"] for a in published["message"]["attachments"]] == mids
+    with patch("map_chat.media.bucket", side_effect=AssertionError("No storage I/O during submit")):
+        pending = case.call(case.msg, packet, status=201)
+        end = elapsed(start)
+        assert pending["state"] == "published"
+        assert case.call(case.msg, packet)["message_id"] == pending["message_id"]
     print("CHAT_OSS", dict(count=len(files), sizes=list(map(len, files)), auth_ms=auth_ms,
-                           put_ms=upload_times, upload_wall_ms=wall_ms, submit_ms=intent_ms,
-                           through_intent_ms=through_intent, worker_ms=worker_ms,
-                           through_publish_ms=through_publish, metadata_bytes=metadata), flush=True)
+                           put_ms=upload_times, upload_wall_ms=wall_ms, through_publish_ms=end,
+                           metadata_bytes=0), flush=True)
     case.login(case.b)
     received = next(m for m in case.call(case.msg)["items"] if m["id"] == pending["message_id"])
     assert [a["media_id"] for a in received["attachments"]] == mids

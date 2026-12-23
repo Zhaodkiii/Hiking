@@ -10,7 +10,7 @@ from backoffice.rbac import has_permission_code
 from common.exceptions import APIError
 from common.response import success_response
 from hiking_records.models import HikingActivity
-from hiking_routes.models import Destination, RoutePublicationJob
+from hiking_routes.models import Destination, RouteVersion
 from hiking_routes.serializers import ListInput
 from hiking_routes.services import operator_regions
 from hiking_routes.views import ManagementJSONView, page, validated
@@ -33,22 +33,11 @@ class DiagnosticInput(serializers.Serializer):
     case_reference = serializers.CharField(max_length=80)
 
 
-def publication_summary(job):
-    progress = job.progress
-    return {
-        "id": str(job.uuid), "state": job.state, "attempts": job.attempts,
-        "seq": job.seq, "next_at": job.next_at, "updated_at": job.updated_at,
-        "error_code": job.error_code,
-        "progress": {key: progress[key] for key in ("uploaded", "ready", "total") if key in progress},
-    }
-
-
 def upload_summary(upload):
-    photo = getattr(upload, "photo_asset", None)
     return {
         "id": str(upload.uuid), "purpose": upload.purpose,
-        "state": photo.state if photo else ("ready" if upload.ready_at else "unconfirmed"),
-        "error_code": photo.error_code if photo else "", "created_at": upload.created_at,
+        "state": "ready" if upload.ready_at else "unconfirmed",
+        "created_at": upload.created_at,
     }
 
 
@@ -64,40 +53,16 @@ class HikingDiagnostics(ManagementJSONView):
             request, action="hiking.sync.diagnose", resource_type="hiking_activity",
             resource_id=str(activity.uuid), response_payload={"case_reference": values["case_reference"]},
         )
-        uploads = activity.uploads.order_by("-pk").select_related("photo_asset")[:100]
-        snapshots = activity.pending_snapshots.order_by("-pk").values(
-            "snapshot_uuid", "state", "base_revision", "updated_at", "ready_count", "total_count", "error_code",
+        uploads = activity.uploads.order_by("-pk")[:100]
+        publications = RouteVersion.objects.filter(source_activity=activity).order_by("-pk").values(
+            "uuid", "version_no",
         )[:30]
-        jobs = RoutePublicationJob.objects.filter(activity=activity).order_by("-pk")[:30]
         return success_response({
             "id": str(activity.uuid), "status": activity.status, "revision": activity.sync_revision,
             "deleted": activity.deleted_at is not None, "updated_at": activity.updated_at,
-            "snapshots": list(snapshots), "jobs": [publication_summary(job) for job in jobs],
+            "publications": list(publications),
             "uploads": [upload_summary(upload) for upload in uploads],
         })
-
-
-class PublicationFilters(ListInput):
-    state = serializers.ChoiceField(choices=(
-        "waiting_source", "waiting_media", "building", "retry_wait", "needs_review", "published", "cancelled",
-    ), required=False)
-    job_id = serializers.UUIDField(required=False)
-
-
-class HikingPublicationJobs(ManagementJSONView):
-    def get(self, request):
-        require_action(request, "hiking:sync:diagnose")
-        filters = validated(PublicationFilters, request.query_params)
-        jobs = RoutePublicationJob.objects.all()
-        if operator_regions(request.user):
-            jobs = jobs.filter(activity__destination_id__in=authorized_places(request.user).values("uuid"))
-        if filters.get("state"):
-            jobs = jobs.filter(state=filters["state"])
-        if filters.get("job_id"):
-            jobs = jobs.filter(uuid=filters["job_id"])
-        scope = {**filters, "job_id": str(filters.get("job_id", "")), "operator": request.user.pk}
-        rows, cursor = page(request, jobs.order_by("-updated_at", "-pk"), scope)
-        return success_response({"items": [publication_summary(row) for row in rows], "next_cursor": cursor})
 
 
 class HikingOutingCalendar(ManagementJSONView):
@@ -160,11 +125,6 @@ class HikingWorkbench(ManagementJSONView):
             data["pending_plan_reports"] = reports.count()
         if allowed("map_chat.moderate"):
             data["pending_chat_reports"] = Report.objects.filter(state__in=("pending", "appealed")).count()
-        if allowed("hiking:sync:diagnose"):
-            jobs = RoutePublicationJob.objects.filter(state="needs_review")
-            if operator_regions(user):
-                jobs = jobs.filter(activity__destination_id__in=places.values("uuid"))
-            data["publication_reviews"] = jobs.count()
         if allowed("hiking:outings:view"):
             data["upcoming_plans"] = public_plans(now).filter(
                 destination__in=places.filter(status="published"),

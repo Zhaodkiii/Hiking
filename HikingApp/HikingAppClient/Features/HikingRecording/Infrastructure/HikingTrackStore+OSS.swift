@@ -5,37 +5,18 @@ import UniformTypeIdentifiers
 import zlib
 
 extension HikingTrackStore {
-    /// Export the immutable track and identify photos still awaiting upload receipts.
-    func backupSources(recordID id: String, trackURL: URL, includeTrack: Bool = true, preparedTrack: Bool = false, excluding: Set<UUID> = []) throws -> [HikingOSSFiles.Source] {
-        guard let activityID = UUID(uuidString: id) else { throw HikingOSSFileError.unavailable }
-        try requireFinishedRecord(id)
-        var sources: [HikingOSSFiles.Source] = []
-        if includeTrack {
-            if !preparedTrack {
-                try Self.exportTrack(directory: directory, activityID: activityID, recordID: id, to: trackURL)
-            }
-            sources.append(.init(fileID: activityID, url: trackURL, purpose: "activity_track", mimeType: "application/gzip"))
-        }
-        for photoID in try album(for: id).photoIDs where !excluding.contains(photoID) {
-            guard let url = photoURL(photoID, recordID: id, thumbnail: false) else { throw HikingOSSFileError.unavailable }
-            sources.append(try Self.backupPhoto(photoID, url: url))
-        }
-        for waypoint in try waypoints(for: id) {
-            if let url = waypoint.photoURL, let photoID = UUID(uuidString: waypoint.id), !excluding.contains(photoID) {
-                sources.append(try Self.backupPhoto(photoID, url: url))
-            }
-        }
-        return sources
-    }
-
     nonisolated static func backupPhoto(_ id: UUID, url: URL) throws -> HikingOSSFiles.Source {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) == 1,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = props[kCGImagePropertyPixelHeight] as? Int, height > 0,
               let type = CGImageSourceGetType(source),
               let mime = UTType(type as String)?.preferredMIMEType,
               ["image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"].contains(mime) else {
             throw HikingOSSFileError.unsupportedPhoto
         }
-        return HikingOSSFiles.Source(fileID: id, url: url, purpose: "activity_photo", mimeType: mime)
+        return HikingOSSFiles.Source(fileID: id, url: url, purpose: "activity_photo", mimeType: mime, width: width, height: height)
     }
 
     nonisolated static func exportTrack(directory: URL, activityID: UUID, recordID: String, to url: URL) throws {
@@ -64,6 +45,8 @@ extension HikingTrackStore {
             """)
         var previous: Int?
         var segmentCount = 0
+        var ids = Set<String>()
+        var lastTime: Double?
         var total = 0
         var seq = 0
         try query("""
@@ -83,6 +66,8 @@ extension HikingTrackStore {
                 guard segmentCount <= 4096 else { throw HikingTrackCapacityError(limit: "4,096 个轨迹段") }
                 if previous != nil { try writer.append("]},") }
                 let fileID = sqlite3_column_type(row, 7) == SQLITE_NULL ? "segment-\(id)" : String(cString: sqlite3_column_text(row, 7))
+                guard !fileID.isEmpty, ids.insert(fileID).inserted else { throw HikingOSSFileError.corruptFile }
+                lastTime = nil
                 let reason = sqlite3_column_type(row, 8) == SQLITE_NULL ? "legacy_unknown" : String(cString: sqlite3_column_text(row, 8))
                 try writer.append("{\"id\":")
                 try writer.append(encoder.encode(fileID))
@@ -95,11 +80,18 @@ extension HikingTrackStore {
             func optional(_ column: Int32) -> Double? {
                 sqlite3_column_type(row, column) == SQLITE_NULL ? nil : sqlite3_column_double(row, column)
             }
+            let lon = sqlite3_column_double(row, 2)
+            let lat = sqlite3_column_double(row, 3)
+            guard (-180...180).contains(lon), (-90...90).contains(lat) else { throw HikingOSSFileError.corruptFile }
+            if let stamp = optional(1) {
+                guard stamp.isFinite, lastTime.map({ stamp >= $0 }) ?? true else { throw HikingOSSFileError.corruptFile }
+                lastTime = stamp
+            } else if !imported { throw HikingOSSFileError.corruptFile }
             let vacc = sqlite3_column_double(row, 6)
             let hacc = sqlite3_column_double(row, 5)
             let point = HikingExportPoint(
                 seq: seq, time: optional(1).map { timestamp.string(from: Date(timeIntervalSince1970: $0)) },
-                lon: sqlite3_column_double(row, 2), lat: sqlite3_column_double(row, 3),
+                lon: lon, lat: lat,
                 altitude_m: vacc >= 0 ? sqlite3_column_double(row, 4) : nil,
                 horizontal_accuracy_m: hacc >= 0 ? hacc : nil, vertical_accuracy_m: vacc >= 0 ? vacc : nil,
                 speed_mps: optional(9), speed_accuracy_mps: optional(10),
@@ -109,7 +101,8 @@ extension HikingTrackStore {
             try writer.append(encoder.encode(point))
             seq += 1
         }
-        if previous != nil { try writer.append("]}") }
+        guard total > 0 else { throw HikingOSSFileError.corruptFile }
+        try writer.append("]}")
         try writer.append("]}")
         try writer.finish()
         if FileManager.default.fileExists(atPath: url.path) {

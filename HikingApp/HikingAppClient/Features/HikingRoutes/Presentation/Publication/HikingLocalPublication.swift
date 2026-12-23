@@ -39,8 +39,7 @@ extension HikingLocalPublication {
             }
         }
         for photo in try store.album(for: record.id).photoIDs {
-            let url = session.photoURL(photo, for: record, thumbnail: true)
-                ?? session.photoURL(photo, for: record)
+            let url = session.photoURL(photo, for: record)
             images.append(.init(id: photo, waypointID: nil, title: "活动照片", localURL: url,
                                 segmentID: captures[photo]?.position?.segmentID ?? album[photo]?.segmentID,
                                 offsetMM: captures[photo]?.position?.offsetMM ?? album[photo]?.offsetMM))
@@ -69,16 +68,8 @@ extension HikingLocalPublication {
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    func unlocatedPhotos(for input: HikingRoutePublicationInput,
-                         activity: HikingCloudActivityRevision? = nil) -> [HikingPublicationPhotoChoice] {
+    func unlocatedPhotos(for input: HikingRoutePublicationInput) -> [HikingPublicationPhotoChoice] {
         guard (input.trimStartM ?? 0) > 0 || (input.trimEndM ?? 0) > 0 else { return [] }
-        if let activity {
-            let urls = Dictionary(photos.map { ($0.id, $0.localURL) }, uniquingKeysWith: { first, _ in first })
-            return activity.attachments.compactMap { item in
-                guard item.waypointID == nil, item.segmentID == nil || item.offsetMM == nil else { return nil }
-                return .init(id: item.id, waypointID: nil, title: "无定位照片", localURL: urls[item.id] ?? nil)
-            }
-        }
         return photos.filter { $0.waypointID == nil && ($0.segmentID == nil || $0.offsetMM == nil) }
     }
 
@@ -130,6 +121,6 @@ extension HikingLocalPublication {
         return .init(previewId: UUID(), expiresAt: "", geometry: .preview(kept),
                      distanceM: path.length - Double(start + end), waypoints: markers,
                      photos: images, title: input.title, destinationId: dest, warnings: warnings,
-                     destinationName: input.destinationName, sourceActivityId: source, sourceRevision: nil)
+                     destinationName: input.destinationName, sourceActivityId: source)
     }
 }

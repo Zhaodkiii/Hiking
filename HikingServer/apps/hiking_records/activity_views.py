@@ -67,21 +67,9 @@ class ActivityChanges(PrivateJSONView):
         return success_response(activity.list_changes(request.user, **params))
 
 
-class PendingSnapshots(PrivateJSONView):
+class Snapshots(PrivateJSONView):
     def put(self, request, activity_id, snapshot_id):
-        from . import pending_snapshots as pending
-        payload = validated(pending.PendingRequest, request.data)
-        row, created = pending.register(request.user, activity_id, snapshot_id, payload)
-        return success_response(pending.status(row), status_code=201 if created else 200)
-
-    def get(self, request, activity_id, snapshot_id):
-        from . import pending_snapshots as pending
-        try:
-            offset = int(request.query_params.get("offset", "0"))
-            limit = int(request.query_params.get("limit", "50"))
-        except ValueError as exc:
-            raise APIError("INVALID_PAGE", status_code=400) from exc
-        if offset < 0 or not 1 <= limit <= 100:
-            raise APIError("INVALID_PAGE", status_code=400)
-        row = pending.get_snapshot(request.user, activity_id, snapshot_id)
-        return success_response(pending.status(row, offset, limit))
+        from .snapshots import SnapshotRequest, commit
+        payload = validated(SnapshotRequest, request.data)
+        data, created = commit(request.user, activity_id, snapshot_id, payload)
+        return success_response(data, status_code=201 if created else 200)

@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import json
 from datetime import timedelta
 from io import BytesIO
 from types import SimpleNamespace
@@ -36,30 +35,11 @@ class MemoryOSS:
         if key not in self.files:
             raise oss2.exceptions.NoSuchKey(404, {}, b"", {})
         return SimpleNamespace(
-            content_length=len(self.files[key]), content_type="image/jpeg", etag="abc"
+            content_length=len(self.files[key]), content_type="image/jpeg", etag="abc", headers={"x-oss-version-id": self.version}
         )
 
-    def get_object(self, key, *, process, params):
-        if process != "image/info":
-            raise AssertionError("An avatar worker must never download image bytes")
-        self.gets += 1
-        if key not in self.files:
-            raise oss2.exceptions.NoSuchKey(404, {}, b"", {})
-        raw = self.files[key]
-        with Image.open(BytesIO(raw)) as image:
-            metadata = {
-                "Format": {"value": image.format},
-                "ImageWidth": {"value": str(image.width)},
-                "ImageHeight": {"value": str(image.height)},
-                "FileSize": {"value": str(len(raw))},
-            }
-            if image.getexif().get(0x8825):
-                metadata["GPSLatitude"] = {"value": "mock"}
-        result = BytesIO(json.dumps(metadata).encode())
-        result.etag = "abc"
-        result.headers = {"x-oss-version-id": self.version}
-        result.content_type = "application/json"
-        return result
+    def get_object(self, *args, **kwargs):
+        raise AssertionError("Avatar registration may not download objects")
 
     def put_object(self, key, data, headers):
         raise AssertionError("Worker must not reupload image variants")
@@ -126,13 +106,11 @@ class AvatarTests(Base, TestCase):
     def submit(self, asset):
         self.store.files[asset.source_key] = self.data
         path = f"uploads/{asset.pk}/complete/"
-        self.write(path, {}, 202)
+        self.write(path, {})
         self.write(path, {})
 
     def verify(self, asset):
         self.submit(asset)
-        avatars.process(asset.pk)
-        avatars.process(asset.pk)
 
     def publish(self):
         asset = self.allocate()
@@ -200,21 +178,19 @@ class AvatarTests(Base, TestCase):
 
     def test_reject_preserves_previous(self):
         asset = self.publish()
-        self.meta["width"] = self.meta["height"] = 1024
         new = self.allocate()
-        self.verify(new)
-        self.assertEqual(self.profile()["last_result"]["state"], "rejected")
+        self.write(f"uploads/{new.pk}/complete/", {}, 409)
         self.assertIn(asset.pk.hex, self.profile()["current"]["small_url"])
         self.assertEqual(self.profile()["avatar_revision"], "1")
 
     def test_late_callback_after_delete(self):
         self.publish()
         pending = self.allocate()
-        self.submit(pending)
+        self.store.files[pending.source_key] = self.data
         self.write("", method="delete", expected=428)
         self.write("", method="delete", expected=412, HTTP_IF_MATCH='"0"')
         self.write("", method="delete", HTTP_IF_MATCH='"3"')
-        avatars.process(pending.pk)
+        self.write(f"uploads/{pending.pk}/complete/", {"uploaded": True})
         self.assertIsNone(self.profile()["current"])
         self.assertIsNone(self.profile()["pending"])
         AvatarAsset.objects.update(expires_at=now() - timedelta(hours=1))
@@ -223,9 +199,9 @@ class AvatarTests(Base, TestCase):
 
     def test_superseded_and_cancel(self):
         first = self.allocate()
-        self.submit(first)
+        self.store.files[first.source_key] = self.data
         second = self.allocate()
-        avatars.process(first.pk)
+        self.write(f"uploads/{first.pk}/complete/", {"uploaded": True})
         self.assertEqual(self.profile()["pending"]["upload_id"], str(second.pk))
         self.write(f"uploads/{second.pk}/", method="delete")
         self.assertIsNone(self.profile()["pending"])
@@ -237,11 +213,8 @@ class AvatarTests(Base, TestCase):
         self.meta["byte_count"] += 1
         asset = self.allocate()
         self.store.files[asset.source_key] = self.data
-        self.write(f"uploads/{asset.pk}/complete/", {"uploaded": True}, 202)
-        avatars.process(asset.pk)
-        self.assertEqual(
-            self.profile()["last_result"]["reason_code"], "FILE_VERIFICATION_FAILED"
-        )
+        self.write(f"uploads/{asset.pk}/complete/", {}, 422)
+        self.assertIsNone(self.profile()["current"])
 
     def test_device_identity_cannot_upload(self):
         SocialIdentity.objects.create(
@@ -290,7 +263,7 @@ class AvatarTests(Base, TestCase):
         self.assertFalse(active.cleaned)
         self.assertEqual(active.object_version, "v2")
         self.assertEqual(list(active.avatarevent_set.order_by("pk").values_list("state", flat=True)),
-                         ["allocated", "verifying", "active"])
+                         ["allocated", "active"])
 
     def test_admin_preview_and_removal_permissions(self):
         from django.contrib.auth.models import Permission
@@ -330,19 +303,6 @@ class AvatarTests(Base, TestCase):
         client.post(url, dict(command, action="take_down", reason_code="SPAM"))
         self.assertIsNone(self.profile()["current"])
 
-    def test_project_queue_and_commit(self):
-        from hiking_server.celery import app
-        from .tasks import verify_avatar
-
-        self.assertIs(verify_avatar.app, app)
-        asset = self.allocate()
-        self.store.files[asset.source_key] = self.data
-        with patch("accounts.avatar_views.verify_avatar.delay") as enqueue:
-            with self.captureOnCommitCallbacks(execute=True):
-                self.write(f"uploads/{asset.pk}/complete/", {}, 202)
-                self.assertFalse(enqueue.called)
-            enqueue.assert_called_once_with(str(asset.pk))
-
     def test_disabled_upload_still_allows_delete(self):
         self.publish()
         with override_settings(AVATAR_UPLOAD_ENABLED=False):
@@ -350,58 +310,34 @@ class AvatarTests(Base, TestCase):
             self.write("", method="delete", HTTP_IF_MATCH='"2"')
             self.assertIsNone(self.profile()["current"])
 
-    def test_expiry_and_late_validation(self):
+    def test_expiry_and_late_registration(self):
         asset = self.allocate()
-        self.submit(asset)
-        AvatarAsset.objects.filter(pk=asset.pk).update(
-            expires_at=now() - timedelta(seconds=1)
-        )
-        avatars.process(asset.pk)
+        AvatarAsset.objects.filter(pk=asset.pk).update(expires_at=now() - timedelta(seconds=1))
+        self.write(f"uploads/{asset.pk}/complete/", {"uploaded": True}, 410)
+        avatars.maintenance()
         self.assertIsNone(self.profile()["current"])
         self.assertEqual(self.profile()["last_result"]["state"], "expired")
 
-    def test_upload_ack_avoids_head_and_publishes_only_verified_master(self):
+    def test_direct_activation_no_worker_or_oss_roundtrip(self):
         asset = self.allocate()
         path = f"uploads/{asset.pk}/complete/"
         key = str(uuid4())
         self.store.files[asset.source_key] = self.data
-        self.assertEqual(self.write(path, {"uploaded": True}, 202, key)["state"], "verifying")
-        self.assertEqual(self.write(path, {}, key=key)["state"], "verifying")
+        self.assertEqual(self.write(path, {"uploaded": True}, key=key)["state"], "active")
+        self.assertEqual(self.write(path, {}, key=key)["state"], "active")
         self.assertEqual((self.store.heads, self.store.gets), (0, 0))
-        self.assertIsNone(self.profile()["current"])
-        avatars.process(asset.pk)
-        avatars.process(asset.pk)
-        self.assertEqual((self.store.heads, self.store.gets), (0, 1))
         self.assertEqual(self.profile()["avatar_revision"], "1")
         asset.refresh_from_db()
         with self.assertRaises(avatars.Problem):
             avatars.sign(asset, "source")
 
-    def test_missing_recovery_can_renew_and_false_ack_never_publishes(self):
+    def test_missing_recovery_can_renew(self):
         asset = self.allocate()
         path = f"uploads/{asset.pk}/"
         self.write(path + "complete/", {"uploaded": 1}, 400)
         self.write(path + "complete/", {}, 409)
         self.assertIn("upload", self.write(path + "renew/", {}))
-        self.write(path + "complete/", {"uploaded": True}, 202)
-        avatars.process(asset.pk)
         self.assertIsNone(self.profile()["current"])
-        self.assertEqual(self.profile()["last_result"]["reason_code"], "OBJECT_MISSING")
-
-    def test_version_pinned_and_location_metadata_rejected(self):
-        self.store.version = "pinned-v1"
-        old = self.publish()
-        self.assertIn("version=pinned-v1", self.profile()["current"]["small_url"])
-        buf = BytesIO()
-        exif = Image.Exif()
-        exif[0x8825] = {1: "N"}
-        Image.new("RGB", (384, 384), "blue").save(buf, "JPEG", exif=exif)
-        self.data = buf.getvalue()
-        self.meta.update(byte_count=len(self.data), sha256=hashlib.sha256(self.data).hexdigest(),
-                         md5_base64=base64.b64encode(hashlib.md5(self.data).digest()).decode())
-        self.verify(self.allocate())
-        self.assertEqual(self.profile()["last_result"]["reason_code"], "INVALID_IMAGE")
-        self.assertIn(old.pk.hex, self.profile()["current"]["small_url"])
 
     def test_replacement_publishes_without_approval(self):
         first = self.publish()

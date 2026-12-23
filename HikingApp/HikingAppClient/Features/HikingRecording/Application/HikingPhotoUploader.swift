@@ -139,10 +139,6 @@ final class HikingPhotoUploader {
             guard (try? validate()) != nil, !waitingForNetwork else { return }
             let blocked: Bool
             switch error {
-            case HikingOSSFileError.invalidStagingObject:
-                // A damaged staging copy is replaceable. Re-probe the same
-                // upload before the next PUT, keeping confirmed photos intact.
-                blocked = transfer.attempts >= 2
             case HikingOSSFileError.corruptFile, HikingOSSFileError.unsupportedPhoto,
                  HikingOSSFileError.apiStatus(422),
                  HikingOSSFileError.apiStatus(409), HikingOSSFileError.anotherAccount:

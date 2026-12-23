@@ -13,9 +13,8 @@ struct ChatAlbumBubble: View {
         if stacked {
             VStack(alignment: .trailing, spacing: 4) {
                 ZStack(alignment: .bottomTrailing) {
-                    ForEach(Array(images.prefix(3).reversed())) { photo in
-                        let n = images.firstIndex(of: photo) ?? 0
-                        ChatImage(attachment: photo, hiddenInitially: false, message: message, tile: ChatPhotoLayout.stack)
+                    ForEach(Array(images.prefix(3).enumerated().reversed()), id: \.offset) { n, photo in
+                        ChatImage(attachment: photo, hiddenInitially: false, message: message, tile: ChatPhotoLayout.stack, uploadCover: true)
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(.background, lineWidth: 2))
                             .offset(x: CGFloat(n) * 6, y: -CGFloat(n) * 6)
                             .allowsHitTesting(n == 0)
@@ -28,14 +27,14 @@ struct ChatAlbumBubble: View {
             }
         } else if rows {
             VStack(spacing: 3) {
-                ForEach(images) { photo in
+                ForEach(Array(images.enumerated()), id: \.offset) { _, photo in
                     ChatImage(attachment: photo, hiddenInitially: false, message: message)
                 }
             }
         } else {
             VStack(spacing: 4) {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: 2), count: columns), spacing: 2) {
-                    ForEach(images) { photo in
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, photo in
                         ChatImage(attachment: photo, hiddenInitially: false, message: message, tile: side)
                     }
                 }.frame(width: (side + 2) * CGFloat(columns) - 2)
