@@ -195,3 +195,44 @@ extension UnifiedFilePreviewTests {
         XCTAssertTrue(frames[6] === image)
     }
 }
+
+private actor FileFetchCounter {
+    var calls = 0
+    func load() async throws -> Data {
+        calls += 1
+        try await Task.sleep(for: .milliseconds(25))
+        return Data([1, 2, 3])
+    }
+}
+
+extension UnifiedFilePreviewTests {
+    func testAccountCacheCoalescesAndReopensWithoutTransport() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = ManagedFileRecord(id: 1, fileUUID: UUID().uuidString, filePath: nil,
+            originalName: "photo.jpg", fileSize: 3, mimeType: "image/jpeg", fileMD5: "", objectKey: nil, storageType: nil)
+        let cache = FileCacheManager(root: root)
+        await cache.activateAccountContext(1)
+        let counter = FileFetchCounter()
+        let jobs = (0..<12).map { _ in Task { try await cache.resolve(file) { try await counter.load() } } }
+        let path = try await jobs[0].value
+        for job in jobs {
+            let url = try await job.value
+            XCTAssertEqual(url, path)
+        }
+        let cold = FileCacheManager(root: root)
+        await cold.activateAccountContext(2)
+        let hidden = await cold.local(file)
+        XCTAssertNil(hidden)
+        try await cold.clearAll()
+        await cold.activateAccountContext(1)
+        let hit = try await cold.resolve(file) { try await counter.load() }
+        XCTAssertEqual(try Data(contentsOf: hit), Data([1, 2, 3]))
+        let count = await counter.calls
+        XCTAssertEqual(count, 1)
+        let rewritten = try await cold.save(data: Data([4,5,6]), fileUUID: file.fileUUID, fileName: file.originalName)
+        XCTAssertEqual(try Data(contentsOf: rewritten), Data([4,5,6]))
+        let safe = try await cold.save(data: Data([1]), fileUUID: "../../", fileName: "..")
+        XCTAssertTrue(safe.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/account-1/Attachments/"))
+    }
+}

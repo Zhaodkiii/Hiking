@@ -61,6 +61,53 @@ nonisolated final class ChatMediaRoundTripTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    @MainActor func testColdOfflineAlbumReadsLocalHighWithoutThumbnailGrant() async throws {
+        for kind in ["direct", "destination", "team"] {
+            let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { ChatDatabase.removeAccount(at: root) }
+            let time = Date().addingTimeInterval(-86400 * 2).ISO8601Format()
+            let until = Date().addingTimeInterval(86400).ISO8601Format()
+            let room = ChatRoom(roomId: "r", title: "山路", type: kind, state: "open", revision: 1,
+                timezone: "Asia/Shanghai", capabilities: ["read"], visibilityRevision: 4, serverTime: time)
+            let photos = (0...1).map { ordinal in
+                ChatAttachment(id: "photo-\(ordinal)", source: "album", width: 900, height: 700, ordinal: ordinal,
+                    quality: "high", availableVariants: ["thumb","display","high"], version: 3, visibility: "visible")
+            }
+            let message = ChatMessage(id: "m", roomId: room.id, version: 1, publishSeq: "1", mine: false,
+                kind: "album", schemaVersion: 1, attachments: photos, submittedAt: time, publishedAt: time, expiresAt: until)
+            let rect = CGRect(x: 0, y: 0, width: 90, height: 70)
+            let bytes = UIGraphicsImageRenderer(bounds: rect).jpegData(withCompressionQuality: 0.9) { $0.fill(rect) }
+            do {
+                let store = try ChatStore(directory: root)
+                var current = room
+                current.serverTime = Date().ISO8601Format()
+                current.readValidUntil = time
+                try await store.history(.init(items: [message], watermark: "1", visibilityRevision: 4,
+                                              serverTime: current.serverTime), in: current)
+                for photo in photos {
+                    let link = ChatLink(mediaId: photo.id, variant: "high", available: true,
+                                        resourceRev: 3, readValidUntil: until)
+                    try await store.saveMedia(bytes, link: link, room: room.id, messageID: message.id)
+                }
+            }
+            let reopened = try ChatStore(directory: root)
+            let runtime = ChatRuntime(api: try client(), exchange: { _,_,_,_,_ in
+                XCTFail("Local file caused a network request")
+                throw ChatFailure.image
+            }, store: reopened)
+            defer { runtime.stop() }
+            runtime.imageOffline = true
+            try await runtime.open(room: room)
+            for photo in photos {
+                _ = try await runtime.thumbnail(photo, pixels: 320)
+                _ = try await runtime.viewerImage(photo)
+            }
+            XCTAssertEqual(runtime.thumbnails.objectRequests, 0)
+            let size = try await reopened.cacheBytes()
+            XCTAssertEqual(size, Int64(bytes.count * photos.count))
+        }
+    }
+
     @MainActor private func verifyFirstFrame(_ runtime: ChatRuntime, message: ChatMessage, image: UIImage) async throws {
         let attachment = try XCTUnwrap(message.media)
         let room = try XCTUnwrap(runtime.activeRoom)
@@ -185,7 +232,7 @@ nonisolated final class ChatMediaRoundTripTests: XCTestCase {
             for child in view.subviews { if let item = find(child) { return item } }
             return nil
         }
-        // First sweep reads the encrypted files. No test-only prewarming.
+        // First sweep reads the persisted files. No test-only prewarming.
         for row in rows.indices {
             list.scrollToItem(at: IndexPath(item: row, section: 0), at: .centeredVertically, animated: false)
             list.layoutIfNeeded()

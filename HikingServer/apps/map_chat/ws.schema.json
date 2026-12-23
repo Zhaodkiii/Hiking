@@ -1241,7 +1241,7 @@
           },
           "sender_preview": {
             "type": "object",
-            "description": "Sender-only short local display lease for the verified JPEG input. Re-encode without metadata. Never use as canonical variant bytes.",
+            "description": "Verified sender copy for local display until content expiration or invalidation. Match the upload UUID, byte count, SHA-256 and media revision. No download credentials.",
             "properties": {
               "client_media_id": {
                 "type": "string",

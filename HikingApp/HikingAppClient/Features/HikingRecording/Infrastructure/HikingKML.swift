@@ -16,9 +16,13 @@ nonisolated enum HikingImportError: LocalizedError {
     }
 }
 
-/// Read the main KML in memory. Never extract paths, linked documents or media.
+/// Read entries in memory. Archive names are never used as filesystem paths.
 nonisolated enum HikingKMZ {
     static func mainDocument(_ data: Data) throws -> Data {
+        try read(data, named: nil)
+    }
+
+    static func read(_ data: Data, named target: String?) throws -> Data {
         let bad = HikingImportError.archive
         func number(_ offset: Int, _ count: Int = 2) throws -> Int {
             guard offset >= 0, offset + count <= data.count else { throw bad }
@@ -43,7 +47,9 @@ nonisolated enum HikingKMZ {
             let next = try stop + number(cursor + 30) + number(cursor + 32)
             guard next <= end else { throw bad }
             let name = String(decoding: data[start..<stop], as: UTF8.self).lowercased()
-            if name.hasSuffix(".kml"), !name.hasPrefix("__macosx/"), selected == nil || name == "doc.kml" {
+            if let target {
+                if name == target.lowercased() { selected = cursor }
+            } else if name.hasSuffix(".kml"), !name.hasPrefix("__macosx/"), selected == nil || name == "doc.kml" {
                 selected = cursor
             }
             cursor = next
@@ -100,12 +106,20 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
     }()
 
     static func parse(_ bytes: Data) throws -> HikingGPXDocument {
+        try HikingKML().decode(bytes)
+    }
+
+    #if DEBUG
+    var debugMarkers: HikingDebugMarkers?
+    #endif
+
+    func decode(_ bytes: Data) throws -> HikingGPXDocument {
         guard let xml = String(data: bytes, encoding: .utf8), !xml.utf8.contains(0),
               !xml.localizedCaseInsensitiveContains("<!DOCTYPE"), !xml.localizedCaseInsensitiveContains("<!ENTITY") else {
             throw HikingImportError.kml
         }
         let parser = XMLParser(data: bytes)
-        let reader = HikingKML()
+        let reader = self
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
@@ -124,6 +138,9 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
             parser.abortParsing()
             return
         }
+        #if DEBUG
+        debugMarkers?.start(element, attributes: attributes)
+        #endif
         stack.append(element)
         value = ""
         if element == "Placemark" { name = "" }
@@ -146,6 +163,9 @@ nonisolated final class HikingKML: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
         _ = stack.popLast()
+        #if DEBUG
+        debugMarkers?.end(element, parent: stack.last, value: value, count: doc.markers.count)
+        #endif
         defer { value = "" }
         do {
             switch (stack.last, element) {

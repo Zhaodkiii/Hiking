@@ -17,9 +17,7 @@ final class HikingTrackStore {
     }
 
     init(directory suppliedDirectory: URL? = nil) throws {
-        let directory = try suppliedDirectory ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                     appropriateFor: nil, create: true)
-            .appendingPathComponent("HikingTracks", isDirectory: true)
+        let directory = suppliedDirectory ?? HikingFiles.root.appending(path: "Tracks", directoryHint: .isDirectory)
         self.directory = directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])

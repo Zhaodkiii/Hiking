@@ -1,6 +1,6 @@
 import logging
 import time
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -105,25 +105,28 @@ class FileRegistrationView(APIView):
         data = serializer.validated_data
 
         try:
-            file_record = ManagedFile.objects.create(
-                user=request.user,
-                file_uuid=data["file_uuid"],
-                file_path=(data.get("file_path") or data["object_key"]),
+            # A retried registration must not replace an immutable file or attach it to another owner.
+            fields = dict(
+                user_id=request.user.id,
                 original_name=data["original_name"],
                 file_ext=self._extract_ext(data["original_name"]),
                 mime_type=data["mime_type"],
                 file_size=data["file_size"],
-                file_md5=data.get("file_md5", "").strip().lower(),
+                file_md5=data.get("file_md5", ""),
                 is_public=data.get("is_public", False),
                 object_key=data["object_key"],
-                storage_type=(data.get("storage_type", "") or "oss"),
+                storage_type=data["storage_type"],
             )
-            bind_file_to_business(
-                request.user,
-                file_record,
-                data["business_type"],
-                data.get("business_id", ""),
-            )
+            with transaction.atomic():
+                file_record, created = ManagedFile.objects.select_for_update().get_or_create(
+                    file_uuid=data["file_uuid"],
+                    defaults={**fields, "file_path": data.get("file_path") or data["object_key"]},
+                )
+                if not created and (file_record.is_deleted or any(
+                    getattr(file_record, key) != value for key, value in fields.items()
+                )):
+                    return error_response(msg="file_uuid_conflict", code=4091, status_code=status.HTTP_409_CONFLICT)
+                bind_file_to_business(request.user, file_record, data["business_type"], data.get("business_id", ""))
         except DatabaseError:
             # 常见于数据库 schema 未完成迁移（例如缺少 object_key/storage_type 列）。
             logger.exception(

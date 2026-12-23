@@ -59,6 +59,7 @@ enum ChatPublishedImage {
             try Task.checkCancellation()
             return projected
         }
+        guard !runtime.imageOffline else { throw URLError(.notConnectedToInternet) }
         for attempt in 0...1 {
             try Task.checkCancellation()
             guard epoch == runtime.generation, room == runtime.activeRoom?.id else { throw ChatFailure.stale }
@@ -73,14 +74,6 @@ enum ChatPublishedImage {
             guard link.available, link.mediaId == id, link.variant == variant,
                   let raw = link.url, let url = URL(string: raw), permits(url) else { throw ChatFailure.permission }
             guard version == nil || link.resourceRev == nil || link.resourceRev == version else { throw ChatFailure.stale }
-            if attempt == 0, cacheable, let message,
-               runtime.activeRoom?.visibilityRevision == active.visibilityRevision,
-               let data = try? await runtime.store().renewMedia(link, room: active, message: message),
-               (try? await HikingImageDecoder.shared.validate(data)) != nil {
-                try Task.checkCancellation()
-                performance.emitEvent("media_lease_renewed")
-                return data
-            }
             try Task.checkCancellation()
             ChatPhotoTiming.mark("get_begin", id)
             let response = try await object(url, high: variant == "high", runtime: runtime)

@@ -364,13 +364,6 @@ struct SupportMainCoordinatorView: View {
         .environment(\.hikingActivityCloudSync, hikingCloud)
         .environment(importInbox)
         .environment(\.destinationAPI, destinationAPI)
-        .overlay {
-            if scenePhase != .active && (selectedTab == .messages || chatRuntime.activeRoom != nil || !path.isEmpty) {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-                    .overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary))
-                    .accessibilityLabel("聊天内容已隐藏")
-            }
-        }
         .environment(chatRuntime)
         .environmentObject(recordingSession)
         .environment(\.placeOpenRecording, { showsRecording = true })

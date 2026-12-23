@@ -1,9 +1,6 @@
-import CryptoKit
 import UIKit
 @preconcurrency import Photos
 
-/// Device-only metadata. The only copy of a draft's content key is inside
-/// the account's sealed SQLite column, never in the discardable file cache.
 nonisolated struct ChatAlbumSnapshot: Codable, Sendable {
     struct Item: Codable, Sendable {
         let id: String
@@ -14,7 +11,6 @@ nonisolated struct ChatAlbumSnapshot: Codable, Sendable {
     }
 
     let items: [Item]
-    let key: Data
     let caption: String
     let baseCaption: String
     let original: Bool
@@ -23,33 +19,23 @@ nonisolated struct ChatAlbumSnapshot: Codable, Sendable {
     let offset: Double
     let expanded: Bool
 
-    private static let root = URL.cachesDirectory.appending(path: "HikingChatSelection", directoryHint: .isDirectory)
-
-    private static func path(_ id: UUID) -> URL {
-        root.appending(path: id.uuidString)
-    }
-
-    @concurrent static func write(_ data: Data, key: Data, id: UUID) async throws {
+    @concurrent static func write(_ data: Data, root: URL, id: UUID) async throws {
         try Task.checkCancellation()
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                                                attributes: [.protectionKey: FileProtectionType.complete])
-        let sealed = try AES.GCM.seal(data, using: SymmetricKey(data: key), authenticating: Data(id.uuidString.utf8))
-        guard let bytes = sealed.combined else { throw ChatAlbumFailure.unavailable }
-        try bytes.write(to: path(id), options: [.atomic, .completeFileProtection])
+        try HikingFiles.prepare(root)
+        try HikingFiles.write(data, to: root.appending(path: id.uuidString))
     }
 
-    @concurrent static func read(_ id: UUID, key: Data) async throws -> UIImage {
-        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: path(id)))
-        let data = try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: Data(id.uuidString.utf8))
+    @concurrent static func read(_ id: UUID, root: URL) async throws -> UIImage {
+        let data = try HikingFiles.read(root.appending(path: id.uuidString))
         guard let image = UIImage(data: data) else { throw ChatAlbumFailure.unavailable }
         return image
     }
 
-    @concurrent static func remove(_ ids: [UUID]) async {
-        for id in ids { try? FileManager.default.removeItem(at: path(id)) }
+    @concurrent static func remove(_ ids: [UUID], root: URL) async {
+        for id in ids { try? FileManager.default.removeItem(at: root.appending(path: id.uuidString)) }
     }
 
-    @concurrent static func sweep() async {
+    @concurrent static func sweep(root: URL) async {
         guard let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
         for file in files {
             guard UUID(uuidString: file.lastPathComponent) != nil,
@@ -70,10 +56,10 @@ extension ChatAlbumController {
         let room = config.roomID
         restoreWork = Task { [weak self] in
             defer { self?.restoreWork = nil }
-            await ChatAlbumSnapshot.sweep()
+            await ChatAlbumSnapshot.sweep(root: store.selectionDirectory)
             guard let data = try? await store.restoreAlbum(room),
                   let saved = try? JSONDecoder().decode(ChatAlbumSnapshot.self, from: data),
-                  saved.key.count == 32, saved.items.count <= 9,
+                  saved.items.count <= 9,
                   let self, !Task.isCancelled, !self.stopped, self.config.roomID == room else { return }
             draftFiles = saved.items.compactMap(\.file)
             var items: [ChatAlbumItem] = []
@@ -82,7 +68,7 @@ extension ChatAlbumController {
                     ? PHAsset.fetchAssets(withLocalIdentifiers: [row.id], options: nil).firstObject : nil
                 var processed: UIImage?
                 if let file = row.file, !row.fromLibrary || photo != nil {
-                    processed = try? await ChatAlbumSnapshot.read(file, key: saved.key)
+                    processed = try? await ChatAlbumSnapshot.read(file, root: store.selectionDirectory)
                 }
                 guard !Task.isCancelled else { return }
                 items.append(ChatAlbumItem(restoring: row, asset: photo, rendered: processed))
@@ -130,11 +116,10 @@ extension ChatAlbumController {
         let room = config.roomID
         let previous = draftWork
         let items = session.selected
-        let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let snapshot = ChatAlbumSnapshot(items: items.map {
             ChatAlbumSnapshot.Item(id: $0.id, fromLibrary: $0.asset != nil, edited: $0.edited,
                                    acceptsStill: $0.acceptsStill, file: $0.rendered == nil ? nil : UUID())
-        }, key: key, caption: session.caption, baseCaption: config.caption, original: session.original, grouped: session.grouped,
+        }, caption: session.caption, baseCaption: config.caption, original: session.original, grouped: session.grouped,
         album: source.key, offset: grid.contentOffset.y, expanded: expanded)
         let taskID = UIApplication.shared.beginBackgroundTask(withName: "Save album selection") { [weak self] in self?.draftWork?.cancel() }
         draftWork = Task { [weak self] in
@@ -145,17 +130,16 @@ extension ChatAlbumController {
                     try Task.checkCancellation()
                     guard let file = row.file, let image = item.rendered else { continue }
                     // Never substitute an unedited Photos asset when saving fails.
-                    if let data = try? await ChatAlbumMedia.encode(image, original: true) {
-                        try? await ChatAlbumSnapshot.write(data, key: key, id: file)
-                    }
+                    let data = try await ChatAlbumMedia.encode(image, original: true)
+                    try await ChatAlbumSnapshot.write(data, root: store.selectionDirectory, id: file)
                 }
                 try Task.checkCancellation()
                 try await store.saveAlbum(JSONEncoder().encode(snapshot), room: room)
                 let previousFiles = self?.draftFiles ?? []
                 self?.draftFiles = snapshot.items.compactMap(\.file)
-                await ChatAlbumSnapshot.remove(previousFiles)
+                await ChatAlbumSnapshot.remove(previousFiles, root: store.selectionDirectory)
             } catch {
-                await ChatAlbumSnapshot.remove(snapshot.items.compactMap(\.file))
+                await ChatAlbumSnapshot.remove(snapshot.items.compactMap(\.file), root: store.selectionDirectory)
             }
         }
     }
@@ -171,7 +155,7 @@ extension ChatAlbumController {
         draftWork = Task {
             await previous?.value
             try? await store.saveAlbum(nil, room: room)
-            await ChatAlbumSnapshot.remove(files)
+            await ChatAlbumSnapshot.remove(files, root: store.selectionDirectory)
         }
     }
 }

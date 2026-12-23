@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 protocol OSSRuntimeConfiguring: AnyObject, Sendable {
@@ -79,56 +78,33 @@ actor FileTransferService {
         }
     }
 
-    func download(file: ManagedFileRecord, forceRefresh: Bool = false) async throws -> URL {
-        if !forceRefresh,
-           let cachedURL = await cacheManager.cachedFileURL(fileUUID: file.fileUUID, fileName: file.originalName) {
-            if let fileMd5 = file.fileMD5 {
-                let valid = await cacheManager.validateMD5(
-                    fileUUID: file.fileUUID,
-                    fileName: file.originalName,
-                    expectedMD5: fileMd5
-                )
-                if valid {
-                    logger.debug("命中本地缓存并通过 MD5 校验，file_id=\(file.id)", module: .cache)
-                    return cachedURL
+    func download(file: ManagedFileRecord) async throws -> URL {
+        try await cacheManager.resolve(file) { [self] in
+            let direct = file.filePath.flatMap(URL.init(string:))
+            let key = file.objectKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            for attempt in 0...1 {
+                try Task.checkCancellation()
+                let url: URL
+                if attempt == 0, let direct, direct.scheme == "https", direct.host != nil {
+                    url = direct
+                } else {
+                    guard !key.isEmpty else { throw SupportFileTransferError.invalidDownloadURL }
+                    url = try await makePresignedDownloadURL(objectKey: key)
                 }
-                try? await cacheManager.remove(fileUUID: file.fileUUID)
-            } else {
-                logger.debug("命中本地缓存，file_id=\(file.id)", module: .cache)
-                return cachedURL
+                try Task.checkCancellation()
+                let (data, response) = try await URLSession.shared.data(for:
+                    URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if attempt == 0, !key.isEmpty, status == 401 || status == 403 { continue }
+                guard status == 200 else { throw URLError(.badServerResponse) }
+                return data
             }
-        }
-
-        guard let rawPath = file.filePath?.trimmingCharacters(in: .whitespacesAndNewlines),
-              rawPath.isEmpty == false,
-              let downloadURL = URL(string: rawPath) else {
             throw SupportFileTransferError.invalidDownloadURL
         }
-        logger.debug("使用附件直链下载，file_id=\(file.id)", module: .cache)
-        let (data, _) = try await URLSession.shared.data(from: downloadURL)
-
-        if let expectedMD5 = file.fileMD5 {
-            let actualMD5 = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            guard actualMD5.caseInsensitiveCompare(expectedMD5) == .orderedSame else {
-                logger.error(
-                    "下载文件 MD5 校验失败，file_id=\(file.id)，expected=\(expectedMD5)，actual=\(actualMD5)",
-                    module: .cache
-                )
-                throw SupportFileTransferError.md5Mismatch
-            }
-        }
-
-        let localURL = try await cacheManager.save(
-            data: data,
-            fileUUID: file.fileUUID,
-            fileName: file.originalName
-        )
-        logger.info("文件下载并缓存完成，file_id=\(file.id)", module: .cache)
-        return localURL
     }
 
     func cachedURL(file: ManagedFileRecord) async -> URL? {
-        await cacheManager.cachedFileURL(fileUUID: file.fileUUID, fileName: file.originalName)
+        await cacheManager.local(file)
     }
 
     func makePresignedDownloadURL(objectKey: String, expires: TimeInterval = 3600) async throws -> URL {

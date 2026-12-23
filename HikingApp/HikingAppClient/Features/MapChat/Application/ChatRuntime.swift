@@ -380,7 +380,7 @@ final class ChatRuntime {
         let limit = threadLimit
         if let read = inboxRead, read.limit == limit { return try await read.task.value }
         let epoch = generation
-        let read = Task { [self] in try await store().inbox(limit: limit) }
+        let read = Task { [self] in try await store().inbox(limit: limit, offline: imageOffline) }
         inboxRead = (limit, read)
         defer { if epoch == generation && inboxRead?.limit == limit { inboxRead = nil } }
         return try await read.value
@@ -441,10 +441,10 @@ final class ChatRuntime {
                 guard let self, generation == epoch else { return }
                 tick += 1
                 if let activeRoom {
-                    if accessExpires <= Date() {
-                        do { try await open(room: activeRoom) }
-                        catch { lastError = "联网后可继续查看" }
-                    } else if messages.contains(where: { message in
+                    if !imageOffline && accessExpires <= Date() {
+                        await refreshRoom(activeRoom)
+                    }
+                    if messages.contains(where: { message in
                         guard message.publishSeq != "0", let expiry = try? ChatWire.date(message.expiresAt) else { return false }
                         return expiry <= Date()
                     }) { try? await publish(activeRoom) }
@@ -801,7 +801,7 @@ final class ChatRuntime {
 
     func open(roomID: String) async throws {
         if let loading = roomLoad, loading.id == roomID { return try await loading.task.value }
-        if activeRoom?.id == roomID && accessExpires > Date() { return }
+        if activeRoom?.id == roomID && (imageOffline || accessExpires > Date()) { return }
         resetRoom()
         let token = roomGeneration
         let task = Task { try await enter(roomID: roomID, token: token) }
@@ -816,15 +816,24 @@ final class ChatRuntime {
         let store = try await store()
         do {
             let current: ChatRoom
-            if let cached = try await store.room(roomID) {
+            if let cached = try await store.room(roomID, offline: imageOffline) {
                 performance.emitEvent("room_local_hit")
                 current = cached
             } else {
                 guard !imageOffline else { throw URLError(.notConnectedToInternet) }
-                current = try await api.get("rooms/\(roomID)/")
+                let remote: ChatRoom?
+                do { remote = try await api.get("rooms/\(roomID)/") }
+                catch let error as URLError where [.notConnectedToInternet, .timedOut, .networkConnectionLost].contains(error.code) {
+                    remote = nil
+                }
+                if let remote {
+                    current = remote
+                } else if let saved = try await store.room(roomID, offline: true) {
+                    current = saved
+                } else { throw URLError(.notConnectedToInternet) }
                 guard roomGeneration == token else { throw CancellationError() }
                 guard current.id == roomID, current.capabilities.contains("read") else { throw ChatFailure.permission }
-                if try await store.renew(current) == false {
+                if remote != nil, try await store.renew(current) == false {
                     guard roomGeneration == token else { throw CancellationError() }
                     performance.emitEvent("room_history_fetch")
                     let first: ChatHistory = try await api.get("rooms/\(roomID)/messages/", query: ["limit": "30"])

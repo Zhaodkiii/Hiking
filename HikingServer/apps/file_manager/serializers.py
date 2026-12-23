@@ -119,7 +119,7 @@ class ManagedFileAttachmentOutSerializer(serializers.ModelSerializer):
 
 
 class ManagedFileUploadSerializer(serializers.Serializer):
-    file_uuid = serializers.CharField(max_length=64)
+    file_uuid = serializers.UUIDField()
     original_name = serializers.CharField(max_length=255)
     file_size = serializers.IntegerField(min_value=0)
     mime_type = serializers.CharField(max_length=128)

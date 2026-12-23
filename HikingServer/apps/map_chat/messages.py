@@ -342,7 +342,7 @@ def project(message, user):
 
 
 def _sender_preview(media, message, user):
-    """Grant only the sender a short-lived *presentation* of their own verified upload.
+    """Bind a durable local copy to the verified sender, media generation and content lifetime.
 
     A future crop, redaction or moderation transform must disable this projection.
     No OSS location, validator or authorization for a derivative is implied.
@@ -365,13 +365,9 @@ def _sender_preview(media, message, user):
     ):
         return {}
     current = now()
-    # Only a freshly authorized server projection may renew. Bucket relative to
-    # publication for deterministic receipt / WS replay, with at most 5 min left.
     if current < message.published_at:
         return {}
-    step = timedelta(minutes=4)
-    start = message.published_at + ((current - message.published_at) // step) * step
-    expiry = min(message.expires_at, media.expires_at, start + timedelta(minutes=5))
+    expiry = min(message.expires_at, media.expires_at)
     if expiry <= current:
         return {}
     return {

@@ -114,7 +114,7 @@ final class AvatarTransfer {
 
     private static func draftURL(server: URL, owner: Int64) -> URL {
         let origin = SHA256.hash(data: Data(server.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.cachesDirectory.appending(path: "avatar-\(origin)-\(owner).draft")
+        return HikingFiles.account(owner).appending(path: "Avatar/\(origin).draft")
     }
 
     static func clearDraft(server: URL, owner: Int64) {
@@ -141,7 +141,8 @@ final class AvatarTransfer {
     }
 
     private func persist(_ draft: AvatarDraft) throws {
-        try PropertyListEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
+        try HikingFiles.prepare(file.deletingLastPathComponent())
+        try HikingFiles.write(PropertyListEncoder().encode(draft), to: file)
     }
 
     private func complete(_ id: String, uploaded: Bool = false) async throws {

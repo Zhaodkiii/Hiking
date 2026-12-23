@@ -623,6 +623,13 @@ struct ChatTimelineView<Bottom: View>: View {
                         runtime.saveAnchor(room: room.id, messageID: id, offset: Double(offset))
                     })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The dock ends at the keyboard guide. Paint the space below it outside its host.
+            .background {
+                Rectangle().fill(.bar)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .allowsHitTesting(false)
+            }
             .onDisappear { if !session.viewingImage { viewport.controller?.savePosition() } }
             .task {
                 if let savedID, start == nil, session.focusMessage == nil,

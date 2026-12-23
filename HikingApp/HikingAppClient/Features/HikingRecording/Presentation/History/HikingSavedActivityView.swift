@@ -7,6 +7,7 @@ struct HikingSavedActivityView: View {
     let record: HikingSavedRecord
     let onOpenRecording: () -> Void
     var onDeleted: (() -> Void)?
+    var localPreview = false
     @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
@@ -88,7 +89,7 @@ struct HikingSavedActivityView: View {
                     keyMetrics
                     HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                     photoStrip
-                    publicationCard
+                    if !localPreview { publicationCard }
                     DisclosureGroup(isExpanded: $showDetails) {
                         VStack(alignment: .leading, spacing: 16) {
                             activityData
@@ -113,7 +114,7 @@ struct HikingSavedActivityView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    if record.pointCount > 1 {
+                    if !localPreview, record.pointCount > 1 {
                         NavigationLink {
                             ActivityRouteBuilder(session: session, record: record, openRecording: onOpenRecording)
                         } label: { Label("生成或查看线路", systemImage: "map") }
@@ -267,7 +268,7 @@ struct HikingSavedActivityView: View {
             .sheet(isPresented: $mapPanel) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if segments.contains(where: { $0.count >= 2 }) {
+                        if !localPreview, segments.contains(where: { $0.count >= 2 }) {
                             Button(session.canResume ? "沿此路线走" : "再走一次") {
                                 session.selectReference(record)
                                 guard session.referenceRecordID == record.id else {

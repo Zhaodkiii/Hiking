@@ -72,6 +72,11 @@ extension ChatRuntime {
             let store = try await store()
             var source = key.variant
             var data = try await store.media(photo.id, variant: source, room: room.id, version: key.scope.mediaVersion)
+            if data == nil, source == "display" || imageOffline {
+                let alternate = source == "display" ? "high" : "display"
+                data = try await store.media(photo.id, variant: alternate, room: room.id, version: key.scope.mediaVersion)
+                if data != nil { source = alternate }
+            }
             if data == nil, key.scope.mine, key.scope.senderAuthorized {
                 source = "sender"
                 data = try await store.senderRendition(id: photo.id, room: room, variant: key.variant)
