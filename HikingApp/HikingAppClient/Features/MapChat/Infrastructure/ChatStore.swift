@@ -1103,16 +1103,16 @@ extension ChatStore {
     }
 
     /// The decoded cache may never outlive the exact bytes it rendered, the message, or room access.
-    func thumbnailLease(id: String, variant: String, room: ChatRoom, serverID: String,
+    func mediaLease(id: String, variant: String, room: ChatRoom, serverID: String,
                         messageVersion: Int, mediaVersion: Int) throws -> Date? {
-        guard variant == "thumb" || variant == "sender", room.capabilities.contains("read") else { return nil }
+        guard ["thumb", "sender", "display", "high"].contains(variant), room.capabilities.contains("read") else { return nil }
         try check(room)
         guard let result = try db.rows("""
             SELECT min(c.expires_ms,m.expires_ms,a.read_until) FROM media_cache c
             JOIN room_access a USING(room) JOIN message m ON m.room=c.room AND c.server_id=m.server_id
             WHERE c.room=? AND c.media_id=? AND c.variant=? AND c.version=?
               AND m.server_id=? AND m.version=? AND m.state='published'
-              AND coalesce(a.membership_epoch,0)=? AND (?='thumb' OR m.mine=1)
+              AND coalesce(a.membership_epoch,0)=? AND (?<>'sender' OR m.mine=1)
             """, [room.id,id,variant,mediaVersion,serverID,messageVersion,room.team?.membershipEpoch ?? 0,variant]).first,
               let expiry = Int64(result[0]), expiry > now else { return nil }
         return Date(timeIntervalSince1970: Double(expiry)/1000 - clockOffset)
@@ -1123,7 +1123,7 @@ extension ChatStore {
         guard let row = try db.rows("""
             SELECT c.path FROM media_cache c JOIN room_access a USING(room)
             JOIN message m ON m.server_id=c.server_id AND m.room=c.room
-            WHERE c.room=? AND c.media_id=? AND c.variant=? AND c.expires_ms>? AND m.expires_ms>? AND a.read_until>?
+            WHERE c.room=? AND c.media_id=? AND c.variant=? AND c.expires_ms>? AND m.expires_ms>? AND a.read_until>? AND m.state='published'
               AND (? IS NULL OR c.version=?)
             """, [room,id,variant,now,now,now,version,version]).first else { return nil }
         guard let bytes = try? db.readFile(row[0]) else {
@@ -1161,7 +1161,14 @@ extension ChatStore {
         return bytes
     }
 
-    func saveMedia(_ bytes: Data, link: ChatLink, room: String, messageID: String) throws {
+    func saveMedia(_ bytes: Data, link: ChatLink, room: String, messageID: String,
+                   expected: ChatRoom? = nil, messageVersion: Int? = nil) throws {
+        try Task.checkCancellation()
+        if let expected {
+            guard expected.id == room, expected.capabilities.contains("read"),
+                  link.resourceRev != nil, link.readValidUntil != nil else { return }
+            try check(expected)
+        }
         guard let expires = link.readValidUntil ?? link.expiresAt else { return }
         let expiry = ChatWire.milliseconds(try ChatWire.date(expires))
         guard expiry > now, ["thumb", "display", "high"].contains(link.variant), link.available else { return }
@@ -1169,9 +1176,12 @@ extension ChatStore {
         try db.transaction {
             try db.rows("""
                 INSERT OR REPLACE INTO media_cache SELECT ?,?,?,server_id,?,?,?,?,?
-                FROM message WHERE server_id=? AND room=? AND expires_ms>?
+                FROM message m JOIN room_access a USING(room)
+                WHERE m.server_id=? AND m.room=? AND m.expires_ms>? AND m.state='published'
+                  AND a.read_until>? AND (? IS NULL OR m.version=?)
+                  AND (? IS NULL OR coalesce(a.membership_epoch,0)=?)
                 """, [link.mediaId,link.variant,room,link.resourceRev ?? 0,path,bytes.count,now,expiry,
-                       messageID,room,now])
+                       messageID,room,now,now,messageVersion,messageVersion,expected?.id,expected?.team?.membershipEpoch ?? 0])
             try trimMediaCache()
         }
     }

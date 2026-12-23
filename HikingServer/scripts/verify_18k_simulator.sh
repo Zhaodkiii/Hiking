@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 cd "$root/HikingApp"
 build=(xcodebuild -project HikingApp.xcodeproj -scheme HikingApp -destination "platform=iOS Simulator,id=$device"
-       -derivedDataPath "$derived" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO)
+       -derivedDataPath "$derived" -parallel-testing-enabled NO CODE_SIGN_IDENTITY=-)
 if [[ "${HK18L_ALREADY_BUILT:-0}" != 1 ]]; then "${build[@]}" build-for-testing; fi
 xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/HikingApp.app"
 app="$(xcrun simctl get_app_container "$device" "$bundle" data)"
@@ -42,7 +42,7 @@ grep -q 'Uvicorn running on http://127.0.0.1:18947' "$work/server.log"
 fixture="$(dirname "$(sed -n 's/^HK-27 info: //p' "$work/server.log" | head -1)")"
 cp "$fixture"/{info,token,peer-token,nearby-token,archive-token,empty-token} "$app/Documents/HK27/"
 tests=()
-for suite in ChatLocalIntegrationTests ChatContractTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatAttachmentResourceTests ChatAttachmentMapTests ChatMapTests ChatPresentationTests \
+for suite in ChatLocalIntegrationTests ChatContractTests ChatTimelineImageTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatTileCaptureTests ChatAttachmentResourceTests ChatAttachmentMapTests ChatMapTests ChatPresentationTests \
              TrailTeamSessionTests RecordingChannelTests LiveCommentFeedTests CommentHitTests OutingCalendarTests; do
     tests+=("-only-testing:HikingAppTests/$suite")
 done

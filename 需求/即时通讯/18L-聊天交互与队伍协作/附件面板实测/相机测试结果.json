@@ -1,0 +1,283 @@
+{
+  "live": {
+    "passedTests": 4,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "totalTestCount": 4,
+    "result": "Passed",
+    "runtimeWarnings": [],
+    "device": {
+      "modelName": "iPhone 17 Pro",
+      "osVersion": "27.2.1",
+      "osBuildNumber": "24B156",
+      "platform": "iOS"
+    },
+    "timing": [
+      {
+        "cycles": 1.0,
+        "maxStopMs": 0.1124,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 10.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 20.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 30.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 40.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 50.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 60.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 70.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 80.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 90.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "cycles": 100.0,
+        "maxStopMs": 0.3493,
+        "maxGapMs": 22.9434
+      },
+      {
+        "firstMs": 404.3687,
+        "p95FirstMs": 346.7804,
+        "p95StopMs": 0.1436
+      },
+      {
+        "handoffs": 3.0,
+        "restored": true,
+        "overallMaxGapMs": 105.6225
+      }
+    ]
+  },
+  "live2": {
+    "passedTests": 4,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "totalTestCount": 4,
+    "result": "Passed",
+    "runtimeWarnings": [],
+    "device": {
+      "modelName": "iPhone 17 Pro",
+      "osVersion": "27.2.1",
+      "osBuildNumber": "24B156",
+      "platform": "iOS"
+    },
+    "timing": [
+      {
+        "cycles": 1.0,
+        "maxStopMs": 0.1141,
+        "maxGapMs": 16.4017
+      },
+      {
+        "cycles": 10.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 16.4017
+      },
+      {
+        "cycles": 20.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 16.4017
+      },
+      {
+        "cycles": 30.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 16.5517
+      },
+      {
+        "cycles": 40.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.4894
+      },
+      {
+        "cycles": 50.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.4894
+      },
+      {
+        "cycles": 60.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.4894
+      },
+      {
+        "cycles": 70.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.4894
+      },
+      {
+        "cycles": 80.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.4894
+      },
+      {
+        "cycles": 90.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.666
+      },
+      {
+        "cycles": 100.0,
+        "maxStopMs": 0.2482,
+        "maxGapMs": 17.666
+      },
+      {
+        "firstMs": 439.6433,
+        "p95FirstMs": 345.6186,
+        "p95StopMs": 0.1475
+      },
+      {
+        "fullReady": 1.0,
+        "maxGapMs": 90.8577
+      },
+      {
+        "fullReady": 2.0,
+        "maxGapMs": 90.8577
+      },
+      {
+        "fullReady": 3.0,
+        "maxGapMs": 90.8577
+      },
+      {
+        "handoffs": 3.0,
+        "restored": true,
+        "overallMaxGapMs": 90.8577
+      }
+    ]
+  },
+  "finalqa": {
+    "passedTests": 4,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "totalTestCount": 4,
+    "result": "Passed",
+    "runtimeWarnings": [],
+    "device": {
+      "modelName": "iPhone 17 Pro",
+      "osVersion": "27.2.1",
+      "osBuildNumber": "24B156",
+      "platform": "iOS"
+    },
+    "timing": [
+      {
+        "cycles": 1.0,
+        "maxStopMs": 0.1357,
+        "maxGapMs": 12.0414
+      },
+      {
+        "cycles": 10.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 20.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 30.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 40.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 50.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 60.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 70.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 80.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 90.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "cycles": 100.0,
+        "maxStopMs": 0.2678,
+        "maxGapMs": 19.7071
+      },
+      {
+        "firstMs": 429.474,
+        "p95FirstMs": 346.8277,
+        "p95StopMs": 0.1588
+      },
+      {
+        "fullReady": 1.0,
+        "maxGapMs": 101.8676
+      },
+      {
+        "fullReady": 2.0,
+        "maxGapMs": 101.8676
+      },
+      {
+        "fullReady": 3.0,
+        "maxGapMs": 101.8676
+      },
+      {
+        "handoffs": 3.0,
+        "restored": true,
+        "overallMaxGapMs": 101.8676
+      }
+    ]
+  },
+  "simulator": {
+    "passedTests": 144,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "totalTestCount": 144,
+    "result": "Passed",
+    "runtimeWarnings": [],
+    "device": {
+      "modelName": "iPhone 17 Pro",
+      "osVersion": "27.2",
+      "osBuildNumber": "24B8117",
+      "platform": "iOS Simulator"
+    }
+  }
+}

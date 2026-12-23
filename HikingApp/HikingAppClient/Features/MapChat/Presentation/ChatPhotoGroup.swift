@@ -9,14 +9,14 @@ struct ChatAlbumBubble: View {
         let stacked = !expanded && message.presentation == "stack" && images.count > 2
         let rows = message.presentation == "rows"
         let columns = images.count <= 4 ? 2 : 3
-        let side: CGFloat = columns == 2 ? 106 : 71
+        let side: CGFloat = columns == 2 ? 98 : 65
         if stacked {
             VStack(alignment: .trailing, spacing: 4) {
                 ZStack(alignment: .bottomTrailing) {
                     ForEach(Array(images.prefix(3).reversed())) { photo in
                         let n = images.firstIndex(of: photo) ?? 0
-                        ChatImage(attachment: photo, hiddenInitially: false, message: message, tile: 188)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.background, lineWidth: 2))
+                        ChatImage(attachment: photo, hiddenInitially: false, message: message, tile: ChatPhotoLayout.stack)
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.background, lineWidth: 2))
                             .offset(x: CGFloat(n) * 6, y: -CGFloat(n) * 6)
                             .allowsHitTesting(n == 0)
                     }

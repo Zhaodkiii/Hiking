@@ -244,6 +244,28 @@ class MediaDraftTests(Base, TestCase):
         self.call(self.msg + result["message_id"] + "/", method="delete")
         self.assertEqual(Media.objects.filter(state="cancelled").count(), 2)
 
+    def test_cache_permission_only_on_authorized_derivative_get(self):
+        from .media import _links
+        self.render(self.mid)
+        self.call(self.msg, self.packet, status=201)
+        for call in self.oss.put_object.call_args_list:
+            self.assertEqual(call.kwargs["headers"]["Cache-Control"], "private, no-store")
+            self.assertEqual(call.kwargs["headers"]["x-oss-object-acl"], "private")
+        for variant in ("thumb", "display"):
+            grant = _links(self.b, [self.mid], variant)[0]
+            self.assertTrue(grant["available"])
+            signed = self.oss.sign_url.call_args
+            method, key, ttl = signed.args
+            self.assertEqual(method, "GET")
+            self.assertTrue(key.startswith("hiking/im/rendered/"))
+            self.assertLessEqual(ttl, 60)
+            self.assertEqual(signed.kwargs["params"]["response-cache-control"],
+                             f"private, max-age={ttl}, must-revalidate")
+            self.assertLessEqual(grant["read_valid_until"], now() + timedelta(minutes=5))
+        _links(self.b, [self.mid], "display", reveal=True)
+        self.assertEqual(self.oss.sign_url.call_args.kwargs["params"]["response-cache-control"],
+                         "private, no-store")
+
     def test_batch_grants_share_room_checks_and_bound_deadlines(self):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext

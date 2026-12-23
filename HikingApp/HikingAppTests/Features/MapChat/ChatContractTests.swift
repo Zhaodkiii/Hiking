@@ -77,9 +77,9 @@ extension ChatContractTests {
         rows[3].publishSeq = "0"
         rows[6].roomId = "other"
         rows[7].kind = "withdrawn"
-        let photos = ChatThumbnailPrefetch.neighbours(of: rows[5], in: rows)
-        XCTAssertEqual(photos.map(\.id), ["photo-2", "photo-8"])
-        XCTAssertTrue(ChatThumbnailPrefetch.neighbours(of: rows[5], in: []).isEmpty)
+        let photos = ChatThumbnailPrefetch.candidates(in: rows, visible: 5...5, room: "r", direction: -1)
+        XCTAssertEqual(photos.map(\.id), ["photo-2", "photo-1", "photo-0", "photo-8", "photo-9"])
+        XCTAssertTrue(ChatThumbnailPrefetch.candidates(in: [], visible: 5...5, room: "r", direction: 1).isEmpty)
     }
 
     @MainActor func testExpiredDerivativeRequiresMatchingFreshGrantBeforeReuse() async throws {

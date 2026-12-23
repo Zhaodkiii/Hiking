@@ -153,19 +153,15 @@ struct ChatBubble: View {
                 .accessibilityValue(ChatDate.display(message.publishedAt))
                 .contextMenu { actions }
                 .offset(x: -offset)
-                .simultaneousGesture(DragGesture(minimumDistance: 18, coordinateSpace: .global)
-                    .onChanged { drag in
-                        let dx = drag.translation.width
-                        guard drag.startLocation.x > 30, abs(dx) > abs(drag.translation.height) * 1.5,
-                              state == nil, room.chatAllowsSend else { offset = 0; armed = false; return }
-                        offset = min(82, max(0, -dx))
-                        if offset >= 60, !armed { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                        armed = offset >= 60
-                    }.onEnded { _ in
-                        if armed { reply(message) }
-                        armed = false
-                        withAnimation(.snappy) { offset = 0 }
-                    })
+                .gesture(ChatReplyPan(enabled: state == nil && room.chatAllowsSend) { distance in
+                    offset = distance
+                    if distance >= 60, !armed { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                    armed = distance >= 60
+                } finish: { shouldReply in
+                    if shouldReply, state == nil, room.chatAllowsSend { reply(message) }
+                    armed = false
+                    withAnimation(.snappy) { offset = 0 }
+                })
                 .background(alignment: .trailing) {
                     if offset > 0 { Image(systemName: "arrowshape.turn.up.left.fill").opacity(offset / 82) }
                 }
@@ -228,9 +224,10 @@ struct ChatBubble: View {
                     .id(media.id)
                     .padding(.horizontal, onlyImage ? 0 : -3)
             } else if state != nil, message.mine, let preview = runtime.imagePreview(for: message) {
-                Image(uiImage: preview).resizable().scaledToFit()
-                    .frame(maxWidth: 232, maxHeight: 290)
-                    .clipShape(.rect(cornerRadius: 12)).accessibilityLabel("图片")
+                let size = ChatPhotoLayout.size(width: preview.size.width, height: preview.size.height)
+                ChatTimelinePhoto(image: preview, identity: message.liveKey)
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(.rect(cornerRadius: 7))
             }
             if message.outing == true, let pair, let card = pair.data?.cards.first(where: { $0.id == message.id }) {
                 OutingMessageCard(model: pair, card: card)

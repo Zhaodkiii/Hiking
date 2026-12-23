@@ -6,6 +6,17 @@ struct HikingHomeMapLocation {
     let coordinate: CLLocationCoordinate2D
 }
 
+/// Only the initial route preview may yield to an incoming live location.
+enum HomePlaceMode {
+    case preview, routes, live
+
+    var showsRoutes: Bool { self != .live }
+
+    func shouldEnterLive(people: [LivePerson], now: Date) -> Bool {
+        self == .preview && people.contains { !$0.isMine && $0.expiresAt > now }
+    }
+}
+
 struct HikingHomeMap: View {
     var search: HomeSearchSession? = nil
     let preview: HomeBrowsePreview?
@@ -34,7 +45,8 @@ struct HikingHomeMap: View {
     @State private var locationFailed = false
     @State private var target: HikingHomeMapLocation?
     @State private var selectedID: String?
-    @State private var routeMode = true
+    @State private var placeMode = HomePlaceMode.preview
+    private var routeMode: Bool { placeMode.showsRoutes }
     @State private var showPeople = true
     @State private var loaded: [HikingPublishedRoute]?
     @State private var failed = false
@@ -61,7 +73,16 @@ struct HikingHomeMap: View {
     private var mapRouteID: Binding<String?> {
         if let search { return .constant(search.selected?.routes.first?.versionId) }
         if let mapPreview { return .constant(mapPreview.route?.versionId) }
-        return $selectedID
+        return Binding(get: { selectedID }, set: { id in
+            if place != nil && routeMode { placeMode = .routes }
+            selectedID = id
+        })
+    }
+
+    private var shouldEnterLive: Bool {
+        guard placeMode == .preview, let place, showPeople, !runtime.offline,
+              live.room?.destinationId?.caseInsensitiveCompare(place.id) == .orderedSame else { return false }
+        return placeMode.shouldEnterLive(people: live.people, now: live.locationTime)
     }
 
     private var browse: HomeMapBrowse {
@@ -157,13 +178,19 @@ struct HikingHomeMap: View {
             .modifier(HomeLiveHost(live: live, place: place, routes: items, selectRoute: selectRoute,
                                    directTarget: $directTarget, connection: $connection,
                                    reconnect: reconnect, showPeople: showPeople, exit: exit))
+            .onChange(of: shouldEnterLive) { _, ready in
+                guard ready, placeMode == .preview else { return }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+                    placeMode = .live
+                }
+            }
             .navigationDestination(isPresented: $placeDetail) {
                 if let place {
                     HikingDestinationDetailView(api: runtime.destinationAPI, initial: place, selectRoute: selectRoute)
                         .environment(\.homeLiveReturn, HomeLiveReturn(placeID: place.id) { route in
                             if let route, items.contains(where: { $0.versionId == route.versionId }) {
                                 selectedID = route.versionId
-                                routeMode = true
+                                placeMode = .routes
                             }
                             placeDetail = false
                         })
@@ -183,8 +210,8 @@ struct HikingHomeMap: View {
     private var canvas: some View {
         HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
                             destination: place ?? mapPreview?.group.place, routes: items, areas: [], places: live.room?.places ?? [],
-                            now: Date(), selectedID: mapRouteID,
-                            routeMode: $routeMode,
+                            now: live.locationTime, selectedID: mapRouteID,
+                            routeMode: Binding(get: { routeMode }, set: { placeMode = $0 ? .routes : .live }),
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
                             live: live.room != nil, home: browse, hasFullVersions: place != nil && loaded != nil && !failed)
@@ -206,7 +233,7 @@ struct HikingHomeMap: View {
         loaded = nil
         failed = false
         connection = nil
-        routeMode = false
+        placeMode = .preview
         showPeople = true
         selectedID = group.routes.count == 1 && group.place?.publishedRouteCount == 1 ? group.routes.first?.versionId : nil
         liveGroup = group
@@ -294,6 +321,7 @@ struct HikingHomeMap: View {
                 LiveMapComments(enabled: live.commentsEnabled, composing: live.composing,
                                 open: openChat, session: live.session, inspect: { live.member = $0 })
                     .id(room.id)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if routeMode {
                 if failed {
@@ -302,8 +330,9 @@ struct HikingHomeMap: View {
                 if loaded == nil && items.isEmpty && !failed && place.publishedRouteCount > 0 {
                     ProgressView().padding().glassEffect()
                 } else {
-                    HikingLiveRouteCards(routes: items, selectedID: $selectedID,
-                        onOpen: { routeDetail = $0 }, destination: place)
+                    HikingLiveRouteCards(routes: items, selectedID: mapRouteID,
+                        onOpen: { placeMode = .routes; routeDetail = $0 }, destination: place)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             VStack(spacing: 8) { chatBar }.liveComposerVisibility(hidden: routeMode)

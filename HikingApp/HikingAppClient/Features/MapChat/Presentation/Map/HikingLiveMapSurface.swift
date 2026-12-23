@@ -86,7 +86,17 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             lastSelection = next.selectedID
             // Precision changes invalidate the overlay, never the user's camera.
             let precisionChanged = model.detail?.versionID != next.detail?.versionID
-            let redraw = changed || precisionChanged || selection || model.showTracks != next.showTracks
+            let layersChanged = model.showTracks != next.showTracks
+            let redraw = changed || precisionChanged || selection || layersChanged
+            // MapKit overlays do not inherit SwiftUI transitions. Fade only on a
+            // mode switch within this place, never for individual position updates.
+            if initialized, layersChanged, !next.reduceMotion, next.home?.live == true,
+               model.home?.live == true, model.home?.focus == next.home?.focus {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.25
+                map.layer.add(fade, forKey: "liveMode")
+            }
             let mode: HikingLiveMapMode = next.home.map { $0.live ? next.mode : ($0.satellite ? .satellite : .terrain) } ?? next.mode
             let style = lastMode != mode
             lastMode = mode

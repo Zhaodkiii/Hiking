@@ -38,6 +38,7 @@ final class ChatThumbnailFrames {
     @ObservationIgnored private var counter: UInt64 = 0
     @ObservationIgnored private var stats = ChatThumbnailMetrics()
     @ObservationIgnored private var memoryObserver: NSObjectProtocol?
+    @ObservationIgnored let viewer = ChatViewerCache()
     @ObservationIgnored let disk = HikingImageFlights<Key,UIImage?>()
     @ObservationIgnored let foreground = HikingImageFlights<Key,UIImage>()
     private(set) var revision = 0
@@ -77,12 +78,12 @@ final class ChatThumbnailFrames {
         current = next
         if !removed.isEmpty { invalidate(Set(removed)) }
     }
-    func key(_ image:ChatAttachment, pixels:Int, room:ChatRoom?) -> Key? {
+    func key(_ image:ChatAttachment, pixels:Int, room:ChatRoom?, variant:String = "thumb") -> Key? {
         guard let room, room.capabilities.contains("read"), let scope = current[image.id],
               scope.room == room.id, scope.membership == room.team?.membershipEpoch ?? 0,
               scope.visibility == room.visibilityRevision, scope.mediaVersion == image.version ?? 0,
               image.visibility != "folded", scope.mine || room.peer?.foldMedia != true,
-              image.availableVariants?.contains("thumb") != false else { return nil }
+              image.availableVariants?.contains(variant) != false else { return nil }
         return Key(scope:scope,pixels:min(640,max(1,pixels)),revision:stamp(image.id))
     }
     func hit(_ key:Key, warm:Bool = false) -> UIImage? {
@@ -136,6 +137,7 @@ final class ChatThumbnailFrames {
         for key in frames.keys where scopes.contains(key.scope) {
             stats.bytes -= frames.removeValue(forKey:key)?.cost ?? 0
         }
+        viewer.invalidate(scopes)
         for scope in scopes {
             deadlines[scope] = nil
             serial &+= 1
@@ -144,10 +146,12 @@ final class ChatThumbnailFrames {
         armTimer()
     }
     private func releaseFrames() {
+        viewer.release()
         frames.removeAll()
         stats.bytes = 0
     }
     func leave() {
+        viewer.cancelReads()
         foreground.cancelAll()
         disk.cancelAll()
         serial &+= 1
@@ -161,7 +165,7 @@ final class ChatThumbnailFrames {
     }
     func clear(room:String? = nil) {
         if let room {
-            invalidate(Set((Array(deadlines.keys) + Array(current.values)).filter { $0.room == room }))
+            invalidate(Set((Array(deadlines.keys) + Array(current.values) + viewer.scopes).filter { $0.room == room }))
         } else {
             foreground.cancelAll()
             disk.cancelAll()
@@ -175,7 +179,7 @@ final class ChatThumbnailFrames {
     }
     func clear(media:String?) {
         guard let media else { clear(); return }
-        invalidate(Set((Array(deadlines.keys) + Array(current.values)).filter { $0.media == media }))
+        invalidate(Set((Array(deadlines.keys) + Array(current.values) + viewer.scopes).filter { $0.media == media }))
     }
 }
 
@@ -208,7 +212,7 @@ extension ChatRuntime {
             }
             try Task.checkCancellation()
             guard let data, let decoded = await HikingImageDecoder.shared.image(data,pixels:key.pixels) else { return nil }
-            let until = try await store.thumbnailLease(id:scope.media,variant:variant,room:room,serverID:scope.message,
+            let until = try await store.mediaLease(id:scope.media,variant:variant,room:room,serverID:scope.message,
                 messageVersion:scope.messageVersion,mediaVersion:scope.mediaVersion)
             try Task.checkCancellation()
             guard cache.key(attachment,pixels:pixels,room:activeRoom) == key else { throw CancellationError() }
@@ -229,10 +233,10 @@ extension ChatRuntime {
         let frame = try await cache.foreground.value(for:key) { [self] in
             if let hit = cache.hit(key) { return hit }
             cache.miss()
-            let bytes = try await ChatPublishedImage.load("thumb",id:attachment.id,runtime:self)
+            let bytes = try await ChatPublishedImage.load("thumb",id:attachment.id,runtime:self,checkedLocal:true)
             guard let image = await HikingImageDecoder.shared.image(bytes,pixels:key.pixels) else { throw ChatFailure.image }
             let scope = key.scope
-            let until = try? await store().thumbnailLease(id:scope.media,variant:"thumb",room:room,
+            let until = try? await store().mediaLease(id:scope.media,variant:"thumb",room:room,
                 serverID:scope.message,messageVersion:scope.messageVersion,mediaVersion:scope.mediaVersion)
             try Task.checkCancellation()
             guard cache.key(attachment,pixels:pixels,room:activeRoom) == key else { throw CancellationError() }

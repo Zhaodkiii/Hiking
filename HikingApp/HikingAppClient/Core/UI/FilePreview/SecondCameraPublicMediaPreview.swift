@@ -4,6 +4,8 @@ import SwiftUI
 struct SecondCameraPublicMediaPreview: View {
     let items: [FilePreviewInput?]
     @Binding var index: Int
+    var initialFrame: (page: Int, image: UIImage)? = nil
+    var resolvedImage: ((Int) -> UIImage?)? = nil
     let thumbnail: UnifiedFilePreview.Thumbnail?
     let placeholder: UnifiedFilePreview.Thumbnail?
     let failed: Bool
@@ -15,8 +17,9 @@ struct SecondCameraPublicMediaPreview: View {
         TabView(selection: $index) {
             ForEach(items.indices, id: \.self) { page in
                 CameraPreviewPage(
-                    page: page, input: items[page], selected: page == index,
-                    preview: frames[page], failed: failed && page == index, retry: retry
+                    page: page, input: items[page], selected: page == index, resolved: resolvedImage?(page),
+                    preview: frames[page] ?? (initialFrame?.page == page ? initialFrame?.image : nil),
+                    failed: failed && page == index, retry: retry
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .tag(page)
@@ -103,6 +106,8 @@ private struct CameraPreviewPage: View {
     let page: Int
     let input: FilePreviewInput?
     let selected: Bool
+    let resolved: UIImage?
+    @State private var pageID = UUID()
     let preview: UIImage?
     let failed: Bool
     let retry: () -> Void
@@ -112,7 +117,12 @@ private struct CameraPreviewPage: View {
 
     var body: some View {
         Group {
-            if let image, let input {
+            if let resolved {
+                SecondCameraMediaPreviewViewport(item: .init(
+                    id: pageID, title: "图片", revision: 0, thumbnail: nil,
+                    content: .image(resolved)
+                ), contentInsets: .zero)
+            } else if let image, let input {
                 SecondCameraMediaPreviewViewport(item: .init(
                     id: input.id, title: input.resolvedDisplayName, revision: 0, thumbnail: nil,
                     content: .image(image)

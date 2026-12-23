@@ -322,6 +322,9 @@ final class RecordingLiveSession {
         guard let room = runtime?.activeRoom, room.id == roomID, room.type == (teamChannel ? "team" : "destination") else { return nil }
         return room
     }
+    // Use the same server clock as the location feed when checking lease expiry.
+    var locationTime: Date { Date().addingTimeInterval(offset) }
+
     var people: [LivePerson] {
         let teammates = team.mapPeople
         guard !teamChannel, let room, room.state == "open", room.capabilities.contains("avatar") else { return teammates }
