@@ -21,18 +21,10 @@ from hiking_routes.models import Destination
 
 from .models import Inbox, Media, Room, TeamMember
 from .socket import Socket, validators
-from .tasks import cleanup_locations, process_media
+from .tasks import cleanup_locations
 from .urls import spec, validate
 
 BASE = "/api/v1/hiking/map-chat/"
-
-
-def image_info(size, width, height):
-    import json
-    data = dict(FileSize=size, ImageWidth=width, ImageHeight=height, Format="jpg", FrameCount=1)
-    stream = BytesIO(json.dumps({k: {"value": str(v)} for k, v in data.items()}).encode())
-    stream.content_type, stream.etag, stream.headers = "application/json", "info", {}
-    return stream
 
 
 def uid():
@@ -254,20 +246,14 @@ class ChatTests(Base, TestCase):
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
-        oss.get_object.return_value = image_info(len(data), 40, 60)
         confirmed = self.call(path + "renew/", {})
-        self.assertEqual(confirmed["state"], "uploaded")
+        self.assertEqual(confirmed["state"], "ready")
         self.assertNotIn("message_id", confirmed)
         self.assertFalse(self.call(path + "access/", dict(variant="display"))["available"])
-        self.call(self.msg,command,status=409)
-        item = Media.objects.get()
-        process_media(item.pk, item.generation)
         receipt=self.call(self.msg,command,status=201)
         self.assertEqual(receipt["state"],"published")
         self.assertEqual(self.call(self.msg, command)["message_id"], receipt["message_id"])
         self.call(self.msg, dict(command, client_message_id=uid()), status=409)
-        item = Media.objects.get()
-        process_media(item.pk, item.generation)
         self.assertEqual(self.call(path)["state"], "ready")
         self.assertTrue(self.call(path + "access/", dict(variant="thumb"))["available"])
         files = self.call("media/access-batch/", dict(media_ids=[media["media_id"], uid()]))["items"]
@@ -354,7 +340,7 @@ class ChatTests(Base, TestCase):
             consume_ticket(ticket)
 
     @patch("map_chat.media.bucket")
-    def test_master_read_retry_then_cancel(self, mock_bucket):
+    def test_cancel_allocated_before_publish(self, mock_bucket):
         oss = mock_bucket.return_value
         oss.sign_url.return_value = "https://test.invalid/upload"
         buf = BytesIO()
@@ -368,20 +354,7 @@ class ChatTests(Base, TestCase):
         oss.head_object.return_value = SimpleNamespace(
             etag="etag", headers={}, content_type="image/jpeg", content_length=len(data)
         )
-        oss.get_object.return_value = BytesIO(data)
-        oss.get_object.side_effect = OSError("network interruption")
-        self.call("media/" + media["media_id"] + "/renew/", {})
-        self.call(
-            self.msg, dict(public(), kind="image_text", media_ids=[media["media_id"]]), status=409
-        )
-        item = Media.objects.get()
-        process_media(item.pk, item.generation)
-        oss.delete_object.assert_not_called()
-        oss.put_object.assert_not_called()
-        self.assertEqual(Media.objects.get(pk=item.pk).state, "uploaded")
-        self.assertFalse(self.call(self.msg)["items"])
         self.call("media/"+media["media_id"]+"/", method="delete")
-        process_media(item.pk, item.generation)
         self.assertFalse(self.call(self.msg)["items"])
 
     def test_avatar_card_is_valid_only_while_shared(self):

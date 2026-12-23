@@ -133,6 +133,7 @@ struct ChatImage: View {
     var compact = false
     var tile: CGFloat?
     var archivedID: String?
+    var uploadCover = false
     @Environment(\.chatImageSession) private var session
     @Environment(\.captureChatImagePosition) private var capturePosition
     @Environment(ChatRuntime.self) private var runtime
@@ -176,6 +177,13 @@ struct ChatImage: View {
                 } else {
                     let size = ChatPhotoLayout.size(width: CGFloat(attachment.width), height: CGFloat(attachment.height))
                     thumbnail.frame(width: size.width, height: size.height)
+                }
+            }
+            .overlay {
+                if let message, message.mine, let client = message.clientMessageId {
+                    ChatUploadIndicator(message: message, client: client,
+                                        ordinal: uploadCover || compact ? nil : attachment.ordinal)
+                        .allowsHitTesting(message.publishSeq == "0" && runtime.pending[client] == "failed")
                 }
             }
             .clipShape(.rect(cornerRadius: 7))
@@ -284,6 +292,8 @@ struct ChatImage: View {
                       let pending = runtime.imagePreviews[attachment.localPreviewKey(client)] {
                 ChatTimelinePhoto(image: pending, identity: scope)
                     .onAppear { ChatPhotoTiming.mark("bubble", client) }
+            } else if message?.publishSeq == "0" {
+                Image(systemName: "photo").foregroundStyle(.tertiary)
             } else if failed {
                 Button { attempt += 1 } label: {
                     Text("图片加载失败，重试").font(.caption).multilineTextAlignment(.center)

@@ -16,10 +16,6 @@ struct AccountAvatarEntry: View {
 
 private struct AvatarControls: View {
     @Environment(\.scenePhase) private var phase
-    private struct RefreshKey: Equatable {
-        let phase: ScenePhase
-        let pendingID: String?
-    }
     @State private var model: AvatarTransfer
     @State private var choice: PhotosPickerItem?
     @State private var library = false
@@ -96,8 +92,8 @@ private struct AvatarControls: View {
                         }
                         if model.state?.canUpload == false { Text("当前账号暂不可上传头像").font(.caption) }
                         if model.retry { Button("继续上传") { model.resume() } }
-                        if let pending = model.state?.pending {
-                            Text(pending.state == "allocated" ? "等待上传" : "正在校验图片…").font(.caption)
+                        if model.state?.pending != nil {
+                            Text("等待上传").font(.caption)
                             Button("取消本次更换", role: .destructive) { Task { await model.remove(cancelOnly: true) } }
                         } else if model.state?.lastResult?.state == "rejected" {
                             Text("图片校验失败，请重新选择。").font(.caption)
@@ -156,14 +152,8 @@ private struct AvatarControls: View {
                 }
             }
         }
-        // A newly submitted avatar should leave the idle 45-second cadence immediately.
-        .task(id: RefreshKey(phase: phase, pendingID: model.state?.pending?.uploadId)) {
-            guard phase == .active else { return }
-            while !Task.isCancelled {
-                if model.progress == nil { await model.refresh() }
-                do { try await Task.sleep(for: .seconds(model.state?.pending == nil ? 45 : 1)) }
-                catch { break }
-            }
+        .task(id: phase) {
+            if phase == .active, model.progress == nil { await model.refresh() }
         }
         .onDisappear { model.stop() }
     }

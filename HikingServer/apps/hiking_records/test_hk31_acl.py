@@ -9,8 +9,8 @@ from django.test import SimpleTestCase, override_settings
 
 from common.exceptions import APIError
 from common.oss_acl import require_private_reuse
-from hiking_records import photo_assets, storage
-from hiking_routes import geo_store, publication_files
+from hiking_records import storage
+from hiking_routes import geo_store
 
 
 @override_settings(ALIYUN_OSS_BUCKET="test", HIKING_OSS_ENV="test")
@@ -20,8 +20,7 @@ class ExistingObjectConsentTests(SimpleTestCase):
         self.bucket.get_object_acl.return_value = Row(acl="default")
         self.conflict = oss2.exceptions.ServerError(409, {}, b"", {"Code": "FileAlreadyExists"})
         self.upload = Row(bucket="test", final_key="final", uuid=uuid4(), mime_type="image/jpeg")
-        self.enterContext(patch.object(storage, "worker_bucket", return_value=self.bucket))
-        self.enterContext(patch.object(publication_files, "worker_bucket", return_value=self.bucket))
+        self.enterContext(patch.object(geo_store, "_bucket", return_value=self.bucket))
 
     def tearDown(self):
         self.bucket.put_object_acl.assert_not_called()
@@ -45,28 +44,9 @@ class ExistingObjectConsentTests(SimpleTestCase):
         self.upload.owner_id = 2
         self.upload.file_uuid = uuid4()
         self.upload.client_file_uuid = uuid4()
-        self.upload.generation = None
         self.upload.purpose = "activity_photo"
-        for action in (storage.sign_put, storage.verify_upload):
-            with self.assertRaisesMessage(APIError, "FILE_NOT_FOUND"):
-                action(self.upload)
-        self.bucket.get_object.assert_not_called()
-        self.bucket.copy_object.assert_not_called()
-
-    def test_rendering_and_package_collisions_must_be_private(self):
-        def write_track():
-            publication_files._write(uuid4(), uuid4(), "track.geojson", "track", True, b"data")
-
-        for write in (write_track, lambda: photo_assets._write(self.upload, "thumb.jpg", b"data")):
-            self.bucket.reset_mock()
-            self.bucket.put_object.side_effect = None
-            write()
-            self.bucket.get_object_acl.assert_not_called()
-            self.bucket.put_object.side_effect = self.conflict
-            with self.assertRaisesMessage(APIError, "OSS_OBJECT_NOT_PRIVATE"):
-                write()
-            self.bucket.get_object_acl.assert_called_once()
-            self.bucket.get_object.assert_not_called()
+        with self.assertRaisesMessage(APIError, "FILE_NOT_FOUND"):
+            storage.sign_put(self.upload)
 
     @override_settings(HIKING_TEST_GEO_STORE=None)
     def test_geo_cache_cannot_substitute_for_acl(self):

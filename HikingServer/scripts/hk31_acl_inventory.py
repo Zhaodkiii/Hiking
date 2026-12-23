@@ -7,7 +7,7 @@ from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace as Row
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 BASE = Path(__file__).resolve().parents[1]
@@ -49,8 +49,7 @@ def inventory():
     required = {
         ("oss_direct.py", "sign_put", "sign_url"),
         ("geo_store.py", "store", "put_object"),
-        ("publication_files.py", "_write", "put_object"),
-        ("photo_assets.py", "_write", "put_object"),
+        ("catalog_package.py", "_write", "put_object"),
         ("import_hiking_kmz.py", "put", "put_object"),
     }
     if not required.issubset(calls):
@@ -77,8 +76,8 @@ def offline():
     from accounts import avatars
     from common.exceptions import APIError
     from common.oss_acl import require_private_reuse
-    from hiking_records import photo_assets, storage
-    from hiking_records.tests import PHOTO, PHOTO_MD5, FakeBucket
+    from hiking_records import storage
+    from hiking_records.tests import PHOTO, PHOTO_MD5
     from hiking_routes import publication_files as files
     from map_chat import media
 
@@ -86,46 +85,44 @@ def offline():
     settings.ALIYUN_OSS_BUCKET = "local-test"
     pending = Row(pk=1, uuid=uuid4(), state="allocated", expires_at=now() + timedelta(seconds=120),
                   content_md5=PHOTO_MD5, md5=PHOTO_MD5, upload_md5=PHOTO_MD5, mime="image/jpeg", byte_count=len(PHOTO),
-                  phase="direct", failure_code="", message_id=None, source_key="source",
+                  message_id=None, source_key="source",
                   bucket=settings.ALIYUN_OSS_BUCKET, owner_id=1, activity=Row(uuid=uuid4(), owner_id=1),
                   file_uuid=uuid4(), client_file_uuid=uuid4(), generation=None, mime_type="image/jpeg",
                   final_key="final", size_bytes=len(PHOTO), sha256=sha256(PHOTO).hexdigest(),
                   purpose="activity_photo")
     pending.final_key = storage.original_key(pending.activity.uuid, pending.purpose, pending.mime_type,
                                               pending.file_uuid, pending.client_file_uuid)
-    fake = FakeBucket()
-    with patch.object(storage, "bucket_for_upload", return_value=fake), \
-            patch.object(storage, "worker_bucket", return_value=fake), \
-            patch.object(files, "worker_bucket", return_value=fake), \
-            patch.object(files, "bucket_for_upload", return_value=fake), \
-            patch.object(avatars, "bucket", return_value=fake), patch.object(media, "bucket", return_value=fake):
+    from hiking_routes.models import Route, RouteVersion
+    fake = Mock()
+    fake.sign_url.return_value = "https://local-test.invalid/test"
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for mod, name in ((storage, "bucket_for_upload"), (avatars, "bucket"),
+                          (files, "bucket_for_upload"), (media, "bucket")):
+            stack.enter_context(patch.object(mod, name, return_value=fake))
+        for cls in (Route, RouteVersion):
+            objects = stack.enter_context(patch.object(cls, "objects"))
+            objects.filter.return_value.exists.return_value = False
+            objects.filter.return_value.exclude.return_value.exists.return_value = False
         with patch.object(fake, "sign_url", wraps=fake.sign_url) as signed:
+            package = {"route_id": uuid4(), "version_id": uuid4(), "files": [
+                dict(file_id=uuid4(), path="photos/1/thumb.jpg", content_md5=PHOTO_MD5,
+                     sha256=pending.sha256, size=len(PHOTO))]}
             replies = [
                 storage.sign_put(pending)[1],
-                files.sign_gpx(pending, 1, "a"*64)["headers"],
+                files.grants(Row(pk=1), package)["items"][0]["headers"],
                 avatars.operation(pending, 1, issue=True)["upload"]["headers"],
                 media.response(pending, issue=True)["upload"]["headers"],
             ]
-            if len(signed.call_args_list) != 4:
-                raise AssertionError("missing signed request")
+            assert len(signed.call_args_list) == 4
             for call, fields in zip(signed.call_args_list, replies, strict=True):
-                if (fields["x-oss-object-acl"] != "private" or fields["x-oss-forbid-overwrite"] != "true"
-                        or call.kwargs["headers"] != fields):
-                    raise AssertionError("private header absent or changed")
-        print("PASS four signed upload header pairs")
-        fake.add(pending.final_key, PHOTO, "image/jpeg")
-        with patch.object(fake, "copy_object") as copy, patch.object(fake, "get_object", wraps=fake.get_object) as get:
-            storage.verify_upload(pending)
-            get.assert_called_once_with(pending.final_key, process="image/info", params={})
-            copy.assert_not_called()
-        print("PASS metadata-only private original validation")
-        with patch.object(fake, "put_object", create=True) as put:
-            for variant in ("thumb.jpg", "display.jpg"):
-                photo_assets._write(pending, variant, PHOTO)
-            files._write(uuid4(), uuid4(), "track.geojson", "track", True, b"demo")
-            assert len(put.call_args_list) == 3
-            assert all(c.kwargs["headers"]["x-oss-object-acl"] == "private" for c in put.call_args_list)
-        print("PASS display, thumbnail and track creation")
+                assert fields["x-oss-object-acl"] == "private" and fields["x-oss-forbid-overwrite"] == "true"
+                assert fields["Content-MD5"] == PHOTO_MD5 and fields["Content-Length"] == str(len(PHOTO))
+                assert call.kwargs["headers"] == fields
+        fake.get_object.assert_not_called()
+        fake.head_object.assert_not_called()
+        fake.put_object.assert_not_called()
+        print("PASS four private, write-once, size and digest-bound grants")
         with patch.object(fake, "get_object_acl", create=True) as acl, \
                 patch.object(fake, "copy_object", wraps=fake.copy_object) as copy:
             acl.return_value = Row(acl="default")

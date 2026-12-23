@@ -11,13 +11,6 @@ from accounts.deactivation.tasks import process_deactivation_task  # noqa: F401
 
 
 @app.task(ignore_result=True)
-def verify_avatar(pk):
-    from .avatars import process
-
-    process(pk)
-
-
-@app.task(ignore_result=True)
 def avatar_maintenance():
     from .avatars import maintenance
 

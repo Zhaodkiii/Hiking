@@ -1,6 +1,6 @@
 import Foundation
 
-struct HikingRoutePublicationInput: Codable, Equatable {
+nonisolated struct HikingRoutePublicationInput: Codable, Equatable {
     var title = ""
     var description = ""
     var destinationId: String?
@@ -31,8 +31,6 @@ struct HikingRoutePublicationPreview: Codable, Identifiable {
     let warnings: [String]?
     let destinationName: String?
     let sourceActivityId: UUID?
-    let sourceRevision: Int64?
-    var scopeHash: String? = nil
 
     struct Waypoint: Codable, Identifiable {
         let id: UUID
@@ -46,9 +44,6 @@ struct HikingRoutePublicationPreview: Codable, Identifiable {
     struct Photo: Codable, Identifiable {
         let id: UUID
         let waypointId: UUID?
-        var thumbnailUrl: URL?
-        var thumbnailSize: Int?
-        var thumbnailSha256: String?
     }
 }
 
@@ -58,7 +53,7 @@ struct HikingRoutePublicationDraft: Codable, Equatable {
         let key: UUID
     }
 
-    struct Published: Codable, Equatable {
+    nonisolated struct Published: Codable, Equatable {
         let routeID: String
         let versionID: String
         let versionNo: Int
@@ -97,41 +92,10 @@ struct HikingOwnedRoute: Decodable, Identifiable {
     private enum CodingKeys: String, CodingKey { case status, sourceActivityId, trim, operatorLocked, updatedAtSeconds }
 }
 
-struct HikingPublicationJob: Codable, Identifiable {
-    struct Progress: Codable {
-        let uploaded, total, publicPhotos, readyPublicPhotos, publicWaypoints: Int
-    }
-    struct Failure: Codable {
-        let code: String
-        var requestId: String? = nil
-    }
-    var id: UUID { jobId }
-    let jobId: UUID
-    let activityId: UUID
-    let previewId: UUID
-    let title: String
-    let state: String
-    let seq: Int64
-    let progress: Progress
-    let retryAfterS: Int?
-    struct Receipt: Codable {
-        let routeId: String
-        let versionId: String
-        let versionNo: Int
-        let publishedAt: String
-        var id: String { routeId }
-    }
-    let result: Receipt?
-    let error: Failure?
-    var processingDelayed: Bool? = nil
-    var finished: Bool { state == "published" || state == "cancelled" }
-}
-
-/// The user's immutable approval is written before the first request.
-/// A submission uses either a registered snapshot or a server-issued preview.
+/// A local approval, its immutable upload identity and an optional final receipt.
 struct HikingPublicationIntent: Codable, Identifiable {
     enum Phase: String, Codable {
-        case waitingSync, prepared, uncertain, accepted, cancelling, review, publishedBeforeCancel
+        case waitingSync, prepared, uncertain, cancelling, review, publishedBeforeCancel
     }
     var id: UUID { key }
     let account: Int64
@@ -145,13 +109,12 @@ struct HikingPublicationIntent: Codable, Identifiable {
     var sourceRevision: Int?
     var trackHash: String?
     var scope: HikingPublicationScope?
-    var previewID: UUID?
-    var pendingRequest: HikingPendingPublicationRequest?
     var approvedPhotoHashes: [UUID: String]?
-    var approvedPreviewHash: String?
     var needsDestination: Bool?
     var hasAttemptedSubmission = false
-    var job: HikingPublicationJob?
+    var result: HikingRoutePublicationDraft.Published?
+    var uploadedFiles = 0
+    var fileCount = 0
     var issue: String?
 
     // An older frozen upload can still be in flight when a newer local
@@ -163,66 +126,21 @@ struct HikingPublicationIntent: Codable, Identifiable {
     }
 
     var canDiscardLocally: Bool {
-        !hasAttemptedSubmission && job == nil && [.waitingSync, .prepared, .review].contains(phase)
+        !hasAttemptedSubmission && [.waitingSync, .prepared, .review].contains(phase)
     }
-    var needsPolling: Bool { phase != .review && phase != .publishedBeforeCancel }
-    var needsReview: Bool { phase == .review || job?.state == "needs_review" }
+    var needsWork: Bool { phase != .review && phase != .publishedBeforeCancel }
+    var needsReview: Bool { phase == .review }
     var status: String {
         switch phase {
         case .publishedBeforeCancel: return "线路已公开，取消未生效"
         case .cancelling: return "取消待确认"
         case .review: return "请重新核对公开内容"
         case .uncertain: return "正在确认发布结果"
-        case .prepared: return "等待提交"
+        case .prepared: return fileCount > 0 ? "上传公开文件 \(uploadedFiles)/\(fileCount)" : "正在本机生成公开线路"
         case .waitingSync: return "已保存在本机，等待同步"
-        case .accepted:
-            if job?.processingDelayed == true { return "服务器处理延迟" }
-            switch job?.state {
-            case "waiting_media": return "正在准备照片"
-            case "building": return "正在发布线路"
-            case "retry_wait": return "正在自动重试"
-            case "blocked": return "发布需要处理"
-            case "needs_review": return "请重新核对公开内容"
-            case "waiting_source":
-                guard let p = job?.progress, p.uploaded < p.total else { return "正在确认线路" }
-                return "已受理，等待上传完成"
-            default: return "正在确认发布结果"
-            }
         }
     }
 
-    func matchesApproval(_ preview: HikingRoutePublicationPreview) -> Bool {
-        guard let scope, let sourceRevision, activityID == preview.sourceActivityId,
-              preview.sourceRevision == Int64(sourceRevision), scope == HikingPublicationScope(preview)
-        else { return false }
-        return approvedPreviewHash == nil || approvedPreviewHash == preview.scopeHash
-    }
-
-    mutating func merge(_ next: HikingPublicationJob) -> Bool {
-        // The service aliases equivalent confirmations (including different
-        // previews from two devices) to the same job. The initial response is
-        // authenticated by our idempotency key. After binding, pin the job ID.
-        guard activityID == next.activityId else { return false }
-        if let job {
-            guard job.jobId == next.jobId, job.previewId == next.previewId,
-                  next.seq >= job.seq, !job.finished else { return false }
-            // Delay is derived at read time. Never replace the receipt at equal sequence.
-            if next.seq == job.seq {
-                guard next.state == job.state, let delayed = next.processingDelayed,
-                      delayed != job.processingDelayed else { return false }
-                self.job?.processingDelayed = delayed
-                return true
-            }
-        } else {
-            guard phase == .uncertain || phase == .cancelling || previewID == next.previewId else { return false }
-            previewID = next.previewId
-        }
-        job = next
-        if phase != .cancelling { phase = .accepted }
-        else if next.state == "published", next.result != nil { phase = .publishedBeforeCancel }
-        issue = nil
-        return true
-    }
 }
 
 struct HikingPublicationScope: Codable, Equatable {

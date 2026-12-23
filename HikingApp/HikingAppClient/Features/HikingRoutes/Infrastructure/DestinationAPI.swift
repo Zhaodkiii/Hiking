@@ -220,8 +220,7 @@ struct DestinationAPI {
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         }
 
-        if method == "GET", ["route-publications/by-key/", "route-previews/operations/by-key/",
-                             "route-publications/operations/by-key/"].contains(path) {
+        if method == "GET", path == "route-publications/by-key/" {
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
         }
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }

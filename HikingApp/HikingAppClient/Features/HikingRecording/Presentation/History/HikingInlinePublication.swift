@@ -1,8 +1,6 @@
 import SwiftUI
 import PhotosUI
 
-/// The same activity can be resumed on a device with no original files.
-/// A server count must never be replaced by a smaller local count.
 struct HikingInlineProgress {
     let label: String
     let symbol: String
@@ -12,34 +10,25 @@ struct HikingInlineProgress {
     let needsAction: Bool
 
     init(intent: HikingPublicationIntent, photos: HikingPhotoProgress, wifiOnly: Bool, retrying: Bool) {
-        let job = intent.job
-        let media = job?.state == "waiting_media"
-        let current = job?.progress
-        preparing = media
-        total = media ? current?.publicPhotos ?? 0 : max(current?.total ?? 0, photos.total)
-        completed = min(total, media ? current?.readyPublicPhotos ?? 0 : max(current?.uploaded ?? 0, photos.uploaded))
-        needsAction = intent.needsReview || job?.state == "blocked" || intent.phase == .publishedBeforeCancel
+        preparing = intent.phase == .prepared
+        total = preparing ? intent.fileCount : photos.total
+        completed = min(total, preparing ? intent.uploadedFiles : photos.uploaded)
+        needsAction = intent.needsReview || intent.phase == .publishedBeforeCancel
         if needsAction || intent.phase == .cancelling || intent.phase == .uncertain {
             label = intent.status
             symbol = needsAction ? "exclamationmark.circle" : "clock"
-        } else if job?.processingDelayed == true {
+        } else if preparing {
             label = intent.status
-            symbol = "clock"
-        } else if !media && photos.failed > 0 && completed < total {
+            symbol = "photo.stack"
+        } else if photos.failed > 0 && completed < total {
             label = "有 \(photos.failed) 张照片需要处理"
             symbol = "exclamationmark.triangle"
-        } else if media {
-            label = "正在准备照片"
-            symbol = "photo.stack"
-        } else if photos.waitingForNetwork && (job == nil || completed < total) {
+        } else if photos.waitingForNetwork {
             label = wifiOnly ? "等待 Wi-Fi" : "等待联网"
             symbol = "wifi.slash"
         } else if completed < total {
             label = retrying ? "自动补传中" : photos.total > 0 ? "正在上传" : "等待原设备上传"
             symbol = "icloud.and.arrow.up"
-        } else if job?.state == "waiting_source" {
-            label = "正在确认线路"
-            symbol = "clock"
         } else {
             label = intent.phase == .waitingSync ? "正在同步轨迹" : intent.status
             symbol = "clock"
@@ -116,8 +105,6 @@ struct HikingInlinePublication: View {
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
-        .onAppear { HikingPublicationCoordinator.shared.showProgress(intent.activityID, visible: true) }
-        .onDisappear { HikingPublicationCoordinator.shared.showProgress(intent.activityID, visible: false) }
         .sheet(isPresented: $choosePlace) {
             HikingActivityDestinationPicker(segments: [], current: nil, forPublication: true) { selection in
                 try HikingPublicationCoordinator.shared.selectDestination(selection, for: intent, api: api,

@@ -21,6 +21,8 @@ struct ChatAlbumItem: Identifiable {
     let id: String
     let asset: PHAsset?
     var rendered: UIImage?
+    // Selection-only preview. Never encoded, uploaded, or used in place of an edit.
+    var senderThumbnail: UIImage?
     var edited = false
     var unavailable = false
     var acceptsStill = false

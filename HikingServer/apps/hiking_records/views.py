@@ -10,13 +10,7 @@ from common.response import success_response
 
 from .activity_services import revision_files
 from .serializers import DownloadRequest, UploadRequest
-from .services import (
-    request_verification,
-    renew_upload,
-    ensure_file_visible,
-    lookup_upload,
-    open_upload,
-)
+from .services import complete_upload, ensure_file_visible, open_upload
 from .storage import SIGNED_URL_SECONDS, sign_get, sign_put
 
 
@@ -35,32 +29,21 @@ def _file_metadata(upload):
         "file_id": upload.file_uuid, "client_file_uuid": upload.client_file_uuid,
         "purpose": upload.purpose, "mime_type": upload.mime_type,
         "size_bytes": upload.size_bytes, "sha256": upload.sha256,
-        "processed_metadata": {k: v for k, v in upload.processed_metadata.items() if k != "place_profile"},
+        "processed_metadata": upload.processed_metadata,
     }
 
 
-def _upload_data(upload, issue_put=False, *, is_new=False):
+def _upload_data(upload, issue_put=False):
     ensure_file_visible(upload)
     data = {
         **_file_metadata(upload),
         "upload_id": upload.uuid,
         "state": "ready" if upload.file_id else "pending",
     }
-    if upload.verification_error and not upload.file_id:
-        raise APIError(upload.verification_error, status_code=422)
-    verifying = not upload.file_id and (
-        upload.verification_due or (upload.verification_expires_at and upload.verification_expires_at > timezone.now())
-    )
-    data["retry_after_s"] = 1 if verifying else 0
-    if verifying:
-        data["state"] = "verifying"
-    if issue_put and not upload.file_id and not verifying:
+    if issue_put and not upload.file_id:
         expires_at = timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS)
         url, headers = sign_put(upload)
         data.update(url=url, headers=headers, expires_at=expires_at)
-        if not is_new:
-            from .pending_snapshots import notify_file
-            notify_file(upload)
     return data
 
 
@@ -69,26 +52,14 @@ class Uploads(PrivateJSONView):
         serializer = UploadRequest(data=request.data)
         serializer.is_valid(raise_exception=True)
         upload, created = open_upload(request.user, **serializer.validated_data)
-        if upload.verification_error:
-            upload = renew_upload(request.user, upload.uuid)
-        return success_response({**_upload_data(upload, issue_put=True, is_new=created), "is_new": created},
-                                status_code=201 if created else 200)
-
-
-class UploadDetail(PrivateJSONView):
-    def get(self, request, upload_id):
-        return success_response(_upload_data(lookup_upload(request.user, upload_id)))
-
-
-class UploadRenew(PrivateJSONView):
-    def post(self, request, upload_id):
-        return success_response(_upload_data(renew_upload(request.user, upload_id), issue_put=True))
+        payload = _upload_data(upload, issue_put=True)
+        payload["is_new"] = created
+        return success_response(payload, status_code=201 if created else 200)
 
 
 class UploadComplete(PrivateJSONView):
     def post(self, request, upload_id):
-        upload = request_verification(request.user, upload_id)
-        return success_response(_upload_data(upload), status_code=200 if upload.file_id else 202)
+        return success_response(_upload_data(complete_upload(request.user, upload_id)))
 
 
 class FileLinks(PrivateJSONView):

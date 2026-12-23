@@ -43,11 +43,10 @@ class HikingUploadSession(models.Model):
     file_uuid = models.UUIDField(default=uuid4, unique=True)
     purpose = models.CharField(max_length=24, choices=Purpose.choices)
     mime_type = models.CharField(max_length=32)
-    size_bytes = models.PositiveIntegerField()
+    size_bytes = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
     bucket = models.CharField(max_length=63)
     content_md5 = models.CharField(max_length=24, blank=True)
-    generation = models.UUIDField(null=True, blank=True)
     final_key = models.CharField(max_length=255, unique=True)
     file = models.OneToOneField(
         "file_manager.ManagedFile",
@@ -59,10 +58,6 @@ class HikingUploadSession(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     ready_at = models.DateTimeField(null=True, blank=True)
     processed_metadata = models.JSONField(default=dict, blank=True)
-    verification_due = models.DateTimeField(null=True, db_index=True)
-    verification_error = models.CharField(max_length=64, blank=True)
-    verification_token = models.UUIDField(null=True, blank=True)
-    verification_expires_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "hiking_upload_session"
@@ -130,47 +125,3 @@ class HikingIdempotencyReceipt(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner", "operation", "key_digest"], name="hiking_unique_idempotency_key"),
         ]
-
-
-class HikingPhotoAsset(models.Model):
-    """One durable processing checkpoint per verified private photo."""
-
-    upload = models.OneToOneField(HikingUploadSession, on_delete=models.CASCADE, related_name="photo_asset")
-    state = models.CharField(max_length=16, default="queued")
-    display = models.JSONField(null=True)
-    thumbnail = models.JSONField(null=True)
-    error_code = models.CharField(max_length=64, blank=True)
-    attempts = models.PositiveIntegerField(default=0)
-    next_at = models.DateTimeField()
-    token = models.UUIDField(null=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        indexes = [models.Index(fields=["state", "next_at"], name="hike_photo_asset_due")]
-
-
-class PendingActivitySnapshot(models.Model):
-    """An immutable private manifest, hidden from the change feed until every file is verified."""
-
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    activity = models.ForeignKey(HikingActivity, on_delete=models.CASCADE, related_name="pending_snapshots")
-    snapshot_uuid = models.UUIDField()
-    base_revision = models.PositiveIntegerField()
-    request_hash = models.CharField(max_length=64)
-    manifest = models.JSONField()
-    state = models.CharField(max_length=16, default="pending")
-    revision = models.OneToOneField(HikingActivityRevision, null=True, on_delete=models.CASCADE)
-    ready_count = models.PositiveIntegerField(default=0)
-    total_count = models.PositiveIntegerField(default=0)
-    probe_offset = models.PositiveIntegerField(default=0)
-    error_code = models.CharField(max_length=64, blank=True)
-    token = models.UUIDField(null=True)
-    next_at = models.DateTimeField()
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["activity", "snapshot_uuid"], name="hike_pending_snapshot_unique"),
-        ]
-        indexes = [models.Index(fields=["state", "next_at"], name="hike_pending_due")]

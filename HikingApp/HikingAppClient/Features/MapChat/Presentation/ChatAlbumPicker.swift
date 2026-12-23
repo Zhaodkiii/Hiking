@@ -780,7 +780,10 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             }
         } else {
             ChatPhotoTiming.mark("select", config.timingID)
-            do { try session.append([ChatAlbumItem(asset: asset)]) }
+            var selected = ChatAlbumItem(asset: asset)
+            let cell = grid.visibleCells.compactMap { $0 as? ChatAlbumPhotoCell }.first { $0.id == selected.id }
+            if let thumb = cell?.thumbnail.image, !thumb.isSymbolImage { selected.senderThumbnail = thumb }
+            do { try session.append([selected]) }
             catch { albumAlert(session.limit == 1 ? "当前只能发送单张照片" : "最多选择 \(session.limit) 张"); return }
         }
         tabs.feedback.selectionChanged()

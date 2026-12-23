@@ -109,18 +109,10 @@ CELERY_BEAT_SCHEDULE["account-avatar-maintenance"] = {
     "task": "accounts.tasks.avatar_maintenance", "schedule": 60.0,
 }
 if IM_LOCAL_QUEUE:
-    for avatar_task in ("verify_avatar", "avatar_maintenance"):
-        CELERY_TASK_ROUTES[f"accounts.tasks.{avatar_task}"] = {"queue": IM_LOCAL_QUEUE}
+    CELERY_TASK_ROUTES["accounts.tasks.avatar_maintenance"] = {"queue": IM_LOCAL_QUEUE}
 
 CELERY_BEAT_SCHEDULE["hiking-track-places"] = {
     "task": "hiking_routes.tasks.refresh_track_places", "schedule": 10.0,
-}
-
-CELERY_BEAT_SCHEDULE["hiking-publication-recovery"] = {
-    "task": "hiking_routes.tasks.recover_publications", "schedule": 30.0,
-}
-CELERY_BEAT_SCHEDULE["hiking-deleted-activity-media"] = {
-    "task": "hiking_routes.tasks.clean_deleted_activity_media", "schedule": 3600.0,
 }
 
 for name, queue, interval in (
@@ -137,22 +129,3 @@ for name, queue, interval in (
 CELERY_BEAT_SCHEDULE["hiking-catalog-delivery"] = {
     "task": "hiking_routes.tasks.deliver_catalog_changes", "schedule": 5.0,
 }
-
-# Optional dedicated worker in the OSS region. No queue split until explicitly
-# enabled on the producers, scheduler and workers together.
-HIKING_COMPUTE_QUEUE = os.getenv("HIKING_COMPUTE_QUEUE", "").strip()
-if HIKING_COMPUTE_QUEUE:
-    if (not all(c.isalnum() or c in "._-" for c in HIKING_COMPUTE_QUEUE)
-            or HIKING_COMPUTE_QUEUE == CELERY_TASK_DEFAULT_QUEUE
-            or any(r["queue"] == HIKING_COMPUTE_QUEUE for r in CELERY_TASK_ROUTES.values())):
-        raise ValueError("HIKING_COMPUTE_QUEUE must be a dedicated queue name")
-    for task in (
-        "hiking_records.tasks.verify_activity_file",
-        "hiking_records.tasks.process_pending_snapshot",
-        "hiking_routes.tasks.execute_file_operation",
-        "hiking_routes.tasks.execute_publication",
-        "hiking_routes.tasks.prepare_photo",
-        "hiking_routes.tasks.refresh_track_places",
-        "hiking_routes.tasks.clean_deleted_activity_media",
-    ):
-        CELERY_TASK_ROUTES[task] = {"queue": HIKING_COMPUTE_QUEUE}

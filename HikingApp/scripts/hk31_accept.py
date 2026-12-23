@@ -18,7 +18,7 @@ GROUPS = {
 
 
 UPLOAD_GROUPS = {
-    "C1": ["ChatTimelineImageTests", "ChatStoreTests", "HikingImagePipelineTests/testDjangoSenderReceiptProjectsWithoutSigning"],
+    "C1": ["ChatTimelineImageTests", "ChatUploadOverlayTests", "ChatStoreTests", "HikingImagePipelineTests/testDjangoSenderReceiptProjectsWithoutSigning"],
     "C2": ["ChatAlbumTests", "ChatCameraTests", "ChatPresentationTests", "UnifiedFilePreviewTests"],
     "C3": ["ChatContractTests", "SupportNetworkCoreETagRetryGateTests", "ChatLocalIntegrationTests"],
     "U1": ["AvatarTests", "HikingImagePipelineTests", "SupportNetworkCoreETagRetryGateTests"],

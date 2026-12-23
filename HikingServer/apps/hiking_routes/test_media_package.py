@@ -10,7 +10,7 @@ from django.test import SimpleTestCase, override_settings
 
 from common.exceptions import APIError
 
-from .publication_files import _write, create_package
+from .management.catalog_package import _write, create_package
 
 
 class Bucket:
@@ -36,7 +36,7 @@ class Bucket:
 class MediaPackageTests(SimpleTestCase):
     def setUp(self):
         self.bucket = Bucket()
-        patcher = patch("hiking_routes.publication_files.worker_bucket", return_value=self.bucket)
+        patcher = patch("hiking_routes.management.catalog_package.worker_bucket", return_value=self.bucket)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.version_id, self.route_id = uuid4(), uuid4()

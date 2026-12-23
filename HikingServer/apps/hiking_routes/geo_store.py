@@ -1,4 +1,4 @@
-"""Immutable GeoJSON objects. SQL contains only file descriptors and matching summaries."""
+"""Immutable GeoJSON objects. Mobile publications store bounded public traces inline."""
 import hashlib
 import json
 import re
@@ -11,22 +11,32 @@ from django.db.models.query_utils import DeferredAttribute
 
 from common.exceptions import APIError
 from common.oss_acl import require_private_reuse
-from hiking_records.spatial import profile
+from .catalog_sampling import profile
 
 from .geometry import distance
 
 
 def _bucket():
-    from hiking_records.storage import worker_bucket
+    from common.oss_direct import worker_bucket
     return worker_bucket(settings.ALIYUN_OSS_BUCKET)
 
 
 def route_profile(version):
-    return version.__dict__["geometry"]["profile"]
+    geometry = version.__dict__["geometry"]
+    if _valid_ref(geometry, "route"):
+        return geometry["profile"]
+    # User routes contain only the already simplified public trace.
+    samples = geometry["coordinates"]
+    xs, ys = zip(*(point for segment in samples for point in segment))
+    return {"samples": samples, "bounds": [min(xs), min(ys), max(xs), max(ys)],
+            "start": samples[0][0], "end": samples[-1][-1]}
 
 
 def preview_geometry(version):
-    return {"type": "MultiLineString", "coordinates": route_profile(version).get("samples", [])}
+    stored = version.__dict__["geometry"]
+    if not _valid_ref(stored, "route"):
+        return stored
+    return {"type": "MultiLineString", "coordinates": stored["profile"].get("samples", [])}
 
 
 def _key(kind, digest):
@@ -136,19 +146,8 @@ class GeoAttribute(DeferredAttribute):
         return value
 
 
-class PreparedRouteGeometry(dict):
-    """Pass a verified preview geometry through a version transaction without OSS calls."""
-
-    @classmethod
-    def prepare(cls, geometry):
-        prepared = cls.__new__(cls)
-        dict.__init__(prepared, geometry)
-        prepared.ref = store("route", geometry)
-        return prepared
-
-    def __init__(self, preview):
-        super().__init__(preview.payload["geometry"])
-        self.ref = preview.__dict__["payload"]["geometry"]
+class PublicTrace(dict):
+    """Validated compact public coordinates, persisted inline without an OSS round trip."""
 
 
 class GeoJSONField(models.JSONField):
@@ -168,6 +167,8 @@ class GeoJSONField(models.JSONField):
         result = super().from_db_value(value, expression, connection)
         if result is not None and getattr(expression, "target", None) is self:
             geo = result.get("geometry") if self.nested else result
+            if self.kind == "route" and isinstance(geo, dict) and geo.get("type") == "MultiLineString":
+                return {**result, "geometry": PublicTrace(geo)} if self.nested else PublicTrace(geo)
             if geo is not None and not _valid_ref(geo, self.kind):
                 raise APIError("INVALID_GEO_REFERENCE", status_code=503)
         return result
@@ -178,9 +179,8 @@ class GeoJSONField(models.JSONField):
             if geometry is not None:
                 if not isinstance(geometry, dict) or "coordinates" not in geometry:
                     raise ValueError("Expected GeoJSON geometry")
-                if isinstance(geometry, PreparedRouteGeometry) and _valid_ref(geometry.ref, self.kind):
-                    ref = geometry.ref
-                else:
-                    ref = store(self.kind, geometry)
+                if self.kind == "route" and isinstance(geometry, PublicTrace):
+                    return super().get_db_prep_save(value, connection)
+                ref = store(self.kind, geometry)
                 value = {**value, "geometry": ref} if self.nested else ref
         return super().get_db_prep_save(value, connection)

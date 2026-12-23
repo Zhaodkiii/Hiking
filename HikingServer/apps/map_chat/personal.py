@@ -419,7 +419,6 @@ def forward(request, body, target):
                 byte_count=m.byte_count,
                 sha256=m.sha256,
                 state="ready",
-                phase="reference",
                 expires_at=copy.expires_at,
             )
         ids.append(str(copy.uuid))

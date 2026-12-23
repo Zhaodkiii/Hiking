@@ -113,39 +113,6 @@ extension HikingRoutePublicationTests {
         XCTAssertTrue(try author.all().isEmpty)
     }
 
-    @MainActor func testEquivalentPreviewAliasAndDelayedPollingCannotReverseCancellation() throws {
-        let activity = UUID(), preview = UUID(), job = UUID()
-        func response(_ seq: Int, _ status: String, ownerActivity: UUID? = nil) throws -> HikingPublicationJob {
-            let data = Data("""
-            {"activity_id":"\(ownerActivity ?? activity)","preview_id":"\(preview)","job_id":"\(job)",
-             "title":"测试","state":"\(status)","seq":\(seq),"retry_after_s":3,"result":null,"error":null,
-             "progress":{"uploaded":8,"total":8,"public_photos":8,"ready_public_photos":6,"public_waypoints":5}}
-            """.utf8)
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            return try decoder.decode(HikingPublicationJob.self, from: data)
-        }
-        var item = HikingPublicationIntent(account: 20, activityID: activity, key: UUID(), title: "测试",
-                                           phase: .uncertain, previewID: UUID())
-        XCTAssertFalse(try item.merge(response(4, "building", ownerActivity: UUID())))
-        XCTAssertTrue(try item.merge(response(4, "building")))
-        XCTAssertEqual(item.previewID, preview)
-        XCTAssertEqual(item.phase, .accepted)
-        XCTAssertEqual(item.job?.progress.readyPublicPhotos, 6)
-        XCTAssertFalse(try item.merge(response(4, "waiting_media")))
-        XCTAssertEqual(item.job?.state, "building")
-        let jobValue = try XCTUnwrap(item.job)
-        XCTAssertEqual(HikingPublicationCoordinator.pollDelay(job: jobValue, visible: true, count: 0), 3)
-        XCTAssertEqual(HikingPublicationCoordinator.pollDelay(job: jobValue, visible: false, count: 1), 30)
-        item.phase = .cancelling
-        XCTAssertFalse(try item.merge(response(3, "waiting_media")))
-        XCTAssertTrue(try item.merge(response(5, "building")))
-        XCTAssertEqual(item.phase, .cancelling)
-        XCTAssertTrue(try item.merge(response(6, "cancelled")))
-        XCTAssertFalse(try item.merge(response(7, "building")))
-        XCTAssertEqual(item.job?.state, "cancelled")
-    }
-
     @MainActor func testExpectedRevisionAccountsForEarlierFrozenUploadAndTrackReplacement() {
         XCTAssertEqual(HikingPublicationIntent.targetRevision(server: 2, local: 3, acknowledged: 3, frozen: 3), 2)
         XCTAssertEqual(HikingPublicationIntent.targetRevision(server: 2, local: 4, acknowledged: 3, frozen: nil), 3)
@@ -189,71 +156,6 @@ extension HikingRoutePublicationTests {
         XCTAssertEqual(trimmed.photos.count, 12)
         XCTAssertNotEqual(HikingPublicationScope(full), HikingPublicationScope(trimmed))
         XCTAssertTrue(Set(trimmed.photos.compactMap(\.waypointId)).isSubset(of: Set(trimmed.waypoints.map(\.id))))
-    }
-}
-
-extension HikingRoutePublicationTests {
-    @MainActor func testPendingPublicationScopeMatchesServerAndSurvivesReplay() throws {
-        let activity = try XCTUnwrap(UUID(uuidString: "a1000000-0000-4000-8000-000000000001"))
-        let snapshot = try XCTUnwrap(UUID(uuidString: "b2000000-0000-4000-8000-000000000002"))
-        let destination = try XCTUnwrap(UUID(uuidString: "c3000000-0000-4000-8000-000000000003"))
-        let marker = try XCTUnwrap(UUID(uuidString: "d4000000-0000-4000-8000-000000000004"))
-        let photo = try XCTUnwrap(UUID(uuidString: "e5000000-0000-4000-8000-000000000005"))
-        let preview = HikingRoutePublicationPreview(
-            previewId: UUID(), expiresAt: "", geometry: .preview([]), distanceM: 200,
-            waypoints: [.init(id: marker, name: "山顶", lon: 117, lat: 31.000001, category: nil, description: nil)],
-            photos: [.init(id: photo, waypointId: marker)], title: "山路", destinationId: destination, warnings: [],
-            destinationName: nil, sourceActivityId: activity, sourceRevision: nil)
-        let scope = HikingPublicationScope(preview)
-        var input = HikingRoutePublicationInput()
-        input.title = "  山路\n"
-        input.destinationId = destination.uuidString
-        input.difficulty = "moderate"
-        input.routeType = "loop"
-        input.coverage = "complete"
-        let trackHash = String(repeating: "a", count: 64)
-        let hashes = [photo: String(repeating: "b", count: 64)]
-        func payload(_ source: HikingRoutePublicationInput, _ photos: [UUID: String]) throws -> HikingPendingPublicationRequest {
-            try HikingPendingPublicationRequest(activityID: activity, snapshotID: snapshot, trackSHA256: trackHash,
-                                                photoSHA256: photos, input: source, previous: nil, scope: scope)
-        }
-        let request = try payload(input, hashes)
-        XCTAssertEqual(request.scopeHash, "aef4f914c465478af7ed2d0362807627a2183d39e3541f6874b4965b4c967ede")
-        XCTAssertThrowsError(try payload(input, [:]))
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(request)) as? [String: Any])
-        XCTAssertEqual(json["scope_hash"] as? String, request.scopeHash)
-        XCTAssertEqual(json["scope_schema"] as? Int, 1)
-        XCTAssertEqual(json["snapshot_id"] as? String, snapshot.uuidString.lowercased())
-        XCTAssertNil(json["preview_id"])
-        XCTAssertNil(json["attachment_ids"])
-        XCTAssertNil(json["waypoint_ids"])
-        XCTAssertNil(json["confirmed_unlocated_photo_ids"])
-        var consent = input
-        consent.trimStartM = 50
-        let before = try payload(consent, hashes)
-        consent.confirmedUnlocatedPhotoIds = [photo.uuidString.lowercased()]
-        let after = try payload(consent, hashes)
-        XCTAssertNotEqual(before.scopeHash, after.scopeHash)
-        XCTAssertEqual(after.scopeHash, "bff89a28d5a530aad09d639b853b76d43991f84e7c62423f39e4137cf9320924")
-        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(after)) as? [String: Any])
-        XCTAssertEqual(encoded["confirmed_unlocated_photo_ids"] as? [String], consent.confirmedUnlocatedPhotoIds)
-        input.destinationRevision = 5
-        let revised = try payload(input, hashes)
-        XCTAssertNotEqual(revised.scopeHash, request.scopeHash)
-        input.description = "Cafe\u{301}"
-        let nfd = try payload(input, hashes)
-        input.description = "Café"
-        XCTAssertEqual(try payload(input, hashes).scopeHash, nfd.scopeHash)
-
-        let intent = HikingPublicationIntent(account: 11, activityID: activity, key: UUID(), title: "山路",
-                                             phase: .uncertain, previewID: snapshot, pendingRequest: request,
-                                             hasAttemptedSubmission: true)
-        let restored = try JSONDecoder().decode(HikingPublicationIntent.self, from: JSONEncoder().encode(intent))
-        XCTAssertEqual(restored.key, intent.key)
-        XCTAssertEqual(restored.pendingRequest, request)
-        XCTAssertTrue(restored.hasAttemptedSubmission)
     }
 }
 
@@ -332,40 +234,61 @@ extension HikingRoutePublicationTests {
         XCTAssertNil(path.includes(segment: "last", offsetMM: -1, start: 10, end: 10))
     }
 
-    @MainActor func testRenewedPreviewCannotChangeApproval() {
-        let activity = UUID()
-        var preview = HikingRoutePublicationPreview(
-            previewId: UUID(), expiresAt: "", geometry: .preview([]), distanceM: 200, waypoints: [], photos: [],
-            title: "山路", destinationId: UUID(), warnings: [], destinationName: nil, sourceActivityId: activity,
-            sourceRevision: 1, scopeHash: "first")
-        let intent = HikingPublicationIntent(account: 42, activityID: activity, key: UUID(), title: preview.title,
-                                             phase: .waitingSync, localRevision: 1, sourceRevision: 1,
-                                             scope: HikingPublicationScope(preview), approvedPreviewHash: "first")
-        XCTAssertTrue(intent.matchesApproval(preview))
-        preview.scopeHash = "changed"
-        XCTAssertFalse(intent.matchesApproval(preview))
-        preview.scopeHash = nil
-        XCTAssertFalse(intent.matchesApproval(preview))
+    @MainActor func testPhoneBuildsPrivateCropAndReadableOfflineManifest() async throws {
+        let destination = UUID(), key = UUID()
+        var input = HikingRoutePublicationInput()
+        input.destinationId = destination.uuidString
+        input.title = "测试线路"
+        input.includeGPXWaypoints = true
+        input.trimStartM = 200
+        input.trimEndM = 100
+        let gpx = """
+        <gpx xmlns="http://www.topografix.com/GPX/1/1">
+        <wpt lat="0" lon="0"><name>PRIVATE</name></wpt>
+        <wpt lat="0" lon="0.005"><name>water</name></wpt>
+        <trk><trkseg><trkpt lat="0" lon="0"><ele>700</ele></trkpt>
+        <trkpt lat="0" lon="0.005"><ele>100</ele></trkpt>
+        <trkpt lat="0" lon="0.008"><ele>130</ele></trkpt>
+        <trkpt lat="0" lon="0.01"><ele>900</ele></trkpt></trkseg></trk></gpx>
+        """
+        input.gpx = gpx
+        let source = try await RouteGPXSource.prepare(gpx, input: input)
+        XCTAssertEqual(source.markers.map(\.name), ["water"])
+        let preview = HikingRoutePublicationPreview(previewId: UUID(), expiresAt: "",
+            geometry: .preview(source.lines), distanceM: source.length, waypoints: [], photos: [],
+            title: input.title, destinationId: destination, warnings: [], destinationName: nil,
+            sourceActivityId: nil)
+        let root = FileManager.default.temporaryDirectory.appending(path: key.uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let package = try await RouteClientPackage.build(key: key, folder: root, input: input, preview: preview,
+            previous: nil, revision: nil, samples: RouteGPXSource.samples(gpx), photos: [:])
+        XCTAssertEqual(package.files.count, 3)
+        XCTAssertEqual(package.route.elevationProfile.first?.map(\.altitudeM), [100, 130])
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func bytes(_ name: String) throws -> Data {
+            let file = try XCTUnwrap(package.files.first { $0.role == name })
+            let data = try Data(contentsOf: root.appending(path: file.fileId))
+            XCTAssertEqual(HikingImageDecoder.digest(data), file.sha256)
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE"))
+            return data
+        }
+        let manifest = try decoder.decode(HikingOfflineManifest.self, from: bytes("manifest"))
+        try manifest.validate(for: XCTUnwrap(HikingOfflineRouteKey(route: manifest.route)))
+        try decoder.decode(HikingOfflineWaypoints.self, from: bytes("waypoints")).validate(manifest)
+        let geometry = try decoder.decode(HikingGeometry.self, from: bytes("track"))
+        XCTAssertGreaterThan(try XCTUnwrap(geometry.lines.first?.first?.longitude), 0)
+        XCTAssertLessThan(try XCTUnwrap(geometry.lines.first?.last?.longitude), 0.01)
+        let resumed = try await RouteClientPackage.read(root, key: key)
+        XCTAssertEqual(resumed?.route.versionId, package.route.versionId)
     }
-}
 
-extension HikingRoutePublicationTests {
-    @MainActor func testCancellationLosingToPublicationSurvivesRelaunchAndStopsPolling() throws {
-        let activity = UUID(), preview = UUID(), version = UUID()
-        let job = HikingPublicationJob(
-            jobId: UUID(), activityId: activity, previewId: preview, title: "线路", state: "published",
-            seq: 9, progress: .init(uploaded: 8, total: 8, publicPhotos: 8, readyPublicPhotos: 8, publicWaypoints: 5),
-            retryAfterS: 0, result: .init(routeId: UUID().uuidString, versionId: version.uuidString, versionNo: 2,
-                                         publishedAt: "2026-12-15T10:00:00Z"), error: nil)
-        var intent = HikingPublicationIntent(account: 10, activityID: activity, key: UUID(), title: job.title,
-                                             phase: .cancelling, previewID: preview)
-        XCTAssertTrue(intent.merge(job))
-        let saved = try JSONDecoder().decode(HikingPublicationIntent.self, from: JSONEncoder().encode(intent))
-        XCTAssertEqual(saved.phase, .publishedBeforeCancel)
-        XCTAssertFalse(saved.needsPolling)
-        XCTAssertEqual(saved.job?.result?.versionId, version.uuidString)
-        XCTAssertEqual(HikingPublicationCoordinator.pollDelay(job: job, visible: true, count: 0), 2)
-        XCTAssertEqual(HikingPublicationCoordinator.pollDelay(job: job, visible: true, count: 1), 5)
-        XCTAssertEqual(HikingPublicationCoordinator.pollDelay(job: job, visible: true, count: 2), 15)
+    @MainActor func testCancellationAfterPublishIsDurable() throws {
+        let version = UUID().uuidString
+        let item = HikingPublicationIntent(account: 10, activityID: UUID(), key: UUID(), title: "线路",
+            phase: .publishedBeforeCancel, result: .init(routeID: UUID().uuidString, versionID: version, versionNo: 2))
+        let saved = try JSONDecoder().decode(HikingPublicationIntent.self, from: JSONEncoder().encode(item))
+        XCTAssertFalse(saved.needsWork)
+        XCTAssertEqual(saved.result?.versionID, version)
     }
 }

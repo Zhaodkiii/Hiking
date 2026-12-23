@@ -1,109 +1,198 @@
+import CoreLocation
 import Foundation
+import CryptoKit
+
+private struct PublicationEmpty: Codable {}
+
+/// Local-only GPX confirmations survive relaunch. No pre-publication upload,
+/// and the original GPX (including any private points) never leaves the phone.
+private struct SavedRoutePreview: Codable {
+    let preview: HikingRoutePublicationPreview
+    let input: HikingRoutePublicationInput
+    let previous: HikingRoutePublicationDraft.Published?
+}
+
+private struct RouteFileBatch: Encodable {
+    let routeId, versionId: String
+    let files: [RouteClientPackage.File]
+}
+
+private nonisolated struct RouteFileGrant: Decodable, Sendable {
+    let fileId: UUID
+    let url: URL
+    let headers: [String: String]
+    let token: String
+}
+
+private struct RouteFileGrants: Decodable {
+    let items: [RouteFileGrant]
+}
 
 extension DestinationAPI {
-    func publicationActivity(_ id: UUID) async throws -> HikingCloudActivityRevision {
-        guard let accountID else { throw DestinationAPIError.signIn }
-        return try await HikingOSSBackend(baseURL: baseURL, accountID: accountID, tokens: tokens)
-            .currentActivityRevision(activityID: id)
-    }
-
     func ownedRoutes(cursor: String? = nil, activity: String? = nil, route: String? = nil) async throws -> HikingPage<HikingOwnedRoute> {
         try await send("me/routes/", method: "GET", query: ["cursor": cursor, "activity_id":activity, "route_id":route],
                        body: nil as PublicationEmpty?, authenticated: true)
     }
 
-    func savedPublicationPreviews(cursor: String? = nil) async throws -> HikingPage<HikingRoutePublicationPreview> {
-        try await send("route-previews/", method: "GET", query: ["cursor": cursor],
-                       body: nil as PublicationEmpty?, authenticated: true)
+    private func localRoutes() throws -> URL {
+        guard let accountID else { throw DestinationAPIError.signIn }
+        let server = HikingImageDecoder.digest(Data(baseURL.absoluteString.utf8))
+        return URL.applicationSupportDirectory.appending(path: "RoutePublication/\(server)/\(accountID)", directoryHint: .isDirectory)
+    }
+
+    func packageFolder(_ key: UUID) throws -> URL {
+        RouteClientPackage.directory(try localRoutes(), key)
+    }
+
+    private func previews() throws -> URL {
+        try localRoutes().appending(path: "Previews", directoryHint: .isDirectory)
+    }
+
+    private func previewURL(_ id: UUID) throws -> URL {
+        try previews().appending(path: id.uuidString + ".json")
+    }
+
+    func savedPublicationPreviews() async throws -> HikingPage<HikingRoutePublicationPreview> {
+        let directory = try previews()
+        guard FileManager.default.fileExists(atPath: directory.path) else { return .init(items: [], nextCursor: nil) }
+        let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let items = entries.compactMap { file -> HikingRoutePublicationPreview? in
+            guard file.pathExtension == "json", let data = try? Data(contentsOf: file),
+                  let value = try? JSONDecoder().decode(SavedRoutePreview.self, from: data) else { return nil }
+            return value.preview
+        }
+        return .init(items: items.sorted { $0.expiresAt > $1.expiresAt }, nextCursor: nil)
     }
 
     func publicationPreview(id: UUID) async throws -> HikingRoutePublicationPreview {
-        try await send("route-previews/\(id.uuidString.lowercased())/", method: "GET",
-                       body: nil as PublicationEmpty?, authenticated: true)
-    }
-
-    func publicationActivity(_ id: UUID, revision: Int64) async throws -> HikingCloudActivityRevision {
-        guard let accountID else { throw DestinationAPIError.signIn }
-        return try await HikingOSSBackend(baseURL: baseURL, accountID: accountID, tokens: tokens)
-            .activityRevision(activityID: id, revision: revision)
-    }
-
-    private func uploadGPX(_ source: GPXUploadSource) async throws -> String {
-        struct Manifest: Encodable { let sizeBytes: Int; let sha256: String }
-        struct Ticket: Decodable { let url: URL; let token: String; let headers: [String: String] }
-        let signed: Ticket = try await send(
-            "route-gpx-uploads/", method: "POST", body: Manifest(sizeBytes: source.bytes.count, sha256: source.digest),
-            authenticated: true
-        )
-        let request = try HikingDirectUpload.request(url: signed.url, headers: signed.headers,
-            mime: "application/gpx+xml", size: source.bytes.count)
-        try await HikingDirectUpload.put(request, bytes: source.bytes)
-        return signed.token
+        try JSONDecoder().decode(SavedRoutePreview.self, from: Data(contentsOf: previewURL(id))).preview
     }
 
     func publicationPreview(input: HikingRoutePublicationInput, destinationID: String,
-                            activity: HikingCloudActivityRevision?,
-                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil) async throws -> HikingRoutePublicationPreview {
-        guard let accountID else { throw DestinationAPIError.signIn }
-        let source = try await GPXUploadSource.prepare(activity == nil ? input.gpx : nil)
-        var request = PublicationPreviewRequest(
-            replacesPreviewId: replacing, destinationId: destinationID,
-            title: input.title.trimmingCharacters(in: .whitespacesAndNewlines),
-            description: input.description.trimmingCharacters(in: .whitespacesAndNewlines),
-            difficulty: input.difficulty,
-            routeType: input.routeType,
-            coverage: input.coverage,
-            estimatedDurationS: input.estimatedDurationMinutes.map { $0 * 60 },
-            activityId: activity?.activityID,
-            sourceRevision: activity?.serverRevision,
-            gpxToken: nil,
-            includeGpxWaypoints: activity == nil ? input.includeGPXWaypoints : nil,
-            trimStartM: input.trimStartM,
-            trimEndM: input.trimEndM,
-            confirmedUnlocatedPhotoIds: input.confirmedUnlocatedPhotoIds,
-            routeId: published?.routeID,
-            expectedVersionId: published?.versionID
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let attempt = try RoutePreviewAttempt(server: baseURL, owner: accountID, manifest: encoder.encode(request),
-                                              sourceDigest: source?.digest ?? "")
-        typealias Response = RouteFileOperation<HikingRoutePublicationPreview>
-        do {
-            var reply: Response?
-            if attempt.resumed {
-                do {
-                    let prior: Response = try await send("route-previews/operations/by-key/", method: "GET",
-                        body: nil as PublicationEmpty?, authenticated: true, key: attempt.key)
-                    reply = prior
-                } catch DestinationAPIError.http(404, _) {
-                    // No accepted operation. Obtain a new one-shot staging grant.
-                }
-            }
-            if reply == nil {
-                if let source { request.gpxToken = try await uploadGPX(source) }
-                try Task.checkCancellation()
-                let accepted: Response = try await send("route-previews/", method: "POST", body: request,
-                    authenticated: true, key: attempt.key, timeout: 20)
-                reply = accepted
-            }
-            guard let reply else { throw DestinationAPIError.response }
-            let preview = try await waitForRoute(reply, at: "route-previews/")
-            attempt.finish()
-            return preview
-        } catch DestinationAPIError.http(let status, let reason) {
-            if [400, 404, 409, 410, 413, 422].contains(status) { attempt.finish() }
-            throw DestinationAPIError.http(status, reason)
-        }
+                            published: HikingRoutePublicationDraft.Published?, replacing: UUID? = nil,
+                            key: UUID = UUID()) async throws -> HikingRoutePublicationPreview {
+        guard let text = input.gpx, let destination = UUID(uuidString: destinationID) else { throw DestinationAPIError.response }
+        let source = try await RouteGPXSource.prepare(text, input: input)
+        let value = HikingRoutePublicationPreview(
+            previewId: key, expiresAt: Date().addingTimeInterval(30 * 86400).ISO8601Format(),
+            geometry: .preview(source.lines), distanceM: source.length,
+            waypoints: source.markers.map { .init(id: UUID(), name: $0.name.isEmpty ? "航点" : $0.name,
+                                                   lon: $0.lon, lat: $0.lat, category: "mappin", description: $0.note) },
+            photos: [], title: input.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            destinationId: destination, warnings: [], destinationName: input.destinationName,
+            sourceActivityId: nil)
+        try RouteClientPackage.create(previews())
+        let saved = SavedRoutePreview(preview: value, input: input, previous: published)
+        try JSONEncoder().encode(saved).write(to: previewURL(value.id), options: [.atomic, .completeFileProtection])
+        if let replacing { try? FileManager.default.removeItem(at: previewURL(replacing)) }
+        return value
     }
 
     func publishGPX(_ submission: HikingRoutePublicationDraft.Submission) async throws -> HikingPublishedRoute {
-        struct Request: Encodable { let previewId: UUID }
-        let reply: RouteFileOperation<HikingPublishedRoute> = try await send("route-publications/", method: "POST",
-            body: Request(previewId: submission.previewID), authenticated: true, key: submission.key.uuidString, timeout: 20)
-        let route = try await waitForRoute(reply, at: "route-publications/")
+        let key = submission.key, url = try previewURL(submission.previewID), folder = try packageFolder(key)
+        let package: RouteClientPackage
+        if let pending = try await RouteClientPackage.read(folder, key: key) {
+            package = pending
+        } else {
+            guard FileManager.default.fileExists(atPath: url.path) else { return try await publicationReceipt(key) }
+            let saved = try JSONDecoder().decode(SavedRoutePreview.self, from: Data(contentsOf: url))
+            guard let text = saved.input.gpx, saved.preview.id == submission.previewID else { throw DestinationAPIError.response }
+            let samples = try await RouteGPXSource.samples(text)
+            package = try await .build(key: key, folder: folder, input: saved.input, preview: saved.preview,
+                                       previous: saved.previous, revision: nil, samples: samples, photos: [:])
+        }
+        let route = try await commitRoute(package)
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: folder)
         await HikingCatalogSync.shared.published()
         return route
+    }
+
+    func publicationReceipt(_ key: UUID) async throws -> HikingPublishedRoute {
+        try await send("route-publications/by-key/", method: "GET", body: nil as PublicationEmpty?,
+                       authenticated: true, key: key.uuidString)
+    }
+
+    func cancelPublication(key: UUID) async throws {
+        let _: PublicationEmpty = try await send("route-publications/cancel-by-key/", method: "POST",
+            body: PublicationEmpty(), authenticated: true, key: key.uuidString, noContent: PublicationEmpty())
+    }
+
+    func commitRoute(_ package: RouteClientPackage, active: () -> Bool = { true },
+                     progress: (Int, Int) -> Void = { _, _ in }) async throws -> HikingPublishedRoute {
+        var work = package
+        let folder = try packageFolder(work.key)
+        if work.submitted {
+            do { return try await publicationReceipt(work.key) }
+            catch DestinationAPIError.http(404, _) {}
+        }
+        let expiry = Date().addingTimeInterval(-6 * 86400)
+        let missing = work.files.filter { file in
+            guard let proof = work.grants[file.fileId] else { return true }
+            return !proof.uploaded || proof.created < expiry
+        }
+        var completed = work.files.count - missing.count
+        progress(completed, work.files.count)
+        for start in stride(from: 0, to: missing.count, by: 50) {
+            try Task.checkCancellation()
+            guard active() else { throw CancellationError() }
+            let batch = Array(missing[start..<min(start + 50, missing.count)])
+            let body = RouteFileBatch(routeId: work.route.routeId, versionId: work.route.versionId, files: batch)
+            let reply: RouteFileGrants = try await send("route-file-uploads/", method: "POST", body: body, authenticated: true)
+            let index = Dictionary(grouping: reply.items, by: { $0.fileId.uuidString.lowercased() })
+            guard index.count == batch.count, reply.items.count == batch.count else { throw DestinationAPIError.response }
+            let uploads = try batch.map { file -> RouteObjectUpload in
+                guard let grant = index[file.fileId]?.first else { throw DestinationAPIError.response }
+                let prior = work.grants[file.fileId]
+                work.grants[file.fileId] = .init(token: grant.token, created: Date(), uploaded: prior?.uploaded == true)
+                return .init(file: file, grant: grant, url: folder.appending(path: file.fileId),
+                             retry: prior != nil, skip: prior?.uploaded == true)
+            }
+            try work.checkpoint(folder)
+            for i in stride(from: 0, to: uploads.count, by: 2) {
+                try Task.checkCancellation()
+                guard active() else { throw CancellationError() }
+                async let a: Void = uploads[i].put()
+                let other = i + 1 < uploads.count ? uploads[i + 1] : nil
+                async let b: Void? = other?.put()
+                _ = try await (a, b)
+                for part in [uploads[i], other].compactMap({ $0 }) {
+                    work.grants[part.file.fileId]?.uploaded = true
+                    completed += 1
+                }
+                try work.checkpoint(folder)
+                progress(completed, work.files.count)
+            }
+        }
+        guard active() else { throw CancellationError() }
+        try Task.checkCancellation()
+        work.route.files = try work.files.map { file in
+            guard let authorization = work.grants[file.fileId], authorization.uploaded else {
+                throw HikingOSSFileError.badResponse
+            }
+            return authorization.token
+        }
+        work.submitted = true
+        try work.checkpoint(folder)
+        let result: HikingPublishedRoute = try await send("route-publications/", method: "POST",
+            body: work.route, authenticated: true, key: work.key.uuidString, timeout: 30)
+        guard result.id.lowercased() == work.route.routeId, result.versionId.lowercased() == work.route.versionId,
+              result.versionNo == work.route.versionNo else { throw DestinationAPIError.response }
+        if let account = accountID, HikingCacheConfiguration.uploadReuseEnabled {
+            let thumbs = work.files.filter { $0.role == "thumbnail" }.suffix(40)
+            for file in thumbs {
+                if let data = await Self.readPublicThumbnail(file, folder: folder) {
+                    HikingPreviewThumbnails.remember(data, server: baseURL, account: account, digest: file.sha256)
+                }
+            }
+        }
+        return result
+    }
+
+    @concurrent private static func readPublicThumbnail(_ file: RouteClientPackage.File, folder: URL) async -> Data? {
+        guard !Task.isCancelled, let data = try? Data(contentsOf: folder.appending(path: file.fileId)),
+              data.count == file.size else { return nil }
+        return data
     }
 
     func withdrawPublishedRoute(_ route: HikingRoutePublicationDraft.Published, key: UUID) async throws {
@@ -118,55 +207,56 @@ extension DestinationAPI {
     }
 }
 
-private struct PublicationEmpty: Codable {}
+private nonisolated struct RouteObjectUpload: Sendable {
+    let file: RouteClientPackage.File
+    let grant: RouteFileGrant
+    let url: URL
+    let retry, skip: Bool
 
-private struct PublicationPreviewRequest: Encodable {
-    let replacesPreviewId: UUID?
-    let destinationId: String
-    let title: String
-    let description: String
-    let difficulty: String
-    let routeType: String
-    let coverage: String
-    let estimatedDurationS: Int?
-    let activityId: UUID?
-    let sourceRevision: Int64?
-    var gpxToken: String?
-    let includeGpxWaypoints: Bool?
-    let trimStartM: Int?
-    let trimEndM: Int?
-    let confirmedUnlocatedPhotoIds: [String]?
-    let routeId: String?
-    let expectedVersionId: String?
+    func put() async throws {
+        let request = try HikingDirectUpload.request(url: grant.url, headers: grant.headers, mime: file.mime, size: file.size)
+        guard request.value(forHTTPHeaderField: "Content-MD5") == file.contentMd5 else { throw HikingOSSFileError.badResponse }
+        guard !skip else { return }
+        do { _ = try await HikingDirectUpload.put(request, file: url, size: file.size) }
+        catch HikingOSSFileError.ossStatus(409) where retry {
+            // The immutable object key includes version, file identity and digest.
+            // A prior PUT may have completed during process termination.
+        }
+    }
 }
 
-extension DestinationAPI {
-    func createPublication(snapshot: HikingPendingPublicationRequest, key: UUID) async throws -> HikingPublicationJob {
-        try await send("route-publications/", method: "POST", body: snapshot,
-                       authenticated: true, key: key.uuidString, timeout: 20)
+nonisolated struct RouteGPXSource {
+    let lines: [[CLLocationCoordinate2D]]
+    let length: Double
+    let markers: [HikingGPXPoint]
+
+    @concurrent static func samples(_ text: String) async throws -> [[HikingGPXPoint]] {
+        let parsed = try HikingGPXDocument.parse(text)
+        let tracks = parsed.tracks.isEmpty ? parsed.routes : parsed.tracks
+        guard tracks.reduce(0, { $0 + $1.points.count }) <= 500_000 else { throw HikingGPXDocument.SourceError.tooManyPoints }
+        return tracks.map(\.points)
     }
 
-    func createPublication(previewID: UUID, key: UUID) async throws -> HikingPublicationJob {
-        struct Request: Encodable { let previewId: UUID }
-        return try await send("route-publications/", method: "POST", body: Request(previewId: previewID),
-                              authenticated: true, key: key.uuidString, timeout: 20)
-    }
-
-    func publicationJob(id: UUID?, key: UUID) async throws -> HikingPublicationJob {
-        let suffix = id?.uuidString.lowercased() ?? "by-key"
-        return try await send("route-publications/\(suffix)/", method: "GET", body: nil as PublicationEmpty?,
-                              authenticated: true, key: key.uuidString)
-    }
-
-    func activePublications(activity: UUID? = nil, cursor: String? = nil) async throws -> HikingPage<HikingPublicationJob> {
-        try await send("route-publications/", method: "GET",
-                       query: ["active": "1", "activity_id": activity?.uuidString, "cursor": cursor],
-                       body: nil as PublicationEmpty?, authenticated: true)
-    }
-
-    func cancelPublication(id: UUID?, key: UUID) async throws {
-        let suffix = id.map { "\($0.uuidString.lowercased())/cancel" } ?? "cancel-by-key"
-        let _: PublicationEmpty = try await send("route-publications/\(suffix)/", method: "POST", body: PublicationEmpty(),
-                                                   authenticated: true, key: key.uuidString, noContent: PublicationEmpty())
+    @concurrent static func prepare(_ text: String, input: HikingRoutePublicationInput) async throws -> Self {
+        let parsed = try HikingGPXDocument.parse(text)
+        let tracks = parsed.tracks.isEmpty ? parsed.routes : parsed.tracks
+        guard tracks.reduce(0, { $0 + $1.points.count }) <= 500_000 else { throw HikingGPXDocument.SourceError.tooManyPoints }
+        let source = PublicationPath(tracks.map { $0.points.map(\.coordinate) })
+        let start = input.trimStartM ?? 0, end = input.trimEndM ?? 0
+        let lines = source.cropped(start: start, end: end)
+        guard !lines.isEmpty, lines.count <= 1024 else { throw HikingGPXDocument.SourceError.noTrack }
+        var visible = [HikingGPXPoint]()
+        if input.includeGPXWaypoints == true {
+            guard parsed.markers.count <= 1000 else { throw HikingGPXDocument.SourceError.tooManyPoints }
+            let publicPath = PublicationPath(lines)
+            for marker in parsed.markers {
+                try Task.checkCancellation()
+                let distance = publicPath.distance(to: marker.coordinate)
+                if distance <= 150 && (start + end == 0 || distance <= source.distance(to: marker.coordinate) + 0.5) {
+                    visible.append(marker)
+                }
+            }
+        }
+        return .init(lines: lines, length: source.length - Double(start + end), markers: visible)
     }
 }

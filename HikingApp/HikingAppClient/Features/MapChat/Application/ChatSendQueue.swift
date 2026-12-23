@@ -1,4 +1,38 @@
 import Foundation
+import Observation
+
+/// Each attempt owns its meter. Late callbacks cannot update a replacement attempt.
+@MainActor @Observable final class ChatUploadMeter {
+    private let sizes: [Double]
+    private var sent: [Double]
+    private var finished: Set<Int> = []
+
+    init(bytes: [Int]) {
+        sizes = bytes.map { Double(max(1, $0)) }
+        sent = Array(repeating: 0, count: bytes.count)
+    }
+
+    func record(_ fraction: Double, at index: Int) {
+        guard sent.indices.contains(index), fraction.isFinite, !finished.contains(index) else { return }
+        let next = min(1, fraction) * sizes[index]
+        guard next > sent[index] else { return }
+        sent[index] = next
+    }
+
+    func complete(_ index: Int) {
+        guard sent.indices.contains(index) else { return }
+        sent[index] = sizes[index]
+        finished.insert(index)
+    }
+
+    func display(_ ordinal: Int?) -> ChatUploadDisplay {
+        if let ordinal, sizes.indices.contains(ordinal) {
+            return finished.contains(ordinal) ? .hidden : .transferring(sent[ordinal] / sizes[ordinal])
+        }
+        if finished.count == sizes.count { return .hidden }
+        return .transferring(sent.reduce(0, +) / sizes.reduce(0, +))
+    }
+}
 
 extension ChatRuntime {
     func send(_ body: ChatSend) async throws {
@@ -27,12 +61,18 @@ extension ChatRuntime {
         command.body = caption.isEmpty ? nil : caption
         command.kind = caption.isEmpty ? "image" : "image_text"
         draft.phase = .sending
+        let job = ChatJob(room: room.id, command: command, parts: [media], imageDraftID: draft.id,
+                          preview: draft.thumbnail)
+        let epoch = generation
+        if let preview = draft.preview {
+            stagePhotos(job.localMessage(in: room, date: Date().ISO8601Format()), previews: [preview])
+        }
         do {
-            try await queue(ChatJob(room: room.id, command: command, parts: [media], imageDraftID: draft.id,
-                                    preview: draft.thumbnail), room: room, bytes: bytes, epoch: generation)
+            try await queue(job, room: room, bytes: bytes, epoch: epoch)
             draft.cancel()
             if imageDrafts[room.id] === draft { imageDrafts[room.id] = nil }
         } catch {
+            discardStagedPhotos(job.id)
             draft.phase = .ready
             if imageDrafts[room.id] === draft, draft.record?.expires ?? .distantPast <= Date() {
                 removeImage(in: room.id)
@@ -94,11 +134,23 @@ extension ChatRuntime {
     }
 
     func retry(_ message: ChatMessage) async throws {
-        guard let id = message.clientMessageId, var job = try await store().jobs().first(where: { $0.id == id }),
-              job.room == activeRoom?.id, job.phase == "failed", workers[id] == nil else { throw ChatFailure.stale }
+        guard message.mine, let id = message.clientMessageId, message.roomId == activeRoom?.id,
+              retryingJobs.insert(id).inserted else { throw ChatFailure.stale }
+        defer { retryingJobs.remove(id) }
+        let epoch = generation
+        let database = try await store()
+        guard var job = try await database.jobs().first(where: { $0.id == id && $0.room == message.roomId }),
+              job.phase == "failed" else { throw ChatFailure.stale }
+        // The failed row can become visible just before its previous worker releases the lease.
+        await workers[id]?.value
+        guard generation == epoch, activeRoom?.id == job.room, workers[id] == nil,
+              !waitingJobs.contains(where: { $0.job.id == id }),
+              try await database.jobs().contains(where: { $0.id == id && $0.phase == "failed" }),
+              generation == epoch, activeRoom?.id == job.room else { throw ChatFailure.stale }
         job.attempts = 0
         job.phase = "sending"
-        try await store().update(job)
+        try await database.update(job)
+        guard generation == epoch else { return }
         schedule(job, recovering: true)
         if let room = activeRoom { try await publish(room) }
     }
@@ -134,7 +186,7 @@ extension ChatRuntime {
     private func finishCancellation(_ job: ChatJob, store: ChatStore) async throws {
         if let receipt = try await lookup(job) {
             var result = receipt
-            if ["published", "pending"].contains(receipt.state) {
+            if receipt.state == "published" {
                 result = try await api.delete("rooms/\(job.room)/messages/\(receipt.messageId)/")
             }
             try await store.settle(result, room: job.room)
@@ -196,11 +248,9 @@ extension ChatRuntime {
             guard let self else { return }
             defer {
                 if epoch == generation {
-                    receiptTimers.removeValue(forKey: job.id)?.cancel()
-                    receiptSignals.remove(job.id)
                     workers[job.id] = nil
                     workerRooms[job.id] = nil
-                    uploadProgress[job.id] = nil
+                    uploadMeters[job.id] = nil
                     sendingTextRooms.remove(job.room)
                     drainJobs()
                 }
@@ -233,7 +283,6 @@ extension ChatRuntime {
         var job = initial
         var checkReceipt = recovering
         let delays = [1, 2, 4, 8, 16, 30]
-        var polls = 0
         while generation == epoch && !Task.isCancelled {
             do {
                 let store = try await store()
@@ -270,41 +319,32 @@ extension ChatRuntime {
                 }
                 guard let receipt, receipt.clientMessageId == job.id, epoch == generation else { throw ChatFailure.protocolMismatch }
                 if !job.parts.isEmpty {
-                    ChatPhotoTiming.mark(receipt.state == "pending" ? "accepted" : "receipt", job.id, link: receipt.messageId)
+                    ChatPhotoTiming.mark("receipt", job.id, link: receipt.messageId)
                 }
                 if activeRoom?.id == job.room, let remaining = receipt.remaining {
                     activeRoom?.peer?.remaining = remaining
                     activeRoom?.peer?.canSend = remaining > 0
                 }
-                if receipt.state != "pending" {
-                    if !job.parts.isEmpty { ChatPhotoTiming.mark("settle", job.id, link: receipt.messageId) }
-                    if receipt.state == "rejected", job.imageDraftID != nil || !job.parts.isEmpty {
-                        job.phase = "rejected"
-                        job.acceptedId = nil
-                        try await store.update(job)
-                    } else {
-                        try await store.settle(receipt, room: job.room)
-                    }
-                    guard epoch == generation else { return }
-                    if receipt.state == "rejected" { lastError = receipt.reasonCode ?? ChatFailure.rejected.localizedDescription }
-                    if let room = activeRoom, room.id == job.room { try await publish(room) }
-                    if !job.parts.isEmpty { ChatPhotoTiming.mark("settled", job.id) }
-                    // Release the sending lane immediately. One inbox update suffices for a burst.
-                    if !waitingJobs.contains(where: { $0.job.room == job.room }) {
-                        Task { [weak self] in
-                            guard let self, self.generation == epoch else { return }
-                            try? await self.refreshThreads()
-                        }
-                    }
-                    return
+                guard receipt.state != "pending" else { throw ChatFailure.protocolMismatch }
+                if !job.parts.isEmpty { ChatPhotoTiming.mark("settle", job.id, link: receipt.messageId) }
+                if receipt.state == "rejected", job.imageDraftID != nil || !job.parts.isEmpty {
+                    job.phase = "rejected"
+                    try await store.update(job)
+                } else {
+                    try await store.settle(receipt, room: job.room)
                 }
-                job.acceptedId = receipt.messageId
-                job.phase = "pending"
-                try await store.update(job)
+                guard epoch == generation else { return }
+                if receipt.state == "rejected" { lastError = job.parts.isEmpty ? receipt.reasonCode ?? ChatFailure.rejected.localizedDescription : "图片未通过校验，请重新选择" }
                 if let room = activeRoom, room.id == job.room { try await publish(room) }
-                checkReceipt = true
-                try await waitForReceipt(job.id, seconds: delays[min(polls + 1, delays.count - 1)])
-                polls += 1
+                if !job.parts.isEmpty { ChatPhotoTiming.mark("settled", job.id) }
+                // Release the sending lane immediately. One inbox update suffices for a burst.
+                if !waitingJobs.contains(where: { $0.job.room == job.room }) {
+                    Task { [weak self] in
+                        guard let self, self.generation == epoch else { return }
+                        try? await self.refreshThreads()
+                    }
+                }
+                return
             } catch {
                 guard epoch == generation, !Task.isCancelled, !(error is CancellationError) else { return }
                 if imageOffline { return }
@@ -323,7 +363,7 @@ extension ChatRuntime {
                 }
                 if !transient || job.attempts > delays.count {
                     job.phase = "failed"
-                    lastError = error.localizedDescription
+                    if job.parts.isEmpty { lastError = error.localizedDescription }
                 }
                 try? await store().update(job)
                 if let room = activeRoom, room.id == job.room { try? await publish(room) }
@@ -345,27 +385,13 @@ extension ChatRoom {
 }
 
 extension ChatRuntime {
-    func wakeReceipt(_ id: String) {
-        guard workers[id] != nil else { return }
-        receiptSignals.insert(id)
-        receiptTimers[id]?.cancel()
-    }
-
-    private func waitForReceipt(_ id: String, seconds: Int) async throws {
-        if receiptSignals.remove(id) != nil { return }
-        let timer = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
-        receiptTimers[id] = timer
-        await withTaskCancellationHandler { await timer.value } onCancel: { timer.cancel() }
-        try Task.checkCancellation()
-        receiptTimers[id] = nil
-        receiptSignals.remove(id)
-    }
-
     private struct Uploaded: Sendable { let id: String; let generation: Int }
     private struct BatchBody: Encodable { let items: [ChatAllocateMediaBody] }
     private struct BatchGrant: Decodable { let items: [ChatMedia] }
 
     private func uploadParts(_ job: ChatJob, database: ChatStore, epoch: UUID) async throws -> [Uploaded] {
+        let meter = ChatUploadMeter(bytes: job.parts.map(\.bytes))
+        uploadMeters[job.id] = meter
         var fresh = [Int: ChatMedia]()
         var missing = [Int]()
         var parts = job.parts
@@ -391,17 +417,16 @@ extension ChatRuntime {
         let grants = fresh
         for i in stride(from: 0, to: job.parts.count, by: 2) {
             try Task.checkCancellation()
-            async let first = uploadPart(job, index: i, grant: grants[i], database: database, epoch: epoch)
+            async let first = uploadPart(job, meter: meter, index: i, grant: grants[i], database: database, epoch: epoch)
             if i + 1 < job.parts.count {
-                async let second = uploadPart(job, index: i + 1, grant: grants[i + 1], database: database, epoch: epoch)
+                async let second = uploadPart(job, meter: meter, index: i + 1, grant: grants[i + 1], database: database, epoch: epoch)
                 result += try await [first, second]
             } else { result.append(try await first) }
-            uploadProgress[job.id] = Double(result.count) / Double(job.parts.count)
         }
         return result
     }
 
-    private func uploadPart(_ job: ChatJob, index: Int, grant: ChatMedia?, database: ChatStore, epoch: UUID) async throws -> Uploaded {
+    private func uploadPart(_ job: ChatJob, meter: ChatUploadMeter, index: Int, grant: ChatMedia?, database: ChatStore, epoch: UUID) async throws -> Uploaded {
         var part = job.parts[index]
         let saved = try await database.transferState(job.id, ordinal: index)
         part.clientMediaId = saved.allocation
@@ -411,7 +436,13 @@ extension ChatRuntime {
             if let grant {
                 media = grant
             } else if let id = saved.id {
-                media = try await api.get("media/\(id)/")
+                // A lost PUT acknowledgement needs one reconciliation request. A
+                // confirmed part only needs its current generation and expiry.
+                if saved.ready {
+                    media = try await api.get("media/\(id)/")
+                } else {
+                    media = try await api.post("media/\(id)/renew/")
+                }
                 guard media.id == id else { throw ChatFailure.protocolMismatch }
             } else {
                 ChatPhotoTiming.mark("allocate", job.id, n: index)
@@ -430,11 +461,6 @@ extension ChatRuntime {
             try await database.progress(job.id, ordinal: index, mediaID: media.id, ready: false)
         }
         let id = media.id
-        // Only a lost PUT result needs reconciliation. A successful PUT goes straight
-        // to the single idempotent message intent, without a HEAD or media polling.
-        if media.state == "allocated", media.upload == nil, !saved.ready {
-            media = try await api.post("media/\(id)/renew/")
-        }
         _ = try media.verifiedExpiry(id: id)
         guard epoch == generation, let version = media.generation, version > 0 else { throw ChatFailure.stale }
         if media.state == "allocated", !saved.ready || media.upload != nil {
@@ -444,19 +470,16 @@ extension ChatRuntime {
             try Task.checkCancellation()
             guard epoch == generation else { throw CancellationError() }
             ChatPhotoTiming.mark("upload_begin", id, n: bytes.count)
-            try await uploadImage(upload, part, bytes) { [weak self] fraction in
-                Task { @MainActor in
-                    guard let self, self.generation == epoch, self.workers[job.id] != nil else { return }
-                    let progress = (Double(index - index % 2) + fraction) / Double(job.parts.count)
-                    self.uploadProgress[job.id] = max(self.uploadProgress[job.id] ?? 0, progress)
-                }
+            try await uploadImage(upload, part, bytes) { [weak meter] fraction in
+                Task { @MainActor in meter?.record(fraction, at: index) }
             }
             ChatPhotoTiming.mark("upload_done", id)
-        } else if !["allocated", "uploaded", "processing", "ready"].contains(media.state) {
+        } else if !["allocated", "ready"].contains(media.state) {
             throw ChatFailure.rejected
         }
         try Task.checkCancellation()
         try await database.progress(job.id, ordinal: index, mediaID: id, ready: true)
+        meter.complete(index)
         return Uploaded(id: id, generation: version)
     }
 }

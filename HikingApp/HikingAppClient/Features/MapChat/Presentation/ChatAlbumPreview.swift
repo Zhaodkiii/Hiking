@@ -266,6 +266,15 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
                 }
                 guard let self, !Task.isCancelled, current.id == item.id else { return }
                 image.image = result
+                if !item.edited, item.asset != nil,
+                   let frame = await result.byPreparingThumbnail(ofSize: CGSize(width: 480, height: 480)),
+                   !Task.isCancelled, current.id == item.id, !current.edited {
+                    current.senderThumbnail = frame
+                    if let i = session.index(item.id), !session.selected[i].edited {
+                        session.selected[i].senderThumbnail = frame
+                    }
+                }
+                guard !Task.isCancelled, current.id == item.id else { return }
                 progress.isHidden = true
                 transfer.isHidden = true
                 edit.isEnabled = check.isEnabled

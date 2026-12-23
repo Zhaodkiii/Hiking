@@ -126,7 +126,7 @@ class RevisionRequest(serializers.Serializer):
         return attrs
 
 
-class PendingWaypoint(serializers.Serializer):
+class SnapshotWaypoint(serializers.Serializer):
     waypoint_id = serializers.UUIDField()
     object_revision = revision_field(default=0)
     category = serializers.CharField(max_length=48)

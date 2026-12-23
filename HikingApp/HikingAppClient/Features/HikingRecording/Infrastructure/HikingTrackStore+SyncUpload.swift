@@ -16,10 +16,11 @@ extension HikingTrackStore {
     }
 
     func makeFrozenActivityUpload(
-        state: HikingActivitySyncState, activityID: UUID, directory: URL, track: URL, preparedTrack: Bool = false
+        state: HikingActivitySyncState, activityID: UUID, track: ActivityFrozenUpload.Track? = nil
     ) throws -> ActivityFrozenUpload {
         let id = state.recordID
         guard let record = try records(matching: id).first else { throw HikingOSSFileError.unavailable }
+        try requireFinishedRecord(id)
         let snapshotID = UUID()
         let cloud = try cachedCloudSnapshot(state: state, activityID: activityID)
         let timestamp = ISO8601DateFormatter()
@@ -78,31 +79,6 @@ extension HikingTrackStore {
         for index in attachments.indices {
             if let fileID = ready[attachments[index].id] { attachments[index].existingFileID = fileID }
         }
-        let uploadIDs = Set(attachments.filter { $0.existingFileID == nil }.map(\.id))
-        let sources: [ActivityFrozenUpload.Source] = try backupSources(
-            recordID: id, trackURL: track, includeTrack: state.trackFileID == nil && record.pointCount > 0, preparedTrack: preparedTrack, excluding: Set(ready.keys).union(photoMarkers)
-        ).filter { $0.purpose == "activity_track" || uploadIDs.contains($0.fileID) }.map { source in
-            // Photo bytes are already in the durable per-file queue. Freeze their
-            // descriptors only. The independently uploaded track owns its own file.
-            if source.purpose == "activity_photo" {
-                let size: Int
-                let digest: String
-                if let hash = transfers[source.fileID]?.sha256,
-                   let count = try source.url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                    size = count
-                    digest = hash
-                } else {
-                    (size, digest) = try HikingOSSFiles.digest(source.url)
-                }
-                return .init(id: source.fileID, mime: source.mimeType, purpose: source.purpose, sizeBytes: size, sha256: digest)
-            }
-            let destination = directory.appendingPathComponent(source.fileID.uuidString)
-            try FileManager.default.moveItem(at: source.url, to: destination)
-            let (size, digest) = try HikingOSSFiles.digest(destination)
-            return ActivityFrozenUpload.Source(
-                id: source.fileID, mime: source.mimeType, purpose: source.purpose, sizeBytes: size, sha256: digest
-            )
-        }
         let rating = review.map {
             HikingActivityReviewUpload(
                 rating: $0.rating, reasons: $0.reasons.sorted(), notes: $0.notes, difficulty: $0.difficulty,
@@ -132,7 +108,7 @@ extension HikingTrackStore {
         return ActivityFrozenUpload(
             activityID: activityID, localRevision: state.localRevision, baseRevision: state.serverRevision,
             shell: shell, body: revision,
-            sources: sources,
+            track: track,
             waypoints: waypoints.filter {
                 !retainedWaypoints.contains($0.waypoint_id) || $0.object_revision == 0
             },

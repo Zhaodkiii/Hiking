@@ -152,6 +152,8 @@ class RouteVersion(models.Model):
     elevation_profile = models.JSONField(default=list, blank=True)
     public_waypoints = models.JSONField(default=list, blank=True)
     public_photos = models.JSONField(default=list, blank=True)
+    source_activity = models.ForeignKey("hiking_records.HikingActivity", null=True, on_delete=models.SET_NULL, related_name="+")
+    source_trim = models.JSONField(default=list, blank=True)
     content_source = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
     demo = models.BooleanField(default=False)
     primary_destination = models.ForeignKey(Destination, null=True, on_delete=models.PROTECT, related_name="+")
@@ -190,29 +192,8 @@ class CatalogState(models.Model):
         db_table = "hiking_catalog_state"
 
 
-class UserRoutePreview(models.Model):
-    """An immutable, private publication draft awaiting explicit confirmation."""
-
-    uuid = models.UUIDField(default=uuid4, unique=True)
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    destination = models.ForeignKey(Destination, on_delete=models.PROTECT)
-    destination_revision = models.PositiveIntegerField()
-    route_uuid = models.UUIDField()
-    version_uuid = models.UUIDField(default=uuid4, unique=True)
-    expected_version_uuid = models.UUIDField(null=True)
-    source_revision = models.ForeignKey("hiking_records.HikingActivityRevision", null=True, on_delete=models.CASCADE)
-    payload = GeoJSONField(kind="route", nested=True)
-    expires_at = models.DateTimeField()
-    published_version = models.OneToOneField(RouteVersion, null=True, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = "hiking_user_route_preview"
-        indexes = [models.Index(fields=["owner", "expires_at"], name="hike_preview_owner_exp_idx")]
-
-
 class RouteVersionFile(models.Model):
-    """Server-generated files, authorized exclusively through their public version."""
+    """Immutable files, authorized exclusively through their public version."""
 
     uuid = models.UUIDField(unique=True)
     version = models.ForeignKey(RouteVersion, on_delete=models.PROTECT, related_name="offline_files")
@@ -220,7 +201,7 @@ class RouteVersionFile(models.Model):
     final_key = models.CharField(max_length=340)
     path = models.CharField(max_length=120)
     role = models.CharField(max_length=16)
-    size = models.PositiveIntegerField()
+    size = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
     required = models.BooleanField()
 
@@ -287,49 +268,6 @@ class TrackPlace(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["source", "destination"], name="one_place_per_track")]
-
-
-class RoutePublicationJob(models.Model):
-    """One accepted immutable preview. The task survives loss of the broker or HTTP response."""
-
-    uuid = models.UUIDField(default=uuid4, unique=True)
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    activity = models.ForeignKey("hiking_records.HikingActivity", on_delete=models.CASCADE)
-    preview = models.ForeignKey(UserRoutePreview, null=True, on_delete=models.CASCADE, related_name="publication_jobs")
-    snapshot = models.ForeignKey("hiking_records.PendingActivitySnapshot", null=True, on_delete=models.CASCADE)
-    confirmation = models.JSONField(default=dict)
-    scope_hash = models.CharField(max_length=64)
-    state = models.CharField(max_length=20, default="waiting_media")
-    seq = models.PositiveBigIntegerField(default=1)
-    attempts = models.PositiveIntegerField(default=0)
-    next_at = models.DateTimeField()
-    token = models.UUIDField(null=True)
-    progress = models.JSONField(default=dict)
-    result = models.JSONField(null=True)
-    error_code = models.CharField(max_length=64, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["state", "next_at"], name="hike_publish_due"),
-            models.Index(fields=["owner", "activity", "id"], name="hike_publish_activity"),
-        ]
-
-
-class RoutePublicationRequest(models.Model):
-    """Aliases for equivalent requests. A null job is a pre-emptive cancellation."""
-
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    key_digest = models.CharField(max_length=64)
-    preview_uuid = models.UUIDField(null=True)
-    job = models.ForeignKey(RoutePublicationJob, null=True, on_delete=models.CASCADE)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["owner", "key_digest"], name="hike_unique_publication_key"),
-        ]
 
 
 class HikingProfile(models.Model):
@@ -435,26 +373,3 @@ class CatalogRefreshRequest(models.Model):
     state = models.CharField(max_length=12, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True)
-
-
-class RouteFileOperation(models.Model):
-    """Persistent command; large input is always a private object, never broker payload."""
-    uuid = models.UUIDField(default=uuid4, unique=True)
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    kind = models.CharField(max_length=12)
-    digest = models.CharField(max_length=64)
-    request_hash = models.CharField(max_length=64)
-    request_data = models.JSONField()
-    preview = models.ForeignKey(UserRoutePreview, null=True, on_delete=models.CASCADE)
-    state = models.CharField(max_length=12, default="pending")
-    token = models.UUIDField(null=True)
-    attempts = models.PositiveIntegerField(default=0)
-    next_at = models.DateTimeField()
-    error_code = models.CharField(max_length=64, blank=True)
-    error_status = models.PositiveSmallIntegerField(null=True)
-    error_details = models.JSONField(null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["owner", "kind", "digest"], name="hike_file_operation_once")]
-        indexes = [models.Index(fields=["state", "next_at"], name="hike_file_operation_due")]

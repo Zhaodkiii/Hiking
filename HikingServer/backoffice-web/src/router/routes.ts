@@ -18,7 +18,6 @@ export const constantRoutes: RouteRecordRaw[] = [
 
       { path: '/routes', component: () => import('../features/hiking/RoutesView.vue'), meta: { title: '线路管理', permissions: ['hiking:destinations:view'] } },
       { path: '/routes/new', component: () => import('../features/hiking/RouteDetail.vue'), meta: { title: '发布运营线路', permissions: ['hiking:routes:publish'], activeMenu: '/routes' } },
-      { path: '/routes/publication-jobs', component: () => import('../features/hiking/SyncView.vue'), meta: { title: '线路发布任务', permissions: ['hiking:sync:diagnose'], activeMenu: '/routes' } },
       { path: '/cache-events', component: () => import('../features/hiking/CacheOperations.vue'), meta: { title: '公开资源刷新', superAdminOnly: true } },
       { path: '/hiking-sync', component: () => import('../features/hiking/SyncView.vue'), meta: { title: '徒步记录与同步', permissions: ['hiking:sync:diagnose'] } },
       { path: '/outings', component: () => import('../features/hiking/OutingsView.vue'), meta: { title: '同行管理', permissions: ['hiking:outings:view'] } },

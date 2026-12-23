@@ -17,7 +17,6 @@ struct HikingRoutePublicationView: View {
   @Environment(\.destinationAPI) private var api
   @State private var draft = HikingRoutePublicationDraft()
   @State private var loadedAccount: Int64?
-  @State private var activity: HikingCloudActivityRevision?
   @State private var local: HikingLocalPublication?
   @State private var unlocated: [HikingPublicationPhotoChoice] = []
   @State private var confirmPhotos = false
@@ -213,7 +212,7 @@ struct HikingRoutePublicationView: View {
       }
     }
     .fileImporter(
-      isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml]
+      isPresented: $importing, allowedContentTypes: ["gpx", "kml", "kmz"].compactMap { UTType(filenameExtension: $0) }
     ) { result in
       if case .success = result {
         Task {
@@ -503,7 +502,7 @@ struct HikingRoutePublicationView: View {
     }
     guard validInput, let id = draft.input.destinationId else { return }
     if let local {
-      let photos = local.unlocatedPhotos(for: draft.input, activity: activity)
+      let photos = local.unlocatedPhotos(for: draft.input)
       if !photos.isEmpty && photos.map({ $0.id.uuidString.lowercased() }).sorted() != draft.input.confirmedUnlocatedPhotoIds {
         unlocated = photos
         return
@@ -512,20 +511,15 @@ struct HikingRoutePublicationView: View {
     let snapshot = draft.input
     do {
       let value: HikingRoutePublicationPreview
-      if let local, activity == nil {
+      if let local {
         value = try local.preview(snapshot)
       } else {
-        do {
-          value = try await api.publicationPreview(
-            input: snapshot, destinationID: id, activity: activity, published: draft.published, replacing:draft.lastPreviewID)
-        } catch is URLError where local != nil {
-          guard let local else { return }
-          value = try local.preview(snapshot)
-        }
+        value = try await api.publicationPreview(input: snapshot, destinationID: id,
+            published: draft.published, replacing: draft.lastPreviewID)
       }
       guard active(account), snapshot == draft.input else { return }
       preview = value
-      if value.sourceRevision != nil || initialSource.record == nil { draft.lastPreviewID = value.id }
+      if initialSource.record == nil { draft.lastPreviewID = value.id }
       try files?.write(draft)
       readyInput = snapshot
       matches = []
@@ -623,7 +617,7 @@ struct HikingRoutePublicationView: View {
     case .activity: return sourceError == nil && local != nil && path.length > 0
     case .gpx:
       return input.gpx != nil && sourceLines.contains { $0.count >= 2 }
-        && (input.includeGPXWaypoints == false || sourceMarkers.count <= 100)
+        && (input.includeGPXWaypoints == false || sourceMarkers.count <= 1000)
     }
   }
 
@@ -631,7 +625,6 @@ struct HikingRoutePublicationView: View {
     guard let api, let account = api.accountID else {
       loadedAccount = nil
       draft = .init()
-      activity = nil
       sourceLines = []
       sourceMarkers = []
       preview = nil
@@ -648,7 +641,6 @@ struct HikingRoutePublicationView: View {
       return
     }
     draft = .init()
-    activity = nil
     sourceLines = []
     sourceMarkers = []
     preview = nil
@@ -711,14 +703,13 @@ struct HikingRoutePublicationView: View {
   }
 
   private func loadActivity() async {
-    guard let api, let account = api.accountID,
+    guard api?.accountID != nil,
           case .activity(let record, let session, _) = initialSource,
-          let id = UUID(uuidString: record.id), let cloud, !isLoadingSource else { return }
+          let cloud, !isLoadingSource else { return }
     isLoadingSource = true
     defer { isLoadingSource = false }
     unlocated = []
     draft.input.confirmedUnlocatedPhotoIds = nil
-    activity = nil
     local = nil
     path = PublicationPath([])
     preview = nil
@@ -741,10 +732,6 @@ struct HikingRoutePublicationView: View {
       if state?.hasConflict == true || state?.deleted == true {
         sourceError = "活动在其他设备上有更新，请先核对同步冲突。"
       }
-      guard let state, !state.isPending, !state.hasConflict, state.serverRevision > 0 else { return }
-      let revision = try await api.publicationActivity(id, revision: Int64(state.serverRevision))
-      guard active(account), revision.status == "finished", revision.trackFileID != nil else { return }
-      activity = revision
     } catch {
       if local == nil { sourceError = "无法读取活动轨迹或照片，请检查本机记录。" }
     }
@@ -771,10 +758,6 @@ struct HikingRoutePublicationView: View {
             let store = session.store,
             HikingLocalPublication.digest(try store.segments(for: record.id)) == HikingLocalPublication.digest(sourceLines)
       else { throw DestinationAPIError.http(409, "ROUTE_SOURCE_CHANGED") }
-      if let confirmed = preview.sourceRevision,
-         state.isPending || confirmed != Int64(state.serverRevision) {
-        throw DestinationAPIError.http(409, "ROUTE_SOURCE_CHANGED")
-      }
       let frozen = try store.frozenActivityUpload(ownerID: account, activityID: local.source)
       let target = HikingPublicationIntent.targetRevision(server: state.serverRevision, local: state.localRevision,
                                                           acknowledged: state.ackedRevision, frozen: frozen?.localRevision)
@@ -783,13 +766,12 @@ struct HikingRoutePublicationView: View {
       }
       let intent = HikingPublicationIntent(
         account: account, activityID: local.source, key: UUID(), title: preview.title,
-        phase: preview.sourceRevision == nil ? .waitingSync : .prepared,
+        phase: state.isPending ? .waitingSync : .prepared,
         input: draft.input, previous: draft.published, localRevision: state.localRevision,
         sourceRevision: target,
         trackHash: HikingLocalPublication.digest(sourceLines),
         scope: HikingPublicationScope(preview),
-        previewID: preview.sourceRevision == nil ? nil : preview.id,
-        approvedPhotoHashes: hashes, approvedPreviewHash: preview.scopeHash)
+        approvedPhotoHashes: hashes)
       try files.write(draft)
       try queue.enqueue(intent, api: api, cloud: cloud, session: session)
       if presentedAsSheet { dismiss() }
@@ -844,7 +826,7 @@ struct HikingRoutePublicationView: View {
     if let pending = draft.submission {
       submission = pending
     } else if let previewID, canPublish, preview?.id == previewID {
-      submission = .init(previewID: previewID, key: UUID())
+      submission = .init(previewID: previewID, key: previewID)
     } else {
       return
     }
@@ -913,8 +895,6 @@ struct HikingRoutePublicationView: View {
       "活动的云端版本有变化，请按最新版本重新预览。"
     case DestinationAPIError.http(409, "ROUTE_DESTINATION_CHANGED"):
       "目的地有变化，请重新选择地点并生成预览。"
-    case DestinationAPIError.http(410, "ROUTE_PREVIEW_EXPIRED"):
-      "预览已过期，请重新生成预览。"
     case DestinationAPIError.http(422, "ACTIVITY_CONTENT_LIMIT"):
       "单次活动最多可发布 1000 个标记点和 1000 张照片，完整记录已保留在本机。"
     case DestinationAPIError.http(422, "INVALID_ROUTE_WAYPOINT"):
@@ -925,7 +905,7 @@ struct HikingRoutePublicationView: View {
     case DestinationAPIError.http(422, "TRIM_REMOVES_ROUTE"):
       "裁剪后没有剩余轨迹，请减少移除的米数。"
     case DestinationAPIError.http(422, "GPX_TOO_MANY_WAYPOINTS"):
-      "一条线路最多可公开 100 个航点。请精简 GPX 文件，或关闭「公开 GPX 航点」后重新预览。"
+      "一条线路最多可公开 1000 个航点。请精简 GPX 文件，或关闭「公开 GPX 航点」后重新预览。"
     case DestinationAPIError.http(403, _): "没有权限公开这条线路，请核对账号。"
     case DestinationAPIError.http(422, _): "线路信息不完整，请核对轨迹、地点和照片。"
     case DestinationAPIError.http: "暂时无法准备线路，已保留草稿，请稍后重试。"

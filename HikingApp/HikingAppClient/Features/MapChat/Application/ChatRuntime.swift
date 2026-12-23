@@ -88,6 +88,42 @@ final class ChatRuntime {
         guard !stagingRows.isEmpty else { return messages }
         return Array((messages + stagingRows).suffix(limit))
     }
+    func stagePhotos(_ row: ChatMessage, previews: [UIImage?], cancel: (() -> Void)? = nil) {
+        guard row.roomId == activeRoom?.id, row.mine, row.publishSeq == "0",
+              let client = row.clientMessageId, client == row.id, let items = row.attachments,
+              items.count == previews.count, !transcript.contains(where: { $0.liveKey == row.liveKey }) else { return }
+        for (photo, frame) in zip(items, previews) {
+            if let frame { imagePreviews[photo.localPreviewKey(client)] = frame }
+        }
+        cancelPreparation[client] = cancel
+        stagingRows.append(row)
+    }
+
+    func stageThumbnail(_ frame: UIImage, client: String, index: Int) {
+        guard let row = stagingRows.first(where: { $0.id == client }), row.roomId == activeRoom?.id,
+              let items = row.attachments, items.indices.contains(index) else { return }
+        imagePreviews[items[index].localPreviewKey(client)] = frame
+    }
+
+    func discardStagedPhotos(_ id: String) {
+        cancelPreparation[id] = nil
+        guard let row = stagingRows.first(where: { $0.id == id && $0.media != nil }) else { return }
+        stagingRows.removeAll { $0.id == id }
+        for item in row.attachments ?? [] { imagePreviews[item.localPreviewKey(id)] = nil }
+    }
+
+    func photoUploadDisplay(_ message: ChatMessage, client: String, ordinal: Int?) -> ChatUploadDisplay {
+        guard message.mine, message.clientMessageId == client, message.publishSeq == "0",
+              message.roomId == activeRoom?.id else { return .hidden }
+        switch pending[client] {
+        case "failed": return .failed
+        case "pending", "cancel_requested", "rejected": return .hidden
+        default: break
+        }
+        if imageOffline { return .offline }
+        return uploadMeters[client]?.display(ordinal) ?? .transferring(0)
+    }
+
     private var acknowledgedRead: Int64 = 0
     private var historyUnreadID: String?
 
@@ -140,7 +176,9 @@ final class ChatRuntime {
     @ObservationIgnored var uploadImage: ChatImageUpload = ChatMediaTransfer.put(_:media:bytes:progress:)
     @ObservationIgnored let imageMonitor = NWPathMonitor()
     var lastError: String?
-    var uploadProgress: [String: Double] = [:]
+    var uploadMeters: [String: ChatUploadMeter] = [:]
+    @ObservationIgnored var retryingJobs = Set<String>()
+    @ObservationIgnored var cancelPreparation: [String: () -> Void] = [:]
     private var drafts: [String: String] = [:]
 
     @ObservationIgnored private var database: ChatStore?
@@ -250,8 +288,6 @@ final class ChatRuntime {
     @ObservationIgnored private var needsPull = false
     @ObservationIgnored private var socket: ChatSocket?
     @ObservationIgnored private var maintenance: Task<Void, Never>?
-    @ObservationIgnored var receiptTimers: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored var receiptSignals = Set<String>()
     @ObservationIgnored var workers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var workerRooms: [String: String] = [:]
     @ObservationIgnored var waitingJobs: [(job: ChatJob, recovering: Bool)] = []
@@ -460,9 +496,6 @@ final class ChatRuntime {
         socket = nil
         connected = false
         workers.values.forEach { $0.cancel() }
-        receiptTimers.values.forEach { $0.cancel() }
-        receiptTimers.removeAll()
-        receiptSignals.removeAll()
         workers = [:]
         workerRooms = [:]
         waitingJobs.removeAll()
@@ -484,7 +517,8 @@ final class ChatRuntime {
         flushingReads = false
         moreReads = false
         drafts = [:]
-        uploadProgress = [:]
+        uploadMeters.removeAll()
+        retryingJobs.removeAll()
         badge = 0
         if logout {
             avatarRetry?.cancel()
@@ -731,6 +765,8 @@ final class ChatRuntime {
         mentionTarget = nil
         activeRoom = nil
         messages = []
+        for cancel in cancelPreparation.values { cancel() }
+        cancelPreparation.removeAll()
         stagingRows.removeAll()
         timelineClockOffset = 0
         acknowledgedRead = 0
@@ -856,7 +892,9 @@ final class ChatRuntime {
         if messages != snapshot.messages { messages = snapshot.messages }
         if pending != snapshot.pending { pending = snapshot.pending }
         imagePreviews = imagePreviews.filter {
-            snapshot.pending[String($0.key.prefix(36))] != nil || snapshot.senderHandoffs.contains($0.key)
+            let id = String($0.key.prefix(36))
+            return snapshot.pending[id] != nil || snapshot.senderHandoffs.contains($0.key) ||
+                stagingRows.contains(where: { $0.id == id })
         }
         for (id, bytes) in snapshot.previews where imagePreviews[id] == nil { imagePreviews[id] = UIImage(data: bytes) }
         after = snapshot.after
@@ -1196,7 +1234,6 @@ final class ChatRuntime {
         case "subscribed", "room.event", "pong":
             if let event = frame.event, event.kind == "message.published", event.message?.attachments?.isEmpty == false {
                 ChatPhotoTiming.mark("socket_received", event.subjectId)
-                if let id = event.message?.clientMessageId, event.message?.mine == true { wakeReceipt(id.lowercased()) }
             }
             guard let room, frame.roomId == room.id else { return }
             if let revision = frame.visibilityRevision, revision != room.visibilityRevision { await resync(room) }
@@ -1209,9 +1246,7 @@ final class ChatRuntime {
             updateRevision += 1
             try? await refreshThreads()
         case "receipt.changed":
-            if let id = frame.clientMessageId?.lowercased(), workers[id] != nil {
-                wakeReceipt(id)
-            } else { await resumeJobs() }
+            if let id = frame.clientMessageId?.lowercased(), workers[id] == nil { await resumeJobs() }
         case "access.revoked", "permission.changed", "room.closed":
             if let id = frame.roomId ?? room?.id { await invalidate(id) }
             try? await refreshThreads()

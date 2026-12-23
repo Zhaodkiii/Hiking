@@ -221,6 +221,7 @@ final class ChatAlbumPreparation {
 
     @discardableResult
     func start(_ picker: ChatAlbumController, room: ChatRoom, epoch: UUID,
+               runtime: ChatRuntime? = nil, metadata: ChatSend? = nil,
                validate: @escaping () -> Bool,
                submit: @escaping ([Data], String, Bool, Bool, [String]) async throws -> Void) -> Bool {
         guard task == nil, !picker.handedOff, !picker.appending, !picker.stopped, validate(),
@@ -230,6 +231,51 @@ final class ChatAlbumPreparation {
         session.selected = picker.session.selected
         session.original = picker.session.original
         session.grouped = picker.session.grouped
+        let client = metadata?.clientMessageId.lowercased()
+        var requests: [PHImageRequestID] = []
+        if let runtime, let metadata, let client {
+            let items = session.selected
+            let caption = session.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind = items.count > 1 ? "album" : (caption.isEmpty ? "image" : "image_text")
+            let date = Date().ISO8601Format()
+            var row = ChatMessage(id: client, roomId: room.id, version: 0, publishSeq: "0",
+                                  mine: true, clientMessageId: client, kind: kind, schemaVersion: 1,
+                                  body: caption.isEmpty ? nil : caption, identity: metadata.presenceSnapshot?.identity,
+                                  submittedAt: date, publishedAt: date, expiresAt: Date.distantFuture.ISO8601Format())
+            if items.count > 1 {
+                row.presentation = session.grouped ? (items.count == 4 ? "grid" : "stack") : "rows"
+            }
+            if let target = metadata.replyToId {
+                let original = runtime.messages.first { $0.id == target }
+                row.replyTo = ChatReply(id: target, available: original != nil, excerpt: original?.body.map { String($0.prefix(64)) })
+            }
+            row.topic = room.places?.first(where: { $0.id == metadata.topicPlaceId }).map { ChatTopic(id: $0.id, name: $0.name) }
+            row.attachments = items.enumerated().map { i, item in
+                let size = item.rendered?.size
+                return ChatAttachment(id: client + "/" + String(i), source: item.asset == nil ? "camera" : "album",
+                                      width: size.map { max(1, Int($0.width)) } ?? item.asset?.pixelWidth ?? 1,
+                                      height: size.map { max(1, Int($0.height)) } ?? item.asset?.pixelHeight ?? 1,
+                                      ordinal: i)
+            }
+            let frames = items.map { $0.rendered ?? $0.senderThumbnail }
+            runtime.stagePhotos(row, previews: frames) { [weak self] in self?.cancel() }
+            // Offscreen restored selections may not have a grid cell. Never block on iCloud here.
+            for (i, item) in items.enumerated() where frames[i] == nil && !item.edited {
+                guard let asset = item.asset else { continue }
+                let options = PHImageRequestOptions()
+                options.deliveryMode = .fastFormat
+                options.isNetworkAccessAllowed = false
+                requests.append(PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 480, height: 480),
+                    contentMode: .aspectFit, options: options) { [weak runtime] image, _ in
+                    guard let image else { return }
+                    Task { @MainActor in
+                        guard let runtime, runtime.generation == epoch, runtime.activeRoom?.id == room.id,
+                              runtime.imagePreviews[i == 0 ? client : client + "/" + String(i)] == nil else { return }
+                        runtime.stageThumbnail(image, client: client, index: i)
+                    }
+                })
+            }
+        }
         picker.restoreWork?.cancel()
         picker.saveSelectionOnBackground()
         ChatPhotoTiming.mark("snapshot_wait", picker.config.timingID)
@@ -249,6 +295,8 @@ final class ChatAlbumPreparation {
         }
         task = Task { [self] in
             defer {
+                for id in requests { PHImageManager.default().cancelImageRequest(id) }
+                if let client { runtime?.discardStagedPhotos(client) }
                 if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
                 committing = false
                 task = nil
@@ -274,6 +322,10 @@ final class ChatAlbumPreparation {
                     ChatPhotoTiming.mark("encode_begin", picker.config.timingID, n: i)
                     payload.append(try await ChatAlbumMedia.encode(image, original: session.original))
                     ChatPhotoTiming.mark("encode_done", picker.config.timingID, n: payload.last?.count ?? 0)
+                    if let runtime, let client, let encoded = payload.last,
+                       let thumb = await HikingImageDecoder.shared.image(encoded, pixels: 480), validate() {
+                        runtime.stageThumbnail(thumb, client: client, index: i)
+                    }
                     progress = Double(i + 1) / Double(count)
                 }
                 try Task.checkCancellation()
@@ -283,6 +335,7 @@ final class ChatAlbumPreparation {
                 }
                 guard validate() else { throw ChatFailure.stale }
                 committing = true
+                if let client { runtime?.cancelPreparation[client] = nil }
                 label = "正在保存待发照片"
                 try await submit(payload, session.caption, session.original, session.grouped,
                                  session.selected.map { $0.asset == nil ? "camera" : "album" })

@@ -31,8 +31,6 @@ final class HikingActivityCloudSync: ObservableObject {
     var resumePublication: (() async -> Void)?
     private var restorer: HikingCloudRestore?
     private var task: Task<Void, Never>?
-    private var commitCheck: Task<Void, Never>?
-    private var commitCheckAttempt = 0
     private var retryTimer: Task<Void, Never>?
     private var restoreRetry: Task<Void, Never>?
     private var restoreRetryAttempt = 0
@@ -91,10 +89,6 @@ final class HikingActivityCloudSync: ObservableObject {
             sourceAccount: context.sourceAccount
         )
         self.uploader = uploader
-        uploader.awaitingCommit = { [weak self, weak uploader] in
-            guard let self, self.uploader === uploader else { return }
-            self.scheduleCommitCheck()
-        }
         uploader.activityChanged = { [weak self, weak uploader] active in
             guard let self, self.uploader === uploader else { return }
             self.uploading = active
@@ -201,12 +195,6 @@ final class HikingActivityCloudSync: ObservableObject {
                      failed: items.filter(\.blocked).count, waitingForNetwork: waitingForPhotoNetwork)
     }
 
-    func pendingSnapshot(for record: HikingSavedRecord) -> HikingPendingSnapshotInfo? {
-        guard let state = activityState(for: record), !state.deleted, !state.hasConflict,
-              let store = recording?.store else { return nil }
-        return try? store.confirmedPublicationSnapshot(state: state)
-    }
-
     func activityState(for record: HikingSavedRecord) -> HikingActivitySyncState? {
         try? uploader?.status(recordID: record.id)
     }
@@ -223,21 +211,6 @@ final class HikingActivityCloudSync: ObservableObject {
         guard isEnabled, !isWorking else { return }
         selectedRetry = id
         requestSync(ignoreBackoff: false)
-    }
-
-    /// A final PUT can race the server worker. Keep checking while the
-    /// authorized snapshot is pending, even after a long worker outage.
-    private func scheduleCommitCheck() {
-        guard commitCheck == nil else { return }
-        let seconds = [2, 5, 15, 30][commitCheckAttempt]
-        commitCheckAttempt = min(commitCheckAttempt + 1, 3)
-        let run = generation
-        commitCheck = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            guard let self, self.generation == run else { return }
-            self.commitCheck = nil
-            self.wake()
-        }
     }
 
     /// Retry transient metadata and track failures independently of photo PUTs.
@@ -262,7 +235,6 @@ final class HikingActivityCloudSync: ObservableObject {
         updatePendingCount()
         objectWillChange.send()
         guard let host = accountID, let uploader, let restorer, let store = recording?.store else { return }
-        if ignoreBackoff { commitCheckAttempt = 0 }
         photoUploader?.drain(ignoreBackoff: ignoreBackoff)
         guard photoUploader?.offline == false,
               isEnabled || (try? store.publicationSyncIDs(owner: host).isEmpty) == false else { return }
@@ -376,9 +348,6 @@ final class HikingActivityCloudSync: ObservableObject {
         generation = UUID()
         retryTimer?.cancel()
         retryTimer = nil
-        commitCheck?.cancel()
-        commitCheck = nil
-        commitCheckAttempt = 0
         task?.cancel()
         task = nil
         isWorking = false

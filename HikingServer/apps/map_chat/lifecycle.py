@@ -170,7 +170,7 @@ def deactivate_account(user):
         for message in items.select_for_update().filter(room=room):
             remove(message, state="withdrawn")
             total += 1
-    Media.objects.filter(owner=user, message=None).update(state="cancelled", phase="purge", expires_at=now())
+    Media.objects.filter(owner=user, message=None).update(state="cancelled", expires_at=now())
     Author.objects.filter(user=user).update(user=None, disabled_at=now())
     from .models import MessageFlag, ScheduledMessage, PrivateChange, CardProgress, CardReminder
     for model in (MessageFlag, ScheduledMessage, PrivateChange, CardProgress, CardReminder):

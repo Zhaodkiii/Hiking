@@ -11,7 +11,6 @@ struct HikingActivitySyncState {
     let trackFileID: UUID?
     let deleted: Bool
     let origin: String
-    let shellKey: UUID
     let lastError: String?
     let nextAttempt: Date?
 
@@ -49,7 +48,7 @@ extension HikingTrackStore {
                 local_revision INTEGER NOT NULL DEFAULT 0, acked_revision INTEGER NOT NULL DEFAULT 0,
                 server_revision INTEGER NOT NULL DEFAULT 0, object_revisions TEXT NOT NULL DEFAULT '{}',
                 track_file_id TEXT, deleted INTEGER NOT NULL DEFAULT 0,
-                origin TEXT NOT NULL DEFAULT 'local', shell_key TEXT NOT NULL DEFAULT '',
+                origin TEXT NOT NULL DEFAULT 'local',
                 last_error TEXT, next_attempt REAL
             )
             """)
@@ -230,14 +229,6 @@ extension HikingTrackStore {
         return result
     }
 
-    func ensureActivityShellKey(_ state: HikingActivitySyncState) throws -> UUID {
-        if state.shellKey != Self.emptyShellKey { return state.shellKey }
-        let key = UUID()
-        try execute("UPDATE hike_sync_activity SET shell_key=? WHERE hike_id=? AND owner_id=? AND shell_key=''",
-                    [.text(key.uuidString), .text(state.recordID), .text(String(state.ownerID))])
-        return try syncActivityState(recordID: state.recordID)?.shellKey ?? key
-    }
-
     func acknowledgeActivitySync(
         _ state: HikingActivitySyncState, revision: Int, serverRevision: Int,
         objectRevisions: [String: Int], trackFileID: UUID?
@@ -266,10 +257,9 @@ extension HikingTrackStore {
                   .number(Double(state.ackedRevision)), .number(Double(state.serverRevision))])
     }
 
-    private static let emptyShellKey = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     private static let syncStateColumns = """
         SELECT hike_id,owner_id,local_revision,acked_revision,server_revision,object_revisions,
-            track_file_id,deleted,origin,shell_key,last_error,next_attempt FROM hike_sync_activity
+            track_file_id,deleted,origin,last_error,next_attempt FROM hike_sync_activity
         """
 
     private static func decodeSyncState(_ row: OpaquePointer) throws -> HikingActivitySyncState {
@@ -283,9 +273,8 @@ extension HikingTrackStore {
             objectRevisions: try JSONDecoder().decode([String: Int].self, from: Data(text(row, 5).utf8)),
             trackFileID: optional(6).flatMap(UUID.init(uuidString:)),
             deleted: sqlite3_column_int(row, 7) != 0, origin: text(row, 8),
-            shellKey: UUID(uuidString: text(row, 9)) ?? emptyShellKey,
-            lastError: optional(10),
-            nextAttempt: sqlite3_column_type(row, 11) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 11))
+            lastError: optional(9),
+            nextAttempt: sqlite3_column_type(row, 10) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 10))
         )
     }
 }

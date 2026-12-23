@@ -36,13 +36,16 @@ nonisolated struct HikingPublicationGPX: Sendable {
     let markers: [HikingGPXPoint]
 
     @concurrent static func read(_ url: URL) async throws -> Self {
-        let data = try HikingGPXDocument.readBytes(url)
-        guard let text = String(data: data, encoding: .utf8) else { throw SourceError.invalid }
-        return try await restore(text)
+        let imported = try await HikingGPXFiles.imported(url)
+        guard let text = String(data: imported.bytes, encoding: .utf8) else { throw SourceError.invalid }
+        return try make(text, parsed: imported.document)
     }
 
     @concurrent static func restore(_ text: String) async throws -> Self {
-        let parsed = try HikingGPXDocument.parse(text)
+        try make(text, parsed: HikingGPXDocument.parse(text))
+    }
+
+    private static func make(_ text: String, parsed: HikingGPXDocument) throws -> Self {
         let lines = parsed.tracks.isEmpty ? parsed.routes : parsed.tracks
         guard lines.contains(where: { $0.points.count >= 2 }) else { throw SourceError.noTrack }
         guard lines.reduce(0, { $0 + $1.points.count }) <= 500_000 else { throw SourceError.tooManyPoints }

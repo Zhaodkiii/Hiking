@@ -246,7 +246,7 @@ def remove(message, state="withdrawn"):
     for model in (PresenceSnapshot, MessageLocation, TeamPin, Reaction):
         model.objects.filter(message=message).delete()
     Media.objects.filter(message=message).exclude(state="rejected").update(
-        state="cancelled", phase="purge", generation=F("generation") + 1, expires_at=now()
+        state="cancelled", generation=F("generation") + 1, expires_at=now()
     )
     if state != "expired" and (message.extension or {}).get("outing"):
         from hiking_plans.models import OutingInvite
@@ -357,7 +357,6 @@ def _sender_preview(media, message, user):
         or media.owner_id != user.pk
         or media.room_id != message.room_id
         or media.state != "ready"
-        or media.phase != "ready"
         or media.mime != "image/jpeg"
         or not media.upload_md5
         or not media.source_key.startswith("hiking/im/master/")
@@ -507,10 +506,6 @@ def receipt(message, user):
         version=message.version,
         submitted_at=message.submitted_at,
     )
-    if message.state == "pending":
-        result["phase"] = (
-            Media.objects.filter(message=message).values_list("phase", flat=True).first() or "processing"
-        )
     if message.publish_seq:
         result.update(publish_seq=str(message.publish_seq), published_at=message.published_at)
     if message.reason_code:
@@ -580,7 +575,7 @@ def send(request, body, room):
         ).first()
         if not topic:
             fail("PLACE_NOT_FOUND", 404)
-    # Lock the same row as DELETE/complete before creating any message or
+    # Lock the same row as DELETE/renew before creating any message or
     # reserving a stranger quota. Legitimate retries returned the receipt above.
     items = []
     if "media_ids" in body:
@@ -608,17 +603,12 @@ def send(request, body, room):
                 fail("MEDIA_EXPIRED", 410, ordinal=ordinal)
             if generations and m.generation != generations[ordinal]:
                 fail("STALE_GENERATION", 409)
-            if generations and m.state in ("allocated", "uploaded", "processing"):
-                m.ordinal = ordinal
-                items.append(m)
-                continue
+            # The PUT signature pins a unique owner key, digest, length and private ACL.
+            # Normal publication trusts the client PUT result; only recovery uses HEAD.
+            if generations and m.state == "allocated":
+                m.state = "ready"
             if m.state != "ready" or not m.source_key:
-                fail(
-                    "MEDIA_NOT_READY",
-                    409,
-                    ordinal=ordinal,
-                    retryable=m.state in ("allocated", "uploaded", "processing"),
-                )
+                fail("MEDIA_NOT_READY", 409, ordinal=ordinal)
             m.ordinal = ordinal
             items.append(m)
     if "resource" in body:
@@ -655,24 +645,13 @@ def send(request, body, room):
     attach(message, body)
     if room.pair_id:
         reserve(message)
-    if any(item.state != "ready" for item in items):
-        from .media import enqueue
-        for item in items:
-            item.message = message
-            if item.state == "allocated":
-                item.state = item.phase = "uploaded"
-            item.save()
-            if item.state == "uploaded":
-                enqueue(item)
-        photo_mark("intent", message.client_message_id, link=message.uuid)
-        return receipt(message, user), 202
     publish(message)
     if items:
         photo_mark("published", message.client_message_id, link=message.uuid)
         for item in items:
             item.message = message
             item.expires_at = message.expires_at
-        Media.objects.bulk_update(items, ["message", "ordinal", "expires_at"])
+        Media.objects.bulk_update(items, ["state", "message", "ordinal", "expires_at"])
     result = receipt(message, user)
     if items:
         photo_mark("receipt_built", message.client_message_id)

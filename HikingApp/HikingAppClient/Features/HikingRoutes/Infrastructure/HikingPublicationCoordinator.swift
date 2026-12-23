@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Combine
 
@@ -51,8 +52,6 @@ final class HikingPublicationCoordinator: ObservableObject {
     private var worker: Task<Void, Never>?
     private var generation = UUID()
     private var processing: Set<UUID> = []
-    private var observed: Set<UUID> = []
-    private var polls: [UUID: Int] = [:]
     private var attempts: [UUID: Int] = [:]
     private var due: [UUID: Date] = [:]
 
@@ -66,7 +65,6 @@ final class HikingPublicationCoordinator: ObservableObject {
         worker?.cancel()
         worker = nil
         processing.removeAll()
-        polls.removeAll()
         attempts.removeAll()
         due.removeAll()
     }
@@ -74,7 +72,6 @@ final class HikingPublicationCoordinator: ObservableObject {
     private func bind(_ account: Int64) throws {
         guard owner != account || outbox == nil else { return }
         stop()
-        observed.removeAll()
         owner = account
         intents = [:]
         outbox = nil
@@ -95,7 +92,6 @@ final class HikingPublicationCoordinator: ObservableObject {
         try outbox.remove(activity)
         intents.removeValue(forKey: activity)
         due.removeValue(forKey: activity)
-        polls.removeValue(forKey: activity)
         attempts.removeValue(forKey: activity)
         completion += 1
     }
@@ -171,47 +167,6 @@ final class HikingPublicationCoordinator: ObservableObject {
                  session: HikingRecordingSession, activity: UUID? = nil) async {
         guard let account = api.accountID, cloud.accountID == account else { return }
         wake(api: api, cloud: cloud, session: session)
-        let run = generation
-        var cursor: String?
-        do {
-            repeat {
-                let page = try await api.activePublications(activity: activity, cursor: cursor)
-                guard generation == run, owner == account, cloud.accountID == account, !Task.isCancelled else { return }
-                for job in page.items where !job.finished && intents[job.activityId] == nil {
-                    try persist(.init(account: account, activityID: job.activityId, key: UUID(), title: job.title,
-                                      phase: .accepted, previewID: job.previewId, job: job))
-                }
-                cursor = page.nextCursor
-            } while cursor != nil
-            wake(api: api, cloud: cloud, session: session)
-        } catch {
-            // Offline restoration always starts with the on-device queue.
-        }
-    }
-
-    func showProgress(_ id: UUID, visible: Bool) {
-        polls[id] = nil
-        if visible {
-            observed.insert(id)
-            due[id] = nil
-        } else {
-            observed.remove(id)
-            if intents[id]?.phase == .accepted { due[id] = Date().addingTimeInterval(30) }
-        }
-    }
-
-    static func pollDelay(job: HikingPublicationJob, visible: Bool, count: Int) -> TimeInterval {
-        if job.state == "blocked" || job.state == "needs_review" { return 60 }
-        let fallback = [2, 5, 15][min(max(0, count), 2)]
-        let delay = job.retryAfterS.flatMap { $0 > 0 ? $0 : nil } ?? fallback
-        return TimeInterval(max(visible ? 2 : 30, delay))
-    }
-
-    private func schedulePoll(_ job: HikingPublicationJob) {
-        let id = job.activityId
-        let count = polls[id, default: 0]
-        due[id] = Date().addingTimeInterval(Self.pollDelay(job: job, visible: observed.contains(id), count: count))
-        polls[id] = min(2, count + 1)
     }
 
     func wake(api: DestinationAPI, cloud: HikingActivityCloudSync, session: HikingRecordingSession) {
@@ -239,14 +194,14 @@ final class HikingPublicationCoordinator: ObservableObject {
         await process(api: api, cloud: cloud, session: session, run: generation)
     }
 
-    private var hasWork: Bool { intents.values.contains { $0.needsPolling } }
+    private var hasWork: Bool { intents.values.contains { $0.needsWork } }
 
     private func process(api: DestinationAPI, cloud: HikingActivityCloudSync,
                          session: HikingRecordingSession, run: UUID) async {
         for value in Array(intents.values) {
             guard !Task.isCancelled, generation == run, cloud.accountID == owner else { return }
             let id = value.activityID
-            guard value.needsPolling, due[id, default: .distantPast] <= Date(),
+            guard value.needsWork, due[id, default: .distantPast] <= Date(),
                   intents[id]?.key == value.key, intents[id]?.phase == value.phase,
                   processing.insert(id).inserted else { continue }
             defer { if generation == run { processing.remove(id) } }
@@ -261,22 +216,7 @@ final class HikingPublicationCoordinator: ObservableObject {
                 attempts[id] = index + 1
                 due[id] = Date().addingTimeInterval([5, 15, 60, 120, 300][index])
                 if case DestinationAPIError.http(let status, let code) = error,
-                   [400, 403, 404, 409, 410, 422].contains(status), current.job == nil, current.phase != .cancelling {
-                    if status == 410, code == "ROUTE_PREVIEW_EXPIRED", current.approvedPreviewHash != nil,
-                       current.input != nil, current.localRevision != nil, current.pendingRequest == nil {
-                        // Rebuild only from the approved revision. A replaced preview cannot broaden consent.
-                        current.phase = .waitingSync
-                        current.issue = "正在重新核对公开范围。"
-                        do { try persist(current) } catch { storageError = "无法保存发布进度。" }
-                        continue
-                    }
-                    if code == "SNAPSHOT_NOT_FOUND", current.pendingRequest != nil {
-                        // Preserve the exact request across registration/commit races.
-                        current.phase = .prepared
-                        current.issue = "正在确认活动同步进度，稍后自动继续。"
-                        do { try persist(current) } catch { storageError = "无法保存发布进度。" }
-                        continue
-                    }
+                   [400, 403, 404, 409, 410, 422].contains(status), current.phase != .cancelling {
                     if code == "PUBLICATION_CANCELLED" {
                         do { try remove(id) } catch { storageError = "无法更新发布状态。" }
                         continue
@@ -285,6 +225,9 @@ final class HikingPublicationCoordinator: ObservableObject {
                     current.issue = code == "ROUTE_PHOTO_POSITION_REQUIRED" || code == "ROUTE_PHOTO_CONFIRMATION_MISMATCH"
                         ? "照片没有位置信息，请核对起终点隐藏范围。"
                         : "记录、地点或公开权限已变化，请重新预览。"
+                } else if Self.requiresLocalRepair(error) {
+                    current.phase = .review
+                    current.issue = "原始照片或轨迹不可用，请在本机恢复后重新预览。"
                 } else if current.phase == .cancelling {
                     current.issue = "取消待确认，线路可能已发布。"
                 } else if case DestinationAPIError.signIn = error {
@@ -310,7 +253,23 @@ final class HikingPublicationCoordinator: ObservableObject {
             value.issue = message
             try persist(value)
         }
-        if value.phase == .waitingSync || value.phase == .prepared, let revision = value.localRevision {
+        if value.phase != .cancelling, let revision = value.localRevision {
+            let folder = try api.packageFolder(value.key)
+            var saved = try await RouteClientPackage.read(folder, key: value.key)
+            guard active() else { return }
+            if saved?.submitted == true {
+                // A crash after POST must not lose the receipt, even if the
+                // original activity was edited while we were offline.
+                do {
+                    let receipt = try await api.publicationReceipt(value.key)
+                    guard active() else { return }
+                    try await complete(receipt, for: value, api: api)
+                    return
+                } catch DestinationAPIError.http(404, _) {
+                    guard active() else { return }
+                    saved?.submitted = false
+                }
+            }
             guard let record = session.records.first(where: { UUID(uuidString: $0.id) == id }),
                   let state = cloud.activityState(for: record), !state.deleted else {
                 try review("找不到原始记录，请确认活动是否仍在本机。")
@@ -320,8 +279,7 @@ final class HikingPublicationCoordinator: ObservableObject {
                 try review("记录已更新，请重新核对标记和照片。")
                 return
             }
-            let registered = value.phase == .waitingSync && value.approvedPreviewHash == nil ? cloud.pendingSnapshot(for: record) : nil
-            if state.isPending, registered == nil, value.pendingRequest == nil {
+            if state.isPending {
                 if state.exceedsCapacity {
                     try review("轨迹超过可同步容量，请检查徒步记录。")
                 } else if (value.issue == nil) != (state.failureDescription == nil) {
@@ -330,13 +288,24 @@ final class HikingPublicationCoordinator: ObservableObject {
                 }
                 return
             }
-            let target = state.serverRevision + (state.isPending ? 1 : 0)
-            guard state.ownerID == value.account, value.sourceRevision == target,
+            guard state.ownerID == value.account, value.sourceRevision == state.serverRevision,
                   let store = session.store else {
                 try review("轨迹或活动版本已变化，请重新预览。")
                 return
             }
-            let lines = try store.segments(for: record.id)
+            var samples: [[HikingGPXPoint]] = []
+            let lines: [[CLLocationCoordinate2D]]
+            if saved == nil {
+                try store.forEachDisplayFix(record.id) { fix, date, segment, _ in
+                    if samples.count == segment { samples.append([]) }
+                    samples[segment].append(.init(lat: fix.coordinate.latitude, lon: fix.coordinate.longitude,
+                                                   date: date, elevation: fix.altitude,
+                                                   verticalAccuracy: fix.verticalAccuracy))
+                }
+                lines = samples.map { $0.map(\.coordinate) }
+            } else {
+                lines = try store.segments(for: record.id)
+            }
             guard value.trackHash == HikingLocalPublication.digest(lines) else {
                 try review("轨迹或活动版本已变化，请重新预览。")
                 return
@@ -362,100 +331,88 @@ final class HikingPublicationCoordinator: ObservableObject {
                 try await advance(value, api: api, cloud: cloud, session: session, run: run)
                 return
             }
-            if let registered {
-                guard registered.localRevision == revision, let input = value.input, let scope = value.scope,
-                      (value.approvedPhotoHashes ?? [:]).allSatisfy({ registered.photoSHA256[$0.key] == $0.value }) else {
-                    try review("照片或活动版本已变化，请重新预览。")
-                    return
-                }
-                value.pendingRequest = try HikingPendingPublicationRequest(
-                    activityID: id, snapshotID: registered.snapshotID, trackSHA256: registered.trackSHA256,
-                    photoSHA256: registered.photoSHA256, input: input, previous: value.previous, scope: scope)
-                value.previewID = registered.snapshotID
+            guard let fields = value.input, fields.destinationId != nil else { throw DestinationAPIError.response }
+            let local = try HikingLocalPublication(record: record, session: session, lines: lines, state: state)
+            let preview = try local.preview(fields)
+            guard value.scope == HikingPublicationScope(preview) else {
+                try review("公开范围已变化，请重新核对照片和标记。")
+                return
+            }
+            if value.phase == .waitingSync {
                 value.phase = .prepared
                 value.issue = nil
                 try persist(value)
             }
-            if value.phase == .waitingSync {
-                guard let input = value.input, let destination = input.destinationId else { throw DestinationAPIError.response }
-                let activity = try await api.publicationActivity(id, revision: Int64(state.serverRevision))
-                guard active() else { return }
-                guard activity.trackFileID == state.trackFileID else {
-                    try review("轨迹版本已变化，请重新预览。")
-                    return
-                }
-                let preview = try await api.publicationPreview(input: input, destinationID: destination,
-                                                              activity: activity, published: value.previous)
-                guard active() else { return }
-                guard value.matchesApproval(preview),
-                      let latest = cloud.activityState(for: record), !latest.deleted, !latest.hasConflict,
-                      latest.localRevision == revision, latest.serverRevision == state.serverRevision,
-                      latest.trackFileID == state.trackFileID else {
-                    try review("云端公开范围与本机预览不一致，请核对后重新发布。")
-                    return
-                }
-                value.previewID = preview.id
-                value.approvedPreviewHash = preview.scopeHash
-                value.phase = .prepared
-                try persist(value)
+            let package: RouteClientPackage
+            if let saved {
+                package = saved
+            } else {
+                let photos = local.photos.reduce(into: [UUID: URL]()) { $0[$1.id] = $1.localURL }
+                package = try await .build(key: value.key, folder: folder, input: fields, preview: preview,
+                                           previous: value.previous, revision: state.serverRevision, samples: samples,
+                                           photos: photos, approvedHashes: value.approvedPhotoHashes ?? [:])
             }
-        }
-        guard active(), let preview = value.previewID else { return }
-        let response: HikingPublicationJob
-        switch value.phase {
-        case .cancelling:
-            do {
-                try await api.cancelPublication(id: value.job?.jobId, key: value.key)
-                if active() { try remove(id) }
-                return
-            } catch DestinationAPIError.http(409, _) {
-                response = try await api.publicationJob(id: value.job?.jobId, key: value.key)
-            }
-        case .accepted, .uncertain:
-            do {
-                response = try await api.publicationJob(id: value.job?.jobId, key: value.key)
-            } catch DestinationAPIError.http(404, _) where value.phase == .uncertain {
-                guard active() else { return }
-                value.phase = .prepared
-                try persist(value)
+            guard active() else { return }
+            guard let latest = cloud.activityState(for: record), latest.localRevision == revision,
+                  latest.serverRevision == state.serverRevision, !latest.deleted, !latest.hasConflict else {
+                try review("待发布记录已变化，请重新核对。")
                 return
             }
-        case .prepared:
-            value.phase = .uncertain
             value.hasAttemptedSubmission = true
             try persist(value)
-            if let request = value.pendingRequest {
-                response = try await api.createPublication(snapshot: request, key: value.key)
-            } else {
-                response = try await api.createPublication(previewID: preview, key: value.key)
+            let response = try await api.commitRoute(package, active: {
+                guard active(), let state = cloud.activityState(for: record) else { return false }
+                return state.localRevision == revision && !state.deleted && !state.hasConflict
+            }, progress: { uploaded, total in
+                if active() {
+                    value.phase = uploaded == total ? .uncertain : .prepared
+                    value.fileCount = total
+                    value.uploadedFiles = uploaded
+                    self.intents[id] = value
+                }
+            })
+            guard active() else { return }
+            try await complete(response, for: value, api: api)
+        } else if value.phase == .cancelling {
+            do {
+                try await api.cancelPublication(key: value.key)
+                if active() {
+                    try remove(id)
+                    try? FileManager.default.removeItem(at: api.packageFolder(value.key))
+                }
+            } catch DestinationAPIError.http(409, _) {
+                let result = try await api.publicationReceipt(value.key)
+                guard active() else { return }
+                try await complete(result, for: value, api: api)
             }
-        case .review, .waitingSync, .publishedBeforeCancel: return
         }
-        guard active() else { return }
-        guard value.merge(response) else {
-            if let job = value.job { schedulePoll(job) }
-            else { due[id] = Date().addingTimeInterval(5) }
-            return
-        }
-        if response.state == "cancelled" {
-            try remove(id)
-        } else if response.state == "published", let route = response.result {
-            let files = HikingRoutePublicationFiles(accountID: value.account, activityID: id)
-            var draft = (try files.read()) ?? HikingRoutePublicationDraft()
-            draft.lastPreviewID = nil
-            draft.submission = nil
-            draft.published = .init(routeID: route.id, versionID: route.versionId, versionNo: route.versionNo)
-            try files.write(draft)
-            if value.phase == .publishedBeforeCancel {
-                try persist(value)
-                completion += 1
-            } else {
-                try remove(id)
-            }
-            await HikingCatalogSync.shared.published()
-        } else {
+    }
+
+    private func complete(_ route: HikingPublishedRoute, for intent: HikingPublicationIntent, api: DestinationAPI) async throws {
+        let files = HikingRoutePublicationFiles(accountID: intent.account, activityID: intent.activityID)
+        var draft = try files.read() ?? HikingRoutePublicationDraft()
+        draft.lastPreviewID = nil
+        draft.submission = nil
+        draft.published = .init(routeID: route.id, versionID: route.versionId, versionNo: route.versionNo)
+        try files.write(draft)
+        if intent.phase == .cancelling {
+            var value = intent
+            value.phase = .publishedBeforeCancel
+            value.result = draft.published
             try persist(value)
-            schedulePoll(response)
+            completion += 1
+        } else {
+            try remove(intent.activityID)
+        }
+        try? FileManager.default.removeItem(at: api.packageFolder(intent.key))
+        await HikingCatalogSync.shared.published()
+    }
+
+    private static func requiresLocalRepair(_ error: Error) -> Bool {
+        guard let fileError = error as? HikingOSSFileError else { return false }
+        switch fileError {
+        case .corruptFile, .unsupportedPhoto, .unavailable: return true
+        default: return false
         }
     }
 }

@@ -147,7 +147,7 @@ final class AvatarTransfer {
     private func complete(_ id: String, uploaded: Bool = false) async throws {
         let operation: AvatarOperation = try await api.send("uploads/\(id)/complete/", method: "POST",
             body: uploaded ? ["uploaded": true] : [String: Bool](), avatar: true)
-        guard operation.uploadId == id else { throw HikingOSSFileError.badResponse }
+        guard operation.uploadId == id, operation.state == "active" else { throw HikingOSSFileError.badResponse }
     }
 
     private func start(_ original: AvatarDraft) {

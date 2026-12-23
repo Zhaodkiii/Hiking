@@ -1,11 +1,8 @@
-"""Private single-object PUT grants and bounded reads for trusted media workers.
+"""Private, write-once client grants and recovery for indeterminate PUTs.
 
-Only the public bucket may sign client URLs. Set ALIYUN_OSS_INTERNAL_ENDPOINT
-on workers in the same OSS region to keep validation traffic off public links.
-No credentials or URL query strings belong in errors or application logs.
+Sign only against the public endpoint. The optional internal endpoint is
+reserved for operational I/O such as deletion. Never log signed URLs.
 """
-import hashlib
-import hmac
 import os
 import threading
 
@@ -95,34 +92,3 @@ def checked_head(bucket, key, *, size, mime):
         raise APIError("OSS_UNAVAILABLE", status_code=503) from None
     _check_metadata(head, size, mime)
     return head
-
-
-def read_checked(bucket, key, *, size, sha256, mime, head=None):
-    """One bounded GET for a small upload. Callers enforce business size limits.
-
-    A prior HEAD can pin an exact version using If-Match. When no HEAD is
-    available, verify the GET metadata and body together on the worker.
-    """
-    if size < 1:
-        raise APIError("FILE_VERIFICATION_FAILED", status_code=422)
-    headers = {}
-    if head is not None:
-        _check_metadata(head, size, mime)
-        headers["If-Match"] = head.etag
-    try:
-        response = bucket.get_object(key, headers=headers)
-        try:
-            if head is None:
-                _check_metadata(response, size, mime)
-            raw = response.read(size + 1)
-        finally:
-            response.close()
-    except oss2.exceptions.OssError as exc:
-        if exc.status == 404:
-            raise APIError("OBJECT_NOT_UPLOADED", status_code=409) from None
-        if exc.status == 412:
-            raise APIError("UPLOADED_OBJECT_CHANGED", status_code=409) from None
-        raise APIError("OSS_UNAVAILABLE", status_code=503) from None
-    if len(raw) != size or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), sha256):
-        raise APIError("FILE_VERIFICATION_FAILED", status_code=422)
-    return raw

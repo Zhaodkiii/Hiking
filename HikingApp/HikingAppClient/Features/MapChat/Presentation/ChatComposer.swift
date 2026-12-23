@@ -242,17 +242,7 @@ struct ChatComposer: View {
 
     @ViewBuilder private var photoPreparation: some View {
         if albumPreparation.belongs(to: room, epoch: runtime.generation) {
-            if albumPreparation.task != nil {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(albumPreparation.label).font(.footnote)
-                        ProgressView(value: albumPreparation.progress)
-                    }
-                    if !albumPreparation.committing {
-                        Button("取消") { albumPreparation.cancel() }.frame(minHeight: 44)
-                    }
-                }.accessibilityIdentifier("chat.album.preparing")
-            } else if let failure = albumPreparation.failure {
+            if albumPreparation.task == nil, let failure = albumPreparation.failure {
                 HStack {
                     Text(failure).font(.footnote)
                     Spacer()
@@ -476,7 +466,7 @@ struct ChatComposer: View {
         }
         guard showAlbum, !busy, valid() else { return }
         ChatPhotoTiming.mark("handoff", picker.config.timingID, link: metadata.clientMessageId, n: picker.session.selected.count)
-        let started = albumPreparation.start(picker, room: currentRoom, epoch: epoch, validate: valid) {
+        let started = albumPreparation.start(picker, room: currentRoom, epoch: epoch, runtime: runtime, metadata: metadata, validate: valid) {
             photos, _, original, grouped, sources in
             guard valid() else { throw ChatFailure.stale }
             if let location, (ChatDate.parse(location.expiresAt) ?? .distantPast) <= Date() { throw ChatFailure.stale }
@@ -489,9 +479,11 @@ struct ChatComposer: View {
             if place?.id == metadata.topicPlaceId { place = nil }
             if presence?.sampledAt == identity?.sampledAt { presence = nil }
             if preview?.previewId == location?.previewId { preview = nil }
+        }
+        if started {
+            showAlbum = false
             sent()
         }
-        if started { showAlbum = false }
     }
 
     private func photoReview(_ draft: ChatImageDraft) -> some View {

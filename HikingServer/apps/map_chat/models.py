@@ -289,9 +289,7 @@ class Media(models.Model):
     byte_count = models.BigIntegerField()
     sha256 = models.CharField(max_length=64)
     state = models.CharField(max_length=16)
-    phase = models.CharField(max_length=32)
     generation = models.IntegerField(default=1)
-    failure_code = models.CharField(max_length=64, null=True)
     expires_at = models.DateTimeField()
     updated_at = models.DateTimeField(auto_now=True)
     source_key = models.CharField(max_length=240)
@@ -310,7 +308,6 @@ class Media(models.Model):
         unique_together = [["owner", "client_media_id"], ["message", "ordinal"]]
         indexes = [
             models.Index(fields=["state", "expires_at", "id"]),
-            models.Index(fields=["phase", "updated_at", "id"]),
             models.Index(fields=["owner", "state", "expires_at"]),
         ]
 

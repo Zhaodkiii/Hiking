@@ -415,13 +415,12 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         restored.setCloudVisibility(owner: 17)
         try restored.authorizePublicationSync(record.id, owner: 17)
         let state = try XCTUnwrap(restored.syncActivityState(recordID: record.id))
-        let job = try restored.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: record.id)),
-                                                         directory: directory, track: directory.appendingPathComponent("track.gz"))
-        let sent = try XCTUnwrap(HikingPendingSnapshotRequest(job: job, trackFileID: nil).attachments.first)
+        let job = try restored.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: record.id)))
+        let sent = try XCTUnwrap(HikingSnapshotRequest(job: job, trackFileID: nil, confirmed: [id: id]).attachments.first)
         XCTAssertNotNil(sent.captured_at)
         XCTAssertNil(sent.segment_id)
         XCTAssertNil(sent.offset_mm)
-        XCTAssertEqual(sent.client_file_uuid, id)
+        XCTAssertEqual(sent.file_id, id)
         XCTAssertTrue(try restored.waypoints(for: record.id).isEmpty)
     }
 
@@ -471,9 +470,8 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertEqual(captures.count, 1)
         XCTAssertEqual(captures[cameraID]?.position, position)
         let state = try XCTUnwrap(store.syncActivityState(recordID: record.id))
-        let job = try store.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: record.id)),
-                                                     directory: directory, track: directory.appendingPathComponent("track.gz"))
-        let request = try HikingPendingSnapshotRequest(job: job, trackFileID: UUID())
+        let job = try store.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: record.id)))
+        let request = try HikingSnapshotRequest(job: job, trackFileID: UUID(), confirmed: Dictionary(uniqueKeysWithValues: job.attachments.map { ($0.id, UUID()) }))
         let camera = try XCTUnwrap(request.attachments.first { $0.attachment_id == cameraID })
         XCTAssertEqual(camera.waypoint_id, cameraID)
         XCTAssertEqual(camera.segment_id, position.segmentID)
@@ -666,7 +664,7 @@ extension HikingRecordingSessionTests {
         XCTAssertEqual(reasons, ["start", "resume"])
         XCTAssertEqual(try store.trackEndpoints(recordID: saved.id), [[119.37, 32.39], [119.37, 32.40]])
         let output = directory.appendingPathComponent("track.json.gz")
-        _ = try store.backupSources(recordID: saved.id, trackURL: output)
+        try HikingTrackStore.exportTrack(directory: store.directory, activityID: XCTUnwrap(UUID(uuidString: saved.id)), recordID: saved.id, to: output)
         let stream = try XCTUnwrap(gzopen(output.path, "rb"))
         defer { gzclose(stream) }
         var bytes = [UInt8](repeating: 0, count: 4096)

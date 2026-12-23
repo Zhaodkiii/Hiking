@@ -11,7 +11,6 @@ struct HikingPublicationLibrary: View {
     @State private var routes: [HikingOwnedRoute] = []
     @State private var previews: [HikingRoutePublicationPreview] = []
     @State private var routesCursor: String?
-    @State private var previewsCursor: String?
     @State private var transaction: HikingRoutePublicationDraft.Submission?
     @State private var activePreview: HikingRoutePublicationPreview?
     @State private var reviewing = false
@@ -44,8 +43,7 @@ struct HikingPublicationLibrary: View {
             }
             Section("未发布的预览") {
                 if loaded && previews.isEmpty { Text("没有待确认的预览。").foregroundStyle(.secondary) }
-                let visiblePreviews = previews.filter { item in !activeJobs.contains { $0.activityID == item.sourceActivityId } }
-                ForEach(visiblePreviews) { item in
+                ForEach(previews) { item in
                     Button { Task { await review(item.id) } } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)
@@ -53,9 +51,6 @@ struct HikingPublicationLibrary: View {
                         }
                     }
                     .disabled(transaction != nil || sending)
-                }
-                if let previewsCursor {
-                    Button("加载更多预览") { Task { await loadPreviews(previewsCursor) } }.disabled(sending)
                 }
             }
             if !loaded || sending { ProgressView() }
@@ -84,7 +79,7 @@ struct HikingPublicationLibrary: View {
                 HikingRoutePublicationReview(preview: activePreview, destinationName: activePreview.destinationName,
                                             photos: photos, sending: sending, hasSubmitted: transaction != nil,
                                             error: error) {
-                    let pending = transaction ?? .init(previewID: activePreview.id, key: UUID())
+                    let pending = transaction ?? .init(previewID: activePreview.id, key: activePreview.id)
                     Task { await submit(pending) }
                 }
             }
@@ -120,11 +115,9 @@ struct HikingPublicationLibrary: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func loadPreviews(_ cursor: String? = nil) async {
+    private func loadPreviews() async {
         do {
-            let result = try await api.savedPublicationPreviews(cursor: cursor)
-            if cursor == nil { previews = result.items } else { previews += result.items }
-            previewsCursor = result.nextCursor
+            previews = try await api.savedPublicationPreviews().items
         } catch { self.error = error.localizedDescription }
     }
 
@@ -147,16 +140,6 @@ struct HikingPublicationLibrary: View {
         error = nil
         defer { sending = false }
         do {
-            if let preview = activePreview, let activity = preview.sourceActivityId {
-                guard let session, let cloud, let account = api.accountID else { throw DestinationAPIError.signIn }
-                let item = HikingPublicationIntent(account: account, activityID: activity, key: pending.key,
-                                                   title: preview.title, phase: .prepared, previewID: preview.id)
-                try queue.enqueue(item, api: api, cloud: cloud, session: session)
-                notice = "已提交，可在发布进度中查看。"
-                reviewing = false
-                activePreview = nil
-                return
-            }
             var recovery = HikingRoutePublicationDraft()
             recovery.submission = pending
             try files.write(recovery)

@@ -2,9 +2,7 @@ import Foundation
 
 @MainActor
 protocol HikingActivityWriteAPI {
-    func putShell(activityID: UUID, request: HikingActivityShellUpload, key: UUID) async throws -> HikingActivityRevisionReceipt
-    func registerSnapshot(activityID: UUID, request: HikingPendingSnapshotRequest) async throws -> HikingPendingSnapshotReceipt
-    func pendingSnapshot(activityID: UUID, snapshotID: UUID) async throws -> HikingPendingSnapshotReceipt
+    func commitSnapshot(activityID: UUID, request: HikingSnapshotRequest) async throws -> HikingSnapshotReceipt
     func delete(activityID: UUID, baseRevision: Int, key: UUID) async throws -> HikingActivityRevisionReceipt
 }
 
@@ -36,20 +34,16 @@ struct HikingActivityWaypointUpload: Codable {
     let sequence: Int
 }
 
-struct HikingPendingSnapshotReceipt: Codable {
+struct HikingSnapshotReceipt: Codable {
     let activity_id: UUID
     let snapshot_id: UUID
-    let state: String
-    var server_revision: Int?
-    var manifest_hash: String?
-    var track_file_id: UUID?
-    var error_code: String?
-    var track_sha256: String?
-    var photo_hashes: [String: String]?
-    var photo_file_ids: [String: UUID]?
+    let server_revision: Int
+    let manifest_hash: String
+    let track_file_id: UUID?
 }
 
-struct HikingPendingSnapshotRequest: Encodable {
+struct HikingSnapshotRequest: Encodable {
+    let shell: HikingActivityShellUpload?
     let revision: HikingActivityRevisionUpload
     let waypoints: [HikingActivityWaypointUpload]
     let attachments: [Attachment]
@@ -63,23 +57,17 @@ struct HikingPendingSnapshotRequest: Encodable {
         let captured_at: String?
         let segment_id: String?
         let offset_mm: Int?
-        let file_id: UUID?
-        let client_file_uuid: UUID?
-        let sha256: String?
-        let size_bytes: Int?
-        let mime_type: String?
+        let file_id: UUID
     }
 
-    init(job: ActivityFrozenUpload, trackFileID: UUID?) throws {
+    init(job: ActivityFrozenUpload, trackFileID: UUID?, confirmed: [UUID: UUID] = [:]) throws {
         guard var body = job.body else { throw HikingActivitySyncError.invalidReceipt }
+        shell = job.baseRevision == 0 ? job.shell : nil
         body.track_file_id = trackFileID
         revision = body
         waypoints = job.waypoints
-        let sources = Dictionary(job.sources.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         attachments = try job.attachments.map { item in
-            let source = item.existingFileID == nil ? sources[item.id] : nil
-            guard item.existingFileID != nil || (source?.purpose == "activity_photo" &&
-                  source?.sha256.count == 64 && (source?.sizeBytes ?? 0) > 0) else { throw HikingOSSFileError.corruptFile }
+            guard let fileID = item.existingFileID ?? confirmed[item.id] else { throw HikingOSSFileError.unavailable }
             guard (item.segmentID == nil) == (item.offsetMM == nil),
                   item.segmentID?.isEmpty != true, (item.offsetMM ?? 0) >= 0 else {
                 throw HikingActivitySyncError.invalidReceipt
@@ -87,8 +75,7 @@ struct HikingPendingSnapshotRequest: Encodable {
             return Attachment(attachment_id: item.id, object_revision: item.objectRevision, role: item.role,
                               waypoint_id: item.waypointID, sort_order: item.sortOrder, captured_at: item.capturedAt,
                               segment_id: item.segmentID, offset_mm: item.offsetMM,
-                              file_id: item.existingFileID, client_file_uuid: source?.id,
-                              sha256: source?.sha256, size_bytes: source?.sizeBytes, mime_type: source?.mime)
+                              file_id: fileID)
         }
     }
 }

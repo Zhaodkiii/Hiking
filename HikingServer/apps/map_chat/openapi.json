@@ -758,33 +758,6 @@
               }
             }
           },
-          "202": {
-            "description": "已受理，等待处理",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": 0
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Receipt"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "code",
-                    "msg",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
           "default": {
             "description": "错误，见业务码表",
             "content": {
@@ -10599,10 +10572,7 @@
             "type": "string",
             "enum": [
               "allocated",
-              "uploaded",
-              "processing",
               "ready",
-              "rejected",
               "cancelled",
               "expired"
             ]

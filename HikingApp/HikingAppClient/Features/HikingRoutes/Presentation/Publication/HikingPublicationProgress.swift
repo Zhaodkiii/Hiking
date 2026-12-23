@@ -23,7 +23,7 @@ struct HikingPublicationProgress: View {
 
     var body: some View {
         List {
-            if let value, value.phase == .publishedBeforeCancel, let result = value.job?.result {
+            if let value, value.phase == .publishedBeforeCancel, let result = value.result {
                 Section {
                     Label(value.status, systemImage: "exclamationmark.triangle")
                     Text("「\(value.title)」第 \(result.versionNo) 版已在取消请求到达前发布。你可以立即下架。")
@@ -72,32 +72,8 @@ struct HikingPublicationProgress: View {
                         HikingPhotoSyncStatus(cloud: cloud, record: record)
                     } else {
                         Label(value.status, systemImage: value.needsReview ? "exclamationmark.circle" : "clock")
-                        if let job = value.job, job.state == "waiting_source" {
-                            let progress = job.progress
-                            if progress.uploaded < progress.total {
-                                uploadProgress(progress.uploaded, total: progress.total)
-                                Text("服务器已收到 \(progress.uploaded)/\(progress.total) 张照片")
-                                    .foregroundStyle(.secondary)
-                                if let record = session.records.first(where: { UUID(uuidString: $0.id) == activityID }) {
-                                    HikingPhotoSyncStatus(cloud: cloud, record: record)
-                                } else {
-                                    Text("还需原设备继续上传剩余照片。").foregroundStyle(.secondary)
-                                }
-                            } else if progress.total > 0 {
-                                Text("全部 \(progress.total) 张照片已上传").foregroundStyle(.secondary)
-                            }
-                        } else if let p = value.job?.progress, p.publicPhotos > 0, p.readyPublicPhotos < p.publicPhotos {
-                            ProgressView(value: Double(p.readyPublicPhotos), total: Double(p.publicPhotos))
-                            Text("已准备 \(p.readyPublicPhotos)/\(p.publicPhotos) 张公开照片")
-                        }
-                    }
-                    if let failure = value.job?.error {
-                        if failure.code == "FILE_VERIFICATION_FAILED" {
-                            Label("有照片校验失败，线路尚未公开。请在原设备补传相同原图。", systemImage: "photo.badge.exclamationmark")
-                        }
-                        if let requestID = failure.requestId {
-                            Text("诊断编号 \(requestID)").font(.footnote).foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                        if value.fileCount > 0 {
+                            ProgressView(value: Double(value.uploadedFiles), total: Double(value.fileCount))
                         }
                     }
                     if let issue = value.issue { Text(issue).foregroundStyle(.secondary) }
@@ -106,12 +82,10 @@ struct HikingPublicationProgress: View {
                         Text("取消尚未确认，线路可能已发布。请保持联网。")
                     } else if value.phase == .waitingSync {
                         Text("发布请求已保存在本机，联网后自动提交。全部照片就绪后才会公开。")
-                    } else if value.needsReview || value.job?.state == "blocked" {
+                    } else if value.needsReview {
                         Text("本次线路尚未公开。请取消本次发布，检查原记录后重新预览。")
                     } else {
-                        Text(value.job?.processingDelayed == true
-                             ? "可以离开此页面，服务器处理完成后自动公开，无需重新提交。"
-                             : "可以离开此页面。联网且所有照片就绪后自动发布。")
+                        Text("可以离开此页面，发布进度会保存在本机。")
                     }
                 }
                 if value.needsReview, value.phase != .cancelling {
@@ -160,10 +134,8 @@ struct HikingPublicationProgress: View {
             }
         }
         .onAppear {
-            queue.showProgress(activityID, visible: true)
             queue.wake(api: api, cloud: cloud, session: session)
         }
-        .onDisappear { queue.showProgress(activityID, visible: false) }
         .onChange(of: value?.id) { _, new in if new == nil && !requestedReview { dismiss() } }
         .confirmationDialog("取消这次发布？", isPresented: $confirming, titleVisibility: .visible) {
             Button("取消发布", role: .destructive) {
@@ -188,18 +160,18 @@ struct HikingPublicationProgress: View {
         comparison = try? local.preview(input)
     }
 
-    private func withdraw(_ value: HikingPublicationIntent, result: HikingPublicationJob.Receipt) async {
+    private func withdraw(_ value: HikingPublicationIntent, result: HikingRoutePublicationDraft.Published) async {
         guard !withdrawing, cloud.accountID == value.account else { return }
         withdrawing = true
         defer { withdrawing = false }
         var route = HikingRoutePublicationDraft.Published(
-            routeID: result.id, versionID: result.versionId, versionNo: result.versionNo)
+            routeID: result.routeID, versionID: result.versionID, versionNo: result.versionNo)
         do {
             try await api.withdrawPublishedRoute(route, key: withdrawalKey)
             guard cloud.accountID == value.account else { return }
             route.withdrawn = true
             let files = HikingRoutePublicationFiles(accountID: value.account, activityID: value.activityID)
-            if var draft = try files.read(), draft.published?.versionID == result.versionId {
+            if var draft = try files.read(), draft.published?.versionID == result.versionID {
                 draft.published = route
                 try files.write(draft)
             }

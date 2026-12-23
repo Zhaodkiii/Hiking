@@ -218,7 +218,7 @@ struct LiveMapComments: View {
         .onDisappear { active = false }
         .onChange(of: enabled) { if !enabled { feed = LiveCommentFeed() } }
         .onChange(of: running, initial: true) { if running { update(animated: false) } }
-        .onChange(of: runtime.messages) {
+        .onChange(of: runtime.transcript) {
             if running { dirty = true }
         }
         .onChange(of: runtime.activeRoom?.id) {
@@ -295,7 +295,7 @@ struct LiveMapComments: View {
         guard let id = runtime.activeRoom?.id else { feed = LiveCommentFeed(); return }
         let oldLast = feed.rows.last?.liveKey
         withAnimation(animated ? .smooth(duration: 0.24) : nil) {
-            feed.refresh(runtime.messages, room: id)
+            feed.refresh(runtime.transcript, room: id)
             if !feed.reviewing && oldLast != feed.rows.last?.liveKey { scroll.scrollTo(edge: .bottom) }
         }
     }
@@ -350,15 +350,15 @@ struct LiveCommentRow: View {
                     let identity = message.identity == "offsite" ? " · 场外" : ""
                     let sender = Text(name + identity).foregroundStyle(Color(red: 0.58, green: 0.98, blue: 0.74)).fontWeight(.semibold)
                     Text("\(sender)\(caption)").lineLimit(typeSize.isAccessibilitySize ? 1 : 2).multilineTextAlignment(.leading)
-                    if let progress { Text(progress).font(.caption.bold()).foregroundStyle(.yellow) }
+                    if let progress, message.media == nil || state == "rejected" || state == "cancel_requested" { Text(progress).font(.caption.bold()).foregroundStyle(.yellow) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle().inset(by: scrollable ? 0 : -8))
             }
             .accessibilityHint("在群聊中定位此消息")
-            if let media = message.media, state == nil {
+            if let media = message.media, state == nil || message.publishSeq == "0" {
                 ChatImage(attachment: media, hiddenInitially: false, message: message, compact: true)
-                    .id(media.id).layoutPriority(1)
+                    .id(message.liveKey).layoutPriority(1)
             } else if state != nil, message.mine, let preview = runtime.imagePreview(for: message) {
                 Button(action: show) {
                     Image(uiImage: preview).resizable().scaledToFill().frame(width: 76, height: 56)

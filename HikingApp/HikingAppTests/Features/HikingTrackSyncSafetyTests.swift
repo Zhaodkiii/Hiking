@@ -11,8 +11,8 @@ private final class TrackSyncFixture: HikingCloudRestoreAPI, HikingActivityWrite
     var unavailable: UUID?
     var requests: [UUID] = []
     var deleteBases: [Int] = []
-    var shellCalls = 0
-    var beforeShellReply: (() throws -> Void)?
+    var commits = 0
+    var beforeCommit: (() throws -> Void)?
     var committedSnapshot: UUID?
     var changes: [HikingCloudActivityChanges.Change] = []
 
@@ -41,19 +41,14 @@ private final class TrackSyncFixture: HikingCloudRestoreAPI, HikingActivityWrite
 
     func revisionFileLinks(activityID: UUID, revision: Int64, fileIDs: [UUID]) async throws -> [HikingOSSDownloadLink] { [] }
     func start(_ request: HikingOSSUploadRequest) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
-    func status(_ uploadID: UUID) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload { throw HikingOSSFileError.unavailable }
-    func pendingSnapshot(activityID: UUID, snapshotID: UUID) async throws -> HikingPendingSnapshotReceipt {
-        throw HikingActivitySyncAPIError(status: 404, businessCode: nil, currentRevision: nil)
-    }
-
-    func putShell(activityID: UUID, request: HikingActivityShellUpload, key: UUID) async throws -> HikingActivityRevisionReceipt {
-        shellCalls += 1
-        try beforeShellReply?()
-        return .init(activity_id: activityID, server_revision: 0)
-    }
-
-    func registerSnapshot(activityID: UUID, request: HikingPendingSnapshotRequest) async throws -> HikingPendingSnapshotReceipt {
+    func commitSnapshot(activityID: UUID, request: HikingSnapshotRequest) async throws -> HikingSnapshotReceipt {
+        commits += 1
+        if let beforeCommit {
+            try beforeCommit()
+            return .init(activity_id: activityID, snapshot_id: request.revision.snapshot_id,
+                         server_revision: 1, manifest_hash: String(repeating: "f", count: 64), track_file_id: nil)
+        }
         committedSnapshot = request.revision.snapshot_id
         throw HikingOSSFileError.connectionInterrupted
     }
@@ -118,7 +113,7 @@ nonisolated final class HikingTrackSyncSafetyTests: XCTestCase {
         let url = root.appendingPathComponent("track.gz")
         let previous = Data("previous".utf8)
         try previous.write(to: url)
-        XCTAssertThrowsError(try store.backupSources(recordID: h.id, trackURL: url)) {
+        XCTAssertThrowsError(try HikingTrackStore.exportTrack(directory: store.directory, activityID: XCTUnwrap(UUID(uuidString: h.id)), recordID: h.id, to: url)) {
             XCTAssertTrue($0 is HikingTrackCapacityError)
         }
         XCTAssertEqual(try Data(contentsOf: url), previous)
@@ -175,10 +170,10 @@ nonisolated final class HikingTrackSyncSafetyTests: XCTestCase {
                 try store.delete(h.id)
             } else {
                 api.unavailable = id
-                api.beforeShellReply = { try store.delete(h.id) }
+                api.beforeCommit = { try store.delete(h.id) }
             }
             try await uploader.flush(activityID: id)
-            XCTAssertEqual(api.shellCalls, 1)
+            XCTAssertEqual(api.commits, 1)
             XCTAssertEqual(api.deleteBases, [lostReceipt ? 1 : 0])
             XCTAssertEqual(api.committedSnapshot != nil, lostReceipt)
             XCTAssertFalse(try XCTUnwrap(store.syncActivityState(recordID: h.id)).isPending)

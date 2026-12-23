@@ -7,7 +7,7 @@ from django.test import TestCase
 from common.exceptions import APIError
 from file_manager.models import ManagedFile
 
-from . import activity_services, pending_snapshots
+from . import activity_services, snapshots
 from .models import HikingActivity, HikingActivityRevision, HikingUploadSession
 
 
@@ -40,19 +40,18 @@ class ActivityRevisionRulesTests(TestCase):
         }
 
     def register(self, revision, *, waypoints=(), attachments=()):
-        request = pending_snapshots.PendingRequest(data={
+        request = snapshots.SnapshotRequest(data={
             "revision": revision, "waypoints": list(waypoints), "attachments": list(attachments),
         })
         request.is_valid(raise_exception=True)
-        snapshot, created = pending_snapshots.register(
+        snapshot, created = snapshots.commit(
             self.owner, self.activity_id, self.snapshot, request.validated_data,
         )
         self.assertTrue(created)
-        self.assertEqual(snapshot.state, "ready")
-        return snapshot.revision
+        return HikingActivityRevision.objects.get(revision=snapshot["server_revision"])
 
-    def test_route_segment_uses_verified_length(self):
-        track = self.ready_upload("activity_track", "application/gzip", {"segment_lengths_m": {"main": 40.0}})
+    def test_waypoint_segment_requires_track(self):
+        track = self.ready_upload("activity_track", "application/gzip", {})
         waypoint_id = uuid4()
         waypoint = {
             "waypoint_id": waypoint_id, "object_revision": 0, "category": "hazard", "geometry_kind": "track_segment",
@@ -61,17 +60,16 @@ class ActivityRevisionRulesTests(TestCase):
         }
         payload = self.payload(track_file_id=track.file_uuid, waypoint_ids=[waypoint_id])
         with self.assertRaises(APIError) as result:
-            self.register(payload, waypoints=[waypoint])
-        self.assertEqual(result.exception.msg, "INVALID_WAYPOINT_SEGMENT")
+            self.register(self.payload(waypoint_ids=[waypoint_id]), waypoints=[waypoint])
+        self.assertEqual(result.exception.msg, "TRACK_REQUIRED")
         self.assertFalse(HikingActivityRevision.objects.exists())
 
-        self.assertFalse(self.activity.pending_snapshots.exists())
         revision = self.register(payload, waypoints=[{**waypoint, "end_offset_m": 20}])
         self.assertEqual(revision.revision, 1)
         detail = activity_services.get_activity(self.owner, self.activity_id)
         self.assertEqual(detail["waypoints"][0]["end_offset_m"], 20)
 
-    def test_verified_photo_dimensions_freeze_into_revision(self):
+    def test_client_photo_dimensions_freeze_into_revision(self):
         photo = self.ready_upload("activity_photo", "image/png", {"width": 24, "height": 12})
         attachment_id = uuid4()
         self.register(self.payload(attachment_ids=[attachment_id]), attachments=[{

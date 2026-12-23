@@ -8,7 +8,7 @@ nonisolated struct HikingActivitySyncAPIError: LocalizedError {
     var errorDescription: String? {
         switch businessCode {
         case "REVISION_CONFLICT": "这次活动已在另一台设备更新。本机改动已保留。"
-        case "FILE_NOT_READY": "活动文件尚未校验完成，请稍后重试。"
+        case "FILE_NOT_READY": "活动文件尚未上传完成，请稍后重试。"
         default: status == 401 ? "请登录原账号继续同步。" : "暂时无法同步徒步活动，本机记录已保留。"
         }
     }
@@ -24,10 +24,6 @@ struct HikingOSSBackend: HikingOSSFileAPI {
 
     func start(_ request: HikingOSSUploadRequest) async throws -> HikingOSSUpload {
         try await send("uploads/", method: "POST", body: request)
-    }
-
-    func status(_ uploadID: UUID) async throws -> HikingOSSUpload {
-        try await send("uploads/\(uploadID.uuidString.lowercased())/", method: "GET", body: nil as Empty?)
     }
 
     func complete(_ uploadID: UUID) async throws -> HikingOSSUpload {
@@ -63,15 +59,6 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         guard await tokens.sessionGeneration() == generation else { throw HikingOSSFileError.accountChanged }
         try HikingOSSFiles.checkRetryAfter(response)
         let failure = try? JSONDecoder().decode(BackendError.self, from: data)
-        if response.statusCode == 409, ["UPLOAD_VERIFICATION_IN_PROGRESS", "UPLOADED_OBJECT_CHANGED"].contains(failure?.msg ?? "") {
-            throw HikingOSSFileError.busy
-        }
-        if response.statusCode == 409, failure?.msg == "OBJECT_NOT_UPLOADED" {
-            throw HikingOSSFileError.objectNotUploaded
-        }
-        if response.statusCode == 422, failure?.msg == "FILE_VERIFICATION_FAILED" {
-            throw HikingOSSFileError.invalidStagingObject
-        }
         guard (200..<300).contains(response.statusCode) else {
             if activitySync {
                 let fields = try? JSONDecoder().decode(SyncErrorFields.self, from: data)
@@ -137,18 +124,9 @@ extension HikingOSSBackend: HikingActivityWriteAPI, HikingCloudRestoreAPI {
         "activities/\(activityID.uuidString.lowercased())/"
     }
 
-    func putShell(activityID: UUID, request: HikingActivityShellUpload, key: UUID) async throws -> HikingActivityRevisionReceipt {
-        try await send(activityPath(activityID), method: "PUT", body: request, idempotencyKey: key, activitySync: true)
-    }
-
-    func registerSnapshot(activityID: UUID, request: HikingPendingSnapshotRequest) async throws -> HikingPendingSnapshotReceipt {
-        let path = activityPath(activityID) + "pending-snapshots/\(request.revision.snapshot_id.uuidString.lowercased())/"
+    func commitSnapshot(activityID: UUID, request: HikingSnapshotRequest) async throws -> HikingSnapshotReceipt {
+        let path = activityPath(activityID) + "snapshots/\(request.revision.snapshot_id.uuidString.lowercased())/"
         return try await send(path, method: "PUT", body: request, activitySync: true)
-    }
-
-    func pendingSnapshot(activityID: UUID, snapshotID: UUID) async throws -> HikingPendingSnapshotReceipt {
-        let path = activityPath(activityID) + "pending-snapshots/\(snapshotID.uuidString.lowercased())/"
-        return try await send(path, method: "GET", body: nil as Empty?, activitySync: true)
     }
 
     func delete(activityID: UUID, baseRevision: Int, key: UUID) async throws -> HikingActivityRevisionReceipt {

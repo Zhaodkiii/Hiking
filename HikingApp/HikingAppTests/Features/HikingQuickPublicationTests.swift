@@ -108,40 +108,13 @@ extension HikingQuickPublicationTests {
                        "取消待确认")
     }
 
-    @MainActor func testInlineProgressUsesServerCountsWhenAnotherDeviceIsUploading() {
-        let id = UUID()
-        let job = HikingPublicationJob(jobId: UUID(), activityId: id, previewId: UUID(), title: "环线",
-                                       state: "waiting_source", seq: 3,
-                                       progress: .init(uploaded: 4, total: 5, publicPhotos: 0, readyPublicPhotos: 0, publicWaypoints: 0),
-                                       retryAfterS: 2, result: nil, error: nil)
-        let intent = HikingPublicationIntent(account: 1, activityID: id, key: UUID(), title: job.title,
-                                             phase: .accepted, job: job)
-        let empty = HikingPhotoProgress(total: 0, uploaded: 0, failed: 0, waitingForNetwork: false)
-        let result = HikingInlineProgress(intent: intent, photos: empty, wifiOnly: false, retrying: false)
-        XCTAssertEqual(result.total, 5)
-        XCTAssertEqual(result.completed, 4)
-        XCTAssertEqual(result.label, "等待原设备上传")
-    }
-
-    @MainActor func testCompleteUploadsWaitForServerAndRefreshDelayAtSameSequence() {
-        for total in [0, 1] {
-            let id = UUID()
-            var job = HikingPublicationJob(jobId: UUID(), activityId: id, previewId: UUID(), title: "环线",
-                state: "waiting_source", seq: 1,
-                progress: .init(uploaded: total, total: total, publicPhotos: 0, readyPublicPhotos: 0, publicWaypoints: 0),
-                retryAfterS: 3, result: nil, error: nil)
-            var intent = HikingPublicationIntent(account: 1, activityID: id, key: UUID(), title: job.title,
-                                                 phase: .accepted, job: job)
-            XCTAssertEqual(intent.status, "正在确认线路")
-            job.processingDelayed = true
-            XCTAssertTrue(intent.merge(job))
-            XCTAssertFalse(intent.merge(job))
-            let photos = HikingPhotoProgress(total: total, uploaded: total, failed: 0, waitingForNetwork: false)
-            XCTAssertEqual(HikingInlineProgress(intent: intent, photos: photos, wifiOnly: false, retrying: false).label,
-                           "服务器处理延迟")
-            job.processingDelayed = false
-            XCTAssertTrue(intent.merge(job))
-            XCTAssertEqual(intent.status, "正在确认线路")
-        }
+    @MainActor func testInlineProgressCountsOnlyPublicObjectsAfterPrivateSync() {
+        let item = HikingPublicationIntent(account: 1, activityID: UUID(), key: UUID(), title: "路线",
+                                          phase: .prepared, uploadedFiles: 3, fileCount: 7)
+        let progress = HikingInlineProgress(intent: item, photos: .init(total: 10, uploaded: 10, failed: 0,
+             waitingForNetwork: false), wifiOnly: false, retrying: false)
+        XCTAssertTrue(progress.preparing)
+        XCTAssertEqual(progress.total, 7)
+        XCTAssertEqual(progress.completed, 3)
     }
 }
