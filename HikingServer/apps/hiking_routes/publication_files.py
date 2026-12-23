@@ -96,6 +96,7 @@ def create_package(route, version_uuid, route_uuid, version_no, points, photos):
     """Return database rows only after every blob exists at a server-owned key."""
     assets = []
     gallery = []
+    photo_descriptors = {}
     by_waypoint = {point["id"]: {**point, "photos": []} for point in points}
     for index, (waypoint, display, thumbnail) in enumerate(photos, 1):
         photo = _variant_reference(version_uuid, index, "photo", display)
@@ -104,11 +105,21 @@ def create_package(route, version_uuid, route_uuid, version_no, points, photos):
             raise APIError("INVALID_ROUTE_PHOTO", status_code=422)
         assets.extend((photo, thumb))
         item = {"file_id": str(photo["uuid"]), "thumbnail_file_id": str(thumb["uuid"]), "sort_order": index}
+        photo_descriptors[item["file_id"]] = {
+            "thumbnail_size": thumb["size"], "thumbnail_sha256": thumb["sha256"],
+            "display_size": photo["size"], "display_sha256": photo["sha256"],
+        }
         if waypoint:
             by_waypoint[waypoint]["photos"].append(item)
         else:
             gallery.append(item)
     waypoints = list(by_waypoint.values())
+    # Keep large digest fields out of list rows. Newly written offline packages and
+    # online details share a projection, without changing older package bytes.
+    details = _with_photo_details(
+        {"waypoints": waypoints, "photos": gallery},
+        lambda item: {**item, **photo_descriptors[item["file_id"]]},
+    )
     segments = route["geometry"]["coordinates"]
     geojson = {
         "type": "FeatureCollection",
@@ -122,13 +133,13 @@ def create_package(route, version_uuid, route_uuid, version_no, points, photos):
         _write(route_uuid, version_uuid, "track.geojson", "track", True, _json(geojson), "application/geo+json"),
         _write(route_uuid, version_uuid, "waypoints.json", "waypoints", True, _json({
             "route_id": str(route_uuid), "version_no": version_no,
-            "waypoints": waypoints, "photos": gallery,
+            **details,
         })),
     ])
     lons, lats = zip(*(point for segment in segments for point in segment))
     manifest = {
         "schema_version": 1, "route_id": str(route_uuid), "version_id": str(version_uuid), "version_no": version_no,
-        "route": {**route, "waypoints": waypoints, "photos": gallery},
+        "route": {**route, **details},
         "bbox": [min(lons), min(lats), max(lons), max(lats)],
         "total_bytes": sum(asset["size"] for asset in assets),
         "files": [_public_file(asset) for asset in assets],
@@ -208,6 +219,46 @@ def _validate_reference(asset, version):
         prefix = f"hiking/{settings.HIKING_OSS_ENV}/routes/{version.route.uuid}/versions/{version.uuid}"
         if not expected or asset.path != expected or asset.final_key != f"{prefix}/{asset.sha256}/{expected}":
             raise APIError("FILE_NOT_FOUND", status_code=404)
+
+
+def public_detail(version):
+    """Attach only validated, immutable display descriptors to an authorized detail.
+
+    Do not rewrite stored manifests, expose source identities or sign on a cache hit.
+    """
+    data = route_data(version, include_elevation=True)
+    if not (data["photos"] or any(point.get("photos") for point in data["waypoints"])):
+        return data
+    assets = {}
+    for asset in version.offline_files.filter(role__in=("photo", "thumbnail")):
+        try:
+            _validate_reference(asset, version)
+        except APIError:
+            continue
+        assets[str(asset.uuid)] = asset
+
+    def describe(photo):
+        display = assets.get(photo.get("file_id"))
+        thumb = assets.get(photo.get("thumbnail_file_id"))
+        if not (display and thumb and display.role == "photo" and thumb.role == "thumbnail"
+                and display.path.rsplit("/", 1)[0] == thumb.path.rsplit("/", 1)[0]
+                and display.final_key.rsplit("/", 2)[0] == thumb.final_key.rsplit("/", 2)[0]):
+            return photo
+        return {
+            **photo, "thumbnail_size": thumb.size, "thumbnail_sha256": thumb.sha256,
+            "display_size": display.size, "display_sha256": display.sha256,
+        }
+
+    return _with_photo_details(data, describe)
+
+
+def _with_photo_details(data, describe):
+    data["photos"] = [describe(photo) for photo in data["photos"]]
+    data["waypoints"] = [
+        {**point, "photos": [describe(photo) for photo in point["photos"]]} if point.get("photos") else point
+        for point in data["waypoints"]
+    ]
+    return data
 
 
 def _issue_link(asset):

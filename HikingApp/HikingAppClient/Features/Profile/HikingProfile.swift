@@ -79,11 +79,17 @@ extension View {
 }
 
 struct HikerAvatar: View {
+    @Environment(\.destinationAPI) private var api
+    var mine: Bool = false
+    private var owner: AvatarUploadPreview.Scope? {
+        guard mine, let api, let id = api.accountID else { return nil }
+        return .init(server: api.baseURL, owner: id)
+    }
     let url: String?
     let size: CGFloat
     var body: some View {
         Image("TrailPortrait").resizable().scaledToFill()
-            .overlay { AvatarPhoto(url: url) }
+            .overlay { AvatarPhoto(url: url, owner: owner) }
             .frame(width: size, height: size).clipShape(Circle())
     }
 }
@@ -100,7 +106,7 @@ struct HikerHeader<Action: View>: View {
             Image("TrailSky").resizable().frame(height: compact ? 145 : 181).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .bottom) {
-                    HikerAvatar(url: profile?.avatarUrl, size: compact ? 60 : 76)
+                    HikerAvatar(mine: profile?.isSelf == true, url: profile?.avatarUrl, size: compact ? 60 : 76)
                         .overlay(Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 3))
                     Spacer()
                     action().buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.bold())

@@ -7,6 +7,15 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def backfill_single_photo_order(apps, schema_editor):
+    # Before albums, a message could have only one photo. Pending uploads
+    # have no message and must keep a NULL ordinal until they are bound.
+    media = apps.get_model("map_chat", "Media")
+    media.objects.using(schema_editor.connection.alias).filter(
+        message_id__isnull=False, ordinal__isnull=True
+    ).update(ordinal=0)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -147,6 +156,7 @@ class Migration(migrations.Migration):
             model_name='media',
             index=models.Index(fields=['owner', 'state', 'expires_at'], name='map_chat_me_owner_i_96bf83_idx'),
         ),
+        migrations.RunPython(backfill_single_photo_order, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name='media',
             constraint=models.CheckConstraint(condition=models.Q(models.Q(('message__isnull', True), ('ordinal__isnull', True)), models.Q(('message__isnull', False), ('ordinal__isnull', False), ('ordinal__lte', 8)), _connector='OR'), name='chat_media_order_guard'),

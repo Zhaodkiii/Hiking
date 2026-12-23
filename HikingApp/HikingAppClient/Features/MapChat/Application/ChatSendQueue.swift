@@ -42,7 +42,8 @@ extension ChatRuntime {
     }
 
     func submitAlbum(_ photos: [Data], sources: [String], highQuality: Bool, grouped: Bool,
-                     metadata: ChatSend, room: ChatRoom, originalDraft: String, epoch: UUID) async throws {
+                     metadata: ChatSend, room: ChatRoom, originalDraft: String, epoch: UUID,
+                     preserveNewDraft: Bool = false) async throws {
         let caption = (metadata.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !photos.isEmpty, photos.count <= room.chatImageLimit, sources.count == photos.count,
               caption.count <= 500, caption.utf8.count <= 8192, !caption.contains("\0"),
@@ -58,10 +59,10 @@ extension ChatRuntime {
         try Task.checkCancellation()
         guard epoch == generation, let current = activeRoom, current.id == room.id,
               current.visibilityRevision == room.visibilityRevision, current.team?.membershipEpoch == room.team?.membershipEpoch,
-              current.chatAllowsSend, current.chatImageLimit >= parts.count, draft(for: room.id) == originalDraft
+              current.chatAllowsSend, current.chatImageLimit >= parts.count, preserveNewDraft || draft(for: room.id) == originalDraft
         else { throw ChatFailure.stale }
         try await queue(ChatJob(room: room.id, command: command, parts: parts, preview: thumbnail),
-                        room: current, bytes: nil, epoch: epoch, files: photos, consumeDraft: true)
+                        room: current, bytes: nil, epoch: epoch, files: photos, consumeDraft: draft(for: room.id) == originalDraft)
         if epoch == generation, draft(for: room.id) == originalDraft { saveDraft("", for: room.id) }
     }
 

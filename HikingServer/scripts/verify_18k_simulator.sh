@@ -31,7 +31,7 @@ app="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 uuidgen > "$work/owner"
 mkdir "$app/Documents/HK27"
 cp "$work/owner" "$app/Documents/HK27/.hk18k"
-HK18K_ARCHIVE_FIXTURE=1 "$root/HikingServer/.venv/bin/python" "$root/HikingServer/scripts/run_trail_local.py" >"$work/server.log" 2>&1 &
+HK18L_ATTACHMENT_FIXTURE=1 HK18K_ARCHIVE_FIXTURE=1 "$root/HikingServer/.venv/bin/python" "$root/HikingServer/scripts/run_trail_local.py" >"$work/server.log" 2>&1 &
 server=$!
 for ((n=0; n<120; n++)); do
     kill -0 "$server" || { echo "Simulator fixture failed to start." >&2; exit 1; }
@@ -42,7 +42,7 @@ grep -q 'Uvicorn running on http://127.0.0.1:18947' "$work/server.log"
 fixture="$(dirname "$(sed -n 's/^HK-27 info: //p' "$work/server.log" | head -1)")"
 cp "$fixture"/{info,token,peer-token,nearby-token,archive-token,empty-token} "$app/Documents/HK27/"
 tests=()
-for suite in ChatLocalIntegrationTests ChatContractTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatMapTests ChatPresentationTests \
+for suite in ChatLocalIntegrationTests ChatContractTests ChatStoreTests ChatAlbumTests ChatCameraTests ChatAttachmentResourceTests ChatAttachmentMapTests ChatMapTests ChatPresentationTests \
              TrailTeamSessionTests RecordingChannelTests LiveCommentFeedTests CommentHitTests OutingCalendarTests; do
     tests+=("-only-testing:HikingAppTests/$suite")
 done
@@ -53,6 +53,6 @@ app="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 for screen in inbox waiting direct history team team-details place-details profile contacts privacy storage archived-inbox archived-room empty-inbox; do
     cp "$app/Documents/HK27/$screen.png" "$out/"
 done
-for screen in team-chat place-chat album-half album-full album-picked album-dark album-preview; do
+for screen in attach-gallery attach-place attach-area attach-routes attach-plans attach-team attach-return team-chat place-chat album-half album-full album-picked album-dark album-preview; do
     if [[ -f "$app/Documents/HK27/$screen.png" ]]; then cp "$app/Documents/HK27/$screen.png" "$out/"; fi
 done

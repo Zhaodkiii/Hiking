@@ -1,6 +1,7 @@
 """Single-object OSS authorizations. No generic file-owner access to staging or derivatives."""
 
 import logging
+from collections import defaultdict
 from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
@@ -71,49 +72,85 @@ def response(media, issue=False):
     return data
 
 
-def link(user, media_id, variant, *, reveal=False):
-    result = dict(media_id=str(media_id), variant=variant, available=False)
-    media = Media.objects.filter(uuid=media_id, state="ready", message__isnull=False).first()
-    if not media:
-        return result
-    try:
-        room = get_room(user, media.room.uuid)
-    except Failure:
-        return result
-    if not visible_messages(room, user).filter(pk=media.message_id).exists():
-        return result
-    if room.pair_id and media.owner_id != user.pk and not unrestricted(room.pair) and not reveal:
-        return result
-    source = (media.message.extension or {}).get("forward_source")
-    if source:
-        original = Media.objects.filter(
-            message__uuid=source,
-            owner=media.owner,
-            ordinal=media.ordinal,
-            state="ready",
-            message__state="published",
-            message__expires_at__gt=now(),
-        ).first()
-        if not original:
-            return result
+def _authorized(user, rows, *, reveal=False):
+    """One room check and one message visibility set per room, never shared across requests."""
+    from .rooms import read_window
+
+    groups = defaultdict(list)
+    for item in rows:
+        if item.room_id == item.message.room_id:
+            groups[item.room.uuid].append(item)
+    for room_id, items in groups.items():
         try:
-            get_room(media.owner, original.room.uuid)
+            room = get_room(user, room_id)
         except Failure:
-            return result
-        media = original
-    key = {"thumb": media.thumb_key, "display": media.display_key, "high": media.high_key}.get(variant)
-    if key and key.startswith("hiking/im/rendered/"):
-        ttl = min(60, int((media.message.expires_at - now()).total_seconds()))
+            continue
+        visible = set(visible_messages(room, user).filter(
+            pk__in=[item.message_id for item in items]
+        ).values_list("pk", flat=True))
+        folded = not reveal and room.pair_id and not unrestricted(room.pair)
+        _, room_end = read_window(room, now())
+        for item in items:
+            if item.message_id in visible and not (folded and item.owner_id != user.pk):
+                yield item, min(room_end, item.expires_at, item.message.expires_at)
+
+
+def _links(user, ids, variant, *, reveal=False):
+    # Only immutable rendered bytes are signed. The source ETag belongs to a
+    # different object, so a client renews local access by matching resource_rev.
+    ready = Media.objects.filter(
+        state="ready", message__isnull=False, expires_at__gt=now()
+    ).select_related("room", "message", "owner").only(
+        "uuid", "generation", "ordinal", "thumb_key", "display_key", "high_key", "expires_at",
+        "room__uuid", "owner__is_active", "message__room_id", "message__uuid",
+        "message__extension", "message__expires_at",
+    )
+    rows = _authorized(user, ready.filter(uuid__in=ids), reveal=reveal)
+    allowed = {}
+    forwarded = defaultdict(lambda: defaultdict(list))
+    for item, deadline in rows:
+        source = (item.message.extension or {}).get("forward_source")
+        if source:
+            forwarded[item.owner][(str(source), item.ordinal)].append((item, deadline))
+        else:
+            allowed[str(item.uuid)] = (item, deadline, item.generation)
+    # Forwarded IDs have their own revision and must satisfy both message leases.
+    for owner, refs in forwarded.items():
+        originals = ready.filter(owner=owner, message__uuid__in={key[0] for key in refs})
+        for original, end in _authorized(owner, originals):
+            for item, deadline in refs.get((str(original.message.uuid), original.ordinal), ()):
+                allowed[str(item.uuid)] = (original, min(deadline, end), item.generation)
+
+    results = []
+    signer = None
+    for mid in ids:
+        result = {"media_id": str(mid), "variant": variant, "available": False}
+        results.append(result)
+        entry = allowed.get(str(mid).lower())
+        if not entry:
+            continue
+        media, deadline, revision = entry
+        key = {"thumb": media.thumb_key, "display": media.display_key, "high": media.high_key}.get(variant)
+        if not key or not key.startswith("hiking/im/rendered/"):
+            continue
+        stamp = now()
+        ttl = min(60, int((deadline - stamp).total_seconds()))
         if ttl < 1:
-            return result
+            continue
+        if signer is None:
+            signer = bucket()
         result.update(
             available=True,
-            resource_rev=media.generation,
-            read_valid_until=min(media.message.expires_at, now() + timedelta(minutes=5)),
-            url=bucket().sign_url("GET", key, ttl, slash_safe=True),
-            expires_at=now() + timedelta(seconds=ttl),
+            resource_rev=revision,
+            read_valid_until=min(deadline, stamp + timedelta(minutes=5)),
+            url=signer.sign_url("GET", key, ttl, slash_safe=True),
+            expires_at=stamp + timedelta(seconds=ttl),
         )
-    return result
+    return results
+
+
+def link(user, media_id, variant, *, reveal=False):
+    return _links(user, [media_id], variant, reveal=reveal)[0]
 
 
 def handle(op, request, body, **kwargs):
@@ -121,7 +158,7 @@ def handle(op, request, body, **kwargs):
     if op == "getLink":
         return link(user, kwargs["media_id"], body["variant"], reveal=body.get("reveal", False))
     if op == "batchLinks":
-        return dict(items=[link(user, mid, "thumb") for mid in body["media_ids"]])
+        return {"items": _links(user, body["media_ids"], "thumb")}
     if op == "allocateMedia":
         room = get_room(user, kwargs["room_id"], write=True, lock=True)
         allow_new_image(request, room)

@@ -63,7 +63,9 @@ nonisolated struct ChatAlbumSnapshot: Codable, Sendable {
 extension ChatAlbumController {
     func restoreSelectionIfNeeded() {
         guard isViewLoaded, view.window != nil, !stopped, !appending, !didRestore, session.limit > 0,
-              let store = config.draftStore, !config.roomID.isEmpty else { return }
+              !config.roomID.isEmpty else { return }
+        if config.restorePending?(self) == true { didRestore = true; return }
+        guard let store = config.draftStore else { return }
         didRestore = true
         let room = config.roomID
         restoreWork = Task { [weak self] in
@@ -119,7 +121,7 @@ extension ChatAlbumController {
     }
 
     @objc func saveSelectionOnBackground() {
-        guard !stopped, !appending, export == nil, !config.roomID.isEmpty, let store = config.draftStore else { return }
+        guard !stopped, !handedOff, !appending, export == nil, !config.roomID.isEmpty, let store = config.draftStore else { return }
         if session.selected.isEmpty && session.caption == config.caption {
             if didRestore && restoreWork == nil { discardSelectionSnapshot() }
             return

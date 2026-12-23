@@ -150,6 +150,23 @@ class AvatarTests(Base, TestCase):
         self.assertTrue(rows[0]["available"])
         self.assertFalse(rows[1]["available"])
 
+    def test_active_preview_receipt_is_owner_only(self):
+        asset = self.publish()
+        current = self.profile()["current"]
+        self.assertEqual(current["owner_preview"], {
+            "upload_id": str(asset.pk), "sha256": self.meta["sha256"],
+            "byte_count": len(self.data),
+        })
+        self.assertNotIn("owner_preview", avatars.public(self.a))
+        self.assertNotIn(asset.sha256, str(avatars.public(self.a)))
+        with override_settings(AVATAR_READ_ENABLED=False):
+            self.assertNotIn("owner_preview", self.profile()["current"])
+        self.login(self.b)
+        self.assertIsNone(self.profile()["current"])
+        avatars.remove(self.a.pk)
+        self.login(self.a)
+        self.assertIsNone(self.profile()["current"])
+
     def test_reject_preserves_previous(self):
         asset = self.publish()
         self.meta["sha256"] = "0" * 64

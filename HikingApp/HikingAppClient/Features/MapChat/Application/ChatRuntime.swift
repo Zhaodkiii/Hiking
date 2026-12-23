@@ -9,6 +9,7 @@ final class ChatRuntime {
     // Intentionally static labels only. Never attach search terms, IDs, text or signed URLs.
     private let performance = OSSignposter(subsystem: "cn.zhaodk.DreamHua", category: "MapChat")
     let thumbnails = ChatThumbnailBatch()
+    @ObservationIgnored let thumbnailFrames = ChatThumbnailFrames()
     private(set) var services: ChatServices?
     private(set) var requestUnread = 0
     private(set) var hasMoreThreads = false
@@ -33,6 +34,8 @@ final class ChatRuntime {
     }
     func clearCache(room: String? = nil, variant: String? = nil) async throws {
         cancelMedia()
+        thumbnailFrames.clear(room:room)
+        imagePreviews = imagePreviews.filter { pending[String($0.key.prefix(36))] != nil }
         try await store().clearCache(room: room, variant: variant)
     }
     private func cancelMedia() {
@@ -437,6 +440,7 @@ final class ChatRuntime {
         }
         imageDrafts = [:]
         imagePreviews = [:]
+        thumbnailFrames.clear()
         generation = UUID()
         foreground = false
         inboxRead?.task.cancel()
@@ -576,6 +580,14 @@ final class ChatRuntime {
             for removal in page.removals where removal.reason == "revoked" {
                 hideRevoked(removal.roomId)
             }
+            for invalid in page.invalidations {
+                switch invalid.scope {
+                case "media": thumbnailFrames.clear(media:invalid.targetId)
+                case "room","relationship","team": thumbnailFrames.clear(room:invalid.targetId)
+                case "all": thumbnailFrames.clear()
+                default: break
+                }
+            }
             var revalidate: ChatRoom?
             if let room = activeRoom {
                 let relevant = page.invalidations.filter {
@@ -708,6 +720,7 @@ final class ChatRuntime {
         roomLoad?.task.cancel()
         roomLoad = nil
         cancelMedia()
+        thumbnailFrames.leave()
         roomGeneration = UUID()
         timelineRequest = UUID()
         mentionTarget = nil
@@ -829,6 +842,7 @@ final class ChatRuntime {
         timelineRequest = request
         let snapshot = try await store().timeline(room, limit: limit)
         guard timelineRequest == request, activeRoom?.id == room.id else { return }
+        thumbnailFrames.project(room:room, messages:snapshot.messages, senderHandoffs:snapshot.senderHandoffs)
         timelineClockOffset = snapshot.clockOffset
         if !stagingRows.isEmpty {
             let persisted = Set(snapshot.messages.filter(\.mine).compactMap(\.clientMessageId))
@@ -836,7 +850,9 @@ final class ChatRuntime {
         }
         if messages != snapshot.messages { messages = snapshot.messages }
         if pending != snapshot.pending { pending = snapshot.pending }
-        imagePreviews = imagePreviews.filter { snapshot.previews[$0.key] != nil }
+        imagePreviews = imagePreviews.filter {
+            snapshot.pending[String($0.key.prefix(36))] != nil || snapshot.senderHandoffs.contains($0.key)
+        }
         for (id, bytes) in snapshot.previews where imagePreviews[id] == nil { imagePreviews[id] = UIImage(data: bytes) }
         after = snapshot.after
         cursor = snapshot.cursor
@@ -976,6 +992,7 @@ final class ChatRuntime {
     }
 
     private func hideRevoked(_ id: String) {
+        thumbnailFrames.clear(room:id)
         recordingTeam?.accessRevoked(roomID: id)
         removeImage(in: id)
         if activeRoom?.id == id { close() }

@@ -43,7 +43,7 @@ private struct AvatarControls: View {
             if !compact, let localPreview, model.progress != nil || model.state?.pending?.uploadId == model.localUploadID && model.localUploadID != nil {
                 Image(uiImage: localPreview).resizable().scaledToFill()
             } else {
-                AvatarPhoto(url: compact ? current?.smallUrl : current?.largeUrl)
+                AvatarPhoto(url: compact ? current?.smallUrl : current?.largeUrl, owner: model.scope)
             }
         }
         .frame(width: side, height: side).clipShape(Circle())
@@ -105,7 +105,7 @@ private struct AvatarControls: View {
                 }
                 .imagePreviewPresentation(isPresented: $preview, in: photoTransition) {
                     NavigationStack {
-                        AvatarPhoto(url: model.state?.current?.largeUrl).aspectRatio(1, contentMode: .fit)
+                        AvatarPhoto(url: model.state?.current?.largeUrl, owner: model.scope).aspectRatio(1, contentMode: .fit)
                             .clipped().padding().navigationTitle("当前头像").navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("完成") { preview = false } }
                     }.presentationDetents([.medium, .large])

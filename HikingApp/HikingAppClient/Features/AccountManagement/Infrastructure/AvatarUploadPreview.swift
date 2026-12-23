@@ -1,0 +1,99 @@
+import UIKit
+
+/// Only the owner can use the just-uploaded crop, and only after an authenticated
+/// snapshot approves that exact upload. The preview never participates in HTTP validation.
+@MainActor @Observable
+final class AvatarUploadPreview {
+    static let shared = AvatarUploadPreview()
+    nonisolated struct Scope: Equatable {
+        let server: URL
+        let owner: Int64
+    }
+    nonisolated struct Receipt: Decodable, Equatable {
+        let uploadId: UUID
+        let sha256: String
+        let byteCount: Int
+    }
+    private struct Pending {
+        let scope: Scope
+        let uploadID: UUID
+        let data: Data
+        let until: Date
+    }
+    private struct Approved {
+        let scope: Scope
+        let receipt: Receipt
+        let variants: Set<String>
+        let image: UIImage
+        let until: Date
+    }
+    private var pending: Pending?
+    private var approved: Approved?
+    private var revision: UInt64 = 0
+    private var scope: Scope?
+    private(set) var generation = UUID()
+
+    func clear() {
+        generation = UUID()
+        pending = nil
+        approved = nil
+        revision = 0
+        scope = nil
+    }
+
+    func stage(_ draft: AvatarDraft, for owner: Scope, generation stamp: UUID) {
+        guard HikingCacheConfiguration.uploadReuseEnabled, generation == stamp,
+              let id = draft.id.flatMap(UUID.init(uuidString:)), (1...2_097_152).contains(draft.data.count),
+              draft.created.addingTimeInterval(1800) > Date() else { return }
+        pending = Pending(scope: owner, uploadID: id, data: draft.data, until: draft.created.addingTimeInterval(1800))
+    }
+
+    /// Only compare paths for the two signed variants explicitly supplied by the owner's
+    /// latest snapshot. A renewed signature is not a new image.
+    private static func identity(_ raw: String?) -> String? {
+        guard let raw, let url = URL(string: raw), url.scheme == "https", url.user == nil,
+              url.password == nil, let host = url.host, url.port == nil || url.port == 443 else { return nil }
+        return host.lowercased() + url.path(percentEncoded: true)
+    }
+
+    func image(_ raw: String?, for owner: Scope) -> UIImage? {
+        guard let approved, approved.scope == owner, approved.until > Date(),
+              let id = Self.identity(raw), approved.variants.contains(id) else { return nil }
+        return approved.image
+    }
+
+    func apply(_ result: AvatarState, for owner: Scope, generation stamp: UUID) async {
+        guard HikingCacheConfiguration.uploadReuseEnabled, stamp == generation,
+              let next = UInt64(result.revision), scope == nil || scope == owner,
+              next >= revision else { return }
+        scope = owner
+        revision = next
+        if let item = pending, item.until <= Date() || (item.scope == owner &&
+            item.uploadID != result.current?.ownerPreview?.uploadId &&
+            item.uploadID != result.pending.flatMap({ UUID(uuidString: $0.uploadId) })) {
+            pending = nil
+        }
+        guard let current = result.current, let receipt = current.ownerPreview,
+              let expiry = current.expiresAt, expiry > Date(),
+              let small = Self.identity(current.smallUrl), let large = Self.identity(current.largeUrl) else {
+            approved = nil
+            return
+        }
+        let until = min(expiry, Date().addingTimeInterval(180))
+        let image: UIImage
+        if let previous = approved, previous.scope == owner, previous.receipt == receipt {
+            image = previous.image
+        } else {
+            approved = nil
+            guard let item = pending, item.scope == owner, item.uploadID == receipt.uploadId,
+                  item.data.count == receipt.byteCount,
+                  (try? await HikingImageDecoder.shared.validate(item.data, expectedDigest: receipt.sha256, mime: "image/jpeg")) != nil,
+                  let decoded = await HikingImageDecoder.shared.image(item.data, pixels: 512),
+                  !Task.isCancelled, stamp == generation, revision == next, until > Date(),
+                  pending?.uploadID == item.uploadID else { return }
+            image = decoded
+            pending = nil
+        }
+        approved = Approved(scope: owner, receipt: receipt, variants: [small, large], image: image, until: until)
+    }
+}

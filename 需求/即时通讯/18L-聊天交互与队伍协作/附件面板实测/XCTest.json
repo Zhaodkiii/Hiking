@@ -1,0 +1,42 @@
+{
+  "devicesAndConfigurations": [
+    {
+      "device": {
+        "architecture": "arm64",
+        "deviceName": "Hiking Attachment QA",
+        "modelName": "iPhone 17 Pro",
+        "osBuildNumber": "24B8117",
+        "osVersion": "27.2",
+        "platform": "iOS Simulator"
+      },
+      "expectedFailures": 0,
+      "failedTests": 0,
+      "passedTests": 130,
+      "skippedTests": 0,
+      "testPlanConfiguration": {
+        "configurationId": "1",
+        "configurationName": "Test Scheme Action"
+      }
+    }
+  ],
+  "environmentDescription": "HikingApp · Built with macOS 27.0.1",
+  "expectedFailures": 0,
+  "failedTests": 0,
+  "finishTime": 1797992895.388,
+  "passedTests": 130,
+  "result": "Passed",
+  "runtimeWarnings": [],
+  "skippedTests": 0,
+  "startTime": 1797992686.831,
+  "statistics": [],
+  "testFailures": [],
+  "title": "Test - HikingApp",
+  "topInsights": [
+    {
+      "category": "Longest Test Runs",
+      "impact": "77% of duration",
+      "text": "3 longest test runs with outlier durations exceeding 24.53s (three standard deviations)"
+    }
+  ],
+  "totalTestCount": 130
+}

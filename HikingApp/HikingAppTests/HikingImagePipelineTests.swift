@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import XCTest
 @testable import HikingApp
 
@@ -248,5 +249,111 @@ extension HikingImagePipelineTests {
             XCTAssertNil(previous)
         }
         XCTAssertEqual(calls,2)
+    }
+}
+
+extension HikingImagePipelineTests {
+    @MainActor func testAuthorizedLocalBytesNeedNoSigningOrHTTPAndAreNotPersisted() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = HikingCache(root: root, enabled: true)
+        let service = HikingImagePipeline(disk: disk)
+        let key = HikingCacheKey(.image, scope:"public", parts:["server","route","id","variant"])
+        let data = png
+        let hash = HikingImageDecoder.digest(data)
+        XCTAssertTrue(HikingUploadReuse.matches(data,sha256:hash,byteCount:data.count))
+        XCTAssertFalse(HikingUploadReuse.matches(data,sha256:hash,byteCount:data.count-1))
+        XCTAssertFalse(HikingUploadReuse.matches(Data(repeating:0,count:data.count),sha256:hash,byteCount:data.count))
+        var calls = 0
+        var resource = HikingImagePipeline.Resource(key:key, limit:1_000_000,lifetime:300,persist:true) { tag in
+            calls += 1
+            XCTAssertNil(tag)
+            throw URLError(.notConnectedToInternet)
+        }
+        resource.localBytes = { data }
+        let local = try await HikingDiscoveryReader.$intent.withValue(.localOnly) { try await service.bytes(resource) }
+        XCTAssertEqual(local,data)
+        _ = try await service.image(resource, pixels:16)
+        let size = try await disk.usage(.image)
+        XCTAssertEqual(size,0)
+        XCTAssertEqual(service.metrics.originReads,0)
+        XCTAssertEqual(service.metrics.localSourceHits,2)
+        service.clear()
+        resource.localBytes = { throw CancellationError() }
+        do { _ = try await service.bytes(resource); XCTFail() } catch is CancellationError {}
+        XCTAssertEqual(calls,0)
+        resource.localBytes = { Data([1,2,3]) }
+        do { _ = try await service.bytes(resource); XCTFail() } catch is URLError {}
+        XCTAssertEqual(calls,1)
+    }
+}
+
+extension HikingImagePipelineTests {
+    @MainActor func testDjangoSenderReceiptProjectsWithoutSigning() async throws {
+        guard let raw = ProcessInfo.processInfo.environment["HK311_RECEIPT"] else {
+            throw XCTSkip("Run hk31_local.py --stage U2 to supply a fresh isolated Django receipt.")
+        }
+        struct Fixture: Decodable { let receipt: ChatReceipt; let jpeg: Data }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let fixture = try decoder.decode(Fixture.self, from: Data(raw.utf8))
+        let receipt = fixture.receipt
+        let item = try XCTUnwrap(receipt.message)
+        let image = try XCTUnwrap(item.attachments?.first)
+        let proof = try XCTUnwrap(image.senderPreview)
+        let room = ChatRoom(roomId: item.roomId, title:"测试",type:"destination",state:"open",revision:1,
+            timezone:"Asia/Shanghai",capabilities:["read","send"],visibilityRevision:1,serverTime:item.publishedAt)
+        let store = try ChatStore(directory:nil)
+        try await store.history(.init(items:[],nextCursor:nil,watermark:"0",visibilityRevision:1,
+                                      serverTime:item.publishedAt), in:room)
+        var parts = try await ChatMediaTransfer.describe([fixture.jpeg], sources:["album"], high:false)
+        parts[0].clientMediaId = proof.clientMediaId
+        let job = ChatJob(room:room.id,command:ChatSend(clientMessageId:receipt.clientMessageId,kind:"image"),
+                          parts:parts,preview:fixture.jpeg)
+        try await store.enqueue(job,in:room,files:[fixture.jpeg])
+        try await store.progress(job.id,ordinal:0,mediaID:image.id,ready:true)
+        try await store.settle(receipt,room:room.id)
+        let url = URL(string:"https://hk311.invalid")!
+        let auth = AuthTokenProvider(transport:URLSessionNetworkTransport(),baseURL:url,keychainService:UUID().uuidString)
+        let api = DestinationAPI(baseURL:url, accountID:1, tokens:auth)
+        let runtime = ChatRuntime(api:api,exchange:{ _,_,_,_,_ in
+            XCTFail("A matching local upload should require no signed links")
+            throw ChatFailure.permission
+        }, store:store)
+        runtime.activeRoom = room
+        defer { runtime.stop() }
+        try await runtime.publish(room)
+        for variant in ["thumb","display"] {
+            let data = try await ChatPublishedImage.load(variant,id:image.id,runtime:runtime)
+            XCTAssertNotNil(UIImage(data:data))
+        }
+        // A fresh SwiftUI tree must paint the black fixture on its first synchronous frame.
+        let first = try await runtime.thumbnail(image, pixels: 640)
+        runtime.close()
+        runtime.activeRoom = room
+        try await runtime.publish(room)
+        XCTAssertTrue(runtime.cachedThumbnail(image, pixels: 640) === first)
+        for _ in 0..<10 {
+            let tile = ChatImage(attachment: image, hiddenInitially: false, message: item, tile: 80)
+                .environment(runtime).frame(width: 80, height: 80)
+            let renderer = ImageRenderer(content: tile)
+            renderer.scale = 1
+            let frame = try XCTUnwrap(renderer.cgImage)
+            let center = try XCTUnwrap(frame.cropping(to: CGRect(x: 40, y: 40, width: 1, height: 1)))
+            var rgba = [UInt8](repeating: 0, count: 4)
+            try rgba.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            XCTAssertEqual(rgba[3], 255)
+            XCTAssertLessThan(rgba.prefix(3).max() ?? 255, 20)
+        }
+        XCTAssertEqual(runtime.thumbnailMetrics.decodes, 1)
+        XCTAssertEqual(runtime.thumbnails.objectRequests, 0)
+        XCTAssertEqual(runtime.thumbnails.batchRequests, 0)
+        let bytes = try await store.cacheBytes()
+        XCTAssertEqual(Int64(bytes),Int64(fixture.jpeg.count))
     }
 }

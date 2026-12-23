@@ -64,6 +64,14 @@ nonisolated struct ChatPin: Codable, Hashable, Sendable {
     var routeVersionId: String
 }
 
+/// The sender may render a local projection, never substitute source bytes for an OSS variant.
+nonisolated struct ChatSenderPreview: Codable, Hashable, Sendable {
+    let clientMediaId: String
+    let sha256: String
+    let byteCount: Int
+    let readValidUntil: String
+}
+
 nonisolated struct ChatAttachment: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var source: String
@@ -74,13 +82,19 @@ nonisolated struct ChatAttachment: Codable, Hashable, Sendable, Identifiable {
     var availableVariants: [String]? = nil
     var version: Int? = nil
     var visibility: String? = nil
+    var senderPreview: ChatSenderPreview? = nil
     enum CodingKeys: String, CodingKey {
         case id = "mediaId"
-        case source, width, height, ordinal, quality, availableVariants, version, visibility
+        case source, width, height, ordinal, quality, availableVariants, version, visibility, senderPreview
     }
 }
 
 extension ChatAttachment {
+    nonisolated func localPreviewKey(_ clientID: String) -> String {
+        guard let ordinal, ordinal > 0 else { return clientID }
+        return "\(clientID)/\(ordinal)"
+    }
+
     nonisolated init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let ordinal = try fields.decodeIfPresent(Int.self, forKey: .ordinal)
@@ -94,7 +108,8 @@ extension ChatAttachment {
                   width: try fields.decode(Int.self, forKey: .width), height: try fields.decode(Int.self, forKey: .height),
                   ordinal: ordinal, quality: try fields.decodeIfPresent(String.self, forKey: .quality),
                   availableVariants: try fields.decodeIfPresent([String].self, forKey: .availableVariants),
-                  version: try fields.decodeIfPresent(Int.self, forKey: .version), visibility: visibility)
+                  version: try fields.decodeIfPresent(Int.self, forKey: .version), visibility: visibility,
+                  senderPreview: try? fields.decode(ChatSenderPreview.self, forKey: .senderPreview))
     }
 }
 

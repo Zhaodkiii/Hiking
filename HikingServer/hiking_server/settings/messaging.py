@@ -80,6 +80,7 @@ CACHES = {
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels_redis.core.RedisChannelLayer",
                               "CONFIG": {"hosts": [IM_REDIS_URL], "prefix": "hiking:im:ws:"}}}
 IM_IMAGES = os.getenv("IM_IMAGES","0") == "1"
+IM_SENDER_PREVIEW = os.getenv("IM_SENDER_PREVIEW", "1") == "1"
 IM_REQUIRE_MEDIA_V2 = os.getenv("IM_REQUIRE_MEDIA_V2", "0") == "1"
 IM_PRESENCE = os.getenv("IM_PRESENCE","0") == "1"
 IM_AVATARS = os.getenv("IM_AVATARS","0") == "1"

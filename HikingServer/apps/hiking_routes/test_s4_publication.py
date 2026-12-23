@@ -797,6 +797,36 @@ class UserRoutePublicationTests(APITestCase):
         route = self.finish_job(self.data(reply, 202))
         self.assertEqual(len(route["waypoints"]), 2)
 
+    def test_sender_preview_identity_is_only_a_published_rendered_pair(self):
+        from .models import RouteVersionFile
+
+        activity, _, _, images = self.activity_fixture()
+        self.prepare_images(images)
+        preview = self.data(self.preview(activity_id=str(activity.uuid), source_revision=1), 201)
+        route = self.finish_job(self.data(self.publish(preview), 202))
+        path = BASE + "route-versions/" + route["version_id"] + "/"
+        records = RouteVersionFile.objects.filter(version__uuid=route["version_id"])
+        with patch.object(self.storage, "sign_url") as sign:
+            response = self.anonymous.get(path)
+            detail = self.data(response)
+            photos = detail["photos"] + [photo for point in detail["waypoints"] for photo in point["photos"]]
+            self.assertTrue(photos)
+            for photo in photos:
+                display = records.get(uuid=photo["file_id"])
+                thumb = records.get(uuid=photo["thumbnail_file_id"])
+                self.assertEqual((photo["display_sha256"], photo["display_size"]), (display.sha256, display.size))
+                self.assertEqual((photo["thumbnail_sha256"], photo["thumbnail_size"]), (thumb.sha256, thumb.size))
+                self.assertIn(thumb.sha256, [p["thumbnail_sha256"] for p in preview["photos"]])
+                self.assertNotIn(images[0].sha256, str(photo))
+            tag = response["ETag"]
+            self.assertEqual(self.anonymous.get(path, HTTP_IF_NONE_MATCH=tag).status_code, 304)
+            records.filter(role="thumbnail").update(final_key=images[0].final_key)
+            invalid = self.anonymous.get(path, HTTP_IF_NONE_MATCH=tag)
+            self.assertEqual(invalid.status_code, 200)
+            self.assertNotIn(b"thumbnail_sha256", invalid.content)
+            self.assertNotIn(b"display_sha256", invalid.content)
+            sign.assert_not_called()
+
     def test_hk31_batch_never_signs_private_source_or_rebound_id(self):
         from .models import RouteVersionFile
 

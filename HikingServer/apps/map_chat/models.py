@@ -126,6 +126,8 @@ class Inbox(models.Model):
 
 
 class Place(models.Model):
+    MENTIONABLE_STATES = ("active", "enabled")
+
     uuid = models.UUIDField(unique=True, default=uuid4)
     room = models.ForeignKey("Room", on_delete=models.CASCADE, related_name="+")
     name = models.CharField(max_length=120)

@@ -4,35 +4,21 @@ import UIKit
 @preconcurrency import Photos
 import AVFoundation
 
-struct ChatAlbumPicker: UIViewControllerRepresentable {
+struct ChatAlbumPicker {
     let roomType: String
     let limit: Int
     let caption: String
     let categories: [String]
-    let onCategory: (String) -> Void
     let onSend: ([Data], String, Bool, Bool, [String]) async throws -> Void
     let onCancel: () -> Void
     var roomTitle: String = ""
     var draftStore: ChatStore? = nil
     var roomID: String = ""
 
-    func makeUIViewController(context: Context) -> ChatAlbumController {
-        ChatAlbumController(config: self)
-    }
-
-    func updateUIViewController(_ controller: ChatAlbumController, context: Context) {
-        let changed = controller.config.roomTitle != roomTitle
-        controller.config = self
-        controller.restoreSelectionIfNeeded()
-        if changed && controller.isViewLoaded {
-            controller.refreshSelection()
-            controller.preview?.refreshRecipient()
-        }
-    }
-
-    static func dismantleUIViewController(_ controller: ChatAlbumController, coordinator: ()) {
-        controller.stop()
-    }
+    var page: ((String) -> AnyView)?
+    var initial: String?
+    var handoff: ((ChatAlbumController) -> Void)?
+    var restorePending: ((ChatAlbumController) -> Bool)?
 }
 
 extension UIButton {
@@ -60,7 +46,19 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
     var config: ChatAlbumPicker
     let session: ChatAlbumSession
     let source = ChatAlbumSource()
+    let tabs = AttachmentTabs()
+    let backdrop = UIControl()
+    let backgroundMaterial = UIVisualEffectView()
+    private(set) var conserveResources = false
+    private var suppressPreview = false
     let panel = UIView()
+
+    func updateConfiguration(_ newValue: ChatAlbumPicker) {
+        let changed = config.roomTitle != newValue.roomTitle
+        config = newValue
+        restoreSelectionIfNeeded()
+        if changed && isViewLoaded { refreshSelection(); preview?.refreshRecipient() }
+    }
     let header = UIView()
     let grip = UIView()
     let close = UIButton(type: .system)
@@ -83,6 +81,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
     private var load: Task<Void, Never>?
     var export: Task<Void, Never>?
     var stopped = false
+    var handedOff = false
     var draftWork: Task<Void, Never>?
     var restoreWork: Task<Void, Never>?
     var didRestore = false
@@ -121,12 +120,16 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+        view.backgroundColor = .clear
         view.accessibilityViewIsModal = true
-        let backdrop = UIControl()
+        backdrop.backgroundColor = UIColor.black.withAlphaComponent(0.28)
         backdrop.frame = view.bounds
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.addAction(UIAction { [weak self] _ in self?.requestClose() }, for: .touchUpInside)
+        backgroundMaterial.frame = view.bounds
+        backgroundMaterial.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backgroundMaterial.isUserInteractionEnabled = false
+        view.addSubview(backgroundMaterial)
         view.addSubview(backdrop)
         view.addSubview(panel)
         panel.accessibilityIdentifier = "chat.album.sheet"
@@ -183,24 +186,37 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         monthLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         merge.configuration = .glass()
         bar.clipsToBounds = true
+        bar.layer.cornerCurve = .continuous
+        bar.backgroundColor = UIAccessibility.isReduceTransparencyEnabled ? .secondarySystemGroupedBackground : .clear
         categories.showsHorizontalScrollIndicator = false
         categories.contentInsetAdjustmentBehavior = .never
         actions.distribution = .fillEqually
         bar.contentView.addSubview(categories)
         bar.contentView.addSubview(actions)
+        camera.onLiveImage = { [weak self] live in self?.cameraHint.isHidden = live }
         cameraHint.contentMode = .center
         cameraHint.tintColor = .secondaryLabel
+        installTabs()
         buildCategories()
         refreshSelection()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(background), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(saveSelectionOnBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        for name in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange,
+                     UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                     UIAccessibility.reduceMotionStatusDidChangeNotification] {
+            center.addObserver(self, selector: #selector(resourcesChanged), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        resourcesChanged()
         source.changed = { [weak self] in
             if self?.presentedViewController is ChatAlbumFolderController { self?.dismiss(animated: false) }
             self?.refreshLibrary()
         }
         refreshLibrary()
+        if let first = config.initial { chooseCategory(first) }
+        else if session.limit == 0, let first = config.categories.first { chooseCategory(first) }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -217,6 +233,8 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
     func stop() {
         guard !stopped else { return }
         stopped = true
+        tabs.retained.removeAll()
+        tabs.queries.removeAll()
         restoreWork?.cancel()
         unmask()
         camera.setActive(false)
@@ -262,6 +280,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         source.purge()
+        tabs.retained.removeAll()
     }
 
     override func viewDidLayoutSubviews() {
@@ -271,6 +290,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         let inset = 5 * (1 - t)
         let width = min(620, bounds.width - inset * 2)
         let y = top + (1 - t) * distance + dismissOffset
+        backdrop.backgroundColor = UIColor.black.withAlphaComponent((0.28 + 0.09 * t) * (1 - dismissOffset / 170))
         panel.frame = CGRect(x: (bounds.width - width) / 2, y: y, width: width, height: max(1, bounds.height - y - inset))
         let height = panel.bounds.height
         let extra = min(24, max(0, UIFont.preferredFont(forTextStyle: .body).pointSize - 17))
@@ -308,6 +328,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         let available = merge.isHidden ? bar.bounds.width : max(0, bar.bounds.width - sideWidth - 6)
         recipient.frame = CGRect(x: bar.frame.minX, y: merge.frame.minY, width: min(available, recipient.intrinsicContentSize.width + 14), height: rowHeight)
         let pad = height - (merge.isHidden && recipient.isHidden ? bar.frame.minY : merge.frame.minY) + 12
+        layoutTabs()
         if grid.contentInset.bottom != pad { grid.contentInset.bottom = pad }
     }
 
@@ -318,6 +339,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         guard abs(v.y) > abs(v.x), !bar.frame.contains(point), merge.isHidden || !merge.frame.contains(point),
               recipient.isHidden || !recipient.frame.contains(point),
               !compact, export == nil else { return false }
+        if !tabs.onAlbum && point.y > header.frame.maxY { return false }
         if expanded { return v.y > 0 && (point.y < grid.frame.minY || grid.contentOffset.y <= 0) }
         return true
     }
@@ -328,7 +350,13 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         switch pan.state {
         case .began:
             overscroll = 0
+            if tabs.search.isFirstResponder { tabs.search.resignFirstResponder() }
             initialOffset = expanded ? distance : 0
+            if let live = panel.layer.presentation(), panel.layer.animationKeys()?.contains("position") == true {
+                initialOffset = min(distance, max(0, distance + top - live.frame.minY))
+                panel.layer.removeAnimation(forKey: "position")
+                panel.layer.removeAnimation(forKey: "bounds")
+            }
             handoff = false
             expanded = false
         case .changed:
@@ -337,31 +365,42 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             dismissOffset = min(130, max(0, -position) * 0.4)
             view.setNeedsLayout()
             view.layoutIfNeeded()
-            if position > distance || handoff {
+            if tabs.onAlbum && (position > distance || handoff) {
                 handoff = true
                 grid.contentOffset.y = min(max(0, grid.contentSize.height + grid.contentInset.bottom - grid.bounds.height), max(0, position - distance))
             }
         case .ended:
             let closing = initialOffset == 0 && (dy > 92 || v > 850)
-            snap(!closing && (abs(v) > 650 ? v < 0 : detent >= 0.5))
-            if closing { requestClose() }
+            if closing && !tabs.searching && session.selected.isEmpty && session.caption == config.caption {
+                requestClose()
+            } else {
+                let target = !closing && (abs(v) > 650 ? v < 0 : detent >= 0.5)
+                if target != (initialOffset >= distance / 2) { tabs.feedback.selectionChanged() }
+                snap(target, velocity: v)
+                if closing { requestClose() }
+            }
         default: snap(initialOffset > 0)
         }
     }
 
-    private func snap(_ large: Bool) {
+    func snap(_ large: Bool, velocity: CGFloat = 0) {
+        let remaining = abs((large ? top : top + distance) - panel.frame.minY)
+        let speed = min(4, abs(velocity) / max(1, remaining))
+        let duration = min(0.34, max(0.15, 0.18 + remaining / 1550 - speed * 0.02))
         expanded = large
         overscroll = 0
         detent = large ? 1 : 0
         dismissOffset = 0
         view.setNeedsLayout()
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.26, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : duration, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: speed, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.updateMaterial()
             self.view.layoutIfNeeded()
         }
     }
 
     func requestClose() {
         guard export == nil else { return }
+        if tabs.searching { endSearch(); return }
         guard !session.selected.isEmpty || session.caption != config.caption else { cancel(); return }
         let alert = UIAlertController(title: "放弃已选择的照片？", message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "继续编辑", style: .cancel))
@@ -374,10 +413,34 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         else { discardSelectionSnapshot(); config.onCancel() }
     }
 
+    @objc private func lowMemory() {
+        source.purge()
+        // Keep selections, search text and the current child. Inactive hosts can be rebuilt.
+        tabs.retained = tabs.retained.filter { $0.key == tabs.current }
+    }
+
+    @objc private func resourcesChanged() {
+        let process = ProcessInfo.processInfo
+        suppressPreview = process.thermalState == .serious || process.thermalState == .critical
+        conserveResources = process.isLowPowerModeEnabled || suppressPreview || process.physicalMemory <= 4_294_967_296
+        if conserveResources { source.purge() }
+        bar.backgroundColor = UIAccessibility.isReduceTransparencyEnabled ? .secondarySystemGroupedBackground : .clear
+        updateMaterial()
+        updateCamera()
+    }
+
+    private func updateMaterial() {
+        // Avoid offscreen blur passes during scrolling. Change the material only when settling.
+        let blur = expanded && !conserveResources && !UIAccessibility.isReduceTransparencyEnabled
+            && !UIAccessibility.isReduceMotionEnabled && view.isUserInteractionEnabled
+        guard (backgroundMaterial.effect != nil) != blur else { return }
+        backgroundMaterial.effect = blur ? UIBlurEffect(style: .systemUltraThinMaterial) : nil
+    }
+
     func updateCamera() {
-        let available = !appending && AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        let available = !suppressPreview && tabs.onAlbum && !appending && AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         cameraHint.image = UIImage(systemName: appending ? "arrow.uturn.backward.circle" : "camera", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30))
-        cameraHint.isHidden = available
+        cameraHint.isHidden = available && camera.hasLiveImage
         camera.isHidden = appending
         camera.setActive(available && !stopped && session.limit > 0 && camera.window != nil && presentedViewController == nil && UIApplication.shared.applicationState == .active && grid.indexPathsForVisibleItems.contains(IndexPath(item: 0, section: 0)))
     }
@@ -389,7 +452,9 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             let selected = title == "相册"
             let button = UIButton(type: .system)
             var cfg = UIButton.Configuration.plain()
-            cfg.image = UIImage(systemName: icons[title] ?? "ellipsis.circle") ?? UIImage(systemName: "map.fill")
+            let symbol = icons[title] ?? "ellipsis.circle"
+            let normal = symbol.hasSuffix(".fill") ? String(symbol.dropLast(5)) : symbol
+            cfg.image = UIImage(systemName: normal) ?? UIImage(systemName: symbol) ?? UIImage(systemName: "map")
             cfg.preferredSymbolConfigurationForImage = .init(pointSize: 22, weight: .medium)
             cfg.imagePlacement = .top
             cfg.imagePadding = 2
@@ -397,18 +462,25 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             cfg.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .caption2)]))
             cfg.baseForegroundColor = selected ? .systemBlue : .label
             button.configuration = cfg
-            button.backgroundColor = selected ? .secondarySystemFill : .clear
+            button.configurationUpdateHandler = { button in
+                let active = button.isSelected
+                button.configuration?.image = UIImage(systemName: active ? symbol : normal) ?? UIImage(systemName: symbol)
+                button.configuration?.baseForegroundColor = active ? .systemBlue : .label
+            }
+            button.isSelected = selected
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+            button.accessibilityLabel = title
             button.accessibilityIdentifier = "chat.album.category." + title
             button.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
-                if selected { self.openFolders() } else { self.config.onCategory(title) }
+                if selected && self.tabs.onAlbum { self.openFolders() } else { self.chooseCategory(title) }
             }, for: .touchUpInside)
             categories.addSubview(button)
         }
     }
 
     func refreshSelection() {
-        let count = session.selected.count
+        let count = tabs.onAlbum ? session.selected.count : 0
         for case let cell as ChatAlbumPhotoCell in grid.visibleCells {
             guard let path = grid.indexPath(for: cell), let asset = asset(path), asset.localIdentifier == cell.id else { continue }
             cell.sync(asset, session: session)
@@ -699,6 +771,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             do { try session.append([ChatAlbumItem(asset: asset)]) }
             catch { albumAlert(session.limit == 1 ? "当前只能发送单张照片" : "最多选择 \(session.limit) 张"); return }
         }
+        tabs.feedback.selectionChanged()
         month.alpha = 0
         refreshSelection()
     }
@@ -710,7 +783,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === grid else { return }
+        guard scrollView === grid, tabs.onAlbum else { return }
         if expanded && !compact && grid.isDragging {
             let offset = max(0, -scrollView.contentOffset.y)
             if offset != overscroll {
@@ -721,7 +794,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         guard let result = source.assets else { return }
         let items = grid.indexPathsForVisibleItems.map(\.item).filter { $0 > 0 }
         guard let first = items.min(), let last = items.max(), last <= result.count else { return }
-        let span = last - first + 1
+        let span = conserveResources ? 0 : last - first + 1
         source.warm(max(0, first - 1 - span)..<min(result.count, last + span), pixelSize: pixelSize)
         guard expanded || detent >= 1 || compact,
               let date = result.object(at: first - 1).creationDate else { month.alpha = 0; return }

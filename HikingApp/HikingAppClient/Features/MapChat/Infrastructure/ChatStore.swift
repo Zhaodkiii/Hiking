@@ -52,6 +52,7 @@ nonisolated struct ChatTimeline: Sendable {
     let messages: [ChatMessage]
     let pending: [String: String]
     let previews: [String: Data]
+    let senderHandoffs: Set<String>
     let after: Int64
     let cursor: String?
     let hasLocalHistory: Bool
@@ -301,13 +302,18 @@ actor ChatStore {
         let seq = try ChatWire.sequence(value.publishSeq)
         guard seq > 0 else { throw ChatFailure.protocolMismatch }
         let id = value.mine ? value.clientMessageId : nil
-        if let id { try db.rows("DELETE FROM outbox WHERE client_id=? AND room=?", [id, room]) }
         if try !db.rows("SELECT 1 FROM tombstone WHERE room=? AND server_id=?", [room, value.id]).isEmpty {
             if let id { try db.rows("DELETE FROM message WHERE room=? AND client_id=?", [room, id]) }
             return
         }
         if let old = try db.rows("SELECT version FROM message WHERE room=? AND server_id=? AND publish_seq IS NOT NULL", [room,value.id]).first,
-           let version = Int(old[0]), version >= value.version { return }
+           let version = Int(old[0]), version >= value.version {
+            if version == value.version, value.mine, value.clientMessageId != nil,
+               value.attachments != nil || ["image","image_text","album"].contains(value.kind) {
+                try reconcileSenderCopies(value, promote: false)
+            }
+            return
+        }
         decoded[value.id] = nil
         var item = value
         item.pin = nil
@@ -335,6 +341,100 @@ actor ChatStore {
                    item.mine ? "1" : "0", String(ChatWire.milliseconds(try ChatWire.date(item.submittedAt))),
                    String(ChatWire.milliseconds(try ChatWire.date(item.publishedAt))),
                    String(ChatWire.milliseconds(try ChatWire.date(item.expiresAt))), item.replyTo?.id, try db.seal(item)])
+        // Move ownership inside this same transaction. The deletion trigger queues the transfer
+        // for GC, which preserves it only while media_cache still references its encrypted path.
+        if let id {
+            if value.attachments != nil { try reconcileSenderCopies(value, promote: true) }
+            else if ["image","image_text","album"].contains(value.kind) {
+                try db.rows("DELETE FROM media_cache WHERE server_id=? AND variant='sender'", [item.id])
+            }
+            try db.rows("DELETE FROM outbox WHERE client_id=? AND room=?", [id, room])
+        }
+    }
+
+    private func reconcileSenderCopies(_ message: ChatMessage, promote: Bool) throws {
+        guard let clientID = message.clientMessageId, message.mine else { return }
+        let room = message.roomId
+        let existing = try db.rows("""
+          SELECT media_id,version FROM media_cache WHERE room=? AND server_id=? AND variant='sender'
+          """, [room, message.id])
+        var retained = Set<String>()
+        for (index, image) in (message.attachments ?? []).enumerated() {
+            guard HikingCacheConfiguration.uploadReuseEnabled,
+                  let proof = image.senderPreview, image.visibility == "visible",
+                  let version = image.version, image.ordinal == index,
+                  let deadline = try? ChatWire.date(proof.readValidUntil),
+                  let end = try? ChatWire.date(message.expiresAt),
+                  (1...8_388_608).contains(proof.byteCount) else { continue }
+            let expiry = min(ChatWire.milliseconds(min(deadline, end)), now + 300_000)
+            guard expiry > now else { continue }
+            if existing.contains(where: { $0[0] == image.id && $0[1] == String(version) }) {
+                // A replay can renew the lease only for the same immutable upload.
+                guard let row = try db.rows("SELECT payload FROM message WHERE server_id=? AND room=?", [message.id,room]).first,
+                      let previous: ChatMessage = try? db.unseal(row[0]),
+                      let old = previous.attachments?.first(where: { $0.id == image.id })?.senderPreview,
+                      old.clientMediaId == proof.clientMediaId, old.sha256 == proof.sha256,
+                      old.byteCount == proof.byteCount else { continue }
+                try db.rows("UPDATE media_cache SET expires_ms=? WHERE media_id=? AND variant='sender' AND server_id=?",
+                            [expiry, image.id, message.id])
+                retained.insert(image.id)
+            } else if promote {
+                try db.rows("""
+                    INSERT OR IGNORE INTO media_cache
+                    SELECT t.media_id,'sender',o.room,?, ?,t.path,t.byte_count,?,?
+                    FROM transfer t JOIN outbox o USING(client_id)
+                    JOIN room_access a ON a.room=o.room
+                    WHERE o.client_id=? AND o.room=? AND t.ordinal=? AND t.state='ready'
+                      AND t.client_media_id=? AND t.media_id=? AND t.sha256=? AND t.byte_count=? AND a.read_until>?
+                    """, [message.id,version,now,expiry,clientID,room,index,proof.clientMediaId,image.id,
+                          proof.sha256,proof.byteCount,now])
+            }
+        }
+        for row in existing where !retained.contains(row[0]) {
+            try db.rows("DELETE FROM media_cache WHERE media_id=? AND server_id=? AND variant='sender'",[row[0],message.id])
+        }
+        if promote { try trimMediaCache() }
+    }
+
+    /// Return only a resized, metadata-free rendition. The original never reaches the preview exporter.
+    func senderRendition(id: String, room: ChatRoom, variant: String) async throws -> Data? {
+        guard HikingCacheConfiguration.uploadReuseEnabled, room.capabilities.contains("read") else { return nil }
+        try check(room)
+        guard let row = try db.rows("""
+            SELECT m.payload FROM message m JOIN media_cache c ON c.server_id=m.server_id AND m.room=c.room
+            JOIN room_access a ON a.room=m.room
+            WHERE c.room=? AND c.media_id=? AND c.variant='sender' AND c.expires_ms>?
+              AND a.read_until>? AND coalesce(a.membership_epoch,0)=?
+            """, [room.id,id,now,now,room.team?.membershipEpoch ?? 0]).first,
+              let message: ChatMessage = try? db.unseal(row[0]),
+              let image = message.attachments?.first(where: { $0.id == id }),
+              message.mine, image.visibility == "visible",
+              let proof = image.senderPreview, let version = image.version,
+              image.availableVariants?.contains(variant) == true, ["thumb","display","high"].contains(variant),
+              message.attachments?.contains(image) == true else { return nil }
+        func path() throws -> String? {
+            try db.rows("""
+                SELECT c.path FROM media_cache c JOIN room_access a USING(room)
+                JOIN message m ON m.server_id=c.server_id AND m.room=c.room
+                WHERE c.room=? AND c.media_id=? AND c.variant='sender' AND c.server_id=?
+                  AND c.version=? AND m.version=? AND m.mine=1 AND m.state='published'
+                  AND c.expires_ms>? AND m.expires_ms>? AND a.read_until>?
+                """, [room.id,image.id,message.id,version,message.version,now,now,now]).first?.first
+        }
+        guard let file = try path() else { return nil }
+        guard let data = try? db.readFile(file),
+              HikingUploadReuse.matches(data, sha256:proof.sha256, byteCount:proof.byteCount) else {
+            try db.rows("DELETE FROM media_cache WHERE path=?", [file])
+            try db.reclaim()
+            return nil
+        }
+        let sizes = variant == "thumb" ? [320] : (variant == "display" ? [2048] : [16384, 4096, 2048])
+        let projected = try await ChatMediaTransfer.jpeg(data, sizes: sizes)
+        try Task.checkCancellation()
+        try check(room)
+        guard try path() == file else { throw ChatFailure.stale }
+        try db.rows("UPDATE media_cache SET used_ms=? WHERE path=?", [now,file])
+        return projected
     }
 
     func rememberCard(_ item: ChatTeamCard, in room: ChatRoom) throws {
@@ -558,7 +658,22 @@ actor ChatStore {
                 previews[job.id] = job.preview
             }
         }
-        return ChatTimeline(messages: items, pending: states, previews: previews, after: try ChatWire.sequence(after), cursor: cursor == "" ? nil : cursor,
+        var handoffs = Set<String>()
+        if HikingCacheConfiguration.uploadReuseEnabled, items.contains(where: { $0.mine && $0.media?.senderPreview != nil }) {
+            let authorized = try db.rows("""
+                SELECT c.media_id FROM media_cache c JOIN room_access a USING(room)
+                JOIN message m ON m.server_id=c.server_id AND m.room=c.room
+                WHERE c.room=? AND c.variant='sender' AND c.expires_ms>? AND m.expires_ms>? AND a.read_until>?
+                """, [room.id,now,now,now])
+            let ids = Set(authorized.map { $0[0] })
+            for item in items where item.mine {
+                guard let id = item.clientMessageId else { continue }
+                for image in item.attachments ?? [] where ids.contains(image.id) {
+                    handoffs.insert(image.localPreviewKey(id))
+                }
+            }
+        }
+        return ChatTimeline(messages: items, pending: states, previews: previews, senderHandoffs: handoffs, after: try ChatWire.sequence(after), cursor: cursor == "" ? nil : cursor,
                             hasLocalHistory: rows.count > limit, clockOffset: clockOffset)
     }
 
@@ -972,7 +1087,7 @@ extension ChatStore {
             let bytes = Int64(row[1]) ?? 0
             switch row[0] {
             case "thumb": usage.thumbnails = bytes
-            case "display", "high": usage.pictures += bytes
+            case "display", "high", "sender": usage.pictures += bytes
             default: usage.pending += bytes
             }
         }
@@ -981,23 +1096,68 @@ extension ChatStore {
 
     func clearCache(room: String? = nil, variant: String? = nil) throws {
         try db.rows("""
-            DELETE FROM media_cache WHERE (? IS NULL OR room=?) AND (? IS NULL OR variant=?)
-            """, [room,room,variant,variant])
+            DELETE FROM media_cache WHERE (? IS NULL OR room=?) AND
+              (? IS NULL OR variant=? OR (?='display' AND variant IN ('sender','high')))
+            """, [room,room,variant,variant,variant])
         try db.reclaim(all: true)
     }
 
-    func media(_ id: String, variant: String, room: String) throws -> Data? {
+    /// The decoded cache may never outlive the exact bytes it rendered, the message, or room access.
+    func thumbnailLease(id: String, variant: String, room: ChatRoom, serverID: String,
+                        messageVersion: Int, mediaVersion: Int) throws -> Date? {
+        guard variant == "thumb" || variant == "sender", room.capabilities.contains("read") else { return nil }
+        try check(room)
+        guard let result = try db.rows("""
+            SELECT min(c.expires_ms,m.expires_ms,a.read_until) FROM media_cache c
+            JOIN room_access a USING(room) JOIN message m ON m.room=c.room AND c.server_id=m.server_id
+            WHERE c.room=? AND c.media_id=? AND c.variant=? AND c.version=?
+              AND m.server_id=? AND m.version=? AND m.state='published'
+              AND coalesce(a.membership_epoch,0)=? AND (?='thumb' OR m.mine=1)
+            """, [room.id,id,variant,mediaVersion,serverID,messageVersion,room.team?.membershipEpoch ?? 0,variant]).first,
+              let expiry = Int64(result[0]), expiry > now else { return nil }
+        return Date(timeIntervalSince1970: Double(expiry)/1000 - clockOffset)
+    }
+
+    func media(_ id: String, variant: String, room: String, version: Int? = nil) throws -> Data? {
+        guard ["thumb","display","high"].contains(variant) else { return nil }
         guard let row = try db.rows("""
             SELECT c.path FROM media_cache c JOIN room_access a USING(room)
             JOIN message m ON m.server_id=c.server_id AND m.room=c.room
             WHERE c.room=? AND c.media_id=? AND c.variant=? AND c.expires_ms>? AND m.expires_ms>? AND a.read_until>?
-            """, [room,id,variant,now,now,now]).first else { return nil }
+              AND (? IS NULL OR c.version=?)
+            """, [room,id,variant,now,now,now,version,version]).first else { return nil }
         guard let bytes = try? db.readFile(row[0]) else {
             try db.rows("DELETE FROM media_cache WHERE path=?", [row[0]])
             try db.reclaim()
             return nil
         }
         try db.rows("UPDATE media_cache SET used_ms=? WHERE media_id=? AND variant=?", [now,id,variant])
+        return bytes
+    }
+
+    /// A fresh access response can extend a still-present encrypted derivative. Never extend
+    /// sender originals, retain expired data past normal pruning, or grant access from a URL alone.
+    func renewMedia(_ link: ChatLink, room: ChatRoom, message: ChatMessage) throws -> Data? {
+        guard link.available, ["thumb", "display", "high"].contains(link.variant),
+              let version = link.resourceRev, let deadline = link.readValidUntil,
+              room.capabilities.contains("read"), message.roomId == room.id,
+              message.mine || room.peer?.foldMedia != true,
+              message.attachments?.contains(where: {
+                  $0.id == link.mediaId && $0.visibility == "visible" && $0.version == version
+              }) == true else { return nil }
+        try check(room)
+        let expiry = ChatWire.milliseconds(try ChatWire.date(deadline))
+        guard expiry > now, let row = try db.rows("""
+            SELECT c.path,c.byte_count FROM media_cache c JOIN room_access a USING(room)
+            JOIN message m ON m.server_id=c.server_id AND m.room=c.room
+            WHERE c.room=? AND c.server_id=? AND c.media_id=? AND c.variant=? AND c.version=?
+              AND c.expires_ms<=? AND m.state='published' AND m.version=? AND m.expires_ms>?
+              AND a.read_until>? AND coalesce(a.membership_epoch,0)=?
+            """, [room.id,message.id,link.mediaId,link.variant,version,now,message.version,now,now,
+                  room.team?.membershipEpoch ?? 0]).first,
+              let bytes = try? db.readFile(row[0]), bytes.count == Int(row[1]), !bytes.isEmpty
+        else { return nil }
+        try db.rows("UPDATE media_cache SET expires_ms=?,used_ms=? WHERE path=?", [expiry,now,row[0]])
         return bytes
     }
 
@@ -1012,13 +1172,17 @@ extension ChatStore {
                 FROM message WHERE server_id=? AND room=? AND expires_ms>?
                 """, [link.mediaId,link.variant,room,link.resourceRev ?? 0,path,bytes.count,now,expiry,
                        messageID,room,now])
-            if try cacheBytes() > 256 * 1024 * 1024 {
-                try db.rows("""
-                    DELETE FROM media_cache WHERE rowid IN (SELECT rowid FROM
-                    (SELECT rowid,sum(byte_count) OVER (ORDER BY used_ms DESC,rowid DESC) AS used FROM media_cache)
-                    WHERE used>?)
-                    """, [192 * 1024 * 1024])
-            }
+            try trimMediaCache()
+        }
+    }
+
+    private func trimMediaCache() throws {
+        if try cacheBytes() > 256 * 1024 * 1024 {
+            try db.rows("""
+                DELETE FROM media_cache WHERE rowid IN (SELECT rowid FROM
+                (SELECT rowid,sum(byte_count) OVER (ORDER BY used_ms DESC,rowid DESC) AS used FROM media_cache)
+                WHERE used>?)
+                """, [192 * 1024 * 1024])
         }
     }
 }

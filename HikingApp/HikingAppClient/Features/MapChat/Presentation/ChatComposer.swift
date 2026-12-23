@@ -44,12 +44,13 @@ struct ChatComposer: View {
     @State private var discardPhoto = false
     @State private var editorFocused = false
     @State private var showAlbum = false
+    @State private var albumPreparation = ChatAlbumPreparation()
     @State private var albumStore: ChatStore?
     @State private var showPin = false
     @State private var albumDraft = ""
     @State private var albumEpoch = UUID()
     @State private var resumeKeyboard = false
-    @State private var nextCategory: String?
+    @State private var initialCategory: String?
     @State private var tool: ChatTool?
     @State private var draftSelection = ChatDraftSelection()
     @State private var mapSelection: TextSelection?
@@ -238,8 +239,31 @@ struct ChatComposer: View {
         }
     }
 
+    @ViewBuilder private var photoPreparation: some View {
+        if albumPreparation.belongs(to: room, epoch: runtime.generation) {
+            if albumPreparation.task != nil {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(albumPreparation.label).font(.footnote)
+                        ProgressView(value: albumPreparation.progress)
+                    }
+                    if !albumPreparation.committing {
+                        Button("取消") { albumPreparation.cancel() }.frame(minHeight: 44)
+                    }
+                }.accessibilityIdentifier("chat.album.preparing")
+            } else if let failure = albumPreparation.failure {
+                HStack {
+                    Text(failure).font(.footnote)
+                    Spacer()
+                    Button("继续编辑") { presentAlbum() }.frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
     private var composerLayout: some View {
         VStack(spacing: 6) {
+            photoPreparation
             if reply != nil || hasImage || place != nil || presence != nil || preview != nil {
                 VStack(spacing: 5) { attachments }
                     .padding(8)
@@ -326,19 +350,19 @@ struct ChatComposer: View {
         .task(id: room.id) {
             albumStore = try? await runtime.store()
         }
-        .fullScreenCover(isPresented: $showAlbum, onDismiss: finishAlbum) {
-            ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
-                            categories: categories, onCategory: { nextCategory = $0; showAlbum = false },
-                            onSend: sendAlbum, onCancel: { showAlbum = false }, roomTitle: room.title, draftStore: albumStore, roomID: room.id)
-                .ignoresSafeArea()
-                .presentationBackground(.clear)
-                .interactiveDismissDisabled()
+        .background {
+            ChatAttachmentPresenter(visible: showAlbum, config: attachmentConfiguration, didClose: finishAlbum, open: presentAlbum)
+                .frame(width: 0, height: 0)
         }
         .onChange(of: allowImage) { _, enabled in
-            if !enabled { showAlbum = false; removeAttachment() }
+            if !enabled { albumPreparation.clear(); showAlbum = false; removeAttachment() }
         }
+        .onChange(of: runtime.generation) { _, _ in albumPreparation.clear(); showAlbum = false }
+        .onChange(of: room.visibilityRevision) { _, _ in albumPreparation.clear(); showAlbum = false }
+        .onChange(of: room.team?.membershipEpoch) { _, _ in albumPreparation.clear(); showAlbum = false }
+        .onChange(of: categories) { _, _ in showAlbum = false }
         .onChange(of: runtime.activeRoom?.id) { _, id in
-            if id != room.id { showAlbum = false; tool = nil; nextCategory = nil }
+            if id != room.id { albumPreparation.clear(); showAlbum = false; tool = nil; initialCategory = nil }
         }
         .sheet(item: $tool, onDismiss: {
             if restoreToolFocus, runtime.activeRoom?.id == room.id { focused = true }
@@ -365,12 +389,12 @@ struct ChatComposer: View {
     }
 
     private func presentAlbum() {
-        guard !busy, !hasImage, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
+        guard albumPreparation.task == nil, !busy, !hasImage, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
         albumDraft = text
         albumEpoch = runtime.generation
         resumeKeyboard = focused
         focused = false
-        nextCategory = nil
+        initialCategory = nil
         imageSession?.viewingImage = true
         showAlbum = true
     }
@@ -378,34 +402,92 @@ struct ChatComposer: View {
     private func finishAlbum() {
         imageSession?.viewingImage = false
         guard runtime.activeRoom?.id == room.id, albumEpoch == runtime.generation else { return }
-        defer { nextCategory = nil }
-        if let category = nextCategory {
-            if category == "大致位置" { locate(true) }
-            else { tool = ChatTool(category) }
-        } else if resumeKeyboard { focused = true }
+        initialCategory = nil
+        if resumeKeyboard { focused = true }
     }
 
-    private func sendAlbum(_ photos: [Data], _ caption: String, _ original: Bool, _ grouped: Bool,
-                           _ sources: [String]) async throws {
-        guard showAlbum, !busy, runtime.activeRoom?.id == room.id, runtime.generation == albumEpoch else {
-            throw ChatFailure.stale
+    private var attachmentConfiguration: ChatAlbumPicker {
+        ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
+                        categories: categories, onSend: { _,_,_,_,_ in throw ChatFailure.stale },
+                        onCancel: { showAlbum = false }, roomTitle: room.title,
+                        draftStore: albumStore, roomID: room.id, page: attachmentPage, initial: initialCategory,
+                        handoff: prepareAlbum, restorePending: { picker in
+                            albumPreparation.restore(picker, room: room, epoch: albumEpoch)
+                        })
+    }
+
+    private func attachmentPage(_ name: String) -> AnyView {
+        let valid = { showAlbum && runtime.generation == albumEpoch && runtime.activeRoom?.id == room.id }
+        let finish = {
+            guard valid() else { return }
+            showAlbum = false
         }
-        busy = true
-        defer { busy = false }
+        return AnyView(Group {
+            switch name {
+            case "位置", "大致位置":
+                ChatAttachmentMap(room: room, attach: { identity, location in
+                    guard valid() else { return }
+                    presence = identity
+                    preview = location
+                    if text.isEmpty { text = "分享大致位置" }
+                    finish()
+                }, finish: finish, mention: { target in
+                    guard valid() else { return }
+                    place = target
+                    presence = nil
+                    preview = nil
+                    resumeKeyboard = true
+                    finish()
+                })
+            case "集合点", "装备清单", "重要通知":
+                ChatCardsView(room: room, tool: ChatTool(name))
+            default:
+                ChatAttachmentResources(name: name, room: room, draft: Binding(get: { text }, set: {
+                    if valid() { text = $0 }
+                }), finish: finish)
+            }
+        }
+        .environment(runtime)
+        .environment(\.destinationAPI, runtime.destinationAPI)
+        .environment(\.hikingPlanningActions, HikingPlanningActions(api: runtime.destinationAPI)))
+    }
+
+    private func prepareAlbum(_ picker: ChatAlbumController) {
+        let epoch = albumEpoch
+        let currentRoom = room
+        let draft = albumDraft
+        let caption = picker.session.caption
+        let selectedReply = reply?.id
         let ids = tagged.filter { caption.contains($0.value) }.keys.sorted()
         let destination = room.type == "destination"
-        if let preview, (ChatDate.parse(preview.expiresAt) ?? .distantPast) <= Date() { throw ChatFailure.stale }
-        if let sampled = ChatDate.parse(presence?.sampledAt), -sampled.timeIntervalSinceNow > 60 { throw ChatFailure.stale }
+        let identity = presence
+        let location = preview
         let metadata = ChatSend(clientMessageId: UUID().uuidString, kind: "image", body: caption,
-            replyToId: reply?.id, topicPlaceId: place?.id, mentionAuthorIds: ids.isEmpty ? nil : ids,
-            presenceSnapshot: destination ? (presence ?? sharing.confirmedIdentity(for: room)) : nil,
-            location: destination ? ChatLocationInput(state: preview == nil ? "omitted" : "attached", previewId: preview?.previewId) : nil)
-        try await runtime.submitAlbum(photos, sources: sources, highQuality: original, grouped: grouped,
-            metadata: metadata, room: room, originalDraft: albumDraft, epoch: albumEpoch)
-        guard runtime.activeRoom?.id == room.id, runtime.generation == albumEpoch else { return }
-        tagged = [:]; reply = nil; place = nil; presence = nil; preview = nil
-        showAlbum = false
-        sent()
+            replyToId: selectedReply, topicPlaceId: place?.id, mentionAuthorIds: ids.isEmpty ? nil : ids,
+            presenceSnapshot: destination ? (identity ?? sharing.confirmedIdentity(for: room)) : nil,
+            location: destination ? ChatLocationInput(state: location == nil ? "omitted" : "attached", previewId: location?.previewId) : nil)
+        let valid = {
+            guard runtime.generation == epoch, let active = runtime.activeRoom else { return false }
+            return active.id == currentRoom.id && active.visibilityRevision == currentRoom.visibilityRevision &&
+                active.team?.membershipEpoch == currentRoom.team?.membershipEpoch && active.chatImageLimit > 0
+        }
+        guard showAlbum, !busy, valid() else { return }
+        let started = albumPreparation.start(picker, room: currentRoom, epoch: epoch, validate: valid) {
+            photos, _, original, grouped, sources in
+            guard valid() else { throw ChatFailure.stale }
+            if let location, (ChatDate.parse(location.expiresAt) ?? .distantPast) <= Date() { throw ChatFailure.stale }
+            if let sampled = ChatDate.parse(identity?.sampledAt), -sampled.timeIntervalSinceNow > 60 { throw ChatFailure.stale }
+            try await runtime.submitAlbum(photos, sources: sources, highQuality: original, grouped: grouped,
+                metadata: metadata, room: currentRoom, originalDraft: draft, epoch: epoch, preserveNewDraft: true)
+            guard valid() else { return }
+            if text.isEmpty { tagged = [:] }
+            if reply?.id == selectedReply { reply = nil }
+            if place?.id == metadata.topicPlaceId { place = nil }
+            if presence?.sampledAt == identity?.sampledAt { presence = nil }
+            if preview?.previewId == location?.previewId { preview = nil }
+            sent()
+        }
+        if started { showAlbum = false }
     }
 
     private func photoReview(_ draft: ChatImageDraft) -> some View {
@@ -488,7 +570,10 @@ struct ChatComposer: View {
 
     @ViewBuilder private var tools: some View {
         Button("照片与拍摄", systemImage: "photo", action: presentAlbum)
-        Button("收藏", systemImage: "star") { tool = ChatTool("收藏") }
+        Button("收藏", systemImage: "star") {
+            if categories.contains("收藏") { presentAlbum(); initialCategory = "收藏" }
+            else { tool = ChatTool("收藏") }
+        }
         Button("语音转文字", systemImage: "waveform") { openEditor("语音转文字") }
         Button("展开编辑", systemImage: "arrow.up.left.and.arrow.down.right") { openEditor("展开编辑") }
         if maySchedule && !trimmed.isEmpty {
@@ -504,7 +589,7 @@ struct ChatComposer: View {
                 }
             }
             Button("标记本条现场或场外身份", systemImage: "location") { locate(false) }
-            Button("预览本条大致位置", systemImage: "location.circle") { locate(true) }
+            Button("预览本条大致位置", systemImage: "location.circle") { presentAlbum(); initialCategory = "大致位置" }
         }
         if room.chatHasPinTool {
             Button("发送静态位置卡", systemImage: "mappin.circle") { showPin = true }
@@ -528,12 +613,12 @@ struct ChatComposer: View {
                     preview = try await probe.preview(room: room, runtime: runtime)
                     if text.isEmpty { text = "分享大致位置" }
                 }
-            } catch { notice = error.localizedDescription }
+            } catch { notice = ChatAttachmentError.message(error) }
         }
     }
 
     private func submit(pin: ChatPin? = nil) {
-        guard !busy, room.id == runtime.activeRoom?.id, room.chatAllowsSend else { return }
+        guard !busy, albumPreparation.task == nil, room.id == runtime.activeRoom?.id, room.chatAllowsSend else { return }
         guard !ChatCompositionProbe.active else {
             UIAccessibility.post(notification: .announcement, argument: "请先完成选词")
             return
@@ -653,7 +738,7 @@ struct ChatPinPicker: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirm) {
                         guard let selected else { return }
-                        send(ChatPin(source: "manual", point: .init(lon: selected.longitude, lat: selected.latitude),
+                        send(ChatPin(source: "manual", point: .selected(onMap: selected),
                                      label: label.isEmpty ? "集合点" : label, sampledAt: Date().ISO8601Format(),
                                      routeVersionId: route))
                         dismiss()

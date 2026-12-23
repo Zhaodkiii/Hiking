@@ -162,11 +162,22 @@ def operation(asset, revision, issue=False):
 
 def snapshot(profile):
     current = None
-    if profile.current_id and not settings.AVATAR_READ_ENABLED:
+    if profile.current_id and (
+        not settings.AVATAR_READ_ENABLED
+        or profile.current.state != "active"
+        or profile.current.user_id != profile.user_id
+    ):
         current = dict(availability="unavailable")
     elif profile.current_id:
         try:
             current = dict(
+                # Only the authenticated owner sees this receipt. The source is
+                # permitted for local display, never as the bytes of an OSS rendition.
+                owner_preview=dict(
+                    upload_id=str(profile.current.pk),
+                    sha256=profile.current.sha256,
+                    byte_count=profile.current.byte_count,
+                ),
                 small_url=sign(profile.current, "s128"),
                 large_url=sign(profile.current, "s512"),
                 expires_at=now() + timedelta(seconds=180),

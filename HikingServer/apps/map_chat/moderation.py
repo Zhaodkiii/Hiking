@@ -158,7 +158,7 @@ def _rooms(op, user, body, params):
                     id=str(mark.uuid),
                     name=mark.name,
                     point=dict(lon=mark.public_lon, lat=mark.public_lat),
-                    enabled=mark.state in ("active", "enabled"),
+                    enabled=mark.state in Place.MENTIONABLE_STATES,
                     revision=mark.revision,
                 )
             )
@@ -195,7 +195,8 @@ def _rooms(op, user, body, params):
             place.revision += 1
         place.name = _text(body.get("name", place.name), 120)
         place.public_lon, place.public_lat = p["lon"], p["lat"]
-        place.state = "active" if body.get("enabled", place.state == "active") else "disabled"
+        enabled = body.get("enabled", place.state in Place.MENTIONABLE_STATES)
+        place.state = "active" if enabled else "disabled"
         place.save()
         _record(user, op, body, place, after=place.state)
     elif op == "configure":
@@ -239,7 +240,7 @@ def _rooms(op, user, body, params):
             id=str(place.uuid),
             name=place.name,
             point=p,
-            enabled=place.state == "active",
+            enabled=place.state in Place.MENTIONABLE_STATES,
             revision=place.revision,
         )
     return _room(room)

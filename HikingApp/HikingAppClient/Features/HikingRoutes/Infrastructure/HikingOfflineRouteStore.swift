@@ -199,6 +199,29 @@ final class HikingOfflineRouteStore: ObservableObject {
         HikingOfflineRouteKey(route: route).flatMap { active[Job(server: server, key: $0)] }
     }
 
+    func publicBytes(route: HikingPublishedRoute, server: URL, id: UUID,
+                     size: Int, digest: String) async throws -> Data? {
+        guard HikingCacheConfiguration.uploadReuseEnabled, let key = HikingOfflineRouteKey(route: route),
+              (1...16_000_000).contains(size) else { return nil }
+        let namespace = HikingRouteAccess.namespace(server)
+        guard !denied(key, namespace: namespace) else { throw CancellationError() }
+        let folder = directory(key, server: server)
+        let url = fileURL(id, in: folder)
+        let root = workspace
+        let data = await Task.detached(priority: .utility) { () -> Data? in
+            guard HikingOfflinePolicy.owned(url, by: root),
+                  FileManager.default.fileExists(atPath: folder.appendingPathComponent("ready").path),
+                  let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  info.isRegularFile == true, info.fileSize == size,
+                  let bytes = try? Data(contentsOf: url),
+                  HikingUploadReuse.matches(bytes, sha256: digest, byteCount: size) else { return nil }
+            return bytes
+        }.value
+        try Task.checkCancellation()
+        guard !denied(key, namespace: namespace) else { throw CancellationError() }
+        return data
+    }
+
     func downloaded(_ route: HikingPublishedRoute, server: URL) -> HikingDownloadedRoute? {
         guard let key = HikingOfflineRouteKey(route: route) else { return nil }
         return try? index(at: directory(key, server: server))
@@ -453,6 +476,16 @@ final class HikingOfflineRouteStore: ObservableObject {
                 if (try? await verify(existing, size: file.size, sha256: file.sha256)) != nil {
                     if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
                     try FileManager.default.linkItem(at: existing, to: target)
+                } else if HikingCacheConfiguration.uploadReuseEnabled,
+                          file.role == "thumbnail", let cache,
+                          let hit = await cache.read(route.publicImageKey(server: api.baseURL, file: file.id, large: false)),
+                          hit.metadata["digest"] == file.sha256,
+                          HikingUploadReuse.matches(hit.data, sha256: file.sha256, byteCount: file.size) {
+                    try check(job)
+                    let bytes = hit.data
+                    try await Task.detached(priority: .utility) {
+                        try bytes.write(to: target, options: .atomic)
+                    }.value
                 } else {
                     missing.append(file)
                     continue

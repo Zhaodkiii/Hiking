@@ -101,6 +101,11 @@ final class ChatCameraSession {
 final class ChatCameraTileView: UIView {
     private var manager: CustomCameraManager?
     private var wantsPreview = false
+    private var startup: Task<Void, Never>?
+    private var observation: NSKeyValueObservation?
+    private(set) var hasLiveImage = false
+    var onLiveImage: ((Bool) -> Void)?
+    private var generation = UUID()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -138,14 +143,46 @@ final class ChatCameraTileView: UIView {
             stop()
             return
         }
-        guard manager == nil else { return }
+        guard manager == nil, startup == nil else { return }
+        // Avoid acquiring hardware during a fling, a short tab visit or the opening frame.
+        startup = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            guard let self else { return }
+            startup = nil
+            guard wantsPreview, window != nil, UIApplication.shared.applicationState == .active,
+                  AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+            startTile()
+        }
+    }
+
+    private func startTile() {
         let camera = CustomCameraManager(captureSession: AVCaptureSession(), captureDeviceInputType: AVCaptureDeviceInput.self)
         guard camera.configureChatTile(in: self) else { return }
         manager = camera
+        let token = generation
+        camera.cameraLayer.opacity = 0
+        observation = camera.cameraLayer.observe(\.isPreviewing, options: [.initial, .new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.generation == token, let layer = self.manager?.cameraLayer else { return }
+                self.hasLiveImage = layer.isPreviewing
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(UIAccessibility.isReduceMotionEnabled ? 0 : 0.16)
+                layer.opacity = self.hasLiveImage ? 1 : 0
+                CATransaction.commit()
+                self.onLiveImage?(self.hasLiveImage)
+            }
+        }
         setNeedsLayout()
     }
 
     @objc private func stop() {
+        startup?.cancel()
+        startup = nil
+        guard manager != nil else { return }
+        generation = UUID()
+        observation = nil
+        hasLiveImage = false
+        onLiveImage?(false)
         manager?.stopChatTile()
         manager = nil
     }

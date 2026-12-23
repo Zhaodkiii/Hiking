@@ -120,6 +120,10 @@ struct HikingOfflineWaypoints: Decodable {
             var id: UUID { thumbnailFileId }
             let fileId: UUID
             let thumbnailFileId: UUID
+            var thumbnailSha256: String? = nil
+            var thumbnailSize: Int? = nil
+            var displaySha256: String? = nil
+            var displaySize: Int? = nil
             var sortOrder: Int? = nil
         }
     }
@@ -178,6 +182,13 @@ nonisolated enum HikingOfflineRouteError: LocalizedError {
 }
 
 extension HikingPublishedRoute {
+    func publicImageKey(server: URL, file: UUID, large: Bool) -> HikingCacheKey {
+        HikingCacheKey(.image, scope: "public", parts: [
+            server.absoluteString, "route", id.lowercased(), versionId.lowercased(),
+            file.uuidString, large ? "display" : "thumb"
+        ])
+    }
+
     /// Marker photos and unattached shots share a single, version-scoped album.
     var publicAlbum: [HikingOfflineWaypoints.Waypoint.Photo] {
         var seen = Set<UUID>()

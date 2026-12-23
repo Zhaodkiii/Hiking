@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from hk31_accept import GROUPS
+from hk31_accept import GROUPS, UPLOAD_GROUPS
 
 SCRIPTS = Path(__file__).resolve().parent
 SERVER = SCRIPTS.parent.parent / "HikingServer"
@@ -54,7 +54,8 @@ def teams(folder, device):
         raise RuntimeError("Requires a dedicated simulator and an unused Documents/HK27")
     with service(folder, "scripts/run_trail_local.py",
                  r"HK-27 info: (.+?)/info\n[\s\S]*Uvicorn running on http://127\.0\.0\.1:18947",
-                 env={**os.environ, "HK18K_ARCHIVE_FIXTURE": "1", "HK31_PLANS_FIXTURE": "1"}) as source:
+                 env={**os.environ, "HK18K_ARCHIVE_FIXTURE": "1", "HK18L_ATTACHMENT_FIXTURE": "1",
+                      "HK31_PLANS_FIXTURE": "1"}) as source:
         target.mkdir(mode=0o700)
         try:
             for name in ("info", "token", "peer-token", "nearby-token", "archive-token", "empty-token"):
@@ -73,18 +74,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--products", type=Path, required=True)
     parser.add_argument("--device", required=True)
-    parser.add_argument("--stage", choices=[*GROUPS, "all", "suite"], default="all")
+    parser.add_argument("--stage", choices=[*GROUPS, *UPLOAD_GROUPS, "all", "suite"], default="all")
     parser.add_argument("--teams", action="store_true", help="Include disposable trail, chat and calendar fixtures for suite")
     args = parser.parse_args()
-    if args.teams and args.stage != "suite":
-        parser.error("--teams is only for --stage suite")
+    if args.stage == "C3":
+        args.teams = True
+    if args.teams and args.stage not in ("suite", "C3"):
+        parser.error("--teams is only for --stage suite or C3")
     with tempfile.TemporaryDirectory(prefix="hk31-") as tmp, contextlib.ExitStack() as stack:
         folder = Path(tmp)
         port = stack.enter_context(service(folder, "scripts/run_cache_contract.py",
                                    r"HK-31 test fixture http://127\.0\.0\.1:(\d+)/", "--port", "0"))
         command = [sys.executable, SCRIPTS / "hk31_accept.py", "--device", args.device,
                    "--products", args.products, "--port", port, "--stage", args.stage]
-        if args.stage in ("all", "suite", "S3", "S4"):
+        if args.stage in ("all", "suite", "S3", "S4", "U3"):
             env = folder / "env.json"
             stack.enter_context(service(folder, "scripts/tests/publication_fixture.py",
                                         r"Fixture ready (\d+)", env))

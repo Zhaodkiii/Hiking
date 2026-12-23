@@ -34,3 +34,47 @@ nonisolated final class AvatarTests: XCTestCase {
         XCTAssertEqual(op.upload?.headers["x-oss-forbid-overwrite"],"true")
     }
 }
+
+extension AvatarTests {
+    @MainActor func testOwnerOnlyAvatarReusesApprovedCropUntilReplacement() async throws {
+        let store = AvatarUploadPreview()
+        let owner = AvatarUploadPreview.Scope(server: URL(string: "https://example.invalid")!, owner: 10)
+        let id = UUID()
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 60)).image { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 60, height: 60))
+        }
+        let bytes = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        let draft = AvatarDraft(data: bytes, side: 60, revision: "3", key: "test", created: .now, id: id.uuidString)
+        let small = "https://test.invalid/ready/\(id)/s128.jpg"
+        let large = "https://test.invalid/ready/\(id)/s512.jpg"
+        let stamp = store.generation
+        func snapshot(_ rev: Int, hash: String, ttl: Double = 180) throws -> AvatarState {
+            let grant: [String: Any] = ["upload_id": id.uuidString, "sha256":hash,"byte_count": bytes.count]
+            let current: [String: Any] = ["owner_preview":grant, "small_url":small+"?s=1", "large_url":large+"?s=1",
+                                          "expires_at":Date().addingTimeInterval(ttl).ISO8601Format(.iso8601)]
+            let body: [String: Any] = ["current":current,"revision":String(rev),"avatar_revision":"1","can_upload":true]
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(AvatarState.self, from: JSONSerialization.data(withJSONObject: body))
+        }
+        store.stage(draft, for: owner, generation: stamp)
+        XCTAssertNil(store.image(small, for: owner))
+        await store.apply(try snapshot(4, hash: String(repeating: "0",count:64)), for: owner, generation: stamp)
+        XCTAssertNil(store.image(small, for: owner))
+        let approved = try snapshot(5, hash: draft.metadata.sha256)
+        await store.apply(approved, for: owner, generation: stamp)
+        XCTAssertNotNil(store.image(small+"?s=2", for: owner))
+        XCTAssertNotNil(store.image(large+"?s=2", for: owner))
+        XCTAssertNil(store.image(small, for: .init(server: owner.server, owner: 12)))
+        XCTAssertNil(store.image(small, for: .init(server: URL(string: "https://other.invalid")!, owner: 10)))
+        XCTAssertNil(store.image(small+"-other", for: owner))
+        await store.apply(try snapshot(6, hash:draft.metadata.sha256, ttl:-1), for:owner,generation:stamp)
+        await store.apply(approved, for: owner, generation: stamp)
+        XCTAssertNil(store.image(small, for: owner))
+        store.clear()
+        store.stage(draft, for: owner, generation: stamp)
+        await store.apply(approved, for: owner, generation: store.generation)
+        XCTAssertNil(store.image(large, for: owner))
+    }
+}
