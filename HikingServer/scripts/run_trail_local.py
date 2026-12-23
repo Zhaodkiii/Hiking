@@ -49,7 +49,7 @@ def setup(directory):
     settings.AVATAR_READ_ENABLED = False
     settings.ALIYUN_OSS_BUCKET = settings.ALIYUN_ACCESS_KEY_ID = settings.ALIYUN_ACCESS_KEY_SECRET = ""
     settings.IM_TRAIL_TEAMS = settings.IM_TRAIL_ROUTES = True
-    settings.IM_IMAGES = False
+    settings.IM_IMAGES = os.environ.get("HK18L_ATTACHMENT_FIXTURE") == "1"
     settings.DEBUG = False
     from django.core.management import call_command
     from django.db import connection
@@ -221,7 +221,7 @@ def seed(directory, port, as_leader, recruiting=False):
         latitude=27.45,
         longitude=114.14,
     )
-    if os.environ.get("HK31_PLANS_FIXTURE") == "1":
+    if os.environ.get("HK31_PLANS_FIXTURE") == "1" or os.environ.get("HK18L_ATTACHMENT_FIXTURE") == "1":
         # The team route intentionally has a gap. Published plans require a complete route.
         full = Route.objects.create(destination=d, status="published")
         full_version = RouteVersion.objects.create(
@@ -233,6 +233,10 @@ def seed(directory, port, as_leader, recruiting=False):
         full.published_version = full_version
         full.save(update_fields=["published_version"])
         info["plan_route"] = str(full_version.uuid)
+        if os.environ.get("HK18L_ATTACHMENT_FIXTURE") == "1":
+            from hiking_routes.models import RouteFavorite
+            RouteFavorite.objects.create(owner=a, route=full)
+            create_plan(guide, "金顶云海徒步", route=full_version, public=True, capacity=8)
     if os.environ.get("HK18K_ARCHIVE_FIXTURE") == "1":
         viewer, sender, empty = [
             get_user_model().objects.create_user(username=f"archive{i}", first_name=name)

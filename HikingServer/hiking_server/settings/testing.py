@@ -36,3 +36,5 @@ APNS_USE_SANDBOX = True
 
 # Explicit opt-in for isolated contract tests and loopback fixtures.
 HIKING_CACHE_PROJECTIONS = frozenset({"regions", "destinations", "routes", "detail", "search", "files"})
+
+IM_SENDER_PREVIEW = True

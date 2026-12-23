@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import XCTest
 import ImageIO
 @testable import HikingApp
@@ -150,7 +151,7 @@ extension ChatAlbumTests {
         let picker = ChatAlbumPicker(roomType: limit == 1 ? "direct" : "team",
                                      limit: limit, caption: "明天见",
                                      categories: ["位置", "路线", "行程", "集合点", "装备清单", "重要通知"],
-                                     onCategory: { _ in XCTFail() }, onSend: send,
+                                     onSend: send,
                                      onCancel: {}, roomTitle: "武功山两日徒步")
         let controller = ChatAlbumController(config: picker)
         controller.loadViewIfNeeded()
@@ -298,5 +299,119 @@ extension ChatAlbumTests {
         XCTAssertEqual(returned, [1])
         XCTAssertEqual(parent.session.selected.map(\.id), originalOrder)
         XCTAssertNil(parent.export)
+    }
+}
+
+extension ChatAlbumTests {
+    @MainActor func testCategorySwitchKeepsResourceStateButReleasesMap() throws {
+        let sheet = controller()
+        defer { sheet.stop() }
+        sheet.config.page = { AnyView(Text($0)) }
+        let grid = sheet.grid
+        let session = sheet.session
+        sheet.chooseCategory("路线")
+        let first = try XCTUnwrap(sheet.tabs.active)
+        sheet.tabs.queries["路线"]?.text = "山"
+        sheet.chooseCategory("位置")
+        let map = try XCTUnwrap(sheet.tabs.active)
+        XCTAssertNil(first.parent)
+        sheet.chooseCategory("路线")
+        XCTAssertNil(map.parent)
+        XCTAssertNil(sheet.tabs.retained["位置"])
+        XCTAssertTrue(sheet.tabs.active === first)
+        XCTAssertEqual(sheet.tabs.search.text, "山")
+        XCTAssertFalse(sheet.tabs.search.isHidden)
+        sheet.chooseCategory("未知分类")
+        XCTAssertEqual(sheet.tabs.current, "路线")
+        for _ in 0..<12 {
+            sheet.chooseCategory("行程")
+            sheet.chooseCategory("相册")
+            sheet.chooseCategory("路线")
+            XCTAssertEqual(sheet.children.count, 1)
+        }
+        sheet.chooseCategory("相册")
+        XCTAssertTrue(sheet.children.isEmpty)
+        XCTAssertTrue(sheet.grid === grid)
+        XCTAssertTrue(sheet.session === session)
+        XCTAssertFalse(grid.isHidden)
+        XCTAssertFalse(sheet.bar.isHidden)
+        XCTAssertEqual(sheet.backdrop.bounds, sheet.view.bounds)
+        XCTAssertEqual(sheet.backgroundMaterial.frame, sheet.view.bounds)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        XCTAssertTrue(sheet.tabs.retained.isEmpty)
+        sheet.chooseCategory("路线")
+        XCTAssertFalse(sheet.tabs.active === first)
+        XCTAssertEqual(sheet.tabs.search.text, "山")
+        XCTAssertTrue(sheet.grid === grid)
+    }
+
+    @MainActor func testAttachmentErrorsHideServerInternals() {
+        let failures: [Error] = [DestinationAPIError.http(502, "gateway"),
+                                 URLError(.notConnectedToInternet), URLError(.timedOut),
+                                 DestinationAPIError.http(403, "LOCATION_DENIED")]
+        for error in failures {
+            let message = ChatAttachmentError.message(error)
+            XCTAssertFalse(message.isEmpty)
+            for internalText in ["502", "-1009", "gateway", "NSURLErrorDomain", "LOCATION_DENIED"] {
+                XCTAssertFalse(message.contains(internalText))
+            }
+        }
+    }
+}
+
+extension ChatAlbumTests {
+    @MainActor func testHandedOffSelectionSurvivesDismissalAndCommitsOnce() async throws {
+        let picker = controller()
+        let preparation = ChatAlbumPreparation()
+        let epoch = UUID()
+        let room = ChatRoom(roomId: "place", title: "测试", type: "destination", state: "open", revision: 2,
+                            timezone: "Asia/Shanghai", capabilities: ["send","image"], visibilityRevision: 5,
+                            serverTime: Date().ISO8601Format(), destinationId: "public", boundaryRevision: 8)
+        picker.config.roomID = room.id
+        try picker.session.append([ChatAlbumItem(capture: picture(56)), ChatAlbumItem(capture: picture(88))])
+        var calls = 0
+        picker.config.handoff = { album in
+            XCTAssertTrue(preparation.start(album, room: room, epoch: epoch, validate: { true }) {
+                files, caption, _, _, sources in
+                XCTAssertEqual(sources, ["camera","camera"])
+                XCTAssertEqual(files.compactMap { UIImage(data: $0)?.size.width }, [56,88])
+                XCTAssertEqual(caption, "明天见")
+                calls += 1
+            })
+        }
+        picker.commit()
+        picker.commit()
+        XCTAssertNil(picker.export)
+        XCTAssertTrue(picker.handedOff)
+        picker.session.caption = "第二条文字"
+        picker.stop()
+        await preparation.task?.value
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(preparation.failure)
+    }
+
+    @MainActor func testFailedAlbumIsRecoverableOnlyBySameRoomAndEpoch() async throws {
+        let picker = controller()
+        let preparation = ChatAlbumPreparation()
+        let epoch = UUID()
+        let room = ChatRoom(roomId: "place", title: "测试", type: "destination", state: "open", revision: 2,
+                            timezone: "Asia/Shanghai", capabilities: ["send","image"], visibilityRevision: 5,
+                            serverTime: Date().ISO8601Format(), destinationId: "public", boundaryRevision: 8)
+        picker.config.roomID = room.id
+        try picker.session.append([ChatAlbumItem(capture: picture())])
+        XCTAssertTrue(preparation.start(picker, room: room, epoch: epoch, validate: { true }) {
+            _,_,_,_,_ in throw ChatFailure.storage
+        })
+        picker.stop()
+        await preparation.task?.value
+        XCTAssertNotNil(preparation.failure)
+        let replacement = controller()
+        replacement.config.roomID = room.id
+        defer { replacement.stop() }
+        XCTAssertFalse(preparation.restore(replacement, room: room, epoch: UUID()))
+        XCTAssertTrue(preparation.restore(replacement, room: room, epoch: epoch))
+        XCTAssertEqual(replacement.session.selected.map(\.id), picker.session.selected.map(\.id))
+        XCTAssertNotNil(replacement.session.selected.first?.rendered)
+        XCTAssertNil(preparation.failure)
     }
 }

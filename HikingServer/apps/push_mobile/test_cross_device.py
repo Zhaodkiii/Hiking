@@ -528,6 +528,9 @@ class MobileJourney(_Mobile, Base, TestCase):
                 "client_media_id": uid(),
                 "mime": "image/jpeg",
                 "source": "album",
+                "quality": "standard",
+                "width": 40,
+                "height": 60,
                 "bytes": len(data),
                 "sha256": checksum,
             },
@@ -538,29 +541,33 @@ class MobileJourney(_Mobile, Base, TestCase):
         oss.get_object.return_value = BytesIO(data)
         self.call(
             "media/" + media["media_id"] + "/complete/",
-            {"checksum": checksum},
+            {"checksum": checksum, "generation": media["generation"]},
             status=202,
         )
         command = dict(
             public("照片"),
             kind="image_text",
-            media_id=media["media_id"],
+            media_ids=[media["media_id"]],
             mention_author_ids=[ref],
         )
-        pending = self.call(self.msg, command, status=202)
+        # Unverified bytes and the media worker alone must not publish or push.
+        self.call(self.msg, command, status=409)
         self.drain()
         self.outgoing.assert_called_once()
-        self.assertFalse(
-            Notice.objects.filter(intent__source_id=pending["message_id"]).exists()
-        )
         item = Media.objects.get()
         process_media(item.pk, item.generation)
         process_media(item.pk, item.generation)
         self.drain()
+        self.outgoing.assert_called_once()
+        accepted = self.call(self.msg, command, status=201)
+        self.assertEqual(accepted["message"]["attachments"][0]["sender_preview"]["sha256"], checksum)
+        self.assertEqual(self.call(self.msg, command)["message_id"], accepted["message_id"])
+        self.drain()
         self.assertEqual(
-            Notice.objects.filter(intent__source_id=pending["message_id"]).count(), 1
+            Notice.objects.filter(intent__source_id=accepted["message_id"]).count(), 1
         )
         self.assertEqual(self.outgoing.call_count, 2)
+        self.assertNotIn(checksum, str(self.outgoing.call_args.kwargs["payload"]))
 
     def test_t15_claim_is_per_install_and_does_not_move_read_cursor(self):
         first = self.bind(self.b_phone)

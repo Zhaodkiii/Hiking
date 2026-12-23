@@ -5,6 +5,21 @@ nonisolated struct AvatarState: Decodable {
     struct Current: Decodable {
         let smallUrl: String?
         let largeUrl: String?
+        let ownerPreview: AvatarUploadPreview.Receipt?
+        let expiresAt: Date?
+
+        private enum CodingKeys: String, CodingKey { case smallUrl, largeUrl, ownerPreview, expiresAt }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            smallUrl = try c.decodeIfPresent(String.self, forKey: .smallUrl)
+            largeUrl = try c.decodeIfPresent(String.self, forKey: .largeUrl)
+            ownerPreview = try? c.decode(AvatarUploadPreview.Receipt.self, forKey: .ownerPreview)
+            let raw = try? c.decode(String.self, forKey: .expiresAt)
+            expiresAt = raw.flatMap {
+                (try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date($0, strategy: .iso8601))
+            }
+        }
     }
     let current: Current?
     let pending: AvatarOperation?
@@ -70,18 +85,25 @@ final class AvatarTransfer {
     var retry = false
     private var running: Task<Void, Never>?
     private let file: URL
+    let scope: AvatarUploadPreview.Scope
     private var generation = UUID()
 
     init(api: DestinationAPI, owner: Int64) {
         self.api = api
+        scope = .init(server: api.baseURL, owner: owner)
         file = URL.cachesDirectory.appending(path: "avatar-\(owner).draft")
     }
 
     func refresh() async {
         let stamp = generation
+        let previewStamp = AvatarUploadPreview.shared.generation
+        guard api.accountID == scope.owner else { return }
         do {
             let result: AvatarState = try await api.send("", method: "GET", body: nil as String?, avatar: true)
             guard !Task.isCancelled, stamp == generation else { return }
+            await AvatarUploadPreview.shared.apply(result, for: scope, generation: previewStamp)
+            guard !Task.isCancelled, stamp == generation, previewStamp == AvatarUploadPreview.shared.generation,
+                  (UInt64(result.revision) ?? 0) >= (UInt64(state?.revision ?? "") ?? 0) else { return }
             state = result
             if let bytes = try? Data(contentsOf: file),
                let draft = try? PropertyListDecoder().decode(AvatarDraft.self, from: bytes) {
@@ -137,6 +159,7 @@ final class AvatarTransfer {
         stop()
         let stamp = generation
         warning = nil
+        let previewStamp = AvatarUploadPreview.shared.generation
         localUploadID = original.id
         progress = 0
         running = Task {
@@ -185,6 +208,7 @@ final class AvatarTransfer {
                     }
                 }
                 try Task.checkCancellation()
+                AvatarUploadPreview.shared.stage(draft, for: scope, generation: previewStamp)
                 discard()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -201,8 +225,9 @@ final class AvatarTransfer {
                 }
             }
             guard stamp == generation else { return }
-            progress = nil
             await refresh()
+            guard stamp == generation else { return }
+            progress = nil
         }
     }
 

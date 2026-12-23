@@ -142,13 +142,58 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         XCTAssertEqual(received.suffix(lines.count).compactMap(\.body), lines)
     }
 
+    @MainActor private func verifyCategorySwitches(_ window: UIWindow) async throws {
+        func find(_ root: UIViewController) -> AttachmentAnchor? {
+            if let anchor = root as? AttachmentAnchor { return anchor }
+            for child in root.children { if let anchor = find(child) { return anchor } }
+            return nil
+        }
+        let root = try XCTUnwrap(window.rootViewController)
+        let anchor = try XCTUnwrap(find(root))
+        print("ATTACHMENT_WALK_BEGIN")
+        XCTAssertTrue(anchor.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(700))
+        let sheet = try XCTUnwrap(root.presentedViewController as? ChatAlbumController)
+        let original = sheet.grid
+        let top = sheet.panel.frame.minY
+        XCTAssertEqual(sheet.tabs.current, "相册")
+        let cases = [("相册","gallery"), ("提到地点","place"), ("大致位置","area"),
+                     ("路线","routes"), ("行程","plans"), ("相册","return")]
+        for (name, file) in cases {
+            if sheet.tabs.current != name {
+                let buttons = sheet.categories.subviews.compactMap { $0 as? UIButton }
+                try XCTUnwrap(buttons.first { $0.accessibilityIdentifier == "chat.album.category." + name }, "未找到附件分类 " + name).sendActions(for: .touchUpInside)
+            }
+            try await Task.sleep(for: .milliseconds(file == "area" ? 4250 : 1050))
+            XCTAssertTrue(root.presentedViewController === sheet)
+            XCTAssertNil(sheet.presentedViewController)
+            XCTAssertEqual(sheet.tabs.current, name)
+            XCTAssertEqual(sheet.children.count, name == "相册" ? 0 : 1)
+            XCTAssertTrue(sheet.grid === original)
+            XCTAssertEqual(sheet.panel.frame.minY, top, accuracy: 1)
+            XCTAssertEqual(sheet.backdrop.frame, sheet.view.bounds)
+            XCTAssertFalse(sheet.categories.isHidden)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(image.pngData()).write(to: URL.documentsDirectory.appendingPathComponent("HK27/attach-" + file + ".png"))
+        }
+        sheet.close.sendActions(for: .touchUpInside)
+        try await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(sheet.backdrop.frame, sheet.view.bounds)
+        XCTAssertEqual(sheet.view.layer.presentation()?.transform.m42 ?? 0, 0, accuracy: 1)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(root.presentedViewController)
+        print("ATTACHMENT_WALK_END")
+    }
+
     @MainActor private func verifyAlbum(in window: UIWindow, room: ChatRoom) async throws {
         let style = window.overrideUserInterfaceStyle
         window.overrideUserInterfaceStyle = .light
         defer { window.overrideUserInterfaceStyle = style }
         let album = ChatAlbumController(config: ChatAlbumPicker(roomType: "team", limit: 9, caption: "出发前的风景",
             categories: ["位置","路线","行程","集合点","装备清单","重要通知"],
-            onCategory: { _ in XCTFail() }, onSend: { _,_,_,_,_ in XCTFail("浏览时不应发送") },
+            onSend: { _,_,_,_,_ in XCTFail("浏览时不应发送") },
             onCancel: {}, roomTitle: room.title))
         album.modalPresentationStyle = .overFullScreen
         let root = try XCTUnwrap(window.rootViewController)
@@ -301,6 +346,7 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         try await render("history", ChatArchive(room: opened, anchor: nil))
         try await render("profile", ChatProfilePage(room: team, author: author))
         try await render("place-chat", HikingChatConversation(roomID: place.id))
+        try await verifyCategorySwitches(window)
         try await render("team", HikingChatConversation(roomID: seed.room), dark: true)
         try Data(contentsOf: URL.documentsDirectory.appendingPathComponent("HK27/team.png")).write(to: URL.documentsDirectory.appendingPathComponent("HK27/team-chat.png"))
 

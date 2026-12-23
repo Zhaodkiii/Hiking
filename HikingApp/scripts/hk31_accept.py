@@ -17,6 +17,16 @@ GROUPS = {
 }
 
 
+UPLOAD_GROUPS = {
+    "C1": ["ChatStoreTests", "HikingImagePipelineTests/testDjangoSenderReceiptProjectsWithoutSigning"],
+    "C2": ["ChatAlbumTests", "ChatCameraTests", "ChatPresentationTests", "UnifiedFilePreviewTests"],
+    "C3": ["ChatContractTests", "SupportNetworkCoreETagRetryGateTests", "ChatLocalIntegrationTests"],
+    "U1": ["AvatarTests", "HikingImagePipelineTests", "SupportNetworkCoreETagRetryGateTests"],
+    "U2": ["ChatStoreTests", "HikingImagePipelineTests/testDjangoSenderReceiptProjectsWithoutSigning"],
+    "U3": ["HikingPhotoTransferTests", "HikingOfflineRouteStoreTests"],
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--products", type=Path, required=True)
@@ -25,11 +35,15 @@ def main():
     parser.add_argument("--offline-env", type=Path)
     parser.add_argument("--teams-directory", type=Path)
     parser.add_argument("--publication", action="store_true", help="Run publish and withdrawal against a fresh local fixture")
-    parser.add_argument("--stage", choices=[*GROUPS, "all", "suite", "offline"], default="all")
+    parser.add_argument("--stage", choices=[*GROUPS, *UPLOAD_GROUPS, "all", "suite", "offline"], default="all")
     args = parser.parse_args()
     (source,) = args.products.glob("HikingApp*.xctestrun")
     config = plistlib.loads(source.read_bytes())
     env = {"HK31_LOCAL_PORT": str(args.port)}
+    if args.stage in ("all", "suite", "S2", "U1", "U2", "C1"):
+        server = Path(__file__).resolve().parents[2] / "HikingServer"
+        receipt = subprocess.check_output([server / ".venv/bin/python", "scripts/hk311_receipt.py"], cwd=server)
+        env["HK311_RECEIPT"] = json.dumps(json.loads(receipt), separators=(",", ":"))
     if args.teams_directory:
         team = args.teams_directory
         env.update(HIKING_PLANS_E2E_URL="http://127.0.0.1:18947",
@@ -56,7 +70,9 @@ def main():
     for target in targets:
         target.setdefault("EnvironmentVariables", {}).update(env)
     groups = GROUPS.get(args.stage, [name for names in GROUPS.values() for name in names] if args.stage == "all" else [])
-    if args.offline_env and args.stage in ("all", "offline", "S4"):
+    if args.stage in UPLOAD_GROUPS:
+        groups = UPLOAD_GROUPS[args.stage]
+    if args.offline_env and args.stage in ("all", "offline", "S4", "U3"):
         groups = groups + ["HikingOfflineRouteEndToEndTests"]
     if args.publication and args.stage != "suite":
         groups = groups + ["HikingRoutePublicationEndToEndTests"]

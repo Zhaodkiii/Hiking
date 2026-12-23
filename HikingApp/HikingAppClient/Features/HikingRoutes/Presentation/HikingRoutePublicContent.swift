@@ -190,11 +190,9 @@ private extension HikingPublishedRoute {
 
     func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
                   prefetch: Bool = false, deferMiss: Bool = false) -> HikingImagePipeline.Resource {
-        let key = HikingCacheKey(.image, scope: "public", parts: [
-            api.baseURL.absoluteString, "route", id.lowercased(), versionId, fileID.uuidString, large ? "display" : "thumb"
-        ])
+        let key = publicImageKey(server: api.baseURL, file: fileID, large: large)
         let limit = large ? 16_000_000 : 4_000_000
-        return HikingImagePipeline.Resource(key: key, limit: limit, lifetime: 7 * 86_400, persist: true) { _ in
+        var resource = HikingImagePipeline.Resource(key: key, limit: limit, lifetime: 7 * 86_400, persist: true) { _ in
             // Skip fleeting intermediate selections without delaying memory/disk hits or the opening page.
             if deferMiss { try await Task.sleep(for: .milliseconds(120)) }
             for attempt in 0...1 {
@@ -219,6 +217,21 @@ private extension HikingPublishedRoute {
             }
             throw HikingOfflineRouteError.response
         }
+        resource.localBytes = {
+            guard !blockedForImageRead(api) else { throw CancellationError() }
+            let item = publicAlbum.first { (large ? $0.fileId : $0.thumbnailFileId) == fileID }
+            guard let item, let digest = large ? item.displaySha256 : item.thumbnailSha256,
+                  let size = large ? item.displaySize : item.thumbnailSize,
+                  HikingOfflineManifest.isDigest(digest), (1...limit).contains(size) else { return nil }
+            if !large, let owner = api.accountID,
+               let data = HikingPreviewThumbnails.candidate(server: api.baseURL, account: owner, digest: digest),
+               HikingUploadReuse.matches(data, sha256: digest, byteCount: size) { return data }
+            let bytes = try await HikingOfflineRouteStore.shared.publicBytes(
+                route: self, server: api.baseURL, id: fileID, size: size, digest: digest)
+            guard !blockedForImageRead(api) else { throw CancellationError() }
+            return bytes
+        }
+        return resource
     }
 }
 

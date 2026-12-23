@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 from hiking_routes.models import Destination
 from .core import author_for
 from .urls import spec, route, validate
-from .models import Audit, Message, Room
+from .models import Audit, Message, Place, Room
 
 
 class ModerationTests(TestCase):
@@ -148,7 +148,10 @@ class ModerationTests(TestCase):
         self.write(path, 422, rev=self.room.revision, name="外部", point={"lon": 20, "lat": 30})
         place = self.write(path, rev=self.room.revision, name="山脚", point={"lon": 110.5, "lat": 30.5})
         path = self.base + "places/" + place["id"] + "/"
-        edited = self.write(path, method="patch", enabled=False)
+        Place.objects.filter(uuid=place["id"]).update(state="enabled")
+        renamed = self.write(path, method="patch", name="山脚入口")
+        self.assertTrue(renamed["enabled"])
+        edited = self.write(path, method="patch", rev=renamed["revision"], enabled=False)
         page = self.client.get(self.base + "rooms/").json()
         self.assertEqual(page["data"]["items"][0]["places"], [edited])
         validate(
@@ -158,5 +161,5 @@ class ModerationTests(TestCase):
             ],
         )
         self.assertFalse(edited["enabled"])
-        self.assertEqual(edited["name"], place["name"])
+        self.assertEqual(edited["name"], renamed["name"])
         self.write(path, 409, "patch", enabled=True)

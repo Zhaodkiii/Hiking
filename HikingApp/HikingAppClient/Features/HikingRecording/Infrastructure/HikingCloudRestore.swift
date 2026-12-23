@@ -399,12 +399,34 @@ final class HikingCloudRestore {
         _ revision: HikingCloudActivityRevision, cache: URL
     ) async throws -> [UUID: URL] {
         let ids = Set(revision.attachments.map(\.fileID) + [revision.trackFileID].compactMap { $0 })
-        let ordered = ids.sorted { $0.uuidString < $1.uuidString }
+        var ordered = ids.sorted { $0.uuidString < $1.uuidString }
         let directory = cache.appendingPathComponent("Verified", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let attachments = Dictionary(grouping: revision.attachments, by: \.fileID)
         var output: [UUID: URL] = [:]
 
+        // The authorized revision is the source of truth, never an upload URL or OSS ETag.
+        let sources = HikingCacheConfiguration.uploadReuseEnabled
+            ? try? store.restoreSources(owner: owner, activity: revision.activityID) : nil
+        if HikingCacheConfiguration.uploadReuseEnabled {
+            for id in ordered where id != revision.trackFileID {
+                try requireCurrentAccount()
+                guard let items = attachments[id], let item = items.first,
+                      items.allSatisfy({ $0.size == item.size && $0.sha256 == item.sha256 }) else {
+                    throw HikingOSSFileError.badResponse
+                }
+                let destination = directory.appendingPathComponent(id.uuidString)
+                let photo = sources?.photos[item.id]
+                let local = photo?.remoteID == id && photo?.sha256 == item.sha256 ? photo?.file : nil
+                let previous = sources?.verified.appendingPathComponent(id.uuidString)
+                if await Self.reuseVerified([destination, local, previous].compactMap { $0 }, at: destination,
+                                            size: item.size, sha256: item.sha256) {
+                    output[id] = destination
+                }
+            }
+            try requireCurrentAccount()
+            ordered.removeAll { output[$0] != nil }
+        }
         for start in stride(from: 0, to: ordered.count, by: 50) {
             try requireCurrentAccount()
             let batch = Array(ordered[start..<min(start + 50, ordered.count)])
@@ -423,11 +445,37 @@ final class HikingCloudRestore {
                     throw HikingOSSFileError.badResponse
                 }
                 let destination = directory.appendingPathComponent(link.fileID.uuidString)
+                // Track size and SHA-256 arrive only in the authorized link response.
+                if link.fileID == revision.trackFileID, let previous = sources?.verified {
+                    _ = await Self.reuseVerified([destination, previous.appendingPathComponent(link.fileID.uuidString)],
+                                                 at: destination, size: link.size, sha256: link.sha256)
+                    try requireCurrentAccount()
+                }
                 try await ensureDownloaded(link, at: destination)
                 output[link.fileID] = destination
             }
         }
         return output
+    }
+
+    @concurrent static func reuseVerified(_ sources: [URL], at destination: URL,
+                                           size: Int, sha256: String) async -> Bool {
+        guard (1...50 * 1024 * 1024).contains(size) else { return false }
+        for source in sources {
+            guard !Task.isCancelled,
+                  let info = try? source.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == size,
+                  let bytes = try? Data(contentsOf: source),
+                  HikingUploadReuse.matches(bytes, sha256: sha256, byteCount: size) else { continue }
+            if source == destination { return true }
+            // Independent snapshots survive source deletion or editing. Never mutate the uploaded original.
+            do {
+                try Task.checkCancellation()
+                try bytes.write(to: destination, options: .atomic)
+                return true
+            } catch { return false }
+        }
+        return false
     }
 
     private func ensureDownloaded(_ link: HikingOSSDownloadLink, at destination: URL) async throws {

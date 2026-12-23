@@ -1,3 +1,4 @@
+import Observation
 import UIKit
 import AVFoundation
 @preconcurrency import Photos
@@ -31,7 +32,7 @@ extension ChatAlbumController {
             while let child = host.presentedViewController, !child.isBeingDismissed, !(child is UIAlertController) {
                 host = child
             }
-            let append = ChatAlbumController(config: ChatAlbumPicker(roomType: self.config.roomType, limit: available, caption: "", categories: [], onCategory: { _ in }, onSend: { _,_,_,_,_ in throw ChatAlbumFailure.unavailable }, onCancel: {}))
+            let append = ChatAlbumController(config: ChatAlbumPicker(roomType: self.config.roomType, limit: available, caption: "", categories: [], onSend: { _,_,_,_,_ in throw ChatAlbumFailure.unavailable }, onCancel: {}))
             append.session.excluded = Set(self.session.selected.map(\.id) + (additions.objectEnumerator()?.allObjects as? [ChatAlbumOrigin] ?? []).map { $0.item.id })
             append.expanded = self.expanded
             append.source.collection = self.source.collection
@@ -95,10 +96,14 @@ extension ChatAlbumController {
     }
 
     func commit() {
-        guard !stopped, export == nil, !session.selected.isEmpty else { return }
+        guard !stopped, !handedOff, export == nil, !session.selected.isEmpty else { return }
         revalidate()
         guard session.selected.count <= config.limit else { albumAlert("会话图片权限已改变，请重新选择"); return }
         guard !session.selected.contains(where: \.unavailable) else { albumAlert(ChatAlbumFailure.permission.localizedDescription); return }
+        if !appending, let handoff = config.handoff {
+            handoff(self)
+            return
+        }
         let overlay = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         overlay.frame = view.bounds
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -164,7 +169,7 @@ extension ChatAlbumController {
                     self?.commit()
                 }
             } catch {
-                albumAlert(error.localizedDescription, action: "重试") { [weak self] in self?.commit() }
+                albumAlert(ChatAttachmentError.message(error), action: "重试") { [weak self] in self?.commit() }
             }
         }
     }
@@ -177,5 +182,137 @@ private final class ChatAlbumOrigin {
         var metadata = item
         metadata.rendered = nil
         self.item = metadata
+    }
+}
+
+/// The composer, not the transient photo sheet, owns a confirmed selection.
+/// No network request is made before the local message transaction succeeds.
+@MainActor @Observable
+final class ChatAlbumPreparation {
+    private(set) var progress: Double = 0
+    private(set) var label = ""
+    private(set) var committing = false
+    private(set) var failure: String?
+    private(set) var task: Task<Void, Never>?
+    private var recovery: ChatAlbumSession?
+    private var animatedID: String?
+    private var recoveryFiles = [UUID]()
+    private var roomID = ""
+    private var epoch: UUID?
+    private var origin: ChatRoom?
+
+    func belongs(to room: ChatRoom, epoch: UUID) -> Bool {
+        self.epoch == epoch && roomID == room.id && room.visibilityRevision == origin?.visibilityRevision
+            && room.team?.membershipEpoch == origin?.team?.membershipEpoch
+    }
+
+    func cancel() {
+        if !committing { task?.cancel() }
+    }
+
+    func clear() {
+        cancel()
+        recovery = nil
+        recoveryFiles = []
+        failure = nil
+        epoch = nil
+        origin = nil
+    }
+
+    @discardableResult
+    func start(_ picker: ChatAlbumController, room: ChatRoom, epoch: UUID,
+               validate: @escaping () -> Bool,
+               submit: @escaping ([Data], String, Bool, Bool, [String]) async throws -> Void) -> Bool {
+        guard task == nil, !picker.handedOff, !picker.appending, !picker.stopped, validate(),
+              picker.config.roomID == room.id, !picker.session.selected.isEmpty,
+              picker.session.selected.count <= room.chatImageLimit else { return false }
+        let session = ChatAlbumSession(limit: picker.session.limit, caption: picker.session.caption)
+        session.selected = picker.session.selected
+        session.original = picker.session.original
+        session.grouped = picker.session.grouped
+        picker.restoreWork?.cancel()
+        picker.saveSelectionOnBackground()
+        let snapshot = picker.draftWork
+        picker.handedOff = true
+        picker.view.isUserInteractionEnabled = false
+        roomID = room.id
+        origin = room
+        self.epoch = epoch
+        progress = 0
+        committing = false
+        failure = nil
+        animatedID = nil
+        label = "正在准备照片"
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Prepare chat photos") { [weak self] in
+            self?.cancel()
+        }
+        task = Task { [self] in
+            defer {
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+                committing = false
+                task = nil
+            }
+            // A late snapshot write must never resurrect an already enqueued album.
+            await snapshot?.value
+            let files = picker.draftFiles
+            var index = 0
+            do {
+                var payload: [Data] = []
+                let count = session.selected.count
+                for (i, item) in session.selected.enumerated() {
+                    index = i
+                    try Task.checkCancellation()
+                    guard validate() else { throw ChatFailure.stale }
+                    label = "正在准备照片 \(i + 1)/\(count)"
+                    let image = try await ChatAlbumMedia.image(item, edge: session.original ? nil : 2048) { [weak self] value in
+                        guard let self, self.task != nil, !self.committing else { return }
+                        self.progress = max(self.progress, (Double(i) + value) / Double(count))
+                    }
+                    payload.append(try await ChatAlbumMedia.encode(image, original: session.original))
+                    progress = Double(i + 1) / Double(count)
+                }
+                try Task.checkCancellation()
+                let ids = session.selected.compactMap { $0.asset?.localIdentifier }
+                if !ids.isEmpty, PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count != ids.count {
+                    throw ChatAlbumFailure.permission
+                }
+                guard validate() else { throw ChatFailure.stale }
+                committing = true
+                label = "正在保存待发照片"
+                try await submit(payload, session.caption, session.original, session.grouped,
+                                 session.selected.map { $0.asset == nil ? "camera" : "album" })
+                // ChatStore.enqueue removes the sealed draft in the outbox transaction.
+                await ChatAlbumSnapshot.remove(files)
+            } catch {
+                guard belongs(to: room, epoch: epoch), validate() else { return }
+                if case ChatAlbumFailure.animated = error { animatedID = session.selected[index].id }
+                recovery = session
+                recoveryFiles = files
+                failure = error is CancellationError ? "已暂停发送，照片已保留" : ChatAttachmentError.message(error)
+            }
+        }
+        return true
+    }
+
+    func restore(_ picker: ChatAlbumController, room: ChatRoom, epoch: UUID) -> Bool {
+        guard belongs(to: room, epoch: epoch), let recovery, picker.config.roomID == room.id,
+              picker.session.selected.isEmpty else { return false }
+        picker.session.selected = recovery.selected
+        picker.session.caption = recovery.caption
+        picker.session.original = recovery.original
+        picker.session.grouped = recovery.grouped
+        picker.draftFiles = recoveryFiles
+        picker.revalidate()
+        picker.refreshSelection()
+        let animated = animatedID
+        clear()
+        if let animated {
+            picker.albumAlert(ChatAlbumFailure.animated.localizedDescription, action: "使用静态画面") { [weak picker] in
+                guard let picker, let index = picker.session.index(animated) else { return }
+                picker.session.selected[index].acceptsStill = true
+                picker.commit()
+            }
+        }
+        return true
     }
 }

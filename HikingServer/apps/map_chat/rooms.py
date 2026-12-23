@@ -120,7 +120,7 @@ def detail(room, user):
             destination_id=str(dest.uuid),
             places=[
                 dict(id=str(p.uuid), name=p.name, point=dict(lon=p.public_lon, lat=p.public_lat))
-                for p in Place.objects.filter(room=room, state__in=["active", "enabled"]).order_by(
+                for p in Place.objects.filter(room=room, state__in=Place.MENTIONABLE_STATES).order_by(
                     "sort_order", "pk"
                 )
             ],

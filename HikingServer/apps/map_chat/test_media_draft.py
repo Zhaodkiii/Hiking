@@ -65,6 +65,60 @@ class MediaDraftTests(Base, TestCase):
         self.assertEqual(response.status_code, status)
         self.assertEqual(response.json()["msg"], reason)
 
+    def test_sender_preview_is_bound_to_verified_upload_and_reader(self):
+        from django.utils.dateparse import parse_datetime
+
+        self.render(self.mid)
+        media = Media.objects.get(uuid=self.mid)
+        self.oss.get_object.assert_called_once_with(media.source_key, headers={"If-Match": "e"}, params={})
+        self.oss.sign_url.reset_mock()
+        ack = self.call(self.msg, self.packet, status=201)
+        attachment = ack["message"]["attachments"][0]
+        lease = attachment["sender_preview"]
+        self.assertEqual(set(lease), {"client_media_id", "sha256", "byte_count", "read_valid_until"})
+        self.assertEqual(lease["client_media_id"], str(media.client_media_id))
+        self.assertEqual(lease["sha256"], self.digest)
+        self.assertEqual(lease["byte_count"], len(self.data))
+        expiry = parse_datetime(lease["read_valid_until"])
+        self.assertGreater(expiry, now())
+        self.assertLessEqual(expiry, now() + timedelta(minutes=5))
+        mine = self.call(self.msg)["items"][0]["attachments"][0]
+        self.assertEqual(mine["sender_preview"], lease)
+        self.assertEqual(mine["version"], media.generation)
+        with override_settings(IM_SENDER_PREVIEW=False):
+            self.assertNotIn("sender_preview", self.call(self.msg)["items"][0]["attachments"][0])
+        self.login(self.b)
+        peer = self.call(self.msg)["items"][0]["attachments"][0]
+        self.assertNotIn("sender_preview", peer)
+        self.assertNotIn(self.digest, str(peer))
+        self.oss.sign_url.assert_not_called()
+
+    def test_sender_preview_requires_native_fresh_owner_resource(self):
+        from .messages import _sender_preview
+
+        self.render(self.mid)
+        self.call(self.msg, self.packet, status=201)
+        media = Media.objects.get(uuid=self.mid)
+        message = media.message
+        self.assertFalse(_sender_preview(media, message, self.b))
+        message.extension = {"forward_source": uid()}
+        self.assertFalse(_sender_preview(media, message, self.a))
+        message.extension = {}
+        for field, value in (("state", "cancelled"), ("etag", None), ("expires_at", now()),
+                             ("mime", "image/png"), ("display_key", "private/file")):
+            with patch.object(media, field, value):
+                self.assertFalse(_sender_preview(media, message, self.a))
+        self.assertTrue(_sender_preview(media, message, self.a))
+        with patch("map_chat.messages.now", return_value=message.published_at + timedelta(minutes=6)):
+            renewed = _sender_preview(media, message, self.a)["sender_preview"]
+            self.assertEqual(renewed["read_valid_until"], message.published_at + timedelta(minutes=9))
+            with patch.object(message, "expires_at", message.published_at + timedelta(minutes=7)):
+                limited = _sender_preview(media, message, self.a)["sender_preview"]
+                self.assertEqual(limited["read_valid_until"], message.expires_at)
+        self.call(self.msg + str(message.uuid) + "/", method="delete")
+        message.refresh_from_db()
+        self.assertFalse(_sender_preview(media, message, self.a))
+
     def test_confirmation_is_not_submission(self):
         self.assertLess(self.grant["upload"]["expires_at"], self.grant["expires_at"])
         self.reject("MEDIA_NOT_READY")
@@ -189,6 +243,72 @@ class MediaDraftTests(Base, TestCase):
         self.login(self.a)
         self.call(self.msg + result["message_id"] + "/", method="delete")
         self.assertEqual(Media.objects.filter(state="cancelled").count(), 2)
+
+    def test_batch_grants_share_room_checks_and_bound_deadlines(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from .media import _links
+
+        second = self.allocate()["media_id"]
+        for mid in [self.mid, second]:
+            self.render(mid)
+        self.packet.update(kind="album", media_ids=[self.mid, second], presentation="stack")
+        self.call(self.msg, self.packet, status=201)
+        first = Media.objects.get(uuid=self.mid)
+        deadline = now() + timedelta(seconds=37)
+        Media.objects.filter(pk=first.pk).update(expires_at=deadline, generation=4)
+        self.oss.get_object.reset_mock()
+        self.oss.head_object.reset_mock()
+        with CaptureQueriesContext(connection) as one:
+            single = _links(self.a, [self.mid], "thumb")[0]
+        self.oss.sign_url.reset_mock()
+        missing = uid()
+        with CaptureQueriesContext(connection) as many:
+            links = _links(self.a, [second, missing, self.mid], "thumb")
+        self.assertEqual(len(one), len(many))
+        self.assertEqual([row["media_id"] for row in links], [second, missing, self.mid])
+        self.assertEqual([row["available"] for row in links], [True, False, True])
+        self.assertNotIn("url", links[1])
+        self.assertEqual(links[2]["resource_rev"], 4)
+        self.assertEqual(links[2]["read_valid_until"], deadline)
+        self.assertEqual(single["read_valid_until"], deadline)
+        self.assertLessEqual(links[2]["expires_at"], deadline)
+        self.assertNotIn("etag", links[2])
+        self.assertEqual(self.oss.sign_url.call_count, 2)
+        self.oss.get_object.assert_not_called()
+        self.oss.head_object.assert_not_called()
+        Media.objects.filter(pk=first.pk).update(expires_at=now())
+        self.assertFalse(self.call(self.target + "access/", {"variant": "thumb"})["available"])
+        self.assertEqual(self.oss.sign_url.call_count, 2)
+
+    def test_forwarded_thumbnail_uses_target_revision_and_shorter_lease(self):
+        from .media import link
+
+        self.render(self.mid)
+        self.call(self.msg, self.packet, status=201)
+        source = Media.objects.get(uuid=self.mid)
+        message = Message.objects.get(pk=source.message_id)
+        message.pk = None
+        message.uuid = uid()
+        message.client_message_id = uid()
+        message.extension = {"forward_source": str(source.message.uuid)}
+        message.publish_seq += 1
+        message.expires_at = now() + timedelta(seconds=43)
+        message.save(force_insert=True)
+        proxy = Media.objects.create(
+            room=self.room, owner=self.a, client_media_id=uid(), message=message,
+            ordinal=source.ordinal, state="ready", phase="reference", generation=7,
+            byte_count=source.byte_count, expires_at=message.expires_at,
+        )
+        result = link(self.a, proxy.uuid, "thumb")
+        self.assertTrue(result["available"])
+        self.assertEqual(result["resource_rev"], 7)
+        self.assertEqual(result["read_valid_until"], message.expires_at)
+        self.assertLessEqual(result["expires_at"], message.expires_at)
+        self.assertEqual(self.oss.sign_url.call_args.args[1], source.thumb_key)
+        Media.objects.filter(pk=source.pk).update(state="cancelled")
+        self.assertFalse(link(self.a, proxy.uuid, "thumb")["available"])
 
     def test_worker_hash_guard_even_if_oss_metadata_passes(self):
         self.complete()

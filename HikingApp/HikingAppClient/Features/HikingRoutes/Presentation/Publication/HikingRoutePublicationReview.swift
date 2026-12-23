@@ -29,13 +29,38 @@ extension HikingRoutePublicationPreview {
 /// Signed thumbnails can expire while a review sheet is open. Coalesce link
 /// renewal for simultaneously visible rows; never download a private original.
 @MainActor
-private enum HikingPreviewThumbnails {
+enum HikingPreviewThumbnails {
+    // Only sanitized thumbnails received from a review grant. A separate public
+    // descriptor must match both the digest and length before reusing these bytes.
+    private static let variants: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 4_000_000
+        cache.countLimit = 40
+        for name in [Notification.Name.hikingCacheDidClear, .hikingRouteAccessRevoked,
+                     UIApplication.didReceiveMemoryWarningNotification] {
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { HikingPreviewThumbnails.variants.removeAllObjects() }
+            }
+        }
+        return cache
+    }()
+    static func remember(_ data: Data, server: URL, account: Int64, digest: String) {
+        guard HikingCacheConfiguration.uploadReuseEnabled else { return }
+        let key = HikingCacheKey.digest([server.absoluteString, String(account), "reviewThumbnail", digest])
+        variants.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+    }
+
+    static func candidate(server: URL, account: Int64, digest: String) -> Data? {
+        let key = HikingCacheKey.digest([server.absoluteString, String(account), "reviewThumbnail", digest])
+        return variants.object(forKey: key as NSString) as Data?
+    }
+
     static let session = HikingOSSFiles.makeTransferSession()
     static var pending: [String: Task<HikingRoutePublicationPreview, Error>] = [:]
 
     static func refresh(api: DestinationAPI, preview: UUID, photo: UUID) async throws -> HikingRoutePublicationPreview.Photo {
         guard let account = api.accountID else { throw DestinationAPIError.signIn }
-        let key = "\(account)/\(preview)"
+        let key = "\(api.baseURL.absoluteString)/\(account)/\(preview)"
         let task = pending[key] ?? Task { try await api.publicationPreview(id: preview) }
         pending[key] = task
         defer { pending[key] = nil }
@@ -171,10 +196,10 @@ struct HikingPublicationPhotoRow: View {
                 }
                 let decoded: UIImage
                 do {
-                    decoded = try await Self.download(image)
+                    decoded = try await Self.download(image, api: api)
                 } catch HikingOSSFileError.ossStatus(403) {
                     let fresh = try await HikingPreviewThumbnails.refresh(api: api, preview: preview, photo: choice.id)
-                    decoded = try await Self.download(fresh)
+                    decoded = try await Self.download(fresh, api: api)
                 }
                 try Task.checkCancellation()
                 thumbnail = decoded
@@ -184,7 +209,7 @@ struct HikingPublicationPhotoRow: View {
         }
     }
 
-    private static func download(_ item: HikingRoutePublicationPreview.Photo) async throws -> UIImage {
+    private static func download(_ item: HikingRoutePublicationPreview.Photo, api: DestinationAPI) async throws -> UIImage {
         guard let url = item.thumbnailUrl, let size = item.thumbnailSize, let digest = item.thumbnailSha256,
               (1...1_048_576).contains(size) else { throw HikingOSSFileError.unavailable }
         let request = try HikingOSSFiles.signedRequest(url, method: "GET")
@@ -193,6 +218,9 @@ struct HikingPublicationPhotoRow: View {
         try Task.checkCancellation()
         try HikingOSSFiles.check(response)
         try HikingOSSFiles.verify(file, size: size, sha256: digest)
+        if let account = api.accountID, let bytes = try? Data(contentsOf: file) {
+            HikingPreviewThumbnails.remember(bytes, server: api.baseURL, account: account, digest: digest)
+        }
         guard let decoded = await image(at: file) else { throw HikingOSSFileError.unsupportedPhoto }
         return decoded
     }

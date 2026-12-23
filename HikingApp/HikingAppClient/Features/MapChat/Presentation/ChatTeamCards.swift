@@ -27,6 +27,16 @@ struct ChatCardsView: View {
     private var base: String { "teams/\(room.team?.planId ?? "")/" }
     var body: some View {
         List {
+            if busy { ProgressView("正在更新").frame(maxWidth: .infinity) }
+            if let error {
+                HStack {
+                    Text(error).font(.subheadline)
+                    Spacer()
+                    Button("刷新") {
+                        run { if let card = detail ?? tool.card { try await show(card) } else { try await load() } }
+                    }.buttonStyle(.borderless)
+                }
+            }
             if let detail {
                 if tool.card == nil {
                     Button("全部" + tool.name, systemImage: "chevron.backward") {
@@ -49,7 +59,7 @@ struct ChatCardsView: View {
                     }
                 }
                 if cursor != nil { Button("加载更多") { run { try await load(more: true) } } }
-                if !busy && cards.isEmpty { Text("暂无" + tool.name).foregroundStyle(.secondary) }
+                if !busy && error == nil && cards.isEmpty { Text("暂无" + tool.name).foregroundStyle(.secondary) }
             }
         }
         .disabled(busy)
@@ -58,15 +68,15 @@ struct ChatCardsView: View {
             else { run { try await load() } }
         }
         .refreshable {
+            error = nil
             do { if let detail { try await show(detail) } else { try await load() } }
-            catch { self.error = error.localizedDescription }
+            catch { self.error = ChatAttachmentError.message(error) }
         }
         .sheet(isPresented: $writing) {
             ChatCardEditor(room: room, kind: kind, name: tool.name, existing: detail) {
                 run { if let detail { try await show(detail) } else { try await load() } }
             }
         }
-        .chatNotice($error)
     }
 
     @ViewBuilder private func display(_ card: ChatTeamCard) -> some View {
@@ -80,7 +90,7 @@ struct ChatCardsView: View {
             Section {
                 Text(card.title).font(.title2.bold())
                 if let place = card.payload?.pin {
-                    let point = CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon)
+                    let point = place.point.mapCoordinate
                     Map { Marker(place.label, coordinate: point) }.frame(height: 210).clipShape(.rect(cornerRadius: 14))
                     Text(ChatDate.display(card.payload?.meetAt))
                 }
@@ -189,10 +199,11 @@ struct ChatCardsView: View {
     }
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
+        error = nil
         busy = true
         Task {
             defer { busy = false }
-            do { try await action() } catch { self.error = error.localizedDescription }
+            do { try await action() } catch { self.error = ChatAttachmentError.message(error) }
         }
     }
 }
@@ -221,6 +232,7 @@ private struct ChatCardEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let error { Text(error).foregroundStyle(.secondary) }
                 if kind == "rally" {
                     Button(pin?.label ?? "选择集合点", systemImage: "mappin.and.ellipse") { map = true }
                         .disabled(room.team?.routeVersionId == nil)
@@ -245,7 +257,6 @@ private struct ChatCardEditor: View {
                     ChatPinPicker(route: route, confirm: "使用此点") { pin = $0 }
                 }
             }
-            .chatNotice($error)
             .onAppear {
                 guard let payload = existing?.payload else { return }
                 title = payload.title ?? ""
@@ -322,7 +333,7 @@ private struct ChatCardEditor: View {
                     let _: ChatTeamCard = try await runtime.api.post(base + segment, body: write, key: key)
                 }
                 completed(); dismiss()
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = ChatAttachmentError.message(error) }
         }
     }
 }

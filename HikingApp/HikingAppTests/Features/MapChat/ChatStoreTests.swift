@@ -1610,3 +1610,246 @@ extension ChatStoreTests {
         XCTAssertEqual(cursor, "v2")
     }
 }
+
+extension ChatStoreTests {
+    @MainActor private func senderFixture(_ store: ChatStore, count: Int = 1) async throws -> (ChatReceipt, Data) {
+        let photo = try await ChatMediaTransfer.jpeg(photo())
+        let parts = try await ChatMediaTransfer.describe(Array(repeating: photo, count: count),
+                                                          sources: Array(repeating: "album", count: count), high: true)
+        try await store.history(page, in: room)
+        let kind = count == 1 ? "image" : "album"
+        let pending = ChatJob(room: room.id, command: ChatSend(clientMessageId: key, kind: kind),
+                              parts: parts, preview: photo)
+        try await store.enqueue(pending, in: room, files: Array(repeating: photo, count: count))
+        var attachments: [ChatAttachment] = []
+        for (index, part) in parts.enumerated() {
+            let id = UUID().uuidString.lowercased()
+            try await store.progress(key, ordinal: index, mediaID: id, ready: true)
+            let proof = ChatSenderPreview(clientMediaId: part.clientMediaId, sha256: part.sha256,
+                                          byteCount: part.bytes, readValidUntil: "2026-12-13T02:05:00Z")
+            attachments.append(ChatAttachment(id:id, source:"album", width:30, height:24, ordinal:index,
+                quality:"high", availableVariants:["thumb","display","high"], version:1,
+                visibility:"visible", senderPreview:proof))
+        }
+        var result = receipt
+        result.message?.kind = kind
+        result.message?.attachments = attachments
+        return (result, photo)
+    }
+
+    @MainActor func testSenderPreviewHandoffDoesNotRequestLinksOrDuplicateStorage() async throws {
+        let store = try ChatStore(directory:nil)
+        let (ack, bytes) = try await senderFixture(store, count:2)
+        let runtime = ChatRuntime(api:try client(), exchange:{ _,_,_,_,_ in
+            XCTFail("Local sender display must not request a signed link")
+            throw ChatFailure.permission
+        }, store:store)
+        runtime.activeRoom = room
+        defer { runtime.stop() }
+        try await runtime.publish(room)
+        XCTAssertNotNil(runtime.imagePreviews[key])
+        let images = try XCTUnwrap(ack.message?.attachments)
+        var event = publication
+        event.message = ack.message
+        try await store.events(.init(events:[event], scannedThrough:"411", watermark:"411",
+                                     hasMore:false, visibilityRevision:4), in:room, after:405)
+        try await store.settle(ack, room:room.id)
+        try await runtime.publish(room)
+        XCTAssertNotNil(runtime.imagePreviews[key])
+        XCTAssertNil(runtime.pending[key])
+        for image in images {
+            for variant in ["thumb","display","high"] {
+                let local = try await ChatPublishedImage.load(variant, id:image.id, runtime:runtime)
+                XCTAssertNotNil(UIImage(data:local))
+            }
+            let raw = try await store.media(image.id, variant:"sender", room:room.id)
+            XCTAssertNil(raw)
+        }
+        let usage = try await store.usage()
+        XCTAssertEqual(usage.pictures, Int64(bytes.count * 2))
+        XCTAssertEqual(usage.pending, 0)
+        try await runtime.clearCache(room:room.id,variant:"display")
+        let cleared = try await store.cacheBytes()
+        XCTAssertEqual(cleared, 0)
+        XCTAssertNil(runtime.imagePreviews[key])
+    }
+
+    @MainActor func testSenderPreviewRejectsUnconfirmedOrOutOfScopeMedia() async throws {
+        for failure in ["missing", "wrongDigest", "folded", "expired", "wrongOrdinal", "wrongAllocation"] {
+            let store = try ChatStore(directory:nil)
+            var (ack, _) = try await senderFixture(store)
+            var image = try XCTUnwrap(ack.message?.media)
+            let proof = try XCTUnwrap(image.senderPreview)
+            switch failure {
+            case "missing": image.senderPreview = nil
+            case "folded": image.visibility = "folded"
+            case "wrongOrdinal": image.ordinal = 2
+            default:
+                image.senderPreview = ChatSenderPreview(
+                    clientMediaId:failure == "wrongAllocation" ? UUID().uuidString : proof.clientMediaId,
+                    sha256:failure == "wrongDigest" ? String(repeating:"a", count:64) : proof.sha256,
+                    byteCount:proof.byteCount, readValidUntil:failure == "expired" ? "2020-01-01T00:00:00Z" : proof.readValidUntil)
+            }
+            ack.message?.media = image
+            try await store.settle(ack, room:room.id)
+            let usage = try await store.usage()
+            XCTAssertEqual(usage.total + usage.pending, 0, failure)
+        }
+    }
+
+    @MainActor func testSenderPreviewSurvivesReopenButNotRevocation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { ChatDatabase.removeAccount(at:directory) }
+        let store = try ChatStore(directory:directory)
+        let (ack, _) = try await senderFixture(store)
+        try await store.settle(ack, room:room.id)
+        let reopened = try ChatStore(directory:directory)
+        let attachment = try XCTUnwrap(ack.message?.media)
+        let data = try await reopened.senderRendition(id:attachment.id,room:room,variant:"thumb")
+        XCTAssertNotNil(data)
+        let removal = ChatEvent(seq:"410", kind:"message.removed", subjectId:item.id, version:3)
+        try await reopened.events(.init(events:[removal],scannedThrough:"410",watermark:"410",hasMore:false,
+                                         visibilityRevision:4),in:room,after:405)
+        try await reopened.settle(ack,room:room.id)
+        let gone = try await reopened.senderRendition(id:attachment.id,room:room,variant:"thumb")
+        XCTAssertNil(gone)
+        let cached = try await reopened.cacheBytes()
+        XCTAssertEqual(cached, 0)
+    }
+}
+
+extension ChatStoreTests {
+    /// Render synchronously before the asynchronous image task can finish.
+    /// A placeholder, spinner or blank frame instead of our green fixture fails this check.
+    @MainActor func testSenderPreviewFirstFrameIsPresentBeforeAndAfterAck() async throws {
+        let store = try ChatStore(directory:nil)
+        let (ack, _) = try await senderFixture(store)
+        let runtime = ChatRuntime(api:try client(), exchange:{ _,_,_,_,_ in
+            XCTFail("Rendering the first frame should not request media")
+            throw ChatFailure.permission
+        }, store:store)
+        runtime.activeRoom = room
+        defer { runtime.stop() }
+        for confirmed in [false,true] {
+            if confirmed { try await store.settle(ack, room:room.id) }
+            try await runtime.publish(room)
+            let message = try XCTUnwrap(runtime.messages.first)
+            let attachment = try XCTUnwrap(message.media)
+            let view = ChatImage(attachment:attachment,hiddenInitially:false,message:message,tile:100)
+                .environment(runtime).frame(width:100,height:100)
+            let renderer = ImageRenderer(content:view)
+            renderer.scale = 1
+            let frame = try XCTUnwrap(renderer.cgImage)
+            let pixel = try XCTUnwrap(frame.cropping(to:CGRect(x:50,y:50,width:1,height:1)))
+            var colors = [UInt8](repeating:0,count:4)
+            try colors.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data:buffer.baseAddress,width:1,height:1,bitsPerComponent:8,
+                    bytesPerRow:4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(pixel, in:CGRect(x:0,y:0,width:1,height:1))
+            }
+            XCTAssertGreaterThan(Int(colors[1]), Int(colors[0])+70)
+            XCTAssertGreaterThan(Int(colors[1]), Int(colors[2])+70)
+        }
+    }
+}
+
+extension ChatStoreTests {
+    @MainActor func testSenderPreviewWireRenewalRequiresNewServerGrant() async throws {
+        let store = try ChatStore(directory:nil)
+        let (ack, _) = try await senderFixture(store)
+        try await store.settle(ack, room:room.id)
+        var message = try XCTUnwrap(ack.message)
+        let first = try XCTUnwrap(message.media)
+        let proof = try XCTUnwrap(first.senderPreview)
+        let json = """
+        {"media_id":"\(first.id)","source":"album","width":30,"height":24,"ordinal":0,"quality":"high",
+         "available_variants":["thumb","display","high"],"visibility":"visible","version":1,
+         "sender_preview":{"client_media_id":"\(proof.clientMediaId)","sha256":"\(proof.sha256)",
+            "byte_count":\(proof.byteCount),"read_valid_until":"2026-12-13T02:09:00Z"}}
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        message.media = try decoder.decode(ChatAttachment.self,from:Data(json.utf8))
+        XCTAssertEqual(message.media?.senderPreview?.clientMediaId, proof.clientMediaId)
+        try await store.history(.init(items:[message],watermark:"406",visibilityRevision:4,
+                                      serverTime:"2026-12-13T02:04:01Z"), in:room)
+        try await store.history(.init(items:[],watermark:"406",visibilityRevision:4,
+                                      serverTime:"2026-12-13T02:06:00Z"), in:room)
+        let accessible = try await store.senderRendition(id:first.id,room:room,variant:"display")
+        XCTAssertNotNil(accessible)
+        message.media?.senderPreview = nil
+        try await store.history(.init(items:[message],watermark:"406",visibilityRevision:4,
+                                      serverTime:"2026-12-13T02:06:01Z"), in:room)
+        let denied = try await store.senderRendition(id:first.id,room:room,variant:"display")
+        XCTAssertNil(denied)
+        let removed = try await store.cacheBytes()
+        XCTAssertEqual(removed,0)
+    }
+}
+
+extension ChatStoreTests {
+    @MainActor func testThumbnailSingleDecodeReentryAndClear() async throws {
+        let store = try ChatStore(directory:nil)
+        let (ack, _) = try await senderFixture(store)
+        try await store.settle(ack, room:room.id)
+        let image = try XCTUnwrap(ack.message?.media)
+        let runtime = ChatRuntime(api:try client(), exchange:{ _,_,_,_,_ in
+            XCTFail("Thumb hits and warm misses must stay local")
+            throw ChatFailure.permission
+        }, store:store)
+        runtime.activeRoom = room
+        defer { runtime.stop() }
+        try await runtime.publish(room)
+        XCTAssertNil(runtime.cachedThumbnail(image,pixels:320))
+        let requests = (0..<20).map { _ in Task { try await runtime.thumbnail(image,pixels:320) } }
+        let first = try await requests[0].value
+        for request in requests {
+            let frame = try await request.value
+            XCTAssertTrue(frame === first)
+        }
+        XCTAssertEqual(runtime.thumbnailMetrics.decodes,1)
+        XCTAssertTrue(first === runtime.cachedThumbnail(image,pixels:320))
+        var newer = image
+        newer.version = 2
+        XCTAssertNil(runtime.cachedThumbnail(newer,pixels:320))
+        runtime.close()
+        XCTAssertNil(runtime.cachedThumbnail(image,pixels:320))
+        runtime.activeRoom = room
+        try await runtime.publish(room)
+        XCTAssertTrue(first === runtime.cachedThumbnail(image,pixels:320))
+        try await runtime.clearCache(room:room.id)
+        await runtime.warmThumbnail(image,pixels:320)
+        XCTAssertNil(runtime.cachedThumbnail(image,pixels:320))
+        XCTAssertEqual(runtime.thumbnailMetrics.bytes,0)
+    }
+
+    @MainActor func testThumbnailExactExpiryAndSameVersionRevocation() async throws {
+        let store = try ChatStore(directory:nil)
+        let (ack, _) = try await senderFixture(store,count:2)
+        try await store.settle(ack, room:room.id)
+        var message = try XCTUnwrap(ack.message)
+        let photos = try XCTUnwrap(message.attachments)
+        let runtime = ChatRuntime(api:try client(), exchange:{ _,_,_,_,_ in
+            XCTFail("Preheating must never request a media link")
+            throw ChatFailure.permission
+        }, store:store)
+        runtime.activeRoom = room
+        defer { runtime.stop() }
+        try await runtime.publish(room)
+        for photo in photos { await runtime.warmThumbnail(photo,pixels:320) }
+        let first = try XCTUnwrap(runtime.cachedThumbnail(photos[0],pixels:320))
+        XCTAssertEqual(runtime.thumbnailMetrics.warmHits,1)
+        let revisions = photos.map { runtime.thumbnailRevision(for:$0) }
+        let frameKey = try XCTUnwrap(runtime.thumbnailFrames.key(photos[0],pixels:320,room:room))
+        runtime.thumbnailFrames.insert(first,key:frameKey,until:Date().addingTimeInterval(0.1),warmed:false)
+        try await Task.sleep(for:.milliseconds(250))
+        XCTAssertNil(runtime.cachedThumbnail(photos[0],pixels:320))
+        XCTAssertNotEqual(runtime.thumbnailRevision(for:photos[0]),revisions[0])
+        XCTAssertEqual(runtime.thumbnailRevision(for:photos[1]),revisions[1])
+        XCTAssertNotNil(runtime.cachedThumbnail(photos[1],pixels:320))
+        message.attachments?[1].senderPreview = nil
+        try await store.history(.init(items:[message],watermark:"406",visibilityRevision:4,serverTime:time), in:room)
+        try await runtime.publish(room)
+        XCTAssertNil(runtime.cachedThumbnail(photos[1],pixels:320))
+    }
+}

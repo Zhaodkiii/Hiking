@@ -15,6 +15,20 @@ struct HikingDestinationMap: UIViewRepresentable {
     var onMove: ((Int, CLLocationCoordinate2D) -> Void)?
     var onRegionCenter: ((CLLocationCoordinate2D) -> Void)?
 
+    struct Pin: Equatable {
+        let title: String
+        let latitude: Double
+        let longitude: Double
+    }
+    var centerTitle = "展示中心"
+    var pins: [Pin] = []
+    var onBaseMapRendered: ((Bool) -> Void)?
+
+    static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
+        map.delegate = nil
+        coordinator.configuration.onBaseMapRendered = nil
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> MKMapView {
@@ -34,7 +48,7 @@ struct HikingDestinationMap: UIViewRepresentable {
         coordinator.configuration = self
         let drawKey = vertices.flatMap { [$0.latitude, $0.longitude] } + [center?.latitude ?? 999, center?.longitude ?? 999]
         if coordinator.drawKey != drawKey || old.boundary != boundary || old.comparison != comparison ||
-            old.line != line || old.issueEdges != issueEdges || old.editing != editing || old.selectedVertex != selectedVertex {
+            old.pins != pins || old.centerTitle != centerTitle || old.line != line || old.issueEdges != issueEdges || old.editing != editing || old.selectedVertex != selectedVertex {
             coordinator.drawKey = drawKey
             map.removeOverlays(map.overlays)
             map.removeAnnotations(map.annotations)
@@ -48,7 +62,11 @@ struct HikingDestinationMap: UIViewRepresentable {
                 if let start = line.lines.first?.first { addPin(start, title: "起点", on: map) }
                 if let end = line.lines.last?.last { addPin(end, title: "终点", on: map) }
             }
-            if let center { addPin(center, title: "展示中心", on: map) }
+            if let center { addPin(center, title: centerTitle, on: map) }
+            for pin in pins {
+                let point = CLLocationCoordinate2D(latitude: pin.latitude, longitude: pin.longitude)
+                if CLLocationCoordinate2DIsValid(point) { addPin(point, title: pin.title, on: map) }
+            }
             let vertices = self.vertices.map(HikingCoordinates.mapPoint)
             if !vertices.isEmpty {
                 for index in issueEdges where vertices.indices.contains(index) {
@@ -136,6 +154,16 @@ struct HikingDestinationMap: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             true
+        }
+
+        func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
+            guard fullyRendered, configuration.onBaseMapRendered != nil else { return }
+            Task { @MainActor [weak self] in self?.configuration.onBaseMapRendered?(true) }
+        }
+
+        func mapViewDidFailLoadingMap(_ mapView: MKMapView, withError error: Error) {
+            guard (error as? URLError)?.code != .cancelled, configuration.onBaseMapRendered != nil else { return }
+            Task { @MainActor [weak self] in self?.configuration.onBaseMapRendered?(false) }
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {

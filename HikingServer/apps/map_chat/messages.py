@@ -340,6 +340,52 @@ def project(message, user):
     return project_many([message], user)[0]
 
 
+def _sender_preview(media, message, user):
+    """Grant only the sender a short-lived *presentation* of their own verified upload.
+
+    A future crop, redaction or moderation transform must disable this projection.
+    No OSS location, validator or authorization for a derivative is implied.
+    """
+    if (
+        not settings.IM_SENDER_PREVIEW
+        or not settings.IM_IMAGES
+        or message.state != "published"
+        or not message.published_at
+        or (message.extension or {}).get("forward_source")
+        or media.message_id != message.pk
+        or media.owner_id != user.pk
+        or media.room_id != message.room_id
+        or media.state != "ready"
+        or media.phase != "ready"
+        or media.mime != "image/jpeg"
+        or not media.etag
+        or not media.source_key.startswith("hiking/im/staging/")
+        or not media.display_key.startswith("hiking/im/rendered/")
+        or not media.thumb_key.startswith("hiking/im/rendered/")
+        or media.byte_count <= 0
+        or not regex.fullmatch("[0-9a-f]{64}", media.sha256)
+    ):
+        return {}
+    current = now()
+    # Only a freshly authorized server projection may renew. Bucket relative to
+    # publication for deterministic receipt / WS replay, with at most 5 min left.
+    if current < message.published_at:
+        return {}
+    step = timedelta(minutes=4)
+    start = message.published_at + ((current - message.published_at) // step) * step
+    expiry = min(message.expires_at, media.expires_at, start + timedelta(minutes=5))
+    if expiry <= current:
+        return {}
+    return {
+        "sender_preview": {
+            "client_media_id": str(media.client_media_id),
+            "byte_count": media.byte_count,
+            "sha256": media.sha256,
+            "read_valid_until": expiry,
+        }
+    }
+
+
 def _project(
     message, user, targets, attachments, reactions, cutoffs, identities, locations, portraits, reveal=False
 ):
@@ -389,6 +435,7 @@ def _project(
                     available_variants=["thumb", "display"] + (["high"] if m.high_key else []),
                     version=m.generation,
                     visibility="visible",
+                    **(_sender_preview(m, message, user) if mine else {}),
                 )
             )
             for m in attachments.get(message.pk, [])
@@ -524,7 +571,9 @@ def send(request, body, room):
         if not reply:
             fail("MESSAGE_NOT_FOUND", 404)
     if "topic_place_id" in body:
-        topic = Place.objects.filter(room=room, uuid=body["topic_place_id"], state="active").first()
+        topic = Place.objects.filter(
+            room=room, uuid=body["topic_place_id"], state__in=Place.MENTIONABLE_STATES
+        ).first()
         if not topic:
             fail("PLACE_NOT_FOUND", 404)
     # Lock the same row as DELETE/complete before creating any message or

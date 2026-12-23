@@ -99,6 +99,16 @@ extension HikingTrackStore {
         return id
     }
 
+    /// Candidates are restricted to a committed revision of this account and activity.
+    func restoreSources(owner: Int64, activity: UUID) throws -> (verified: URL, photos: [UUID: HikingPhotoTransfer])? {
+        guard isCloudVisible(to: owner), let binding = try cloudBinding(activity), binding.owner == owner,
+              !binding.deleted, !binding.dirty, binding.serverRevision > 0 else { return nil }
+        let previous = cloudRevisionFolder(owner: owner, activity: activity, revision: binding.serverRevision)
+        let photos = (try? photoTransfers(owner: owner, activity: binding.id)) ?? []
+        return (previous.appendingPathComponent("Verified"),
+                Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+    }
+
     func cloudImportDisposition(_ id: UUID, revision: Int64, owner: Int64) throws -> HikingCloudImportResult {
         let localID = try localRecordID(id)
         guard let binding = try cloudBinding(id) else { return localID == nil ? .imported : .conflict }

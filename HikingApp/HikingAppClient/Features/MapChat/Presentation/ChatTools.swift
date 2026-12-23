@@ -111,7 +111,7 @@ struct ChatToolView: View {
             do {
                 if !remoteQuery.isEmpty { try await Task.sleep(for: .milliseconds(260)) }
                 try await load()
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { if !Task.isCancelled { self.error = ChatAttachmentError.message(error) } }
         }
         .confirmationDialog("确认分享给“\(room.title)”", isPresented: Binding(
             get: { pendingResource != nil || pendingPlace != nil },
@@ -315,7 +315,7 @@ struct ChatToolView: View {
             do {
                 guard room.id == runtime.activeRoom?.id else { throw ChatFailure.stale }
                 try await operation()
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = ChatAttachmentError.message(error) }
         }
     }
 
@@ -387,7 +387,7 @@ struct ChatToolView: View {
     }
 }
 
-private struct ChatResourceDetail: View {
+struct ChatResourceDetail: View {
     let resource: ChatSharedResource
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.hikingPlanningActions) private var planning
@@ -410,7 +410,7 @@ private struct ChatResourceDetail: View {
             do {
                 if let id = resource.versionId { route = try await runtime.destinationAPI.routeVersion(id) }
                 else if let id = resource.destinationId { destination = try await runtime.destinationAPI.destination(id) }
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = ChatAttachmentError.message(error) }
         }
     }
 }

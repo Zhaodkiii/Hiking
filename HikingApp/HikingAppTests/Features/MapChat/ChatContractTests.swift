@@ -61,3 +61,60 @@ nonisolated final class ChatContractTests: XCTestCase {
         XCTAssertEqual(room.peer?.isMutual, false)
     }
 }
+
+extension ChatContractTests {
+    private func photoMessage(_ id: String) -> ChatMessage {
+        let time = "2026-12-13T02:00:00Z"
+        return ChatMessage(id: id, roomId: "r", version: 1, publishSeq: "1", mine: false, kind: "image",
+            schemaVersion: 1, attachments: [ChatAttachment(id: "photo-" + id, source: "album",
+                width: 100, height: 160, version: 3, visibility: "visible")],
+            submittedAt: time, publishedAt: time, expiresAt: "2026-12-14T02:00:00Z")
+    }
+
+    @MainActor func testOnlyNearbyVisiblePublishedThumbnailsAreWarmed() {
+        var rows = (0...10).map { photoMessage(String($0)) }
+        rows[4].media?.visibility = "folded"
+        rows[3].publishSeq = "0"
+        rows[6].roomId = "other"
+        rows[7].kind = "withdrawn"
+        let photos = ChatThumbnailPrefetch.neighbours(of: rows[5], in: rows)
+        XCTAssertEqual(photos.map(\.id), ["photo-2", "photo-8"])
+        XCTAssertTrue(ChatThumbnailPrefetch.neighbours(of: rows[5], in: []).isEmpty)
+    }
+
+    @MainActor func testExpiredDerivativeRequiresMatchingFreshGrantBeforeReuse() async throws {
+        let message = photoMessage("a")
+        let photo = try XCTUnwrap(message.media)
+        let store = try ChatStore(directory: nil)
+        var room = ChatRoom(roomId: "r", title: "山路", type: "destination", state: "open", revision: 1,
+            timezone: "Asia/Shanghai", capabilities: ["read"], visibilityRevision: 4, serverTime: message.publishedAt)
+        try await store.history(.init(items: [message], watermark: "1", visibilityRevision: 4,
+                                      serverTime: message.publishedAt), in: room)
+        var link = ChatLink(mediaId: photo.id, variant: "thumb", available: true,
+                            resourceRev: 3, readValidUntil: "2026-12-13T02:01:00Z")
+        let data = Data([1, 2, 3])
+        try await store.saveMedia(data, link: link, room: room.id, messageID: message.id)
+        room.serverTime = "2026-12-13T02:02:00Z"
+        let renewed = try await store.renew(room)
+        XCTAssertTrue(renewed)
+        let expired = try await store.media(photo.id, variant: "thumb", room: room.id)
+        XCTAssertNil(expired)
+        let stale = try await store.renewMedia(link, room: room, message: message)
+        XCTAssertNil(stale)
+        link.readValidUntil = "2026-12-13T02:06:00Z"
+        link.resourceRev = 4
+        let mismatch = try await store.renewMedia(link, room: room, message: message)
+        XCTAssertNil(mismatch)
+        link.resourceRev = 3
+        link.available = false
+        let denied = try await store.renewMedia(link, room: room, message: message)
+        XCTAssertNil(denied)
+        link.available = true
+        let hit = try await store.renewMedia(link, room: room, message: message)
+        XCTAssertEqual(hit, data)
+        let otherVersion = try await store.media(photo.id, variant: "thumb", room: room.id, version: 4)
+        XCTAssertNil(otherVersion)
+        let current = try await store.media(photo.id, variant: "thumb", room: room.id, version: 3)
+        XCTAssertEqual(current, data)
+    }
+}

@@ -32,6 +32,34 @@ nonisolated final class HikingOfflineRouteStoreTests: XCTestCase {
         }
     }
 
+    @MainActor func testReusesOnlyMatchingRenditionAndRejectsRevokedPackage() async throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let server = URL(string: "https://hk31.invalid")!
+        let first = try installVersion(1, routeID: UUID(), server: server, in: workspace, completed: true)
+        let store = HikingOfflineRouteStore(workspace: workspace)
+        let route = first.manifest.route
+        let package = try XCTUnwrap(store.downloaded(route, server: server))
+        let id = UUID(), data = Data([1,2,3])
+        let digest = HikingOfflineRouteStore.hash(data)
+        try data.write(to: package.file(id))
+        let hit = try await store.publicBytes(route: route, server: server, id: id, size: data.count, digest: digest)
+        XCTAssertEqual(hit, data)
+        let miss = try await store.publicBytes(route: route, server: server, id: id, size: data.count,
+                                               digest: HikingOfflineRouteStore.hash(Data([3,2,1])))
+        XCTAssertNil(miss)
+        XCTAssertNotEqual(route.publicImageKey(server: server, file: id, large: true),
+                          route.publicImageKey(server: server, file: id, large: false))
+        HikingPreviewThumbnails.remember(data, server: server, account: 1, digest: digest)
+        XCTAssertEqual(HikingPreviewThumbnails.candidate(server: server, account: 1, digest: digest), data)
+        XCTAssertNil(HikingPreviewThumbnails.candidate(server: server, account: 2, digest: digest))
+        store.block(routeID: package.id.routeID, server: server)
+        do {
+            _ = try await store.publicBytes(route: route, server: server, id: id, size: data.count, digest: digest)
+            XCTFail("withdrawn")
+        } catch is CancellationError {}
+    }
+
     @MainActor func testRejectsDuplicatePathAndDifferentRouteVersion() throws {
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: workspace) }

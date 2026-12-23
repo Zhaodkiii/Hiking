@@ -77,7 +77,7 @@ struct ChatBubble: View {
     private var sentLive: Bool { message.mine }
     private var onlyImage: Bool {
         message.media != nil && message.body == nil && message.replyTo == nil &&
-            message.location == nil && message.topic == nil && state == nil
+            message.location == nil && message.topic == nil
     }
     private var fill: Color {
         if onlyImage { return .clear }
@@ -221,9 +221,9 @@ struct ChatBubble: View {
                 }.font(.caption).disabled(!quote.available)
             }
             if let topic = message.topic { Label(topic.name, systemImage: "mappin").font(.caption) }
-            if let images = message.attachments, images.count > 1, state == nil {
+            if let images = message.attachments, images.count > 1, state == nil || message.publishSeq == "0" {
                 ChatAlbumBubble(message: message, images: images)
-            } else if let media = message.media, state == nil {
+            } else if let media = message.media, state == nil || message.publishSeq == "0" {
                 ChatImage(attachment: media, hiddenInitially: stranger && !message.mine, message: message)
                     .id(media.id)
                     .padding(.horizontal, onlyImage ? 0 : -3)
@@ -235,7 +235,7 @@ struct ChatBubble: View {
             if message.outing == true, let pair, let card = pair.data?.cards.first(where: { $0.id == message.id }) {
                 OutingMessageCard(model: pair, card: card)
             } else if let pin = message.pin, room.type == "team" {
-                let coordinate = CLLocationCoordinate2D(latitude: pin.point.lat, longitude: pin.point.lon)
+                let coordinate = pin.point.mapCoordinate
                 VStack(alignment: .leading) {
                     Map(initialPosition: .region(MKCoordinateRegion(center: coordinate,
                          latitudinalMeters: 1000, longitudinalMeters: 1000)), interactionModes: []) {

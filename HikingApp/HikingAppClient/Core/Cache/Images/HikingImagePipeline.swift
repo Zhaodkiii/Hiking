@@ -76,6 +76,7 @@ final class HikingImagePipeline {
     var isRecording: () -> Bool = { true }
     struct Metrics {
         var memoryHits = 0
+        var localSourceHits = 0
         var diskHits = 0
         var originReads = 0
         var responseBytes = 0
@@ -108,6 +109,8 @@ final class HikingImagePipeline {
         let limit: Int
         let lifetime: TimeInterval
         let persist: Bool
+        // Domain-owned, authorized bytes only. nil = miss, throw = access denied or cancelled.
+        var localBytes: (@MainActor () async throws -> Data?)? = nil
         let fetch: @MainActor (_ tag: String?) async throws -> (HikingImageTransfer.Response, String?)
     }
 
@@ -258,8 +261,24 @@ final class HikingImagePipeline {
         return await HikingImageDecoder.shared.image(data, pixels: pixels)
     }
 
+    private func localSource(_ resource: Resource) async throws -> Data? {
+        guard HikingCacheConfiguration.uploadReuseEnabled, let resolve = resource.localBytes else { return nil }
+        let stamp = epoch
+        try Task.checkCancellation()
+        let bytes = try await resolve()
+        try Task.checkCancellation()
+        guard stamp == epoch else { throw CancellationError() }
+        guard let bytes, bytes.count <= resource.limit,
+              (try? await HikingImageDecoder.shared.validate(bytes)) != nil else { return nil }
+        try Task.checkCancellation()
+        guard stamp == epoch else { throw CancellationError() }
+        counters.localSourceHits += 1
+        return bytes
+    }
+
     func cachedBytes(_ resource: Resource) async throws -> Data {
         let stamp = epoch
+        if let bytes = try await localSource(resource) { return bytes }
         guard resource.persist, let entry = await disk.read(resource.key), entry.data.count <= resource.limit,
               let until = entry.metadata["until"].flatMap(TimeInterval.init), until > Date().timeIntervalSince1970,
               let digest = entry.metadata["digest"], entry.storedAt <= Date() else { throw URLError(.resourceUnavailable) }
@@ -281,6 +300,10 @@ final class HikingImagePipeline {
     }
 
     private func retrieve(_ resource: Resource, prefetch: Bool) async throws -> Payload {
+        if let bytes = try await localSource(resource) {
+            // Never put a local presentation copy into the HTTP validator store.
+            return Payload(data: bytes, reuseUntil: Date().addingTimeInterval(resource.lifetime))
+        }
         let key = resource.key
         let generation = await disk.generation(for: key)
         var old: HikingCacheEntry?

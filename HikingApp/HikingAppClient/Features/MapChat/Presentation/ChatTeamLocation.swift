@@ -1,3 +1,4 @@
+import CoreLocation
 import MapKit
 import SwiftUI
 
@@ -5,6 +6,7 @@ import SwiftUI
 struct ChatTeamLocationView: View {
     let room: ChatRoom
     let onSend: () -> Void
+    var embedded = false
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -22,57 +24,35 @@ struct ChatTeamLocationView: View {
     @State private var staleMap = false
     @State private var stoppingEndpoint = ""
     @State private var stoppedSessions = Set<String>()
+    @State private var pin: CLLocationCoordinate2D?
+    @State private var label = ""
+    @State private var retry = 0
+    @State private var denied = false
+    @State private var activeLease: String?
+
+    private var authorized: Bool {
+        guard let live = runtime.activeRoom, live.id == room.id, live.type == "team", live.chatAllowsSend,
+              live.visibilityRevision == room.visibilityRevision, let team = room.team else { return false }
+        return live.team?.membershipEpoch == team.membershipEpoch &&
+               live.team?.memberRevision == team.memberRevision &&
+               live.team?.itineraryRevision == team.itineraryRevision
+    }
+
     var body: some View {
-        VStack(spacing: 16) {
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-                Map {
-                    UserAnnotation()
-                    ForEach(points) { member in
-                        if !stoppedSessions.contains(member.id), (ChatDate.parse(member.expiresAt) ?? .distantPast) > clock.date {
-                            Marker(member.author.name, coordinate: CLLocationCoordinate2D(latitude: member.point.lat, longitude: member.point.lon))
-                        }
+        VStack(spacing: 0) {
+            teamMap.frame(minHeight: 80)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.secondary).font(.footnote).padding(.horizontal)
                     }
-                }.mapControls { MapUserLocationButton(); MapCompass() }
-                if let lastUpdate {
-                    Text((staleMap || runtime.transportOffline ? "连接中断 · 最后更新 " : "更新于 ") +
-                         lastUpdate.formatted(date: .omitted, time: .standard))
-                        .foregroundStyle(.secondary).font(.caption)
-                } else if staleMap { Label("暂时无法获取队员位置", systemImage: "wifi.slash").font(.caption) }
-                if let ends, duration > 0 {
-                    Text("共享至 " + ends.formatted(date: .omitted, time: .shortened)).font(.headline)
-                }
-            }
-            if duration > 0 {
-                Button("停止共享", role: .destructive) { duration = 0; stopped = true }.buttonStyle(.bordered)
-            } else {
-                if stopped {
-                    Text(runtime.stoppingLocation(stoppingEndpoint) ? "已停止上报，正在同步停止状态" : "已停止在本机共享")
-                        .foregroundStyle(.secondary)
-                }
-                if room.chatHasPinTool {
-                    Button("选择静态位置发送", systemImage: "mappin.and.ellipse") { picking = true }.disabled(sending)
-                }
-                if room.capabilities.contains("team_live") {
-                    Button("实时共享位置", systemImage: "location.fill") { confirm = true }.buttonStyle(.borderedProminent)
-                }
-            }
-            Text("仅队员可见。实时位置约每分钟更新，离开本页或进入后台即停止。").font(.footnote)
-                .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
-        }.padding(.bottom)
-        .sheet(isPresented: $picking) {
-            if let route = room.team?.routeVersionId {
-                ChatPinPicker(route: route) { pin in
-                    sending = true
-                    Task {
-                        defer { sending = false }
-                        do {
-                            guard room.id == runtime.activeRoom?.id, !runtime.transportOffline else { throw ChatFailure.stale }
-                            try await runtime.send(ChatSend(clientMessageId: UUID().uuidString, kind: "team_pin", pin: pin))
-                            onSend(); dismiss()
-                        } catch { problem = error.localizedDescription }
+                    if denied, let settings = URL(string: UIApplication.openSettingsURLString) {
+                        Link("打开定位设置", destination: settings).padding(.horizontal)
                     }
-                }
-            }
+                    actions
+                }.padding(.vertical, 8)
+            }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: picking || problem != nil ? 170 : 144)
         }
         .confirmationDialog("与当前队员共享精确位置，最晚到行程结束", isPresented: $confirm, titleVisibility: .visible) {
             Button("15 分钟") { duration = 15 }
@@ -86,11 +66,14 @@ struct ChatTeamLocationView: View {
             Button("取消", role: .cancel) {}
         }
         .onChange(of: phase) { _, value in
-            if value == .background { duration = 0; points = []; lastUpdate = nil }
+            if value == .background { stopAndClear() }
+            if value == .active { updatePermission() }
         }
+        .onChange(of: authorized) { _, allowed in if !allowed { stopAndClear() } }
+        .onDisappear { stopAndClear() }
         .task(id: duration) { if duration > 0 { await share(duration) } }
-        .task(id: phase) {
-            guard let team = room.team, phase == .active, room.capabilities.contains("team_live") else { return }
+        .task(id: "\(phase)-\(retry)-\(authorized)") {
+            guard authorized, let team = room.team, phase == .active, runtime.activeRoom?.capabilities.contains("team_live") == true else { return }
             let service = LocationSharingService()
             let epoch = runtime.generation
             defer { service.stop() }
@@ -120,7 +103,120 @@ struct ChatTeamLocationView: View {
                 try? await Task.sleep(for: .seconds(30))
             }
         }
-        .chatNotice($problem)
+    }
+
+    private var teamMap: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            MapReader { reader in
+                Map(initialPosition: .userLocation(fallback: .automatic)) {
+                    if !denied { UserAnnotation() }
+                    if let pin { Marker(label.isEmpty ? "选中位置" : label, coordinate: pin) }
+                    if authorized {
+                        ForEach(points) { member in
+                            if !stoppedSessions.contains(member.id), (ChatDate.parse(member.expiresAt) ?? .distantPast) > clock.date {
+                                Marker(member.author.name, coordinate: member.point.mapCoordinate).tint(.blue)
+                            }
+                        }
+                    }
+                }
+                .mapControls { MapUserLocationButton(); MapCompass() }
+                .onTapGesture { point in
+                    guard picking && !sending else { return }
+                    pin = reader.convert(point, from: .local)
+                }
+                .overlay(alignment: .topLeading) {
+                    if staleMap || runtime.transportOffline {
+                        Button { retry += 1 } label: {
+                            Label(lastUpdate.map { "上次更新 " + $0.formatted(date: .omitted, time: .standard) + " · 重试" } ?? "刷新队员位置", systemImage: "arrow.clockwise")
+                        }.font(.caption).padding(10).background(.regularMaterial, in: Capsule()).padding(8)
+                    } else if let lastUpdate {
+                        Text("更新于 " + lastUpdate.formatted(date: .omitted, time: .standard))
+                            .font(.caption).padding(8).background(.regularMaterial, in: Capsule()).padding(8)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if !authorized {
+            Text("队伍状态已改变，请重新进入会话。").padding()
+        } else if picking {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(pin == nil ? "轻点地图选点" : "发送后，队员可在聊天记录中查看精确坐标。").font(.footnote)
+                TextField("位置名称（选填）", text: $label).textFieldStyle(.roundedBorder)
+                if label.unicodeScalars.count > 128 { Text("位置名称过长").font(.caption).foregroundStyle(.red) }
+                HStack {
+                    Button("取消") { picking = false; pin = nil; label = ""; problem = nil }.disabled(sending)
+                    Spacer()
+                    Button("发送给队员") { submitPin() }.buttonStyle(.borderedProminent)
+                        .disabled(pin == nil || label.unicodeScalars.count > 128 || sending)
+                }
+            }.padding(.horizontal)
+        } else if duration > 0 {
+            ChatLocationAction(icon: "stop.fill", color: .red, title: "停止共享",
+                subtitle: ends.map { "仅队员可见 · 共享至 " + $0.formatted(date: .omitted, time: .shortened) } ?? "正在准备共享…") {
+                stopSharing()
+            }
+        } else {
+            if stopped {
+                Text(runtime.stoppingLocation(stoppingEndpoint) ? "已停止上报，正在同步停止状态" : "已停止在本机共享")
+                    .foregroundStyle(.secondary).font(.footnote).padding(.horizontal)
+            }
+            if runtime.activeRoom?.chatHasPinTool == true {
+                ChatLocationAction(icon: "mappin", color: .blue, title: "选择静态位置发送",
+                    subtitle: "在地图上选点，暂停定位也能使用。") {
+                    picking = true; problem = nil
+                }
+            }
+            if runtime.activeRoom?.capabilities.contains("team_live") == true {
+                ChatLocationAction(icon: "location.fill", color: .green, title: "实时共享位置",
+                    subtitle: "约每分钟更新，仅队员可见。离开本页或进入后台即停止。") {
+                    confirm = true; problem = nil
+                }
+            }
+            if runtime.activeRoom?.chatHasPinTool != true && runtime.activeRoom?.capabilities.contains("team_live") != true {
+                Text("当前队伍暂未开放位置共享。").font(.subheadline).foregroundStyle(.secondary).padding()
+            }
+        }
+    }
+
+    private func stopSharing() {
+        if let activeLease { stoppedSessions.insert(activeLease) }
+        if duration > 0 { stopped = true }
+        duration = 0; ends = nil; takeover = false
+    }
+
+    private func stopAndClear() {
+        stopSharing()
+        points = []; lastUpdate = nil; pin = nil; label = ""; picking = false
+    }
+
+    private func updatePermission() {
+        let auth = CLLocationManager().authorizationStatus
+        denied = auth == .denied || auth == .restricted
+        if denied { stopSharing() }
+    }
+
+    private func submitPin() {
+        guard let pin, let route = room.team?.routeVersionId, !sending else { return }
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = ChatPin(source: "manual", point: .selected(onMap: pin),
+                            label: name.isEmpty ? "集合点" : name, sampledAt: Date().ISO8601Format(), routeVersionId: route)
+        sending = true; problem = nil
+        let epoch = runtime.generation
+        Task {
+            defer { sending = false }
+            do {
+                guard !runtime.transportOffline else { throw URLError(.notConnectedToInternet) }
+                guard authorized, runtime.activeRoom?.chatHasPinTool == true, runtime.activeRoom?.team?.routeVersionId == route,
+                      epoch == runtime.generation, picking, phase == .active else { throw ChatMapError.changed }
+                try await runtime.send(ChatSend(clientMessageId: UUID().uuidString, kind: "team_pin", pin: value))
+                guard authorized, epoch == runtime.generation, picking else { return }
+                onSend()
+                if !embedded { dismiss() }
+            } catch { problem = ChatAttachmentLocation.problem(error) }
+        }
     }
 
     private func share(_ minutes: Int) async {
@@ -131,28 +227,35 @@ struct ChatTeamLocationView: View {
         let api = runtime.api
         let path = "teams/\(team.planId)/live/"
         do {
+            guard !runtime.transportOffline else { throw URLError(.notConnectedToInternet) }
+            guard authorized, runtime.activeRoom?.capabilities.contains("team_live") == true else { throw ChatMapError.changed }
+            let first = try await probe.sample()
             await runtime.flushAvatarStops()
             try Task.checkCancellation()
+            guard duration == minutes, phase == .active, authorized else { throw ChatMapError.changed }
             let id = UUID().uuidString.lowercased()
             let input = ChatTeamStartBody(clientSessionId: id, takeover: takeover, policyVersion: 1, mode: "fixed",
                                           durationMinutes: minutes, memberRevision: revision, itineraryRevision: itinerary)
             let session: ChatSession = try await api.post(path, body: input, key: id)
             takeover = false
+            activeLease = session.id
             let endpoint = path + session.id + "/"
             let deadline = try? ChatWire.date(session.leaseUntil)
             defer {
                 stoppedSessions.insert(session.id)
+                if activeLease == session.id { activeLease = nil }
                 stoppingEndpoint = endpoint
                 runtime.revokeTeamShare(endpoint, until: deadline ?? Date().addingTimeInterval(120))
             }
             guard let end = deadline else { throw ChatFailure.protocolMismatch }
+            try Task.checkCancellation()
             ends = end
             var sequence = 0
             while end > Date(), !Task.isCancelled {
-                let sample = try await probe.sample()
+                let sample = sequence == 0 && abs(first.timestamp.timeIntervalSinceNow) < 15 ? first : try await probe.sample()
                 try Task.checkCancellation()
-                guard duration == minutes, phase == .active, room.id == runtime.activeRoom?.id,
-                      runtime.activeRoom?.team?.membershipEpoch == team.membershipEpoch else { throw ChatFailure.stale }
+                guard duration == minutes, phase == .active, authorized,
+                      runtime.activeRoom?.capabilities.contains("team_live") == true else { throw ChatFailure.stale }
                 sequence += 1
                 let update = ChatTeamUpdateBody(generation: session.generation, seq: String(sequence),
                     sampledAt: sample.timestamp.ISO8601Format(), memberRevision: revision,
@@ -166,7 +269,7 @@ struct ChatTeamLocationView: View {
             }
         } catch DestinationAPIError.http(409, "SESSION_CONFLICT") {
             if !Task.isCancelled { takeoverMinutes = minutes }
-        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
-        if !Task.isCancelled { duration = 0; stopped = true; ends = nil; takeover = false }
+        } catch { if !Task.isCancelled { updatePermission(); problem = ChatAttachmentLocation.problem(error) } }
+        if !Task.isCancelled { stopped = ends != nil; duration = 0; ends = nil; takeover = false }
     }
 }

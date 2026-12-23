@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hiking · 聊天附件实测</title>
+<style>
+:root{color-scheme:light dark;--fg:#102d28;--bg:#f3f6f4;--card:white;--dim:#455b55;--accent:#006851}
+@media(prefers-color-scheme:dark){:root{--fg:#f4faf8;--bg:#0c1717;--card:#152626;--dim:#bad2ce;--accent:#78d8bd}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:1060px;margin:auto;padding:4%}
+header{display:flex;align-items:center;gap:8%;padding-bottom:2rem}
+div{flex:1}video{width:30%;max-width:282px;background:#111;border-radius:22px}
+h1{font-size:clamp(30px,5vw,54px);line-height:1.15;margin:.45em 0}h2{font-size:19px;margin:.7em 0 .2em}
+p{margin:.5em 0 1.25em;color:var(--dim)}small,b,a{color:var(--accent);font-weight:600}
+main{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}article{padding:14px;background:var(--card);border-radius:22px}
+img{width:100%;border-radius:14px}a{text-underline-offset:4px}
+@media(max-width:710px){header{display:block}video{display:block;width:76%;margin:auto}main{grid-template-columns:1fr}article{max-width:400px;margin:auto}}
+</style>
+<header><div><small>HIKING　/　iOS　/　2026.12.23</small>
+<h1>聊天附件切换实测</h1>
+<p>从武功山地点群打开相册，切换四个分类，再回到相册并关闭面板。观察聊天背景、面板高度和底部选中项的变化。</p>
+<p>录屏和六张截图取自同一轮 iPhone 17 Pro 模拟器联调。使用本地测试账号、测试数据和模拟器照片。点击截图查看原尺寸。</p>
+<a href="分类切换.mp4">单独播放录屏</a>　<a href="XCTest.json">测试摘要</a>　<a href="README.md">验收说明</a></div>
+<video controls playsinline muted preload="metadata" poster="attach-gallery.png" src="分类切换.mp4"></video></header><main><article><a href="attach-gallery.png"><img src="attach-gallery.png" alt="打开相册实测截图"></a><h2><b>01</b>　打开相册</h2><p>首格保留拍摄入口，右侧和下方为模拟器样片。</p></article><article><a href="attach-place.png"><img src="attach-place.png" alt="提到地点实测截图"></a><h2><b>02</b>　提到地点</h2><p>本群未配置地点时可以改选公开地点。</p></article><article><a href="attach-area.png"><img src="attach-area.png" alt="大致位置实测截图"></a><h2><b>03</b>　大致位置</h2><p>显示地点范围。用户主动预览时才发起定位。</p></article><article><a href="attach-routes.png"><img src="attach-routes.png" alt="选择路线实测截图"></a><h2><b>04</b>　选择路线</h2><p>可按收藏或公开路线筛选，查看轨迹、距离、爬升和预计时长。</p></article><article><a href="attach-plans.png"><img src="attach-plans.png" alt="选择行程实测截图"></a><h2><b>05</b>　选择行程</h2><p>显示出发时间、发起人、行程状态和人数。</p></article><article><a href="attach-return.png"><img src="attach-return.png" alt="返回相册实测截图"></a><h2><b>06</b>　返回相册</h2><p>回到原来的网格，聊天没有重新打开。</p></article></main><p>底图由系统地图服务提供。模拟器结果不代表真机帧率、相机首帧耗时或低端设备的内存峰值。</p></html>
