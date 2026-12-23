@@ -275,7 +275,10 @@ class Media(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     room = models.ForeignKey("Room", on_delete=models.CASCADE, related_name="+")
     client_media_id = models.UUIDField()
-    message = models.OneToOneField("Message", on_delete=models.CASCADE, related_name="+", null=True)
+    message = models.ForeignKey("Message", on_delete=models.CASCADE, related_name="+", null=True)
+    ordinal = models.PositiveSmallIntegerField(null=True)
+    quality = models.CharField(max_length=12, default="standard")
+    high_key = models.CharField(max_length=240, blank=True)
     source = models.CharField(max_length=16)
     source_file = models.ForeignKey(
         "file_manager.ManagedFile", on_delete=models.SET_NULL, related_name="+", null=True
@@ -305,10 +308,20 @@ class Media(models.Model):
 
     class Meta:
         db_table = "map_chat_media"
-        unique_together = [["owner", "client_media_id"]]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(message__isnull=True, ordinal__isnull=True)
+                    | models.Q(message__isnull=False, ordinal__isnull=False, ordinal__lte=8)
+                ),
+                name="chat_media_order_guard",
+            )
+        ]
+        unique_together = [["owner", "client_media_id"], ["message", "ordinal"]]
         indexes = [
             models.Index(fields=["state", "expires_at", "id"]),
             models.Index(fields=["phase", "updated_at", "id"]),
+            models.Index(fields=["owner", "state", "expires_at"]),
         ]
 
 
@@ -529,7 +542,9 @@ class Audit(models.Model):
 
 
 class AccountInboxClock(models.Model):
-    user = models.OneToOneField(settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE, related_name="+")
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
     revision = models.PositiveBigIntegerField(default=0)
     min_retained = models.PositiveBigIntegerField(default=0)
     counter_rev = models.PositiveBigIntegerField(default=0)
@@ -545,7 +560,9 @@ class AccountInboxClock(models.Model):
 
 
 class InboxChange(models.Model):
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+", db_index=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+", db_index=False
+    )
     revision = models.PositiveBigIntegerField()
     ordinal = models.PositiveIntegerField()
     kind = models.CharField(max_length=16)
@@ -556,6 +573,124 @@ class InboxChange(models.Model):
     class Meta:
         db_table = "map_chat_inbox_change"
         constraints = [
-            models.UniqueConstraint(fields=["user","revision","ordinal"],name="im_unique_inbox_change"),
+            models.UniqueConstraint(fields=["user", "revision", "ordinal"], name="im_unique_inbox_change"),
         ]
-        indexes = [models.Index(fields=["created_at","id"],name="im_change_expiry")]
+        indexes = [models.Index(fields=["created_at", "id"], name="im_change_expiry")]
+
+
+class MessageFlag(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=12)
+    created_at = models.DateTimeField(default=now)
+
+    class Meta:
+        unique_together = [["user", "kind", "message"]]
+        indexes = [models.Index(fields=["user", "kind", "id"])]
+
+
+class PrivateChange(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=16)
+    entity_id = models.UUIDField()
+    room_id = models.UUIDField()
+    op = models.CharField(max_length=16, default="upsert")
+    created_at = models.DateTimeField(default=now)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "id"])]
+
+
+class ScheduledMessage(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="+")
+    sealed_body = models.BinaryField()
+    attempt = models.PositiveSmallIntegerField(default=0)
+    retry_at = models.DateTimeField(null=True)
+    time_zone = models.CharField(max_length=80)
+    send_at = models.DateTimeField()
+    state = models.CharField(max_length=24, default="waiting")
+    version = models.PositiveIntegerField(default=1)
+    reason_code = models.CharField(max_length=64, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["state", "send_at"]), models.Index(fields=["user", "state", "id"])]
+
+
+class TeamCard(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE)
+    message = models.OneToOneField(Message, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16)
+    state = models.CharField(max_length=16, default="active")
+    version = models.PositiveIntegerField(default=1)
+    progress_revision = models.PositiveBigIntegerField(default=0)
+    payload = models.JSONField(default=dict)
+    pin_cipher = models.BinaryField(null=True)
+    pinned = models.BooleanField(default=False)
+    announcement = models.OneToOneField("hiking_plans.PlanAnnouncement", on_delete=models.CASCADE, null=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["room", "state", "pinned", "id"])]
+
+
+class CardProgress(models.Model):
+    card = models.ForeignKey(TeamCard, on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    membership_epoch = models.BigIntegerField()
+    version = models.PositiveIntegerField()
+    checked_ids = models.JSONField(default=list)
+    acknowledged_at = models.DateTimeField(null=True)
+    personal_revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = [["card", "user", "membership_epoch", "version"]]
+
+
+class CardReminder(models.Model):
+    card = models.ForeignKey(TeamCard, on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    version = models.PositiveIntegerField()
+    batch_id = models.UUIDField()
+    membership_epoch = models.BigIntegerField()
+    sent_at = models.DateTimeField(default=now)
+
+    class Meta:
+        unique_together = [["batch_id", "user"]]
+        indexes = [models.Index(fields=["card", "user", "version", "sent_at"])]
+
+
+class CardRevision(models.Model):
+    card = models.ForeignKey(TeamCard, on_delete=models.CASCADE)
+    message = models.OneToOneField(Message, on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    version = models.PositiveIntegerField()
+    content_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField(default=now)
+
+    class Meta:
+        unique_together = [["card", "version"]]
+
+
+class ForwardRef(models.Model):
+    message = models.OneToOneField(Message, on_delete=models.CASCADE)
+    root = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="derivatives")
+    batch_id = models.UUIDField()
+    ordinal = models.PositiveSmallIntegerField()
+
+    class Meta:
+        unique_together = [["batch_id", "ordinal"]]
+
+
+class ResourceRef(models.Model):
+    message = models.OneToOneField(Message, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16)
+    entity_id = models.UUIDField()
+    invalidated_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["kind", "entity_id", "invalidated_at"])]

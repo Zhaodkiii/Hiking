@@ -126,12 +126,14 @@ def attach(message, body):
 
 def validate_body(body):
     kind = body["kind"]
-    fields = set(body) & {"body", "media_id", "pin", "sticker"}
+    fields = set(body) & {"body", "media_ids", "pin", "sticker", "presentation", "resource"}
     expected = {
         "text": {"body"},
-        "image": {"media_id"},
-        "image_text": {"body", "media_id"},
+        "image": {"media_ids"},
+        "image_text": {"body", "media_ids"},
         "team_pin": {"pin"},
+        "resource": {"resource"},
+        "album": {"media_ids", "presentation"} | ({"body"} if "body" in body else set()),
     }
     if expected.get(kind) != fields:
         fail("INVALID_MESSAGE", 422)
@@ -187,6 +189,7 @@ def publish(message):
             room=room, user=target, defaults=dict(folder="requests" if stranger else "main", muted=stranger)
         )
     from push_core.sources import published
+
     published(message)
     if room.destination_id:
         from .core import send_group
@@ -246,13 +249,33 @@ def remove(message, state="withdrawn"):
     )
     if state != "expired" and (message.extension or {}).get("outing"):
         from hiking_plans.models import OutingInvite
-        if OutingInvite.objects.filter(uuid=message.uuid, room=message.room, state="pending").update(state="revoked"):
+
+        if OutingInvite.objects.filter(uuid=message.uuid, room=message.room, state="pending").update(
+            state="revoked"
+        ):
             for uid in (message.room.pair.user_low_id, message.room.pair.user_high_id):
                 notify_user(uid, "services.changed", kind="outing")
     from push_core.events import cancel
-    cancel("chat",message.uuid,reason="withdrawn")
+
+    cancel("chat", message.uuid, reason="withdrawn")
     if (message.extension or {}).get("outing"):
-        cancel("invite",message.uuid)
+        cancel("invite", message.uuid)
+    if message.kind == "team_card":
+        from .models import TeamCard
+        from hiking_plans.models import PlanAnnouncement
+
+        card = TeamCard.objects.filter(message=message)
+        if state != "expired":
+            PlanAnnouncement.objects.filter(pk__in=card.values("announcement_id")).update(withdrawn_at=now())
+        card.update(state="closed", pinned=False, pin_cipher=None, payload={})
+    if not (message.extension or {}).get("forward_source"):
+        for forwarded in Message.objects.filter(forwardref__root=message, state="published").order_by(
+            "room_id", "id"
+        ):
+            from .models import Room
+
+            forwarded.room = Room.objects.select_for_update().get(pk=forwarded.room_id)
+            remove(forwarded, state)
     message.state = state
     message.removed_at = now()
     message.version += 1
@@ -264,7 +287,7 @@ def remove(message, state="withdrawn"):
     notify_receipt(message)
 
 
-def project_many(rows, user):
+def project_many(rows, user, reveal=None):
     rows = list(rows)
     if not rows:
         return []
@@ -272,7 +295,9 @@ def project_many(rows, user):
     ids = [m.pk for m in rows]
     replies = [m.reply_to_id for m in rows if m.reply_to_id]
     targets = visible_messages(room, user).filter(pk__in=replies).in_bulk() if replies else {}
-    media = {a.message_id: a for a in Media.objects.filter(message_id__in=ids, state="ready")}
+    media = {}
+    for item in Media.objects.filter(message_id__in=ids, state="ready").order_by("ordinal"):
+        media.setdefault(item.message_id, []).append(item)
     reactions = {}
     for mid, key, uid in (
         Reaction.objects.filter(message_id__in=ids)
@@ -303,14 +328,21 @@ def project_many(rows, user):
             x.message_id: x for x in MessageLocation.objects.filter(message_id__in=ids, state="attached")
         }
     portraits = avatar_page(m.author.user for m in rows if m.author_id and not m.author.disabled_at)
-    return [_project(m, user, targets, media, reactions, cutoffs, identities, locations, portraits) for m in rows]
+    return [
+        _project(
+            m, user, targets, media, reactions, cutoffs, identities, locations, portraits, m.pk == reveal
+        )
+        for m in rows
+    ]
 
 
 def project(message, user):
     return project_many([message], user)[0]
 
 
-def _project(message, user, targets, attachments, reactions, cutoffs, identities, locations, portraits):
+def _project(
+    message, user, targets, attachments, reactions, cutoffs, identities, locations, portraits, reveal=False
+):
     mine = bool(message.author_id and message.author.user_id == user.pk)
     result = dict(
         id=str(message.uuid),
@@ -340,12 +372,57 @@ def _project(message, user, targets, attachments, reactions, cutoffs, identities
         result["reply_to"] = dict(id=str(message.reply_to.uuid), available=bool(target))
         if target and target.body:
             result["reply_to"]["excerpt"] = target.body[:64]
-    if message.kind in ("image", "image_text"):
-        media = attachments.get(message.pk)
-        if media:
-            result["media"] = dict(
-                id=str(media.uuid), source=media.source, width=media.width, height=media.height
+    extra = message.extension or {}
+    if message.kind in ("image", "image_text", "album"):
+        folded = not reveal and not mine and message.room.pair_id and not unrestricted(message.room.pair)
+        result["attachments"] = [
+            (
+                dict(ordinal=m.ordinal, visibility="folded")
+                if folded
+                else dict(
+                    media_id=str(m.uuid),
+                    ordinal=m.ordinal,
+                    source=m.source,
+                    width=m.width,
+                    height=m.height,
+                    quality=m.quality,
+                    available_variants=["thumb", "display"] + (["high"] if m.high_key else []),
+                    version=m.generation,
+                    visibility="visible",
+                )
             )
+            for m in attachments.get(message.pk, [])
+        ]
+        if message.kind == "album":
+            result["presentation"] = extra["presentation"]
+    if extra.get("forward_note"):
+        result["forward_note"] = extra["forward_note"]
+    if message.kind == "resource":
+        from .collaboration import resource
+        from .models import ResourceRef
+
+        valid = ResourceRef.objects.filter(message=message, invalidated_at=None).exists()
+        result["resource"] = (valid and resource(extra["resource"], user)) or {
+            "type": extra["resource"]["type"],
+            "unavailable": True,
+        }
+    if message.kind == "team_card":
+        from .collaboration import project_card
+        from .models import TeamCard
+
+        card = TeamCard.objects.filter(uuid=extra["card_id"]).first()
+        if card:
+            result["card"] = project_card(card, user)
+            if card.message_id != message.pk:
+                result["card"].update(
+                    state="superseded",
+                    payload={},
+                    summary="内容已更新",
+                    allowed_actions=[],
+                    superseded_by=card.version,
+                    my_state=dict(checked_ids=[], personal_revision=0, acknowledged_at=None),
+                    counts=dict(done=0, total=0, pending=0),
+                )
     result["reactions"] = list(reactions.get(message.pk, {}).values())
     if message.author_id and (message.room.destination_id or message.kind == "team_pin"):
         cutoff = cutoffs.get(message.author.user_id)
@@ -401,6 +478,7 @@ def receipt(message, user):
         q, reply = limits(message.room.pair, user)
         if not reply:
             result["remaining"] = 3 - q.used - q.reserved
+            result["reserved"] = q.reserved
     return result
 
 
@@ -421,7 +499,7 @@ def check_send_limits(user, room, body):
     if (
         sent.count() >= 20
         or sent.filter(room=room, submitted_at__gte=stamp - timedelta(seconds=10)).count() >= burst
-        or ("media_id" in body and sent.filter(kind__in=["image", "image_text"]).count() >= 3)
+        or ("media_ids" in body and sent.filter(kind__in=["image", "image_text", "album"]).count() >= 3)
     ):
         fail("RATE_LIMITED", 429, retry_after=10)
 
@@ -451,28 +529,52 @@ def send(request, body, room):
             fail("PLACE_NOT_FOUND", 404)
     # Lock the same row as DELETE/complete before creating any message or
     # reserving a stranger quota. Legitimate retries returned the receipt above.
-    media = None
-    if "media_id" in body:
+    items = []
+    if "media_ids" in body:
         from .media import allow_new_image
 
         allow_new_image(request, room)
-        media = Media.objects.select_for_update().filter(uuid=body["media_id"], room=room, owner=user).first()
-        if not media:
-            fail("MEDIA_UNAVAILABLE", 409)
-        if media.message_id:
-            fail("MEDIA_BOUND", 409)
-        if media.state == "expired" or media.expires_at <= now():
-            fail("MEDIA_EXPIRED", 410)
-        if media.source_key.startswith("hiking/im/direct/"):
-            from .media import bind_direct
+        ids = [str(mid).lower() for mid in body["media_ids"]]
+        if len(set(ids)) != len(ids):
+            fail("INVALID_MESSAGE", 422)
+        if len(ids) > 1 and room.pair_id and not unrestricted(room.pair):
+            fail("STRANGER_LIMIT_REACHED", 403)
+        locked = {
+            str(m.uuid): m
+            for m in Media.objects.select_for_update()
+            .filter(uuid__in=ids, room=room, owner=user)
+            .order_by("pk")
+        }
+        for ordinal, mid in enumerate(ids):
+            m = locked.get(mid)
+            if not m:
+                fail("MEDIA_UNAVAILABLE", 409, ordinal=ordinal)
+            if m.message_id:
+                fail("MEDIA_BOUND", 409, ordinal=ordinal)
+            if m.expires_at <= now() or m.state == "expired":
+                fail("MEDIA_EXPIRED", 410, ordinal=ordinal)
+            if m.state != "ready" or not m.display_key or not m.thumb_key:
+                fail(
+                    "MEDIA_NOT_READY",
+                    409,
+                    ordinal=ordinal,
+                    retryable=m.state in ("allocated", "uploaded", "processing"),
+                )
+            m.ordinal = ordinal
+            items.append(m)
+    if "resource" in body:
+        from .collaboration import resource
 
-            bind_direct(media)
-        elif media.state != "uploaded":
-            fail("MEDIA_NOT_UPLOADED", 409)
+        if room.pair_id and not unrestricted(room.pair):
+            fail("STRANGER_LIMIT_REACHED", 403)
+        if not resource(body["resource"], user):
+            fail("RESOURCE_UNAVAILABLE", 404)
     from push_core.sources import mentions
+
     message = Message.objects.create(
         room=room,
-        extension=mentions(room,user,body.get("mention_author_ids")),
+        extension=(mentions(room, user, body.get("mention_author_ids")) or {})
+        | {k: body[k] for k in ("presentation", "resource") if k in body},
         author=author_for(room, user),
         client_message_id=body["client_message_id"],
         request_hash=request.im_digest,
@@ -487,24 +589,19 @@ def send(request, body, room):
         state="pending",
         observed_at=parse_datetime(body["observed_at"]) if "observed_at" in body else None,
     )
+    if "resource" in body:
+        from .collaboration import bind_resource
+
+        bind_resource(message, body["resource"])
     attach(message, body)
     if room.pair_id:
         reserve(message)
-    if media is not None and media.state == "ready":
-        publish(message)
-        media.message = message
-        media.expires_at = message.expires_at
-        media.save()
-        return receipt(message, user), 201
-    if media is not None:
-        from .media import enqueue
-
-        media.message = message
-        media.phase = "processing"
-        media.save(update_fields=["message", "phase", "updated_at"])
-        enqueue(media)
-        return receipt(message, user), 202
     publish(message)
+    if items:
+        for item in items:
+            item.message = message
+            item.expires_at = message.expires_at
+        Media.objects.bulk_update(items, ["message", "ordinal", "expires_at"])
     return receipt(message, user), 201
 
 
@@ -512,6 +609,16 @@ def event_for(event, room, user, projections=None, removed=None):
     result = dict(
         seq=str(event.seq), kind=event.kind, subject_id=str(event.subject_uuid), version=event.subject_version
     )
+    if (
+        event.kind == "resource.invalidated"
+        and not visible_messages(room, user).filter(uuid=event.subject_uuid).exists()
+    ):
+        return
+    if event.kind.startswith("card."):
+        from .collaboration import visible_cards
+
+        if not visible_cards(room, user).filter(uuid=event.subject_uuid).exists():
+            return
     if event.kind.startswith("message."):
         if room.plan_id and event.seq < room.member.visible_from_seq:
             return
@@ -584,23 +691,33 @@ def history(room, user, body, revision, anchor=None):
     base = dict(watermark=str(room.last_seq), visibility_revision=revision)
 
     def coverage(lo, hi):
-        return dict(lo=str(lo), hi=str(hi), reached_start=lo <= 1, reached_end=hi == room.last_seq,
-                    generation_hint=f"scope-{revision}-m{epoch}")
+        return dict(
+            lo=str(lo),
+            hi=str(hi),
+            reached_start=lo <= 1,
+            reached_end=hi == room.last_seq,
+            generation_hint=f"scope-{revision}-m{epoch}",
+        )
 
     if anchor:
         selected = rows.filter(uuid=anchor).first()
         if not selected:
             fail("MESSAGE_NOT_FOUND", 404)
         left, right = body.get("before", 15), body.get("after", 15)
-        before = list(rows.filter(publish_seq__lt=selected.publish_seq).order_by("-publish_seq")[:left+1])
-        after = list(rows.filter(publish_seq__gt=selected.publish_seq).order_by("publish_seq")[:right+1])
+        before = list(rows.filter(publish_seq__lt=selected.publish_seq).order_by("-publish_seq")[: left + 1])
+        after = list(rows.filter(publish_seq__gt=selected.publish_seq).order_by("publish_seq")[: right + 1])
         items = before[:left][::-1] + [selected] + after[:right]
         _, encode = cursor_args({}, user, scope)
         lo = items[0].publish_seq if len(before) > left else 0
         hi = items[-1].publish_seq if len(after) > right else room.last_seq
-        return dict(**base, anchor_id=str(anchor), items=project_many(items, user), coverage=coverage(lo, hi),
-                    before_cursor=encode(["before", lo, 0, room.last_seq]) if len(before) > left else None,
-                    after_cursor=encode(["after", hi, 0, room.last_seq]) if len(after) > right else None)
+        return dict(
+            **base,
+            anchor_id=str(anchor),
+            items=project_many(items, user, selected.pk if body.get("reveal") else None),
+            coverage=coverage(lo, hi),
+            before_cursor=encode(["before", lo, 0, room.last_seq]) if len(before) > left else None,
+            after_cursor=encode(["after", hi, 0, room.last_seq]) if len(after) > right else None,
+        )
 
     query = normalized(body.get("q", "").strip())
     if "q" in body and (not query or len(regex.findall(r"\X", query)) > 64):
@@ -621,8 +738,13 @@ def history(room, user, body, revision, anchor=None):
         direction, edge = "before", upper + 1
     if not 0 <= lower <= upper <= room.last_seq:
         fail("INVALID_ARGUMENT")
-    filtered = query or body.get("day") or body.get("media_only") or body.get("location_only") or (
-        body.get("place_id") or body.get("author_scope", "all") != "all")
+    filtered = (
+        query
+        or body.get("day")
+        or body.get("media_only")
+        or body.get("location_only")
+        or (body.get("place_id") or body.get("author_scope", "all") != "all")
+    )
     if not filtered and not cursor and "before_seq" not in body and "after_seq" not in body:
         read = Inbox.objects.filter(room=room, user=user).values_list("last_read_seq", flat=True).first() or 0
         unread = rows.exclude(author__user=user).filter(publish_seq__gt=read)
@@ -633,7 +755,7 @@ def history(room, user, body, revision, anchor=None):
         start = datetime(d.year, d.month, d.day, tzinfo=ZoneInfo(room.timezone))
         rows = rows.filter(published_at__gte=start, published_at__lt=start + timedelta(days=1))
     if body.get("media_only"):
-        rows = rows.filter(kind__in=["image", "image_text"])
+        rows = rows.filter(kind__in=["image", "image_text", "album"])
     if body.get("place_id"):
         rows = rows.filter(topic_place__uuid=body["place_id"])
     if body.get("author_scope") == "mine":
@@ -642,12 +764,17 @@ def history(room, user, body, revision, anchor=None):
         rows = rows.filter(reply_to__author__user=user)
     forward = direction == "after"
     rows = rows.filter(publish_seq__gt=lower, publish_seq__lte=upper)
-    rows = (rows.filter(publish_seq__gt=edge).order_by("publish_seq") if forward
-            else rows.filter(publish_seq__lt=edge).order_by("-publish_seq"))
+    rows = (
+        rows.filter(publish_seq__gt=edge).order_by("publish_seq")
+        if forward
+        else rows.filter(publish_seq__lt=edge).order_by("-publish_seq")
+    )
     limit = body.get("limit", 30)
     if body.get("location_only"):
-        rows = rows.filter(Q(pk__in=MessageLocation.objects.filter(state="attached").values("message_id")) |
-                           Q(pk__in=TeamPin.objects.filter(removed_at=None).values("message_id")))
+        rows = rows.filter(
+            Q(pk__in=MessageLocation.objects.filter(state="attached").values("message_id"))
+            | Q(pk__in=TeamPin.objects.filter(removed_at=None).values("message_id"))
+        )
     if query or body.get("location_only"):
         # Stream visible candidate keys. Avoid loading profiles and signed avatars for nonmatches.
         matches = []
@@ -665,13 +792,18 @@ def history(room, user, body, revision, anchor=None):
             if len(matches) > limit:
                 break
         rows = rows.filter(pk__in=matches)
-    items = list(rows[:limit + 1])
+    items = list(rows[: limit + 1])
     more = encode([direction, items[limit - 1].publish_seq, lower, upper]) if len(items) > limit else None
     items = items[:limit] if forward else items[:limit][::-1]
     lo = edge + 1 if forward else (items[0].publish_seq if more else lower + 1)
     hi = (items[-1].publish_seq if more else upper) if forward else edge - 1
-    return dict(**base, items=project_many(items, user), next_cursor=more, server_time=now(),
-                coverage=None if filtered or (lo > hi and hi != 0) else coverage(min(lo, hi), hi))
+    return dict(
+        **base,
+        items=project_many(items, user),
+        next_cursor=more,
+        server_time=now(),
+        coverage=None if filtered or (lo > hi and hi != 0) else coverage(min(lo, hi), hi),
+    )
 
 
 def candidates(user, room_id, cutoff):
@@ -725,7 +857,12 @@ def handle(op, request, body, **kwargs):
     user = request.user
     if op in {"cleanupPreview", "cleanupStatus", "startCleanup"}:
         return cleanup(op, user, body, **kwargs)
-    room = get_room(user, kwargs["room_id"], write=op in {"react", "unreact"}, lock=request.method != "GET" and op != "searchMessages")
+    room = get_room(
+        user,
+        kwargs["room_id"],
+        write=op in {"react", "unreact"},
+        lock=request.method != "GET" and op != "searchMessages",
+    )
     if op == "send":
         return send(request, body, room)
     if op == "events":
@@ -755,10 +892,11 @@ def handle(op, request, body, **kwargs):
     msg = visible_messages(room, user).filter(uuid=kwargs["message_id"]).first()
     if not msg:
         fail("MESSAGE_NOT_FOUND", 404)
-    if kwargs["key"] not in {"heart", "like", "thanks"} or (
+    if kwargs["key"] not in {"heart", "like", "thanks", "laugh", "check"} or (
         room.pair_id and not unrestricted(room.pair)
     ):
         fail("REACTION_DISABLED", 403)
+    author_for(room, user)
     fields = dict(user=user, message=msg, reaction_key=kwargs["key"])
     changed = (
         Reaction.objects.get_or_create(**fields)[1]

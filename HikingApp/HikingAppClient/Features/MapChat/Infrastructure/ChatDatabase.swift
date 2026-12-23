@@ -60,13 +60,13 @@ nonisolated final class ChatDatabase {
             try FileManager.default.createDirectory(at: files.appending(path: name), withIntermediateDirectories: true,
                                                      attributes: [.protectionKey: FileProtectionType.complete])
         }
-        let filename = directory?.appending(path: notificationSchema == nil ? "chat-18k.sqlite" : "notifications.sqlite").path ?? ":memory:"
+        let filename = directory?.appending(path: notificationSchema == nil ? "chat-18l-v14.sqlite" : "notifications.sqlite").path ?? ":memory:"
         guard sqlite3_open(filename, &handle) == SQLITE_OK else { throw ChatFailure.storage }
         try script("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=1000;")
         if let notificationSchema { try script(notificationSchema); return }
         switch try rows("PRAGMA user_version").first?.first {
         case "0": try script(ChatSchema.initial)
-        case "13": break
+        case "14": break
         default: throw ChatFailure.storage
         }
 

@@ -5,12 +5,276 @@
     {
       "type": "object",
       "properties": {
-        "type": {"const": "services.changed"},
-        "kind": {"enum": ["plan", "outing"]},
-        "id": {"type": "string", "format": "uuid"}
+        "type": {
+          "const": "notice.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
       },
       "additionalProperties": false,
-      "required": ["type", "id"]
+      "required": [
+        "type",
+        "id",
+        "event_ref",
+        "change_rev"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "notice.removed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "counter.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "read_through": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "policy.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "endpoint.revoked"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "event_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "route_ref": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "room_id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "change_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "binding_rev": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "counter_rev": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "services.changed"
+        },
+        "kind": {
+          "enum": [
+            "plan",
+            "outing"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ]
     },
     {
       "type": "object",
@@ -22,7 +286,9 @@
           "type": "string",
           "format": "uuid"
         },
-        "positions_only": { "type": "boolean" },
+        "positions_only": {
+          "type": "boolean"
+        },
         "ticket": {
           "type": "string"
         }
@@ -431,8 +697,14 @@
         "type": {
           "const": "relationship.changed"
         },
-        "contact_id": {"type": "string", "format": "uuid"},
-        "relation_revision": {"type": "integer", "minimum": 0},
+        "contact_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "relation_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
         "id": {
           "type": "string",
           "format": "uuid"
@@ -507,15 +779,41 @@
         "type": {
           "const": "team.positions"
         },
-        "id": { "type": "string", "format": "uuid" },
-        "room_id": { "type": "string", "format": "uuid" },
-        "reset": { "type": "boolean" },
-        "more": { "type": "boolean" },
-        "removed": { "type": "array", "items": { "type": "string", "format": "uuid" } },
-        "positions": { "$ref": "#/components/schemas/Positions" }
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "room_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "positions": {
+          "$ref": "#/components/schemas/Positions"
+        }
       },
       "additionalProperties": false,
-      "required": ["type", "id", "room_id", "reset", "more", "removed", "positions"]
+      "required": [
+        "type",
+        "id",
+        "room_id",
+        "reset",
+        "more",
+        "removed",
+        "positions"
+      ]
     },
     {
       "type": "object",
@@ -523,15 +821,41 @@
         "type": {
           "const": "avatar.positions"
         },
-        "id": { "type": "string", "format": "uuid" },
-        "room_id": { "type": "string", "format": "uuid" },
-        "reset": { "type": "boolean" },
-        "more": { "type": "boolean" },
-        "removed": { "type": "array", "items": { "type": "string", "format": "uuid" } },
-        "avatars": { "$ref": "#/components/schemas/Avatars" }
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "room_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "avatars": {
+          "$ref": "#/components/schemas/Avatars"
+        }
       },
       "additionalProperties": false,
-      "required": ["type", "id", "room_id", "reset", "more", "removed", "avatars"]
+      "required": [
+        "type",
+        "id",
+        "room_id",
+        "reset",
+        "more",
+        "removed",
+        "avatars"
+      ]
     },
     {
       "type": "object",
@@ -587,6 +911,23 @@
         "id",
         "code",
         "retryable"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "personal.changed"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
       ]
     }
   ],
@@ -661,6 +1002,9 @@
           "kind": {
             "type": "string"
           },
+          "outing": {
+            "type": "boolean"
+          },
           "schema_version": {
             "type": "integer",
             "minimum": 0
@@ -706,9 +1050,6 @@
               }
             ]
           },
-          "media": {
-            "$ref": "#/components/schemas/Attachment"
-          },
           "reply_to": {
             "$ref": "#/components/schemas/Reply"
           },
@@ -743,6 +1084,32 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "maxItems": 9,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "presentation": {
+            "type": "string",
+            "enum": [
+              "stack",
+              "grid",
+              "rows"
+            ]
+          },
+          "resource": {
+            "type": "object"
+          },
+          "card": {
+            "$ref": "#/components/schemas/TeamCard"
+          },
+          "forward_note": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -831,9 +1198,13 @@
       "Attachment": {
         "type": "object",
         "properties": {
-          "id": {
+          "media_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
           },
           "source": {
             "type": "string",
@@ -849,14 +1220,44 @@
           "height": {
             "type": "integer",
             "minimum": 0
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "high"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "folded"
+            ]
+          },
+          "available_variants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "thumb",
+                "display",
+                "high"
+              ]
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "uniqueItems": true
           }
         },
         "additionalProperties": false,
         "required": [
-          "id",
-          "source",
-          "width",
-          "height"
+          "ordinal",
+          "visibility"
         ]
       },
       "Pin": {
@@ -873,7 +1274,10 @@
             "$ref": "#/components/schemas/Point"
           },
           "label": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "sampled_at": {
             "type": "string",
@@ -981,6 +1385,142 @@
           "id",
           "name"
         ]
+      },
+      "TeamCard": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "rally",
+              "checklist",
+              "notice"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "current_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "progress_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "my_state": {
+            "type": "object",
+            "properties": {
+              "checked_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "personal_revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "acknowledged_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "checked_ids",
+              "personal_revision",
+              "acknowledged_at"
+            ],
+            "additionalProperties": false
+          },
+          "counts": {
+            "$ref": "#/components/schemas/TeamCardCounts"
+          },
+          "payload": {
+            "type": "object"
+          },
+          "superseded_by": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "card_id",
+          "kind",
+          "version",
+          "current_version",
+          "progress_revision",
+          "state",
+          "pinned",
+          "summary",
+          "valid_until",
+          "allowed_actions",
+          "my_state",
+          "counts",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "TeamCardCounts": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "done",
+          "pending"
+        ],
+        "additionalProperties": false
       }
     }
   }

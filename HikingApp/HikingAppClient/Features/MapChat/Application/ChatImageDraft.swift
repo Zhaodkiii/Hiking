@@ -24,7 +24,6 @@ final class ChatImageDraft: Identifiable {
     var caption = ""
     var error: String?
     var offline = false
-    var immediate: ChatSend?
     var record: ChatImageRecord?
     var mediaID: String? { record?.mediaID }
     var canSend: Bool {
@@ -79,18 +78,11 @@ extension ChatRuntime {
         }
     }
 
-    func selectImage(_ data: Data, source: String, room: ChatRoom, sendOnUpload: Bool = false) {
+    func selectImage(_ data: Data, source: String, room: ChatRoom) {
         guard let current = activeRoom, room.id == current.id, current.chatAllowsSend,
               current.capabilities.contains("image"), imageDrafts[room.id]?.phase != .sending else { return }
         removeImage(in: room.id)
         let draft = ChatImageDraft(room: room.id)
-        if sendOnUpload {
-            // Snapshot only the photo. Unsubmitted text and location stay in the composer.
-            let live = room.type == "destination"
-            draft.immediate = ChatSend(clientMessageId: draft.id, kind: "image",
-                presenceSnapshot: live ? ChatPresenceInput(identity: "unknown") : nil,
-                location: live ? ChatLocationInput(state: "omitted") : nil)
-        }
         draft.offline = imageOffline
         imageDrafts[room.id] = draft
         prepareImage(draft, source: source, input: data)
@@ -171,10 +163,6 @@ extension ChatRuntime {
                 // A selection is local. Only an explicit send creates the durable upload job.
                 draft.phase = .ready
                 draft.progress = 1
-                if let command = draft.immediate, activeRoom?.id == draft.room,
-                   imageDrafts[draft.room] === draft {
-                    try await sendPreparedImage(metadata: command, draftID: draft.id)
-                }
             } catch {
                 guard !Task.isCancelled, imageDrafts[draft.room] === draft else { return }
                 if case DestinationAPIError.http(410, _) = error {

@@ -41,7 +41,7 @@ extension SecondCameraImageEditorViewController {
         secondCameraDrawToolGestureRecognizer.isEnabled = visible
 
         if visible {
-            secondCameraCurrentStrokeType = secondCameraDrawToolbar.strokeTypeButton.isSelected ? .highlighter : .pen
+            secondCameraCurrentStrokeType = selectedDrawingTool
         }
     }
 

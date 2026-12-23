@@ -7,7 +7,7 @@ from django.db import connection
 
 from hiking_routes.models import HikingFollow
 
-from .models import Pair
+from .models import Pair, Media, TeamCard, MessageFlag, CardProgress, ScheduledMessage, PrivateChange
 
 
 def schema_mismatches():
@@ -21,15 +21,25 @@ def schema_mismatches():
                 problems.append(f"{name} missing table")
                 continue
             expected = {field.column for field in model._meta.local_concrete_fields}
-            actual = {
-                field.name for field in inspector.get_table_description(cursor, name)
-            }
+            actual = {field.name for field in inspector.get_table_description(cursor, name)}
             if expected - actual:
                 problems.append(f"{name} missing columns {sorted(expected - actual)}")
             if actual - expected:
-                problems.append(
-                    f"{name} unexpected columns {sorted(actual - expected)}"
-                )
+                problems.append(f"{name} unexpected columns {sorted(actual - expected)}")
+            if model in (Media, TeamCard, MessageFlag, CardProgress, ScheduledMessage, PrivateChange):
+                indexes = inspector.get_constraints(cursor, name)
+                for idx in model._meta.indexes:
+                    columns = [model._meta.get_field(key).column for key in idx.fields]
+                    if indexes.get(idx.name, {}).get("columns") != columns:
+                        problems.append(f"{name} missing index {idx.name}")
+                for fields in model._meta.unique_together:
+                    columns = [model._meta.get_field(key).column for key in fields]
+                    if not any(i.get("unique") and i.get("columns") == columns for i in indexes.values()):
+                        problems.append(f"{name} missing unique constraint {columns}")
+                if model is Media and any(
+                    i.get("unique") and i.get("columns") == ["message_id"] for i in indexes.values()
+                ):
+                    problems.append("map_chat_media.message_id is still one-to-one")
         if "map_chat_friend_request" in tables:
             problems.append("map_chat_friend_request obsolete table")
         if Pair._meta.db_table in tables:
@@ -37,9 +47,7 @@ def schema_mismatches():
             for index in Pair._meta.indexes:
                 columns = [Pair._meta.get_field(field).column for field in index.fields]
                 if constraints.get(index.name, {}).get("columns") != columns:
-                    problems.append(
-                        f"{Pair._meta.db_table} missing or incorrect index {index.name}"
-                    )
+                    problems.append(f"{Pair._meta.db_table} missing or incorrect index {index.name}")
     return problems
 
 

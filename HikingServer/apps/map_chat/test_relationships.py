@@ -202,11 +202,17 @@ class RelationshipTests(Base, TestCase):
             client_media_id=uuid4(),
             state="ready",
             byte_count=1,
-            thumb_key="private",
+            thumb_key="hiking/im/rendered/private", ordinal=0, width=100, height=200,source="camera",
             expires_at=image.expires_at,
         )
         self.assertFalse(link(self.b, media.uuid, "thumb")["available"])
         bucket.assert_not_called()
+        self.login(self.b)
+        path=self.send+str(image.uuid)+"/context/?before=0&after=0"
+        self.assertEqual(self.call(path)["items"][0]["attachments"],[dict(ordinal=0,visibility="folded")])
+        self.assertEqual(self.call(path+"&reveal=true")["items"][0]["attachments"][0]["media_id"],str(media.uuid))
+        self.assertTrue(self.call(f"media/{media.uuid}/access/",dict(variant="thumb",reveal=True))["available"])
+        self.assertFalse(self.call("media/access-batch/",dict(media_ids=[str(media.uuid)]))["items"][0]["available"])
         publish(self.pending(self.b))
         self.assertTrue(link(self.b, media.uuid, "thumb")["available"])
         remove(image)

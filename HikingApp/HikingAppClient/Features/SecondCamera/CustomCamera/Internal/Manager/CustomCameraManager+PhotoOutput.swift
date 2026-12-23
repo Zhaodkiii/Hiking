@@ -21,6 +21,7 @@ import CoreImage
     private(set) var output: AVCapturePhotoOutput = .init()
     /// 拍摄瞬间的 `frameOrientation`，与实时预览一致，避免异步回调时方向已变化。
     private var captureFrameOrientation: CGImagePropertyOrientation?
+    private var inFlight = false
 }
 
 // MARK: Setup
@@ -48,6 +49,10 @@ extension CustomCameraManagerPhotoOutput {
             return
         }
 
+        if parent.attributes.multiCaptureStore.chatSession != nil {
+            guard !inFlight else { return }
+            inFlight = true
+        }
         let settings = getPhotoOutputSettings(parent: parent)
 
         SparkLogger.log(
@@ -95,6 +100,8 @@ private extension CustomCameraManagerPhotoOutput {
 // MARK: Receive Data
 extension CustomCameraManagerPhotoOutput: @preconcurrency AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: (any Error)?) {
+        inFlight = false
+        guard parent?.photoOutput === self else { return }
         if let error {
             SparkLogger.log(
                 level: .error,

@@ -45,6 +45,9 @@ def paged(request, rows, render, serializer=ListInput):
 
 
 class AnnouncementInput(serializers.Serializer):
+    title = serializers.CharField(max_length=40,required=False)
+    require_ack = serializers.BooleanField(default=False)
+    pinned = serializers.BooleanField(default=False)
     body = serializers.CharField(max_length=1000)
 
 
@@ -60,16 +63,27 @@ class Announcements(PrivateJSONView):
     @transaction.atomic
     def post(self, request, plan_id):
         plan = owner_plan(plan_id, request.user)
-        text = validated(AnnouncementInput, request.data)["body"]
+        fields=validated(AnnouncementInput, request.data)
+        text=fields["body"]
+        if set(request.data)-set(fields) or ("title" not in fields and set(request.data)!={"body"}):
+            raise APIError("INVALID_ARGUMENT",status_code=400)
         key = request_key(request)
         previous = PlanAnnouncement.objects.filter(plan=plan, key_digest=key).first()
         if previous:
-            if text != previous.body:
+            card=getattr(previous,"teamcard",None)
+            if text != previous.body or (card and card.payload!=fields) or (not card and "title" in fields):
                 raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
             return success_response(announcement_data(previous), status_code=201)
         if plan.lifecycle not in ("scheduled", "confirmed"):
             raise APIError("PLAN_UNAVAILABLE", status_code=409)
         announcement = PlanAnnouncement.objects.create(plan=plan, author=request.user, body=text, key_digest=key)
+        if "title" in fields:
+            from map_chat.collaboration import create_card, room_for
+            from map_chat.core import Failure
+            try:
+                create_card(room_for(plan.uuid,request.user,True),request.user,"notice",fields,key,announcement)
+            except Failure as exc:
+                raise APIError(exc.code,status_code=exc.status) from exc
         recipients = Participant.objects.filter(plan=plan, status__in=("accepted", "reconfirm")).exclude(
             user=request.user,
         ).values_list("user_id", flat=True)

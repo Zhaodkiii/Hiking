@@ -57,6 +57,8 @@ class SecondCameraImageEditorModel: NSObject {
     var stickerViewCache = StickerImageCache(maxSize: 16, shouldEvacuateInBackground: true)
 
     var blurredSourceImage: CGImage?
+    var pixelatedSourceImage: CGImage?
+    var requiresCompleteRender = false
 
     var color = SecondCameraColorPickerBarColor.defaultColor()
 

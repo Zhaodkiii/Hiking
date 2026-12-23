@@ -36,7 +36,11 @@ def revoke_plan_invites(plan):
 
 
 def announcement_data(row):
-    return {"id": str(row.uuid), "body": row.body, "created_at": row.created_at}
+    data={"id": str(row.uuid), "body": row.body, "created_at": row.created_at}
+    card=getattr(row,"teamcard",None)
+    if card:
+        data.update(card.payload,card_id=str(card.uuid),version=card.version)
+    return data
 
 
 def announcements_data(plan):

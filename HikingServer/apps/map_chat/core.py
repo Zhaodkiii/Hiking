@@ -200,6 +200,8 @@ def visible_messages(room, user):
         qs = qs.filter(publish_seq__gte=m.visible_from_seq)
     if room.type != "direct":
         qs = qs.exclude(author__user_id__in=blocked_ids(user))
+    from .models import MessageFlag
+    qs=qs.exclude(pk__in=MessageFlag.objects.filter(user=user,kind="hidden").values("message_id"))
     return qs.select_related("author__user", "room", "topic_place", "reply_to")
 
 

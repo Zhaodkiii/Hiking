@@ -146,8 +146,18 @@ private struct CustomCameraFullScreenView: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
-private final class CustomCameraHostViewController: UIHostingController<AnyView> {
+final class CustomCameraHostViewController: UIHostingController<AnyView> {
+    private let chatSession: ChatCameraSession?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil {
+            chatSession?.invalidate()
+        }
+    }
+
     init(
+        chatSession: ChatCameraSession? = nil,
         onMediaBatchCaptured: @escaping ([CustomCameraMedia]) -> Void,
         onImageCaptured: @escaping (UIImage) -> Void,
         onVideoCaptured: @escaping (URL, UIImage) -> Void,
@@ -155,10 +165,14 @@ private final class CustomCameraHostViewController: UIHostingController<AnyView>
     ) {
         CustomCameraFileStore.removeExpiredTemporaryFiles()
 
-        let cameraView = CustomCameraView()
+        self.chatSession = chatSession
+        let manager = CustomCameraManager(captureSession: AVCaptureSession(), captureDeviceInputType: AVCaptureDeviceInput.self)
+        chatSession?.manager = manager
+        manager.attributes.multiCaptureStore.chatSession = chatSession
+        let cameraView = CustomCameraView(manager: manager)
             .setCameraOutputType(.photo)
-            .setCameraPosition(.back)
-            .setAudioAvailability(true)
+            .setCameraPosition(manager.backCameraInput == nil ? .front : .back)
+            .setAudioAvailability(chatSession == nil)
             .setResolution(.hd1920x1080)
             .setFrameRate(30)
             .setGridVisibility(true)
@@ -169,6 +183,7 @@ private final class CustomCameraHostViewController: UIHostingController<AnyView>
             }
             .setCapturedMediaScreen(DefaultCustomCapturedMediaScreen.init)
             .onMediaBatchCaptured { mediaItems, _ in
+                guard chatSession == nil else { return }
                 for media in mediaItems {
                     if let image = media.getImage() {
                         CameraMediaSaver.saveImage(image) { result in
@@ -187,6 +202,7 @@ private final class CustomCameraHostViewController: UIHostingController<AnyView>
                 onMediaBatchCaptured(mediaItems)
             }
             .onImageCaptured { image, _ in
+                guard chatSession == nil else { return }
                 CameraMediaSaver.saveImage(image) { result in
                     if case .failure = result {
                         print("SecondCamera: failed to save image")
@@ -195,6 +211,7 @@ private final class CustomCameraHostViewController: UIHostingController<AnyView>
                 }
             }
             .onVideoCaptured { video, _ in
+                guard chatSession == nil else { return }
                 CameraMediaSaver.saveVideo(video) { result in
                     if case .failure = result {
                         print("SecondCamera: failed to save video")

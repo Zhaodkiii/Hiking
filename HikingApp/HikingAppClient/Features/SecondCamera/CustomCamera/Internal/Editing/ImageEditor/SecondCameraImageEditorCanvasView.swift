@@ -779,8 +779,8 @@ final class SecondCameraImageEditorCanvasView: UIView {
         SecondCameraEditorAssertIsOnMainThread()
 
         let optionalBlurredImageLayer: CALayer?
-        if item.strokeType == .blur {
-            guard let blurredImageLayer = blurredImageLayerForItem(model: model, transform: transform, viewSize: viewSize) else {
+        if item.strokeType == .blur || item.strokeType == .mosaic {
+            guard let blurredImageLayer = blurredImageLayerForItem(model: model, transform: transform, viewSize: viewSize, mosaic: item.strokeType == .mosaic) else {
                 secondCameraEditorFailDebug("Failed to retrieve blurredImageLayer")
                 return nil
             }
@@ -809,7 +809,9 @@ final class SecondCameraImageEditorCanvasView: UIView {
         // so to transform we can simply convert from image frame units.
         let imageFrame = SecondCameraImageEditorCanvasView.imageFrame(forViewSize: viewSize, imageSize: model.srcImageSizePixels, transform: transform)
         let transformSampleToPoint = { (unitSample: CGPoint) -> CGPoint in
-            return unitSample.fromUnitCoordinates(viewBounds: imageFrame)
+            let point = model.requiresCompleteRender && transform.isFlipped ?
+                CGPoint(x: 1 - unitSample.x, y: unitSample.y) : unitSample
+            return point.fromUnitCoordinates(viewBounds: imageFrame)
         }
 
         // Use bezier curves to smooth stroke.
@@ -872,7 +874,29 @@ final class SecondCameraImageEditorCanvasView: UIView {
             previousForwardVector = forwardVector
         }
 
-        shapeLayer.path = bezierPath.cgPath
+        switch item.strokeType {
+        case .arrow, .ellipse, .rectangle:
+            guard let first = unitSamples.first, let last = unitSamples.last else { return nil }
+            let start = transformSampleToPoint(first)
+            let end = transformSampleToPoint(last)
+            let rect = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y).standardized
+            if item.strokeType == .arrow {
+                let path = UIBezierPath()
+                path.move(to: start)
+                path.addLine(to: end)
+                let angle = atan2(end.y - start.y, end.x - start.x)
+                let head = min(hypot(rect.width, rect.height) * 0.45, strokeWidth * 4)
+                for delta in [-CGFloat.pi / 5, CGFloat.pi / 5] {
+                    path.move(to: end)
+                    path.addLine(to: CGPoint(x: end.x - head * cos(angle + delta), y: end.y - head * sin(angle + delta)))
+                }
+                shapeLayer.path = path.cgPath
+            } else {
+                shapeLayer.path = (item.strokeType == .ellipse ? UIBezierPath(ovalIn: rect) : UIBezierPath(rect: rect)).cgPath
+            }
+        default:
+            shapeLayer.path = bezierPath.cgPath
+        }
         shapeLayer.fillColor = nil
 
         if item.strokeType == .highlighter {
@@ -883,7 +907,7 @@ final class SecondCameraImageEditorCanvasView: UIView {
             shapeLayer.lineJoin = CAShapeLayerLineJoin.round
         }
 
-        if item.strokeType == .blur {
+        if item.strokeType == .blur || item.strokeType == .mosaic {
             guard let blurredImageLayer = optionalBlurredImageLayer else {
                 secondCameraEditorFailDebug("Unexpectedly missing blurredImageLayer")
                 return nil
@@ -923,7 +947,9 @@ final class SecondCameraImageEditorCanvasView: UIView {
         // so to transform we can simply convert from image frame units.
         let imageFrame = SecondCameraImageEditorCanvasView.imageFrame(forViewSize: viewSize, imageSize: model.srcImageSizePixels, transform: transform)
         func transformSampleToPoint(_ unitSample: CGPoint) -> CGPoint {
-            return unitSample.fromUnitCoordinates(viewBounds: imageFrame)
+            let point = model.requiresCompleteRender && transform.isFlipped ?
+                CGPoint(x: 1 - unitSample.x, y: unitSample.y) : unitSample
+            return point.fromUnitCoordinates(viewBounds: imageFrame)
         }
 
         let maskingShapeLayer = CAShapeLayer()
@@ -939,6 +965,7 @@ final class SecondCameraImageEditorCanvasView: UIView {
             // Rescale normalized coordinates.
             rect.size.width *= imageFrame.width
             rect.size.height *= imageFrame.height
+            if model.requiresCompleteRender && transform.isFlipped { rect.origin.x -= rect.width }
 
             let bezierPath = UIBezierPath(rect: rect)
             maskingPath.append(bezierPath)
@@ -1068,7 +1095,9 @@ final class SecondCameraImageEditorCanvasView: UIView {
         // needs to be rendered in "canvas" coordinates.  The imageFrame
         // is the bounds of the image specified in "canvas" coordinates,
         // so to transform we can simply convert from image frame units.
-        let centerInCanvas = item.unitCenter.fromUnitCoordinates(viewBounds: imageFrame)
+        let center = model.requiresCompleteRender && transform.isFlipped ?
+            CGPoint(x: 1 - item.unitCenter.x, y: item.unitCenter.y) : item.unitCenter
+        let centerInCanvas = center.fromUnitCoordinates(viewBounds: imageFrame)
         textLayer.frame = CGRect(
             origin: CGPoint(
                 x: centerInCanvas.x - textSize.width * 0.5,
@@ -1164,7 +1193,9 @@ final class SecondCameraImageEditorCanvasView: UIView {
     ) -> CALayer {
         imageLayer.contentsScale = UIScreen.main.scale * item.scaling * transform.scaling
         let stickerSize = CGSize(square: 175 * imageFrame.size.width / item.referenceImageWidth)
-        let centerInCanvas = item.unitCenter.fromUnitCoordinates(viewBounds: imageFrame)
+        let center = model.requiresCompleteRender && transform.isFlipped ?
+            CGPoint(x: 1 - item.unitCenter.x, y: item.unitCenter.y) : item.unitCenter
+        let centerInCanvas = center.fromUnitCoordinates(viewBounds: imageFrame)
         imageLayer.frame = imageFrame
 
         imageLayer.frame = CGRect(
@@ -1299,11 +1330,24 @@ final class SecondCameraImageEditorCanvasView: UIView {
         model: SecondCameraImageEditorModel,
         transform: SecondCameraImageEditorTransform,
         viewSize: CGSize,
+        mosaic: Bool = false
     ) -> CALayer? {
-        guard let blurredSourceImage = model.blurredSourceImage else {
+        if mosaic, model.pixelatedSourceImage == nil, let source = loadSrcImage(model: model) {
+            // Tiny source + nearest-neighbour upsampling keeps hard pixel blocks distinct from blur.
+            let scale = 48 / max(1, max(source.size.width, source.size.height))
+            let size = CGSize(width: max(1, round(source.size.width * scale)), height: max(1, round(source.size.height * scale)))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            model.pixelatedSourceImage = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                source.draw(in: CGRect(origin: .zero, size: size))
+            }.cgImage
+        }
+        guard let blurredSourceImage = mosaic ? model.pixelatedSourceImage : model.blurredSourceImage else {
+            if model.requiresCompleteRender && mosaic { return nil }
             // If we fail to generate the blur image, or it's not ready yet, use a black mask
             let layer = CALayer()
-            layer.frame = imageFrame(forViewSize: viewSize, imageSize: model.srcImageSizePixels, transform: transform)
+            layer.frame = CGRect(origin: .zero, size: viewSize)
             layer.backgroundColor = UIColor.black.cgColor
             return layer
         }
@@ -1311,6 +1355,7 @@ final class SecondCameraImageEditorCanvasView: UIView {
         // The image layer renders the blurred image in canvas coordinates
         let blurredImageLayer = CALayer()
         blurredImageLayer.contents = blurredSourceImage
+        if mosaic { blurredImageLayer.magnificationFilter = .nearest }
         updateImageLayer(
             imageLayer: blurredImageLayer,
             viewSize: viewSize,
@@ -1340,6 +1385,10 @@ final class SecondCameraImageEditorCanvasView: UIView {
 
         // Render output at same size as source image.
         let dstSizePixels = transform.outputSizePixels
+        guard dstSizePixels.width > 0, dstSizePixels.height > 0,
+              dstSizePixels.width.isFinite, dstSizePixels.height.isFinite else { return nil }
+        if model.requiresCompleteRender && (dstSizePixels.width * dstSizePixels.height > 24_000_000 ||
+            max(dstSizePixels.width, dstSizePixels.height) > 16_384) { return nil }
         let dstScale: CGFloat = 1.0 // The size is specified in pixels, not in points.
         let viewSize = dstSizePixels
 
@@ -1371,7 +1420,7 @@ final class SecondCameraImageEditorCanvasView: UIView {
                 viewSize: viewSize,
             )
         else {
-            secondCameraEditorFailDebug("Could not load src image.")
+            CATransaction.commit()
             return nil
         }
         imageLayer.contentsScale = dstScale * transform.scaling
@@ -1388,6 +1437,10 @@ final class SecondCameraImageEditorCanvasView: UIView {
                     viewSize: viewSize,
                 )
             else {
+                if model.requiresCompleteRender {
+                    CATransaction.commit()
+                    return nil
+                }
                 secondCameraEditorFailDebug("Couldn't create layer for item.")
                 continue
             }
@@ -1457,6 +1510,9 @@ final class SecondCameraImageEditorCanvasView: UIView {
         let affineTransformStart = transform.affineTransform(viewSize: viewBounds.size)
         let locationInContent = locationInView.minus(viewBounds.center).applyingInverse(affineTransformStart).plus(viewBounds.center)
         let locationImageUnit = locationInContent.toUnitCoordinates(viewBounds: imageFrame, shouldClamp: false)
+        if model.requiresCompleteRender && transform.isFlipped {
+            return CGPoint(x: 1 - locationImageUnit.x, y: locationImageUnit.y)
+        }
         return locationImageUnit
     }
 }

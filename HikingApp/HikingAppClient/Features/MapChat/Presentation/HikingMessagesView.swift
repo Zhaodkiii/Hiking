@@ -315,6 +315,7 @@ struct ChatInboxList: View {
         do {
             if ifStale { try await runtime.refreshThreads(ifStale: true) }
             else { try await runtime.retryInbox() }
+            try? await runtime.syncPrivateChanges(epoch: runtime.generation)
             failure = nil
         }
         catch { if !Task.isCancelled { failure = error.localizedDescription } }

@@ -47,17 +47,10 @@ extension SecondCameraImageEditorViewController {
 
     func updateStrokeWidthPreviewColor() {
         switch secondCameraCurrentStrokeType {
-        case .pen: strokeWidthPreviewDot.backgroundColor = model.color.color
+        case .pen, .arrow, .ellipse, .rectangle: strokeWidthPreviewDot.backgroundColor = model.color.color
         case .highlighter: strokeWidthPreviewDot.backgroundColor = model.color.color.withAlphaComponent(Self.secondCameraHighlighterStrokeOpacity)
-        case .blur: strokeWidthPreviewDot.backgroundColor = .white
+        case .blur, .mosaic: strokeWidthPreviewDot.backgroundColor = .white
         }
-    }
-
-    @objc
-    func strokeTypeButtonTapped(sender: UIButton) {
-        secondCameraEditorAssertDebug(secondCameraCurrentStroke == nil)
-        secondCameraDrawToolbar.strokeTypeButton.isSelected = !secondCameraDrawToolbar.strokeTypeButton.isSelected
-        secondCameraCurrentStrokeType = secondCameraDrawToolbar.strokeTypeButton.isSelected ? .highlighter : .pen
     }
 
     @objc

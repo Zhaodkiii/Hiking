@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Hiking 即时通讯 HTTP 与后台契约",
-    "version": "1.3.0"
+    "version": "1.4.1"
   },
   "security": [
     {
@@ -196,6 +196,15 @@
               "format": "uuid"
             },
             "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ]
       }
@@ -795,7 +804,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
           },
           {
             "name": "room_id",
@@ -899,7 +908,7 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 0,
               "maximum": 50
             }
           },
@@ -909,8 +918,16 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 0,
               "maximum": 50
+            }
+          },
+          {
+            "name": "reveal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ]
@@ -1048,6 +1065,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ]
       }
@@ -1111,6 +1137,15 @@
           {
             "name": "message_id",
             "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
             "required": true,
             "schema": {
               "type": "string",
@@ -1429,6 +1464,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ]
       }
@@ -1487,7 +1531,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
           },
           {
             "name": "room_id",
@@ -1632,6 +1676,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ]
       }
@@ -1690,7 +1743,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
           },
           {
             "name": "media_id",
@@ -1794,7 +1847,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_UPLOADED，过期返回 410 MEDIA_EXPIRED。"
+            "description": "新版传 2，灰度限制仅针对新图片。未确认上传即发送返回 409 MEDIA_NOT_READY，过期返回 410 MEDIA_EXPIRED。"
           },
           {
             "name": "media_id",
@@ -3540,6 +3593,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ]
       }
@@ -3729,6 +3791,15 @@
           {
             "name": "relation_id",
             "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
             "required": true,
             "schema": {
               "type": "string",
@@ -5425,6 +5496,2797 @@
           }
         }
       }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/messages/{message_id}/reactions/": {
+      "get": {
+        "operationId": "listReactionUsers",
+        "summary": "key?,cursor?,limit? → members[],next，仅可见成员，地点群限公开身份",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query"
+          },
+          {
+            "name": "key",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "heart",
+                "like",
+                "thanks",
+                "laugh",
+                "check"
+              ]
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "key?,cursor?,limit? → members[],next，仅可见成员，地点群限公开身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "avatar_url": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uri"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "avatar_expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "avatar_revision": {
+                                "type": "string"
+                              },
+                              "key": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "key"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "next": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "members",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/hidden/": {
+      "post": {
+        "operationId": "hideMessages",
+        "summary": "message_ids[1..20] → hidden_ids[],revision，仅本人，多端同步",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "message_ids[1..20] → hidden_ids[],revision，仅本人，多端同步",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hidden_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "hidden_ids",
+                        "revision"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 20,
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "message_ids"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/forwards/": {
+      "post": {
+        "operationId": "forwardMessages",
+        "summary": "source_room_id,message_ids[1..10],note? → message_ids[],batch_id，一个目标，整批校验",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "source_room_id,message_ids[1..10],note? → message_ids[],batch_id，一个目标，整批校验",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "message_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "batch_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "required": [
+                        "message_ids",
+                        "batch_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "source_room_id,message_ids[1..10],note? → message_ids[],batch_id，一个目标，整批校验",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "message_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "batch_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "required": [
+                        "message_ids",
+                        "batch_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source_room_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "message_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 10,
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "source_room_id",
+                  "message_ids"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/me/saved/": {
+      "get": {
+        "operationId": "listSaved",
+        "summary": "type?,cursor?,limit? → items[],next，撤权显示占位",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query"
+          },
+          {
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "type?,cursor?,limit? → items[],next，撤权显示占位",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SavedMessage"
+                          }
+                        },
+                        "next": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveMessages",
+        "summary": "room_id,message_ids[1..20] → saved_ids[],revision，同源去重",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "room_id,message_ids[1..20] → saved_ids[],revision，同源去重",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "saved_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "saved_ids",
+                        "revision"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "room_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "message_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 20,
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "room_id",
+                  "message_ids"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/me/saved/{saved_id}/": {
+      "delete": {
+        "operationId": "removeSaved",
+        "summary": "无请求体 → removed，重复成功",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "saved_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "无请求体 → removed，重复成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "removed"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/rooms/{room_id}/scheduled/": {
+      "post": {
+        "operationId": "createScheduled",
+        "summary": "send_at,time_zone,body → schedule，本人创建",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "send_at,time_zone,body → schedule，本人创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schedule"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "send_at,time_zone,body → schedule，本人创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schedule"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "send_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "time_zone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "send_at",
+                  "time_zone",
+                  "body"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/me/scheduled/": {
+      "get": {
+        "operationId": "listScheduled",
+        "summary": "room_id?,state?,cursor?,limit? → items[],next，本人列表",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query"
+          },
+          {
+            "name": "room_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query"
+          },
+          {
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "room_id?,state?,cursor?,limit? → items[],next，本人列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Schedule"
+                          }
+                        },
+                        "next": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/me/scheduled/{schedule_id}/": {
+      "patch": {
+        "operationId": "changeScheduled",
+        "summary": "expected_version,send_at?,body? → schedule，仅等待态",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version,send_at?,body? → schedule，仅等待态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schedule"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "send_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelScheduled",
+        "summary": "expected_version查询参数 → schedule，抢占失败回终态",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "expected_version",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version查询参数 → schedule，抢占失败回终态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schedule"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/me/scheduled/{schedule_id}/send/": {
+      "post": {
+        "operationId": "sendScheduledNow",
+        "summary": "expected_version → schedule，加入调度",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version → schedule，加入调度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schedule"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/rallies/": {
+      "post": {
+        "operationId": "createRally",
+        "summary": "room_id,pin,meet_at,note?,require_ack,itinerary_revision → card",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "room_id,pin,meet_at,note?,require_ack,itinerary_revision → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "room_id,pin,meet_at,note?,require_ack,itinerary_revision → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "room_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "pin": {
+                    "$ref": "#/components/schemas/Pin"
+                  },
+                  "meet_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "require_ack": {
+                    "type": "boolean"
+                  },
+                  "itinerary_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "room_id",
+                  "pin",
+                  "meet_at",
+                  "require_ack",
+                  "itinerary_revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/rallies/{card_id}/": {
+      "patch": {
+        "operationId": "updateRally",
+        "summary": "expected_version,pin,meet_at,note?,require_ack,itinerary_revision → card",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version,pin,meet_at,note?,require_ack,itinerary_revision → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "pin": {
+                    "$ref": "#/components/schemas/Pin"
+                  },
+                  "meet_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "require_ack": {
+                    "type": "boolean"
+                  },
+                  "itinerary_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version",
+                  "pin",
+                  "meet_at",
+                  "require_ack",
+                  "itinerary_revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/checklists/": {
+      "post": {
+        "operationId": "createChecklist",
+        "summary": "title,items[],member_revision → card",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "title,items[],member_revision → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "title,items[],member_revision → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "member_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "\\S"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "item_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "\\S"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "item_id",
+                        "label"
+                      ]
+                    },
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "member_revision",
+                  "title",
+                  "items"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/checklists/{card_id}/": {
+      "patch": {
+        "operationId": "updateChecklist",
+        "summary": "expected_version,title,items[] → card",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version,title,items[] → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "\\S"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "item_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "\\S"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "item_id",
+                        "label"
+                      ]
+                    },
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version",
+                  "title",
+                  "items"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/checklists/{card_id}/items/{item_id}/me/": {
+      "put": {
+        "operationId": "markEquipment",
+        "summary": "expected_version,expected_personal_revision,checked → personal_revision,completed,total",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version,expected_personal_revision,checked → personal_revision,completed,total",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "personal_revision": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "completed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "personal_revision",
+                        "completed",
+                        "total"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expected_personal_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "checked": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version",
+                  "expected_personal_revision",
+                  "checked"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/cards/{card_id}/": {
+      "get": {
+        "operationId": "readCard",
+        "summary": "version? → card,my_state，过期或已撤销按可见性裁剪",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "version? → card,my_state，过期或已撤销按可见性裁剪",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/cards/{card_id}/ack/": {
+      "put": {
+        "operationId": "ackCard",
+        "summary": "expected_version → acknowledged_at,version，仅本人",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version → acknowledged_at,version，仅本人",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "acknowledged_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "acknowledged_at",
+                        "version"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/cards/{card_id}/members/": {
+      "get": {
+        "operationId": "cardMembers",
+        "summary": "version,status?,cursor?,limit? → members[],counts,next，仅领队",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query"
+          },
+          {
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "pending",
+                "done"
+              ]
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "version,status?,cursor?,limit? → members[],counts,next，仅领队",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "avatar_url": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uri"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "avatar_expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "avatar_revision": {
+                                "type": "string"
+                              },
+                              "done": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "done"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "next": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "counts": {
+                          "$ref": "#/components/schemas/TeamCardCounts"
+                        }
+                      },
+                      "required": [
+                        "members",
+                        "next",
+                        "counts"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/cards/{card_id}/reminders/": {
+      "post": {
+        "operationId": "remindMembers",
+        "summary": "expected_version,scope,member_ids? → accepted,skipped,reminder_id",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version,scope,member_ids? → accepted,skipped,reminder_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "skipped": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "reminder_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "retry_after": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "accepted",
+                        "skipped",
+                        "reminder_id",
+                        "retry_after"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "selected"
+                    ]
+                  },
+                  "member_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version",
+                  "scope"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/cards/{card_id}/close/": {
+      "post": {
+        "operationId": "closeCard",
+        "summary": "expected_version → card，终止并取消置顶",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version → card，终止并取消置顶",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/notices/{card_id}/": {
+      "patch": {
+        "operationId": "reviseNotice",
+        "summary": "expected_version,title,body,require_ack,pinned → card",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "expected_version,title,body,require_ack,pinned → card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TeamCard"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "\\S"
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "\\S"
+                  },
+                  "require_ack": {
+                    "type": "boolean"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "expected_version",
+                  "title",
+                  "body",
+                  "require_ack",
+                  "pinned"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/teams/{plan_id}/cards/": {
+      "get": {
+        "operationId": "listTeamCards",
+        "summary": "kind?,cursor?,limit? → cards[],next，置顶优先",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query"
+          },
+          {
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rally",
+                "checklist",
+                "notice"
+              ]
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "kind?,cursor?,limit? → cards[],next，置顶优先",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cards": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/TeamCard"
+                          }
+                        },
+                        "next": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "cards",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hiking/map-chat/me/changes/": {
+      "post": {
+        "operationId": "syncPrivate",
+        "summary": "cursor?,limit? → changes[],cursor,has_more，仅本人收藏隐藏定时增量",
+        "tags": [
+          "collaboration"
+        ],
+        "parameters": [],
+        "responses": {
+          "default": {
+            "description": "错误，见业务码表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "cursor?,limit? → changes[],cursor,has_more，仅本人收藏隐藏定时增量",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "changes": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PrivateChange"
+                          }
+                        },
+                        "cursor": {
+                          "type": "string"
+                        },
+                        "has_more": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "changes",
+                        "cursor",
+                        "has_more"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "msg",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cursor": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50
+                  }
+                },
+                "additionalProperties": false,
+                "required": []
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5878,6 +8740,17 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "current_version": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -6075,7 +8948,10 @@
             "$ref": "#/components/schemas/Point"
           },
           "label": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "sampled_at": {
             "type": "string",
@@ -6098,9 +8974,13 @@
       "Attachment": {
         "type": "object",
         "properties": {
-          "id": {
+          "media_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
           },
           "source": {
             "type": "string",
@@ -6116,14 +8996,44 @@
           "height": {
             "type": "integer",
             "minimum": 0
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "high"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "folded"
+            ]
+          },
+          "available_variants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "thumb",
+                "display",
+                "high"
+              ]
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "uniqueItems": true
           }
         },
         "additionalProperties": false,
         "required": [
-          "id",
-          "source",
-          "width",
-          "height"
+          "ordinal",
+          "visibility"
         ]
       },
       "Sticker": {
@@ -6261,9 +9171,6 @@
               }
             ]
           },
-          "media": {
-            "$ref": "#/components/schemas/Attachment"
-          },
           "reply_to": {
             "$ref": "#/components/schemas/Reply"
           },
@@ -6298,6 +9205,32 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "maxItems": 9,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "presentation": {
+            "type": "string",
+            "enum": [
+              "stack",
+              "grid",
+              "rows"
+            ]
+          },
+          "resource": {
+            "type": "object"
+          },
+          "card": {
+            "$ref": "#/components/schemas/TeamCard"
+          },
+          "forward_note": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -6450,7 +9383,9 @@
               "text",
               "image",
               "image_text",
-              "team_pin"
+              "team_pin",
+              "album",
+              "resource"
             ]
           },
           "entry_kind": {
@@ -6464,10 +9399,6 @@
             "type": "string",
             "minLength": 1,
             "pattern": "\\S"
-          },
-          "media_id": {
-            "type": "string",
-            "format": "uuid"
           },
           "pin": {
             "$ref": "#/components/schemas/Pin"
@@ -6498,6 +9429,84 @@
           "observed_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "media_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "presentation": {
+            "type": "string",
+            "enum": [
+              "stack",
+              "grid",
+              "rows"
+            ]
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "route"
+                  },
+                  "route_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "version_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "route_id",
+                  "version_id"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "plan"
+                  },
+                  "plan_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "plan_id"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "destination"
+                  },
+                  "destination_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "destination_id"
+                ]
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6511,9 +9520,10 @@
               "kind": {
                 "const": "text"
               },
-              "sticker": false,
-              "media_id": false,
-              "pin": false
+              "media_ids": false,
+              "presentation": false,
+              "pin": false,
+              "resource": false
             },
             "required": [
               "body"
@@ -6524,12 +9534,23 @@
               "kind": {
                 "const": "image"
               },
-              "sticker": false,
+              "body": false,
+              "presentation": false,
               "pin": false,
-              "body": false
+              "resource": false,
+              "media_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 1,
+                "minItems": 1,
+                "uniqueItems": true
+              }
             },
             "required": [
-              "media_id"
+              "media_ids"
             ]
           },
           {
@@ -6537,12 +9558,46 @@
               "kind": {
                 "const": "image_text"
               },
-              "sticker": false,
-              "pin": false
+              "presentation": false,
+              "pin": false,
+              "resource": false,
+              "media_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 1,
+                "minItems": 1,
+                "uniqueItems": true
+              }
             },
             "required": [
-              "media_id",
-              "body"
+              "body",
+              "media_ids"
+            ]
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "album"
+              },
+              "pin": false,
+              "resource": false,
+              "media_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 9,
+                "minItems": 2,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "media_ids",
+              "presentation"
             ]
           },
           {
@@ -6550,9 +9605,10 @@
               "kind": {
                 "const": "team_pin"
               },
-              "sticker": false,
-              "media_id": false,
-              "body": false
+              "media_ids": false,
+              "body": false,
+              "presentation": false,
+              "resource": false
             },
             "required": [
               "pin"
@@ -6561,14 +9617,15 @@
           {
             "properties": {
               "kind": {
-                "const": "sticker"
+                "const": "resource"
               },
-              "media_id": false,
-              "pin": false,
-              "body": false
+              "media_ids": false,
+              "body": false,
+              "presentation": false,
+              "pin": false
             },
             "required": [
-              "sticker"
+              "resource"
             ]
           }
         ]
@@ -6623,6 +9680,10 @@
           },
           "message": {
             "$ref": "#/components/schemas/Message"
+          },
+          "reserved": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -7216,6 +10277,24 @@
           "min_after": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "limits": {
+            "type": "object"
+          },
+          "pinned_cards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamCard"
+            }
           }
         },
         "additionalProperties": false,
@@ -7526,8 +10605,7 @@
           },
           "expires_at": {
             "type": "string",
-            "format": "date-time",
-            "description": "媒体有效期，区别于短期上传签名到期时间。phase=direct 时 PUT 成功可直接发送，旧协议需先完成上传确认。"
+            "format": "date-time"
           },
           "phase": {
             "type": "string"
@@ -7544,6 +10622,10 @@
           "message_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -7565,7 +10647,8 @@
             "type": "string",
             "enum": [
               "thumb",
-              "display"
+              "display",
+              "high"
             ]
           },
           "available": {
@@ -7626,6 +10709,14 @@
             "format": "date-time"
           },
           "interval_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sample_ttl_seconds": {
             "type": "integer",
             "minimum": 0
           }
@@ -8660,6 +11751,13 @@
               "album",
               "camera"
             ]
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "high"
+            ]
           }
         },
         "additionalProperties": false,
@@ -8667,8 +11765,11 @@
           "client_media_id",
           "mime",
           "bytes",
+          "width",
+          "height",
           "sha256",
-          "source"
+          "source",
+          "quality"
         ]
       },
       "CompleteMediaBody": {
@@ -8680,11 +11781,16 @@
           },
           "upload_receipt": {
             "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
         "required": [
-          "checksum"
+          "checksum",
+          "generation"
         ]
       },
       "GetLinkBody": {
@@ -8694,8 +11800,12 @@
             "type": "string",
             "enum": [
               "thumb",
-              "display"
+              "display",
+              "high"
             ]
+          },
+          "reveal": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -8911,6 +12021,21 @@
           "itinerary_revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "itinerary"
+            ]
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "enum": [
+              15,
+              60,
+              240
+            ]
           }
         },
         "additionalProperties": false,
@@ -8920,6 +12045,27 @@
           "policy_version",
           "member_revision",
           "itinerary_revision"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "fixed"
+              }
+            },
+            "required": [
+              "mode",
+              "duration_minutes"
+            ]
+          },
+          {
+            "properties": {
+              "mode": {
+                "const": "itinerary"
+              },
+              "duration_minutes": false
+            }
+          }
         ]
       },
       "TeamUpdateBody": {
@@ -9795,6 +12941,253 @@
         "required": [
           "q"
         ]
+      },
+      "TeamCardCounts": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "done",
+          "pending"
+        ],
+        "additionalProperties": false
+      },
+      "TeamCard": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "rally",
+              "checklist",
+              "notice"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "current_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "progress_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "my_state": {
+            "type": "object",
+            "properties": {
+              "checked_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "personal_revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "acknowledged_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "checked_ids",
+              "personal_revision",
+              "acknowledged_at"
+            ],
+            "additionalProperties": false
+          },
+          "counts": {
+            "$ref": "#/components/schemas/TeamCardCounts"
+          },
+          "payload": {
+            "type": "object"
+          },
+          "superseded_by": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "card_id",
+          "kind",
+          "version",
+          "current_version",
+          "progress_revision",
+          "state",
+          "pinned",
+          "summary",
+          "valid_until",
+          "allowed_actions",
+          "my_state",
+          "counts",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "Schedule": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "send_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "room_id",
+          "version",
+          "send_at",
+          "state",
+          "time_zone",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateChange": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "saved",
+              "hidden",
+              "schedule"
+            ]
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "op": {
+            "enum": [
+              "remove",
+              "upsert"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "kind",
+          "entity_id",
+          "room_id",
+          "op",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "SavedMessage": {
+        "type": "object",
+        "properties": {
+          "saved_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "message": {
+            "$ref": "#/components/schemas/Message"
+          }
+        },
+        "required": [
+          "saved_id",
+          "room_id",
+          "message_id",
+          "available"
+        ],
+        "additionalProperties": false
       }
     }
   }

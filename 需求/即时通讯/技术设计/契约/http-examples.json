@@ -327,7 +327,9 @@
     "operation": "withdraw",
     "method": "DELETE",
     "path": "/api/v1/hiking/map-chat/rooms/10000000-0000-4000-8000-000000000001/messages/10000000-0000-4000-8000-000000000004/",
-    "params": {},
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000067"
+    },
     "body": null,
     "status": 200,
     "response": {
@@ -403,7 +405,10 @@
       "mime": "image/jpeg",
       "bytes": 372784,
       "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-      "source": "album"
+      "source": "album",
+      "width": 1200,
+      "height": 900,
+      "quality": "standard"
     },
     "status": 200,
     "response": {
@@ -422,8 +427,35 @@
             "x-oss-object-acl": "private"
           },
           "expires_at": "2026-12-13T02:05:00Z",
-          "max_bytes": 8388608
-        }
+          "max_bytes": 372784
+        },
+        "generation": 1,
+        "expires_at": "2026-12-13T02:15:00Z"
+      }
+    }
+  },
+  {
+    "operation": "completeMedia",
+    "method": "POST",
+    "path": "/api/v1/hiking/map-chat/media/10000000-0000-4000-8000-000000000005/complete/",
+    "params": {
+      "Idempotency-Key": "10000000-0000-4000-8000-000000000114"
+    },
+    "body": {
+      "checksum": "1111111111111111111111111111111111111111111111111111111111111111",
+      "generation": 1
+    },
+    "status": 202,
+    "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "media_id": "10000000-0000-4000-8000-000000000005",
+        "state": "uploaded",
+        "phase": "uploaded",
+        "retryable": true,
+        "generation": 1,
+        "expires_at": "2026-12-13T02:15:00Z"
       }
     }
   },
@@ -444,42 +476,52 @@
       "location": {
         "state": "omitted"
       },
-      "media_id": "10000000-0000-4000-8000-000000000005"
+      "media_ids": [
+        "10000000-0000-4000-8000-000000000005"
+      ]
     },
-    "status": 202,
+    "status": 201,
     "response": {
       "code": 0,
       "msg": "success",
       "data": {
         "client_message_id": "10000000-0000-4000-8000-000000000012",
         "message_id": "10000000-0000-4000-8000-000000000013",
-        "state": "pending",
-        "version": 1,
+        "state": "published",
+        "version": 2,
         "submitted_at": "2026-12-13T02:00:00Z",
-        "phase": "awaiting_upload"
-      }
-    }
-  },
-  {
-    "operation": "completeMedia",
-    "method": "POST",
-    "path": "/api/v1/hiking/map-chat/media/10000000-0000-4000-8000-000000000005/complete/",
-    "params": {
-      "Idempotency-Key": "10000000-0000-4000-8000-000000000114"
-    },
-    "body": {
-      "checksum": "1111111111111111111111111111111111111111111111111111111111111111"
-    },
-    "status": 202,
-    "response": {
-      "code": 0,
-      "msg": "success",
-      "data": {
-        "media_id": "10000000-0000-4000-8000-000000000005",
-        "state": "processing",
-        "phase": "verify",
-        "retryable": true,
-        "message_id": "10000000-0000-4000-8000-000000000013"
+        "publish_seq": "8",
+        "published_at": "2026-12-13T02:00:03Z",
+        "message": {
+          "id": "10000000-0000-4000-8000-000000000013",
+          "room_id": "10000000-0000-4000-8000-000000000001",
+          "author": null,
+          "mine": true,
+          "kind": "image_text",
+          "version": 2,
+          "publish_seq": "8",
+          "schema_version": 1,
+          "body": "刚拍的金顶",
+          "submitted_at": "2026-12-13T02:00:00Z",
+          "published_at": "2026-12-13T02:00:03Z",
+          "expires_at": "2027-01-12T02:00:03Z",
+          "attachments": [
+            {
+              "media_id": "10000000-0000-4000-8000-000000000005",
+              "ordinal": 0,
+              "width": 1200,
+              "height": 900,
+              "source": "album",
+              "version": 1,
+              "quality": "standard",
+              "visibility": "visible",
+              "available_variants": [
+                "thumb",
+                "display"
+              ]
+            }
+          ]
+        }
       }
     }
   },

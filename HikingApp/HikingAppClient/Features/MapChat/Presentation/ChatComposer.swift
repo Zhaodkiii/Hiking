@@ -1,7 +1,6 @@
 import AVFoundation
 import Combine
 import MapKit
-import PhotosUI
 import SwiftUI
 
 // Query UIKit synchronously for both regular input and the photo caption.
@@ -45,20 +44,53 @@ struct ChatComposer: View {
     @State private var discardPhoto = false
     @State private var editorFocused = false
     @State private var showAlbum = false
-    @State private var showCamera = false
+    @State private var albumStore: ChatStore?
     @State private var showPin = false
-    @State private var photo: PhotosPickerItem?
-    @State private var readingImage = false
+    @State private var albumDraft = ""
+    @State private var albumEpoch = UUID()
+    @State private var resumeKeyboard = false
+    @State private var nextCategory: String?
+    @State private var tool: ChatTool?
+    @State private var draftSelection = ChatDraftSelection()
+    @State private var mapSelection: TextSelection?
+    @State private var restoreToolFocus = false
+    private var maySchedule: Bool {
+        room.canScheduleText && reply == nil && tagged.isEmpty && preview == nil && place == nil && presence == nil && !hasImage
+    }
+
+    private func openEditor(_ name: String) {
+        guard !busy, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
+        if name == "定时发送" && (!maySchedule || trimmed.isEmpty) {
+            notice = "仅支持将符合条件的纯文字消息定时发送"
+            return
+        }
+        if mapControls != nil {
+            if let mapSelection, case .selection(let range) = mapSelection.indices {
+                draftSelection.range = NSRange(range, in: text)
+            } else { draftSelection.range = nil }
+        }
+        restoreToolFocus = focused || name == "展开编辑"
+        focused = false
+        tool = ChatTool(name)
+    }
+
+    private func restoreSelection(_ range: NSRange) {
+        draftSelection.restore(range)
+        if mapControls != nil, let valid = Range(range, in: text) {
+            mapSelection = TextSelection(range: valid)
+        }
+        restoreToolFocus = true
+    }
     private var attachment: ChatImageDraft? { runtime.imageDraft(for: room.id) }
-    private var hasImage: Bool { readingImage || photo != nil || attachment != nil }
+    private var hasImage: Bool { attachment != nil }
     private var canSendImage: Bool {
-        guard !busy, !readingImage, photo == nil, room.id == runtime.activeRoom?.id,
+        guard !busy, room.id == runtime.activeRoom?.id,
               room.chatAllowsSend, allowImage else { return false }
         return attachment?.canSend == true
     }
 
     private var attachmentStage: ChatAttachmentPreview.Stage {
-        guard !readingImage, photo == nil, let attachment else { return .preparing }
+        guard let attachment else { return .preparing }
         if attachment.offline { return .offline }
         switch attachment.phase {
         case .preparing: return .preparing
@@ -72,7 +104,6 @@ struct ChatComposer: View {
     @State private var notice: String?
     @State private var visible = false
     @State private var busy = false
-    @State private var cameraDenied = false
     @FocusState private var mapFocused: Bool
     private var focused: Bool {
         get { mapControls == nil ? editorFocused : mapFocused }
@@ -82,7 +113,9 @@ struct ChatComposer: View {
     }
 
     private var allowImage: Bool { room.capabilities.contains("image") }
-    private var trimmed: String { (attachment?.caption ?? text).trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmed: String {
+        (attachment?.caption ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     private var suggestions: [ChatAuthor] {
         guard room.type != "direct", text.last == "@", focused else { return [] }
         var known = Set<String>()
@@ -120,15 +153,16 @@ struct ChatComposer: View {
         return GlassEffectContainer(spacing: 6) {
             HStack(alignment: .bottom, spacing: isMap ? 10 : 7) {
                 if !isMap || editingMap || hasImage {
-                    Menu { tools } label: {
+                    Button(action: presentAlbum) {
                         Label("添加图片或位置", systemImage: "plus")
                     }
                     .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
+                    .contextMenu { tools }
                 }
                 if isMap {
                     HStack(alignment: .bottom, spacing: 4) {
                         TextField(placeholder, text: Binding(get: { text }, set: { text = $0 }),
-                                  prompt: Text(placeholder).foregroundStyle(Color.secondary), axis: .vertical)
+                                  selection: $mapSelection, prompt: Text(placeholder).foregroundStyle(Color.secondary), axis: .vertical)
                             .textFieldStyle(.plain)
                             .lineLimit(1...3)
                             .focused($mapFocused)
@@ -139,12 +173,17 @@ struct ChatComposer: View {
                             .contentShape(Rectangle())
                             .onTapGesture { focused = true }
                         if !editingMap && !hasImage && allowImage {
-                            Button("添加图片", systemImage: "photo") { showAlbum = true }
+                            Button("添加图片", systemImage: "photo", action: presentAlbum)
                                 .buttonStyle(.plain)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                                 .accessibilityIdentifier("chat.album")
                                 .contextMenu { tools }
+                        } else if focused && text.isEmpty {
+                            Button("语音转文字", systemImage: "mic") { openEditor("语音转文字") }
+                                .buttonStyle(.plain)
+                                .frame(width: 44, height: 44)
+                                .accessibilityIdentifier("chat.speech")
                         } else if focused {
                             Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
                                 .buttonStyle(.plain)
@@ -158,7 +197,9 @@ struct ChatComposer: View {
                     .overlay(RoundedRectangle(cornerRadius: 23).stroke(.primary.opacity(0.09)))
                 } else {
                     ChatTextEditor(text: Binding(get: { text }, set: { text = $0 }), focused: $editorFocused,
-                                   placeholder: placeholder, canSubmit: !busy && !hasImage) {
+                                   placeholder: placeholder, canSubmit: !busy && !hasImage,
+                                   selection: draftSelection, accountID: runtime.destinationAPI.accountID,
+                                   onTool: openEditor, canSchedule: maySchedule) {
                         submit()
                         return text.isEmpty
                     }
@@ -247,7 +288,7 @@ struct ChatComposer: View {
 
     private var editor: some View {
         composerLayout
-        .onChange(of: editingMap || (mapControls?.recording == true && (showAlbum || showCamera || showPin || readingImage || photo != nil)), initial: true) { _, editing in mapControls?.composing = editing }
+        .onChange(of: editingMap || (mapControls?.recording == true && (showAlbum || showPin || tool != nil)), initial: true) { _, editing in mapControls?.composing = editing }
         .onDisappear { visible = false; mapControls?.composing = false }
         .onAppear {
             visible = true
@@ -282,33 +323,30 @@ struct ChatComposer: View {
         .fullScreenCover(item: $selectedPreview, onDismiss: { imageSession?.viewingImage = false }) { draft in
             photoReview(draft)
         }
-        .photosPicker(isPresented: $showAlbum, selection: $photo, matching: .images)
-        .task(id: photo) { await readSelection() }
-        .onChange(of: allowImage) { _, enabled in
-            if !enabled {
-                showCamera = false
-                showAlbum = false
-                removeAttachment()
-            }
+        .task(id: room.id) {
+            albumStore = try? await runtime.store()
         }
-        .alert("需要相机权限", isPresented: $cameraDenied) {
-            Button("取消", role: .cancel) {}
-            Button("前往设置") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-            }
-        } message: { Text("你可以在设置中允许相机访问，或改用相册发送图片。") }
-        .sheet(isPresented: $showCamera) {
-            SystemImagePicker(source: .camera, onCancel: { showCamera = false }) { image in
-                showCamera = false
-                guard runtime.activeRoom?.id == room.id,
-                      runtime.activeRoom?.capabilities.contains("image") == true,
-                      let data = image.jpegData(compressionQuality: 0.88) else {
-                    notice = ChatFailure.image.localizedDescription
-                    return
-                }
-                runtime.selectImage(data, source: "camera", room: room, sendOnUpload: mapControls != nil)
-                focused = false
-            }.ignoresSafeArea()
+        .fullScreenCover(isPresented: $showAlbum, onDismiss: finishAlbum) {
+            ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
+                            categories: categories, onCategory: { nextCategory = $0; showAlbum = false },
+                            onSend: sendAlbum, onCancel: { showAlbum = false }, roomTitle: room.title, draftStore: albumStore, roomID: room.id)
+                .ignoresSafeArea()
+                .presentationBackground(.clear)
+                .interactiveDismissDisabled()
+        }
+        .onChange(of: allowImage) { _, enabled in
+            if !enabled { showAlbum = false; removeAttachment() }
+        }
+        .onChange(of: runtime.activeRoom?.id) { _, id in
+            if id != room.id { showAlbum = false; tool = nil; nextCategory = nil }
+        }
+        .sheet(item: $tool, onDismiss: {
+            if restoreToolFocus, runtime.activeRoom?.id == room.id { focused = true }
+            restoreToolFocus = false
+        }) { selection in
+            ChatToolView(tool: selection, room: room, draft: Binding(get: { text }, set: { text = $0 }),
+                         onSend: sent, draftRange: draftSelection.range, restoreRange: restoreSelection,
+                         allowScheduleDraft: maySchedule)
         }
         .sheet(isPresented: $showPin) {
             if let route = room.team?.routeVersionId {
@@ -318,25 +356,56 @@ struct ChatComposer: View {
         .chatNotice(Binding(get: { selectedPreview == nil ? notice : nil }, set: { notice = $0 }))
     }
 
-    private func readSelection() async {
-        guard let selection = photo else { return }
-        readingImage = true
-        defer {
-            if photo == selection {
-                readingImage = false
-                photo = nil
-            }
+    private var categories: [String] {
+        switch room.type {
+        case "destination": ["提到地点", "大致位置", "路线", "行程"]
+        case "team": ["位置", "路线", "行程", "集合点", "装备清单", "重要通知"]
+        default: room.chatIsStranger ? ["收藏"] : ["地点", "路线", "行程", "收藏"]
         }
-        do {
-            guard let data = try await selection.loadTransferable(type: Data.self) else { throw ChatFailure.image }
-            try Task.checkCancellation()
-            guard photo == selection, runtime.activeRoom?.id == room.id,
-                  runtime.activeRoom?.capabilities.contains("image") == true else { return }
-            runtime.selectImage(data, source: "album", room: room, sendOnUpload: mapControls != nil)
-            focused = false
-        } catch {
-            if !Task.isCancelled { notice = error.localizedDescription }
+    }
+
+    private func presentAlbum() {
+        guard !busy, !hasImage, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
+        albumDraft = text
+        albumEpoch = runtime.generation
+        resumeKeyboard = focused
+        focused = false
+        nextCategory = nil
+        imageSession?.viewingImage = true
+        showAlbum = true
+    }
+
+    private func finishAlbum() {
+        imageSession?.viewingImage = false
+        guard runtime.activeRoom?.id == room.id, albumEpoch == runtime.generation else { return }
+        defer { nextCategory = nil }
+        if let category = nextCategory {
+            if category == "大致位置" { locate(true) }
+            else { tool = ChatTool(category) }
+        } else if resumeKeyboard { focused = true }
+    }
+
+    private func sendAlbum(_ photos: [Data], _ caption: String, _ original: Bool, _ grouped: Bool,
+                           _ sources: [String]) async throws {
+        guard showAlbum, !busy, runtime.activeRoom?.id == room.id, runtime.generation == albumEpoch else {
+            throw ChatFailure.stale
         }
+        busy = true
+        defer { busy = false }
+        let ids = tagged.filter { caption.contains($0.value) }.keys.sorted()
+        let destination = room.type == "destination"
+        if let preview, (ChatDate.parse(preview.expiresAt) ?? .distantPast) <= Date() { throw ChatFailure.stale }
+        if let sampled = ChatDate.parse(presence?.sampledAt), -sampled.timeIntervalSinceNow > 60 { throw ChatFailure.stale }
+        let metadata = ChatSend(clientMessageId: UUID().uuidString, kind: "image", body: caption,
+            replyToId: reply?.id, topicPlaceId: place?.id, mentionAuthorIds: ids.isEmpty ? nil : ids,
+            presenceSnapshot: destination ? (presence ?? sharing.confirmedIdentity(for: room)) : nil,
+            location: destination ? ChatLocationInput(state: preview == nil ? "omitted" : "attached", previewId: preview?.previewId) : nil)
+        try await runtime.submitAlbum(photos, sources: sources, highQuality: original, grouped: grouped,
+            metadata: metadata, room: room, originalDraft: albumDraft, epoch: albumEpoch)
+        guard runtime.activeRoom?.id == room.id, runtime.generation == albumEpoch else { return }
+        tagged = [:]; reply = nil; place = nil; presence = nil; preview = nil
+        showAlbum = false
+        sent()
     }
 
     private func photoReview(_ draft: ChatImageDraft) -> some View {
@@ -389,10 +458,10 @@ struct ChatComposer: View {
         }
         if hasImage {
             HStack(spacing: 4) {
-                ChatAttachmentPreview(image: photo == nil ? attachment?.preview : nil,
+                ChatAttachmentPreview(image: attachment?.preview,
                                       stage: attachmentStage, compact: mapControls != nil && !editingMap,
                                       retry: {
-                                          if attachment?.record == nil { showAlbum = true }
+                                          if attachment?.record == nil { presentAlbum() }
                                           else { runtime.retryImage(in: room.id) }
                                       },
                                       remove: removeAttachment)
@@ -418,18 +487,15 @@ struct ChatComposer: View {
     }
 
     @ViewBuilder private var tools: some View {
-        if allowImage {
-            Button(mapControls == nil ? "照片" : "选图即发送到" + room.title, systemImage: "photo") { showAlbum = true }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button(mapControls == nil ? "拍照" : "拍照确认后发送到" + room.title, systemImage: "camera") {
-                    Task {
-                        let permitted = await AVCaptureDevice.requestAccess(for: .video)
-                        guard runtime.activeRoom?.id == room.id,
-                              runtime.activeRoom?.capabilities.contains("image") == true else { return }
-                        if permitted { showCamera = true } else { cameraDenied = true }
-                    }
-                }
-            }
+        Button("照片与拍摄", systemImage: "photo", action: presentAlbum)
+        Button("收藏", systemImage: "star") { tool = ChatTool("收藏") }
+        Button("语音转文字", systemImage: "waveform") { openEditor("语音转文字") }
+        Button("展开编辑", systemImage: "arrow.up.left.and.arrow.down.right") { openEditor("展开编辑") }
+        if maySchedule && !trimmed.isEmpty {
+            Button("定时发送", systemImage: "clock.badge.checkmark") { openEditor("定时发送") }
+        }
+        if room.canScheduleText {
+            Button("定时消息", systemImage: "clock") { tool = ChatTool("定时消息") }
         }
         if room.type == "destination" {
             if let places = room.places, !places.isEmpty {
@@ -447,8 +513,6 @@ struct ChatComposer: View {
     }
 
     private func removeAttachment() {
-        photo = nil
-        readingImage = false
         runtime.removeImage(in: room.id)
     }
 
@@ -460,7 +524,10 @@ struct ChatComposer: View {
             defer { busy = false }
             do {
                 presence = try await probe.prepare(room: room, runtime: runtime)
-                if attach { preview = try await probe.preview(room: room, runtime: runtime) }
+                if attach {
+                    preview = try await probe.preview(room: room, runtime: runtime)
+                    if text.isEmpty { text = "分享大致位置" }
+                }
             } catch { notice = error.localizedDescription }
         }
     }
@@ -555,8 +622,9 @@ struct ChatComposer: View {
     }
 }
 
-private struct ChatPinPicker: View {
+struct ChatPinPicker: View {
     let route: String
+    var confirm = "发送"
     let send: (ChatPin) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var selected: CLLocationCoordinate2D?
@@ -583,7 +651,7 @@ private struct ChatPinPicker: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("发送") {
+                    Button(confirm) {
                         guard let selected else { return }
                         send(ChatPin(source: "manual", point: .init(lon: selected.longitude, lat: selected.latitude),
                                      label: label.isEmpty ? "集合点" : label, sampledAt: Date().ISO8601Format(),

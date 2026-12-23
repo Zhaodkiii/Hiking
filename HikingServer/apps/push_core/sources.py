@@ -112,7 +112,7 @@ def _subscriptions(message):
 def published(message):
     from map_chat.models import Inbox
 
-    if (message.extension or {}).get("outing"):
+    if (message.extension or {}).get("outing") or (message.kind == "team_card" and (message.extension or {}).get("kind") == "notice"):
         return  # the invitation owns the notification
     rows = Inbox.objects.filter(room=message.room)
     if message.room.destination_id:

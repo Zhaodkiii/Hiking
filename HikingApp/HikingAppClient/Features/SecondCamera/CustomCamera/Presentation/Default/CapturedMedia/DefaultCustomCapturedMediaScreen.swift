@@ -58,7 +58,13 @@ struct DefaultCustomCapturedMediaScreen: CustomCapturedMediaScreen {
                     SecondCameraPreviewRailView(
                         store: previewStore,
                         onContinueCapture: continueCaptureAction,
-                        onPickFromLibrary: { isShowingPhotoPicker = true },
+                        onPickFromLibrary: {
+                            if let chat = previewStore.chatSession {
+                                chat.addFromAlbum()
+                            } else {
+                                isShowingPhotoPicker = true
+                            }
+                        },
                         onDeleteLastItem: discardAction
                     )
                 }
@@ -82,7 +88,18 @@ struct DefaultCustomCapturedMediaScreen: CustomCapturedMediaScreen {
             syncPlayerForSelectedItem()
         }
         .fullScreenCover(isPresented: $isShowingImageEditor) {
-            if let editorModel = selectedEditorModel() {
+            if previewStore.chatSession != nil, let item = previewStore.selectedItem, let image = item.renderedPreviewImage {
+                ChatCameraEditor(image: image) { edited in
+                    if let edited {
+                        previewStore.updateItem(id: item.id) { target in
+                            target.renderedPreviewImage = edited
+                            target.thumbnail = SecondCameraPreviewThumbnailBuilder.makeThumbnail(from: edited)
+                            target.bumpPreviewRevision()
+                        }
+                    }
+                    isShowingImageEditor = false
+                }
+            } else if let editorModel = selectedEditorModel() {
                 SecondCameraStandaloneImageEditorRepresentable(
                     model: editorModel,
                     onDismiss: {
@@ -205,7 +222,13 @@ private extension DefaultCustomCapturedMediaScreen {
     }
 
     @ViewBuilder func createSaveButton() -> some View {
-        if isInitialized {
+        if previewStore.chatSession != nil {
+            Button("使用照片 (\(previewStore.count))", action: acceptEditedOrOriginalMedia)
+                .font(.subheadline.bold())
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+        } else if isInitialized {
             BottomButton(
                 icon: .mijickIconCheck,
                 iconColor: .init(.mijickBackgroundPrimary),
@@ -225,6 +248,7 @@ extension DefaultCustomCapturedMediaScreen {
     }
 
     func prepareSelectedSecondCameraEditorIfNeeded() {
+        guard previewStore.chatSession == nil else { return }
         guard let item = previewStore.selectedItem,
               item.isImage,
               item.editorModel == nil,
@@ -252,6 +276,10 @@ extension DefaultCustomCapturedMediaScreen {
 
     func openSecondCameraEditor() {
         guard !isShowingCropEditor else { return }
+        if previewStore.chatSession != nil {
+            isShowingImageEditor = previewStore.selectedItem?.renderedPreviewImage != nil
+            return
+        }
         prepareSelectedSecondCameraEditorIfNeeded()
         guard selectedEditorModel() != nil else { return }
         isShowingImageEditor = true
@@ -313,6 +341,22 @@ extension DefaultCustomCapturedMediaScreen {
     }
 
     func acceptEditedOrOriginalMedia() {
+        if let chat = previewStore.chatSession {
+            var images = [UIImage]()
+            for item in previewStore.items {
+                guard let image = item.renderedPreviewImage, let source = item.media.getImage() else {
+                    editorErrorMessage = "有照片尚未完成处理，请重试"
+                    return
+                }
+                if case .systemLibrary = item.source {
+                    ChatCameraBridge.link(image, to: source)
+                }
+                images.append(image)
+            }
+            guard !images.isEmpty else { return }
+            chat.finish(images)
+            return
+        }
         for item in previewStore.items where item.isImage {
             if let model = item.editorModel, let rendered = model.renderOutput() {
                 let preview = SecondCameraImageRenderer.applySecondCameraOutputOptions(

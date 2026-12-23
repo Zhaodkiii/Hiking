@@ -95,7 +95,9 @@ struct HikingChatMap: View {
                     profile: { pendingProfile = $0; teamList = false })
             }
             .confirmationDialog("仅向当前队员共享精确位置", isPresented: $confirm, titleVisibility: .visible) {
-                Button("向队员共享") { duration = 1 }
+                Button("共享 15 分钟") { duration = 15 }
+                Button("共享 1 小时") { duration = 60 }
+                Button("共享 4 小时") { duration = 240 }
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。")
@@ -394,7 +396,7 @@ struct HikingChatMap: View {
             let session: ChatSession
             if let info = room.team, let member = info.memberRevision, let itinerary = info.itineraryRevision {
                 session = try await api.post(path, body: ChatTeamStartBody(clientSessionId: id, takeover: false,
-                                            policyVersion: 1, memberRevision: member, itineraryRevision: itinerary))
+                                            policyVersion: 1, mode: "fixed", durationMinutes: duration, memberRevision: member, itineraryRevision: itinerary))
             } else if anonymousOnly, let revision = room.boundaryRevision, !team {
                 session = try await api.post(path, body: ChatAnonymousStartBody(clientSessionId: id, takeover: false,
                                 policyVersion: 1, roomId: room.id, boundaryRevision: revision))

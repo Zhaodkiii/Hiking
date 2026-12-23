@@ -280,6 +280,45 @@ nonisolated final class ChatStoreTests: XCTestCase {
         share.stop()
     }
 
+    @MainActor func testTeamStopRetriesOnlyOpaqueLeaseAndExpiresLocally() async throws {
+        let endpoint = "teams/team/live/old-lease/"
+        var attempts = 0
+        let runtime = ChatRuntime(api: try client(), exchange: { method,path,_,_,_ in
+            XCTAssertEqual(method, "DELETE")
+            XCTAssertEqual(path, endpoint)
+            attempts += 1
+            if attempts == 1 { throw URLError(.notConnectedToInternet) }
+            return Data(#"{"ok":true}"#.utf8)
+        })
+        defer { runtime.stop(logout: true) }
+        runtime.revokeTeamShare(endpoint, until: Date().addingTimeInterval(100))
+        try await awaitState { attempts == 1 }
+        XCTAssertTrue(runtime.stoppingLocation(endpoint))
+        await runtime.flushAvatarStops()
+        XCTAssertFalse(runtime.stoppingLocation(endpoint))
+        runtime.revokeTeamShare(endpoint, until: .distantPast)
+        await runtime.flushAvatarStops()
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testTeamCardCacheKeepsLatestPersonalRevisionWithoutActionGrant() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        var card = ChatTeamCard(cardId: key, kind: "checklist", version: 1, state: "active")
+        card.progressRevision = 3
+        card.allowedActions = ["mark"]
+        card.myState = .init(checkedIds:[item.id],personalRevision:2)
+        try await store.rememberCard(card, in: room)
+        card.myState = .init(checkedIds:[],personalRevision:1)
+        try await store.rememberCard(card, in: room)
+        let saved = try await store.cachedCard(card, in: room)
+        XCTAssertNil(saved?.allowedActions)
+        XCTAssertEqual(saved?.myState?.checkedIds,[item.id])
+        card.progressRevision = 4
+        let stale = try await store.cachedCard(card, in: room)
+        XCTAssertNil(stale)
+    }
+
     @MainActor func testOfflineAvatarStopRetriesOnlyAfterDisconnect() async throws {
         let share = ChatPublicShare()
         var attempts = 0
@@ -513,7 +552,7 @@ extension ChatStoreTests {
         XCTFail("聊天状态未按预期变化")
     }
 
-    @MainActor func testDirectPhotoSendsOnceAfterPutWithoutConfirmation() async throws {
+    @MainActor func testPhotoWaitsForExplicitConfirmation() async throws {
         let store = try ChatStore(directory: nil)
         var current = room
         current.capabilities.append("image")
@@ -522,14 +561,20 @@ extension ChatStoreTests {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let expiry = Date().addingTimeInterval(600).ISO8601Format()
         let grant = ChatUpload(method: "PUT", url: "https://oss.invalid", headers: [:], expiresAt: expiry, maxBytes: 100000)
-        let allocated = ChatMedia(mediaId: item.id, state: "allocated", phase: "direct", retryable: true,
-                                  expiresAt: expiry, upload: grant)
+        let allocated = ChatMedia(mediaId: item.id, state: "allocated", phase: "awaiting_upload", retryable: true,
+                                  expiresAt: expiry, upload: grant, generation: 1)
         var sent = [ChatSend]()
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         var uploaded = false
         let runtime = ChatRuntime(api: try client(), exchange: { method, path, _, data, _ in
             if path.hasSuffix("/media/") { return try encoder.encode(allocated) }
+            if path.hasSuffix("/complete/") {
+                var ready = allocated
+                ready.state = "ready"
+                ready.upload = nil
+                return try encoder.encode(ready)
+            }
             if method == "POST", path.hasSuffix("/messages/") {
                 XCTAssertTrue(uploaded)
                 sent.append(try decoder.decode(ChatSend.self, from: XCTUnwrap(data)))
@@ -537,12 +582,20 @@ extension ChatStoreTests {
                 ack.clientMessageId = sent[0].clientMessageId
                 return try encoder.encode(ack)
             }
+            if path == "inbox/sync/" {
+                XCTAssertEqual(sent.count, 1)
+                return Data(#"{"state":"delta","next_token":"v1","has_more":false,"visibility_revision":4,"server_time":"2026-12-13T02:00:00Z","removals":[],"invalidations":[],"upserts":[],"counters":{"badge":0,"unread_threads":0,"request_unread":0,"counter_rev":1}}"#.utf8)
+            }
             XCTFail("Unexpected request \(path)")
             throw ChatFailure.protocolMismatch
         }, store: store)
         runtime.activeRoom = current
         runtime.uploadImage = { _, _, _, progress in progress(1) }
-        runtime.selectImage(photo(), source: "album", room: current, sendOnUpload: true)
+        runtime.selectImage(photo(), source: "album", room: current)
+        let selected = try XCTUnwrap(runtime.imageDraft(for: current.id))
+        try await awaitState { selected.canSend }
+        XCTAssertTrue(sent.isEmpty)
+        try await runtime.sendPreparedImage(metadata: ChatSend(clientMessageId: key, kind: "image"), draftID: selected.id)
         uploaded = true
         try await awaitState { !sent.isEmpty }
         XCTAssertEqual(sent.count, 1)
@@ -561,9 +614,9 @@ extension ChatStoreTests {
         let expiry = Date().addingTimeInterval(600).ISO8601Format()
         let grant = ChatUpload(method: "PUT", url: "https://oss.invalid", headers: [:], expiresAt: expiry, maxBytes: 100000)
         let allocated = ChatMedia(mediaId: item.id, state: "allocated", phase: "allocated", retryable: true,
-                                  expiresAt: expiry, upload: grant)
+                                  expiresAt: expiry, upload: grant, generation: 1)
         var uploaded = allocated
-        uploaded.state = "uploaded"
+        uploaded.state = "ready"
         uploaded.upload = nil
         var confirms = 0
         var sent = [ChatSend]()
@@ -576,7 +629,11 @@ extension ChatStoreTests {
             }
             if path.contains("/receipts/") { throw DestinationAPIError.http(404, "NOT_FOUND") }
             if method == "GET", path.hasPrefix("rooms/") { return try encoder.encode(current) }
-            if method == "GET", path.hasPrefix("media/") { return try encoder.encode(allocated) }
+            if method == "GET", path.hasPrefix("media/") {
+                var state = allocated
+                state.upload = nil
+                return try encoder.encode(state)
+            }
             if method == "POST", path.hasSuffix("/messages/") {
                 let decoder = JSONDecoder()
                 decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -773,7 +830,7 @@ extension ChatStoreTests {
         let restored = try await store.image(room.id)
         XCTAssertEqual(restored?.1, bytes)
         let job = ChatJob(room: room.id, command: ChatSend(clientMessageId: UUID().uuidString, kind: "image"),
-                          media: media, imageDraftID: selection)
+                          parts: [media], imageDraftID: selection)
         try await store.enqueue(job, in: room, bytes: bytes)
         try await store.clearCache()
         try await store.clearCache()
@@ -1366,3 +1423,190 @@ extension ChatStoreTests {
     }
 }
 #endif
+
+extension ChatStoreTests {
+    func testFoldedMediaDoesNotBreakHistoryAndAlbumUsesOnlyNewWireKeys() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let folded = try decoder.decode(ChatAttachment.self, from: Data(#"{"ordinal":0,"visibility":"folded"}"#.utf8))
+        XCTAssertEqual(folded.visibility, "folded")
+        let visible = try decoder.decode(ChatAttachment.self, from: Data(#"{"media_id":"p1","source":"camera","width":140,"height":120,"ordinal":1,"visibility":"visible"}"#.utf8))
+        XCTAssertEqual(visible.id, "p1")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let command = ChatSend(clientMessageId: key, kind: "album", mediaIds: ["second","first"], presentation: "rows")
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(command)) as? [String:Any])
+        XCTAssertNil(wire["media_id"])
+        XCTAssertEqual(wire["media_ids"] as? [String], ["second","first"])
+        XCTAssertEqual(wire["presentation"] as? String, "rows")
+    }
+
+    @MainActor func testAlbumRecoveryReplacesOnlyExpiredSiblingBeforeSingleOrderedPublish() async throws {
+        let store = try ChatStore(directory: nil)
+        var group = room
+        group.capabilities.append("image")
+        try await store.history(page, in: group)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let expiry = Date().addingTimeInterval(600).ISO8601Format()
+        let grant = ChatUpload(method: "PUT", url: "https://oss.invalid", headers: [:], expiresAt: expiry, maxBytes: 100000)
+        let ids = (0..<4).map { _ in UUID().uuidString.lowercased() }
+        var allocations = [String]()
+        var sent = [ChatSend]()
+        var confirms = 0
+        let runtime = ChatRuntime(api: try client(), exchange: { method,path,_,data,_ in
+            if path.contains("/receipts/") { throw DestinationAPIError.http(404, "NOT_FOUND") }
+            if method == "GET", path.hasPrefix("rooms/") { return try encoder.encode(group) }
+            if path.hasSuffix("/messages/") {
+                sent.append(try decoder.decode(ChatSend.self, from: XCTUnwrap(data)))
+                return try encoder.encode(self.receipt)
+            }
+            if path.hasPrefix("inbox/") { throw ChatFailure.permission }
+            var media = ChatMedia(mediaId: ids[3], state: "ready", phase: "ready", retryable: false,
+                                  expiresAt: expiry, upload: nil, generation: 1)
+            if method == "GET", path.hasPrefix("media/") {
+                media.mediaId = try XCTUnwrap(ids.first(where: { path == "media/\($0)/" }))
+                if media.mediaId == ids[1] { media.state = "expired" }
+                if media.mediaId == ids[0] { try await Task.sleep(for: .milliseconds(100)) }
+            } else if path.hasSuffix("/media/") {
+                allocations.append(try decoder.decode(ChatAllocateMediaBody.self, from: XCTUnwrap(data)).clientMediaId)
+                media.upload = grant
+                media.state = "allocated"
+            } else if path == "media/\(ids[3])/complete/" {
+                confirms += 1
+            } else { throw ChatFailure.protocolMismatch }
+            return try encoder.encode(media)
+        }, store: store)
+        runtime.activeRoom = group
+        runtime.imageOffline = true
+        defer { runtime.stop() }
+        runtime.uploadImage = { _,_,_,progress in progress(1) }
+        let bytes = try await ChatMediaTransfer.jpeg(photo())
+        try await runtime.submitAlbum([bytes,bytes,bytes], sources: ["camera","album","camera"], highQuality: false,
+            grouped: true, metadata: ChatSend(clientMessageId: key, kind: "image", body: "云海"),
+            room: group, originalDraft: "", epoch: runtime.generation)
+        let jobs = try await store.jobs()
+        let job = try XCTUnwrap(jobs.first)
+        for i in 0..<3 { try await store.progress(job.id, ordinal: i, mediaID: ids[i], ready: true) }
+        runtime.imageOffline = false
+        await runtime.resumeJobs()
+        try await awaitState { !sent.isEmpty && runtime.pending[self.key] == nil }
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.mediaIds, [ids[0],ids[3],ids[2]])
+        XCTAssertEqual(sent.first?.presentation, "stack")
+        XCTAssertEqual(confirms, 1)
+        XCTAssertEqual(allocations.count, 1)
+        XCTAssertNotEqual(allocations.first, job.parts[1].clientMediaId)
+        let usage = try await store.usage()
+        XCTAssertEqual(usage.pending, 0)
+    }
+
+    @MainActor func testAlbumOfflineQueueOrderAndAtomicCleanup() async throws {
+        let store = try ChatStore(directory: nil)
+        var group = room
+        group.capabilities.append("image")
+        try await store.history(page, in: group)
+        let runtime = ChatRuntime(api: try client(), exchange: { _,_,_,_,_ in
+            XCTFail("离线时禁止上传"); throw ChatFailure.upload
+        }, store: store)
+        runtime.activeRoom = group
+        runtime.imageOffline = true
+        let bytes = try await ChatMediaTransfer.jpeg(photo())
+        let command = ChatSend(clientMessageId: key, kind: "image", body: "山顶")
+        try await runtime.submitAlbum([bytes,bytes,bytes], sources: ["camera","album","camera"], highQuality: true,
+            grouped: false, metadata: command, room: group, originalDraft: "", epoch: runtime.generation)
+        let jobs = try await store.jobs()
+        XCTAssertEqual(jobs.count, 1)
+        let job = try XCTUnwrap(jobs.first)
+        XCTAssertEqual(job.parts.map(\.source), ["camera","album","camera"])
+        XCTAssertEqual(Set(job.parts.map(\.clientMediaId)).count, 3)
+        XCTAssertTrue(job.parts.allSatisfy { $0.quality == "high" })
+        XCTAssertEqual(job.command.presentation, "rows")
+        XCTAssertEqual(job.command.kind, "album")
+        XCTAssertEqual(job.command.body, "山顶")
+        XCTAssertNil(job.command.mediaIds)
+        for i in 0..<3 {
+            let part = try await store.transferBytes(job.id, ordinal: i)
+            XCTAssertEqual(part, bytes)
+        }
+        try await store.progress(job.id, ordinal: 1, mediaID: "photo", ready: true)
+        let state = try await store.transferState(job.id, ordinal: 1)
+        XCTAssertTrue(state.ready)
+        let other = try await store.transferState(job.id, ordinal: 0)
+        XCTAssertNil(other.id)
+        try await store.discard(job)
+        let usage = try await store.usage()
+        XCTAssertEqual(usage.pending, 0)
+        runtime.stop()
+    }
+
+    func testAlbumBatchRollbackPreservesDraftWhenOneFileIsInvalid() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        try await store.saveDraft("保留", room: room.id)
+        let parts = (0..<2).map { i in
+            ChatAllocateMediaBody(clientMediaId: UUID().uuidString, mime: "image/jpeg", bytes: 1,
+                                  sha256: ChatDatabase.fingerprint(Data([UInt8(i)])), source: "album")
+        }
+        let job = ChatJob(room: room.id, command: ChatSend(clientMessageId: key, kind: "album"), parts: parts)
+        do {
+            try await store.enqueue(job, in: room, files: [Data([0]),Data([2])], consumeDraft: true)
+            XCTFail("数据不匹配时不能生成部分图组")
+        } catch ChatFailure.image {}
+        let jobs = try await store.jobs()
+        let draft = try await store.draft(room.id)
+        XCTAssertTrue(jobs.isEmpty)
+        XCTAssertEqual(draft, "保留")
+    }
+
+    func testScheduledCacheVersionsAndPrivateCursorAreAtomic() async throws {
+        let store = try ChatStore(directory: nil)
+        try await store.history(page, in: room)
+        func scheduled(_ version: Int) -> ChatScheduled {
+            ChatScheduled(scheduleId: key, version: version, state: "scheduled", sendAt: time, body: "出发", roomId: room.id)
+        }
+        try await store.storeSchedules([scheduled(2)], in: room, after: nil, replace: true)
+        try await store.storeSchedules([scheduled(1)], in: room, after: nil, replace: false)
+        let cached = try await store.cachedSchedules(in: room)
+        XCTAssertEqual(cached, [scheduled(2)])
+        var changedRoom = room
+        changedRoom.visibilityRevision += 1
+        let expired = try await store.cachedSchedules(in: changedRoom)
+        XCTAssertTrue(expired.isEmpty)
+        let change = ChatPrivateChanges.Change(kind:"schedule",entityId:key,op:"upsert",roomId:room.id)
+        let malformed = ChatPrivateChanges.Change(kind:"hidden",entityId:key,op:"upsert",roomId:nil)
+        do {
+            try await store.applyPrivate(.init(changes:[change,malformed],cursor:"bad",hasMore:false), after:nil)
+            XCTFail("无效批次不应推进游标")
+        } catch ChatFailure.protocolMismatch {}
+        let preserved = try await store.cachedSchedules(in: room)
+        XCTAssertEqual(preserved,cached)
+        try await store.applyPrivate(.init(changes:[change],cursor:"next",hasMore:false), after:nil)
+        let cleared = try await store.cachedSchedules(in: room)
+        XCTAssertTrue(cleared.isEmpty)
+        do {
+            try await store.storeSchedules([scheduled(1)], in: room, after: nil, replace: true)
+            XCTFail("旧请求不得覆盖更新后的私有投影")
+        } catch ChatFailure.stale {}
+        try await store.resetPrivate(after: "next")
+        let reset = try await store.privateCursor()
+        XCTAssertNil(reset)
+    }
+
+    func testPrivateHideCannotBeUndoneByReplayedHistory() async throws {
+        let store = try ChatStore(directory: nil)
+        var original = page
+        original.items = [item]; original.watermark = item.publishSeq
+        try await store.history(original, in: room)
+        let delta = ChatPrivateChanges(changes: [.init(kind: "hidden", entityId: item.id, op: "upsert", roomId: room.id)],
+                                       cursor: "v2", hasMore: false)
+        try await store.applyPrivate(delta, after: nil)
+        try await store.history(original, in: room)
+        let snapshot = try await store.timeline(room)
+        XCTAssertTrue(snapshot.messages.isEmpty)
+        let cursor = try await store.privateCursor()
+        XCTAssertEqual(cursor, "v2")
+    }
+}

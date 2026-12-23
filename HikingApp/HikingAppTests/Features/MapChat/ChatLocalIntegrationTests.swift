@@ -142,6 +142,93 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         XCTAssertEqual(received.suffix(lines.count).compactMap(\.body), lines)
     }
 
+    @MainActor private func verifyAlbum(in window: UIWindow, room: ChatRoom) async throws {
+        let style = window.overrideUserInterfaceStyle
+        window.overrideUserInterfaceStyle = .light
+        defer { window.overrideUserInterfaceStyle = style }
+        let album = ChatAlbumController(config: ChatAlbumPicker(roomType: "team", limit: 9, caption: "出发前的风景",
+            categories: ["位置","路线","行程","集合点","装备清单","重要通知"],
+            onCategory: { _ in XCTFail() }, onSend: { _,_,_,_,_ in XCTFail("浏览时不应发送") },
+            onCancel: {}, roomTitle: room.title))
+        album.modalPresentationStyle = .overFullScreen
+        let root = try XCTUnwrap(window.rootViewController)
+        print("HK18L_ALBUM_BEGIN")
+        root.present(album, animated: true)
+        defer { album.stop(); root.dismiss(animated: false) }
+        try await Task.sleep(for: .milliseconds(600))
+        func check(_ name: String) throws {
+            album.view.layoutIfNeeded()
+            XCTAssertEqual(album.bar.convert(album.bar.bounds, to: window).minX, max(22, (window.bounds.width - 620) / 2 + 22), accuracy: 6)
+            let rect = album.grid.convert(album.grid.bounds, to: window)
+            if window.bounds.width == 402 && window.bounds.height == 874 {
+                XCTAssertEqual(rect.minY, album.expanded ? 132 : 357, accuracy: 2)
+                XCTAssertEqual(album.bar.convert(album.bar.bounds, to: window).minY, 790, accuracy: 2)
+            }
+            let frame = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let image = XCTAttachment(image: frame)
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+            try XCTUnwrap(frame.pngData()).write(to: URL.documentsDirectory.appendingPathComponent("HK27").appendingPathComponent(name + ".png"))
+        }
+        try check("album-half")
+        album.expanded = true
+        album.view.setNeedsLayout()
+        UIView.animate(withDuration: 0.25) { album.view.layoutIfNeeded() }
+        try await Task.sleep(for: .milliseconds(400))
+        try check("album-full")
+        if let a = album.asset(IndexPath(item: 2, section: 0)), let b = album.asset(IndexPath(item: 1, section: 0)) {
+            try album.session.append([ChatAlbumItem(asset:a),ChatAlbumItem(asset:b)])
+            album.refreshSelection()
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertFalse(album.recipient.isHidden)
+            try check("album-picked")
+            window.overrideUserInterfaceStyle = .dark
+            try await Task.sleep(for: .milliseconds(350))
+            try check("album-dark")
+            album.openPreview(nil)
+            try await Task.sleep(for: .milliseconds(850))
+            let preview = try XCTUnwrap(album.presentedViewController as? ChatAlbumPreview)
+            XCTAssertEqual(preview.current.id, album.session.selected[0].id)
+            try check("album-preview")
+            album.dismiss(animated: false)
+        }
+    }
+
+    @MainActor private func verifyPrivateTools(api: ChatAPI, room: ChatRoom, team: ChatRoom) async throws {
+        struct Schedule: Encodable { let body: String; let timeZone: String; let sendAt: String }
+        let scheduled: ChatScheduled = try await api.post("rooms/\(room.id)/scheduled/",
+            body: Schedule(body: "明日集合提醒", timeZone: "Asia/Shanghai", sendAt: Date().addingTimeInterval(3600).ISO8601Format()))
+        XCTAssertEqual(scheduled.state, "waiting")
+        let page: ChatResultPage<ChatScheduled> = try await api.get("me/scheduled/", query: ["room_id":room.id])
+        XCTAssertTrue(page.items.contains { $0.id == scheduled.id })
+        let cancelled: ChatScheduled = try await api.delete("me/scheduled/\(scheduled.id)/",
+            query: ["expected_version":String(scheduled.version)])
+        XCTAssertEqual(cancelled.state, "cancelled")
+        let history: ChatHistory = try await api.get("rooms/\(room.id)/messages/")
+        let original = try XCTUnwrap(history.items.first { $0.mine && $0.kind == "text" })
+        let selection = ChatRuntime.MessageSelection(messageIds: [original.id], roomId: room.id)
+        let result: ChatWriteResult = try await api.post("me/saved/", body: selection)
+        let savedID = try XCTUnwrap(result.savedIds?.first)
+        let saved: ChatResultPage<ChatSaved> = try await api.get("me/saved/")
+        XCTAssertEqual(saved.items.first(where: { $0.id == savedID })?.message?.id, original.id)
+        let removed: ChatWriteResult = try await api.delete("me/saved/\(savedID)/")
+        XCTAssertEqual(removed.removed, true)
+        let delta: ChatPrivateChanges = try await api.post("me/changes/", body: ["limit":50])
+        XCTAssertTrue(delta.changes.contains { $0.kind == "saved" })
+        if team.capabilities.contains("team_card_manage"), let info = team.team, let revision = info.memberRevision {
+            struct ListWrite: Encodable { let title: String; let items: [ChatTeamCard.Equipment]; let memberRevision: Int }
+            let item = ChatTeamCard.Equipment(itemId: UUID().uuidString.lowercased(), label: "头灯")
+            let base = "teams/\(info.planId)/"
+            let card: ChatTeamCard = try await api.post(base + "checklists/", body: ListWrite(title: "夜行装备", items: [item], memberRevision: revision))
+            XCTAssertEqual(card.payload?.items?.first?.label, "头灯")
+            let closed: ChatTeamCard = try await api.post(base + "cards/\(card.id)/close/", body: ["expected_version":card.version])
+            XCTAssertEqual(closed.state, "closed")
+        }
+    }
+
     @MainActor func testTwoAccountChatAndNativeScreens() async throws {
         struct Seed: Decodable { let account, peer_account: Int64; let room, place: String }
         let folder = URL.documentsDirectory.appendingPathComponent("HK27")
@@ -213,7 +300,11 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         try await verifyBurst(in: window, chat: chat, peer: peer, room: opened)
         try await render("history", ChatArchive(room: opened, anchor: nil))
         try await render("profile", ChatProfilePage(room: team, author: author))
+        try await render("place-chat", HikingChatConversation(roomID: place.id))
         try await render("team", HikingChatConversation(roomID: seed.room), dark: true)
+        try Data(contentsOf: URL.documentsDirectory.appendingPathComponent("HK27/team.png")).write(to: URL.documentsDirectory.appendingPathComponent("HK27/team-chat.png"))
+
+        try await verifyAlbum(in: window, room: team)
         try await render("team-details", ChatRoomDetails(room: team, initial: nil, selectRoute: nil, showMap: {}))
         try await render("privacy", ChatPrivacySettings())
         let me = try XCTUnwrap(team.team?.members.first { $0.name == "山行" })
@@ -238,6 +329,7 @@ nonisolated final class ChatLocalIntegrationTests: XCTestCase {
         let after: ChatRoom = try await api.get("rooms/\(direct.id)/")
         XCTAssertEqual(after.peer?.chatMode, "replied")
         XCTAssertTrue(after.chatAllowsSend)
+        try await verifyPrivateTools(api: api, room: opened, team: team)
         try await render("storage", ChatStoragePanel())
         try await render("place-details", ChatRoomDetails(room: place, initial: nil, selectRoute: nil, showMap: {}))
     }

@@ -61,6 +61,7 @@ extension DefaultCustomCapturedMediaScreen {
     struct SecondCameraStandaloneImageEditorRepresentable: UIViewControllerRepresentable {
         let model: SecondCameraImageEditorModel
         let onDismiss: () -> Void
+        var onChatResult: ((SecondCameraImageEditorViewController.ChatResult) -> Void)? = nil
 
         func makeCoordinator() -> Coordinator {
             Coordinator(onDismiss: onDismiss)
@@ -72,6 +73,7 @@ extension DefaultCustomCapturedMediaScreen {
                 secondCameraStickerSheetDelegate: nil
             )
             let coordinator = context.coordinator
+            editor.onChatResult = onChatResult
             editor.secondCameraFullScreenCoverDismissHandler = { [weak coordinator] in
                 coordinator?.onDismiss()
             }
@@ -82,6 +84,7 @@ extension DefaultCustomCapturedMediaScreen {
             _ uiViewController: SecondCameraImageEditorViewController,
             context: Context
         ) {
+            uiViewController.onChatResult = onChatResult
             context.coordinator.onDismiss = onDismiss
             let coordinator = context.coordinator
             uiViewController.secondCameraFullScreenCoverDismissHandler = { [weak coordinator] in
