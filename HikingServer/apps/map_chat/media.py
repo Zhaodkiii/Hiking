@@ -139,11 +139,15 @@ def _links(user, ids, variant, *, reveal=False):
             continue
         if signer is None:
             signer = bucket()
+        # Keep the stored object's no-store default. Only this authorized GET may
+        # override it, including for older derivatives. Explicit reveals never persist.
+        read_until = min(deadline, stamp + timedelta(minutes=5))
+        control = "private, no-store" if reveal else f"private, max-age={ttl}, must-revalidate"
         result.update(
             available=True,
             resource_rev=revision,
-            read_valid_until=min(deadline, stamp + timedelta(minutes=5)),
-            url=signer.sign_url("GET", key, ttl, slash_safe=True),
+            read_valid_until=read_until,
+            url=signer.sign_url("GET", key, ttl, params={"response-cache-control": control}, slash_safe=True),
             expires_at=stamp + timedelta(seconds=ttl),
         )
     return results

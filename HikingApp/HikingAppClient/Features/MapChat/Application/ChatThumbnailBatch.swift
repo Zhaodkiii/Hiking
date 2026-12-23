@@ -3,7 +3,6 @@ import UIKit
 
 /// One instance per account. Only simultaneously visible, explicitly revealed images participate.
 @MainActor final class ChatThumbnailBatch {
-    let prefetch = ChatThumbnailPrefetch()
     private(set) var batchRequests = 0
     private(set) var objectRequests = 0
     private(set) var receivedBytes = 0
@@ -44,43 +43,73 @@ import UIKit
     }
 }
 
-/// Keep at most one low-priority neighbourhood per conversation. Never request a URL here.
+/// The transcript owns one bounded local reader. It never requests signed links.
 @MainActor final class ChatThumbnailPrefetch {
     private var work: Task<Void, Never>?
+    private var planned: [ChatThumbnailFrames.Key] = []
+    private var queue: [ChatAttachment] = []
+    private var generation: UUID?
+    isolated deinit { work?.cancel() }
 
-    static func neighbours(of message: ChatMessage, in messages: [ChatMessage]) -> [ChatAttachment] {
-        guard let index = messages.firstIndex(where: { $0.id == message.id && $0.roomId == message.roomId })
-        else { return [] }
-        return [-1, 1].compactMap { direction in
-            for distance in 1...6 {
-                let position = index + direction * distance
-                guard messages.indices.contains(position) else { break }
-                let next = messages[position]
-                guard next.roomId == message.roomId, next.publishSeq != "0",
-                      next.kind != "withdrawn", next.kind != "revoked",
-                      let photos = next.attachments else { continue }
-                let eligible = photos.filter { $0.visibility == "visible" && $0.version != nil }
-                if let photo = direction < 0 ? eligible.last : eligible.first { return photo }
+    static func candidates(in messages: [ChatMessage], visible: ClosedRange<Int>,
+                           room: String, direction: Int) -> [ChatAttachment] {
+        guard messages.indices.contains(visible.lowerBound),
+              messages.indices.contains(visible.upperBound) else { return [] }
+        var result: [ChatAttachment] = []
+        var seen = Set<String>()
+        let ahead = direction > 0 ? 1 : -1
+        let depth = min(24, max(6, visible.count * 2))
+        for step in [ahead, -ahead] {
+            let edge = step > 0 ? visible.upperBound : visible.lowerBound
+            let limit = result.count + (step == ahead ? 8 : 2)
+            for distance in 1...(step == ahead ? depth : min(6, depth)) {
+                let index = edge + step * distance
+                guard messages.indices.contains(index), result.count < limit else { break }
+                let row = messages[index]
+                guard row.roomId == room, row.publishSeq != "0", row.kind != "withdrawn",
+                      row.kind != "revoked", let photos = row.attachments else { continue }
+                let count = row.presentation == "stack" ? 3 : photos.count
+                for photo in photos.prefix(count) where result.count < limit && photo.visibility == "visible"
+                    && photo.version != nil && photo.availableVariants?.contains("thumb") != false {
+                    if seen.insert(photo.id).inserted { result.append(photo) }
+                }
             }
-            return nil
         }
+        return result
     }
 
-    func schedule(after message: ChatMessage, runtime: ChatRuntime) {
+    func cancel() {
         work?.cancel()
-        guard HikingCacheConfiguration.chatLocalPrefetchEnabled,
-              let active = runtime.activeRoom, active.id == message.roomId, active.peer?.foldMedia != true,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        let revision = runtime.thumbnailRevision
-        let generation = runtime.generation
-        work = Task(priority: .utility) { [weak runtime] in
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled, let runtime, UIApplication.shared.applicationState == .active,
-                  ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }
-            for photo in Self.neighbours(of: message, in: runtime.messages) {
-                guard !Task.isCancelled, runtime.generation == generation, runtime.thumbnailRevision == revision,
-                      runtime.activeRoom?.id == active.id, runtime.activeRoom?.peer?.foldMedia != true,
-                      runtime.activeRoom?.visibilityRevision == active.visibilityRevision else { return }
+        work = nil
+        planned = []
+        queue = []
+        generation = nil
+    }
+
+    private static var available: Bool {
+        HikingCacheConfiguration.chatLocalPrefetchEnabled && UIApplication.shared.applicationState == .active &&
+            !ProcessInfo.processInfo.isLowPowerModeEnabled &&
+            ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    func schedule(in messages: [ChatMessage], visible: ClosedRange<Int>, direction: Int, runtime: ChatRuntime) {
+        guard Self.available, let active = runtime.activeRoom, active.peer?.foldMedia != true,
+              active.capabilities.contains("read") else { cancel(); return }
+        if generation != runtime.generation { cancel(); generation = runtime.generation }
+        let photos = Self.candidates(in: messages, visible: visible, room: active.id, direction: direction)
+        let keys = photos.compactMap { runtime.thumbnailFrames.key($0, pixels: 640, room: active) }
+        guard keys != planned else { return }
+        planned = keys
+        // Preserve a read already joined by a visible cell. Drop obsolete queued work immediately.
+        queue = photos
+        guard work == nil else { return }
+        work = Task(priority: .utility) { [weak self, weak runtime] in
+            defer { if !Task.isCancelled { self?.work = nil } }
+            while !Task.isCancelled, let self, let runtime, !queue.isEmpty, Self.available,
+                  runtime.generation == generation, runtime.activeRoom?.id == active.id,
+                  runtime.activeRoom?.peer?.foldMedia != true,
+                  runtime.activeRoom?.visibilityRevision == active.visibilityRevision {
+                let photo = queue.removeFirst()
                 await runtime.warmThumbnail(photo, pixels: 640)
             }
         }

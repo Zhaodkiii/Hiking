@@ -29,6 +29,13 @@
 			remoteGlobalIDString = 85EA7EF12FFB252D00137E68;
 			remoteInfo = HikingApp;
 		};
+		C11F07082FFB401000137E68 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 85EA7EEA2FFB252D00137E68 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 85EA7EF12FFB252D00137E68;
+			remoteInfo = HikingApp;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -126,6 +133,7 @@
 		BB59915E527790729E1AF37D /* 南湖-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "南湖-现场定位.gpx"; path = "../需求/即时通讯/测试/南湖-现场定位.gpx"; sourceTree = "<group>"; };
 		BCD9AED1616136E92E35A8AB /* 大珠山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "大珠山-现场定位.gpx"; path = "../需求/即时通讯/测试/大珠山-现场定位.gpx"; sourceTree = "<group>"; };
 		C0827C21C6E0E37BEFE754FB /* 缙云山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "缙云山-现场定位.gpx"; path = "../需求/即时通讯/测试/缙云山-现场定位.gpx"; sourceTree = "<group>"; };
+		C11F07012FFB401000137E68 /* ChatPhotoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChatPhotoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C2F0C54D6F14F236789E4F1E /* 洋湖湿地-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "洋湖湿地-现场定位.gpx"; path = "../需求/即时通讯/测试/洋湖湿地-现场定位.gpx"; sourceTree = "<group>"; };
 		C43D702505749312854BFE6C /* 崂山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "崂山-现场定位.gpx"; path = "../需求/即时通讯/测试/崂山-现场定位.gpx"; sourceTree = "<group>"; };
 		CF332BD12BAF24C05492EB3A /* 茅山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "茅山-现场定位.gpx"; path = "../需求/即时通讯/测试/茅山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -195,6 +203,11 @@
 			path = HikingAppTests;
 			sourceTree = "<group>";
 		};
+		C11F07062FFB401000137E68 /* ChatPhotoUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ChatPhotoUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -220,6 +233,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1TEST0D2FFB401000137E68 /* XCTest.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11F07042FFB401000137E68 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -334,6 +354,7 @@
 				182DCD254C7C3BAB5F749A38 /* 现场定位 */,
 				85EA7EF42FFB252D00137E68 /* HikingAppClient */,
 				A1TEST062FFB401000137E68 /* HikingAppTests */,
+				C11F07062FFB401000137E68 /* ChatPhotoUITests */,
 				162C23F356AD6852D2190002 /* HikingLiveWidget */,
 				162C23F356AD6852D2190003 /* SharedLiveActivity */,
 				85EA7EF32FFB252D00137E68 /* Products */,
@@ -347,6 +368,7 @@
 				85EA7EF22FFB252D00137E68 /* HikingApp.app */,
 				162C23F356AD6852D2190001 /* HikingLiveWidget.appex */,
 				A1TEST012FFB401000137E68 /* HikingAppTests.xctest */,
+				C11F07012FFB401000137E68 /* ChatPhotoUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -434,6 +456,29 @@
 			productReference = A1TEST012FFB401000137E68 /* HikingAppTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		C11F07022FFB401000137E68 /* ChatPhotoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C11F070B2FFB401000137E68 /* Build configuration list for PBXNativeTarget "ChatPhotoUITests" */;
+			buildPhases = (
+				C11F07032FFB401000137E68 /* Sources */,
+				C11F07042FFB401000137E68 /* Frameworks */,
+				C11F07052FFB401000137E68 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C11F07072FFB401000137E68 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C11F07062FFB401000137E68 /* ChatPhotoUITests */,
+			);
+			name = ChatPhotoUITests;
+			packageProductDependencies = (
+			);
+			productName = ChatPhotoUITests;
+			productReference = C11F07012FFB401000137E68 /* ChatPhotoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -448,6 +493,10 @@
 						CreatedOnToolsVersion = 26.6;
 					};
 					A1TEST022FFB401000137E68 = {
+						CreatedOnToolsVersion = 26.6;
+						TestTargetID = 85EA7EF12FFB252D00137E68;
+					};
+					C11F07022FFB401000137E68 = {
 						CreatedOnToolsVersion = 26.6;
 						TestTargetID = 85EA7EF12FFB252D00137E68;
 					};
@@ -472,6 +521,7 @@
 			targets = (
 				85EA7EF12FFB252D00137E68 /* HikingApp */,
 				A1TEST022FFB401000137E68 /* HikingAppTests */,
+				C11F07022FFB401000137E68 /* ChatPhotoUITests */,
 				162C23F356AD6852D2190000 /* HikingLiveWidget */,
 			);
 		};
@@ -493,6 +543,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A1TEST052FFB401000137E68 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11F07052FFB401000137E68 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -523,6 +580,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C11F07032FFB401000137E68 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -536,6 +600,11 @@
 			isa = PBXTargetDependency;
 			target = 85EA7EF12FFB252D00137E68 /* HikingApp */;
 			targetProxy = A1TEST082FFB401000137E68 /* PBXContainerItemProxy */;
+		};
+		C11F07072FFB401000137E68 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 85EA7EF12FFB252D00137E68 /* HikingApp */;
+			targetProxy = C11F07082FFB401000137E68 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -872,6 +941,46 @@
 			};
 			name = Release;
 		};
+		C11F07092FFB401000137E68 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4AN6PV98G7;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua.chatphototests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HikingApp;
+			};
+			name = Debug;
+		};
+		C11F070A2FFB401000137E68 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4AN6PV98G7;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua.chatphototests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = HikingApp;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -907,6 +1016,15 @@
 			buildConfigurations = (
 				A1TEST092FFB401000137E68 /* Debug */,
 				A1TEST0A2FFB401000137E68 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C11F070B2FFB401000137E68 /* Build configuration list for PBXNativeTarget "ChatPhotoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C11F07092FFB401000137E68 /* Debug */,
+				C11F070A2FFB401000137E68 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -6,6 +6,7 @@ struct UnifiedFilePreview: View {
     typealias Thumbnail = @MainActor (Int) async -> UIImage?
     private let thumbnail: Thumbnail?
     private let placeholder: Thumbnail?
+    private let initialFrame: (page: Int, image: UIImage)?
     private let style: ImagePreviewStyle
     private let load: Loader
     private let onClose: (() -> Void)?
@@ -29,12 +30,13 @@ struct UnifiedFilePreview: View {
 
     init(count: Int, startIndex: Int = 0, style: ImagePreviewStyle = AppEnvironment.imagePreviewStyle,
          onSelection: ((Int) -> Void)? = nil,
-         thumbnail: Thumbnail? = nil, placeholder: Thumbnail? = nil, onClose: (() -> Void)? = nil, load: @escaping Loader) {
+         initialImage: UIImage? = nil, thumbnail: Thumbnail? = nil, placeholder: Thumbnail? = nil, onClose: (() -> Void)? = nil, load: @escaping Loader) {
         _items = State(initialValue: Array(repeating: nil, count: count))
         _index = State(initialValue: min(max(0, startIndex), max(0, count - 1)))
         self.style = style
         self.thumbnail = thumbnail
         self.placeholder = placeholder
+        initialFrame = initialImage.map { (startIndex, $0) }
         self.onSelection = onSelection
         self.onClose = onClose
         self.load = load
@@ -45,7 +47,7 @@ struct UnifiedFilePreview: View {
             if style == .secondCamera && !items.isEmpty {
                 SecondCameraPublicMediaPreview(
                     items: items, index: Binding(get: { index }, set: select),
-                    thumbnail: thumbnail, placeholder: placeholder, failed: failedIndex == index,
+                    initialFrame: initialFrame, thumbnail: thumbnail, placeholder: placeholder, failed: failedIndex == index,
                     retry: { retry += 1 }, close: close
                 )
             } else {

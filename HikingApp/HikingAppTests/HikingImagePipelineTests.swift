@@ -336,9 +336,7 @@ extension HikingImagePipelineTests {
         for _ in 0..<10 {
             let tile = ChatImage(attachment: image, hiddenInitially: false, message: item, tile: 80)
                 .environment(runtime).frame(width: 80, height: 80)
-            let renderer = ImageRenderer(content: tile)
-            renderer.scale = 1
-            let frame = try XCTUnwrap(renderer.cgImage)
+            let frame = try chatFirstFrame(tile, side: 80)
             let center = try XCTUnwrap(frame.cropping(to: CGRect(x: 40, y: 40, width: 1, height: 1)))
             var rgba = [UInt8](repeating: 0, count: 4)
             try rgba.withUnsafeMutableBytes { buffer in

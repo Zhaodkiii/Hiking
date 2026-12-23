@@ -1737,9 +1737,7 @@ extension ChatStoreTests {
             let attachment = try XCTUnwrap(message.media)
             let view = ChatImage(attachment:attachment,hiddenInitially:false,message:message,tile:100)
                 .environment(runtime).frame(width:100,height:100)
-            let renderer = ImageRenderer(content:view)
-            renderer.scale = 1
-            let frame = try XCTUnwrap(renderer.cgImage)
+            let frame = try chatFirstFrame(view, side: 100)
             let pixel = try XCTUnwrap(frame.cropping(to:CGRect(x:50,y:50,width:1,height:1)))
             var colors = [UInt8](repeating:0,count:4)
             try colors.withUnsafeMutableBytes { buffer in

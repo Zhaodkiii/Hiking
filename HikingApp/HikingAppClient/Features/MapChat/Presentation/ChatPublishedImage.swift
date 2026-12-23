@@ -25,14 +25,16 @@ enum ChatPublishedImage {
         return true
     }
 
-    static func load(_ variant: String, id: String, runtime: ChatRuntime, reveal: Bool = false) async throws -> Data {
+    static func load(_ variant: String, id: String, runtime: ChatRuntime, reveal: Bool = false,
+                     checkedLocal: Bool = false) async throws -> Data {
         let epoch = runtime.generation
         guard let active = runtime.activeRoom, ["thumb", "display", "high"].contains(variant) else { throw ChatFailure.stale }
         let room = active.id
         let version = attachmentVersion(id: id, runtime: runtime)
         let key = [room, String(active.visibilityRevision), variant, id, String(version ?? -1), reveal ? "explicit" : "normal"].joined(separator: "/")
         let data = try await runtime.mediaData(key: key) {
-            try await download(variant, id: id, runtime: runtime, room: room, epoch: epoch, reveal: reveal)
+            try await download(variant, id: id, runtime: runtime, room: room, epoch: epoch, reveal: reveal,
+                               checkedLocal: checkedLocal)
         }
         try Task.checkCancellation()
         guard epoch == runtime.generation, room == runtime.activeRoom?.id,
@@ -41,16 +43,17 @@ enum ChatPublishedImage {
         return data
     }
 
-    private static func download(_ variant: String, id: String, runtime: ChatRuntime, room: String, epoch: UUID, reveal: Bool) async throws -> Data {
+    private static func download(_ variant: String, id: String, runtime: ChatRuntime, room: String, epoch: UUID, reveal: Bool,
+                                 checkedLocal: Bool) async throws -> Data {
         guard let active = runtime.activeRoom, active.id == room else { throw ChatFailure.stale }
         let message = runtime.messages.first { $0.roomId == room && $0.attachments?.contains(where: { $0.id == id }) == true }
         let version = message?.attachments?.first(where: { $0.id == id })?.version
         let cacheable = !reveal && message != nil && (runtime.activeRoom?.peer?.foldMedia != true || message?.mine == true)
-        if cacheable, let hit = try? await runtime.store().media(id, variant: variant, room: room, version: version) {
+        if !checkedLocal, cacheable, let hit = try? await runtime.store().media(id, variant: variant, room: room, version: version) {
             if (try? await HikingImageDecoder.shared.validate(hit)) != nil { return hit }
             try Task.checkCancellation()
         }
-        if !reveal, HikingCacheConfiguration.uploadReuseEnabled,
+        if !checkedLocal, !reveal, HikingCacheConfiguration.uploadReuseEnabled,
            message == nil || message?.mine == true,
            let projected = try? await runtime.store().senderRendition(id: id, room: active, variant: variant) {
             try Task.checkCancellation()
@@ -97,7 +100,12 @@ enum ChatPublishedImage {
             let control = response.http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
             if cacheable, !control.contains("no-store"), !control.contains("no-cache"),
                let message, runtime.messages.contains(where: { $0.id == message.id && $0.attachments?.contains(where: { $0.id == id }) == true }) {
-                try? await runtime.store().saveMedia(bytes, link: link, room: room, messageID: message.id)
+                do {
+                    try await runtime.store().saveMedia(bytes, link: link, room: room, messageID: message.id,
+                                                        expected: active, messageVersion: message.version)
+                } catch is CancellationError { throw CancellationError() }
+                catch ChatFailure.stale { throw ChatFailure.stale }
+                catch { performance.emitEvent("media_cache_write_failed") }
             }
             return bytes
         }
@@ -142,6 +150,7 @@ struct ChatImage: View {
     @State private var shownID: String?
     @Namespace private var photoTransition
     @State private var preview: ChatPreviewSelection?
+    @State private var intent: ChatPreviewSelection?
     @State private var failed = false
     @State private var image: UIImage?
     @State private var attempt = 0
@@ -161,23 +170,24 @@ struct ChatImage: View {
                 else if compact {
                     thumbnail.frame(width: 76, height: 56)
                 } else {
-                    let ratio = CGFloat(max(1, attachment.width)) / CGFloat(max(1, attachment.height))
-                    thumbnail
-                        .aspectRatio(max(0.72, min(2.4, ratio)), contentMode: .fit)
-                        .containerRelativeFrame(.horizontal) { width, _ in min(310, width * 0.62) }
+                    let size = ChatPhotoLayout.size(width: CGFloat(attachment.width), height: CGFloat(attachment.height))
+                    thumbnail.frame(width: size.width, height: size.height)
                 }
             }
-            .clipShape(.rect(cornerRadius: compact ? 9 : 12))
-            .contentShape(.rect(cornerRadius: compact ? 9 : 12))
+            .clipShape(.rect(cornerRadius: 7))
+            .contentShape(.rect(cornerRadius: 7))
             .matchedTransitionSource(id: attachment.id, in: photoTransition)
             .task(id: "\(displayScope)-\(attempt)") {
                 let scope = displayScope
-                if !hiddenInitially, !compact, let message, message.publishSeq != "0" {
-                    runtime.thumbnails.prefetch.schedule(after: message, runtime: runtime)
-                }
                 guard image == nil || shownID != scope else { return }
-                image = nil
                 failed = false
+                if let hit = instantImage {
+                    shownID = scope
+                    image = hit
+                    clearSenderPreview()
+                    return
+                }
+                image = nil
                 if let message, message.publishSeq == "0" {
                     // Never send a provisional media ID to the thumbnail endpoint.
                     guard message.mine, let client = message.clientMessageId, runtime.pending[client] != nil,
@@ -204,12 +214,18 @@ struct ChatImage: View {
                     guard scope == displayScope else { return }
                     image = thumbnail
                     shownID = scope
-                    if let message, message.mine, let client = message.clientMessageId {
-                        runtime.imagePreviews[attachment.localPreviewKey(client)] = nil
-                    }
+                    clearSenderPreview()
                 }
                 catch { if !Task.isCancelled, scope == displayScope { failed = true } }
             }
+            .task(id: intent?.id) {
+                guard let pending = intent else { return }
+                let local = try? await runtime.localViewerImage(pending.attachment)
+                guard !Task.isCancelled, intent?.id == pending.id else { return }
+                intent = nil
+                present(pending, prepared: local)
+            }
+            .onDisappear { intent = nil }
             .imagePreviewPresentation(item: $preview, sourceID: \.attachment.id, in: photoTransition,
                                       onDismiss: { session?.viewingImage = false }) { selection in
                 ChatPhotoPreview(selection: selection)
@@ -217,50 +233,61 @@ struct ChatImage: View {
         }
     }
 
+    private func clearSenderPreview() {
+        if let message, message.mine, let client = message.clientMessageId,
+           runtime.imagePreviews[attachment.localPreviewKey(client)] != nil {
+            runtime.imagePreviews[attachment.localPreviewKey(client)] = nil
+        }
+    }
+
+    private func open(_ frame: UIImage, scope: String) {
+        guard scope == displayScope, let room = runtime.activeRoom, preview == nil, intent == nil,
+              session?.viewingImage != true else { return }
+        let selection = ChatPreviewSelection(
+            attachment: attachment, message: message, room: room.id,
+            visibility: room.visibilityRevision, archive: runtime.archiveRevision,
+            generation: runtime.generation, thumbnail: frame,
+            mediaRevision: runtime.thumbnailRevision(for: attachment)
+        )
+        guard selection.isValid(in: runtime) else { return }
+        if message == nil { present(selection, prepared: nil) }
+        else if let ready = runtime.cachedViewerImage(attachment) { present(selection, prepared: ready) }
+        else { intent = selection }
+    }
+
+    private func present(_ request: ChatPreviewSelection, prepared: UIImage?) {
+        guard request.attachment == attachment, request.isValid(in: runtime),
+              session?.viewingImage != true, preview == nil else { return }
+        var selection = request
+        selection.prepared = prepared
+        if let message { capturePosition?(message.liveKey) }
+        session?.viewingImage = true
+        preview = selection
+    }
+
     private var thumbnail: some View {
-        ChatConversationPalette.canvas.overlay {
-            if let image = shownID == displayScope ? image : instantImage {
-                Button {
-                    guard (shownID == displayScope || instantImage != nil), let room = runtime.activeRoom else { return }
-                    let selection = ChatPreviewSelection(
-                        attachment: attachment, message: message, room: room.id,
-                        visibility: room.visibilityRevision, archive: runtime.archiveRevision,
-                        generation: runtime.generation, thumbnail: image
-                    )
-                    guard selection.isValid(in: runtime) else {
-                        self.image = nil
-                        failed = true
-                        return
-                    }
-                    if let message { capturePosition?(message.liveKey) }
-                    session?.viewingImage = true
-                    preview = selection
-                } label: {
-                    Color.clear.overlay {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    }.clipped().contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("查看图片")
-                .accessibilityIdentifier("chat.thumbnail")
+        let scope = displayScope
+        let current = (shownID == scope ? image : nil) ?? instantImage
+        return Color(uiColor: .tertiarySystemFill).overlay {
+            if let current {
+                ChatTimelinePhoto(image: current, identity: scope) { open(current, scope: scope) }
             } else if !failed, let message, message.mine, runtime.activeRoom?.id == message.roomId,
                       let client = message.clientMessageId,
                       message.publishSeq == "0" || attachment.senderPreview != nil,
                       let pending = runtime.imagePreviews[attachment.localPreviewKey(client)] {
-                Image(uiImage: pending).resizable().scaledToFill().clipped().accessibilityLabel("图片")
-                    .accessibilityIdentifier("chat.senderPreview")
+                ChatTimelinePhoto(image: pending, identity: scope)
             } else if failed {
                 Button { attempt += 1 } label: {
                     Text("图片加载失败，重试").font(.caption).multilineTextAlignment(.center)
                         .frame(minHeight: 44)
                 }.foregroundStyle(ChatConversationPalette.ink)
             } else {
-                Color.clear.overlay {
-                    if spinnerScope == displayScope { ProgressView().tint(ChatConversationPalette.ink) }
-                }.task(id: displayScope) {
-                    let scope = displayScope
+                Group {
+                    if spinnerScope == scope { ProgressView().tint(ChatConversationPalette.ink) }
+                    else { Image(systemName: "photo").foregroundStyle(.tertiary) }
+                }.task(id: scope) {
                     spinnerScope = nil
-                    try? await Task.sleep(for: .milliseconds(160))
+                    try? await Task.sleep(for: .milliseconds(350))
                     if !Task.isCancelled, scope == displayScope { spinnerScope = scope }
                 }
             }
@@ -278,9 +305,12 @@ struct ChatPreviewSelection: Identifiable {
     let archive: Int
     let generation: UUID
     let thumbnail: UIImage
+    var mediaRevision: Int? = nil
+    var prepared: UIImage? = nil
 
     func isValid(in runtime: ChatRuntime) -> Bool {
-        guard let active = runtime.activeRoom else { return false }
+        guard let active = runtime.activeRoom, active.capabilities.contains("read") else { return false }
+        if let mediaRevision, mediaRevision != runtime.thumbnailRevision(for: attachment) { return false }
         return isValid(roomID: active.id, revision: active.visibilityRevision, epoch: runtime.generation,
                        archiveRevision: runtime.archiveRevision, messages: runtime.messages)
     }
@@ -289,8 +319,10 @@ struct ChatPreviewSelection: Identifiable {
         guard generation == epoch, roomID == room, revision == visibility else { return false }
         guard let message else { return archive == archiveRevision }
         return message.roomId == room && messages.contains {
-            $0.roomId == room && $0.id == message.id && $0.attachments?.contains(where: { $0.id == attachment.id && $0.version == attachment.version && $0.visibility != "folded" }) == true &&
-                $0.kind != "withdrawn" && $0.kind != "revoked"
+            $0.roomId == room && $0.id == message.id && $0.attachments == message.attachments &&
+                $0.attachments?.contains(where: {
+                    $0.id == attachment.id && $0.version == attachment.version && $0.visibility != "folded"
+                }) == true && $0.kind != "withdrawn" && $0.kind != "revoked"
         }
     }
 }
@@ -317,29 +349,7 @@ struct ChatPhotoPreview: View {
             } else {
                 let images = message?.attachments ?? [selection.attachment]
                 let index = images.firstIndex(of: selection.attachment) ?? 0
-                UnifiedFilePreview(count: images.count, startIndex: index,
-                                   placeholder: { page in
-                    guard valid, images.indices.contains(page) else { return nil }
-                    if page == index { return selection.thumbnail }
-                    return runtime.cachedThumbnail(images[page], pixels: 640)
-                }) { page, files in
-                    do {
-                        guard valid else { throw CancellationError() }
-                        guard images.indices.contains(page) else { throw ChatFailure.stale }
-                        let photo = images[page]
-                        let variant = photo.quality == "high" && photo.availableVariants?.contains("high") == true ? "high" : "display"
-                        let bytes = try await ChatPublishedImage.load(variant, id: photo.id, runtime: runtime)
-                        try Task.checkCancellation()
-                        guard valid else { throw CancellationError() }
-                        return try await files.image(data: bytes, title: message?.mine == true ? "我" : message?.author?.name ?? "图片")
-                    } catch ChatFailure.permission {
-                        unavailable = true
-                        throw ChatFailure.permission
-                    } catch DestinationAPIError.http(let status, _) where [401, 403, 404, 410].contains(status) {
-                        unavailable = true
-                        throw ChatFailure.permission
-                    }
-                }
+                ChatPhotoGallery(selection: selection, images: images, start: index, unavailable: $unavailable)
                 if let caption = message?.body { Text(caption).lineLimit(4).padding() }
             }
         }
@@ -385,6 +395,73 @@ private struct ChatFoldedPreview: View {
                 image = resolved
                 failed = resolved == nil
             } catch { failed = true }
+        }
+    }
+}
+
+/// Chat already owns authorized, decoded pixels. Hand them straight to the same zoom
+/// viewport as file previews; never export another plaintext file or decode it twice.
+private struct ChatPhotoGallery: View {
+    let selection: ChatPreviewSelection
+    let images: [ChatAttachment]
+    let start: Int
+    @Binding var unavailable: Bool
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: Int?
+    @State private var loaded: (page: Int, image: UIImage)?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    private var page: Int { current ?? start }
+
+    private func ready(_ index: Int) -> UIImage? {
+        if loaded?.page == index { return loaded?.image }
+        if index == start, let prepared = selection.prepared { return prepared }
+        return selection.message == nil ? nil : runtime.cachedViewerImage(images[index])
+    }
+
+    private func thumbnail(_ index: Int) -> UIImage? {
+        if index == start { return selection.thumbnail }
+        return runtime.cachedThumbnail(images[index], pixels: 640)
+    }
+
+    var body: some View {
+        SecondCameraPublicMediaPreview(
+            items: Array(repeating: nil, count: images.count),
+            index: Binding(get: { page }, set: { current = $0 }),
+            initialFrame: (start, selection.thumbnail), resolvedImage: ready,
+            thumbnail: { thumbnail($0) }, placeholder: { thumbnail($0) },
+            failed: failed, retry: { attempt += 1 }, close: { dismiss() }
+        )
+        .task(id: [page, attempt]) {
+            let target = page
+            failed = false
+            guard selection.isValid(in: runtime), images.indices.contains(target) else { return }
+            if let ready = ready(target) {
+                loaded = (target, ready)
+                return
+            }
+            let photo = images[target]
+            do {
+                let frame: UIImage
+                if selection.message != nil {
+                    frame = try await runtime.viewerImage(photo)
+                } else {
+                    let bytes = try await ChatPublishedImage.load(photo.galleryVariant, id: photo.id, runtime: runtime)
+                    guard let decoded = await HikingImageDecoder.shared.image(bytes, pixels: 4096) else { throw ChatFailure.image }
+                    frame = decoded
+                }
+                guard !Task.isCancelled, page == target, selection.isValid(in: runtime) else { return }
+                loaded = (target, frame)
+            } catch {
+                guard !Task.isCancelled, page == target else { return }
+                switch error {
+                case ChatFailure.permission, ChatFailure.stale: unavailable = true
+                case DestinationAPIError.http(let code, _) where [401, 403, 404, 410].contains(code): unavailable = true
+                default: failed = true
+                }
+            }
         }
     }
 }

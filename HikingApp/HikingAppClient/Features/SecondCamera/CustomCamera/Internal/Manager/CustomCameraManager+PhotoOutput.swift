@@ -26,6 +26,11 @@ import CoreImage
 
 // MARK: Setup
 extension CustomCameraManagerPhotoOutput {
+    func bindChatOutput(_ output: AVCapturePhotoOutput, parent: CustomCameraManager) {
+        self.output = output
+        self.parent = parent
+    }
+
     func setup(parent: CustomCameraManager) throws(CustomCameraError) {
         self.parent = parent
         try self.parent.captureSession.add(output: output)

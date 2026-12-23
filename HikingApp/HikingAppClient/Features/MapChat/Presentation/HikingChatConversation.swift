@@ -533,7 +533,7 @@ struct ChatPreviewCapture {
     }
 }
 
-private struct ChatTimelineView<Bottom: View>: View {
+struct ChatTimelineView<Bottom: View>: View {
     let room: ChatRoom
     let firstUnread: String?
     let focus: String?
@@ -611,7 +611,7 @@ private struct ChatTimelineView<Bottom: View>: View {
         ChatSurface(room: room, messages: runtime.transcript, pending: runtime.pending,
                     firstUnread: firstUnread, highlighted: highlighted, header: earlierTitle,
                     jump: jump, initial: start, target: target, previewing: session.viewingImage,
-                    viewport: viewport, configuration: cell,
+                    runtime: runtime, viewport: viewport, configuration: cell,
                     bottom: AnyView(bottom()
                         .environment(runtime)
                         .environment(\.destinationAPI, runtime.destinationAPI)

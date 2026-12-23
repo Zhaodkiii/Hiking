@@ -16,7 +16,7 @@ import AVKit
 import Combine
 
 extension AVCaptureDeviceInput: CaptureDeviceInput {
-    static func get(mediaType: AVMediaType, position: AVCaptureDevice.Position?) -> Self? {
+    nonisolated static func get(mediaType: AVMediaType, position: AVCaptureDevice.Position?) -> Self? {
         let device = { switch mediaType {
             case .audio: AVCaptureDevice.default(for: .audio)
             case .video where position == .front:
@@ -30,7 +30,7 @@ extension AVCaptureDeviceInput: CaptureDeviceInput {
         return deviceInput
     }
 
-    private static func preferredBackCamera() -> AVCaptureDevice? {
+    private nonisolated static func preferredBackCamera() -> AVCaptureDevice? {
         AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
         ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
         ?? AVCaptureDevice.default(.builtInDualCamera, for: .video, position: .back)

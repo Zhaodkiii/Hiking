@@ -3,6 +3,25 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class HomeLiveMapTests: XCTestCase {
+    @MainActor func testPreviewWaitsForAnotherActivePersonAndHonorsManualMode() {
+        let now = Date()
+        func person(mine: Bool = false, expiresIn: TimeInterval = 30) -> LivePerson {
+            LivePerson(id: "p", author: .init(id: "p", name: "访客"), area: "附近",
+                       coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                       sampledAt: now, expiresAt: now.addingTimeInterval(expiresIn), isMine: mine)
+        }
+        let preview = HomePlaceMode.preview
+        XCTAssertTrue(preview.showsRoutes)
+        XCTAssertFalse(preview.shouldEnterLive(people: [], now: now))
+        XCTAssertFalse(preview.shouldEnterLive(people: [person(mine: true), person(expiresIn: 0)], now: now))
+        let later = now.addingTimeInterval(10)
+        XCTAssertTrue(preview.shouldEnterLive(people: [person()], now: later))
+        XCTAssertFalse(HomePlaceMode.live.showsRoutes)
+        XCTAssertFalse(HomePlaceMode.live.shouldEnterLive(people: [person()], now: later))
+        XCTAssertTrue(HomePlaceMode.routes.showsRoutes)
+        XCTAssertFalse(HomePlaceMode.routes.shouldEnterLive(people: [person()], now: later))
+    }
+
     @MainActor func testOnePagePerSwipeAndShortMotionStaysPut() {
         let middle = LiveCardPaging(current: 2, last: 4, stride: 350)
         XCTAssertEqual(middle.landingPage(708), 2)

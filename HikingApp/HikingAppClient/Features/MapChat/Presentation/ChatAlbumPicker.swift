@@ -72,6 +72,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
     let actions = UIStackView()
     let recipient = UIButton(type: .system)
     let camera = ChatCameraTileView()
+    private var albumVisible = false
     let cameraHint = UIImageView()
     lazy var merge = UIButton.albumButton("") { [weak self] in
         self?.session.grouped.toggle()
@@ -221,12 +222,14 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        albumVisible = true
         restoreSelectionIfNeeded()
         updateCamera()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        albumVisible = false
         camera.setActive(false)
     }
 
@@ -442,7 +445,11 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         cameraHint.image = UIImage(systemName: appending ? "arrow.uturn.backward.circle" : "camera", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30))
         cameraHint.isHidden = available && camera.hasLiveImage
         camera.isHidden = appending
-        camera.setActive(available && !stopped && session.limit > 0 && camera.window != nil && presentedViewController == nil && UIApplication.shared.applicationState == .active && grid.indexPathsForVisibleItems.contains(IndexPath(item: 0, section: 0)))
+        // A deferred willDisplay or PhotoKit refresh can arrive after viewWillDisappear.
+        camera.setActive(available && albumVisible && !stopped && view.isUserInteractionEnabled &&
+            session.limit > 0 && camera.window != nil && presentedViewController == nil &&
+            UIApplication.shared.applicationState == .active &&
+            grid.indexPathsForVisibleItems.contains(IndexPath(item: 0, section: 0)))
     }
 
     private func buildCategories() {

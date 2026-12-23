@@ -166,12 +166,11 @@ final class CustomCameraHostViewController: UIHostingController<AnyView> {
         CustomCameraFileStore.removeExpiredTemporaryFiles()
 
         self.chatSession = chatSession
-        let manager = CustomCameraManager(captureSession: AVCaptureSession(), captureDeviceInputType: AVCaptureDeviceInput.self)
-        chatSession?.manager = manager
-        manager.attributes.multiCaptureStore.chatSession = chatSession
+        let manager = chatSession.map { CustomCameraManager(chatSession: $0) }
+            ?? CustomCameraManager(captureSession: AVCaptureSession(), captureDeviceInputType: AVCaptureDeviceInput.self)
         let cameraView = CustomCameraView(manager: manager)
             .setCameraOutputType(.photo)
-            .setCameraPosition(manager.backCameraInput == nil ? .front : .back)
+            .setCameraPosition(chatSession == nil && manager.backCameraInput == nil ? .front : .back)
             .setAudioAvailability(chatSession == nil)
             .setResolution(.hd1920x1080)
             .setFrameRate(30)

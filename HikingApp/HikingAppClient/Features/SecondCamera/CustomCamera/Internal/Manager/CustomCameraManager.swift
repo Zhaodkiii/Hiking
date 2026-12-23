@@ -54,9 +54,16 @@ final class CustomCameraManager: NSObject, ObservableObject {
     private var isResumingSession = false
     private var chatPaused = false
     private var chatGeneration = 0
-    nonisolated private static let chatQueue = DispatchQueue(label: "hiking.camera.chat", qos: .userInitiated)
 
     // MARK: Initializer
+    /// Chat defers device discovery until the tile has relinquished the camera.
+    init(chatSession: ChatCameraSession) {
+        captureSession = AVCaptureSession()
+        super.init()
+        chatSession.manager = self
+        attributes.multiCaptureStore.chatSession = chatSession
+    }
+
     init<CS: CaptureSession, CDI: CaptureDeviceInput>(captureSession: CS, captureDeviceInputType: CDI.Type) {
         self.captureSession = captureSession
         self.frontCameraInput = CDI.get(mediaType: .video, position: .front)
@@ -143,12 +150,29 @@ extension CustomCameraManager {
         attributes.error = nil
 
         try await permissionsManager.requestAccess(parent: self)
-        guard generation == chatGeneration else { return }
-
-        setupCameraLayer()
-        try setupDeviceInputs()
-        try setupDeviceOutput()
-        try setupFrameRecorder()
+        if let chat = attributes.multiCaptureStore.chatSession {
+            guard chat.active, !chat.isPicking, generation == chatGeneration else { return }
+            await ChatTileCapture.shared.prepareForFullScreen()
+            guard chat.active, !chat.isPicking, !isAppBackgrounding, generation == chatGeneration else { return }
+            let graph = await ChatPhotoCapture.prepare(preset: attributes.resolution,
+                                                       preferFront: attributes.cameraPosition == .front)
+            guard chat.active, !chat.isPicking, !isAppBackgrounding, generation == chatGeneration else { return }
+            guard let graph else { throw .cannotSetupOutput }
+            captureSession = graph.session
+            frontCameraInput = graph.front
+            backCameraInput = graph.back
+            attributes.cameraPosition = graph.position == .front ? .front : .back
+            photoOutput.bindChatOutput(graph.photo, parent: self)
+            graph.video.setSampleBufferDelegate(cameraMetalView, queue: .main)
+            cameraLayer.videoGravity = .resizeAspectFill
+            updatePreviewLayout()
+        } else {
+            guard generation == chatGeneration else { return }
+            setupCameraLayer()
+            try setupDeviceInputs()
+            try setupDeviceOutput()
+            try setupFrameRecorder()
+        }
         notificationCenterManager.setup(parent: self)
         motionManager.setup(parent: self)
         try cameraMetalView.setup(parent: self)
@@ -171,7 +195,11 @@ private extension CustomCameraManager {
         cameraGridView.alpha = attributes.isGridVisible ? 1 : 0
         cameraGridView.addToParent(cameraView)
 
-        cameraLayer.session = captureSession as? AVCaptureSession
+        // The chat camera renders via CameraMetalView. Binding its hidden preview
+        // layer would synchronously rebuild the capture graph during UI teardown.
+        if attributes.multiCaptureStore.chatSession == nil {
+            cameraLayer.session = captureSession as? AVCaptureSession
+        }
         cameraLayer.videoGravity = .resizeAspectFill
         cameraLayer.isHidden = true
         cameraView.layer.addSublayer(cameraLayer)
@@ -188,7 +216,6 @@ private extension CustomCameraManager {
 
     func setupCameraLayer() {
         captureSession.sessionPreset = attributes.resolution
-
         cameraLayer.session = captureSession as? AVCaptureSession
         cameraLayer.videoGravity = .resizeAspectFill
         cameraLayer.isHidden = true
@@ -283,22 +310,15 @@ private extension CustomCameraManager {
         return audioInput
     }
     func startCaptureSession() async throws {
-        let captureSession = captureSession
-
-        let queue = attributes.multiCaptureStore.chatSession != nil ? Self.chatQueue : DispatchQueue.global(qos: .userInitiated)
+        guard let session = captureSession as? AVCaptureSession else {
+            // Test doubles are main-actor isolated.
+            captureSession.startRunning()
+            return
+        }
+        let queue = attributes.multiCaptureStore.chatSession != nil ? ChatTileCapture.queue : DispatchQueue.global(qos: .userInitiated)
         await withCheckedContinuation { continuation in
             queue.async {
-                SparkLogger.log(
-                    level: .info,
-                    module: .camera,
-                    message: "CustomCameraManager: AVCaptureSession.startRunning 开始 backgroundThread=\(!Thread.isMainThread)"
-                )
-                captureSession.startRunning()
-                SparkLogger.log(
-                    level: .info,
-                    module: .camera,
-                    message: "CustomCameraManager: AVCaptureSession.startRunning 完成 isRunning=\(captureSession.isRunning)"
-                )
+                session.startRunning()
                 continuation.resume()
             }
         }
@@ -348,7 +368,7 @@ extension CustomCameraManager {
         attributes.multiCaptureStore.clear()
         attributes.capturedMedia = nil
         notificationCenterManager.reset()
-        captureSession = captureSession.stopRunningAndReturnNewInstance()
+        retireCaptureSession()
         motionManager.reset()
         videoOutput.reset()
     }
@@ -375,6 +395,7 @@ extension CustomCameraManager {
         guard attributes.sessionState != .backgrounded else { return }
 
         isAppBackgrounding = true
+        pauseChatPreview()
         attributes.sessionState = .backgrounded
         attributes.isSessionReady = false
         videoOutput.reset()
@@ -410,6 +431,13 @@ extension CustomCameraManager {
         isAppBackgrounding = false
         attributes.sessionState = .resuming
         attributes.isSessionReady = false
+
+        // isRunning may still be true while the queued background stop is pending.
+        // Enqueue a matching restart instead of publishing a false ready state.
+        if chatPaused, photoOutput.parent != nil {
+            resumeChatPreview()
+            return
+        }
 
         SparkLogger.log(
             level: .info,
@@ -458,7 +486,7 @@ extension CustomCameraManager {
         attributes.sessionState = .idle
         attributes.isSessionReady = false
         notificationCenterManager.reset()
-        captureSession = captureSession.stopRunningAndReturnNewInstance()
+        retireCaptureSession()
         motionManager.reset()
         videoOutput.reset()
 
@@ -928,35 +956,13 @@ extension CustomCameraManager {
 
 // MARK: - Chat preview handoff
 extension CustomCameraManager {
-    /// The embedded tile only needs the existing preview layer and video input.
-    func configureChatTile(in view: UIView) -> Bool {
-        attributes.isAudioSourceAvailable = false
-        if backCameraInput == nil { attributes.cameraPosition = .front }
-        guard let session = captureSession as? AVCaptureSession,
-              let input = getCameraInput() as? AVCaptureDeviceInput,
-              session.canAddInput(input) else { return false }
-        session.addInput(input)
-        cameraLayer.session = session
-        cameraLayer.videoGravity = .resizeAspectFill
-        cameraLayer.frame = view.bounds
-        view.layer.addSublayer(cameraLayer)
-        Self.chatQueue.async { session.startRunning() }
-        return true
-    }
-
-    func stopChatTile() {
-        cameraLayer.removeFromSuperlayer()
-        guard let session = captureSession as? AVCaptureSession else { return }
-        Self.chatQueue.async { session.stopRunning() }
-    }
-
     func pauseChatPreview() {
         guard attributes.multiCaptureStore.chatSession != nil, !chatPaused else { return }
         chatPaused = true
         chatGeneration += 1
         attributes.isSessionReady = false
         guard let session = captureSession as? AVCaptureSession else { return }
-        Self.chatQueue.async { session.stopRunning() }
+        ChatTileCapture.queue.async { session.stopRunning() }
     }
 
     func resumeChatPreview() {
@@ -968,10 +974,29 @@ extension CustomCameraManager {
         startSession()
     }
 
+    /// Move a retired chat session off the UI path even on a runtime error.
+    /// Subsequent starts on the same queue can only run after this stop completes.
+    private func retireCaptureSession() {
+        guard attributes.multiCaptureStore.chatSession != nil, let session = captureSession as? AVCaptureSession else {
+            captureSession = captureSession.stopRunningAndReturnNewInstance()
+            return
+        }
+        chatGeneration += 1
+        chatPaused = false
+        attributes.isSessionReady = false
+        captureSession = AVCaptureSession()
+        ChatTileCapture.queue.async {
+            for case let video as AVCaptureVideoDataOutput in session.outputs {
+                video.setSampleBufferDelegate(nil, queue: nil)
+            }
+            if session.isRunning { session.stopRunning() }
+        }
+    }
+
     func endChatCamera() {
         guard attributes.multiCaptureStore.chatSession != nil else { return }
-        pauseChatPreview()
         notificationCenterManager.reset()
+        retireCaptureSession()
         motionManager.reset()
         attributes.multiCaptureStore.clear()
         attributes.capturedMedia = nil

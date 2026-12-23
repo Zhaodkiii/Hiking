@@ -21,6 +21,7 @@ struct ChatSurface: UIViewControllerRepresentable {
     let initial: ChatScrollRequest?
     let target: ChatScrollRequest?
     let previewing: Bool
+    let runtime: ChatRuntime
     let viewport: ChatTimelineViewport
     let configuration: (ChatMessage?, ChatMessage?) -> any UIContentConfiguration
     let bottom: AnyView
@@ -36,13 +37,18 @@ struct ChatSurface: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ controller: ChatSurfaceController, coordinator: ()) {
+        controller.stopPrefetch()
         controller.savePosition()
     }
 }
 
 /// The collection owns its content offset. A short transcript always starts
 /// at zero, even during self-sizing, keyboard transitions and receipt updates.
-private final class TranscriptCollection: UICollectionView {
+private final class TranscriptCollection: UICollectionView, ChatPhotoScrollState {
+    private var lastMotion: CFTimeInterval = 0
+    var suppressPhotoTap: Bool { CACurrentMediaTime() - lastMotion < 0.09 }
+    func recordMotion() { lastMotion = CACurrentMediaTime() }
+
     var followsTail = true
     var adjusting = false
     var geometryChanged: (() -> Void)?
@@ -96,6 +102,56 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
     private var applying = false
     private var sample: ChatTailPosition.Sample?
     private var lastBackTitle: String?
+    private let prefetch = ChatThumbnailPrefetch()
+    private var lastWindow: ClosedRange<Int>?
+    private var direction = -1
+    private var sampledY: CGFloat?
+    private var queued = false
+
+    func stopPrefetch() {
+        prefetch.cancel()
+        lastWindow = nil
+        sampledY = nil
+    }
+
+    private func requestPrefetch(force: Bool = false) {
+        guard !applying, model?.previewing == false else { return }
+        if force { lastWindow = nil }
+        guard !queued, force || abs((sampledY ?? .infinity) - list.contentOffset.y) >= 26 else { return }
+        queued = true
+        // A single sample after layout, even if self-sizing adjusted several cells.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            queued = false
+            guard let model, !model.previewing, list.window != nil else { return }
+            // Prepared cells may extend well beyond the viewport during a fast fling.
+            let visible = list.indexPathsForVisibleItems.compactMap { path -> Int? in
+                guard let frame = list.layoutAttributesForItem(at: path)?.frame,
+                      list.bounds.intersects(frame) else { return nil }
+                return source.itemIdentifier(for: path).flatMap { indices[$0] }
+            }
+            guard let first = visible.min(), let last = visible.max() else { return }
+            let window = first...last
+            let y = list.contentOffset.y
+            var next = direction
+            if let sampledY, abs(y - sampledY) >= 12 { next = y > sampledY ? 1 : -1 }
+            sampledY = y
+            guard window != lastWindow || next != direction else { return }
+            lastWindow = window
+            direction = next
+            prefetch.schedule(in: model.messages, visible: window, direction: direction, runtime: model.runtime)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        requestPrefetch(force: true)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        stopPrefetch()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -192,6 +248,8 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
             old?.highlighted != next.highlighted || old?.room.capabilities != next.room.capabilities ||
             old?.room.peer != next.room.peer || old?.room.state != next.room.state
         if changed { apply(next, previous: old) }
+        if next.previewing { stopPrefetch() }
+        else if changed || old?.previewing == true { requestPrefetch(force: true) }
         if sent { list.alignEnd() }
         if pendingTarget != nil { view.setNeedsLayout() }
     }
@@ -348,7 +406,11 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { measure() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView.isDragging || scrollView.isDecelerating { list.recordMotion() }
+        measure()
+        requestPrefetch()
+    }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         pendingTarget = nil
         model?.viewport.previewAnchor = nil
@@ -361,6 +423,8 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { detach(); return true }
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { finishScroll() }
     private func finishScroll() {
+        list.recordMotion()
+        requestPrefetch(force: true)
         tail.gesture(false)
         measure()
         savePosition()
