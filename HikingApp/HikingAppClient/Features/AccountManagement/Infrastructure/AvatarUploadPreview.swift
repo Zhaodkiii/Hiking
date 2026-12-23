@@ -5,9 +5,13 @@ import UIKit
 @MainActor @Observable
 final class AvatarUploadPreview {
     static let shared = AvatarUploadPreview()
-    nonisolated struct Scope: Equatable {
+    nonisolated struct Scope: Equatable, Sendable {
         let server: URL
         let owner: Int64
+        var folder: URL {
+            HikingFiles.account(owner).appending(path: "Avatar/\(HikingCacheKey.digest([server.absoluteString]))",
+                                                directoryHint: .isDirectory)
+        }
     }
     nonisolated struct Receipt: Decodable, Equatable {
         let uploadId: UUID
@@ -25,7 +29,6 @@ final class AvatarUploadPreview {
         let receipt: Receipt
         let variants: Set<String>
         let image: UIImage
-        let until: Date
     }
     private var pending: Pending?
     private var approved: Approved?
@@ -34,6 +37,7 @@ final class AvatarUploadPreview {
     private(set) var generation = UUID()
 
     func clear() {
+        if let scope { try? FileManager.default.removeItem(at: scope.folder) }
         generation = UUID()
         pending = nil
         approved = nil
@@ -60,7 +64,7 @@ final class AvatarUploadPreview {
     }
 
     func image(_ raw: String?, for owner: Scope) -> UIImage? {
-        guard let approved, approved.scope == owner, approved.until > Date(),
+        guard let approved, approved.scope == owner,
               let id = Self.identity(raw), approved.variants.contains(id) else { return nil }
         return approved.image
     }
@@ -80,23 +84,36 @@ final class AvatarUploadPreview {
               let expiry = current.expiresAt, expiry > Date(),
               let small = Self.identity(current.smallUrl), let large = Self.identity(current.largeUrl) else {
             approved = nil
+            try? FileManager.default.removeItem(at: owner.folder)
             return
         }
-        let until = min(expiry, Date().addingTimeInterval(180))
         let image: UIImage
         if let previous = approved, previous.scope == owner, previous.receipt == receipt {
             image = previous.image
         } else {
             approved = nil
-            guard let item = pending, item.scope == owner, item.uploadID == receipt.uploadId,
-                  item.data.count == receipt.byteCount,
-                  (try? await HikingImageDecoder.shared.validate(item.data, expectedDigest: receipt.sha256, mime: "image/jpeg")) != nil,
-                  let decoded = await HikingImageDecoder.shared.image(item.data, pixels: 512),
-                  !Task.isCancelled, stamp == generation, revision == next, until > Date(),
-                  pending?.uploadID == item.uploadID else { return }
+            let local = owner.folder.appending(path: "original.jpg")
+            let staged = pending.flatMap { $0.scope == owner && $0.uploadID == receipt.uploadId ? $0.data : nil }
+            let data: Data
+            if let staged { data = staged }
+            else {
+                guard let saved = try? await Task.detached(priority: .utility, operation: {
+                    try HikingFiles.read(local)
+                }).value else { return }
+                data = saved
+            }
+            guard data.count == receipt.byteCount,
+                  (try? await HikingImageDecoder.shared.validate(data, expectedDigest: receipt.sha256, mime: "image/jpeg")) != nil,
+                  let decoded = await HikingImageDecoder.shared.image(data, pixels: 512),
+                  !Task.isCancelled, stamp == generation, revision == next, expiry > Date() else { return }
+            if staged != nil {
+                guard pending?.uploadID == receipt.uploadId else { return }
+                try? HikingFiles.prepare(owner.folder)
+                try? HikingFiles.write(data, to: local)
+                pending = nil
+            }
             image = decoded
-            pending = nil
         }
-        approved = Approved(scope: owner, receipt: receipt, variants: [small, large], image: image, until: until)
+        approved = Approved(scope: owner, receipt: receipt, variants: [small, large], image: image)
     }
 }

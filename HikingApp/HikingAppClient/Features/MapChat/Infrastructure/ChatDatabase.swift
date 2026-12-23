@@ -16,9 +16,8 @@ nonisolated final class ChatDatabase {
     }
 
     static func root(server: URL, account: Int64) -> URL {
-        URL.applicationSupportDirectory.appending(path: "MapChat", directoryHint: .isDirectory)
+        HikingFiles.account(account).appending(path: "Chat", directoryHint: .isDirectory)
             .appending(path: fingerprint(Data(server.absoluteString.utf8)), directoryHint: .isDirectory)
-            .appending(path: String(account), directoryHint: .isDirectory)
     }
 
     private static func keyQuery(_ directory: URL) -> [String: Any] {
@@ -46,30 +45,22 @@ nonisolated final class ChatDatabase {
         self.directory = directory
         managesMedia = notificationSchema == nil
         files = directory ?? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        if var folder = directory {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                    attributes: [.protectionKey: FileProtectionType.complete])
-            var flags = URLResourceValues()
-            flags.isExcludedFromBackup = true
-            try folder.setResourceValues(flags)
+        if let folder = directory {
+            try HikingFiles.prepare(folder)
             key = try Self.loadKey(folder)
         } else {
             key = SymmetricKey(size: .bits256)
         }
-        for name in managesMedia ? ["Outbound", "Media"] : [] {
-            try FileManager.default.createDirectory(at: files.appending(path: name), withIntermediateDirectories: true,
-                                                     attributes: [.protectionKey: FileProtectionType.complete])
-        }
-        let filename = directory?.appending(path: notificationSchema == nil ? "chat-18l-v14.sqlite" : "notifications.sqlite").path ?? ":memory:"
+        let filename = directory?.appending(path: notificationSchema == nil ? "chat.sqlite" : "notifications.sqlite").path ?? ":memory:"
         guard sqlite3_open(filename, &handle) == SQLITE_OK else { throw ChatFailure.storage }
         try script("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA busy_timeout=1000;")
         if let notificationSchema { try script(notificationSchema); return }
         switch try rows("PRAGMA user_version").first?.first {
         case "0": try script(ChatSchema.initial)
-        case "14": break
+        case "15": break
         default: throw ChatFailure.storage
         }
-
+        try reclaim(all: true)
     }
 
     deinit {
@@ -149,24 +140,24 @@ nonisolated final class ChatDatabase {
 
     private func location(_ relative: String) throws -> URL {
         let parts = relative.components(separatedBy: "/")
-        guard parts.count == 2, ["Outbound", "Media"].contains(parts[0]),
-              UUID(uuidString: parts[1]) != nil else { throw ChatFailure.storage }
+        guard parts.count == 3, parts[0] == "Media", UUID(uuidString: parts[1]) != nil,
+              ["original.jpg", "thumb.jpg", "display.jpg", "high.jpg"].contains(parts[2]) else { throw ChatFailure.storage }
         return files.appending(path: relative)
     }
 
     /// Journal a unique name before touching disk. A crash before the owner commits leaves a recoverable orphan.
-    func stage(_ bytes: Data, outbound: Bool) throws -> String {
+    func stage(_ bytes: Data, variant: String = "original") throws -> String {
         guard let handle, sqlite3_get_autocommit(handle) != 0 else { throw ChatFailure.storage }
-        let path = (outbound ? "Outbound/" : "Media/") + UUID().uuidString
+        let path = "Media/\(UUID().uuidString)/\(variant).jpg"
+        let url = try location(path)
         try rows("INSERT INTO file_gc VALUES(?)", [path])
-        guard let protected = try AES.GCM.seal(bytes, using: key).combined else { throw ChatFailure.storage }
-        try protected.write(to: location(path), options: [.atomic, .completeFileProtection])
+        try HikingFiles.prepare(url.deletingLastPathComponent())
+        try HikingFiles.write(bytes, to: url)
         return path
     }
 
     func readFile(_ path: String) throws -> Data {
-        let bytes = try Data(contentsOf: location(path), options: .mappedIfSafe)
-        return try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: key)
+        try HikingFiles.read(location(path))
     }
 
     /// Deletion triggers run in the same transaction as the owning rows. Never unlink before COMMIT.
@@ -178,7 +169,8 @@ nonisolated final class ChatDatabase {
                 SELECT 1 FROM transfer WHERE path=? UNION ALL SELECT 1 FROM image_draft WHERE path=?
                 UNION ALL SELECT 1 FROM media_cache WHERE path=? LIMIT 1
                 """, [path,path,path]).isEmpty {
-                do { try FileManager.default.removeItem(at: location(path)) }
+                // Each commit has a private UUID, so replacement never mutates an existing reader's file.
+                do { try FileManager.default.removeItem(at: location(path).deletingLastPathComponent()) }
                 catch CocoaError.fileNoSuchFile {}
                 catch { continue }
             }

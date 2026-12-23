@@ -217,6 +217,7 @@ private extension HikingPublishedRoute {
             }
             throw HikingOfflineRouteError.response
         }
+        resource.immutable = true // UUID and published version identify immutable bytes.
         resource.localBytes = {
             guard !blockedForImageRead(api) else { throw CancellationError() }
             let item = publicAlbum.first { (large ? $0.fileId : $0.thumbnailFileId) == fileID }

@@ -83,6 +83,7 @@ struct HikingHomeView: View {
     private var draftScope: String { planning.api?.accountID.map(String.init) ?? "device" }
 
     @State private var detent: HomePanelStop = .map
+    @State private var browsingSnapshot: [HomeExploreGroup]?
 
     @State private var searchSession = HomeSearchSession()
 
@@ -120,9 +121,11 @@ struct HikingHomeView: View {
     }
 
     var body: some View {
-        let groups = exploreGroups(distance)
+        // Keep the map pins and the visible rows in sync while new pages arrive.
+        let groups = browsingSnapshot ?? exploreGroups(distance)
         let selected = HomeBrowsePreview(groups: groups, selection: selection, layer: layer)
-        HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil) { inset in
+        HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
+                        browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
             HikingHomeMap(search: searching ? searchSession : nil, preview: selected, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
@@ -168,6 +171,7 @@ struct HikingHomeView: View {
         .sheet(isPresented: $showsRegions) { regionPicker }
         .environment(\.placeOpenRecording, { startRecording() })
         .onChange(of: routeKey) {
+            browsingSnapshot = nil
             restartMap()
             liveGroup = nil
             nextCursor = nil
@@ -374,11 +378,10 @@ struct HikingHomeView: View {
             HStack {
                 let count = visible.reduce(0) { $0 + $1.routes.count }
                 let placeCount = visible.compactMap(\.place).count
-                if count == 0 && placeCount > 0 {
-                    Text("\(placeCount) 个地点")
-                } else {
-                    Text((placeCount > 0 ? "\(placeCount) 个地点 · " : "") + "\(count) 条线路")
-                }
+                let prefix = nextCursor == nil ? "" : "已加载 "
+                let summary = count == 0 && placeCount > 0 ? "\(placeCount) 个地点"
+                    : (placeCount > 0 ? "\(placeCount) 个地点 · " : "") + "\(count) 条线路"
+                Text(prefix + summary).monospacedDigit()
                 Spacer()
                 Picker("排序", selection: $order) {
                     ForEach(HomeRouteOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }

@@ -82,8 +82,7 @@ struct RecordingRoutePicker: View {
     @FocusState private var searching: Bool
 
     private var files: HikingGPXFiles {
-        let owner = api?.accountID.map(String.init) ?? "guest"
-        return HikingGPXFiles(folder: URL.applicationSupportDirectory.appending(path: "HikingGPX/\(owner)"))
+        HikingGPXFiles.library(owner: api?.accountID)
     }
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var managing: Bool { session.mapReferenceID != nil && !changing }

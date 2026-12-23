@@ -75,9 +75,9 @@ nonisolated enum ChatSchema {
      target_seq INTEGER NOT NULL, request_id TEXT NOT NULL, next_ms INTEGER NOT NULL);
     CREATE TABLE media_cache(media_id TEXT NOT NULL,variant TEXT NOT NULL,room TEXT NOT NULL REFERENCES thread ON DELETE CASCADE,
      server_id TEXT NOT NULL REFERENCES message(server_id) ON DELETE CASCADE, version INTEGER NOT NULL,
-     path TEXT UNIQUE NOT NULL, byte_count INTEGER NOT NULL, used_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL,
+     path TEXT UNIQUE NOT NULL, byte_count INTEGER NOT NULL, expires_ms INTEGER NOT NULL,
      PRIMARY KEY(media_id,variant));
-    CREATE INDEX media_lru ON media_cache(used_ms);
+    CREATE INDEX media_expiry ON media_cache(expires_ms);
     CREATE TABLE image_draft(room TEXT PRIMARY KEY REFERENCES thread ON DELETE CASCADE,
      selection TEXT NOT NULL, info BLOB NOT NULL, path TEXT UNIQUE NOT NULL, byte_count INTEGER NOT NULL, expires_ms INTEGER NOT NULL);
     CREATE TABLE file_gc(path TEXT PRIMARY KEY);
@@ -90,7 +90,7 @@ nonisolated enum ChatSchema {
     CREATE TRIGGER discard_cache AFTER DELETE ON media_cache BEGIN
       INSERT OR IGNORE INTO file_gc VALUES(old.path);
     END;
-    PRAGMA user_version=14;
+    PRAGMA user_version=15;
     COMMIT;
     """
 }

@@ -81,7 +81,7 @@ class MediaDraftTests(Base, TestCase):
         self.assertEqual(lease["byte_count"], len(self.data))
         expiry = parse_datetime(lease["read_valid_until"])
         self.assertGreater(expiry, now())
-        self.assertLessEqual(expiry, now() + timedelta(minutes=5))
+        self.assertGreater(expiry, now() + timedelta(hours=2))
         mine = self.call(self.msg)["items"][0]["attachments"][0]
         self.assertEqual(mine["sender_preview"], lease)
         self.assertEqual(mine["version"], media.generation)
@@ -111,7 +111,7 @@ class MediaDraftTests(Base, TestCase):
         self.assertTrue(_sender_preview(media, message, self.a))
         with patch("map_chat.messages.now", return_value=message.published_at + timedelta(minutes=6)):
             renewed = _sender_preview(media, message, self.a)["sender_preview"]
-            self.assertEqual(renewed["read_valid_until"], message.published_at + timedelta(minutes=9))
+            self.assertEqual(renewed["read_valid_until"], min(message.expires_at, media.expires_at))
             with patch.object(message, "expires_at", message.published_at + timedelta(minutes=7)):
                 limited = _sender_preview(media, message, self.a)["sender_preview"]
                 self.assertEqual(limited["read_valid_until"], message.expires_at)
@@ -256,7 +256,7 @@ class MediaDraftTests(Base, TestCase):
             self.assertTrue(signed.kwargs["params"]["x-oss-process"].endswith("/format,jpg"))
             self.assertEqual(signed.kwargs["params"]["response-cache-control"],
                              f"private, max-age={ttl}, must-revalidate")
-            self.assertLessEqual(grant["read_valid_until"], now() + timedelta(minutes=5))
+            self.assertGreater(grant["read_valid_until"], now() + timedelta(hours=2))
         _links(self.b, [self.mid], "display", reveal=True)
         self.assertEqual(self.oss.sign_url.call_args.kwargs["params"]["response-cache-control"],
                          "private, no-store")

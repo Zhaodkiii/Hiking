@@ -155,7 +155,8 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .clear
+        list.backgroundColor = .systemBackground
         view.clipsToBounds = true
         list.accessibilityIdentifier = "chat.timeline"
         list.contentInsetAdjustmentBehavior = .never

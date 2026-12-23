@@ -37,7 +37,7 @@ extension DestinationAPI {
     private func localRoutes() throws -> URL {
         guard let accountID else { throw DestinationAPIError.signIn }
         let server = HikingImageDecoder.digest(Data(baseURL.absoluteString.utf8))
-        return URL.applicationSupportDirectory.appending(path: "RoutePublication/\(server)/\(accountID)", directoryHint: .isDirectory)
+        return HikingFiles.account(accountID).appending(path: "RoutePublication/\(server)", directoryHint: .isDirectory)
     }
 
     func packageFolder(_ key: UUID) throws -> URL {

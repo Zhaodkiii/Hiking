@@ -206,6 +206,11 @@ extension ChatRuntime {
             let scope = key.scope
             var variant = "thumb"
             var data = try? await store.media(scope.media,variant:"thumb",room:room.id,version:scope.mediaVersion)
+            // Clearing thumbnails must not force a GET when a larger local rendition exists.
+            for source in ["display", "high"] where data == nil {
+                variant = source
+                data = try await store.media(scope.media, variant: source, room: room.id, version: scope.mediaVersion)
+            }
             if data == nil && scope.mine && scope.senderAuthorized {
                 variant = "sender"
                 data = try? await store.senderRendition(id:scope.media,room:room,variant:"thumb")

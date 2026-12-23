@@ -19,3 +19,29 @@ class OwnerAttachmentTests(TestCase):
         self.assertEqual(list(files_for_businesses(owner, [('diary', ['shared-id'])]).values_list('user_id', flat=True)), [owner.id])
         owner.managed_files.update(is_deleted=True)
         self.assertFalse(user_can_access_business(owner, 'diary', 'shared-id'))
+
+    def test_registration_retry_reuses_one_immutable_uuid(self):
+        from rest_framework.test import APIClient
+
+        api = APIClient()
+        owner = get_user_model().objects.create_user(username="uploader")
+        api.force_authenticate(owner)
+        packet = dict(file_uuid=str(uuid.uuid4()), original_name="photo.jpg", file_size=12,
+                      mime_type="image/jpeg", object_key="attachments/photo.jpg",
+                      business_type="diary", business_id="day1")
+
+        def register(**overrides):
+            return api.post("/api/v1/files/register/", {**packet, **overrides}, format="json")
+
+        first = register()
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(first.json()["data"], register().json()["data"])
+        self.assertEqual(register(file_size=13).status_code, 409)
+        self.assertEqual(register(file_uuid="invalid").status_code, 400)
+        api.force_authenticate(get_user_model().objects.create_user(username="other"))
+        self.assertEqual(register().status_code, 409)
+        self.assertEqual(ManagedFile.objects.count(), 1)
+        self.assertEqual(ManagedFileBusinessRelation.objects.count(), 1)
+        api.force_authenticate(owner)
+        ManagedFile.objects.get().soft_delete()
+        self.assertEqual(register().status_code, 409)

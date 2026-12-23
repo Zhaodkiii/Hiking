@@ -81,7 +81,7 @@ def _authorized(user, rows, *, reveal=False):
         _, room_end = read_window(room, now())
         for item in items:
             if item.message_id in visible and not (folded and item.owner_id != user.pk):
-                yield item, min(room_end, item.expires_at, item.message.expires_at)
+                yield item, min(item.expires_at, item.message.expires_at), room_end
 
 
 def _links(user, ids, variant, *, reveal=False):
@@ -95,18 +95,18 @@ def _links(user, ids, variant, *, reveal=False):
     rows = _authorized(user, ready.filter(uuid__in=ids), reveal=reveal)
     allowed = {}
     forwarded = defaultdict(lambda: defaultdict(list))
-    for item, deadline in rows:
+    for item, deadline, room_end in rows:
         source = (item.message.extension or {}).get("forward_source")
         if source:
-            forwarded[item.owner][(str(source), item.ordinal)].append((item, deadline))
+            forwarded[item.owner][(str(source), item.ordinal)].append((item, deadline, room_end))
         else:
-            allowed[str(item.uuid)] = (item, deadline, item.generation)
+            allowed[str(item.uuid)] = (item, deadline, item.generation, room_end)
     # Forwarded IDs have their own revision and must satisfy both message leases.
     for owner, refs in forwarded.items():
         originals = ready.filter(owner=owner, message__uuid__in={key[0] for key in refs})
-        for original, end in _authorized(owner, originals):
-            for item, deadline in refs.get((str(original.message.uuid), original.ordinal), ()):
-                allowed[str(item.uuid)] = (original, min(deadline, end), item.generation)
+        for original, end, source_end in _authorized(owner, originals):
+            for item, deadline, room_end in refs.get((str(original.message.uuid), original.ordinal), ()):
+                allowed[str(item.uuid)] = (original, min(deadline, end), item.generation, min(room_end, source_end))
 
     results = []
     signer = None
@@ -116,20 +116,21 @@ def _links(user, ids, variant, *, reveal=False):
         entry = allowed.get(str(mid).lower())
         if not entry:
             continue
-        media, deadline, revision = entry
+        media, deadline, revision, room_end = entry
         key = media.source_key
         if (not key.startswith("hiking/im/master/") or variant not in ("thumb", "display", "high")
                 or (variant == "high" and media.quality != "high")):
             continue
         stamp = now()
-        ttl = min(60, int((deadline - stamp).total_seconds()))
+        ttl = min(60, int((min(deadline, room_end) - stamp).total_seconds()))
         if ttl < 1:
             continue
         if signer is None:
             signer = bucket()
         # Keep the stored object's no-store default. Only this authorized GET may
         # override it. Explicit reveals never persist.
-        read_until = min(deadline, stamp + timedelta(minutes=5))
+        # A short-lived URL controls network access only. Offline files follow content deletion.
+        read_until = stamp + timedelta(seconds=ttl) if reveal else deadline
         control = "private, no-store" if reveal else f"private, max-age={ttl}, must-revalidate"
         # The private master is never served raw, even for high resolution.
         # The signed GET binds the exact transformation and object version.

@@ -15,19 +15,13 @@ struct HikingPlanBriefingCache {
     init(server: URL, accountID: Int64, workspace: URL? = nil) {
         let hostKey = SHA256.hash(data: Data(server.absoluteString.utf8))
             .map { String(format: "%02x", $0) }.joined()
-        let root = workspace ?? URL.applicationSupportDirectory.appending(path: "HikingPlanBriefings", directoryHint: .isDirectory)
-        directory = root.appending(path: hostKey, directoryHint: .isDirectory)
-            .appending(path: String(accountID), directoryHint: .isDirectory)
+        let root = workspace ?? HikingFiles.root
+        directory = root.appending(path: "account-\(accountID)/PlanBriefings/\(hostKey)", directoryHint: .isDirectory)
     }
 
     func save(_ briefing: HikingPlanMemberBriefing, title: String, startAllowed: Bool, now: Date = .now) throws {
         guard let file = file(for: briefing.planId) else { return }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.protectionKey: FileProtectionType.complete])
-        var folder = directory
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try folder.setResourceValues(values)
+        try HikingFiles.prepare(directory)
         let record = Entry(title: title, savedAt: now, startAllowed: startAllowed, briefing: briefing)
         try JSONEncoder().encode(record).write(to: file, options: [.atomic, .completeFileProtection])
     }

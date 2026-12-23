@@ -37,13 +37,16 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
         }
     }
 
-    @MainActor func testListOwnsDragThroughOverscrollAndBounce() {
+    @MainActor func testNativeListOnlyHandsOffActiveOverscroll() {
         let motion = HomeListMotion()
         motion.update(.tracking, offset: 28)
         let start = HomePanelStart(origin: .content, stop: .list, canPull: motion.canPull)
         motion.update(.interacting, offset: -35)
         XCTAssertFalse(start.movesPanel(x: 0, y: 100))
         XCTAssertFalse(motion.canPull)
+        XCTAssertEqual(motion.pullDistance, 35)
+        motion.update(.decelerating, offset: -35)
+        XCTAssertEqual(motion.pullDistance, 0)
         motion.update(.decelerating, offset: 0)
         XCTAssertFalse(motion.canPull)
         motion.update(.tracking, offset: 0)
@@ -54,6 +57,27 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
         XCTAssertTrue(next.movesPanel(x: 0, y: 60))
         XCTAssertFalse(next.movesPanel(x: 0, y: -60))
         XCTAssertFalse(next.movesPanel(x: 60, y: 5))
+    }
+
+    @MainActor func testExpansionHandsRemainingTravelToListAndCanReverse() {
+        let drag = HomePanelDrag(start: 300, initialOffset: 40, scrolls: true)
+        let expanded = drag.resolve(translation: -410, limit: 600)
+        XCTAssertEqual(expanded.travel, 600)
+        XCTAssertEqual(expanded.offset, 150)
+        let reversed = drag.resolve(translation: -250, limit: 600)
+        XCTAssertEqual(reversed.travel, 550)
+        XCTAssertEqual(reversed.offset, 40)
+    }
+
+    @MainActor func testInterruptedHeaderStartsAtVisiblePositionAndResistsPastMap() {
+        let drag = HomePanelDrag(start: 425, initialOffset: 120, scrolls: false)
+        XCTAssertEqual(drag.resolve(translation: 15, limit: 600).travel, 410)
+        XCTAssertEqual(drag.resolve(translation: -250, limit: 600).offset, 120)
+        XCTAssertEqual(drag.resolve(translation: 475, limit: 600).travel, -20)
+        XCTAssertEqual(drag.resolve(translation: 800, limit: 600).travel, -52)
+        XCTAssertEqual(HomePanelDrag.springVelocity(speed: -600, remaining: -200), 3)
+        XCTAssertEqual(HomePanelDrag.springVelocity(speed: 900, remaining: 10), 4)
+        XCTAssertEqual(HomePanelDrag.springVelocity(speed: 900, remaining: 0), 0)
     }
 
     @MainActor func testResidualOffsetAfterBounceAllowsNextPullOnlyAtRest() {

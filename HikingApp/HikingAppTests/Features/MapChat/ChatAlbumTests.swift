@@ -102,7 +102,7 @@ nonisolated final class ChatAlbumTests: XCTestCase {
     @MainActor func testSnapshotHoldsReferencesAndRestoresSelectionOrder() throws {
         let a = ChatAlbumSnapshot.Item(id: "a", fromLibrary: true, edited: true, acceptsStill: false, file: UUID())
         let b = ChatAlbumSnapshot.Item(id: "b", fromLibrary: false, edited: false, acceptsStill: false, file: UUID())
-        let snapshot = ChatAlbumSnapshot(items: [b, a], key: Data(repeating: 7, count: 32),
+        let snapshot = ChatAlbumSnapshot(items: [b, a],
             caption: "明天出发", baseCaption: "集合", original: true, grouped: false, album: "A",
             offset: 240, expanded: true)
         let bytes = try JSONEncoder().encode(snapshot)
@@ -118,14 +118,16 @@ nonisolated final class ChatAlbumTests: XCTestCase {
 
     @MainActor func testSnapshotFileRestoresProcessedImageAndCanBeDiscarded() async throws {
         let id = UUID()
-        let key = Data(repeating: 8, count: 32)
+        let root = URL.temporaryDirectory.appending(path: id.uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
         let data = try await ChatAlbumMedia.encode(picture(144, 128), original: true)
-        try await ChatAlbumSnapshot.write(data, key: key, id: id)
-        let result = try await ChatAlbumSnapshot.read(id, key: key)
+        try await ChatAlbumSnapshot.write(data, root: root, id: id)
+        XCTAssertEqual(try Data(contentsOf: root.appending(path: id.uuidString)), data)
+        let result = try await ChatAlbumSnapshot.read(id, root: root)
         XCTAssertEqual(result.size.width, 144)
         XCTAssertEqual(result.size.height, 128)
-        await ChatAlbumSnapshot.remove([id])
-        let discarded = try? await ChatAlbumSnapshot.read(id, key: key)
+        await ChatAlbumSnapshot.remove([id], root: root)
+        let discarded = try? await ChatAlbumSnapshot.read(id, root: root)
         XCTAssertNil(discarded)
     }
 }

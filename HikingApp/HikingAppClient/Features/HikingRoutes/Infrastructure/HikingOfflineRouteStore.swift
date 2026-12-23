@@ -191,7 +191,7 @@ final class HikingOfflineRouteStore: ObservableObject {
          cache: HikingCache? = nil) {
         self.cache = cache ?? (workspace == nil ? HikingCache.shared : nil)
         self.defaults = defaults ?? (workspace == nil ? .standard : nil)
-        self.workspace = workspace ?? URL.applicationSupportDirectory.appendingPathComponent("HikingOfflineRoutes")
+        self.workspace = workspace ?? HikingFiles.root.appending(path: "Public/OfflineRoutes", directoryHint: .isDirectory)
         self.transfer = transfer ?? HikingOSSFiles.makeTransferSession()
     }
 

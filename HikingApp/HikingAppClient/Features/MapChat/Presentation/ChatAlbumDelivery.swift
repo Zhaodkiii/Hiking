@@ -340,7 +340,9 @@ final class ChatAlbumPreparation {
                 try await submit(payload, session.caption, session.original, session.grouped,
                                  session.selected.map { $0.asset == nil ? "camera" : "album" })
                 // ChatStore.enqueue removes the sealed draft in the outbox transaction.
-                await ChatAlbumSnapshot.remove(files)
+                if let store = picker.config.draftStore {
+                    await ChatAlbumSnapshot.remove(files, root: store.selectionDirectory)
+                }
             } catch {
                 guard belongs(to: room, epoch: epoch), validate() else { return }
                 ChatPhotoTiming.mark("prepare_failed", picker.config.timingID)

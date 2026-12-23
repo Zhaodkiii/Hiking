@@ -274,8 +274,8 @@ extension HikingTrackStore {
 
 extension HikingGPXFiles {
     static func library(owner: Int64?) -> Self {
-        let key = owner.map(String.init) ?? "guest"
-        return Self(folder: URL.applicationSupportDirectory.appending(path: "HikingGPX/\(key)"))
+        let base = owner.map(HikingFiles.account) ?? HikingFiles.root.appending(path: "guest")
+        return Self(folder: base.appending(path: "GPX", directoryHint: .isDirectory))
     }
 
     @concurrent static func activitySource(_ document: HikingGPXDocument, name: String, id: String,

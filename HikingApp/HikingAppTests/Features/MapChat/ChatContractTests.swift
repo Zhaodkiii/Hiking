@@ -82,7 +82,7 @@ extension ChatContractTests {
         XCTAssertTrue(ChatThumbnailPrefetch.candidates(in: [], visible: 5...5, room: "r", direction: 1).isEmpty)
     }
 
-    @MainActor func testExpiredDerivativeRequiresMatchingFreshGrantBeforeReuse() async throws {
+    @MainActor func testOfflineFileOutlivesDownloadURLAndRoomRefreshWithoutRenewal() async throws {
         let message = photoMessage("a")
         let photo = try XCTUnwrap(message.media)
         let store = try ChatStore(directory: nil)
@@ -90,28 +90,17 @@ extension ChatContractTests {
             timezone: "Asia/Shanghai", capabilities: ["read"], visibilityRevision: 4, serverTime: message.publishedAt)
         try await store.history(.init(items: [message], watermark: "1", visibilityRevision: 4,
                                       serverTime: message.publishedAt), in: room)
-        var link = ChatLink(mediaId: photo.id, variant: "thumb", available: true,
-                            resourceRev: 3, readValidUntil: "2026-12-13T02:01:00Z")
+        room.readValidUntil = "2026-12-13T02:01:00Z"
+        let link = ChatLink(mediaId: photo.id, variant: "thumb", available: true,
+                            resourceRev: 3, readValidUntil: message.expiresAt)
         let data = Data([1, 2, 3])
         try await store.saveMedia(data, link: link, room: room.id, messageID: message.id)
         room.serverTime = "2026-12-13T02:02:00Z"
         let renewed = try await store.renew(room)
         XCTAssertTrue(renewed)
-        let expired = try await store.media(photo.id, variant: "thumb", room: room.id)
-        XCTAssertNil(expired)
-        let stale = try await store.renewMedia(link, room: room, message: message)
-        XCTAssertNil(stale)
-        link.readValidUntil = "2026-12-13T02:06:00Z"
-        link.resourceRev = 4
-        let mismatch = try await store.renewMedia(link, room: room, message: message)
-        XCTAssertNil(mismatch)
-        link.resourceRev = 3
-        link.available = false
-        let denied = try await store.renewMedia(link, room: room, message: message)
-        XCTAssertNil(denied)
-        link.available = true
-        let hit = try await store.renewMedia(link, room: room, message: message)
-        XCTAssertEqual(hit, data)
+        let offline = try await store.room(room.id, offline: true)
+        XCTAssertEqual(offline?.id, room.id)
+        _ = try await store.prune()
         let otherVersion = try await store.media(photo.id, variant: "thumb", room: room.id, version: 4)
         XCTAssertNil(otherVersion)
         let current = try await store.media(photo.id, variant: "thumb", room: room.id, version: 3)

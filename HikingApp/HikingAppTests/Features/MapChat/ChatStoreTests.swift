@@ -803,8 +803,8 @@ extension ChatStoreTests {
         let store = try ChatStore(directory: nil)
         let history = ChatHistory(items: [item], watermark: "406", visibilityRevision: 4, serverTime: time)
         try await store.history(history, in: room)
-        let thumb = ChatLink(mediaId: "photo", variant: "thumb", available: true, expiresAt: item.expiresAt)
-        let full = ChatLink(mediaId: "photo", variant: "display", available: true, expiresAt: item.expiresAt)
+        let thumb = ChatLink(mediaId: "photo", variant: "thumb", available: true, readValidUntil: item.expiresAt)
+        let full = ChatLink(mediaId: "photo", variant: "display", available: true, readValidUntil: item.expiresAt)
         try await store.saveMedia(Data([1,2]), link: thumb, room: room.id, messageID: item.id)
         try await store.saveMedia(Data([3,4,5]), link: full, room: room.id, messageID: item.id)
         let bytes = Data([5,6,7,8])
@@ -838,9 +838,9 @@ extension ChatStoreTests {
 
     func testOrphanedFileRecoveryIsIdempotent() throws {
         let db = try ChatDatabase(directory: nil)
-        let path = try db.stage(Data("not public".utf8), outbound: true)
+        let path = try db.stage(Data("not public".utf8))
         let url = db.files.appending(path: path)
-        XCTAssertNotEqual(try Data(contentsOf: url), Data("not public".utf8))
+        XCTAssertEqual(try Data(contentsOf: url), Data("not public".utf8))
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         try db.reclaim()
         try db.reclaim()

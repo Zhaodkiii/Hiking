@@ -109,6 +109,7 @@ final class HikingImagePipeline {
         let limit: Int
         let lifetime: TimeInterval
         let persist: Bool
+        var immutable = false
         // Domain-owned, authorized bytes only. nil = miss, throw = access denied or cancelled.
         var localBytes: (@MainActor () async throws -> Data?)? = nil
         let fetch: @MainActor (_ tag: String?) async throws -> (HikingImageTransfer.Response, String?)
@@ -280,7 +281,7 @@ final class HikingImagePipeline {
         let stamp = epoch
         if let bytes = try await localSource(resource) { return bytes }
         guard resource.persist, let entry = await disk.read(resource.key), entry.data.count <= resource.limit,
-              let until = entry.metadata["until"].flatMap(TimeInterval.init), until > Date().timeIntervalSince1970,
+              let until = entry.metadata["until"].flatMap(TimeInterval.init), resource.immutable || until > Date().timeIntervalSince1970,
               let digest = entry.metadata["digest"], entry.storedAt <= Date() else { throw URLError(.resourceUnavailable) }
         _ = try await HikingImageDecoder.shared.validate(entry.data, expectedDigest: digest)
         guard epoch == stamp else { throw CancellationError() }
@@ -312,9 +313,9 @@ final class HikingImagePipeline {
            entry.storedAt <= Date(),
            (try? await HikingImageDecoder.shared.validate(entry.data, expectedDigest: digest)) != nil {
             let deadline = Date(timeIntervalSince1970: until)
-            if deadline > Date() {
+            if resource.immutable || deadline > Date() {
                 counters.diskHits += 1
-                return Payload(data: entry.data, reuseUntil: deadline)
+                return Payload(data: entry.data, reuseUntil: resource.immutable ? .distantFuture : deadline)
             }
             old = entry
         }

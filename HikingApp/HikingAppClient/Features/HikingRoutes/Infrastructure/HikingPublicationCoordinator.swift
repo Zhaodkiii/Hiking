@@ -6,8 +6,8 @@ import Combine
 /// editing a text field cannot overwrite an outstanding cancellation or receipt.
 struct HikingPublicationOutbox {
     let account: Int64
-    var root: URL = URL.applicationSupportDirectory.appending(path: "HikingPublicationOutbox", directoryHint: .isDirectory)
-    private var folder: URL { root.appending(path: String(account), directoryHint: .isDirectory) }
+    var root: URL = HikingFiles.root
+    private var folder: URL { root.appending(path: "account-\(account)/PublicationOutbox", directoryHint: .isDirectory) }
     private func url(_ activity: UUID) -> URL { folder.appending(path: activity.uuidString + ".json") }
 
     func all() throws -> [UUID: HikingPublicationIntent] {

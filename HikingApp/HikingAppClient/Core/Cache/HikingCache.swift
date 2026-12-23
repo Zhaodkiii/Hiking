@@ -81,9 +81,9 @@ actor HikingCache {
     private let hot = NSCache<NSString, HotEntry>()
     private(set) var metrics = HikingCacheMetrics()
 
-    init(root: URL = URL.cachesDirectory.appending(path: "HikingCache/v1"),
+    init(root: URL = HikingFiles.root.appending(path: "Public/Cache", directoryHint: .isDirectory),
          limits: [HikingCacheCategory: Int] = HikingCacheConfiguration.limits,
-         enabled: Bool = HikingCacheConfiguration.enabled) {
+         enabled: Bool = true) {
         self.root = root
         self.limits = limits
         self.enabled = enabled
@@ -107,7 +107,7 @@ actor HikingCache {
     }
 
     func read(_ key: HikingCacheKey) -> HikingCacheEntry? {
-        guard enabled, HikingCacheConfiguration.readEnabled, key.scope == "public" else { return nil }
+        guard enabled, (key.category == .image || HikingCacheConfiguration.readEnabled), key.scope == "public" else { return nil }
         if let value = hot.object(forKey: key.id as NSString)?.value {
             metrics.hits += 1
             return value
@@ -130,7 +130,7 @@ actor HikingCache {
     @discardableResult
     func store(_ data: Data, for key: HikingCacheKey, generation: UInt64, metadata: [String: String] = [:],
                storedAt: Date = Date()) -> Bool {
-        guard enabled, HikingCacheConfiguration.writeEnabled, !Task.isCancelled, key.scope == "public",
+        guard enabled, (key.category == .image || HikingCacheConfiguration.writeEnabled), !Task.isCancelled, key.scope == "public",
               generation == self.generation(for: key), let limit = limits[key.category],
               !data.isEmpty, data.count <= min(limit, 32_000_000) else { return false }
         do {
@@ -190,8 +190,7 @@ private nonisolated final class CacheDatabase {
     var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
 
     init(root: URL, category: HikingCacheCategory) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try HikingFiles.prepare(root)
         guard let resolved = realpath(root.path, nil) else { throw CocoaError(.fileReadUnknown) }
         defer { free(resolved) }
         file = URL(fileURLWithPath: String(cString: resolved)).appendingPathComponent(category.rawValue + ".sqlite")
