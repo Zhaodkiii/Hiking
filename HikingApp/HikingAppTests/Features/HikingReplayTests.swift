@@ -32,6 +32,15 @@ nonisolated final class HikingReplayTests: XCTestCase {
         XCTAssertNil(HikingReplayPath(lines: lines, heights: [], start: 99999))
     }
 
+    func testHikingGradeAndChartRespectGaps() throws {
+        let path = try XCTUnwrap(HikingReplayPath(lines: [[p(0),p(0.001)], [p(3),p(3.001)]],
+                                                heights: [[5,16],[805,794]]))
+        XCTAssertEqual(try XCTUnwrap(path.grade(at: 0.25)), 9.89, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(path.grade(at: 0.75)), -9.89, accuracy: 0.05)
+        XCTAssertEqual(path.profile.filter(\.startsLine).count, 2)
+        XCTAssertNil(HikingReplayPath(lines: [[p(0),p(0.00001)]], heights: [[1,2]])?.grade(at: 0.5))
+    }
+
     func testInsufficientAndMissingData() throws {
         XCTAssertNil(HikingReplayPath(lines: [[p(0)],[p(1),p(1)]], heights: []))
         XCTAssertNil(HikingReplayPath(lines: [[p(179.99),p(-179.99)]], heights: []))
@@ -63,13 +72,19 @@ nonisolated final class HikingReplayTests: XCTestCase {
         defer { window.isHidden = true }
         let points = (0...200).map { i -> CLLocationCoordinate2D in
             let t = Double(i) / 200
-            return .init(latitude: 30.224 + 0.016 * t, longitude: 120.117 + 0.01 * t + 0.002 * sin(t * 12))
+            return .init(latitude: 30.224 + 0.005 * t, longitude: 120.117 + 0.002 * t + 0.00065 * sin(t * 11))
         }
-        let heights = points.indices.map { Double(100 + min($0, 170)) as Double? }
+        let heights = points.indices.map { i -> Double? in
+            let x = Double(i)
+            // A ridge near the first bend, followed by a descent and a smaller rise.
+            if x <= 60 { return 114 + 35 * x / 60 + 1.4 * sin(x * .pi / 10) }
+            if x <= 150 { return 149 - 29 * (x - 60) / 90 + 1.2 * sin((x - 60) * .pi / 15) }
+            return 120 + 10 * (x - 150) / 50
+        }
         let path = try XCTUnwrap(HikingReplayPath(lines: [points], heights: [heights]))
         var record = HikingSavedRecord(id: UUID().uuidString, activity: "徒步", startedAt: .now, endedAt: .now,
-                                       seconds: 2310, distanceMeters: path.length, ascentMeters: 170,
-                                       descentMeters: 0, pointCount: points.count)
+                                       seconds: 863, distanceMeters: path.length, ascentMeters: 45,
+                                       descentMeters: 29, pointCount: points.count)
         record.hasElevation = true
         let screen = HikingReplayView(path: path, record: record, title: "山林徒步 · 回放测试")
         let host = UIHostingController(rootView: screen)
@@ -84,7 +99,21 @@ nonisolated final class HikingReplayTests: XCTestCase {
         let map = try XCTUnwrap(find(host.view))
         XCTAssertEqual(map.overlays.compactMap { $0 as? MKPolyline }.count, 2)
         let before = map.centerCoordinate
-        try await Task.sleep(for: .seconds(3))
+        for _ in 0..<19 {
+            try await Task.sleep(for: .seconds(1))
+            if !UIAccessibility.isReduceMotionEnabled {
+                let center = map.convert(map.camera.centerCoordinate, toPointTo: map)
+                XCTAssertLessThan(abs(center.y - map.bounds.midY), map.bounds.height * 0.28)
+                let actor = map.annotations.compactMap { map.view(for: $0) }.first { pin in
+                    pin.subviews.contains { $0 is HikingReplayWalker }
+                }
+                XCTAssertNotNil(actor)
+                if let actor {
+                    let location = actor.convert(CGPoint(x: actor.bounds.midX, y: actor.bounds.midY), to: map)
+                    XCTAssertTrue(map.bounds.insetBy(dx: 12, dy: 72).contains(location))
+                }
+            }
+        }
         if !UIAccessibility.isReduceMotionEnabled {
             XCTAssertGreaterThan(map.camera.pitch, 0)
             XCTAssertGreaterThan(map.centerCoordinate.latitude, before.latitude)

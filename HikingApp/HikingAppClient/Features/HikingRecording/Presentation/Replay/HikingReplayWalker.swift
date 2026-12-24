@@ -9,10 +9,11 @@ final class HikingReplayWalker: SCNView {
     private var bones = [String: SCNNode]()
     private var rest = [String: simd_quatf]()
     private var pelvis = V.zero
+    private var ground: Float?
     private(set) var ready = false
 
     init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 100, height: 100), options: nil)
+        super.init(frame: CGRect(x: 0, y: 0, width: 60, height: 60), options: nil)
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
@@ -31,7 +32,11 @@ final class HikingReplayWalker: SCNView {
         guard let hips = bones["pelvis"], ["thigh_R","thigh_L","shin_L","shin_R","foot_L","foot_R"].allSatisfy({ bones[$0] != nil }) else { return }
         let stage = SCNScene()
         stage.rootNode.addChildNode(model)
-        model.addChildNode(asset.rootNode)
+        // A scene owns its root. Transfer the rig and meshes together, retaining the import basis.
+        let imported = SCNNode()
+        imported.simdTransform = asset.rootNode.simdTransform
+        model.addChildNode(imported)
+        for child in asset.rootNode.childNodes { imported.addChildNode(child) }
         rest = bones.mapValues(\.simdOrientation)
         pelvis = hips.simdWorldPosition
         let camera = SCNNode()
@@ -58,7 +63,7 @@ final class HikingReplayWalker: SCNView {
 
     required init?(coder: NSCoder) { nil }
 
-    func pose(phase: Double, heading: Double, walking: Bool) {
+    func pose(phase: Double, heading: Double, walking: Bool, grade: Double = 0) {
         guard ready else { return }
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
@@ -66,19 +71,24 @@ final class HikingReplayWalker: SCNView {
         for (key, joint) in bones { if let base = rest[key] { joint.simdOrientation = base } }
         let a = Float(phase) * 2 * .pi
         let swing: Float = walking ? sin(a) : 0
-        let bob: Float = walking ? 0.029 * swing * swing : 0
-        bones["pelvis"]?.simdWorldPosition = pelvis - V(0, 0.024 + bob, 0)
+        let incline = Float(max(-1, min(1, grade / 35)))
+        let bob: Float = walking ? (0.013 + 0.006 * abs(incline)) * swing * swing : 0
+        let weightShift: Float = walking ? 0.022 * cos(a) : 0
+        bones["pelvis"]?.simdWorldPosition = pelvis + V(weightShift, -0.024 - bob, 0)
         func tilt(_ name: String, _ angle: Float, axis: V = V(1,0,0)) {
             guard let node = bones[name] else { return }
             node.simdWorldOrientation = simd_quatf(angle: angle, axis: axis) * node.simdWorldOrientation
         }
-        tilt("spine", 0.08)
-        tilt("chest", swing * 0.10, axis: V(0,1,0))
+        tilt("spine", 0.08 + 0.15 * incline)
+        tilt("pelvis", -swing * 0.055, axis: V(0,1,0))
+        tilt("chest", swing * 0.13, axis: V(0,1,0))
         tilt("neck", -0.06)
         for (side, sign) in [("R",Float(1)), ("L",Float(-1))] {
-            let stride = swing * sign
+            // A steadier stance phase and shorter uphill strides soften foot sliding.
+            let stride = (0.8 * swing + 0.2 * swing * swing * swing) * sign * (1 - 0.32 * abs(incline))
             let lift = walking ? max(0, cos(a) * sign) : 0
-            let flex = 0.23 + 0.72 * lift
+            let knee = 0.20 + 0.21 * max(0, -incline)
+            let flex = knee + (0.66 + 0.40 * max(0, incline)) * lift
             tilt("thigh_" + side, -0.34 * stride - flex / 2)
             tilt("shin_" + side, flex)
             tilt("foot_" + side, 0.34 * stride - flex / 2 + 0.24 * lift)
@@ -87,6 +97,13 @@ final class HikingReplayWalker: SCNView {
                 along: V(outward * 0.13, -1, -0.17 - stride * 0.41))
             aim("forearm_" + side, at: "hand_" + side,
                 along: V(outward * 0.05, -1, 0.56 - stride * 0.48))
+        }
+        // Keep the planted foot at the resting sole height as the other knee rises.
+        if let left = bones["foot_L"], let right = bones["foot_R"], let hips = bones["pelvis"] {
+            let lowest = min(left.simdWorldPosition.y, right.simdWorldPosition.y)
+            if ground == nil { ground = lowest }
+            let correction = max(-0.065, min(0.065, (ground ?? lowest) - lowest))
+            hips.simdWorldPosition = hips.simdWorldPosition + V(0, correction, 0)
         }
         model.simdOrientation = simd_quatf(angle: .pi - Float(heading) * .pi / 180, axis: V(0,1,0))
         SCNTransaction.commit()

@@ -20,11 +20,56 @@ nonisolated struct HikingReplayPath: Sendable {
         let altitude: Double
         let distance: Double
     }
+    struct ProfilePoint: Sendable {
+        let fraction: Double
+        let height: Double
+        let startsLine: Bool
+    }
+    let profile: [ProfilePoint]
     let parts: [[Vertex]]
     let length: Double
     let peak: Peak?
     let trimmed: Bool
-    var duration: Double { min(100, max(16, 12 + sqrt(length) * 0.55)) }
+    // Total at 1x, including the summit and the closing shot.
+    var duration: Double { min(45, max(8, 6 + 4.15 * sqrt(length / 1000))) }
+    var summitFraction: Double? {
+        guard let peak else { return nil }
+        let fraction = peak.distance / length
+        return (0.05...0.95).contains(fraction) ? fraction : nil
+    }
+    var summitHold: Double { summitFraction == nil ? 0 : 0.8 }
+    var closingDuration: Double { 2.25 }
+    private var motionDuration: Double { duration - closingDuration - summitHold }
+    private(set) var timeFractions: [Double] = []
+
+    // Invert the same time table for scrubbing so resuming never skips a section.
+    func seconds(at progress: Double) -> Double {
+        let index = min(1, max(0, progress)) * Double(timeFractions.count - 1)
+        let lower = min(Int(index), timeFractions.count - 2)
+        let fraction = timeFractions[lower] + (index - Double(lower)) * (timeFractions[lower + 1] - timeFractions[lower])
+        let hold = progress > (summitFraction ?? 1) ? summitHold : 0
+        return fraction * motionDuration + hold
+    }
+
+    func position(at seconds: Double) -> (progress: Double, summit: Bool) {
+        var moving = seconds
+        if let peak = summitFraction {
+            let arrival = self.seconds(at: peak)
+            if seconds >= arrival {
+                if seconds < arrival + summitHold { return (peak, true) }
+                moving -= summitHold
+            }
+        }
+        if moving >= motionDuration { return (1, false) }
+        let time = max(0, moving / motionDuration)
+        var low = 0, high = timeFractions.count - 1
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if timeFractions[middle] <= time { low = middle } else { high = middle }
+        }
+        let t = (time - timeFractions[low]) / (timeFractions[high] - timeFractions[low])
+        return ((Double(low) + t) / Double(timeFractions.count - 1), false)
+    }
 
     init?(lines: [[CLLocationCoordinate2D]], heights: [[Double?]], start: Int = 0, end: Int = 0) {
         let low = Double(max(0, start))
@@ -37,6 +82,7 @@ nonisolated struct HikingReplayPath: Sendable {
             let samples = heights.indices.contains(lineIndex) && heights[lineIndex].count == line.count ? heights[lineIndex] : []
             var vertices = [Vertex]()
             for i in 1..<line.count {
+                if i.isMultiple(of: 1024), Task.isCancelled { return nil }
                 let a = line[i - 1], b = line[i]
                 guard CLLocationCoordinate2DIsValid(a), CLLocationCoordinate2DIsValid(b),
                       abs(a.longitude - b.longitude) <= 180 else {
@@ -74,10 +120,54 @@ nonisolated struct HikingReplayPath: Sendable {
             if vertices.count > 1 { pieces.append(vertices) }
         }
         guard distance > 0, !pieces.isEmpty else { return nil }
+        var chart = [ProfilePoint]()
+        let floor = pieces.lazy.flatMap { $0 }.compactMap(\.altitude).min() ?? 0
+        let range = max(1, (highest?.altitude ?? floor) - floor)
+        for line in pieces {
+            var gap = true
+            for (index, vertex) in line.enumerated() {
+                guard let height = vertex.altitude else { gap = true; continue }
+                let t = vertex.distance / distance
+                // Preserve breaks, extrema and end points while bounding per-frame chart work.
+                if !gap && index + 1 < line.count && line[index + 1].altitude != nil,
+                   t - (chart.last?.fraction ?? 0) < 0.0015, height != highest?.altitude, height != floor { continue }
+                chart.append(.init(fraction: t, height: (height - floor) / range, startsLine: gap))
+                gap = false
+            }
+        }
+        profile = chart
         parts = pieces
         length = distance
         peak = highest
         trimmed = start > 0 || end > 0
+
+        // Allocate the fixed running time across climbs, the summit and easing at both ends.
+        var times = [0.0]
+        var total = 0.0
+        let summit = summitFraction
+        for i in 0..<320 {
+            let fraction = (Double(i) + 0.5) / 320
+            let slope = grade(at: fraction) ?? 0
+            let climb = min(0.35, abs(slope) * (slope > 0 ? 0.009 : 0.004))
+            let edge = min(fraction, 1 - fraction)
+            let peakEase = summit.map { max(0, 1 - abs(fraction - $0) / 0.045) } ?? 0
+            total += 1 + climb + 1.5 * exp(-edge * 45) + peakEase
+            times.append(total)
+        }
+        timeFractions = times.map { $0 / total }
+    }
+
+    /// Local grade over up to 60 m. Do not infer a slope across a recording break.
+    func grade(at progress: Double) -> Double? {
+        let here = frame(at: progress)
+        let line = parts[here.part]
+        guard let start = line.first, let end = line.last, here.altitude != nil else { return nil }
+        let a = max(start.distance + 0.0001, progress * length - 30)
+        let b = min(end.distance - 0.0001, progress * length + 30)
+        guard b - a >= 24, let low = frame(at: a / length).altitude,
+              let high = frame(at: b / length).altitude else { return nil }
+        let percent = 100 * (high - low) / (b - a)
+        return abs(percent) <= 100 ? percent : nil
     }
 
     func frame(at fraction: Double) -> Frame {
