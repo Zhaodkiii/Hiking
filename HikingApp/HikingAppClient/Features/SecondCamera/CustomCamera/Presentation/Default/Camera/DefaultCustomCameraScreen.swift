@@ -14,6 +14,7 @@
 import SwiftUI
 import AVFoundation
 import PhotosUI
+import AVKit
 
 @MainActor
 struct DefaultCustomCameraScreen: CustomCameraScreen {
@@ -31,11 +32,20 @@ struct DefaultCustomCameraScreen: CustomCameraScreen {
             createContentView()
             createTopBar()
             createBottomBar()
+            if cameraManager.tools.finishing {
+                ProgressView("正在处理视频").tint(.white).foregroundStyle(.white)
+            } else if cameraManager.standalone && !isRecording {
+                CameraModeBar(manager: cameraManager)
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 203)
+            }
         }
         .ignoresSafeArea()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.mijickBackgroundPrimary).ignoresSafeArea())
         .statusBarHidden()
+        .onCameraCaptureEvent(isEnabled: isCameraControlsEnabled && !isPhotoPickerPresented && cameraManager.attributes.capturedMedia == nil) { event in
+            if event.phase == .ended { captureOutput() }
+        }
         .animation(.mSpring)
         .sheet(isPresented: $isPhotoPickerPresented) {
             SecondCameraPhotoPickerView(

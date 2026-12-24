@@ -5,7 +5,20 @@ import WidgetKit
 
 @main
 struct HikingLiveWidgetBundle: WidgetBundle {
-    var body: some Widget { HikingLiveWidget() }
+    var body: some Widget {
+        HikingLiveWidget()
+        HikingCameraControl()
+    }
+}
+
+private struct HikingCameraControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "cn.zhaodk.DreamHua.camera") {
+            ControlWidgetButton(action: HikingCameraIntent()) {
+                Label("徒步相机", systemImage: "camera.fill")
+            }
+        }.displayName("徒步相机")
+    }
 }
 
 private struct HikingLiveWidget: Widget {

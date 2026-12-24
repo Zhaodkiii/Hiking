@@ -126,6 +126,7 @@ private extension DefaultCustomCameraScreen.BottomBar {
     }
     var isChangeCameraPositionButtonVisible: Bool {
         parent.config.cameraPositionButtonAllowed
+        && parent.cameraManager.tools.mode == .photo
         && parent.isCameraControlsVisible
         && !parent.isRecording
     }

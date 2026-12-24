@@ -30,6 +30,11 @@ extension CameraBridgeView {
         cameraManager.updatePreviewLayout(in: inputView)
         setupTapGesture(context)
         setupPinchGesture(context)
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold))
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.expose))
+        pan.maximumNumberOfTouches = 1
+        inputView.addGestureRecognizer(hold)
+        inputView.addGestureRecognizer(pan)
         return inputView
     }
     func updateUIView(_ uiView: UIViewType, context: Context) {
@@ -67,6 +72,22 @@ final class CameraBridgeContainerView: UIView {
 // MARK: - GESTURES
 extension CameraBridgeView { class Coordinator: NSObject { init(_ parent: CameraBridgeView) { self.parent = parent }
     let parent: CameraBridgeView
+    var initialBias: Float = 0
+    var initialZoom: CGFloat = 1
+
+    @MainActor @objc func hold(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began { parent.cameraManager.lockFocus(at: gesture.location(in: parent.inputView)) }
+    }
+
+    @MainActor @objc func expose(_ gesture: UIPanGestureRecognizer) {
+        let manager = parent.cameraManager
+        if gesture.state == .began {
+            initialBias = manager.activeCamera?.exposureTargetBias ?? 0
+            if manager.tools.focus == nil { manager.tools.focus = gesture.location(in: parent.inputView) }
+        }
+        let delta = Float(gesture.translation(in: parent.inputView).y / 65)
+        try? manager.setExposureTargetBias(initialBias - delta)
+    }
 }}
 
 // MARK: On Tap
@@ -81,9 +102,11 @@ extension CameraBridgeView.Coordinator {
 
 // MARK: On Pinch
 extension CameraBridgeView.Coordinator {
-    @MainActor @objc func onPinchGesture(_ pinch: UIPinchGestureRecognizer) { if pinch.state == .changed {
+    @MainActor @objc func onPinchGesture(_ pinch: UIPinchGestureRecognizer) {
+        if pinch.state == .began { initialZoom = parent.cameraManager.attributes.zoomFactor }
+        if pinch.state == .changed {
         do {
-            let desiredZoomFactor = parent.cameraManager.attributes.zoomFactor + atan2(pinch.velocity, 33)
+            let desiredZoomFactor = initialZoom * pinch.scale
             try parent.cameraManager.setCameraZoomFactor(desiredZoomFactor)
             SparkLogger.log(
                 level: .debug,

@@ -7,6 +7,14 @@ struct ContentView: View {
         NotificationHostView(store: dependencies.notificationStore) {
             AppCoordinatorView(dependencies: dependencies.coordinator)
         }
+        .fullScreenCover(isPresented: Bindable(CameraLaunch.shared).presented) {
+            CustomCameraFullScreenView(
+                onMediaBatchCaptured: { _ in CameraLaunch.shared.presented = false },
+                onImageCaptured: { _ in CameraLaunch.shared.presented = false },
+                onVideoCaptured: { _, _ in CameraLaunch.shared.presented = false },
+                onDismiss: { CameraLaunch.shared.presented = false }
+            ).ignoresSafeArea()
+        }
         .task {
             dependencies.routeCoordinator.startSystemEventRouting()
             await dependencies.notificationDeliveryCoordinator.refreshDashboard()

@@ -22,7 +22,7 @@ extension CustomCameraManagerPermissionsManager {
     func requestAccess(parent: CustomCameraManager) async throws(CustomCameraError) {
         do {
             try await getAuthorizationStatus(for: .video)
-            if parent.attributes.isAudioSourceAvailable { try await getAuthorizationStatus(for: .audio) }
+            if parent.attributes.outputType == .video && parent.attributes.isAudioSourceAvailable { try await getAuthorizationStatus(for: .audio) }
         }
         catch {
             parent.attributes.error = error

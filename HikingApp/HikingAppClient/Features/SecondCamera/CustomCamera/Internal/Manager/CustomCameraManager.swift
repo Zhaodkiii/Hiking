@@ -23,6 +23,14 @@ import SwiftUI
 final class CustomCameraManager: NSObject, ObservableObject {
     @Published var attributes: CustomCameraManagerAttributes = .init()
 
+    @Published var tools = CameraOptions()
+    var standalone = false
+    var dedicatedInput: AVCaptureDeviceInput?
+    let geotag = CameraGeotag()
+    var zoomObservation: NSKeyValueObservation?
+    var focusTask: Task<Void, Never>?
+    var modeTask: Task<Void, Never>?
+
     // MARK: Input
     private(set) var captureSession: any CaptureSession
     private(set) var frontCameraInput: (any CaptureDeviceInput)?
@@ -173,6 +181,8 @@ extension CustomCameraManager {
             try setupDeviceOutput()
             try setupFrameRecorder()
         }
+        configureCameraFeatures()
+        if standalone { geotag.start() }
         notificationCenterManager.setup(parent: self)
         motionManager.setup(parent: self)
         try cameraMetalView.setup(parent: self)
@@ -228,7 +238,7 @@ private extension CustomCameraManager {
     }
     func setupDeviceOutput() throws(CustomCameraError) {
         try photoOutput.setup(parent: self)
-        try videoOutput.setup(parent: self)
+        if attributes.outputType == .video { try videoOutput.setup(parent: self) }
     }
     func setupFrameRecorder() throws(CustomCameraError) {
         let captureVideoOutput = AVCaptureVideoDataOutput()
@@ -301,7 +311,7 @@ private extension CustomCameraManager {
 }
 private extension CustomCameraManager {
     func getAudioInput() -> (any CaptureDeviceInput)? {
-        guard attributes.isAudioSourceAvailable,
+        guard attributes.outputType == .video, attributes.isAudioSourceAvailable,
               let deviceInput = frontCameraInput ?? backCameraInput
         else { return nil }
 
@@ -327,7 +337,7 @@ private extension CustomCameraManager {
         try device.lockForConfiguration()
         device.setExposureMode(attributes.cameraExposure.mode, duration: attributes.cameraExposure.duration, iso: attributes.cameraExposure.iso)
         device.setExposureTargetBias(attributes.cameraExposure.targetBias)
-        device.setFrameRate(attributes.frameRate)
+        if attributes.outputType == .video { device.setFrameRate(attributes.frameRate) }
         device.setLightMode(attributes.lightMode)
         device.hdrMode = attributes.hdrMode
         device.unlockForConfiguration()
@@ -514,7 +524,8 @@ extension CustomCameraManager {
 // MARK: Capture Output
 extension CustomCameraManager {
     func captureOutput() {
-        guard attributes.multiCaptureStore.canAddMore else { return }
+        guard attributes.multiCaptureStore.canAddMore, attributes.capturedMedia == nil,
+              !tools.configuring, !tools.finishing, !photoOutput.inFlight else { return }
         if let chat = attributes.multiCaptureStore.chatSession {
             guard chat.active, !chat.isPicking, attributes.capturedMedia == nil else { return }
         }
@@ -701,18 +712,32 @@ extension CustomCameraManager {
 // MARK: Set Camera Position
 extension CustomCameraManager {
     func setCameraPosition(_ position: CameraPosition) async throws {
-        guard position != attributes.cameraPosition, !isChanging else { return }
+        guard position != attributes.cameraPosition, !isChanging, !isBusy, tools.mode == .photo else { return }
 
         await cameraMetalView.beginCameraFlipAnimation()
-        try changeCameraInput(position)
+        do { try changeCameraInput(position) }
+        catch {
+            await cameraMetalView.finishCameraFlipAnimation()
+            throw error
+        }
         resetAttributesWhenChangingCamera(position)
+        configureCameraFeatures()
         await cameraMetalView.finishCameraFlipAnimation()
     }
 }
 private extension CustomCameraManager {
     func changeCameraInput(_ position: CameraPosition) throws {
-        if let input = getCameraInput() { captureSession.remove(input: input) }
-        try captureSession.add(input: getCameraInput(position))
+        guard let session = captureSession as? AVCaptureSession,
+              let old = getCameraInput() as? AVCaptureDeviceInput,
+              let next = getCameraInput(position) as? AVCaptureDeviceInput else { throw CustomCameraError.cannotSetupInput }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.removeInput(old)
+        guard session.canAddInput(next) else {
+            if session.canAddInput(old) { session.addInput(old) }
+            throw CustomCameraError.cannotSetupInput
+        }
+        session.addInput(next)
     }
     func resetAttributesWhenChangingCamera(_ position: CameraPosition) {
         resetAttributes(device: getCameraInput(position)?.device)
@@ -725,7 +750,7 @@ private extension CustomCameraManager {
 // MARK: Set Camera Zoom
 extension CustomCameraManager {
     func setCameraZoomFactor(_ zoomFactor: CGFloat) throws {
-        guard let device = getCameraInput()?.device, zoomFactor != attributes.zoomFactor, !isChanging else { return }
+        guard let device = currentDevice, zoomFactor != attributes.zoomFactor, !isChanging else { return }
 
         try setDeviceZoomFactor(zoomFactor, device)
         attributes.zoomFactor = device.videoZoomFactor
@@ -735,18 +760,37 @@ extension CustomCameraManager {
 // MARK: Set Camera Focus
 extension CustomCameraManager {
     func setCameraFocus(at touchPoint: CGPoint) throws {
-        guard let device = getCameraInput()?.device, !isChanging else { return }
+        guard let device = currentDevice, !isChanging else { return }
 
+        focusTask?.cancel()
+        tools.locked = false
+        tools.focus = touchPoint
         let focusPoint = convertTouchPointToFocusPoint(touchPoint)
         try setDeviceCameraFocus(focusPoint, device)
         cameraMetalView.performCameraFocusAnimation(touchPoint: touchPoint)
     }
 }
 private extension CustomCameraManager {
-    func convertTouchPointToFocusPoint(_ touchPoint: CGPoint) -> CGPoint { .init(
-        x: touchPoint.y / cameraView.frame.height,
-        y: 1 - touchPoint.x / cameraView.frame.width
-    )}
+    func convertTouchPointToFocusPoint(_ touchPoint: CGPoint) -> CGPoint {
+        // Invert the same aspect-fill crop and EXIF transform as the Metal preview.
+        let bounds = cameraMetalView.bounds
+        guard let frame = cameraMetalView.currentFrame, !bounds.isEmpty else { return CGPoint(x: 0.5, y: 0.5) }
+        let point = cameraMetalView.convert(touchPoint, from: cameraView)
+        let size = frame.extent.size
+        let scale = max(bounds.width / size.width, bounds.height / size.height)
+        let x = min(1, max(0, 0.5 + (point.x - bounds.midX) / (size.width * scale)))
+        let y = min(1, max(0, 0.5 + (point.y - bounds.midY) / (size.height * scale)))
+        switch attributes.frameOrientation {
+        case .right: return CGPoint(x: y, y: 1 - x)
+        case .left: return CGPoint(x: 1 - y, y: x)
+        case .upMirrored: return CGPoint(x: 1 - x, y: y)
+        case .downMirrored: return CGPoint(x: x, y: 1 - y)
+        case .leftMirrored: return CGPoint(x: y, y: x)
+        case .rightMirrored: return CGPoint(x: 1 - y, y: 1 - x)
+        case .down: return CGPoint(x: 1 - x, y: 1 - y)
+        default: return CGPoint(x: x, y: y)
+        }
+    }
     func setDeviceCameraFocus(_ focusPoint: CGPoint, _ device: any CaptureDevice) throws {
         try device.lockForConfiguration()
         device.setFocusPointOfInterest(focusPoint)
@@ -758,7 +802,7 @@ private extension CustomCameraManager {
 // MARK: Set Flash Mode
 extension CustomCameraManager {
     func setFlashMode(_ flashMode: CameraFlashMode) {
-        guard let device = getCameraInput()?.device, device.hasFlash, flashMode != attributes.flashMode, !isChanging else { return }
+        guard let device = currentDevice, device.hasFlash, flashMode != attributes.flashMode, !isChanging else { return }
         attributes.flashMode = flashMode
     }
 }
@@ -766,7 +810,7 @@ extension CustomCameraManager {
 // MARK: Set Light Mode
 extension CustomCameraManager {
     func setLightMode(_ lightMode: CameraLightMode) throws {
-        guard let device = getCameraInput()?.device, device.hasTorch, lightMode != attributes.lightMode, !isChanging else { return }
+        guard let device = currentDevice, device.hasTorch, lightMode != attributes.lightMode, !isChanging else { return }
 
         try setDeviceLightMode(lightMode, device)
         attributes.lightMode = device.lightMode
@@ -807,7 +851,7 @@ extension CustomCameraManager {
 // MARK: Set Exposure Mode
 extension CustomCameraManager {
     func setExposureMode(_ exposureMode: AVCaptureDevice.ExposureMode) throws {
-        guard let device = getCameraInput()?.device, exposureMode != attributes.cameraExposure.mode, !isChanging else { return }
+        guard let device = currentDevice, exposureMode != attributes.cameraExposure.mode, !isChanging else { return }
 
         try setDeviceExposureMode(exposureMode, device)
         attributes.cameraExposure.mode = device.exposureMode
@@ -824,7 +868,7 @@ private extension CustomCameraManager {
 // MARK: Set Exposure Duration
 extension CustomCameraManager {
     func setExposureDuration(_ exposureDuration: CMTime) throws {
-        guard let device = getCameraInput()?.device, exposureDuration != attributes.cameraExposure.duration, !isChanging else { return }
+        guard let device = currentDevice, exposureDuration != attributes.cameraExposure.duration, !isChanging else { return }
 
         try setDeviceExposureDuration(exposureDuration, device)
         attributes.cameraExposure.duration = device.exposureDuration
@@ -841,7 +885,7 @@ private extension CustomCameraManager {
 // MARK: Set ISO
 extension CustomCameraManager {
     func setISO(_ iso: Float) throws {
-        guard let device = getCameraInput()?.device, iso != attributes.cameraExposure.iso, !isChanging else { return }
+        guard let device = currentDevice, iso != attributes.cameraExposure.iso, !isChanging else { return }
 
         try setDeviceISO(iso, device)
         attributes.cameraExposure.iso = device.iso
@@ -858,7 +902,7 @@ private extension CustomCameraManager {
 // MARK: Set Exposure Target Bias
 extension CustomCameraManager {
     func setExposureTargetBias(_ exposureTargetBias: Float) throws {
-        guard let device = getCameraInput()?.device, exposureTargetBias != attributes.cameraExposure.targetBias, !isChanging else { return }
+        guard let device = currentDevice, exposureTargetBias != attributes.cameraExposure.targetBias, !isChanging else { return }
 
         try setDeviceExposureTargetBias(exposureTargetBias, device)
         attributes.cameraExposure.targetBias = device.exposureTargetBias
@@ -875,7 +919,7 @@ private extension CustomCameraManager {
 // MARK: Set HDR Mode
 extension CustomCameraManager {
     func setHDRMode(_ hdrMode: CameraHDRMode) throws {
-        guard let device = getCameraInput()?.device, hdrMode != attributes.hdrMode, !isChanging else { return }
+        guard let device = currentDevice, hdrMode != attributes.hdrMode, !isChanging else { return }
 
         try setDeviceHDRMode(hdrMode, device)
         attributes.hdrMode = hdrMode
@@ -902,7 +946,7 @@ extension CustomCameraManager {
 // MARK: Set Frame Rate
 extension CustomCameraManager {
     func setFrameRate(_ frameRate: Int32) throws {
-        guard let device = getCameraInput()?.device, frameRate != attributes.frameRate, !isChanging else { return }
+        guard let device = currentDevice, frameRate != attributes.frameRate, !isChanging else { return }
 
         try setDeviceFrameRate(frameRate, device)
         attributes.frameRate = device.activeVideoMaxFrameDuration.timescale
@@ -923,8 +967,8 @@ private extension CustomCameraManager {
 
 // MARK: Attributes
 extension CustomCameraManager {
-    var hasFlash: Bool { getCameraInput()?.device.hasFlash ?? false }
-    var hasLight: Bool { getCameraInput()?.device.hasTorch ?? false }
+    var hasFlash: Bool { currentDevice?.hasFlash ?? false }
+    var hasLight: Bool { currentDevice?.hasTorch ?? false }
 }
 private extension CustomCameraManager {
     var isChanging: Bool { cameraMetalView.isAnimating }
@@ -977,8 +1021,20 @@ extension CustomCameraManager {
     /// Move a retired chat session off the UI path even on a runtime error.
     /// Subsequent starts on the same queue can only run after this stop completes.
     private func retireCaptureSession() {
+        modeTask?.cancel()
+        focusTask?.cancel()
+        zoomObservation = nil
+        dedicatedInput = nil
+        geotag.stop()
+        tools = CameraOptions()
+        if standalone {
+            attributes.outputType = .photo
+            attributes.resolution = .photo
+        }
         guard attributes.multiCaptureStore.chatSession != nil, let session = captureSession as? AVCaptureSession else {
             captureSession = captureSession.stopRunningAndReturnNewInstance()
+            photoOutput = .init()
+            videoOutput = .init()
             return
         }
         chatGeneration += 1

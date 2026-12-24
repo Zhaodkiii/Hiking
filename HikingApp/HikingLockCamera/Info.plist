@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>EXAppExtensionAttributes</key>
+    <dict>
+        <key>EXExtensionPointIdentifier</key>
+        <string>com.apple.securecapture</string>
+    </dict>
+    <key>NSCameraUsageDescription</key>
+    <string>从锁屏打开徒步相机拍摄照片。</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>将拍摄的照片保存到系统相册。</string>
+</dict>
+</plist>

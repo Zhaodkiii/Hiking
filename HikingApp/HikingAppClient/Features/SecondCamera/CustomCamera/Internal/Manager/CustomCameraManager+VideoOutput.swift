@@ -22,7 +22,7 @@ import SwiftUI
     private(set) var output: AVCaptureMovieFileOutput = .init()
     private(set) var timer: CustomCameraTimer = .init(.camera)
     private(set) var recordingTime: CustomCameraTime = .zero
-    private(set) var firstRecordedFrame: UIImage?
+    private var recordingMode: CaptureMode = .movie
 }
 
 // MARK: Setup
@@ -56,10 +56,14 @@ extension CustomCameraManagerVideoOutput {
 // MARK: Start Recording
 private extension CustomCameraManagerVideoOutput {
     func startRecording() {
-        guard let url = prepareUrlForVideoRecording() else { return }
+        guard let url = prepareUrlForVideoRecording() else {
+            parent.tools.message = "无法创建视频文件，请检查存储空间"
+            return
+        }
 
         configureOutput()
-        storeLastFrame()
+        guard output.connection(with: .video)?.isActive == true else { return }
+        recordingMode = parent.tools.mode
         output.startRecording(to: url, recordingDelegate: self)
         startRecordingTimer()
         parent.objectWillChange.send()
@@ -75,14 +79,6 @@ private extension CustomCameraManagerVideoOutput {
         connection.isVideoMirrored = parent.attributes.mirrorOutput ? parent.attributes.cameraPosition != .front : parent.attributes.cameraPosition == .front
         connection.videoOrientation = parent.attributes.deviceOrientation
     }
-    func storeLastFrame() {
-        guard let texture = parent.cameraMetalView.currentDrawable?.texture,
-              let ciImage = CIImage(mtlTexture: texture, options: nil),
-              let cgImage = parent.cameraMetalView.ciContext.createCGImage(ciImage, from: ciImage.extent)
-        else { return }
-
-        firstRecordedFrame = UIImage(cgImage: cgImage, scale: 1.0, orientation: parent.attributes.deviceOrientation.toImageOrientation())
-    }
     func startRecordingTimer() { try? timer
         .publish(every: 1) { [self] in
             recordingTime = $0
@@ -95,27 +91,54 @@ private extension CustomCameraManagerVideoOutput {
 // MARK: Stop Recording
 private extension CustomCameraManagerVideoOutput {
     func stopRecording() {
-        presentLastFrame()
+        parent.tools.finishing = true
         output.stopRecording()
         timer.reset()
     }
 }
-private extension CustomCameraManagerVideoOutput {
-    func presentLastFrame() {
-        guard let firstRecordedFrame = CustomCameraMedia(data: firstRecordedFrame) else { return }
-        parent.presentCapturedMedia(firstRecordedFrame)
-    }
-}
-
-// MARK: Receive Data
 extension CustomCameraManagerVideoOutput: @preconcurrency AVCaptureFileOutputRecordingDelegate {
-    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: (any Error)?) { Task {
-        let videoURL = try await prepareVideo(outputFileURL: outputFileURL, cameraFilters: parent.attributes.cameraFilters)
-        guard let capturedVideo = CustomCameraMedia(data: videoURL) else { return }
+    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo url: URL,
+                    from connections: [AVCaptureConnection], error: Error?) {
+        timer.reset()
+        guard let parent, parent.videoOutput === self, parent.attributes.sessionState != .idle else { return }
+        parent.tools.finishing = true
+        Task {
+            defer { parent.tools.finishing = false }
+            do {
+                if let error, (error as NSError).userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool != true { throw error }
+                let prepared = try await prepareVideo(outputFileURL: url, cameraFilters: parent.attributes.cameraFilters)
+                let result = try await retime(prepared)
+                guard parent.videoOutput === self, parent.attributes.sessionState != .idle,
+                      let media = CustomCameraMedia(data: result) else { return }
+                parent.presentCapturedMedia(media)
+            } catch {
+                parent.tools.message = error.localizedDescription
+            }
+        }
+    }
 
-        await Task.sleep(seconds: Animation.duration)
-        parent.replacePresentedCapturedMedia(capturedVideo)
-    }}
+    private func retime(_ url: URL) async throws -> URL {
+        guard recordingMode == .slow || recordingMode == .lapse else { return url }
+        let source = AVURLAsset(url: url)
+        let composition = AVMutableComposition()
+        guard let track = try await source.loadTracks(withMediaType: .video).first,
+              let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let destination = FileManager.prepareURLForVideoOutput() else { throw CustomCameraError.cannotSetupOutput }
+        let range = try await track.load(.timeRange)
+        try video.insertTimeRange(range, of: track, at: .zero)
+        video.preferredTransform = try await track.load(.preferredTransform)
+        let scale = recordingMode == .slow ? 4.0 : 0.1
+        video.scaleTimeRange(CMTimeRange(start: .zero, duration: range.duration),
+                             toDuration: CMTimeMultiplyByFloat64(range.duration, multiplier: scale))
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
+        else { throw CustomCameraError.cannotSetupOutput }
+        let render = AVMutableVideoComposition(propertiesOf: composition)
+        render.frameDuration = CMTime(value: 1, timescale: 30)
+        exporter.videoComposition = render
+        try await exporter.export(to: destination, as: .mov)
+        try? FileManager.default.removeItem(at: url)
+        return destination
+    }
 }
 private extension CustomCameraManagerVideoOutput {
     func prepareVideo(outputFileURL: URL, cameraFilters: [CIFilter]) async throws -> URL {
@@ -147,7 +170,7 @@ private extension CustomCameraManagerVideoOutput {
         .applyingFilters(filters)
     }
     nonisolated func prepareAssetExportSession(_ asset: AVAsset, _ fileUrl: URL?, _ composition: AVVideoComposition?) -> AVAssetExportSession? {
-        let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080)
+        let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality)
         export?.outputFileType = .mov
         export?.outputURL = fileUrl
         export?.videoComposition = composition

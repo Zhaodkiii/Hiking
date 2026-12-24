@@ -91,6 +91,7 @@ internal extension CustomCameraScreen {
         CameraBridgeView(cameraManager: cameraManager)
             .equatable()
             .reportCameraPreviewFrame()
+            .overlay { CameraIndicators(manager: cameraManager) }
     }
 }
 internal extension CustomCameraScreen {
