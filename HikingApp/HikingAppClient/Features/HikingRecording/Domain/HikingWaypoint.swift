@@ -4,11 +4,13 @@ import Foundation
 struct HikingWaypoint: Identifiable {
     let id: String
     let coordinate: CLLocationCoordinate2D
-    let title: String
-    let note: String
+    var title: String
+    var note: String
     let createdAt: Date
     let photoURL: URL?
     let symbol: String
+    var distanceMeters: Double?
+    var altitudeMeters: Double?
 }
 
 enum HikingWaypointError: LocalizedError {

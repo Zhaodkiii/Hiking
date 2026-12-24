@@ -50,7 +50,8 @@ extension HikingTrackStore {
             if !inUse {
                 var urls = [URL]()
                 if marker {
-                    urls.append(directory.appendingPathComponent("WaypointPhotos").appendingPathComponent(name))
+                    let photo = directory.appendingPathComponent("WaypointPhotos").appendingPathComponent(name)
+                    urls.append(contentsOf: [photo, photo.appendingPathExtension("edits")])
                 } else {
                     HikingFixJournal.clear(in: directory, activity: record)
                     if let photos = photoFolder(for: record) { urls.append(photos) }

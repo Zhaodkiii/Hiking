@@ -38,7 +38,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             scheduleReferenceExpiry()
             if changingDirection { return }
             referenceDeviation = HikingReferenceDeviation(segments: referenceSegments)
-            deviationStatus = referenceDeviation.hasReference ? .waiting : nil
+            if phase == .recording, let fix = reliableRecordingFix(at: .now) {
+                referenceDeviation.observe(fix, now: .now, precise: true)
+            }
+            deviationStatus = referenceDeviation.hasReference ? referenceDeviation.status : nil
         }
     }
     @Published private(set) var deviationStatus: HikingReferenceDeviation.Status?
@@ -618,7 +621,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func recordingRouteProgress(at now: Date) -> HikingReferencePath.Progress? {
-        guard reliableRecordingFix(at: now) != nil, !recordingRouteOffCourse(at: now) else { return nil }
+        guard phase == .recording, reliableRecordingFix(at: now) != nil, deviationStatus == .onRoute else { return nil }
         return referenceProgress
     }
 
@@ -688,7 +691,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return .init(hike: header.id, capturedAt: time, position: position)
     }
 
-    func saveUnlocatedPhoto(_ data: Data, capture: HikingPhotoCapture? = nil) async throws {
+    func saveUnlocatedPhoto(_ data: Data, capture: HikingPhotoCapture? = nil, markup: HikingPhotoMarkup? = nil, note: String = "") async throws {
         guard let store, let header, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
         let id = UUID()
         guard let folder = store.photoFolder(for: header.id)?.appendingPathComponent(id.uuidString) else {
@@ -696,8 +699,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         }
         store.pendingPhotos.insert(id)
         defer { store.pendingPhotos.remove(id) }
-        try await HikingReviewPhotos.write(data, into: folder)
         do {
+            try await HikingReviewPhotos.write(data, into: folder)
+            try markup?.write(to: folder.appendingPathComponent("edits"))
+            if !note.isEmpty {
+                try Data(note.utf8).write(to: folder.appendingPathComponent("caption.txt"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
             guard self.header?.id == header.id, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
             try store.appendUnlocatedPhoto(id, hike: header.id, capture: capture)
         } catch {
@@ -708,11 +715,23 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         livePhotoDidSave?()
     }
 
-    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil, capture: HikingPhotoCapture? = nil) throws {
+    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil, capture: HikingPhotoCapture? = nil, distanceAtCapture: Double? = nil, markup: HikingPhotoMarkup? = nil) throws {
         guard let store, let header, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
-        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest, capture: capture)
+        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest, capture: capture, distance: distanceAtCapture ?? distanceMeters, markup: markup)
         waypoints.append(point)
         if photo != nil { livePhotoDidSave?() }
+    }
+
+    func changeWaypoint(id: String, edits: (title: String, note: String)?) throws {
+        guard let store, let header, canResume, canShowActiveActivity,
+              let index = waypoints.firstIndex(where: { $0.id == id }) else { throw HikingWaypointError.inactive }
+        try store.changeWaypoint(hike: header.id, id: id, edits: edits)
+        if let edits {
+            waypoints[index].title = edits.title
+            waypoints[index].note = edits.note
+        } else {
+            waypoints.remove(at: index)
+        }
     }
 
     func waypoints(for record: HikingSavedRecord) -> [HikingWaypoint] {

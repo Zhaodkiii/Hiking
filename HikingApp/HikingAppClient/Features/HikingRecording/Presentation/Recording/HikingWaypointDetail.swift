@@ -15,7 +15,12 @@ struct HikingWaypointThumbnail: View {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 } else {
-                    Image(systemName: "photo").foregroundStyle(.secondary)
+                    if fit && displayed == url {
+                        Label("照片暂不可用", systemImage: "photo.badge.exclamationmark")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "photo").foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -61,6 +66,8 @@ struct HikingWaypointDetail: View {
                         }
                     }
                     Label(waypoint.title, systemImage: waypoint.symbol).font(.title2.bold())
+                    LabeledContent("距起点", value: waypoint.distanceMeters.map(RecordingRouteDistance.text) ?? "—")
+                    LabeledContent("标记海拔", value: waypoint.altitudeMeters.map { "\(Int($0.rounded())) m" } ?? "—")
                     LabeledContent("记录时间", value: waypoint.createdAt.formatted(date: .abbreviated, time: .standard))
                     LabeledContent("纬度", value: String(format: "%.6f°", waypoint.coordinate.latitude)).textSelection(.enabled)
                     LabeledContent("经度", value: String(format: "%.6f°", waypoint.coordinate.longitude)).textSelection(.enabled)

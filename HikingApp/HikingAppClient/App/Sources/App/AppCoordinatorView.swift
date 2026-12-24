@@ -639,6 +639,10 @@ struct SupportMainCoordinatorView: View {
             }
             .badge(messageBadge > 0 ? Text(messageBadge > 99 ? "99+" : String(messageBadge)) : nil)
 
+            Tab(SecondCameraEditorL10n.Home.tabTitle, systemImage: "camera.fill", value: SupportRootTab.secondCamera) {
+                SecondCameraHomeView()
+            }
+
             Tab("我的", systemImage: "person.fill", value: SupportRootTab.settings) {
                 HikingProfileHome(api: destinationAPI, formal: formalOwner != nil,
                                   localName: session?.accountLabel, cloudReady: cloudReady,
@@ -804,11 +808,12 @@ private enum SupportRootTab: Hashable {
     case healthHome
     case messages
     case teams
+    case secondCamera
     case settings
 
     var title: String {
         switch self {
-        case .healthHome, .settings: ""
+        case .healthHome, .secondCamera, .settings: ""
         case .recording: "徒步记录"
         case .messages: "消息"
         case .teams: ""

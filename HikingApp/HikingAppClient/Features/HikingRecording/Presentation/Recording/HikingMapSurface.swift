@@ -124,6 +124,7 @@ struct HikingMapSurface: View {
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
     var waypointClusterPresented: Bool? = nil
+    var highlightedWaypointID: String? = nil
     var recordingTools: AnyView? = nil
     var channelMenus: RecordingChannelMenus? = nil
     var routeGuidance: AnyView? = nil
@@ -166,6 +167,9 @@ struct HikingMapSurface: View {
     @ViewBuilder
     private func deviationBanner(_ status: HikingReferenceDeviation.Status) -> some View {
         switch status {
+        case .approaching(let meters):
+            Text("尚未到达线路 · 距线路约 " + RecordingRouteDistance.text(Double(meters)))
+                .font(.footnote.bold()).padding(10).background(.regularMaterial, in: Capsule())
         case .offRoute(let meters):
             Label("已偏离参考线路约 \(meters) 米", systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.bold())
@@ -202,6 +206,7 @@ struct HikingMapSurface: View {
                              searchTarget: searchTarget, bottomInset: bottomInset,
                              waypoints: waypoints, onWaypointSelect: onWaypointSelect,
                              onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
+                             highlightedWaypointID: highlightedWaypointID,
                              heading: heading,
                              focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
                              nextMarker: nextMarker, previewID: previewID)
@@ -441,9 +446,16 @@ struct HikingMapSurface: View {
 
     private var modeName: String { authorized ? tracking.mode.hikingButton.title : "定位未授权" }
 
+    private var trackingHint: String? {
+        if case .approaching = deviationStatus, tracking.mode == .none, !isPaused, previewID == nil {
+            return "回到我的位置"
+        }
+        return navigationFeedback
+    }
+
     private var navigationButton: some View {
         let button = tracking.mode.hikingButton
-        return tool(HikingMapTracking.symbol(for: tracking.mode, authorization: authorization), "地图导航模式") { selectTracking(button.next) }
+        return tool(HikingMapTracking.symbol(for: tracking.mode, authorization: authorization), tracking.mode == .none ? "回到我的位置" : "地图导航模式") { selectTracking(button.next) }
             .accessibilityIdentifier("recording.recenter")
             .accessibilityValue(modeName)
             .accessibilityHint("轻点切换跟随模式，长按选择。")
@@ -455,8 +467,8 @@ struct HikingMapSurface: View {
                 }.pickerStyle(.inline)
             }
             .overlay(alignment: isActive ? .trailing : .leading) {
-                if let navigationFeedback {
-                    Text(navigationFeedback)
+                if let trackingHint {
+                    Text(trackingHint)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.regularMaterial, in: Capsule())
@@ -549,6 +561,8 @@ class TrailMapCanvas: MKMapView {
     }
 }
 
+nonisolated final class HikingWaypointHighlight: MKPointAnnotation {}
+
 private struct TrailMapView: UIViewRepresentable {
     let makeCanvas: () -> TrailMapCanvas
     let paused: Bool
@@ -573,6 +587,7 @@ private struct TrailMapView: UIViewRepresentable {
     let onWaypointSelect: ((HikingWaypoint) -> Void)?
     let onWaypointCluster: (([HikingWaypoint]) -> Void)?
     let waypointClusterPresented: Bool?
+    var highlightedWaypointID: String? = nil
     let heading: CLLocationDirection?
     let focusTarget: HikingMapSearchTarget?
     let onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -672,6 +687,8 @@ private struct TrailMapView: UIViewRepresentable {
         state.fitReferenceIfVisible(on: map, bottomInset: bottomInset, animated: !reduceMotion)
         state.showSearchTarget(searchTarget, on: map, animated: !reduceMotion)
         state.focusMember(focusTarget, on: map, animated: !reduceMotion)
+        state.highlight(highlightedWaypointID.flatMap { id in waypoints.first { $0.id == id } },
+                        on: map, animated: !reduceMotion)
     }
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
@@ -704,6 +721,34 @@ private struct TrailMapView: UIViewRepresentable {
         private var onLive: (([LivePerson]) -> Void)?
         private var liveSource: [LivePerson] = []
         private var markerPin: MKPointAnnotation?
+        private var activeWaypoint: String?
+        private var highlightPin: MKPointAnnotation?
+        private var priorTracking: MKUserTrackingMode = .none
+
+        func highlight(_ point: HikingWaypoint?, on map: MKMapView, animated: Bool) {
+            guard activeWaypoint != point?.id else { return }
+            if let highlightPin { map.removeAnnotation(highlightPin) }
+            highlightPin = nil
+            if activeWaypoint == nil { priorTracking = map.userTrackingMode }
+            activeWaypoint = point?.id
+            guard let point else {
+                if priorTracking != .none { tracking?.select(priorTracking, animated: animated) }
+                return
+            }
+            resumeFollow?.cancel()
+            cancelFit()
+            map.setUserTrackingMode(.none, animated: false)
+            let pin = HikingWaypointHighlight()
+            pin.coordinate = display(point.coordinate)
+            highlightPin = pin
+            map.addAnnotation(pin)
+            // Keep the zoom level and only pan when the sheet would hide the pin.
+            let visible = map.bounds.inset(by: map.layoutMargins).insetBy(dx: 38, dy: 38)
+            if !visible.contains(map.convert(pin.coordinate, toPointTo: map)) {
+                map.setCenter(pin.coordinate, animated: animated)
+            }
+        }
+
 
         private var teamPins: [String: NearbyTeamPin] = [:]
         private var onNearby: (([NearbyTeam]) -> Void)?
@@ -1127,6 +1172,18 @@ private struct TrailMapView: UIViewRepresentable {
                 return marker
             }
             if let view = liveLayer.view(for: annotation, on: map) { return view }
+            if let highlightPin, highlightPin === annotation {
+                let ring = MKAnnotationView(annotation: annotation, reuseIdentifier: nil)
+                ring.frame.size = CGSize(width: 38, height: 38)
+                ring.layer.cornerRadius = 19
+                ring.layer.borderWidth = 4
+                ring.layer.borderColor = UIColor.systemOrange.cgColor
+                ring.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.22)
+                ring.isEnabled = false
+                ring.displayPriority = .required
+                ring.zPriority = .max
+                return ring
+            }
             if let view = waypointLayer.view(for: annotation, on: map) { return view }
             if let markerPin, markerPin === annotation {
                 let view = (map.dequeueReusableAnnotationView(withIdentifier: "next-marker") as? MKMarkerAnnotationView)

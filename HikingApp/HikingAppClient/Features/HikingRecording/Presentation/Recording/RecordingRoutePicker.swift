@@ -1,4 +1,4 @@
-import CoreLocation
+import MapKit
 import SwiftUI
 
 private enum RecordingRouteSource {
@@ -12,6 +12,10 @@ private struct RecordingRouteOption: Identifiable {
     let id: String
     let title: String
     let source: RecordingRouteSource
+    var local: Bool {
+        if case .published = source { return false }
+        return true
+    }
     let summary: String
     let preview: HikingGeometry?
     let distance: Double?
@@ -28,7 +32,15 @@ private struct RecordingRouteOption: Identifiable {
         distance = fix.flatMap { HikingRouteProximity.meters(from: $0.coordinate, to: lines) }
         let location = distance.map { "距线路 " + RecordingRouteDistance.text($0) }
             ?? startDistance.map { "距起点 " + RecordingRouteDistance.text($0) }
-        summary = [origin, RecordingRouteDistance.text(meters), location].compactMap { $0 }.joined(separator: " · ")
+        let ascent: Double?
+        switch source {
+        case .published(let route): ascent = route.ascentM
+        case .offline(let package): ascent = package.route.ascentM
+        case .history(let record): ascent = record.hasElevation ? record.ascentMeters : nil
+        case .imported(let entry): ascent = entry.summary?.ascent
+        }
+        let climb = ascent.map { "爬升 " + RecordingRouteDistance.text($0) }
+        summary = [origin, RecordingRouteDistance.text(meters), climb, location].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func published(_ route: HikingPublishedRoute, from fix: CLLocation?, package: HikingDownloadedRoute? = nil) -> Self {
@@ -79,6 +91,15 @@ struct RecordingRoutePicker: View {
     @State private var error: String?
     @State private var choosingDirection = false
     @State private var changing = false
+    @State private var stopping = false
+    @State private var departure: Departure?
+    @State private var copyStart: String?
+
+    private struct Departure {
+        let start: CLLocationCoordinate2D
+        let reversed: Bool
+        let message: String
+    }
     @FocusState private var searching: Bool
 
     private var files: HikingGPXFiles {
@@ -139,10 +160,30 @@ struct RecordingRoutePicker: View {
             if let selection { await prepare(selection) }
         }
         .onDisappear { clearSelection() }
+        .alert("结束跟线？", isPresented: $stopping) {
+            Button("取消", role: .cancel) {}
+            Button("结束跟线", role: .destructive) {
+                do { try session.applySavedReference(nil); onClose() }
+                catch { self.error = error.localizedDescription }
+            }
+        } message: {
+            Text(session.phase == .paused ? "仅移除参考线路，本次记录将保持暂停。" : "仅移除参考线路，徒步记录将继续。")
+        }
+        .alert("尚未到达线路", isPresented: Binding(get: { departure != nil }, set: { if !$0 { departure = nil } }),
+               presenting: departure) { trip in
+            Button("前往起点") { openMaps(trip.start) }
+            Button("直接跟线") { apply(reversed: trip.reversed) }
+            Button("取消", role: .cancel) {}
+        } message: { trip in Text(trip.message) }
+        .alert("无法打开地图", isPresented: Binding(get: { copyStart != nil }, set: { if !$0 { copyStart = nil } }),
+               presenting: copyStart) { coordinates in
+            Button("复制起点坐标") { UIPasteboard.general.string = coordinates }
+            Button("取消", role: .cancel) {}
+        } message: { Text("起点坐标（WGS84）\n" + $0) }
         .confirmationDialog("当前位置接近多个路段，请确认跟线方向", isPresented: $choosingDirection,
                             titleVisibility: .visible) {
-            Button("按原方向") { apply(reversed: false) }
-            Button("反向跟线") { apply(reversed: true) }
+            Button("按原方向") { checkDeparture(reversed: false) }
+            Button("反向跟线") { checkDeparture(reversed: true) }
             Button("取消", role: .cancel) {}
         } message: {
             Text("暂时无法确定所在路段，定位明确后再显示剩余距离。")
@@ -164,7 +205,7 @@ struct RecordingRoutePicker: View {
                     do { try session.reverseReference(); onClose() } catch { self.error = error.localizedDescription }
                 }
                 action("结束跟线", symbol: "xmark.circle", id: "stop") {
-                    do { try session.applySavedReference(nil); onClose() } catch { self.error = error.localizedDescription }
+                    stopping = true
                 }
                 Text("结束跟线只移除参考线路，保留本次活动的所有记录。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -227,6 +268,9 @@ struct RecordingRoutePicker: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(option.title).font(.headline).lineLimit(2)
                                 Text(option.summary).font(.footnote).foregroundStyle(.secondary)
+                                if option.local && option.unavailable == nil {
+                                    Label("离线可用", systemImage: "checkmark.circle").font(.caption)
+                                }
                                 if let reason = option.unavailable {
                                     Text(reason).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                 }
@@ -306,6 +350,7 @@ struct RecordingRoutePicker: View {
         func sorted(_ values: [RecordingRouteOption]) -> [RecordingRouteOption] {
             values.sorted { first, second in
                 if (first.unavailable == nil) != (second.unavailable == nil) { return first.unavailable == nil }
+                if first.local != second.local { return first.local }
                 return (first.distance ?? .infinity) < (second.distance ?? .infinity)
             }
         }
@@ -386,8 +431,35 @@ struct RecordingRoutePicker: View {
            HikingReferencePath(lines: preview.lines).isAmbiguous(at: location) {
             choosingDirection = true
         } else {
-            apply(reversed: false)
+            checkDeparture(reversed: false)
         }
+    }
+
+    private func openMaps(_ start: CLLocationCoordinate2D) {
+        let point = HikingCoordinates.mapPoint(start)
+        let item = MKMapItem(location: CLLocation(latitude: point.latitude, longitude: point.longitude), address: nil)
+        item.name = "线路起点"
+        if !item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault]) {
+            copyStart = String(format: "%.6f, %.6f", start.latitude, start.longitude)
+        }
+    }
+
+    private func checkDeparture(reversed: Bool) {
+        guard let preview else { return }
+        let lines = HikingReferencePath.oriented(preview.lines, reversed: reversed)
+        if let fix = session.reliableRecordingFix(at: .now),
+           let start = lines.first(where: { $0.count > 1 })?.first {
+            let near = HikingReferenceDeviation(segments: lines).distance(to: fix.coordinate)
+            if near.isFinite && near > HikingReferenceDeviation.arrivalRadius {
+                let distance = fix.distance(from: CLLocation(latitude: start.latitude, longitude: start.longitude))
+                let message = "距起点约 " + RecordingRouteDistance.text(distance)
+                    + "，距线路最近处约 " + RecordingRouteDistance.text(near)
+                    + "（直线距离）。直接跟线将在到达线路后开启偏航提醒。"
+                departure = Departure(start: start, reversed: reversed, message: message)
+                return
+            }
+        }
+        apply(reversed: reversed)
     }
 
     private func apply(reversed: Bool) {

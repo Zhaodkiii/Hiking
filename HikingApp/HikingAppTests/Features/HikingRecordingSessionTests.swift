@@ -551,6 +551,80 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertNil(gallery.offset_mm)
     }
 
+    @MainActor func testAnnotatedMarkerPersistenceAndRemovalDuringRecording() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        session.start()
+        let capture = try XCTUnwrap(session.photoCapture(at: .now))
+        let location = CLLocation(coordinate: .init(latitude: 27, longitude: 114), altitude: 606,
+                                  horizontalAccuracy: 5, verticalAccuracy: 3, timestamp: capture.capturedAt)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 60)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
+        }
+        let source = try XCTUnwrap(image.pngData())
+        var draft = HikingWaypointPhotoDraft(source)
+        let editor = try draft.begin()
+        editor.model.append(item: SecondCameraImageEditorStrokeItem(color: .red, strokeType: .ellipse,
+            unitSamples: [CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.6, y: 0.7)], unitStrokeWidth: 0.02))
+        try draft.accept(XCTUnwrap(editor.model.renderOutput()), session: editor)
+        XCTAssertTrue(session.waypoints.isEmpty)
+        XCTAssertNotEqual(source, draft.photo)
+        let copy = try draft.begin()
+        XCTAssertEqual(copy.model.itemCount(), 1)
+        copy.model.undo()
+        XCTAssertEqual(try draft.begin().model.itemCount(), 1, "取消二次编辑应保留上次标注")
+        try session.addWaypoint(title: "路口", note: "右侧绕行", symbol: "camera.fill", location: location,
+                                photo: draft.photo, capture: capture, distanceAtCapture: 120.8, markup: draft.markup)
+        let point = try XCTUnwrap(session.waypoints.first)
+        let photo = try XCTUnwrap(point.photoURL)
+        let folder = photo.appendingPathExtension("edits")
+        try session.changeWaypoint(id: point.id, edits: ("岔路", "前方落石"))
+        let store = try HikingTrackStore(directory: directory)
+        let restored = try XCTUnwrap(store.waypoints(for: capture.hike).first)
+        XCTAssertEqual(restored.note, "前方落石")
+        XCTAssertEqual(restored.title, "岔路")
+        XCTAssertEqual(restored.distanceMeters, 120.8)
+        XCTAssertEqual(restored.altitudeMeters, 606)
+        XCTAssertEqual(restored.createdAt.timeIntervalSince1970, capture.capturedAt.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(try Data(contentsOf: photo), draft.photo)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("source")), source)
+        let json = try Data(contentsOf: folder.appendingPathComponent("layers.json"))
+        XCTAssertTrue(String(decoding: json, as: UTF8.self).contains("ellipse"))
+        XCTAssertEqual(try store.unclaimedPhotoCount(capture.hike), 1)
+        XCTAssertThrowsError(try store.changeWaypoint(hike: UUID().uuidString, id: point.id, edits: nil))
+        XCTAssertThrowsError(try session.changeWaypoint(id: point.id, edits: (" ", "")))
+        try session.changeWaypoint(id: point.id, edits: nil)
+        XCTAssertTrue(try store.waypoints(for: capture.hike).isEmpty)
+        XCTAssertTrue(try store.photoCaptures(hike: capture.hike).isEmpty)
+        XCTAssertEqual(try store.unclaimedPhotoCount(capture.hike), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
+        XCTAssertTrue(session.waypoints.isEmpty)
+        XCTAssertEqual(session.phase, .recording)
+        XCTAssertEqual(try store.unfinished()?.id, capture.hike)
+        session.pause()
+    }
+
+    @MainActor func testRecentGradeRequiresContinuousReliableSamples() throws {
+        var profile = HikingElevationProfile()
+        func add(_ lon: Double, _ alt: Double, segment: Int = 1, accuracy: Double = 3) {
+            profile.append(CLLocation(coordinate: .init(latitude: 0, longitude: lon), altitude: alt,
+                                      horizontalAccuracy: 4, verticalAccuracy: accuracy, timestamp: .now), segment: segment)
+        }
+        add(0, 100)
+        add(0.0001, 101)
+        XCTAssertNil(profile.recentGrade)
+        add(0.0004, 104)
+        XCTAssertEqual(try XCTUnwrap(profile.recentGrade), 9, accuracy: 0.3)
+        add(0.001, 200, segment: 2)
+        XCTAssertNil(profile.recentGrade)
+        add(0.002, 201, segment: 2, accuracy: -1)
+        add(0.003, 202, segment: 2)
+        XCTAssertNil(profile.recentGrade)
+    }
+
     @MainActor func testWaypointRecoveryPhotosAndDeletion() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
