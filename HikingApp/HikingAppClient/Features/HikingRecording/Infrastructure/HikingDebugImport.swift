@@ -69,11 +69,13 @@ nonisolated final class HikingDebugMarkers {
         if let old { try FileManager.default.removeItem(at: old) }
     }
 
-    func replace(with url: URL) async throws {
+    func replace(with url: URL, recording: HikingRecordingSession? = nil) async throws {
+        let target = recording?.debugTargetID
+        if recording != nil && target == nil { throw HikingGPXDocument.SourceError.unavailable }
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        // Build a complete private store before switching the pointer. Never open the user's database.
+        // Build a complete private store before switching the pointer.
         let id = UUID().uuidString
         let directory = root.appending(path: id)
         do {
@@ -100,6 +102,14 @@ nonisolated final class HikingDebugMarkers {
             try Task.checkCancellation()
             try id.write(to: pointer, atomically: true, encoding: .utf8)
             let old = session?.store?.directory
+            if let recording, let target {
+                do { try recording.replaceRecording(with: next, target: target) }
+                catch {
+                    if let old { try old.lastPathComponent.write(to: pointer, atomically: true, encoding: .utf8) }
+                    else { try FileManager.default.removeItem(at: pointer) }
+                    throw error
+                }
+            }
             session = next
             if let old { try? FileManager.default.removeItem(at: old) }
         } catch {

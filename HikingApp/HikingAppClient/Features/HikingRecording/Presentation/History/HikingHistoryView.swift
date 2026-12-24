@@ -14,7 +14,7 @@ struct HikingHistoryView: View {
             }
         }
         #if DEBUG
-        .modifier(DebugHikeControls())
+        .modifier(DebugHikeControls(recording: session))
         #endif
         .navigationTitle("本地徒步记录")
         .toolbar {
@@ -50,7 +50,7 @@ private struct HistoryList: View {
 
     private var hasTestRecord: Bool {
         #if DEBUG
-        HikingDebugImport.shared.session?.records.first != nil
+        !session.usingTestTrack && HikingDebugImport.shared.session?.records.first != nil
         #else
         false
         #endif
@@ -174,33 +174,14 @@ struct HikingActivityDeletion: ViewModifier {
 }
 
 #if DEBUG
-import UniformTypeIdentifiers
-
 private struct DebugHikeControls: ViewModifier {
-    private let importer = HikingDebugImport.shared
-    @State private var picking = false
+    @ObservedObject var recording: HikingRecordingSession
     @State private var showing = false
-    @State private var failure: String?
 
     func body(content: Content) -> some View {
         content
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("导入测试行程", systemImage: "folder.badge.plus") { picking = true }
-                        if importer.session != nil {
-                            Button("清空测试记录", systemImage: "trash", role: .destructive) {
-                                do { try importer.clear() } catch { failure = error.localizedDescription }
-                            }
-                        }
-                    } label: { Label("调试徒步记录", systemImage: "hammer") }
-                    .disabled(importer.busy)
-                }
-            }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if importer.busy {
-                    ProgressView("正在导入测试行程…").padding()
-                } else if let record = importer.session?.records.first {
+                if !recording.usingTestTrack, let record = HikingDebugImport.shared.session?.records.first {
                     Button { showing = true } label: {
                         HStack {
                             Label("测试记录", systemImage: "hammer")
@@ -213,27 +194,21 @@ private struct DebugHikeControls: ViewModifier {
                 }
             }
             .navigationDestination(isPresented: $showing) {
-                if let session = importer.session, let record = session.records.first {
-                    HikingSavedActivityView(session: session, record: record, onOpenRecording: { showing = false },
-                                            onDeleted: { showing = false; try? importer.clear() }, localPreview: true)
-                        .environment(\.hikingActivityCloudSync, nil)
-                        .environment(\.destinationAPI, nil)
-                }
+                DebugHikeDetail { showing = false }
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: ["gpx", "kml", "kmz"].compactMap {
-                UTType(filenameExtension: $0)
-            }) { result in
-                Task {
-                    do {
-                        try await importer.replace(with: result.get())
-                        showing = true
-                    } catch CocoaError.userCancelled { }
-                    catch { failure = error.localizedDescription }
-                }
-            }
-            .alert("测试记录操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                Button("知道了") { failure = nil }
-            } message: { Text(failure ?? "") }
+    }
+}
+
+struct DebugHikeDetail: View {
+    let close: () -> Void
+
+    var body: some View {
+        if let session = HikingDebugImport.shared.session, let record = session.records.first {
+            HikingSavedActivityView(session: session, record: record, onOpenRecording: close,
+                                    onDeleted: { close(); try? HikingDebugImport.shared.clear() }, localPreview: true)
+                .environment(\.hikingActivityCloudSync, nil)
+                .environment(\.destinationAPI, nil)
+        }
     }
 }
 #endif

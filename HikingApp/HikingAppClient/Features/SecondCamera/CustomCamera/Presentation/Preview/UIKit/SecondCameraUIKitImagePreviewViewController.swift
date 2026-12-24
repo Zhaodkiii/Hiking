@@ -137,6 +137,34 @@ final class SecondCameraUIKitImagePreviewViewController: UIViewController {
         imageContainerView.setImage(image)
         imageContainerView.setCornerRadius(cornerRadius)
         scrollView.addSubview(imageContainerView)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        imageContainerView.addGestureRecognizer(doubleTap)
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        let minimum = scrollView.minimumZoomScale
+        let animated = !UIAccessibility.isReduceMotionEnabled
+        if scrollView.zoomScale > minimum * 1.001 {
+            scrollView.setZoomScale(minimum, animated: animated)
+            return
+        }
+
+        let target = SecondCameraImagePreviewLayout.doubleTapZoomScale(
+            imageScale: image.scale,
+            displayScale: scrollView.traitCollection.displayScale,
+            minimum: minimum,
+            maximum: scrollView.maximumZoomScale
+        )
+        guard target > minimum else { return }
+
+        // zoom(to:) 使用未缩放的图片容器坐标。
+        let point = gesture.location(in: imageContainerView)
+        let width = scrollView.bounds.width / target
+        let height = scrollView.bounds.height / target
+        let rect = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
+        scrollView.zoom(to: rect, animated: animated)
     }
 
     // MARK: - Updates

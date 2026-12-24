@@ -87,6 +87,53 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     var activitySyncDidChange: (() -> Void)?
     var livePhotoDidSave: (() -> Void)?
     private var header: HikingTrackHeader?
+    #if DEBUG
+    @Published private(set) var debugRecord: HikingSavedRecord?
+    var debugTargetID: String? { phase == .recording ? (debugRecord?.id ?? header?.id) : nil }
+
+    func replaceRecording(with source: HikingRecordingSession, target: String) throws {
+        guard let record = source.records.first, let imported = source.store else { throw HikingImportError.empty }
+        let lines = try imported.segments(for: record.id)
+        let markers = try imported.waypoints(for: record.id)
+        let profile = try imported.elevationProfile(for: record.id)
+        finishPendingWrite()
+        guard debugTargetID == target, canShowActiveActivity, failedBatch == nil, let store else {
+            throw TrackStoreError(message: "当前记录已改变，请重新选择文件。")
+        }
+        // Only retire this exact open draft once the isolated replacement is fully readable.
+        if let current = header {
+            try store.removeDebugDraft(current.id)
+            liveActivity.finish(current)
+        }
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        motionSampler = nil
+        runStart = nil
+        #if !targetEnvironment(macCatalyst)
+        manager.allowsBackgroundLocationUpdates = false
+        #endif
+        clearSession(finished: false)
+        debugRecord = record
+        baselineSeconds = Double(record.seconds)
+        distanceMeters = record.distanceMeters
+        ascentMeters = record.ascentMeters
+        descentMeters = record.descentMeters
+        elevationProfile = profile
+        segments = lines
+        waypoints = markers
+        location = nil
+        phase = .recording
+        updateLocationMonitoring()
+    }
+    #endif
+
+    var usingTestTrack: Bool {
+        #if DEBUG
+        debugRecord != nil
+        #else
+        false
+        #endif
+    }
     var chatPlanID: String? { (header?.plan ?? preparedPlan)?.planID.uuidString.lowercased() }
     private var preparedPlan: HikingPlanRecordingContext?
     private var runStart: ContinuousClock.Instant?
@@ -195,7 +242,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func updateLocationMonitoring() {
-        let authorized = [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus)
+        let authorized = !usingTestTrack && [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus)
         let needsLocation = authorized && (phase == .recording || mapVisible)
         if needsLocation != monitoringLocation {
             monitoringLocation = needsLocation
@@ -215,12 +262,16 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func requestMapLocation() {
-        guard !monitoringLocation, pending == nil else { return }
+        guard !usingTestTrack, !monitoringLocation, pending == nil else { return }
         request(.map)
     }
 
     func start() { guard phase == .ready else { return }; request(.start) }
-    func resume() { guard phase == .paused, canShowActiveActivity else { return }; request(.resume) }
+    func resume() {
+        guard phase == .paused, canShowActiveActivity else { return }
+        if usingTestTrack { phase = .recording; return }
+        request(.resume)
+    }
 
     private func request(_ action: Request) {
         guard store != nil || action == .map else { locationMessage = "本地轨迹库无法打开，请检查可用空间并重新打开应用。"; return }
@@ -236,6 +287,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         mapAuthorization = manager.authorizationStatus
+        guard !usingTestTrack else { return }
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse: activateRequest()
         case .denied, .restricted:
@@ -310,6 +362,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     func pause() { pause(reason: .user) }
 
     private func pause(reason: HikingPauseReason) {
+        if usingTestTrack { phase = .paused; return }
         finishPendingWrite()
         pending = nil
         guard phase == .recording, var h = header else { return }
@@ -345,6 +398,13 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     /// A failed commit keeps the same paused activity available for retry or recovery.
     @discardableResult func finish(atLastCheckpoint: Bool = true) -> HikingSavedRecord? {
         guard canResume, canShowActiveActivity else { return nil }
+        #if DEBUG
+        if let debugRecord {
+            clearSession()
+            updateLocationMonitoring()
+            return debugRecord
+        }
+        #endif
         if phase == .recording { pause() }
         guard phase == .paused, retryFailedBatch(), var h = header, let store else { return nil }
         h.seconds = baselineSeconds
@@ -385,6 +445,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func clearSession(finished: Bool = true) {
+        #if DEBUG
+        debugRecord = nil
+        #endif
         if finished { liveInteraction.team.finishActivity() }
         liveInteraction.endSession()
         pending = nil
@@ -750,6 +813,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard !usingTestTrack else { return }
         finishPendingWrite()
         let now = Date()
         let usable = locations.filter {
@@ -874,6 +938,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard !usingTestTrack else { return }
         if let cause = error as? CLError, cause.code == .denied { permissionDenied(); return }
         referenceExpiry?.cancel()
         lostFix = true

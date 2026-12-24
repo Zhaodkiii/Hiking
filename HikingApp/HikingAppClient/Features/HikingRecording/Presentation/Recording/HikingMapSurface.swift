@@ -98,7 +98,16 @@ extension MKUserTrackingMode {
     }
 }
 
+#if DEBUG
+extension EnvironmentValues {
+    @Entry var debugHikePicker: Binding<Bool> = .constant(false)
+}
+#endif
+
 struct HikingMapSurface: View {
+    #if DEBUG
+    @Environment(\.debugHikePicker) private var debugPicker
+    #endif
     let isActive: Bool
     let isPaused: Bool
     let bottomInset: CGFloat
@@ -208,6 +217,11 @@ struct HikingMapSurface: View {
                         HStack(alignment: .top) {
                             tool("chevron.down", "收起记录页面", action: onClose)
                                 .accessibilityIdentifier("recording.close")
+                            #if DEBUG
+                            if isActive && !isPaused && previewID == nil && !editingComment {
+                                DebugMapImportButton(picking: debugPicker)
+                            }
+                            #endif
                             Spacer(minLength: 0)
                             if isActive {
                                 if let channelMenus, previewID == nil {
@@ -240,6 +254,15 @@ struct HikingMapSurface: View {
                             }
                         }
                         .padding(.horizontal, 14)
+                        #if DEBUG
+                        if isActive && !isPaused && previewingRecovery {
+                            Label("测试轨迹 · 已停止 GPS 采集", systemImage: "hammer.fill")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.regularMaterial, in: Capsule())
+                                .allowsHitTesting(false)
+                        }
+                        #endif
                         if let routeGuidance {
                             routeGuidance.padding(.horizontal, 14)
                         } else if isActive, !isPaused, previewID == nil, let deviationStatus {
@@ -1211,3 +1234,32 @@ private final class NearbyTeamMarker: MKAnnotationView {
         label.frame = CGRect(x: 35, y: 0, width: width, height: 34)
     }
 }
+
+#if DEBUG
+private struct DebugMapImportButton: View {
+    @Binding var picking: Bool
+
+    var body: some View {
+        let busy = HikingDebugImport.shared.busy
+        Button { picking = true } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    icon(busy)
+                    Text(busy ? "导入中" : "导入").font(.subheadline.weight(.medium))
+                }.fixedSize().padding(.horizontal, 12)
+                icon(busy).frame(width: 44)
+            }
+            .frame(height: 44)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .disabled(busy)
+        .accessibilityLabel(busy ? "正在导入测试行程" : "导入测试行程")
+        .accessibilityHint("用文件替换本次记录的轨迹和标记")
+        .accessibilityIdentifier("recording.debugImport")
+    }
+
+    @ViewBuilder private func icon(_ busy: Bool) -> some View {
+        if busy { ProgressView() } else { Image(systemName: "square.and.arrow.down") }
+    }
+}
+#endif
