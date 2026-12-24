@@ -368,6 +368,15 @@ final class HikingTrackStore {
         return result
     }
 
+    #if DEBUG
+    func removeDebugDraft(_ id: String) throws {
+        try execute("DELETE FROM hike WHERE id=? AND ended IS NULL AND local_owner IS ?", [.text(id), localOwnerValue])
+        guard sqlite3_changes(db) == 1 else { throw TrackStoreError(message: "当前记录已改变，无法覆盖。") }
+        HikingFixJournal.clear(in: directory, activity: id)
+        try? runPendingCleanup()
+    }
+    #endif
+
     func delete(_ id: String, discardUntracked: Bool = false) throws {
         try requireLocalOwner(id, owner: cloudVisibilityOwner)
         let condition = discardUntracked ? "ended IS NULL AND " + Self.noRecordedPoints : "ended IS NOT NULL"

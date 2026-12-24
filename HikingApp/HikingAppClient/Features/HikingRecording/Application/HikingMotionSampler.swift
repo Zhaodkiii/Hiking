@@ -45,7 +45,8 @@ final class HikingMotionSampler {
         timeline = HikingMotionTimeline(start: start)
         #if os(iOS) && !targetEnvironment(macCatalyst)
         if CMPedometer.isStepCountingAvailable(), Self.canStart(CMPedometer.authorizationStatus()) {
-            pedometer.startUpdates(from: start) { [weak self] data, error in
+            // Core Motion delivers steps on its own queue. Keep the callback off MainActor.
+            pedometer.startUpdates(from: start) { @Sendable [weak self] data, error in
                 guard error == nil, let data else { return }
                 let count = data.numberOfSteps.intValue
                 let date = data.endDate

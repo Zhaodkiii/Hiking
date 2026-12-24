@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG
+import UniformTypeIdentifiers
+#endif
 import CoreLocation
 import MapKit
 
@@ -87,13 +90,17 @@ struct HikingRecordingView: View {
     @State private var windowBottomInset: CGFloat = 0
     @State private var requestedRecoveryLocation = false
     private var previewingRecovery: Bool {
-        session.restoredOnLaunch && session.phase == .paused && !requestedRecoveryLocation
+        session.usingTestTrack || (session.restoredOnLaunch && session.phase == .paused && !requestedRecoveryLocation)
     }
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     @State private var detent = middle
     @State private var actionAfterDrawer: (() -> Void)?
     @State private var drawerOpen = false
+    #if DEBUG
+    @State private var pickingTestHike = false
+    @State private var testHikeFailure: String?
+    #endif
     @State private var closing = false
     @State private var confirmClosePhoto = false
     @Environment(ChatRuntime.self) private var chatRuntime
@@ -105,7 +112,7 @@ struct HikingRecordingView: View {
     @State private var overviewID = 0
     @State private var overviewAfterDismiss = false
     @State private var drawerDetentAfterSheet: PresentationDetent?
-    private var recordingOnMap: Bool { session.phase == .recording && (!drawerOpen || detent != .large) }
+    private var recordingOnMap: Bool { !session.usingTestTrack && session.phase == .recording && (!drawerOpen || detent != .large) }
     private var editingLiveMessage: Bool { live.room != nil && (live.inputOpen || live.composing) }
     private var liveCoversDrawer: Bool { live.coversRecordingDrawer || editingLiveMessage }
     @Environment(\.hikingActivityCloudSync) private var photoCloud
@@ -181,7 +188,7 @@ struct HikingRecordingView: View {
         .onChange(of: liveCoversDrawer) {
             updateDrawerVisibility()
         }
-        .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = id }
+        .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = session.usingTestTrack ? nil : id }
         .onChange(of: session.unlocatedPhotoID) { _, id in savedMarkerID = id?.uuidString }
         .task(id: savedMarkerID) {
             guard savedMarkerID != nil else { return }
@@ -232,8 +239,8 @@ struct HikingRecordingView: View {
                              reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
                              editingComment: editingLiveMessage,
-                             onCapture: session.canResume ? { presentWaypoint(.camera) } : nil,
-                             onMark: session.canResume ? { presentWaypoint(.conditions) } : nil,
+                             onCapture: session.canResume && !session.usingTestTrack ? { presentWaypoint(.camera) } : nil,
+                             onMark: session.canResume && !session.usingTestTrack ? { presentWaypoint(.conditions) } : nil,
                              onWaypointSelect: { waypoint in
                                  live.present(.waypoint(waypoint))
                              },
@@ -261,6 +268,10 @@ struct HikingRecordingView: View {
                                  session.setMapVisible(scene != .background)
                                  session.requestMapLocation()
                              }, onClose: close)
+            #if DEBUG
+            .environment(\.debugHikePicker, $pickingTestHike)
+            .id(session.debugRecord?.id)
+            #endif
             .overlay(alignment: .bottom) {
                 if recordingOnMap && live.joined && !routesPresented {
                     RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
@@ -369,6 +380,23 @@ struct HikingRecordingView: View {
     private func presentations<Content: View>(_ content: Content, host: RecordingSheetPresentation.Host) -> some View {
         let active = drawerOpen == (host == .drawer)
         return content
+        #if DEBUG
+        // The interactive map is behind the drawer, so present from the current topmost host.
+        .fileImporter(isPresented: active ? $pickingTestHike : .constant(false),
+                      allowedContentTypes: ["gpx", "kml", "kmz"].compactMap { UTType(filenameExtension: $0) }) { result in
+            Task {
+                do {
+                    try await HikingDebugImport.shared.replace(with: result.get(), recording: session)
+                    updateDrawerDetent(Self.low)
+                } catch CocoaError.userCancelled { }
+                catch { testHikeFailure = error.localizedDescription }
+            }
+        }
+        .alert("测试行程导入失败", isPresented: Binding(get: { active && testHikeFailure != nil },
+                                             set: { if !$0 { testHikeFailure = nil } })) {
+            Button("知道了") { testHikeFailure = nil }
+        } message: { Text(testHikeFailure ?? "") }
+        #endif
         .sheet(item: sheetBinding(for: host), onDismiss: { sheetDismissed(from: host) }) { item in
             sheetContent(item)
                 .presentationCornerRadius(item.usesRecordingAppearance ? 26 : nil)
@@ -689,13 +717,15 @@ struct HikingRecordingView: View {
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
             } else {
                 Menu {
-                    if session.phase == .recording {
+                    if session.phase == .recording && !session.usingTestTrack {
                         Button("选择同行计划", systemImage: "person.2") {
                             live.present(.team(live.activeTeam ? .details : .join))
                         }
                     }
-                    Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
-                    Button("标记地点与路况", systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
+                    if !session.usingTestTrack {
+                        Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
+                        Button("标记地点与路况", systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
+                    }
                     if !session.waypoints.isEmpty {
                         Button("沿途标记（\(session.waypoints.count)）", systemImage: "list.bullet") { live.present(.allWaypoints) }
                     }

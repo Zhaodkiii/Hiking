@@ -206,6 +206,74 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertEqual(restored.finish()?.endedAt, checkpoint)
     }
 
+    #if DEBUG
+    @MainActor func testLocalKMZActiveReplacement() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = TestLocations()
+        let live = HikingRecordingSession(locationManager: manager, storeDirectory: root.appending(path: "real"), backgroundWrites: true)
+        let slot = HikingDebugImport(root: root.appending(path: "debug"))
+        live.start()
+        live.locationManager(manager, didUpdateLocations: [CLLocation(latitude: 32, longitude: 119)])
+        try await slot.replace(with: URL(filePath: "/Users/hua/Downloads/十万大山-无名双峰.kmz"), recording: live)
+        XCTAssertEqual(live.phase, .recording)
+        XCTAssertEqual(live.waypoints.count, 52)
+        XCTAssertEqual(live.waypoints.compactMap(\.photoURL).filter { FileManager.default.fileExists(atPath: $0.path) }.count, 50)
+        XCTAssertEqual(live.seconds, 37771)
+        XCTAssertFalse(live.elevationProfile.samples.isEmpty)
+        XCTAssertGreaterThan(live.distanceMeters, 10000)
+        XCTAssertEqual(live.segments.first?.first?.latitude ?? 0, 21.931878, accuracy: 0.001)
+        XCTAssertEqual(live.finish()?.id, slot.session?.records.first?.id)
+        XCTAssertTrue(live.records.isEmpty)
+    }
+
+    @MainActor func testDebugReplacementOverwritesOnlyActiveTrackAndIgnoresGPS() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = TestLocations()
+        let session = HikingRecordingSession(locationManager: manager, storeDirectory: root.appending(path: "real"), backgroundWrites: true)
+        let slot = HikingDebugImport(root: root.appending(path: "debug"))
+        session.start()
+        let saved = try XCTUnwrap(session.finish())
+        let url = root.appending(path: "test.gpx")
+        try """
+        <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+        <wpt lat="22" lon="108"><name>山顶</name></wpt>
+        <trk><trkseg><trkpt lat="22" lon="108"/><trkpt lat="22.01" lon="108"/></trkseg></trk></gpx>
+        """.write(to: url, atomically: true, encoding: .utf8)
+        do { try await slot.replace(with: url, recording: session); XCTFail() } catch {}
+        session.start()
+        let draft = try XCTUnwrap(session.store?.unfinished())
+        let fix = CLLocation(coordinate: .init(latitude: 32, longitude: 119), altitude: 10,
+                             horizontalAccuracy: 2, verticalAccuracy: 3, timestamp: Date())
+        session.locationManager(manager, didUpdateLocations: [fix])
+        do { try await slot.replace(with: root.appending(path: "invalid.kmz"), recording: session); XCTFail() } catch {}
+        XCTAssertEqual(try session.store?.unfinished()?.id, draft.id)
+        try await slot.replace(with: url, recording: session)
+        XCTAssertTrue(session.usingTestTrack)
+        XCTAssertNil(try session.store?.unfinished())
+        XCTAssertEqual(session.phase, .recording)
+        XCTAssertEqual(session.waypoints.first?.title, "山顶")
+        XCTAssertEqual(session.segments.first?.first?.latitude, 22)
+        XCTAssertGreaterThan(session.distanceMeters, 1000)
+        let first = session.debugTargetID
+        try await slot.replace(with: url, recording: session)
+        XCTAssertNotEqual(session.debugTargetID, first)
+        session.pause()
+        session.resume()
+        session.locationManager(manager, didUpdateLocations: [fix])
+        XCTAssertNil(session.location)
+        XCTAssertEqual(session.segments.first?.count, 2)
+        XCTAssertEqual(session.seconds, slot.session?.records.first?.seconds)
+        XCTAssertEqual(session.finish()?.id, slot.session?.records.first?.id)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertEqual(try session.store?.records().map(\.id), [saved.id])
+        session.start()
+        XCTAssertFalse(session.usingTestTrack)
+        XCTAssertNotNil(session.finish())
+    }
+    #endif
+
     @MainActor func testFinishDirectlyFromRecordingDrainsWriterAndCommitsOnce() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
