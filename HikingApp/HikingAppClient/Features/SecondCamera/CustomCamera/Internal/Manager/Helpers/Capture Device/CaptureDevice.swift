@@ -65,7 +65,7 @@ protocol CaptureDevice: NSObject {
 // MARK: Set Zoom Factor
 extension CaptureDevice {
     func setZoomFactor(_ factor: CGFloat) {
-        let factor = max(min(factor, min(maxAvailableVideoZoomFactor, 5)), minAvailableVideoZoomFactor)
+        let factor = max(min(factor, maxAvailableVideoZoomFactor), minAvailableVideoZoomFactor)
         videoZoomFactor = factor
     }
 }
@@ -76,6 +76,7 @@ extension CaptureDevice {
         guard isFocusPointOfInterestSupported else { return }
 
         focusPointOfInterest = point
+        if let camera = self as? AVCaptureDevice, !camera.isFocusModeSupported(.autoFocus) { return }
         focusMode = .autoFocus
     }
 }
@@ -86,7 +87,7 @@ extension CaptureDevice {
         guard isExposurePointOfInterestSupported else { return }
 
         exposurePointOfInterest = point
-        exposureMode = .autoExpose
+        if isExposureModeSupported(.autoExpose) { exposureMode = .autoExpose }
     }
 }
 
@@ -129,8 +130,6 @@ extension CaptureDevice {
 // MARK: Set Exposure Target Bias
 extension CaptureDevice {
     func setExposureTargetBias(_ bias: Float) {
-        guard isExposureModeSupported(.custom) else { return }
-
         let bias = max(min(bias, maxExposureTargetBias), minExposureTargetBias)
         setExposureTargetBias(bias, completionHandler: nil)
     }

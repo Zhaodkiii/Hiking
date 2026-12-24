@@ -12,8 +12,19 @@
 
 
 import SwiftUI
+import CoreLocation
+
+struct CameraOriginal: Sendable {
+    var data: Data?
+    var raw: Data?
+    var motion: Data?
+    var location: CLLocation?
+    var deferred = false
+}
 
 internal struct CustomCameraMedia: Sendable {
+    var original: CameraOriginal?
+    var saveRenderedCopy = false
     let image: UIImage?
     let video: URL?
 

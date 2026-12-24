@@ -2,10 +2,17 @@ import AVFoundation
 import Foundation
 
 extension CustomCameraManager {
-    static let maxDisplayZoomFactor: CGFloat = 3
+    var currentDevice: (any CaptureDevice)? {
+        if let dedicatedInput { return dedicatedInput.device }
+        return getCameraInput()?.device
+    }
+
+    var activeCamera: AVCaptureDevice? {
+        currentDevice as? AVCaptureDevice
+    }
 
     var availableZoomPresets: [CameraZoomPreset] {
-        guard let device = getCameraInput()?.device else { return [] }
+        guard let device = currentDevice else { return [] }
         return makeZoomPresets(for: device)
     }
 
@@ -15,23 +22,29 @@ extension CustomCameraManager {
             module: .camera,
             message: "SecondCamera ZoomPreset select display=\(preset.displayZoomFactor) device=\(preset.deviceZoomFactor) current=\(attributes.zoomFactor)"
         )
-        try setCameraZoomFactor(preset.deviceZoomFactor)
+        guard let device = activeCamera else {
+            try setCameraZoomFactor(preset.deviceZoomFactor)
+            return
+        }
+        try device.lockForConfiguration()
+        defer { device.unlockForConfiguration() }
+        device.ramp(toVideoZoomFactor: clampDeviceZoom(preset.deviceZoomFactor, device: device), withRate: 5)
     }
 
     func displayZoomFactor(for deviceZoomFactor: CGFloat) -> CGFloat {
-        guard let device = getCameraInput()?.device else { return deviceZoomFactor }
+        guard let device = currentDevice else { return deviceZoomFactor }
         return Self.displayZoomFactor(from: deviceZoomFactor, device: device)
     }
 
     func selectedZoomPreset(for deviceZoomFactor: CGFloat) -> CameraZoomPreset? {
         let presets = availableZoomPresets
-        guard let device = getCameraInput()?.device else { return presets.first }
+        guard let device = currentDevice else { return presets.first }
         let displayZoom = Self.displayZoomFactor(from: deviceZoomFactor, device: device)
         return presets.reversed().first { displayZoom >= $0.displayZoomFactor - 0.05 }
     }
 
     func logAvailableZoomPresets() {
-        guard let device = getCameraInput()?.device else { return }
+        guard let device = currentDevice else { return }
         let presets = makeZoomPresets(for: device)
         SparkLogger.log(
             level: .info,
@@ -41,7 +54,7 @@ extension CustomCameraManager {
     }
 
     func applyDefaultWideZoomPreset() throws {
-        guard let device = getCameraInput()?.device else { return }
+        guard let device = currentDevice else { return }
         let wideDeviceFactor = clampDeviceZoom(
             deviceZoomFactor(for: 1, device: device),
             device: device
@@ -52,6 +65,7 @@ extension CustomCameraManager {
 
     func setDeviceZoomFactor(_ zoomFactor: CGFloat, _ device: any CaptureDevice) throws {
         try device.lockForConfiguration()
+        if let camera = device as? AVCaptureDevice, camera.isRampingVideoZoom { camera.cancelVideoZoomRamp() }
         device.videoZoomFactor = clampDeviceZoom(zoomFactor, device: device)
         device.unlockForConfiguration()
     }
@@ -59,100 +73,40 @@ extension CustomCameraManager {
 
 private extension CustomCameraManager {
     func makeZoomPresets(for device: any CaptureDevice) -> [CameraZoomPreset] {
+        let multiplier = zoomFactorMultiplier(for: device)
+        let switches = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) }
+        let native = (device as? AVCaptureDevice)?.activeFormat.secondaryNativeResolutionZoomFactors ?? []
+        let factors = [device.minAvailableVideoZoomFactor, 1 / multiplier] + switches + native
         var presets: [CameraZoomPreset] = []
-        let maxDeviceZoom = maxDeviceZoom(for: device)
-
-        if supportsUltraWide(device) {
-            let displayFactor: CGFloat = 0.5
-            let deviceFactor = deviceZoomFactor(for: displayFactor, device: device)
-            presets.append(.init(
-                id: "0.5",
-                kind: .ultraWide,
-                displayZoomFactor: displayFactor,
-                deviceZoomFactor: clampDeviceZoom(deviceFactor, device: device)
-            ))
+        for factor in factors.sorted() where factor >= device.minAvailableVideoZoomFactor && factor <= device.maxAvailableVideoZoomFactor {
+            let display = factor * multiplier
+            if let last = presets.last, display - last.displayZoomFactor < 0.05 { continue }
+            let kind: CameraZoomPreset.Kind
+            if display < 0.99 { kind = .ultraWide }
+            else if display < 1.01 { kind = .wide }
+            else { kind = switches.contains(factor) ? .telephoto : .custom }
+            presets.append(.init(id: String(format: "%g", display), kind: kind,
+                                 displayZoomFactor: display, deviceZoomFactor: factor))
         }
-
-        let wideDisplayFactor: CGFloat = 1
-        let wideDeviceFactor = clampDeviceZoom(deviceZoomFactor(for: wideDisplayFactor, device: device), device: device)
-        if wideDeviceFactor <= maxDeviceZoom {
-            presets.append(.init(
-                id: "1",
-                kind: .wide,
-                displayZoomFactor: wideDisplayFactor,
-                deviceZoomFactor: wideDeviceFactor
-            ))
-        }
-
-        if let telephoto = makeTelephotoPreset(
-            device: device,
-            wideDeviceFactor: wideDeviceFactor,
-            maxDeviceZoom: maxDeviceZoom
-        ) {
-            presets.append(telephoto)
-        }
-
         return presets
     }
 
-    func makeTelephotoPreset(
-        device: any CaptureDevice,
-        wideDeviceFactor: CGFloat,
-        maxDeviceZoom: CGFloat
-    ) -> CameraZoomPreset? {
-        let displayFactor = Self.maxDisplayZoomFactor
-        let deviceFactor = clampDeviceZoom(deviceZoomFactor(for: displayFactor, device: device), device: device)
-        guard deviceFactor > wideDeviceFactor + 0.01 else { return nil }
-        guard deviceFactor <= maxDeviceZoom else { return nil }
-        return .init(
-            id: "3",
-            kind: .telephoto,
-            displayZoomFactor: displayFactor,
-            deviceZoomFactor: deviceFactor
-        )
-    }
-
     func clampDeviceZoom(_ factor: CGFloat, device: any CaptureDevice) -> CGFloat {
-        max(min(factor, maxDeviceZoom(for: device)), device.minAvailableVideoZoomFactor)
-    }
-
-    func maxDeviceZoom(for device: any CaptureDevice) -> CGFloat {
-        min(
-            device.maxAvailableVideoZoomFactor,
-            deviceZoomFactor(for: Self.maxDisplayZoomFactor, device: device)
-        )
+        min(max(factor, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
     }
 
     func deviceZoomFactor(for displayZoomFactor: CGFloat, device: any CaptureDevice) -> CGFloat {
         displayZoomFactor / zoomFactorMultiplier(for: device)
     }
 
-    func supportsUltraWide(_ device: any CaptureDevice) -> Bool {
-        if !device.virtualDeviceSwitchOverVideoZoomFactors.isEmpty {
-            return true
-        }
-        switch device.deviceType {
-        case .builtInTripleCamera, .builtInDualWideCamera:
-            return true
-        default:
-            return device.minAvailableVideoZoomFactor < 1
-        }
+    static func multiplier(_ device: any CaptureDevice) -> CGFloat {
+        if let camera = device as? AVCaptureDevice { return camera.displayVideoZoomFactorMultiplier }
+        return [.builtInTripleCamera, .builtInDualWideCamera].contains(device.deviceType) ? 0.5 : 1
     }
 
-    func zoomFactorMultiplier(for device: any CaptureDevice) -> CGFloat {
-        supportsUltraWide(device) ? 0.5 : 1
-    }
+    func zoomFactorMultiplier(for device: any CaptureDevice) -> CGFloat { Self.multiplier(device) }
 
     static func displayZoomFactor(from deviceZoomFactor: CGFloat, device: any CaptureDevice) -> CGFloat {
-        let multiplier: CGFloat = {
-            if !device.virtualDeviceSwitchOverVideoZoomFactors.isEmpty { return 0.5 }
-            switch device.deviceType {
-            case .builtInTripleCamera, .builtInDualWideCamera:
-                return 0.5
-            default:
-                return device.minAvailableVideoZoomFactor < 1 ? 0.5 : 1
-            }
-        }()
-        return deviceZoomFactor * multiplier
+        deviceZoomFactor * multiplier(device)
     }
 }

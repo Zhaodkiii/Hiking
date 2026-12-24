@@ -128,7 +128,7 @@ private enum SecondCameraPreview {
     case video(url: URL, thumbnail: UIImage)
 }
 
-private struct CustomCameraFullScreenView: UIViewControllerRepresentable {
+struct CustomCameraFullScreenView: UIViewControllerRepresentable {
     var onMediaBatchCaptured: ([CustomCameraMedia]) -> Void
     var onImageCaptured: (UIImage) -> Void
     var onVideoCaptured: (URL, UIImage) -> Void
@@ -168,11 +168,12 @@ final class CustomCameraHostViewController: UIHostingController<AnyView> {
         self.chatSession = chatSession
         let manager = chatSession.map { CustomCameraManager(chatSession: $0) }
             ?? CustomCameraManager(captureSession: AVCaptureSession(), captureDeviceInputType: AVCaptureDeviceInput.self)
+        manager.standalone = chatSession == nil
         let cameraView = CustomCameraView(manager: manager)
             .setCameraOutputType(.photo)
             .setCameraPosition(chatSession == nil && manager.backCameraInput == nil ? .front : .back)
-            .setAudioAvailability(chatSession == nil)
-            .setResolution(.hd1920x1080)
+            .setAudioAvailability(false)
+            .setResolution(chatSession == nil ? .photo : .hd1920x1080)
             .setFrameRate(30)
             .setGridVisibility(true)
             .setCloseCustomCameraAction(onClose)
@@ -183,40 +184,15 @@ final class CustomCameraHostViewController: UIHostingController<AnyView> {
             .setCapturedMediaScreen(DefaultCustomCapturedMediaScreen.init)
             .onMediaBatchCaptured { mediaItems, _ in
                 guard chatSession == nil else { return }
-                for media in mediaItems {
-                    if let image = media.getImage() {
-                        CameraMediaSaver.saveImage(image) { result in
-                            if case .failure = result {
-                                print("SecondCamera: failed to save image")
-                            }
-                        }
-                    } else if let video = media.getVideo() {
-                        CameraMediaSaver.saveVideo(video) { result in
-                            if case .failure = result {
-                                print("SecondCamera: failed to save video")
-                            }
-                        }
-                    }
-                }
                 onMediaBatchCaptured(mediaItems)
             }
             .onImageCaptured { image, _ in
                 guard chatSession == nil else { return }
-                CameraMediaSaver.saveImage(image) { result in
-                    if case .failure = result {
-                        print("SecondCamera: failed to save image")
-                    }
-                    onImageCaptured(image)
-                }
+                onImageCaptured(image)
             }
             .onVideoCaptured { video, _ in
                 guard chatSession == nil else { return }
-                CameraMediaSaver.saveVideo(video) { result in
-                    if case .failure = result {
-                        print("SecondCamera: failed to save video")
-                    }
-                    onVideoCaptured(video, Self.makeVideoThumbnail(from: video))
-                }
+                onVideoCaptured(video, Self.makeVideoThumbnail(from: video))
             }
             .startSession()
         super.init(rootView: AnyView(cameraView))

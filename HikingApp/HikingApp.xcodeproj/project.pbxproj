@@ -12,6 +12,7 @@
 		A1OSS0022FFB252D00137E68 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0122FFB252D00137E68 /* SystemConfiguration.framework */; };
 		A1OSS0032FFB252D00137E68 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0132FFB252D00137E68 /* libresolv.tbd */; };
 		A1TEST0D2FFB401000137E68 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1TEST0C2FFB401000137E68 /* XCTest.framework */; };
+		CA6E4AA356AD6852D2190005 /* HikingLockCamera.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = CA6E4AA356AD6852D2190001 /* HikingLockCamera.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,6 +37,13 @@
 			remoteGlobalIDString = 85EA7EF12FFB252D00137E68;
 			remoteInfo = HikingApp;
 		};
+		CA6E4AA356AD6852D2190007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 85EA7EEA2FFB252D00137E68 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CA6E4AA356AD6852D2190000;
+			remoteInfo = HikingLockCamera;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -48,6 +56,17 @@
 				162C23F356AD6852D2190005 /* HikingLiveWidget.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CA6E4AA356AD6852D2190006 /* Embed ExtensionKit Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				CA6E4AA356AD6852D2190005 /* HikingLockCamera.appex in Embed ExtensionKit Extensions */,
+			);
+			name = "Embed ExtensionKit Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -156,6 +175,7 @@
 		C2F0C54D6F14F236789E4F1E /* 洋湖湿地-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "洋湖湿地-现场定位.gpx"; path = "../需求/即时通讯/测试/洋湖湿地-现场定位.gpx"; sourceTree = "<group>"; };
 		C43D702505749312854BFE6C /* 崂山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "崂山-现场定位.gpx"; path = "../需求/即时通讯/测试/崂山-现场定位.gpx"; sourceTree = "<group>"; };
 		C60E6D60AE044916FC6C2AE1 /* 黑麋峰-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "黑麋峰-现场定位.gpx"; path = "../需求/即时通讯/测试/黑麋峰-现场定位.gpx"; sourceTree = "<group>"; };
+		CA6E4AA356AD6852D2190001 /* HikingLockCamera.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HikingLockCamera.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF332BD12BAF24C05492EB3A /* 茅山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "茅山-现场定位.gpx"; path = "../需求/即时通讯/测试/茅山-现场定位.gpx"; sourceTree = "<group>"; };
 		CFA87E9611216EE0D1D98AF9 /* 火炉山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "火炉山-现场定位.gpx"; path = "../需求/即时通讯/测试/火炉山-现场定位.gpx"; sourceTree = "<group>"; };
 		D47564690B8B7BDE1B433CD7 /* 塔山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "塔山-现场定位.gpx"; path = "../需求/即时通讯/测试/塔山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -196,6 +216,13 @@
 			);
 			target = 85EA7EF12FFB252D00137E68 /* HikingApp */;
 		};
+		CA6E4AA356AD6852D2190004 /* Exceptions for "HikingLockCamera" folder in "HikingLockCamera" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = CA6E4AA356AD6852D2190000 /* HikingLockCamera */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -230,6 +257,14 @@
 			path = ChatPhotoUITests;
 			sourceTree = "<group>";
 		};
+		CA6E4AA356AD6852D2190002 /* HikingLockCamera */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				CA6E4AA356AD6852D2190004 /* Exceptions for "HikingLockCamera" folder in "HikingLockCamera" target */,
+			);
+			path = HikingLockCamera;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -259,6 +294,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C11F07042FFB401000137E68 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CA6E4AA356AD6852D219000A /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -400,6 +442,7 @@
 				A1TEST062FFB401000137E68 /* HikingAppTests */,
 				C11F07062FFB401000137E68 /* ChatPhotoUITests */,
 				162C23F356AD6852D2190002 /* HikingLiveWidget */,
+				CA6E4AA356AD6852D2190002 /* HikingLockCamera */,
 				162C23F356AD6852D2190003 /* SharedLiveActivity */,
 				85EA7EF32FFB252D00137E68 /* Products */,
 				A1OSS0202FFB252D00137E68 /* Frameworks */,
@@ -411,6 +454,7 @@
 			children = (
 				85EA7EF22FFB252D00137E68 /* HikingApp.app */,
 				162C23F356AD6852D2190001 /* HikingLiveWidget.appex */,
+				CA6E4AA356AD6852D2190001 /* HikingLockCamera.appex */,
 				A1TEST012FFB401000137E68 /* HikingAppTests.xctest */,
 				C11F07012FFB401000137E68 /* ChatPhotoUITests.xctest */,
 			);
@@ -460,11 +504,13 @@
 				85EA7EEF2FFB252D00137E68 /* Frameworks */,
 				85EA7EF02FFB252D00137E68 /* Resources */,
 				162C23F356AD6852D2190006 /* Embed App Extensions */,
+				CA6E4AA356AD6852D2190006 /* Embed ExtensionKit Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				162C23F356AD6852D2190008 /* PBXTargetDependency */,
+				CA6E4AA356AD6852D2190008 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				162C23F356AD6852D2190003 /* SharedLiveActivity */,
@@ -523,6 +569,27 @@
 			productReference = C11F07012FFB401000137E68 /* ChatPhotoUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		CA6E4AA356AD6852D2190000 /* HikingLockCamera */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CA6E4AA356AD6852D219000C /* Build configuration list for PBXNativeTarget "HikingLockCamera" */;
+			buildPhases = (
+				CA6E4AA356AD6852D2190009 /* Sources */,
+				CA6E4AA356AD6852D219000A /* Frameworks */,
+				CA6E4AA356AD6852D219000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				162C23F356AD6852D2190003 /* SharedLiveActivity */,
+				CA6E4AA356AD6852D2190002 /* HikingLockCamera */,
+			);
+			name = HikingLockCamera;
+			productName = HikingLockCamera;
+			productReference = CA6E4AA356AD6852D2190001 /* HikingLockCamera.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -567,6 +634,7 @@
 				A1TEST022FFB401000137E68 /* HikingAppTests */,
 				C11F07022FFB401000137E68 /* ChatPhotoUITests */,
 				162C23F356AD6852D2190000 /* HikingLiveWidget */,
+				CA6E4AA356AD6852D2190000 /* HikingLockCamera */,
 			);
 		};
 /* End PBXProject section */
@@ -594,6 +662,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C11F07052FFB401000137E68 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CA6E4AA356AD6852D219000B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -631,6 +706,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CA6E4AA356AD6852D2190009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -649,6 +731,12 @@
 			isa = PBXTargetDependency;
 			target = 85EA7EF12FFB252D00137E68 /* HikingApp */;
 			targetProxy = C11F07082FFB401000137E68 /* PBXContainerItemProxy */;
+		};
+		CA6E4AA356AD6852D2190008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = CA6E4AA356AD6852D2190000 /* HikingLockCamera */;
+			targetProxy = CA6E4AA356AD6852D2190007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1025,6 +1113,56 @@
 			};
 			name = Release;
 		};
+		CA6E4AA356AD6852D219000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = HikingLockCamera/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "徒步相机";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.6.3;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua.lockcamera;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		CA6E4AA356AD6852D219000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = HikingLockCamera/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "徒步相机";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.6.3;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua.lockcamera;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1069,6 +1207,15 @@
 			buildConfigurations = (
 				C11F07092FFB401000137E68 /* Debug */,
 				C11F070A2FFB401000137E68 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CA6E4AA356AD6852D219000C /* Build configuration list for PBXNativeTarget "HikingLockCamera" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CA6E4AA356AD6852D219000D /* Debug */,
+				CA6E4AA356AD6852D219000E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

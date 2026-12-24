@@ -26,13 +26,23 @@ extension CustomCameraManagerMotionManager {
     func setup(parent: CustomCameraManager) {
         self.parent = parent
         manager.accelerometerUpdateInterval = 0.05
-        manager.startAccelerometerUpdates(to: .current ?? .init(), withHandler: handleAccelerometerUpdates)
+        manager.startAccelerometerUpdates(to: .main, withHandler: handleAccelerometerUpdates)
     }
 }
 private extension CustomCameraManagerMotionManager {
     func handleAccelerometerUpdates(_ data: CMAccelerometerData?, _ error: Error?) {
         guard let data, error == nil else { return }
 
+        let gravity = data.acceleration
+        let tilt = atan2(gravity.x, -gravity.y) * 180 / .pi
+        let roll = abs(gravity.z) < 0.92 ? tilt.remainder(dividingBy: 90).rounded() : nil
+        if parent.tools.roll != roll { parent.tools.roll = roll }
+        if let camera = parent.activeCamera {
+            let macro = camera.activePrimaryConstituent?.deviceType == .builtInUltraWideCamera &&
+                camera.videoZoomFactor * camera.displayVideoZoomFactorMultiplier >= 0.99 &&
+                camera.lensPosition < 0.45
+            if parent.tools.macro != macro { parent.tools.macro = macro }
+        }
         let newDeviceOrientation = getDeviceOrientation(data.acceleration)
         updateDeviceOrientation(newDeviceOrientation)
         updateUserBlockedScreenRotation()

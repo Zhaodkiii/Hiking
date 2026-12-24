@@ -102,6 +102,11 @@ internal struct CustomCameraView: View {
     
     internal var body: some View { if config.isCameraConfigured {
         ZStack(content: createContent)
+            .disabled(manager.tools.saving)
+            .overlay { if manager.tools.saving { ProgressView("正在保存").padding().background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
+            .alert("保存失败", isPresented: Binding(get: { manager.tools.saveError != nil }, set: { if !$0 { manager.tools.saveError = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: { Text(manager.tools.saveError ?? "") }
             .onDisappear(perform: onDisappear)
             .onChange(of: manager.attributes.capturedMedia, perform: onCapturedMediaChange)
             .onChange(of: scenePhase, perform: onScenePhaseChange)
@@ -296,23 +301,39 @@ private extension CustomCameraView {
         guard !store.isEmpty, store.chatSession == nil else { return }
 
         let renderedMedia = store.items.compactMap { item -> CustomCameraMedia? in
-            if item.isVideo {
+            if item.isVideo || (item.media.original != nil && item.previewRevision == 0) {
                 return item.media
+            }
+            @MainActor func edited(_ image: UIImage) -> CustomCameraMedia? {
+                var result = CustomCameraMedia(data: image)
+                result?.original = item.media.original
+                result?.saveRenderedCopy = true
+                return result
             }
             if let approvalItem = item.approvalItem,
                let rendered = SecondCameraImageRenderer.renderSecondCameraEditedPhoto(
                 from: approvalItem,
                 options: item.imageOutputOptions
                ) {
-                return CustomCameraMedia(data: rendered)
+                return edited(rendered)
             }
             if let rendered = item.renderedPreviewImage ?? item.editableImage ?? item.media.getImage() {
-                return CustomCameraMedia(data: rendered)
+                return edited(rendered)
             }
             return item.media
         }
 
-        notifyUserOfCapturedMediaBatch(renderedMedia)
-        manager.clearCapturedMediaSession()
+        guard !manager.tools.saving else { return }
+        manager.tools.saving = true
+        Task {
+            defer { manager.tools.saving = false }
+            do {
+                if manager.standalone { try await CameraMediaSaver.saveBatch(renderedMedia) }
+                notifyUserOfCapturedMediaBatch(renderedMedia)
+                manager.clearCapturedMediaSession()
+            } catch {
+                manager.tools.saveError = "请检查相册权限和剩余空间后重试。\n" + error.localizedDescription
+            }
+        }
     }
 }

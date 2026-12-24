@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import SwiftUI
 
 /// 仅在获得相机权限后创建。定位刷新不应重建采集会话。
@@ -71,6 +72,9 @@ private struct WaypointCameraScreen: CustomCameraScreen {
                 ProgressView().tint(.white).accessibilityLabel("相机启动中")
             } else if !busy {
                 controls
+                    .onCameraCaptureEvent(isEnabled: !switching && !busy) { event in
+                        if event.phase == .ended, !cameraManager.isBusy, beginCapture() { captureOutput() }
+                    }
             }
         }
     }

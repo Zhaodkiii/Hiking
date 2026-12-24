@@ -12,26 +12,13 @@
 
 // MARK: Prepare Place for Video Output
 
-import SwiftUI
+import Foundation
 
 extension FileManager {
     static func prepareURLForVideoOutput() -> URL? {
-        guard let fileUrl = getFileUrl() else { return nil }
-
-        clearPlaceIfTaken(fileUrl)
-        return fileUrl
+        do {
+            try CustomCameraFileStore.ensureTemporaryDirectory()
+            return CustomCameraFileStore.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+        } catch { return nil }
     }
-}
-private extension FileManager {
-    static func getFileUrl() -> URL? {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent(videoPath)
-    }
-    static func clearPlaceIfTaken(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
-    }
-}
-private extension FileManager {
-    static var videoPath: String { "mijick-camera-video-output.mp4" }
 }

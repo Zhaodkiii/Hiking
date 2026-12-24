@@ -87,6 +87,9 @@ struct HikingSavedActivityView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     headline
                     keyMetrics
+                    HikingReplayEntry(record: record, title: displayedTitle, lines: segments, samples: mapSamples,
+                                      start: input.trimStartM ?? 0, end: input.trimEndM ?? 0,
+                                      unavailable: draftFailed || (trimmed && source == nil))
                     HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                     photoStrip
                     if !localPreview { publicationCard }
@@ -535,17 +538,12 @@ struct HikingSavedActivityView: View {
         let elapsed = max(record.seconds, Int(record.endedAt.timeIntervalSince(record.startedAt)))
         let total = Duration.seconds(elapsed).formatted(.time(pattern: .hourMinuteSecond))
         let moving = record.movingSeconds.map { Duration.seconds($0).formatted(.time(pattern: .hourMinuteSecond)) }
-        func pace(_ seconds: Int?) -> String {
-            guard let seconds, seconds > 0, record.distanceMeters > 0 else { return "—" }
-            let perKilometer = Double(seconds) * 1000 / record.distanceMeters
-            return Duration.seconds(Int(perKilometer.rounded())).formatted(.time(pattern: .minuteSecond))
-        }
         let rest = record.movingSeconds.map {
             Duration.seconds(max(0, record.seconds - $0)).formatted(.time(pattern: .hourMinuteSecond))
         }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicType.isAccessibilitySize ? 1 : 3), spacing: 20) {
-            metric(pace(record.seconds), "平均配速 / km")
-            metric(pace(record.movingSeconds), "移动配速 / km")
+            metric(record.formattedPace(record.seconds), "平均配速 / km")
+            metric(record.formattedPace(record.movingSeconds), "移动配速 / km")
             metric(moving ?? "—", "估算移动用时")
             metric(record.descentText, "累计下降")
             metric(rest ?? "—", "估算休息")

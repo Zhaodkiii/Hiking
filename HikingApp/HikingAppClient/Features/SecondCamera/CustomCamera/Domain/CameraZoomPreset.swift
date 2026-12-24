@@ -25,7 +25,7 @@ extension CameraZoomPreset {
         let adjusted = floor(value * 10) / 10
 
         if adjusted < 1 {
-            return isSelected ? "0.5×" : ".5"
+            return String(format: "%.1f", adjusted) + (isSelected ? "×" : "")
         }
         if adjusted.rounded() == adjusted {
             return "\(Int(adjusted))" + (isSelected ? "×" : "")
