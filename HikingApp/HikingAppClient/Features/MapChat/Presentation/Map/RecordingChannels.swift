@@ -17,9 +17,10 @@ struct RecordingChannelNotice: View {
                         .background(.regularMaterial, in: Capsule())
                 }.foregroundStyle(Color.outingGreen)
             }
-            if session.recordingRouteOffCourse(at: Date()) {
+            if session.mapReferenceID != nil && (session.deviationStatus != .onRoute || session.reliableRecordingFix(at: .now) == nil) {
                 RecordingRouteGuidance(session: session, onOverview: overview)
-            } else if live.joined && (live.activeTeam ? live.team.offline : live.connectionDelayed) {
+            }
+            if live.joined && (live.activeTeam ? live.team.offline : live.connectionDelayed) {
                 Label("位置更新延迟，记录继续", systemImage: "wifi.exclamationmark")
                     .font(.footnote).padding(8).background(.regularMaterial, in: Capsule())
             }

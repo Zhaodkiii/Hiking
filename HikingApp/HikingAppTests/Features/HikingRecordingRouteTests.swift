@@ -91,4 +91,31 @@ nonisolated final class HikingRecordingRouteTests: XCTestCase {
         XCTAssertEqual(try store.unfinished()?.id, before.id)
         XCTAssertEqual(try store.unfinished()?.distance, before.distance)
     }
+
+    @MainActor func testDistantSwitchAndStopKeepRecording() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = Locations()
+        let session = HikingRecordingSession(locationManager: source, storeDirectory: directory)
+        let store = try XCTUnwrap(session.store)
+        let route = HikingGPXDocument(tracks: [.init(points: [.init(lat: 0, lon: 0), .init(lat: 0, lon: 0.01)])],
+                                      markers: [])
+        session.start()
+        let id = try XCTUnwrap(store.unfinished()?.id)
+        session.locationManager(source, didUpdateLocations: [fix(0.005)])
+        try session.selectGPXReference(route.reference(name: "近线"))
+        XCTAssertEqual(session.deviationStatus, .onRoute)
+        let distant = HikingGPXDocument(tracks: [.init(points: [.init(lat: 1, lon: 0), .init(lat: 1, lon: 0.01)])],
+                                        markers: [])
+        try session.selectGPXReference(distant.reference(name: "远线"))
+        guard case .approaching = session.deviationStatus else { return XCTFail("换线应重新判断到达状态") }
+        XCTAssertFalse(session.recordingRouteOffCourse(at: .now))
+        XCTAssertNil(session.recordingRouteProgress(at: .now))
+        try session.applySavedReference(nil)
+        XCTAssertNil(session.deviationStatus)
+        XCTAssertTrue(session.referenceSegments.isEmpty)
+        XCTAssertEqual(session.phase, .recording)
+        XCTAssertEqual(try store.unfinished()?.id, id)
+        session.pause()
+    }
 }

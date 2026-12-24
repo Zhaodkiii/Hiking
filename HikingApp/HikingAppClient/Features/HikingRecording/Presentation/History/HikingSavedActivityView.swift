@@ -299,13 +299,23 @@ struct HikingSavedActivityView: View {
             }
         }
         .imagePreviewPresentation(isPresented: $showPhotos, sourceID: photoPage, in: photoTransition) {
-            let urls = visiblePhotos.map(originalURL)
+            let photos = visiblePhotos
+            let urls = photos.map(originalURL)
             UnifiedFilePreview(count: urls.count, startIndex: photoPage, thumbnail: { index in
                 guard let url = urls[index] else { return nil }
                 return await HikingWaypointThumbnail.mapImage(at: url)
             }) { index, files in
                 guard let url = urls[index] else { throw CocoaError(.fileNoSuchFile) }
-                return try await files.image(at: url, title: "活动照片 \(index + 1)")
+                var caption = "活动照片 \(index + 1)"
+                if let marker = photos[index].waypointID {
+                    if let point = waypoints.first(where: { $0.id == marker.uuidString }), !point.note.isEmpty {
+                        caption = point.note
+                    }
+                } else if let text = try? String(contentsOf: url.deletingLastPathComponent().appendingPathComponent("caption.txt"), encoding: .utf8),
+                          !text.isEmpty {
+                    caption = text
+                }
+                return try await files.image(at: url, title: caption)
             }
         }
     }

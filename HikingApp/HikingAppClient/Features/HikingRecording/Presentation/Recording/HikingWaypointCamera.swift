@@ -33,7 +33,7 @@ struct HikingWaypointCamera: View {
             }
             .setCapturedMediaScreen(nil)
             .onImageCaptured { image, _ in
-                // 徒步照片直接归档到地点，不进入独立相机的多图编辑队列。
+                // 交给沿途标记草稿，避免进入独立相机的多图编辑队列。
                 manager.clearCapturedMediaSession()
                 onPhoto(image)
             }
@@ -108,7 +108,7 @@ private struct WaypointCameraScreen: CustomCameraScreen {
                 Circle().fill(.white).padding(5).overlay(Circle().stroke(.white, lineWidth: 3))
                     .frame(width: 72, height: 72)
             }
-            .accessibilityLabel("拍照并保存地点标记").accessibilityIdentifier("waypoint.shutter")
+            .accessibilityLabel("拍摄沿途照片").accessibilityIdentifier("waypoint.shutter")
         }.padding(20).disabled(switching)
     }
 

@@ -16,6 +16,16 @@ nonisolated final class HikingReferenceDeviationTests: XCTestCase {
             monitor.observe(location, now: timestamp, precise: precise)
         }
 
+        for t in [-20, -16, -12] { feed(Double(t), latitude: 27.461) }
+        guard case .approaching(let distance) = monitor.status else { return XCTFail("未上线路不应偏航") }
+        XCTAssertEqual(Double(distance), 110, accuracy: 5)
+        feed(-10, latitude: 27.46, accuracy: 70)
+        XCTAssertEqual(monitor.status, .weakSignal)
+        feed(-8, latitude: 27.461)
+        guard case .approaching = monitor.status else { return XCTFail("弱定位不能触发到达") }
+        feed(-4, latitude: 27.46)
+        XCTAssertEqual(monitor.status, .onRoute)
+        monitor.resetObservations()
         feed(0, latitude: 27.461)
         feed(4, latitude: 27.461)
         XCTAssertEqual(monitor.status, .onRoute)

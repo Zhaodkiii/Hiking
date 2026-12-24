@@ -3,7 +3,7 @@ import MapKit
 
 struct HikingReferenceDeviation {
     enum Status: Equatable {
-        case waiting, weakSignal, onRoute, offRoute(meters: Int)
+        case waiting, weakSignal, approaching(meters: Int), onRoute, offRoute(meters: Int)
     }
 
     private struct Edge {
@@ -33,6 +33,9 @@ struct HikingReferenceDeviation {
     private var latest: Date?
     private var firstCandidate: Date?
     private var candidateCount = 0
+    // Preserve arrival across pauses and signal gaps. Replacing the route creates a new monitor.
+    static let arrivalRadius: Double = 35
+    private var arrived = false
     private var outside = false
     private(set) var status: Status = .waiting
 
@@ -63,7 +66,15 @@ struct HikingReferenceDeviation {
         }
 
         let meters = distance(to: fix.coordinate)
-        let candidate = outside ? meters <= 35 : meters - fix.horizontalAccuracy >= 50
+        guard meters.isFinite else { status = .weakSignal; return }
+        if !arrived {
+            guard meters <= Self.arrivalRadius else {
+                status = .approaching(meters: Int(meters.rounded()))
+                return
+            }
+            arrived = true
+        }
+        let candidate = outside ? meters <= Self.arrivalRadius : meters - fix.horizontalAccuracy >= 50
         if candidate {
             if firstCandidate == nil { firstCandidate = fix.timestamp }
             candidateCount += 1

@@ -139,6 +139,7 @@ struct HikingRecordingView: View {
     }
     @State private var savedMarkerID: String?
     @State private var cameraOpen = false
+    @State private var highlightedWaypointID: String?
     @State private var returnToRecording = false
     @State private var confirmDiscard = false
     @State private var endAtCheckpoint = true
@@ -188,7 +189,9 @@ struct HikingRecordingView: View {
         .onChange(of: liveCoversDrawer) {
             updateDrawerVisibility()
         }
-        .onChange(of: session.waypoints.last?.id) { _, id in savedMarkerID = session.usingTestTrack ? nil : id }
+        .onChange(of: session.waypoints.count) { previous, current in
+            savedMarkerID = !session.usingTestTrack && current > previous ? session.waypoints.last?.id : nil
+        }
         .onChange(of: session.unlocatedPhotoID) { _, id in savedMarkerID = id?.uuidString }
         .task(id: savedMarkerID) {
             guard savedMarkerID != nil else { return }
@@ -232,7 +235,7 @@ struct HikingRecordingView: View {
     private var recordingMap: some View {
         GeometryReader { geo in
             let routesPresented = if case .routes? = live.sheet { true } else { false }
-            let inset = routesPresented ? geo.size.height * 0.52
+            let inset = routesPresented || highlightedWaypointID != nil ? geo.size.height * 0.52
                 : drawerOpen ? (drawerHeight > 0 ? drawerHeight : miniHeight) : 0
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
@@ -247,7 +250,7 @@ struct HikingRecordingView: View {
                              onWaypointCluster: { members in
                                  live.present(.waypointGroup(HikingWaypointGroup(members: members)))
                              },
-                             waypointClusterPresented: waypointClusterPresented,
+                             waypointClusterPresented: waypointClusterPresented, highlightedWaypointID: highlightedWaypointID,
                              recordingTools: recordingOnMap ? AnyView(
                                 RecordingMapTools(session: session, live: live, personal: { live.present(.routes) },
                                                   openLive: afterDismissingDrawer)
@@ -437,6 +440,8 @@ struct HikingRecordingView: View {
         let deferredDetent = drawerDetentAfterSheet
         drawerDetentAfterSheet = nil
         switch item {
+        case .waypoint, .waypointGroup, .allWaypoints:
+            highlightedWaypointID = nil
         case .completion:
             completionDismissed()
             return
@@ -510,46 +515,46 @@ struct HikingRecordingView: View {
             Button {
                 updateDrawerDetent(Self.middle)
             } label: {
-                HStack(spacing: 6) {
-                    clock.font(.title3.bold())
-                    Spacer(minLength: 0)
-                    Divider().frame(height: 24)
-                    Spacer(minLength: 0)
-                    inlineStat(distance, "km", size: 20)
+                HStack(alignment: .bottom, spacing: 4) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let seconds = session.seconds
+                        compactMetric(seconds < 600 ? "0" + duration(seconds) : duration(seconds), label: "耗时")
+                    }
+                    let meters = session.distanceMeters
+                    compactMetric(meters < 1000 ? String(Int(meters.rounded())) : distance,
+                                  unit: meters < 1000 ? "米" : "公里", label: "里程")
+                    compactMetric(climb, unit: climb == "—" ? "" : "米", label: "爬升")
                 }
-                .lineLimit(1).minimumScaleFactor(0.65)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("recording.drawer")
-            switch session.phase {
-            case .ready:
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("展开记录面板")
+            .accessibilityIdentifier("recording.drawer")
+            if session.phase == .ready {
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
                     .frame(width: 82)
-            case .recording, .paused:
-                HStack(spacing: 12) {
-                    let paused = session.phase == .paused
-                    Button {
-                        if paused { session.resume() } else { session.pause() }
-                    } label: {
-                        Image(systemName: paused ? "play.fill" : "pause.fill")
-                            .foregroundStyle(ink)
-                            .frame(width: 52, height: 52)
-                            .background(lime, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(paused ? "继续" : "暂停")
-                    .accessibilityIdentifier(paused ? "recording.resume" : "recording.pause")
-                    finishButton(compact: true)
-                }
+            } else if session.phase == .paused {
+                Button(action: session.resume) {
+                    Image(systemName: "play.fill").frame(width: 44, height: 44)
+                        .foregroundStyle(ink).background(lime, in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel("继续").accessibilityIdentifier("recording.resume")
             }
-        }.padding(.horizontal, 16).frame(minHeight: 48)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxHeight: .infinity)
     }
 
-    private func inlineStat(_ value: String, _ unit: String, size: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
-            Text(value).font(.system(size: size, weight: .medium)).monospacedDigit()
-            Text(unit).font(.caption.weight(.semibold))
+    private func compactMetric(_ value: String, unit: String = "", label: String) -> some View {
+        VStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value).font(.system(size: 24, weight: .bold)).monospacedDigit()
+                if !unit.isEmpty { Text(unit).font(.subheadline.bold()) }
+            }
+            Text(label).font(.caption).foregroundStyle(.secondary)
         }
+        .lineLimit(1).minimumScaleFactor(0.55)
+        .frame(maxWidth: .infinity)
     }
 
     private func referenceCard(_ record: HikingSavedRecord) -> some View {
@@ -632,6 +637,9 @@ struct HikingRecordingView: View {
                         HikingElevationChart(profile: session.elevationProfile)
                     }
                 }
+                if expanded {
+                    routeControls
+                }
                 if let notice = session.capacityNotice {
                     Text(notice).font(.footnote).foregroundStyle(.orange)
                 }
@@ -686,6 +694,40 @@ struct HikingRecordingView: View {
         }.padding(.bottom, 8)
     }
 
+    private var routeControls: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Label("海拔 · m", systemImage: "mountain.2")
+                Text(session.elevationProfile.samples.last.map { String(format: "%.0f", $0.altitude) } ?? "数据不足")
+                    .monospacedDigit().bold()
+                Spacer()
+                Text("近期坡度 · %")
+                Text(session.elevationProfile.recentGrade.map { String(format: "%+.1f", $0) } ?? "数据不足")
+                    .monospacedDigit().bold()
+            }.font(.footnote)
+            Divider()
+            row("point.topleft.down.to.point.bottomright.curvepath",
+                session.mapReferenceID == nil ? "选择参考线路" : "管理跟线",
+                session.mapReferenceID == nil ? "选线路" : session.recordingRouteName) {
+                    live.present(.routes)
+                }
+                .accessibilityIdentifier("recording.drawer.route")
+            if session.mapReferenceID != nil {
+                HStack {
+                    Text(session.referenceReversed ? "反向跟线" : "按原方向跟线")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("查看全线") {
+                        updateDrawerDetent(Self.low)
+                        overviewID += 1
+                    }.buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+    }
+
     private func metricTile(_ value: String, _ title: String) -> some View {
         stat(value, title, size: 20)
             .frame(minHeight: 70)
@@ -730,7 +772,7 @@ struct HikingRecordingView: View {
                         Button("沿途标记（\(session.waypoints.count)）", systemImage: "list.bullet") { live.present(.allWaypoints) }
                     }
                     Button("更改活动类型", systemImage: "figure.hiking") { live.present(.activity) }
-                    Button("选择参考线路", systemImage: "map") { live.present(.routes) }
+                    Button(session.mapReferenceID == nil ? "选择参考线路" : "管理跟线", systemImage: "map") { live.present(.routes) }
                     Button("GPS 详情", systemImage: "location") { live.present(.gps) }
                     Button("本地徒步记录", systemImage: "clock.arrow.circlepath") { live.present(.history) }
                     Toggle("记录时保持亮屏", isOn: $screenOn)
@@ -747,7 +789,7 @@ struct HikingRecordingView: View {
                 } else {
                     pill("暂停", color: lime, labelColor: ink, id: "recording.pause", action: session.pause)
                 }
-                finishButton(compact: false)
+                finishButton()
             }
         }.padding(.horizontal, 18).padding(.vertical, 6)
     }
@@ -773,9 +815,14 @@ struct HikingRecordingView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         case .waypoint(let waypoint):
-            HikingWaypointDetail(waypoint: waypoint).presentationDetents([.medium, .large])
+            HikingRecordingWaypointBrowser(session: session,
+                points: waypoint.photoURL == nil ? [waypoint] : session.waypoints.filter { $0.photoURL != nil },
+                start: waypoint.id, highlighted: $highlightedWaypointID)
         case .waypointGroup(let group):
-            HikingWaypointClusterDetail(group: group).presentationDetents([.medium, .large])
+            if let first = group.members.min(by: { $0.createdAt < $1.createdAt }) {
+                HikingRecordingWaypointBrowser(session: session, points: group.members,
+                    start: first.id, highlighted: $highlightedWaypointID)
+            }
         case .allWaypoints:
             HikingWaypointClusterList(waypoints: session.waypoints, title: "沿途标记").presentationDetents([.medium, .large])
         case .activity:
@@ -833,27 +880,16 @@ struct HikingRecordingView: View {
         }
     }
 
-    private func finishButton(compact: Bool) -> some View {
-        Button {
-            guard live.sheet == nil, session.canResume else { return }
+    private func finishButton() -> some View {
+        RecordingFinishControl(paused: session.phase == .paused, pause: session.pause) {
+            guard live.sheet == nil, session.canResume, session.phase == .paused else { return }
             if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
                 live.present(.completion(record))
             } else if session.phase == .paused {
                 updateDrawerDetent(HikingDrawer.preferred(for: session.phase))
                 drawerOpen = true
             }
-        } label: {
-            Label("结束", systemImage: "stop.fill")
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .foregroundStyle(.white)
-                .frame(minWidth: 86, maxWidth: compact ? 94 : .infinity, minHeight: 46)
-                .background(Color.black, in: Capsule())
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("结束记录并保存到本机")
-        .accessibilityIdentifier("recording.finish")
     }
 
     private func completionDismissed() {
@@ -905,5 +941,109 @@ private struct TrailActivityPicker: View {
                     .background(draft == selection ? Color(white: 0.94) : Color(red: 0.57, green: 1, blue: 0.43), in: Capsule())
             }.disabled(draft == selection)
         }.buttonStyle(.plain).padding(24).preferredColorScheme(.light)
+    }
+}
+
+private struct RecordingFinishControl: View {
+    let paused: Bool
+    let pause: () -> Void
+    let finish: () -> Void
+    @Environment(\.scenePhase) private var scene
+    @GestureState private var touching = false
+    @State private var holding = false
+    @State private var cancelled = false
+    @State private var confirming = false
+    @State private var hint = false
+
+    var body: some View {
+        Group {
+            if paused {
+                label.overlay {
+                    GeometryReader { proxy in
+                        Color.clear.contentShape(Capsule())
+                            .gesture(hold(in: CGRect(origin: .zero, size: proxy.size)))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("结束记录")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { confirming = true }
+            } else {
+                Button(action: pause) { label }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("先暂停，再长按结束记录")
+            }
+        }
+        .accessibilityIdentifier("recording.finish")
+        .overlay(alignment: .top) {
+            if hint {
+                Text("长按结束记录").font(.caption.bold()).fixedSize()
+                    .padding(8).background(.regularMaterial, in: Capsule())
+                    .offset(y: -36).allowsHitTesting(false)
+            }
+        }
+        .task(id: hint) {
+            guard hint else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            hint = false
+        }
+        .task(id: holding) {
+            guard holding else { return }
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            guard holding, touching, paused, scene == .active else { return }
+            confirming = true
+            holding = false
+        }
+        .onChange(of: touching) {
+            if !touching { holding = false; cancelled = false }
+        }
+        .onChange(of: scene) {
+            if scene != .active { cancelled = touching; holding = false; hint = false }
+        }
+        .onChange(of: paused) { holding = false; confirming = false; hint = false }
+        .alert("结束本次记录？", isPresented: $confirming) {
+            Button("保持暂停", role: .cancel) {}
+            Button("结束并保存", action: finish)
+        } message: { Text("保存后将无法继续本次记录。") }
+    }
+
+    private var label: some View {
+        HStack(spacing: 5) {
+            ZStack {
+                Image(systemName: "stop.fill").font(.caption)
+                if paused {
+                    Circle().stroke(.white.opacity(0.35), lineWidth: 2)
+                    Circle().trim(from: 0, to: holding ? 1 : 0)
+                        .stroke(.white, lineWidth: 2).rotationEffect(.degrees(-90))
+                        .animation(holding ? .linear(duration: 1.2) : nil, value: holding)
+                }
+            }.frame(width: 22, height: 22)
+            Text(paused ? "长按结束" : "结束")
+                .font(.headline)
+                .lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .foregroundStyle(.white)
+        .frame(minWidth: 86, maxWidth: .infinity, minHeight: 46)
+        .background(Color.black, in: Capsule())
+    }
+
+    private func hold(in bounds: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($touching) { _, active, _ in active = true }
+            .onChanged { value in
+                guard !cancelled, !confirming, scene == .active else { return }
+                hint = false
+                if Capsule().path(in: bounds).contains(value.location) {
+                    holding = true
+                } else {
+                    cancelled = true
+                    holding = false
+                }
+            }
+            .onEnded { _ in
+                if holding && !cancelled && !confirming { hint = true }
+                holding = false
+                cancelled = false
+            }
     }
 }

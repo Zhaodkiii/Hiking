@@ -83,6 +83,40 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
     }
     #endif
 
+    @MainActor func testPhotoSelectionMovesOneHighlightAndRestoresTracking() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let canvas = TrackingMap()
+        let points = [1.0, 1.01].map { longitude in
+            HikingWaypoint(id: String(longitude), coordinate: .init(latitude: 1, longitude: longitude),
+                           title: "岔路", note: "", createdAt: .now, photoURL: nil, symbol: "flag")
+        }
+        var surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 300, location: nil,
+                                       segments: [], reference: [], waypoints: points,
+                                       authorization: .authorizedWhenInUse, makeCanvas: { canvas },
+                                       onRequestLocation: {}, onClose: {})
+        let host = UIHostingController(rootView: surface)
+        window.rootViewController = host
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(canvas.userTrackingMode, .follow)
+        for point in points {
+            surface.highlightedWaypointID = point.id
+            host.rootView = surface
+            try await Task.sleep(for: .milliseconds(250))
+            let pins = canvas.annotations.compactMap { $0 as? HikingWaypointHighlight }
+            XCTAssertEqual(pins.count, 1)
+            XCTAssertEqual(try XCTUnwrap(pins.first).coordinate.longitude, point.coordinate.longitude, accuracy: 0.000001)
+            XCTAssertEqual(canvas.userTrackingMode, .none)
+        }
+        surface.highlightedWaypointID = nil
+        host.rootView = surface
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(canvas.annotations.contains { $0 is HikingWaypointHighlight })
+        XCTAssertEqual(canvas.userTrackingMode, .follow)
+    }
+
     @MainActor func testFirstEntryFollowsNorthWithDirectionalBeam() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

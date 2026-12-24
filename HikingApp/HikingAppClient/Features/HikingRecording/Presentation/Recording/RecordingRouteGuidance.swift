@@ -60,6 +60,13 @@ struct RecordingRouteGuidance: View {
 
     private func subtitle(at now: Date) -> String {
         guard session.reliableRecordingFix(at: now) != nil else { return "等待准确定位" }
+        switch session.deviationStatus {
+        case .approaching(let meters):
+            return "尚未到达线路 · 距线路约 " + RecordingRouteDistance.text(Double(meters)) + " · 查看全线"
+        case .weakSignal: return "定位精度不足，暂停偏航判断"
+        case .waiting: return "等待可靠定位"
+        default: break
+        }
         guard let progress = session.recordingRouteProgress(at: now) else { return "暂无法判断所在路段" }
         if let marker = progress.marker, let distance = progress.markerDistance {
             return (session.referenceReversed ? "反向 · " : "") + "\(marker.name) · \(RecordingRouteDistance.text(distance))"
