@@ -110,7 +110,7 @@ class Favorites(PrivateJSONView):
         return success_response({"items": [
             {
                 "route_id": str(row.route.uuid), "available": row.route_id in public,
-                "route": route_data(public[row.route_id]) if row.route_id in public else None,
+                "route": route_data(public[row.route_id], compact=True) if row.route_id in public else None,
             }
             for row in rows
         ], "next_cursor": cursor})

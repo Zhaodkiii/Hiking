@@ -17,7 +17,7 @@ from common.response import success_response
 from . import serializers as inputs
 from . import services as s
 from hiking_records.views import PrivateJSONView
-from .geometry import distance
+from .nearby import nearby_routes
 from .place_index import ROLES, current_links, roles
 from .models import Destination
 
@@ -213,7 +213,7 @@ class RouteList(PublicJSONView):
                 source__version_id__in=[row.published_version_id for row in rows]).select_related("source")}
         items = []
         for row in rows:
-            item = s.route_data(row.published_version, compact=bool(explore))
+            item = s.route_data(row.published_version, compact=True)
             if row.published_version_id in by_version:
                 item["place_match"] = by_version[row.published_version_id]
             items.append(item)
@@ -277,20 +277,22 @@ class NearbyRoutes(PublicJSONView):
     def get(self, request):
         filters = validated(inputs.RouteListInput, request.query_params)
         params = validated(inputs.NearbyInput, request.query_params)
-        nearby = []
-        for route in s.route_filters(s.route_queryset(), filters):
-            segments = s.preview_geometry(route.published_version)["coordinates"]
-            if not segments:
-                continue
-            meters = distance((params["lon"], params["lat"]), segments[0][0])
-            if meters <= params["radius_m"]:
-                nearby.append((meters, route.pk, route.published_version))
-        nearby.sort()
-        rows, cursor = page(request, nearby, {**filters, **params})
+        query = nearby_routes(s.route_filters(s.route_queryset(), filters), **params)
+        rows, cursor = page(request, query, {**filters, **params})
         return success_response({
-            "items": [{**s.route_data(version), "start_distance_m": round(meters, 1)} for meters, _, version in rows],
+            "items": [{**s.route_data(row.published_version, compact=True),
+                       "start_distance_m": round(row.start_distance_m, 1)} for row in rows],
             "next_cursor": cursor,
         })
+
+
+class RouteGeometryLink(PublicJSONView):
+    def get(self, request, version_id):
+        from .publication_files import geometry_link, visible_versions
+        version = get_object_or_404(visible_versions(), uuid=version_id)
+        response = success_response(geometry_link(version))
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class RouteDetail(PublicJSONView):
@@ -307,7 +309,7 @@ class RouteDetail(PublicJSONView):
         else:
             version = get_object_or_404(s.route_queryset(), uuid=route_id).published_version
         from .publication_files import public_detail
-        return success_response(public_detail(version))
+        return success_response(public_detail(version, direct=request.query_params.get("geometry_delivery") == "direct"))
 
 
 class CandidateList(JSONView):

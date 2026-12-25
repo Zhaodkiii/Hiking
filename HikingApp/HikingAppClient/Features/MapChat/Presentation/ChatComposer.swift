@@ -107,10 +107,25 @@ struct ChatComposer: View {
     @State private var visible = false
     @State private var busy = false
     @FocusState private var mapFocused: Bool
+    @State private var interruptedMapInput = false
+    @State private var wantsMapFocus = false
+    @Environment(\.scenePhase) private var scene
+
+    private var canRestoreMapInput: Bool {
+        mapControls?.recording == true && mapControls?.openingChat == false &&
+            wantsMapFocus && visible && !busy && !showAlbum && !showPin && tool == nil &&
+            imageSession?.viewingImage != true && runtime.activeRoom?.id == room.id
+    }
+
     private var focused: Bool {
         get { mapControls == nil ? editorFocused : mapFocused }
         nonmutating set {
-            if mapControls == nil { editorFocused = newValue } else { mapFocused = newValue }
+            if mapControls == nil { editorFocused = newValue }
+            else {
+                wantsMapFocus = newValue
+                if !newValue { interruptedMapInput = false }
+                mapFocused = newValue
+            }
         }
     }
 
@@ -147,19 +162,26 @@ struct ChatComposer: View {
     }
 
     private var editingMap: Bool {
-        mapControls != nil && mapFocused
+        // A screenshot notification arrives after capture, sometimes after didHide.
+        // Keep the recording editor alive until an explicit exit, even without focus.
+        mapControls != nil && (mapFocused || (mapControls?.recording == true && wantsMapFocus))
     }
 
     private var controls: some View {
         let isMap = mapControls != nil
         return GlassEffectContainer(spacing: 6) {
             HStack(alignment: .bottom, spacing: isMap ? 10 : 7) {
-                if !isMap || editingMap || hasImage {
+                if !isMap {
                     Button(action: presentAlbum) {
                         Label("添加图片或位置", systemImage: "plus")
                     }
                     .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
                     .contextMenu { tools }
+                } else if allowImage && (editingMap || hasImage) {
+                    Button(action: presentAlbum) {
+                        Label("选照片或拍照", systemImage: "plus")
+                    }
+                    .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
                 }
                 if isMap {
                     HStack(alignment: .bottom, spacing: 4) {
@@ -180,16 +202,12 @@ struct ChatComposer: View {
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                                 .accessibilityIdentifier("chat.album")
-                                .contextMenu { tools }
-                        } else if focused && text.isEmpty {
-                            Button("语音转文字", systemImage: "mic") { openEditor("语音转文字") }
-                                .buttonStyle(.plain)
-                                .frame(width: 44, height: 44)
-                                .accessibilityIdentifier("chat.speech")
-                        } else if focused {
+                        } else if editingMap {
                             Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
                                 .buttonStyle(.plain)
                                 .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                                .accessibilityIdentifier("chat.dismissKeyboard")
                         }
                     }
                     .padding(.leading, 16).padding(.trailing, 6)
@@ -269,7 +287,7 @@ struct ChatComposer: View {
                 .padding(.leading, 14)
                 .background(.regularMaterial, in: Capsule())
             }
-            if !suggestions.isEmpty {
+            if mapControls == nil && !suggestions.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(suggestions) { author in
@@ -303,11 +321,20 @@ struct ChatComposer: View {
 
     private var editor: some View {
         composerLayout
-        .onChange(of: editingMap || (mapControls?.recording == true && (showAlbum || showPin || tool != nil)), initial: true) { _, editing in mapControls?.composing = editing }
+        // End marked-text input through the owning FocusState before removing the field.
+        .onChange(of: mapControls?.openingChat) { _, opening in
+            if opening == true { focused = false }
+        }
+        // UIKit finishes dismissing the album after showAlbum turns false.
+        // Keep the recording input mounted until finishAlbum can restore focus.
+        .onChange(of: editingMap || (mapControls?.recording == true &&
+            (showAlbum || resumeKeyboard || showPin || tool != nil)), initial: true) { _, editing in
+            mapControls?.composing = editing
+        }
         .onDisappear { visible = false; mapControls?.composing = false }
         .onAppear {
             visible = true
-            if mapControls?.recording == true { focused = true }
+            if let mapControls, mapControls.recording, !mapControls.openingChat { focused = true }
             restoreFailedDraft()
         }
         .onChange(of: failedText?.id) { restoreFailedDraft() }
@@ -330,6 +357,25 @@ struct ChatComposer: View {
 
     var body: some View {
         editor
+        // A system overlay can take the first responder without the hiker closing the composer.
+        .onChange(of: scene) { _, phase in
+            if phase == .inactive && canRestoreMapInput && mapFocused {
+                interruptedMapInput = true
+            } else if phase == .background, mapControls?.recording == true {
+                focused = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+            guard canRestoreMapInput, scene != .background else { return }
+            interruptedMapInput = true
+        }
+        .task(id: interruptedMapInput && scene == .active && !mapFocused) {
+            guard interruptedMapInput, scene == .active, !mapFocused, canRestoreMapInput else { return }
+            mapFocused = true
+        }
+        .onChange(of: mapFocused) { _, active in
+            if active { interruptedMapInput = false }
+        }
         .onChange(of: attachment?.id, initial: true) { _, id in
             guard mapControls == nil else { return }
             if id != nil { focused = false; imageSession?.viewingImage = true }
@@ -372,7 +418,8 @@ struct ChatComposer: View {
     }
 
     private var categories: [String] {
-        switch room.type {
+        guard mapControls == nil else { return [] }
+        return switch room.type {
         case "destination": ["提到地点", "大致位置", "路线", "行程"]
         case "team": ["位置", "路线", "行程", "集合点", "装备清单", "重要通知"]
         default: room.chatIsStranger ? ["收藏"] : ["地点", "路线", "行程", "收藏"]
@@ -380,12 +427,13 @@ struct ChatComposer: View {
     }
 
     private func presentAlbum() {
+        guard mapControls == nil || allowImage else { return }
         guard albumPreparation.task == nil, !busy, !hasImage, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
         albumTrace = UUID().uuidString
         ChatPhotoTiming.mark("plus", albumTrace)
         albumDraft = text
         albumEpoch = runtime.generation
-        resumeKeyboard = focused
+        resumeKeyboard = mapControls?.recording == true ? editingMap : focused
         focused = false
         initialCategory = nil
         imageSession?.viewingImage = true
@@ -393,20 +441,33 @@ struct ChatComposer: View {
     }
 
     private func finishAlbum() {
+        defer { resumeKeyboard = false }
         imageSession?.viewingImage = false
         guard runtime.activeRoom?.id == room.id, albumEpoch == runtime.generation else { return }
         initialCategory = nil
-        if resumeKeyboard { focused = true }
+        guard resumeKeyboard else { return }
+        if mapControls?.recording == true {
+            guard visible, mapControls?.openingChat == false else { return }
+            wantsMapFocus = true
+            interruptedMapInput = true
+        } else {
+            focused = true
+        }
     }
 
     private var attachmentConfiguration: ChatAlbumPicker {
-        ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
+        var config = ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
                         categories: categories, onSend: { _,_,_,_,_ in throw ChatFailure.stale },
                         onCancel: { showAlbum = false }, roomTitle: room.title,
-                        draftStore: albumStore, roomID: room.id, timingID: albumTrace, page: attachmentPage, initial: initialCategory,
+                        draftStore: albumStore, roomID: room.id, timingID: albumTrace,
                         handoff: prepareAlbum, restorePending: { picker in
                             albumPreparation.restore(picker, room: room, epoch: albumEpoch)
                         })
+        if mapControls == nil {
+            config.page = attachmentPage
+            config.initial = initialCategory
+        }
+        return config
     }
 
     private func attachmentPage(_ name: String) -> AnyView {

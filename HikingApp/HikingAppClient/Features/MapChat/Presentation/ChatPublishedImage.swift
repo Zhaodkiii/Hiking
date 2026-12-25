@@ -2,6 +2,8 @@ import SwiftUI
 import OSLog
 
 extension EnvironmentValues {
+    // A map thumbnail is behind the interactive sheet. Let the sheet own its cover.
+    @Entry var recordingPhotoPreview: Binding<ChatPreviewSelection?>? = nil
     @Entry var captureChatImagePosition: ChatPreviewCapture? = nil
     @Entry var chatImageSession: ConversationSession? = nil
     @Entry var chatImageRecording: HikingRecordingSession? = nil
@@ -129,6 +131,7 @@ struct ChatImage: View {
     var uploadCover = false
     @Environment(\.chatImageSession) private var session
     @Environment(\.captureChatImagePosition) private var capturePosition
+    @Environment(\.recordingPhotoPreview) private var recordingPreview
     @Environment(ChatRuntime.self) private var runtime
     private var pixels: Int { compact ? 320 : 640 }
     private var instantImage: UIImage? {
@@ -245,18 +248,20 @@ struct ChatImage: View {
         }
     }
 
-    private func open(_ frame: UIImage, scope: String) {
+    private func open(_ frame: UIImage, scope: String, source: ChatPhotoView) {
         guard scope == displayScope, let room = runtime.activeRoom, preview == nil, intent == nil,
               session?.viewingImage != true else { return }
         let selection = ChatPreviewSelection(
             attachment: attachment, message: message, room: room.id,
             visibility: room.visibilityRevision, archive: runtime.archiveRevision,
             generation: runtime.generation, thumbnail: frame,
-            mediaRevision: runtime.thumbnailRevision(for: attachment)
+            mediaRevision: runtime.thumbnailRevision(for: attachment), source: source, sourceIdentity: scope
         )
         guard selection.isValid(in: runtime) else { return }
+        // The recording gallery can show the thumbnail while it resolves the full frame.
         if message == nil { present(selection, prepared: nil) }
         else if let ready = runtime.cachedViewerImage(attachment) { present(selection, prepared: ready) }
+        else if recordingPreview != nil { present(selection, prepared: nil) }
         else { intent = selection }
     }
 
@@ -267,7 +272,11 @@ struct ChatImage: View {
         selection.prepared = prepared
         if let message { capturePosition?(message.liveKey) }
         session?.viewingImage = true
-        preview = selection
+        if let recordingPreview {
+            recordingPreview.wrappedValue = selection
+        } else {
+            preview = selection
+        }
     }
 
     private var thumbnail: some View {
@@ -275,7 +284,7 @@ struct ChatImage: View {
         let current = (shownID == scope ? image : nil) ?? instantImage
         return Color(uiColor: .tertiarySystemFill).overlay {
             if let current {
-                ChatTimelinePhoto(image: current, identity: scope) { open(current, scope: scope) }
+                ChatTimelinePhoto(image: current, identity: scope) { open(current, scope: scope, source: $0) }
                     .onAppear {
                         ChatPhotoTiming.mark(message?.mine == true ? "sender_image" : "receiver_image", attachment.id, link: message?.id ?? "")
                     }
@@ -318,6 +327,14 @@ struct ChatPreviewSelection: Identifiable {
     let thumbnail: UIImage
     var mediaRevision: Int? = nil
     var prepared: UIImage? = nil
+    weak var source: ChatPhotoView? = nil
+    var sourceIdentity: String? = nil
+
+    @MainActor var zoomSource: UIView? {
+        guard let source, source.identity == sourceIdentity, source.image != nil,
+              source.window != nil, !source.bounds.isEmpty else { return nil }
+        return source
+    }
 
     func isValid(in runtime: ChatRuntime) -> Bool {
         guard let active = runtime.activeRoom, active.capabilities.contains("read") else { return false }

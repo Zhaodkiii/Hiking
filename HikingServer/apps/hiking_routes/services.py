@@ -16,7 +16,7 @@ from common.exceptions import APIError
 from hiking_records.models import HikingIdempotencyReceipt
 
 from .geometry import Track
-from .geo_store import preview_geometry
+from .geo_store import preview_geometry, route_reference
 from .models import (
     CatalogState, Destination, DestinationAlias, DestinationBoundary, DestinationPublication,
     DestinationRegionGrant, Route, RouteVersion,
@@ -186,6 +186,8 @@ def route_data(version, *, include_elevation=False, compact=False):
         "assignment_origin": version.assignment_origin,
         "assignment_confirmed_at": version.assignment_confirmed_at.isoformat(),
     }
+    if compact and (ref := route_reference(version)):
+        data["geometry_object"] = {"size": ref["size"], "sha256": ref["sha256"]}
     if include_elevation and version.elevation_profile:
         data["elevation_profile"] = version.elevation_profile
     return data

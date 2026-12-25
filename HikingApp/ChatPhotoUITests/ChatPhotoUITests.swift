@@ -1,6 +1,121 @@
 import XCTest
 
 nonisolated final class ChatPhotoUITests: XCTestCase {
+    @MainActor func testRepeatedRecordingKeyboardToConversation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat-photo-ui-test", "-recording-photos"]
+        app.launch()
+        let chat = app.buttons["recording.chat"]
+        let toggle = app.buttons["chat.toggleMap"]
+        let list = app.collectionViews["chat.timeline"]
+        let dismiss = app.buttons["chat.dismissKeyboard"]
+        for round in 0..<3 {
+            XCTAssertTrue(chat.waitForExistence(timeout: 12))
+            let comments = app.scrollViews["chat.liveComments"].firstMatch
+            XCTAssertTrue(comments.waitForExistence(timeout: 5))
+            let commentHeight = comments.frame.height
+            chat.tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["chat.speech"].exists)
+            XCTAssertTrue(app.buttons["chat.attach"].exists)
+            if round == 0 {
+                _ = XCUIScreen.main.screenshot()
+                dismiss.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+                XCTAssertTrue(chat.waitForExistence(timeout: 5))
+                chat.tap()
+                XCTAssertTrue(dismiss.waitForExistence(timeout: 4))
+            }
+            let keyboardVisible = app.keyboards.firstMatch.exists
+            if app.frame.height >= 850, app.frame.width < app.frame.height {
+                XCTAssertEqual(comments.frame.height, commentHeight, accuracy: 1)
+            }
+            _ = XCUIScreen.main.screenshot()
+            if keyboardVisible { XCTAssertTrue(app.keyboards.firstMatch.exists) }
+            XCTAssertTrue(toggle.isHittable)
+            toggle.tap()
+            XCTAssertTrue(list.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+            XCTAssertFalse(dismiss.exists)
+            app.navigationBars.buttons["chat.toggleMap"].tap()
+            XCTAssertTrue(app.buttons["recording.drawer"].waitForExistence(timeout: 5))
+        }
+    }
+
+    @MainActor func testMapPhotoOnlyAttachments() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat-photo-ui-test", "-recording-photos"]
+        app.launch()
+        let chat = app.buttons["recording.chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 12))
+        chat.tap()
+        let attach = app.buttons["chat.attach"]
+        let album = app.buttons["chat.album.category.相册"]
+        let extra = ["提到地点", "大致位置", "路线", "行程"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 5))
+        attach.tap()
+        XCTAssertTrue(album.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["chat.album.camera"].exists)
+        for name in extra { XCTAssertFalse(app.buttons["chat.album.category." + name].exists) }
+        app.buttons["chat.album.close"].tap()
+        XCTAssertTrue(app.buttons["chat.dismissKeyboard"].waitForExistence(timeout: 5))
+        app.buttons["chat.toggleMap"].tap()
+        XCTAssertTrue(app.collectionViews["chat.timeline"].waitForExistence(timeout: 5))
+        attach.tap()
+        XCTAssertTrue(album.waitForExistence(timeout: 5))
+        for name in extra { XCTAssertTrue(app.buttons["chat.album.category." + name].exists) }
+    }
+
+    @MainActor func testRecordingPhotosSwipeToDismiss() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat-photo-ui-test", "-recording-photos"]
+        app.launch()
+        let close = app.buttons["关闭"].firstMatch
+        let drawer = app.buttons["recording.drawer"]
+        let list = app.collectionViews["chat.timeline"]
+        let photos = app.descendants(matching: .any).matching(identifier: "chat.thumbnail")
+        func openAndSwipeBack(to origin: XCUIElement) throws {
+            XCTAssertTrue(origin.waitForExistence(timeout: 12))
+            XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 6))
+            let photo = try XCTUnwrap(photos.allElementsBoundByIndex.last(where: { $0.isHittable }))
+            photo.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            // A cancelled interactive transition must keep the current photo open.
+            center.press(forDuration: 0.06, thenDragTo: center.withOffset(CGVector(dx: 1, dy: 36)),
+                         withVelocity: .slow, thenHoldForDuration: 0.35)
+            XCTAssertTrue(close.isHittable)
+            center.press(forDuration: 0.06, thenDragTo: center.withOffset(CGVector(dx: 4, dy: 330)),
+                         withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(origin.waitForExistence(timeout: 4))
+            XCTAssertTrue(photo.isHittable)
+            photo.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 4))
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(origin.isHittable)
+        }
+        try openAndSwipeBack(to: drawer)
+        app.buttons["recording.chat"].tap()
+        let chat = app.buttons["chat.toggleMap"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        // With the composer visible the map, not the drawer, presents the gallery.
+        let comment = try XCTUnwrap(photos.allElementsBoundByIndex.last(where: { $0.isHittable }))
+        comment.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        if !chat.exists { app.buttons["recording.chat"].tap() }
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        chat.tap()
+        try openAndSwipeBack(to: list)
+    }
+
     @MainActor func testImageDragDoesNotOpenAndTapReturnsToSameRow() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

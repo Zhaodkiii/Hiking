@@ -8,6 +8,7 @@ struct LiveMapChatControls: View {
     let roomID: String
     let open: () -> Void
     var recording = false
+    var openingChat = false
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.colorScheme) private var scheme
 
@@ -171,7 +172,7 @@ struct LiveMapComments: View {
     let session: ConversationSession
     var suspended = false
     var recording: HikingRecordingSession?
-    var collapse: (() -> Void)? = nil
+    var heightLimit: CGFloat = .infinity
     let inspect: (ChatAuthor) -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -188,18 +189,14 @@ struct LiveMapComments: View {
 
     private var running: Bool { enabled && active && !suspended && phase == .active && !session.viewingImage }
     private var height: CGFloat {
-        let maximum: CGFloat = vertical == .compact ? 72 : typeSize.isAccessibilitySize ? 104 : composing ? 98 : 184
-        return min(maximum, contentHeight)
+        let compactInput = recording == nil && composing
+        let maximum: CGFloat = vertical == .compact ? 72 : typeSize.isAccessibilitySize ? 104 : compactInput ? 98 : 184
+        return min(maximum, contentHeight, heightLimit)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if enabled && !feed.rows.isEmpty {
-                if !suspended, let collapse {
-                    Button("收起弹幕", systemImage: "chevron.down", action: collapse)
-                        .buttonStyle(.glass).controlSize(.small)
-                        .accessibilityIdentifier("recording.collapseComments")
-                }
                 list
                     .frame(height: height)
                     .frame(height: suspended ? 0 : nil, alignment: .bottom)
@@ -247,7 +244,7 @@ struct LiveMapComments: View {
                                                                           removal: .opacity))
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, recording == nil ? 12 : 4)
             }
             .scrollBounceBehavior(.always, axes: .vertical)
             .modifier(CommentHitMask())
@@ -272,7 +269,7 @@ struct LiveMapComments: View {
                 if let key, key != feed.rows.last?.liveKey { feed.pause() }
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
-                                         .init(color: .black, location: min(1, 24 / max(1, height)))],
+                                         .init(color: .black, location: min(1, (recording == nil ? 24 : 8) / max(1, height)))],
                                   startPoint: .top, endPoint: .bottom))
             .accessibilityIdentifier("chat.liveComments")
             if feed.reviewing && feed.newCount > 0 {

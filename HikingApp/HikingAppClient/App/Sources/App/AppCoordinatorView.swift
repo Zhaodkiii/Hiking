@@ -308,6 +308,7 @@ struct SupportMainCoordinatorView: View {
         }) {
             if recordingSession.canShowActiveActivity {
                 HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
+                    .environment(\.recordingCloudRetry, { await dependencies.lifecycle.retryCloudValidation() })
             } else {
                 NavigationStack {
                     ContentUnavailableView("当前活动已绑定原账号", systemImage: "lock",

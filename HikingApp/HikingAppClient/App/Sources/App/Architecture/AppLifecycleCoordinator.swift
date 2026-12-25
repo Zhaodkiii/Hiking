@@ -73,6 +73,13 @@ final class AppLifecycleCoordinator: ObservableObject {
         startValidation()
     }
 
+    /// A user retry can skip the backoff, but shares any validation already in flight.
+    func retryCloudValidation() async {
+        guard !canUseCloud, case .signedIn = sessionState else { return }
+        startValidation()
+        await validationTask?.value
+    }
+
     func suspendValidation() {
         active = false
         stopValidation()

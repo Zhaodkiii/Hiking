@@ -12,6 +12,18 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         override func stopUpdatingLocation() {}
     }
 
+    @MainActor func testNearbyGuidanceDistinguishesCloudBlockFromOfflineAndCellular() {
+        typealias Issue = RecordingDiscoveryIssue
+        let lost = URLError(.notConnectedToInternet)
+        XCTAssertEqual(Issue.classify(lost, cloudBlocked: true), .cloud)
+        XCTAssertEqual(Issue.classify(lost, cloudBlocked: true, offline: true), .offline)
+        XCTAssertEqual(Issue.classify(lost, cloudBlocked: false), .offline)
+        XCTAssertEqual(Issue.classify(lost, cloudBlocked: true, cellularDenied: true, offline: true), .cellular)
+        XCTAssertEqual(Issue.classify(URLError(.dataNotAllowed), cloudBlocked: false), .cellular)
+        XCTAssertEqual(Issue.classify(DestinationAPIError.http(502, nil), cloudBlocked: false), .service)
+        XCTAssertFalse(Issue.classify(DestinationAPIError.signIn, cloudBlocked: false).canRecover)
+    }
+
     @MainActor func testAutomaticEntryRespectsManualExitAndClose() {
         let live = RecordingLiveSession()
         XCTAssertTrue(live.canAutoEnter)
@@ -108,6 +120,276 @@ nonisolated final class RecordingChannelTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor func testDrawerDragMovesControlsBeforeReframingMap() async throws {
+        let geometry = RecordingDrawerGeometry()
+        geometry.measure(94)
+        for height in 95...250 { geometry.measure(CGFloat(height)) }
+        XCTAssertEqual(geometry.height, 250)
+        XCTAssertEqual(geometry.mapHeight, 94)
+        for _ in 0..<50 where geometry.mapHeight != 250 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(geometry.mapHeight, 250)
+        geometry.measure(0)
+        geometry.measure(250.25)
+        XCTAssertEqual(geometry.height, 250)
+    }
+
+    @MainActor func testRecordingDrawerKeyboardAndConversationPhotoFlow() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let manager = FixSource()
+        let record = HikingRecordingSession(locationManager: manager, storeDirectory: directory)
+        addTeardownBlock { @MainActor [weak store = record.store] in
+            // UIKit releases its presentations after the hosting window goes away.
+            for _ in 0..<50 where store != nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if store == nil { try? FileManager.default.removeItem(at: directory) }
+        }
+        let live = record.liveInteraction
+        let url = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
+                                     keychainService: "Hiking.ChatTests.\(UUID())")
+        let api = DestinationAPI(baseURL: url, accountID: 1, tokens: auth)
+        let time = ISO8601DateFormatter().string(from: Date())
+        let room = ChatRoom(roomId: UUID().uuidString.lowercased(), title: "森林公园", type: "destination",
+            state: "open", revision: 1, timezone: "Asia/Shanghai", capabilities: ["read", "send"],
+            visibilityRevision: 4, serverTime: time, destinationId: "park")
+        let until = Date().addingTimeInterval(3600).ISO8601Format()
+        let photo = ChatAttachment(id: "image", source: "album", width: 900, height: 700,
+                                   availableVariants: ["thumb", "display"], version: 1, visibility: "visible")
+        let message = ChatMessage(id: "m", roomId: room.id, version: 1, publishSeq: "1", mine: true,
+                                  clientMessageId: UUID().uuidString.lowercased(),
+                                  kind: "image", schemaVersion: 1, attachments: [photo],
+                                  submittedAt: time, publishedAt: time, expiresAt: until)
+        let store = try ChatStore(directory: nil)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let history = try encoder.encode(ChatHistory(items: [message], watermark: "1", visibilityRevision: 4, serverTime: time))
+        let detail = try encoder.encode(room)
+        let read = try encoder.encode(ChatThread(roomId: room.id, type: room.type, title: room.title, folder: "main",
+            unread: 0, pinned: false, muted: false, followed: false, lastReadSeq: "1", visibilityRevision: 4, revision: 1))
+        let runtime = ChatRuntime(api: api, exchange: { method, path, _, _, _ in
+            if path.hasSuffix("/me/") { return read }
+            if path.hasSuffix("/messages/") { return history }
+            if path.hasSuffix("/\(room.id)/") { return detail }
+            throw URLError(.notConnectedToInternet)
+        }, store: store)
+        record.start()
+        try await live.enter(ChatDiscovery(roomId: room.id, destinationId: "park", title: room.title, region: "", state: "open", match: "inside"), runtime: runtime)
+        let link = ChatLink(mediaId: photo.id, variant: "display", available: true, resourceRev: 1, readValidUntil: until)
+        let rect = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let data = UIGraphicsImageRenderer(bounds: rect).jpegData(withCompressionQuality: 0.9) {
+            UIColor.green.setFill()
+            $0.fill(rect)
+        }
+        try await store.saveMedia(data, link: link, room: room.id, messageID: message.id)
+        _ = try await runtime.thumbnail(photo, pixels: 320)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .light
+        func screen(_ phase: ScenePhase) -> some View {
+            HikingRecordingView(session: record, onClose: {})
+                .environment(\.scenePhase, phase)
+                .environmentObject(record).environment(runtime).environment(\.destinationAPI, api)
+        }
+        let host = UIHostingController(rootView: screen(.active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.rootViewController?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+            runtime.stop()
+            record.finish()
+        }
+        func find<T: UIView>(_ root: UIView, _ type: T.Type) -> T? {
+            if let view = root as? T { return view }
+            for child in root.subviews {
+                if let view = find(child, type) { return view }
+            }
+            return nil
+        }
+        func responder(in view: UIView) -> UIView? {
+            if view.isFirstResponder { return view }
+            for child in view.subviews {
+                if let found = responder(in: child) { return found }
+            }
+            return nil
+        }
+        let root = try XCTUnwrap(window.rootViewController)
+        for _ in 0..<100 {
+            if let sheet = root.presentedViewController, !sheet.isBeingPresented,
+               sheet.view.window != nil, find(window, ChatPhotoView.self) != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let drawer = try XCTUnwrap(root.presentedViewController)
+        let initialHeight = drawer.view.bounds.height
+        for _ in 0..<2 {
+            let image = try XCTUnwrap(find(window, ChatPhotoView.self))
+            XCTAssertTrue(image.accessibilityActivate())
+            XCTAssertTrue(live.session.viewingImage, "Start preview synchronously, even before the first disk decode")
+            for _ in 0..<100 where drawer.presentedViewController == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(root.presentedViewController === drawer)
+            let viewer = try XCTUnwrap(drawer.presentedViewController)
+            if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(viewer.preferredTransition) }
+            for _ in 0..<100 where viewer.isBeingPresented || viewer.view.window == nil || runtime.cachedViewerImage(photo) == nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertNotNil(viewer.view.window)
+            XCTAssertTrue(live.session.viewingImage)
+            XCTAssertEqual(record.phase, .recording)
+            XCTAssertEqual(runtime.thumbnailFrames.viewer.decodes, 1)
+            viewer.dismiss(animated: true)
+            for _ in 0..<100 where live.session.viewingImage {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(live.session.viewingImage)
+            XCTAssertNil(drawer.presentedViewController)
+            XCTAssertTrue(root.presentedViewController === drawer)
+            XCTAssertEqual(drawer.view.bounds.height, initialHeight, accuracy: 1)
+        }
+
+        let mapCanvas = try XCTUnwrap(find(window, TrailMapCanvas.self))
+        let initialSize = mapCanvas.bounds.size
+        live.startMapInput(in: room.id)
+        XCTAssertTrue(live.inputOpen, "Do not wait for the drawer dismissal")
+        for _ in 0..<100 where !live.composing || root.presentedViewController != nil || responder(in: window) == nil {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertTrue(live.composing)
+        XCTAssertNil(root.presentedViewController)
+        let field = try XCTUnwrap(responder(in: window) as? UIKeyInput)
+        field.insertText("在路口集合")
+        for _ in 0..<50 where runtime.draft(for: room.id) != "在路口集合" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // The screenshot notification may arrive AFTER UIKit has hidden the keyboard,
+        // with no inactive scene phase at all.
+        window.endEditing(true)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(live.inputOpen, "A transient responder loss must not remove the map editor")
+        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+        for _ in 0..<100 where !(responder(in: window) is UIKeyInput) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try XCTUnwrap(responder(in: window) as? UIKeyInput)
+        XCTAssertEqual(runtime.draft(for: room.id), "在路口集合")
+        // Simulate the screenshot overlay taking the responder while the scene is inactive.
+        host.rootView = screen(.inactive)
+        try await Task.sleep(for: .milliseconds(100))
+        window.endEditing(true)
+        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(live.inputOpen)
+        XCTAssertNil(root.presentedViewController)
+        host.rootView = screen(.active)
+        for _ in 0..<100 where !(responder(in: window) is UIKeyInput) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(responder(in: window) is UIKeyInput, "input=\(live.inputOpen) composing=\(live.composing) keyboard=\(live.mapKeyboardVisible) responder=\(String(describing: responder(in: window)))")
+        XCTAssertEqual(runtime.draft(for: room.id), "在路口集合")
+        XCTAssertEqual(mapCanvas.bounds.size, initialSize)
+        XCTAssertTrue(find(window, TrailMapCanvas.self) === mapCanvas)
+        // FocusState can clear before the software keyboard has finished its animation.
+        let keyboardHidden = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                XCTAssertFalse(live.showingChat, "The map must still be on screen when the keyboard finishes hiding")
+                XCTAssertNotNil(mapCanvas.window)
+            }
+        }
+        let requested = ContinuousClock.now
+        live.openMapChat()
+        live.openMapChat()
+        XCTAssertTrue(live.openingChat)
+        XCTAssertFalse(live.showingChat, "Wait for the map text field to resign first")
+        for _ in 0..<100 {
+            if root.presentedViewController == nil, let list = find(window, UICollectionView.self),
+               find(list, ChatPhotoView.self) != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        NotificationCenter.default.removeObserver(keyboardHidden)
+        XCTAssertLessThan(requested.duration(to: .now), .seconds(5))
+        XCTAssertTrue(live.showingChat)
+        XCTAssertFalse(live.inputOpen || live.composing || live.openingChat)
+        XCTAssertEqual(runtime.draft(for: room.id), "在路口集合")
+        let list = try XCTUnwrap(find(window, UICollectionView.self))
+        let image = try XCTUnwrap(find(list, ChatPhotoView.self))
+        let offset = list.contentOffset.y
+        runtime.thumbnailFrames.viewer.release()
+        XCTAssertTrue(image.accessibilityActivate())
+        XCTAssertTrue(live.session.viewingImage)
+        for _ in 0..<100 where root.presentedViewController == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let viewer = try XCTUnwrap(root.presentedViewController)
+        if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(viewer.preferredTransition) }
+        for _ in 0..<100 where viewer.isBeingPresented || runtime.cachedViewerImage(photo) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(viewer.view.window)
+        XCTAssertEqual(runtime.thumbnailFrames.viewer.decodes, 2)
+        // Recycling the tapped cell and changing appearance must not close the gallery.
+        list.reloadData()
+        window.overrideUserInterfaceStyle = .dark
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(root.presentedViewController === viewer)
+        XCTAssertTrue(live.session.viewingImage)
+        XCTAssertEqual(record.phase, .recording)
+        runtime.activeRoom?.visibilityRevision += 1
+        for _ in 0..<100 where live.session.viewingImage {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(live.session.viewingImage)
+        XCTAssertTrue(live.showingChat)
+        XCTAssertNil(root.presentedViewController)
+        XCTAssertEqual(list.contentOffset.y, offset, accuracy: 1)
+
+        // The recorder keeps accepting fixes while the hidden map defers rendering.
+        let now = Date()
+        record.locationManager(manager, didUpdateLocations: [
+            CLLocation(coordinate: .init(latitude: 27.455, longitude: 114.17), altitude: 1500,
+                       horizontalAccuracy: 5, verticalAccuracy: 2, timestamp: now.addingTimeInterval(-3)),
+            CLLocation(coordinate: .init(latitude: 27.45508, longitude: 114.17), altitude: 1505,
+                       horizontalAccuracy: 5, verticalAccuracy: 2, timestamp: now)
+        ])
+        XCTAssertEqual(record.segments.map(\.count), [2])
+        XCTAssertFalse(mapCanvas.overlays.contains { $0 is MKPolyline })
+        live.showingChat = false
+        for _ in 0..<100 where root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        for _ in 0..<100 where mapCanvas.window == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(find(window, TrailMapCanvas.self) === mapCanvas, "Original map window=\(String(describing: mapCanvas.window)), visible map=\(String(describing: find(window, TrailMapCanvas.self)))")
+        XCTAssertEqual(mapCanvas.bounds.size, initialSize)
+        XCTAssertTrue(mapCanvas.overlays.contains { $0 is MKPolyline }, "Apply the latest track when returning")
+        let restored = try XCTUnwrap(root.presentedViewController)
+        XCTAssertEqual(restored.view.bounds.height, initialHeight, accuracy: 1)
+        // A second tap while the drawer is moving must queue just one navigation.
+        live.startMapInput(in: room.id)
+        live.openMapChat()
+        live.openMapChat()
+        for _ in 0..<100 where !live.showingChat || find(window, ChatInputBar.self) == nil ||
+            root.transitionCoordinator != nil {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertTrue(live.showingChat)
+        XCTAssertFalse(live.inputOpen || live.composing || live.openingChat)
+        XCTAssertNil(root.presentedViewController)
+        XCTAssertEqual(record.phase, .recording)
+        live.showingChat = false
+        for _ in 0..<100 where root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertNotNil(root.presentedViewController)
+    }
+
     // Opt-in smoke test: only local, disposable Django fixtures in the simulator sandbox.
     @MainActor func testLocalRecordingTeamFlow() async throws {
         struct Fixture: Decodable { let account, nearby_account: Int64; let nearby_plan, plan, room, destination, place, route: String }

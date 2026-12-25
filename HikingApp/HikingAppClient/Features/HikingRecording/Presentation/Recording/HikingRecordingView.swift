@@ -79,6 +79,30 @@ private struct RecordingPresentationReady: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Observer, context: Context) { controller.ready = ready }
 }
 
+/// Only the overlay follows every drag sample. Moving MapKit's tracking margins
+/// while the sheet is moving also moves the camera and rechecks the entire track.
+@MainActor @Observable
+final class RecordingDrawerGeometry {
+    private(set) var height: CGFloat = 0
+    private(set) var mapHeight: CGFloat = 0
+    @ObservationIgnored private var settle: Task<Void, Never>?
+
+    func measure(_ value: CGFloat) {
+        guard value > 0, abs(value - height) >= 1 else { return }
+        height = value
+        settle?.cancel()
+        if mapHeight == 0 {
+            mapHeight = value
+        } else if abs(value - mapHeight) >= 1 {
+            settle = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                guard let self, self.height == value else { return }
+                self.mapHeight = value
+            }
+        }
+    }
+}
+
 struct HikingRecordingView: View {
     @ObservedObject var session: HikingRecordingSession
     let onClose: () -> Void
@@ -86,7 +110,7 @@ struct HikingRecordingView: View {
     private static let low = HikingDrawer.mini
     private static let middle = HikingDrawer.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawerHeight: CGFloat = 0
+    @State private var drawer = RecordingDrawerGeometry()
     @State private var windowBottomInset: CGFloat = 0
     @State private var requestedRecoveryLocation = false
     private var previewingRecovery: Bool {
@@ -95,8 +119,9 @@ struct HikingRecordingView: View {
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     @State private var detent = middle
-    @State private var actionAfterDrawer: (() -> Void)?
+    @State private var drawerDismissing = false
     @State private var drawerOpen = false
+    @State private var mapPhoto: ChatPreviewSelection?
     #if DEBUG
     @State private var pickingTestHike = false
     @State private var testHikeFailure: String?
@@ -155,6 +180,7 @@ struct HikingRecordingView: View {
     var body: some View {
         NavigationStack {
             presentations(recordingMap, host: .map)
+                .ignoresSafeArea(.keyboard, edges: editingLiveMessage ? [] : .bottom)
                 .toolbar(.hidden, for: .navigationBar)
                 .recordingLive(live)
         }
@@ -174,17 +200,31 @@ struct HikingRecordingView: View {
             updateScreen()
         }
         .sheet(isPresented: $drawerOpen, onDismiss: {
+            // UIKit also dismisses the sheet when its whole host is removed.
+            // Only a transition we initiated can have a pending action.
+            guard drawerDismissing || closing else { return }
+            drawerDismissing = false
             if closing { onClose() }
-            else if let action = actionAfterDrawer {
-                actionAfterDrawer = nil
-                action()
-                if !liveCoversDrawer { drawerOpen = true }
-            }
+            else { updateDrawerVisibility() }
         }) {
             presentations(recordingDrawer, host: .drawer)
         }
         .onChange(of: live.sheet?.id, initial: true) {
             live.attachSheet(to: drawerOpen ? .drawer : .map)
+        }
+        // Focus clears at the start of the keyboard animation. Pushing then can
+        // detach the Metal-backed map while UIKit is still laying out the window.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            guard live.inputOpen, !live.showingChat,
+                  note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false else { return }
+            live.mapKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            live.mapKeyboardVisible = false
+        }
+        .task(id: canOpenChat) {
+            guard canOpenChat, !Task.isCancelled else { return }
+            live.finishOpeningChat()
         }
         .onChange(of: liveCoversDrawer) {
             updateDrawerVisibility()
@@ -235,13 +275,18 @@ struct HikingRecordingView: View {
     private var recordingMap: some View {
         GeometryReader { geo in
             let routesPresented = if case .routes? = live.sheet { true } else { false }
-            let inset = routesPresented || highlightedWaypointID != nil ? geo.size.height * 0.52
-                : drawerOpen ? (drawerHeight > 0 ? drawerHeight : miniHeight) : 0
+            // Chat temporarily covers the drawer. Keep MapKit's tracking margins stable on return.
+            let keepDrawerSpace = drawerOpen || editingLiveMessage || live.openingChat || live.showingChat
+            let fixedInset = routesPresented || highlightedWaypointID != nil
+            let inset = fixedInset ? geo.size.height * 0.52
+                : keepDrawerSpace ? (drawer.mapHeight > 0 ? drawer.mapHeight : miniHeight) : 0
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
-                             bottomInset: inset, previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
+                             bottomInset: inset, drawer: keepDrawerSpace && !fixedInset ? drawer : nil,
+                             previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
                              reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
                              editingComment: editingLiveMessage,
+                             deferMapUpdates: live.openingChat || live.showingChat,
                              onCapture: session.canResume && !session.usingTestTrack ? { presentWaypoint(.camera) } : nil,
                              onMark: session.canResume && !session.usingTestTrack ? { presentWaypoint(.conditions) } : nil,
                              onWaypointSelect: { waypoint in
@@ -251,10 +296,8 @@ struct HikingRecordingView: View {
                                  live.present(.waypointGroup(HikingWaypointGroup(members: members)))
                              },
                              waypointClusterPresented: waypointClusterPresented, highlightedWaypointID: highlightedWaypointID,
-                             recordingTools: recordingOnMap ? AnyView(
-                                RecordingMapTools(session: session, live: live, personal: { live.present(.routes) },
-                                                  openLive: afterDismissingDrawer)
-                             ) : nil,
+                             recordingTools: recordingOnMap && !routesPresented
+                                ? RecordingMapTools(session: session, live: live) : nil,
                              channelMenus: recordingOnMap ? RecordingChannelMenus(live: live) : nil,
                              routeGuidance: recordingOnMap && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
                              focusTarget: live.focusedMember,
@@ -275,14 +318,7 @@ struct HikingRecordingView: View {
             .environment(\.debugHikePicker, $pickingTestHike)
             .id(session.debugRecord?.id)
             #endif
-            .overlay(alignment: .bottom) {
-                if recordingOnMap && live.joined && !routesPresented {
-                    RecordingLiveInput(live: live, hideComments: session.recordingRouteOffCourse(at: .now))
-                        .padding(.horizontal, 16)
-                        .padding(.trailing, drawerOpen ? 58 : 0)
-                        .padding(.bottom, inset + 6)
-                }
-            }
+            .environment(\.recordingPhotoPreview, $mapPhoto)
             .task(id: recordingOnMap && live.canPreviewInvite) {
                 guard recordingOnMap, live.canPreviewInvite else { return }
                 try? await Task.sleep(for: .milliseconds(450))
@@ -302,15 +338,6 @@ struct HikingRecordingView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var containerHeight: CGFloat = 0
     private var miniHeight: CGFloat { max(dynamicType.isAccessibilitySize ? 104 : 72, containerHeight * 0.12) }
-
-    private func afterDismissingDrawer(_ action: @escaping () -> Void) {
-        if drawerOpen {
-            actionAfterDrawer = action
-            drawerOpen = false
-        } else {
-            action()
-        }
-    }
 
     private func publishedCard(_ reference: HikingPublishedReference) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -361,7 +388,7 @@ struct HikingRecordingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            if height > 0 { drawerHeight = height }
+            if drawerOpen { drawer.measure(height) }
         }
         .presentationDetents([Self.low, Self.middle, .large], selection: $detent)
         .presentationDragIndicator(.visible)
@@ -420,6 +447,16 @@ struct HikingRecordingView: View {
             }
             Button("取消", role: .cancel) {}
         }
+        .imagePreviewPresentation(item: active && !drawerDismissing ? $mapPhoto : .constant(nil),
+                                  sourceView: { $0.zoomSource }, onDismiss: {
+            live.session.viewingImage = false
+            updateDrawerVisibility()
+        }) { selection in
+            ChatPhotoPreview(selection: selection)
+                .environment(chatRuntime)
+                .environment(\.chatImageRecording, session)
+                .environment(\.chatImageSharing, live.sharing)
+        }
         .fullScreenCover(isPresented: active ? $cameraOpen : .constant(false)) {
             HikingWaypointComposer(session: session, mode: .camera)
         }
@@ -458,9 +495,19 @@ struct HikingRecordingView: View {
         if let deferredDetent { updateDrawerDetent(deferredDetent) }
     }
 
+    private var canOpenChat: Bool {
+        live.openingChat && !live.composing && !live.mapKeyboardVisible && !drawerOpen && !drawerDismissing &&
+            prepared && !closing && live.sheet == nil && mapPhoto == nil
+    }
+
     private func updateDrawerVisibility() {
-        guard prepared, !closing, actionAfterDrawer == nil, live.sheet == nil else { return }
-        drawerOpen = !liveCoversDrawer
+        guard prepared, !closing, !drawerDismissing, live.sheet == nil, mapPhoto == nil else { return }
+        if drawerOpen && liveCoversDrawer {
+            drawerDismissing = true
+            drawerOpen = false
+        } else if !drawerOpen && !liveCoversDrawer {
+            drawerOpen = true
+        }
     }
 
     private func updateDrawerDetent(_ preferred: PresentationDetent) {
@@ -485,7 +532,7 @@ struct HikingRecordingView: View {
     private func finishClose() {
         live.closeMapInteraction()
         closing = true
-        if drawerOpen { drawerOpen = false } else { onClose() }
+        if drawerOpen { drawerOpen = false } else if !drawerDismissing { onClose() }
     }
 
     private func updateMapMonitoring() {

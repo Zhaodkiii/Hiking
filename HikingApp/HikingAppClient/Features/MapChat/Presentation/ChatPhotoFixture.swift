@@ -1,12 +1,13 @@
 #if DEBUG
 import SwiftUI
+import CoreLocation
 
 /// Standalone test room with generated colors, an ephemeral database and no API transport.
 enum ChatPhotoFixture {
     static func make() async throws -> (ChatRuntime, ChatRoom, [ChatMessage]) {
         let time = "2026-12-23T02:00:00Z"
         let room = ChatRoom(roomId: "r", title: "山路", type: "destination", state: "open", revision: 1,
-            timezone: "Asia/Shanghai", capabilities: ["read", "send"], visibilityRevision: 4, serverTime: time)
+            timezone: "Asia/Shanghai", capabilities: ["read", "send", "image"], visibilityRevision: 4, serverTime: time, destinationId: "park")
         let store = try ChatStore(directory: nil)
         guard let url = URL(string: "https://chat.example.invalid") else { throw ChatFailure.image }
         let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url, keychainService: UUID().uuidString)
@@ -43,6 +44,14 @@ enum ChatPhotoFixture {
 }
 
 struct ChatPhotoTestScreen: View {
+    nonisolated private final class TestLocation: CLLocationManager {
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
+        override func startUpdatingLocation() {}
+        override func stopUpdatingLocation() {}
+    }
+
+    @State private var recording: HikingRecordingSession?
     @State private var runtime: ChatRuntime?
     @State private var session = ConversationSession()
     @State private var pair = OutingConversation()
@@ -50,7 +59,11 @@ struct ChatPhotoTestScreen: View {
 
     var body: some View {
         Group {
-            if let runtime, let room = runtime.activeRoom {
+            if let runtime, let recording {
+                HikingRecordingView(session: recording, onClose: {})
+                    .environment(runtime)
+                    .environment(\.destinationAPI, runtime.destinationAPI)
+            } else if let runtime, let room = runtime.activeRoom {
                 ChatTimelineView(room: room, firstUnread: nil, focus: nil, session: session, visible: true,
                                  jump: 0, canMarkRead: false, inspect: { _ in }, reply: { _ in },
                                  report: { _ in }, context: { _ in }) {
@@ -66,7 +79,19 @@ struct ChatPhotoTestScreen: View {
         }
         .task {
             guard runtime == nil else { return }
-            do { runtime = try await ChatPhotoFixture.make().0 }
+            do {
+                let (client, room, _) = try await ChatPhotoFixture.make()
+                if ProcessInfo.processInfo.arguments.contains("-recording-photos") {
+                    let record = HikingRecordingSession(locationManager: TestLocation(),
+                        storeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+                    client.imageOffline = true
+                    record.start()
+                    try await record.liveInteraction.enter(ChatDiscovery(roomId: room.id, destinationId: "park",
+                        title: room.title, region: "", state: "open", match: "inside"), runtime: client)
+                    recording = record
+                }
+                runtime = client
+            }
             catch { failure = true }
         }
     }

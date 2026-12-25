@@ -24,7 +24,10 @@ final class RecordingLiveSession {
         pendingInvite != nil && !presenting && !entering && !inputOpen && pendingChannel == nil
     }
     var placeDetails = false
-    var inputOpen = false
+    var mapKeyboardVisible = false
+    var inputOpen = false {
+        didSet { if !inputOpen { mapKeyboardVisible = false } }
+    }
     var expandedComments = true
     var focusedMember: HikingMapSearchTarget?
     var lastPlace: ChatDiscovery?
@@ -297,7 +300,27 @@ final class RecordingLiveSession {
     private var generation = UUID()
     @ObservationIgnored private weak var runtime: ChatRuntime?
     @ObservationIgnored private var offset: TimeInterval = 0
+    private(set) var openingChat = false
     var showingChat = false
+
+    func startMapInput(in roomID: String) {
+        guard room?.id == roomID, !openingChat, !showingChat, !session.viewingImage else { return }
+        if room?.chatAllowsSend == true { inputOpen = true }
+        else { openMapChat() }
+    }
+
+    func openMapChat() {
+        guard room != nil, !openingChat, !showingChat, !session.viewingImage else { return }
+        openingChat = true
+    }
+
+    func finishOpeningChat() {
+        guard openingChat, !composing else { return }
+        openingChat = false
+        inputOpen = false
+        if room != nil { showingChat = true }
+    }
+
     var composing = false
     var commentsEnabled = true {
         didSet { if commentsEnabled { expandedComments = true } }
@@ -314,12 +337,14 @@ final class RecordingLiveSession {
     var joined: Bool { roomID != nil }
     var presenting: Bool { sheetPresentation != nil || coversRecordingDrawer }
     var coversRecordingDrawer: Bool {
-        nearbySelection != nil || placeDetails || choosing || showingPeople || showingChat || confirmingExit || member != nil ||
+        nearbySelection != nil || placeDetails || choosing || showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
             privateRoom != nil || pendingPrivateRoom != nil || pendingMember != nil || notice != nil
     }
     var sharing: ChatPublicShare { session.sharing }
     var room: ChatRoom? {
-        guard let room = runtime?.activeRoom, room.id == roomID, room.type == (teamChannel ? "team" : "destination") else { return nil }
+        // Observe roomID even on the first render, before the unobserved weak runtime is bound.
+        guard let roomID, let room = runtime?.activeRoom, room.id == roomID,
+              room.type == (teamChannel ? "team" : "destination") else { return nil }
         return room
     }
     // Use the same server clock as the location feed when checking lease expiry.
@@ -396,6 +421,7 @@ final class RecordingLiveSession {
         if entering || joined && (runtime?.activeRoom == nil || runtime?.activeRoom?.id == roomID) {
             runtime?.close()
         }
+        openingChat = false
         showingChat = false
         composing = false
         commentsEnabled = true

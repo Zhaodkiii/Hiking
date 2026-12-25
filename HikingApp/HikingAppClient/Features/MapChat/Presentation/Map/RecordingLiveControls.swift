@@ -9,25 +9,68 @@ struct RecordingLiveShareToggle: View {
     }
 }
 
+struct RecordingMapComments: View {
+    let live: RecordingLiveSession
+    @ObservedObject var recording: HikingRecordingSession
+    let availableHeight: CGFloat
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let room = live.room, live.commentsEnabled {
+            let expanded = live.expandedComments || live.inputOpen
+            let suspended = recording.recordingRouteOffCourse(at: .now) || availableHeight < (live.inputOpen ? 64 : 140)
+            VStack(alignment: .leading, spacing: 0) {
+                if !suspended && !live.inputOpen && runtime.transcript.contains(where: {
+                    $0.roomId == room.id && $0.kind != "withdrawn" && $0.kind != "revoked"
+                }) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            live.expandedComments.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("弹幕").font(.footnote.weight(.semibold))
+                            Image(systemName: "chevron.down").font(.caption2.bold())
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                        }
+                        .padding(.horizontal, 12)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .frame(minHeight: 30)
+                        .background(.thinMaterial, in: Capsule())
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "收起弹幕" : "展开弹幕")
+                    .accessibilityIdentifier(expanded ? "recording.collapseComments" : "recording.expandComments")
+                }
+                if expanded {
+                    LiveMapComments(enabled: true, composing: live.composing, open: live.openMapChat,
+                                    inset: 0, session: live.session, suspended: suspended, recording: recording,
+                                    heightLimit: max(0, availableHeight - (live.inputOpen ? 0 : 44)),
+                                    inspect: { live.member = $0 })
+                } else if !suspended {
+                    RecordingLatestComment(live: live, room: room, recording: recording)
+                        .padding(.top, 4)
+                }
+            }
+            .id(room.id)
+        }
+    }
+}
+
 struct RecordingLiveInput: View {
     @Bindable var live: RecordingLiveSession
-    let hideComments: Bool
     @Environment(ChatRuntime.self) private var runtime
-    @EnvironmentObject private var recording: HikingRecordingSession
 
     var body: some View {
         if let room = live.room {
             let controls = LiveMapChatControls(showDanmaku: $live.commentsEnabled, composing: $live.composing,
-                                               roomID: room.id, open: openChat, recording: true)
+                                               roomID: room.id, open: live.openMapChat, recording: true,
+                                               openingChat: live.openingChat)
             VStack(alignment: .leading, spacing: 8) {
-                if live.expandedComments || live.inputOpen {
-                    LiveMapComments(enabled: live.commentsEnabled, composing: live.composing, open: openChat,
-                                    inset: 0, session: live.session, suspended: hideComments, recording: recording,
-                                    collapse: live.inputOpen ? nil : { live.expandedComments = false },
-                                    inspect: { live.member = $0 })
-                } else if live.commentsEnabled && !hideComments {
-                    RecordingLatestComment(live: live, room: room, recording: recording)
-                }
                 if live.inputOpen && room.chatAllowsSend {
                     ChatComposer(room: room, sharing: live.sharing, reply: Binding(
                         get: { live.session.draftReply?.roomId == room.id ? live.session.draftReply : nil },
@@ -44,8 +87,10 @@ struct RecordingLiveInput: View {
                 }
             }
             .id(room.id)
-            .onChange(of: live.composing) { _, editing in
-                if !editing && !live.hasUnsentPhoto { live.inputOpen = false }
+            // Focus can leave before UIKit has finished hiding the keyboard.
+            // Keep the editor mounted until both signals have settled.
+            .onChange(of: live.composing || live.mapKeyboardVisible) { _, editing in
+                if !editing && !live.openingChat && !live.hasUnsentPhoto { live.inputOpen = false }
             }
             .onChange(of: live.mention) { if live.mention != nil { live.inputOpen = true } }
             .onChange(of: live.hasUnsentPhoto) { _, hasPhoto in
@@ -55,12 +100,6 @@ struct RecordingLiveInput: View {
             Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") { live.select(live.activeTeam ? .team : .place, runtime: runtime) }
                 .buttonStyle(.glass)
         }
-    }
-
-    private func openChat() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        live.inputOpen = false
-        live.showingChat = true
     }
 }
 
@@ -231,7 +270,7 @@ private struct RecordingLatestComment: View {
                     .environment(\.chatImageSession, live.session)
                     .environment(\.chatImageRecording, recording)
                     .environment(\.chatImageSharing, live.sharing)
-                    .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduced ? .identity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
