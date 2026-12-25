@@ -101,15 +101,27 @@ struct ChatMapCanvas: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(layer) }
-    func makeUIView(context: Context) -> MKMapView {
+    func makeUIView(context: Context) -> FullScreenMapHost<MKMapView> {
         let map = MKMapView()
         map.delegate = context.coordinator
         map.showsCompass = true
         map.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .realistic)
-        return map
+        return FullScreenMapHost(map: map, surface: "team")
     }
 
-    func updateUIView(_ map: MKMapView, context: Context) {
+    static func dismantleUIView(_ host: FullScreenMapHost<MKMapView>, coordinator: Coordinator) {
+        host.onFirstLayout = nil
+        host.map.delegate = nil
+        coordinator.layer.apply([], on: host.map, now: Date())
+    }
+
+    func updateUIView(_ host: FullScreenMapHost<MKMapView>, context: Context) {
+        let map = host.map
+        if map.bounds.isEmpty {
+            host.onFirstLayout = { [weak coordinator = context.coordinator] map in
+                coordinator?.frame(map, model: self)
+            }
+        }
         let controller = context.coordinator
         controller.frame(map, model: self)
         let occupied = Set(areas.map(\.name))

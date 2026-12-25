@@ -10,6 +10,10 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
     // Simulate only the permission-dependent MapKit location service. Exercise the real
     // SwiftUI view, delegate and annotation without changing system location permission.
     @MainActor private final class TrackingMap: TrailMapCanvas {
+        var frameSizes: [CGSize] = []
+        override var frame: CGRect {
+            willSet { if newValue.size != bounds.size { frameSizes.append(newValue.size) } }
+        }
         var requests: [(MKUserTrackingMode, Bool)] = []
         private var tracking = MKUserTrackingMode.none
         private var visible = false
@@ -82,6 +86,62 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         XCTAssertEqual(canvas.userTrackingMode, .none)
     }
     #endif
+
+    @MainActor func testRecordingCanvasIgnoresKeyboardAndTransientPixelChanges() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let canvas = TrackingMap()
+        let host = RecordingMapHost(map: canvas, surface: "test")
+        window.addSubview(host)
+        let full = window.bounds.size
+        for delta: CGFloat in [0, 1.0 / 3, 2.0 / 3, -320, -1.0 / 3, 0] {
+            host.frame = CGRect(x: 0, y: 0, width: full.width, height: full.height + delta)
+            host.layoutIfNeeded()
+            XCTAssertEqual(canvas.bounds.size, full)
+        }
+        XCTAssertEqual(canvas.frameSizes, [full], "mask=\(canvas.autoresizingMask.rawValue)")
+    }
+
+    @MainActor func testLiveAndTeamMapsKeepDrawableSizeWhenParentShrinksToKeyboard() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func findMap(in view: UIView) -> MKMapView? {
+            if let map = view as? MKMapView { return map }
+            for child in view.subviews {
+                if let map = findMap(in: child) { return map }
+            }
+            return nil
+        }
+        func check<Content: View>(_ content: Content) throws {
+            let controller = UIHostingController(rootView: content)
+            parent.addChild(controller)
+            controller.view.frame = window.bounds
+            parent.view.addSubview(controller.view)
+            controller.didMove(toParent: parent)
+            defer {
+                controller.willMove(toParent: nil)
+                controller.view.removeFromSuperview()
+                controller.removeFromParent()
+            }
+            controller.view.layoutIfNeeded()
+            let map = try XCTUnwrap(findMap(in: controller.view))
+            for height in [544, 544.33, window.bounds.height] {
+                controller.view.frame.size.height = height
+                controller.view.layoutIfNeeded()
+                XCTAssertTrue(map === findMap(in: controller.view))
+                XCTAssertEqual(map.bounds.size, window.bounds.size)
+            }
+        }
+        try check(HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
+            destination: nil, routes: [], areas: [], places: [], now: .now, selectedID: .constant(nil),
+            showTracks: false, mode: .terrain, location: nil, recenter: 0, reduceMotion: true))
+        try check(ChatMapCanvas(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
+            destination: nil, lines: [], areas: [], places: [], now: .now, focus: nil))
+    }
 
     @MainActor func testPhotoSelectionMovesOneHighlightAndRestoresTracking() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

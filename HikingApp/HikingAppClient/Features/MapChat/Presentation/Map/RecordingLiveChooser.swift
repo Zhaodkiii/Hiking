@@ -1,5 +1,48 @@
 import SwiftUI
 import CoreLocation
+import Network
+
+extension EnvironmentValues {
+    @Entry var recordingCloudRetry: (@MainActor () async -> Void)? = nil
+}
+
+enum RecordingDiscoveryIssue: Equatable {
+    case cloud, offline, cellular, service, other(String)
+
+    static func classify(_ error: Error, cloudBlocked: Bool, cellularDenied: Bool = false,
+                         offline: Bool = false) -> Self {
+        switch error {
+        case let url as URLError:
+            if url.code == .dataNotAllowed || url.networkUnavailableReason == .cellular { return .cellular }
+            switch url.code {
+            case .notConnectedToInternet, .networkConnectionLost:
+                if cellularDenied { return .cellular }
+                if cloudBlocked && !offline { return .cloud }
+                return .offline
+            case .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed:
+                return .service
+            default: return .other("暂时无法连接现场，请稍后重试。")
+            }
+        case DestinationAPIError.http(500...599, _): return .service
+        default: return .other(error.localizedDescription)
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .cloud: "暂时无法验证账号。请重试连接，验证成功后会自动查找现场。"
+        case .offline: "网络连接不可用。请检查无线局域网或蜂窝数据，联网后会自动重试。"
+        case .cellular: "当前无法使用蜂窝数据。请连接无线局域网，或在设置中允许本应用使用蜂窝数据。"
+        case .service: "暂时无法连接现场服务，请稍后重试。"
+        case .other(let message): message
+        }
+    }
+
+    var canRecover: Bool {
+        if case .other = self { return false }
+        return true
+    }
+}
 
 struct RecordingLiveChooser: View {
     @Bindable var live: RecordingLiveSession
@@ -10,7 +53,12 @@ struct RecordingLiveChooser: View {
     @State private var items: [ChatDiscovery] = []
     @State private var next: String?
     @State private var query: [String: String] = [:]
-    @State private var error: String?
+    @Environment(\.recordingCloudRetry) private var retryCloud
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scene
+    @State private var error: RecordingDiscoveryIssue?
+    @State private var returningFromSettings = false
+    @State private var revalidate = false
     @State private var retry = 0
     @State private var selected: ChatDiscovery?
     @State private var pendingSwitch: ChatDiscovery?
@@ -41,7 +89,7 @@ struct RecordingLiveChooser: View {
                 } else if let error {
                     message(error)
                 } else if items.isEmpty {
-                    message(search.isEmpty ? "附近暂无可进入的现场，试试搜索地点。" : "没有匹配的地点，试试其他名称。")
+                    message(.other(search.isEmpty ? "附近暂无可进入的现场，试试搜索地点。" : "没有匹配的地点，试试其他名称。"))
                 }
                 if let next, !loading {
                     Button("加载更多") { Task { await fetch(query, cursor: next) } }
@@ -62,6 +110,14 @@ struct RecordingLiveChooser: View {
             }
             .searchable(text: $text, prompt: "搜索地点")
             .task(id: "\(search)-\(retry)") { await discover() }
+            .onChange(of: runtime.offline) { _, offline in
+                if !offline, error?.canRecover == true, !loading { retry += 1 }
+            }
+            .onChange(of: scene) { _, phase in
+                guard phase == .active, returningFromSettings else { return }
+                returningFromSettings = false
+                if error?.canRecover == true, !loading { retry += 1 }
+            }
             .confirmationDialog("放弃未发送图片并切换现场？", isPresented: Binding(
                 get: { pendingSwitch != nil },
                 set: { if !$0 { pendingSwitch = nil } }
@@ -80,7 +136,7 @@ struct RecordingLiveChooser: View {
                     return
                 }
                 do { try await live.enter(selected, runtime: runtime) }
-                catch { if !Task.isCancelled { warning = error.localizedDescription } }
+                catch { if !Task.isCancelled { warning = issue(for: error).message } }
             }
             .chatNotice($warning)
         }
@@ -90,10 +146,40 @@ struct RecordingLiveChooser: View {
         .interactiveDismissDisabled(live.entering)
     }
 
-    private func message(_ message: String) -> some View {
+    private func issue(for error: Error) -> RecordingDiscoveryIssue {
+        let api = runtime.destinationAPI
+        let path = runtime.imageMonitor.currentPath
+        let issue = RecordingDiscoveryIssue.classify(error,
+            cloudBlocked: api.accountID != nil && !api.cloudAllowed(),
+            cellularDenied: path.status == .unsatisfied && path.unsatisfiedReason == .cellularDenied,
+            offline: runtime.transportOffline)
+        #if DEBUG
+        // Never log the URL, nearby coordinates, account or search text.
+        let failure = error as NSError
+        print("[NearbyRooms] \(failure.domain) code=\(failure.code) path=\(path.status) cloudAllowed=\(api.cloudAllowed())")
+        #endif
+        return issue
+    }
+
+    private func message(_ issue: RecordingDiscoveryIssue) -> some View {
         VStack(spacing: 12) {
-            Text(message).font(.subheadline).foregroundStyle(.secondary)
-            Button("重新查找", systemImage: "arrow.clockwise") { retry += 1 }.buttonStyle(.bordered)
+            Text(issue.message).font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if issue.canRecover, recording.phase == .recording {
+                Text("轨迹仍在本机记录").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                if issue == .cellular, let settings = URL(string: UIApplication.openSettingsURLString) {
+                    Button("前往设置") {
+                        returningFromSettings = true
+                        openURL(settings)
+                    }
+                }
+                Button(issue == .cloud ? "重新连接" : "重新查找", systemImage: "arrow.clockwise") {
+                    revalidate = issue == .cloud
+                    retry += 1
+                }
+            }.buttonStyle(.bordered)
         }.padding(.vertical).frame(maxWidth: .infinity)
     }
 
@@ -133,12 +219,17 @@ struct RecordingLiveChooser: View {
         items = []
         error = nil
         loading = true
+        if revalidate {
+            revalidate = false
+            await retryCloud?()
+            guard !Task.isCancelled else { return }
+        }
         if !search.isEmpty {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             query = ["q": search]
         } else {
             guard let near = ChatDiscovery.nearbyQuery(recording.location) else {
-                error = "暂时无法确定位置，请搜索地点或等待定位后重试。"
+                error = .other("暂时无法确定位置，请搜索地点或等待定位后重试。")
                 loading = false
                 return
             }
@@ -161,6 +252,9 @@ struct RecordingLiveChooser: View {
             var ids = Set(items.map(\.id))
             items += page.items.filter { ids.insert($0.id).inserted }
             next = page.nextCursor == cursor ? nil : page.nextCursor
-        } catch { if !Task.isCancelled, query == parameters { self.error = error.localizedDescription } }
+        } catch {
+            guard !Task.isCancelled, query == parameters, api.accountID == runtime.destinationAPI.accountID else { return }
+            self.error = issue(for: error)
+        }
     }
 }

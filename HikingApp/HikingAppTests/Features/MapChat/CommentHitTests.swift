@@ -14,6 +14,99 @@ nonisolated final class CommentHitTests: XCTestCase {
         XCTAssertEqual(CommentHitMask.hitRect(in: viewport, frames: [viewport]), viewport)
     }
 
+    #if DEBUG
+    @MainActor func testRecordingChatButtonAppearsWhenRoomJoinsAfterFirstRender() async throws {
+        let (runtime, room, _) = try await ChatPhotoFixture.make()
+        runtime.imageOffline = true
+        let live = RecordingLiveSession()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let map = UIView()
+        window.rootViewController = UIHostingController(rootView: ZStack {
+            MapProbe(view: map)
+            RecordingChatButton(live: live).environment(runtime)
+        })
+        window.isHidden = false
+        defer { window.isHidden = true; live.endSession(); runtime.stop() }
+        func buttonHandlesTap() -> Bool {
+            let center = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
+            let target = window.hitTest(map.convert(center, to: window), with: nil)
+            return target != nil && target !== map
+        }
+        window.layoutIfNeeded()
+        XCTAssertFalse(map.bounds.isEmpty)
+        XCTAssertFalse(buttonHandlesTap())
+        // Mount the button before the first automatic room connection, without
+        // replacing the view or triggering an unrelated map refresh.
+        try await live.enter(.init(roomId: room.id, destinationId: "park", title: room.title,
+                                  region: "", state: "open", match: "inside"), runtime: runtime)
+        XCTAssertEqual(live.room?.id, room.id)
+        for _ in 0..<50 where !buttonHandlesTap() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(buttonHandlesTap(), "The chat button should appear as soon as the room is available")
+        live.leave()
+        for _ in 0..<50 where buttonHandlesTap() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(buttonHandlesTap())
+    }
+    #endif
+
+    @MainActor func testRecordingToggleStaysAtTopAndReleasesMapWhenCollapsed() async throws {
+        let url = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,
+                                     keychainService: "Hiking.ChatTests.\(UUID())")
+        let api = DestinationAPI(baseURL: url, accountID: 1, tokens: auth)
+        let time = ISO8601DateFormatter().string(from: Date())
+        let room = ChatRoom(roomId: UUID().uuidString, title: "公园", type: "destination",
+                            state: "open", revision: 1, timezone: "Asia/Shanghai", capabilities: ["read", "send"],
+                            visibilityRevision: 1, serverTime: time, destinationId: "park")
+        let rows = (1...4).map { index in
+            ChatMessage(id: UUID().uuidString, roomId: room.id, version: 1, publishSeq: String(index),
+                        mine: false, kind: "text", schemaVersion: 1, body: "到路口了",
+                        submittedAt: time, publishedAt: time, expiresAt: "2099-01-01T00:00:00Z")
+        }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let history = try encoder.encode(ChatHistory(items: rows, watermark: "4", visibilityRevision: 1, serverTime: time))
+        let details = try encoder.encode(room)
+        let runtime = ChatRuntime(api: api, exchange: { _, path, _, _, _ in
+            if path.hasSuffix("/messages/") { return history }
+            if path.hasSuffix("/\(room.id)/") { return details }
+            throw URLError(.notConnectedToInternet)
+        }, store: try ChatStore(directory: nil))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recording = HikingRecordingSession(storeDirectory: directory)
+        let live = recording.liveInteraction
+        defer { live.endSession(); runtime.stop() }
+        try await live.enter(.init(roomId: room.id, destinationId: "park", title: room.title, region: "",
+                                   state: "open", match: "inside"), runtime: runtime)
+
+        let map = UIView()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ZStack(alignment: .topLeading) {
+            MapProbe(view: map)
+            RecordingMapComments(live: live, recording: recording, availableHeight: 240)
+                .environment(runtime)
+                .environment(\.scenePhase, .active)
+                .dynamicTypeSize(.large)
+        }.frame(height: 260))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func touchesMap(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            window.hitTest(map.convert(.init(x: x, y: y), to: window), with: nil) === map
+        }
+        for expanded in [true, false, true] {
+            live.expandedComments = expanded
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertFalse(touchesMap(28, 22))
+            XCTAssertEqual(touchesMap(40, 130), !expanded)
+            XCTAssertTrue(touchesMap(map.bounds.width - 30, 130))
+        }
+        live.commentsEnabled = false
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(touchesMap(28, 22))
+    }
+
     @MainActor func testContinuousCommentScrollStripLeavesMapInteractiveOnRight() async throws {
         let url = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
         let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: url,

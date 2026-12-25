@@ -68,4 +68,102 @@ extension View {
             }
         }
     }
+
+    /// A thumbnail in another hosting hierarchy (e.g. a reusable UIKit cell or the
+    /// map behind a sheet) cannot be resolved by SwiftUI's matched namespace.
+    @ViewBuilder
+    func imagePreviewPresentation<Item: Identifiable, Content: View>(
+        item: Binding<Item?>, sourceView: @escaping @MainActor (Item) -> UIView?,
+        onDismiss: @escaping () -> Void, @ViewBuilder content: @escaping (Item) -> Content
+    ) -> some View {
+        switch AppEnvironment.imagePreviewStyle {
+        case .quickLook:
+            sheet(item: item, onDismiss: onDismiss, content: content)
+        case .secondCamera:
+            background {
+                ImageZoomPresenter(item: item, sourceView: sourceView, onDismiss: onDismiss, content: content)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct ImageZoomPresenter<Item: Identifiable, Content: View>: UIViewControllerRepresentable {
+    @Binding var item: Item?
+    let sourceView: @MainActor (Item) -> UIView?
+    let onDismiss: () -> Void
+    let content: (Item) -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    final class Presenter: UIViewController {
+        var pending: (() -> Void)?
+        weak var gallery: UIViewController?
+        private var visible = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            visible = true
+            schedule()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            visible = false
+        }
+
+        // A cell can be tapped during the navigation push. Keep the last request
+        // until the presenter is on screen, then present outside SwiftUI layout.
+        func schedule() {
+            guard visible, pending != nil else { return }
+            Task { @MainActor [weak self] in
+                guard let self, visible, view.window != nil else { return }
+                pending?()
+            }
+        }
+    }
+
+    final class Gallery: UIHostingController<Content> {
+        var finished: (() -> Void)?
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            guard isBeingDismissed || presentingViewController == nil else { return }
+            finished?()
+            finished = nil
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Presenter {
+        let presenter = Presenter()
+        presenter.view.backgroundColor = .clear
+        return presenter
+    }
+
+    func updateUIViewController(_ presenter: Presenter, context: Context) {
+        guard let item, presenter.gallery == nil else {
+            presenter.pending = nil
+            return
+        }
+        presenter.pending = { [weak presenter] in
+            guard let presenter, presenter.gallery == nil, presenter.view.window != nil,
+                  self.item?.id == item.id else { return }
+            presenter.pending = nil
+            let gallery = Gallery(rootView: content(item))
+            gallery.overrideUserInterfaceStyle = .dark
+            gallery.modalPresentationStyle = .fullScreen
+            if !reduceMotion, sourceView(item) != nil {
+                gallery.preferredTransition = .zoom { [sourceView] _ in sourceView(item) }
+            } else {
+                gallery.modalTransitionStyle = .crossDissolve
+            }
+            gallery.finished = { [weak presenter] in
+                guard self.item?.id == item.id else { return }
+                self.item = nil
+                presenter?.gallery = nil
+                onDismiss()
+            }
+            presenter.gallery = gallery
+            presenter.present(gallery, animated: true)
+        }
+        presenter.schedule()
+    }
 }

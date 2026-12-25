@@ -5,7 +5,7 @@ import XCTest
 /// Stand-in for auth, device registration and STS. No endpoint leaves the test host.
 @MainActor private final class LaunchTransport: SupportNetworkTransport {
     enum Mode { case slow, gateway, rejected, deviceRejected }
-    let mode: Mode
+    var mode: Mode
     var reachedSTS = false
     var holding = true
 
@@ -118,6 +118,16 @@ nonisolated final class HK30LaunchLifecycleTests: XCTestCase {
         XCTAssertFalse(lifecycle.canUseCloud)
         let saved = await snapshot.load()
         XCTAssertEqual(saved?.accountID, 55)
+    }
+
+    @MainActor func testNearbyRetryRevalidatesCloudAfterGatewayRecovery() async throws {
+        let (lifecycle, _, transport, _) = try await launch(.gateway)
+        try await online(lifecycle) { lifecycle.authorization == .retrying }
+        XCTAssertFalse(lifecycle.canUseCloud)
+        transport.mode = .slow
+        await lifecycle.retryCloudValidation()
+        XCTAssertTrue(lifecycle.canUseCloud)
+        XCTAssertEqual(lifecycle.preparedAccountID, 55)
     }
 
     @MainActor func testSessionRefusalAndDeviceRefusalBothTerminateLocalSession() async throws {

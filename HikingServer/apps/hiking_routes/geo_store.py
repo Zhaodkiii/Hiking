@@ -32,6 +32,17 @@ def route_profile(version):
             "start": samples[0][0], "end": samples[-1][-1]}
 
 
+def route_reference(version):
+    """Never use the resolving descriptor when issuing a direct-read grant."""
+    ref = version.__dict__["geometry"]
+    if isinstance(ref, dict) and "_geo" in ref:
+        if (not _valid_ref(ref, "route") or type(ref.get("size")) is not int
+                or ref["size"] <= 0 or not ref.get("profile", {}).get("samples")):
+            raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
+        return ref
+    return None
+
+
 def preview_geometry(version):
     stored = version.__dict__["geometry"]
     if not _valid_ref(stored, "route"):

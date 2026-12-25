@@ -61,7 +61,7 @@ struct HikingLiveMapCanvas: View {
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
                              detail: detail)
-            .ignoresSafeArea(.container)
+            .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
                 if home?.live != false { controls.padding(.top, home == nil ? 0 : 52) }
             }

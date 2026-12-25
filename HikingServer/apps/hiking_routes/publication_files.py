@@ -31,12 +31,25 @@ def get_manifest_file(version):
     return get_object_or_404(version.offline_files, role="manifest")
 
 
-def public_detail(version):
+def geometry_link(version):
+    from .geo_store import route_reference
+    ref = route_reference(version)
+    if not ref:
+        raise APIError("FILE_NOT_FOUND", status_code=404)
+    url = bucket_for_upload(settings.ALIYUN_OSS_BUCKET).sign_url(
+        "GET", ref["key"], SIGNED_URL_SECONDS, slash_safe=True,
+        params={"response-cache-control": "private, no-store"},
+    )
+    return {"version_id": str(version.uuid), "size": ref["size"], "sha256": ref["sha256"],
+            "url": url, "expires_at": timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS)}
+
+
+def public_detail(version, *, direct=False):
     """Attach only validated, immutable display descriptors to an authorized detail.
 
     Do not rewrite stored manifests, expose source identities or sign on a cache hit.
     """
-    data = route_data(version, include_elevation=True)
+    data = route_data(version, include_elevation=True, compact=direct)
     if not (data["photos"] or any(point.get("photos") for point in data["waypoints"])):
         return data
     assets = {}

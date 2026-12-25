@@ -1,6 +1,49 @@
 import MapKit
 import SwiftUI
 
+/// Only for full-screen map backgrounds. Only a real window resize (rotation,
+/// multitasking) should resize MapKit's drawable. SwiftUI can propose transient
+/// fractional heights during keyboard, screenshot and navigation transitions.
+final class FullScreenMapHost<Canvas: MKMapView>: UIView {
+    let map: Canvas
+
+    private let surface: String
+    var onFirstLayout: ((Canvas) -> Void)?
+
+    init(map: Canvas, surface: String) {
+        self.surface = surface
+        self.map = map
+        super.init(frame: .zero)
+        autoresizesSubviews = false
+        map.autoresizingMask = []
+        addSubview(map)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(map:surface:)") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let window, !window.bounds.isEmpty else { return }
+        let size = window.bounds.size
+        guard map.bounds.size != size else { return }
+        #if DEBUG
+        let scale = window.screen.scale
+        print("[MapFrame] \(surface) \(ObjectIdentifier(map)) -> \(Int(size.width * scale))x\(Int(size.height * scale))")
+        #endif
+        UIView.performWithoutAnimation {
+            map.frame = CGRect(origin: .zero, size: size)
+        }
+        let firstLayout = onFirstLayout
+        onFirstLayout = nil
+        firstLayout?(map)
+    }
+}
+
 struct HikingLiveMapSurface: UIViewRepresentable {
     let layer: LiveAvatarLayer
     let people: [LivePerson]
@@ -20,7 +63,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> MKMapView {
+    func makeUIView(context: Context) -> FullScreenMapHost<MKMapView> {
         let map = MKMapView()
         map.delegate = context.coordinator
         if home != nil {
@@ -40,14 +83,23 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
         }
         map.accessibilityIdentifier = "live.map"
-        return map
+        return FullScreenMapHost(map: map, surface: home == nil ? "destination" : "home")
     }
 
-    func updateUIView(_ map: MKMapView, context: Context) {
+    func updateUIView(_ host: FullScreenMapHost<MKMapView>, context: Context) {
+        let map = host.map
+        if map.bounds.isEmpty {
+            host.onFirstLayout = { [weak coordinator = context.coordinator] map in
+                coordinator?.update(map, model: self)
+            }
+            return
+        }
         context.coordinator.update(map, model: self)
     }
 
-    static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
+    static func dismantleUIView(_ host: FullScreenMapHost<MKMapView>, coordinator: Coordinator) {
+        host.onFirstLayout = nil
+        let map = host.map
         map.delegate = nil
         map.showsUserLocation = false
         coordinator.model.layer.apply([], on: map, now: Date())

@@ -149,7 +149,7 @@ struct HikingChatMap: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea()
             .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
                    onDismiss: {
                 defer { pendingProfile = nil }

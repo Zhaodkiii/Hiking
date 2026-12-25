@@ -111,6 +111,7 @@ struct HikingMapSurface: View {
     let isActive: Bool
     let isPaused: Bool
     let bottomInset: CGFloat
+    var drawer: RecordingDrawerGeometry? = nil
     var previewingRecovery = false
     let location: CLLocation?
     let segments: [[CLLocationCoordinate2D]]
@@ -119,13 +120,14 @@ struct HikingMapSurface: View {
     var waypoints: [HikingWaypoint] = []
     var deviationStatus: HikingReferenceDeviation.Status?
     var editingComment = false
+    var deferMapUpdates = false
     var onCapture: (() -> Void)?
     var onMark: (() -> Void)?
     var onWaypointSelect: ((HikingWaypoint) -> Void)?
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
     var waypointClusterPresented: Bool? = nil
     var highlightedWaypointID: String? = nil
-    var recordingTools: AnyView? = nil
+    var recordingTools: RecordingMapTools? = nil
     var channelMenus: RecordingChannelMenus? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
@@ -156,6 +158,7 @@ struct HikingMapSurface: View {
     @StateObject private var tracking = HikingMapTracking()
     private var authorized: Bool { HikingMapTracking.allowed(authorization) }
     @State private var toolbarHeight: CGFloat = 54
+    @State private var inputHeight: CGFloat = 0
     @State private var navigationFeedback: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -195,24 +198,53 @@ struct HikingMapSurface: View {
     }
 
     var body: some View {
+        let hasComments = recordingTools?.live.room != nil && recordingTools?.live.commentsEnabled == true
+        let canvas = TrailMapView(makeCanvas: makeCanvas, deferUpdates: deferMapUpdates, paused: isPaused, isRecordingActivity: isActive, toolbarHeight: toolbarHeight,
+                     reserveCommentSpace: hasComments, previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
+                     tiles: showOffline ? offlineTiles : nil, style: style, showPlaces: showPlaces, showTrack: showTrack,
+                     tracking: tracking, authorization: authorization, reduceMotion: reduceMotion,
+                     searchTarget: searchTarget, bottomInset: bottomInset,
+                     waypoints: waypoints, onWaypointSelect: onWaypointSelect,
+                     onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
+                     highlightedWaypointID: highlightedWaypointID,
+                     heading: heading,
+                     focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
+                     nextMarker: nextMarker, previewID: previewID)
+            .id(showOffline ? offlineTiles?.version : nil)
+            .ignoresSafeArea()
+        ZStack {
+            canvas
+            controls
+        }
+        .task(id: referenceID) {
+            await loadOfflineMap()
+        }
+    }
+
+    private func loadOfflineMap() async {
+        offlineTiles = nil
+        showOffline = false
+        guard let referenceID, let server = destinationAPI?.baseURL,
+              let package = HikingOfflineRouteStore.shared.packages(server: server).first(where: {
+                  $0.route.versionId == referenceID
+              }) else { return }
+        let url = package.directory.appendingPathComponent("basemap.mbtiles")
+        let tiles = await Task.detached { try? HikingRasterTiles.inspect(url) }.value
+        guard !Task.isCancelled else { return }
+        offlineTiles = tiles
+        showOffline = tiles != nil
+    }
+
+    private var controls: some View {
         GeometryReader { geo in
-            let available = geo.size.height - bottomInset
+            let liveHeight = drawer?.height ?? 0
+            let controlsInset = editingComment ? 0 : (liveHeight > 0 ? liveHeight : bottomInset)
+            let available = geo.size.height - controlsInset - inputHeight
+            let commentsTop = toolbarHeight + 28 // Leave room for the MapKit scale.
+            let bottomClearance: CGFloat = editingComment ? 12 : 128 // Two 44 pt tools, gap and margins.
             let showShortcuts = isActive && !isPaused && !editingComment && recordingTools != nil &&
                 previewID == nil && available > toolbarHeight + 178
             ZStack(alignment: .top) {
-                TrailMapView(makeCanvas: makeCanvas, paused: isPaused, isRecordingActivity: isActive, toolbarHeight: toolbarHeight, previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
-                             tiles: showOffline ? offlineTiles : nil, style: style, showPlaces: showPlaces, showTrack: showTrack,
-                             tracking: tracking, authorization: authorization, reduceMotion: reduceMotion,
-                             searchTarget: searchTarget, bottomInset: bottomInset,
-                             waypoints: waypoints, onWaypointSelect: onWaypointSelect,
-                             onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
-                             highlightedWaypointID: highlightedWaypointID,
-                             heading: heading,
-                             focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
-                             nextMarker: nextMarker, previewID: previewID)
-                    .id(showOffline ? offlineTiles?.version : nil)
-                    .ignoresSafeArea()
-
                 if available > 90 {
                     VStack(spacing: 4) {
                         if isPaused {
@@ -284,30 +316,40 @@ struct HikingMapSurface: View {
                     }
                 }
 
-                if available > 180 && !editingComment {
-                    VStack {
-                        Spacer()
-                        HStack(alignment: .bottom) {
-                            if !isActive {
-                                navigationButton
-                                Spacer()
-                                VStack(spacing: 5) {
-                                    tool("magnifyingglass", "搜索地点") { sheet = .search }
-                                    tool("info.circle", "位置详情") { sheet = .gps }
-                                }
-                            } else {
-                                Spacer()
-                                ViewThatFits(in: .vertical) {
-                                    recordingToolStack(showShortcuts: showShortcuts)
-                                    ScrollView(.vertical, showsIndicators: false) {
-                                        recordingToolStack(showShortcuts: showShortcuts)
-                                    }
-                                    .fixedSize(horizontal: true, vertical: false)
-                                }
-                                .padding(.top, toolbarHeight)
+                if let tools = recordingTools, tools.live.joined {
+                    RecordingMapComments(live: tools.live, recording: tools.session,
+                                         availableHeight: available - commentsTop - bottomClearance)
+                        .padding(.horizontal, 14)
+                        .padding(.top, commentsTop)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(sheet == nil ? 1 : 0)
+                        .allowsHitTesting(sheet == nil)
+                        .accessibilityHidden(sheet != nil)
+                    RecordingLiveInput(live: tools.live)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inputHeight = $0 }
+                        .onDisappear { inputHeight = 0 }
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, controlsInset)
+                }
+
+                if available > max(180, toolbarHeight + 64) && !editingComment {
+                    HStack(alignment: .bottom) {
+                        if !isActive {
+                            navigationButton
+                            Spacer()
+                            VStack(spacing: 5) {
+                                tool("magnifyingglass", "搜索地点") { sheet = .search }
+                                tool("info.circle", "位置详情") { sheet = .gps }
                             }
-                        }.padding(.horizontal, 14)
-                    }.padding(.bottom, max(0, bottomInset) + (showShortcuts ? 20 : 10))
+                        } else {
+                            recordingToolRow(showShortcuts: showShortcuts)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, max(0, controlsInset) + inputHeight + (showShortcuts ? 20 : 10))
                 }
                 if let item = sheet, available > 130 {
                     VStack {
@@ -326,19 +368,6 @@ struct HikingMapSurface: View {
                     .accessibilityElement(children: .contain)
                 }
             }
-        }
-        .task(id: referenceID) {
-            offlineTiles = nil
-            showOffline = false
-            guard let referenceID, let server = destinationAPI?.baseURL,
-                  let package = HikingOfflineRouteStore.shared.packages(server: server).first(where: {
-                      $0.route.versionId == referenceID
-                  }) else { return }
-            let url = package.directory.appendingPathComponent("basemap.mbtiles")
-            let tiles = await Task.detached { try? HikingRasterTiles.inspect(url) }.value
-            guard !Task.isCancelled else { return }
-            offlineTiles = tiles
-            showOffline = tiles != nil
         }
         .onChange(of: sheet) { _, item in
             if item == .gps { onRequestLocation() }
@@ -360,18 +389,26 @@ struct HikingMapSurface: View {
         .foregroundStyle(.primary)
     }
 
-    private func recordingToolStack(showShortcuts: Bool) -> some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            recordingTools
-            if showShortcuts {
-                if let onCapture {
+    @ViewBuilder
+    private func recordingToolRow(showShortcuts: Bool) -> some View {
+        if let tools = recordingTools {
+            VStack(spacing: 8) {
+                RecordingChatButton(live: tools.live)
+                if showShortcuts, let onCapture {
                     tool("camera", "拍摄沿途照片", action: onCapture)
                         .accessibilityIdentifier("recording.quickCamera")
                 }
-                if let onMark {
-                    tool("mappin.and.ellipse", "添加路况标记", action: onMark)
-                        .accessibilityIdentifier("recording.quickMark")
-                }
+            }
+        }
+        Spacer(minLength: 0)
+        if let tools = recordingTools {
+            RecordingNavigationButton(session: tools.session) { tools.live.present(.routes) }
+                .frame(maxWidth: 200, alignment: .trailing)
+        }
+        VStack(spacing: 8) {
+            if showShortcuts, let onMark {
+                tool("mappin.and.ellipse", "添加路况标记", action: onMark)
+                    .accessibilityIdentifier("recording.quickMark")
             }
             navigationButton
         }
@@ -472,7 +509,8 @@ struct HikingMapSurface: View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.regularMaterial, in: Capsule())
-                        .fixedSize().offset(x: isActive ? -50 : 50)
+                        .fixedSize()
+                        .offset(x: isActive ? -52 : 52, y: recordingTools == nil ? 0 : -52)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
@@ -563,11 +601,15 @@ class TrailMapCanvas: MKMapView {
 
 nonisolated final class HikingWaypointHighlight: MKPointAnnotation {}
 
+typealias RecordingMapHost = FullScreenMapHost<TrailMapCanvas>
+
 private struct TrailMapView: UIViewRepresentable {
     let makeCanvas: () -> TrailMapCanvas
+    let deferUpdates: Bool
     let paused: Bool
     let isRecordingActivity: Bool
     let toolbarHeight: CGFloat
+    let reserveCommentSpace: Bool
     let previewingRecovery: Bool
     let location: CLLocation?
     let segments: [[CLLocationCoordinate2D]]
@@ -601,7 +643,7 @@ private struct TrailMapView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> MKMapView {
+    func makeUIView(context: Context) -> RecordingMapHost {
         let map = makeCanvas()
         map.delegate = context.coordinator
         context.coordinator.tracking = tracking
@@ -622,19 +664,31 @@ private struct TrailMapView: UIViewRepresentable {
         map.addSubview(compass)
         let scaleTop = scale.topAnchor.constraint(equalTo: map.safeAreaLayoutGuide.topAnchor, constant: toolbarHeight)
         context.coordinator.scaleTop = scaleTop
+        context.coordinator.compassLeading = compass.leadingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.leadingAnchor, constant: 18)
+        context.coordinator.compassTrailing = compass.trailingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.trailingAnchor, constant: -18)
         NSLayoutConstraint.activate([
-            compass.leadingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.leadingAnchor, constant: 18),
             compass.topAnchor.constraint(equalTo: scale.bottomAnchor, constant: 8),
             scale.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 18),
             scaleTop
         ])
-        return map
+        return RecordingMapHost(map: map, surface: "recording")
     }
 
-    func updateUIView(_ map: MKMapView, context: Context) {
+    func updateUIView(_ host: RecordingMapHost, context: Context) {
+        let map = host.map
+        // Keep the last frame's margins, overlays and annotations stable through
+        // chat navigation. The recorder keeps collecting fixes independently.
+        guard !deferUpdates else { return }
         let state = context.coordinator
         state.scaleTop?.constant = toolbarHeight
-        (map as? TrailMapCanvas)?.afterLayout = { [weak state] view in
+        if reserveCommentSpace {
+            state.compassLeading?.isActive = false
+            state.compassTrailing?.isActive = true
+        } else {
+            state.compassTrailing?.isActive = false
+            state.compassLeading?.isActive = true
+        }
+        map.afterLayout = { [weak state] view in
             state?.fitReferenceIfVisible(on: view, bottomInset: bottomInset, animated: false)
         }
         state.bottomInset = bottomInset
@@ -691,12 +745,13 @@ private struct TrailMapView: UIViewRepresentable {
                         on: map, animated: !reduceMotion)
     }
 
-    static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
+    static func dismantleUIView(_ host: RecordingMapHost, coordinator: Coordinator) {
+        let map = host.map
         coordinator.cancelFit()
         coordinator.resumeFollow?.cancel()
         map.delegate = nil
         map.showsUserLocation = false
-        (map as? TrailMapCanvas)?.afterLayout = nil
+        map.afterLayout = nil
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
@@ -710,6 +765,8 @@ private struct TrailMapView: UIViewRepresentable {
         var showsPlaces: Bool?
         weak var tracking: HikingMapTracking?
         weak var scaleTop: NSLayoutConstraint?
+        var compassLeading: NSLayoutConstraint?
+        var compassTrailing: NSLayoutConstraint?
         var fix: CLLocation?
         var heading: CLLocationDirection?
         private var accuracyCircle: MKCircle?

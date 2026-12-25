@@ -37,6 +37,7 @@ urlpatterns = [
     path("routes/<uuid:route_id>/versions/<int:version_no>/offline-manifest/", s4.OfflineManifest.as_view()),
     path("routes/<uuid:route_id>/versions/<int:version_no>/", v.RouteDetail.as_view()),
     path("route-versions/<uuid:version_id>/", v.RouteDetail.as_view()),
+    path("route-versions/<uuid:version_id>/geometry-link/", v.RouteGeometryLink.as_view()),
     path("route-versions/<uuid:version_id>/file-links/", s4.VersionFileLinks.as_view()),
     path("destination-candidates/", v.CandidateList.as_view()),
 ]

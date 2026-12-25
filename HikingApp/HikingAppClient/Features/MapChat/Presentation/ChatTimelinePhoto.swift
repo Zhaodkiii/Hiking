@@ -88,8 +88,8 @@ private final class ChatPhotoTap: UIGestureRecognizer {
 }
 
 final class ChatPhotoView: UIImageView {
-    private var action: (() -> Void)?
-    private var identity: String?
+    private var action: ((ChatPhotoView) -> Void)?
+    private(set) var identity: String?
     private lazy var tap = ChatPhotoTap(target: self, action: #selector(openPhoto))
 
     init() {
@@ -103,7 +103,7 @@ final class ChatPhotoView: UIImageView {
 
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    func bind(_ frame: UIImage?, identity: String, action: (() -> Void)?) {
+    func bind(_ frame: UIImage?, identity: String, action: ((ChatPhotoView) -> Void)?) {
         if self.identity != identity {
             tap.isEnabled = false
             self.identity = identity
@@ -117,10 +117,10 @@ final class ChatPhotoView: UIImageView {
         if image !== frame { UIView.performWithoutAnimation { self.image = frame } }
     }
 
-    @objc private func openPhoto() { action?() }
+    @objc private func openPhoto() { action?(self) }
     override func accessibilityActivate() -> Bool {
         guard let action else { return false }
-        action()
+        action(self)
         return true
     }
 }
@@ -128,7 +128,7 @@ final class ChatPhotoView: UIImageView {
 struct ChatTimelinePhoto: UIViewRepresentable {
     let image: UIImage
     let identity: String
-    var open: (() -> Void)? = nil
+    var open: ((ChatPhotoView) -> Void)? = nil
 
     func makeUIView(context: Context) -> ChatPhotoView { ChatPhotoView() }
     func updateUIView(_ view: ChatPhotoView, context: Context) {

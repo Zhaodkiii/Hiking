@@ -128,59 +128,70 @@ struct RecordingTeamHost: ViewModifier {
     }
 }
 
-struct RecordingMapTools: View {
+struct RecordingMapTools {
+    let session: HikingRecordingSession
+    let live: RecordingLiveSession
+}
+
+struct RecordingNavigationButton: View {
     @ObservedObject var session: HikingRecordingSession
+    let open: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 7) {
+                Image(systemName: "location.fill").foregroundStyle(scheme == .dark ? Color.green : .outingGreen)
+                if session.mapReferenceID != nil {
+                    Text(session.recordingRouteName).lineLimit(1)
+                    if let progress = session.recordingRouteProgress(at: .now) {
+                        Text((progress.segmented ? "本段 " : "剩余 ") + RecordingRouteDistance.text(progress.remaining))
+                            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                } else {
+                    Text("导航")
+                }
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(.thinMaterial, in: Capsule())
+            .glassEffect(.regular.interactive(), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("recording.routes")
+        .accessibilityHint(session.mapReferenceID == nil ? "选择参考线路" : "管理当前导航")
+    }
+}
+
+struct RecordingChatButton: View {
     @Bindable var live: RecordingLiveSession
-    let personal: () -> Void
-    let openLive: (@escaping () -> Void) -> Void
     @Environment(ChatRuntime.self) private var runtime
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            Button(action: personal) {
-                HStack(spacing: 7) {
-                    Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(Color.outingGreen)
-                    Text(session.mapReferenceID == nil ? "选线路" : session.recordingRouteName)
-                        .lineLimit(1).truncationMode(.tail)
-                    if let progress = session.recordingRouteProgress(at: .now), session.mapReferenceID != nil {
-                        Text((progress.segmented ? "本段 " : "剩余 ") + RecordingRouteDistance.text(progress.remaining))
-                            .font(.footnote).foregroundStyle(.secondary).fixedSize()
-                    }
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                }
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
-                .frame(maxWidth: 200, minHeight: 44)
-                .fixedSize(horizontal: true, vertical: false)
-                .glassEffect(.regular.interactive(), in: Capsule())
-            }
-            .accessibilityIdentifier("recording.routes")
-            if let room = live.room {
-                Button {
-                    openLive {
-                        guard let currentRoom = live.room, currentRoom.id == room.id else { return }
-                        if currentRoom.chatAllowsSend { live.inputOpen = true }
-                        else { live.showingChat = true }
-                    }
-                } label: {
-                    Image(systemName: "bubble.left").font(.title3.weight(.medium))
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .overlay(alignment: .topTrailing) {
-                            if runtime.liveUnread(in: room.id) > 0 {
-                                Circle().fill(.red).frame(width: 9, height: 9).padding(6)
-                            }
+        if let room = live.room {
+            Button {
+                live.startMapInput(in: room.id)
+            } label: {
+                Image(systemName: "bubble.left").font(.title3.weight(.medium))
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .overlay(alignment: .topTrailing) {
+                        if runtime.liveUnread(in: room.id) > 0 {
+                            Circle().fill(.red).frame(width: 9, height: 9).padding(6)
                         }
-                }
-                .accessibilityIdentifier("recording.chat")
-                .accessibilityLabel("发到" + room.title)
-                .contextMenu {
-                    Button("完整群聊", systemImage: "bubble.left.and.bubble.right") { openLive { live.showingChat = true } }
-                    Toggle("显示弹幕", isOn: $live.commentsEnabled)
-                }
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("recording.chat")
+            .accessibilityLabel("发到" + room.title)
+            .contextMenu {
+                Button("完整群聊", systemImage: "bubble.left.and.bubble.right") { live.openMapChat() }
+                Toggle("显示弹幕", isOn: $live.commentsEnabled)
             }
         }
-        .buttonStyle(.plain)
     }
 }
 

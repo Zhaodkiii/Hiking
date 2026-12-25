@@ -551,6 +551,7 @@ struct ChatTimelineView<Bottom: View>: View {
     @Environment(\.chatImageSharing) private var sharing
     @Environment(\.chatImageRecording) private var recording
     @State private var viewport = ChatTimelineViewport()
+    @State private var recordingPhoto: ChatPreviewSelection?
     @State private var atBottom = false
     @State private var target: ChatScrollRequest?
     @State private var notice: String?
@@ -597,6 +598,8 @@ struct ChatTimelineView<Bottom: View>: View {
             .environment(\.chatImageSession, session)
             .environment(\.chatImageRecording, recording)
             .environment(\.chatImageSharing, sharing)
+            // Reusable cells forward taps to the visible timeline, never to the map behind it.
+            .environment(\.recordingPhotoPreview, recording == nil ? nil : $recordingPhoto)
             .environment(\.captureChatImagePosition, ChatPreviewCapture(viewport: viewport))
         }
         .margins(.all, 0)
@@ -629,6 +632,13 @@ struct ChatTimelineView<Bottom: View>: View {
                     .background(Color(uiColor: .secondarySystemBackground))
                     .ignoresSafeArea(.container, edges: .bottom)
                     .allowsHitTesting(false)
+            }
+            .imagePreviewPresentation(item: $recordingPhoto, sourceView: { $0.zoomSource },
+                                      onDismiss: { session.viewingImage = false }) { selection in
+                ChatPhotoPreview(selection: selection)
+                    .environment(runtime)
+                    .environment(\.chatImageRecording, recording)
+                    .environment(\.chatImageSharing, sharing)
             }
             .onDisappear { if !session.viewingImage { viewport.controller?.savePosition() } }
             .task {

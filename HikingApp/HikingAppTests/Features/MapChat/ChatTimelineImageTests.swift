@@ -82,8 +82,11 @@ nonisolated final class ChatTimelineImageTests: XCTestCase {
         let view = ChatPhotoView()
         let frame = try XCTUnwrap(UIImage(systemName: "photo"))
         var opened: [Int] = []
-        view.bind(frame, identity: "a") { opened.append(1) }
-        view.bind(frame, identity: "b") { opened.append(2) }
+        view.bind(frame, identity: "a") { _ in opened.append(1) }
+        view.bind(frame, identity: "b") { source in
+            XCTAssertTrue(source === view)
+            opened.append(2)
+        }
         XCTAssertTrue(view.accessibilityActivate())
         XCTAssertEqual(view.gestureRecognizers?.count, 1)
         view.bind(nil, identity: "", action: nil)
