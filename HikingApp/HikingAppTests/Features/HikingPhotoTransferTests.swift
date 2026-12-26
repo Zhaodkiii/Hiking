@@ -154,6 +154,43 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         }.jpegData(compressionQuality: 0.85))
     }
 
+    @MainActor func testWaypointPhotoGroupSurvivesRestartAndFreezesInOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try HikingTrackStore(directory: root)
+        try store.activateSyncOwner(11, includeExisting: false)
+        var header = HikingTrackHeader(activity: "徒步")
+        try store.save(header)
+        let bytes = try photo()
+        func add(_ extras: [HikingWaypointAttachment]) throws -> HikingWaypoint {
+            try store.addWaypoint(to: header.id, title: "山顶", note: "", symbol: "camera",
+                                  location: CLLocation(latitude: 31, longitude: 117), photo: bytes, additionalPhotos: extras)
+        }
+        XCTAssertThrowsError(try add([.init(data: Data())]))
+        XCTAssertThrowsError(try add(Array(repeating: .init(data: bytes), count: 9)))
+        XCTAssertTrue(try store.waypoints(for: header.id).isEmpty)
+        let deleted = try add([.init(data: bytes)])
+        try store.changeWaypoint(hike: header.id, id: deleted.id, edits: nil)
+        XCTAssertTrue(try store.photoTransfers(owner: 11).isEmpty)
+        XCTAssertTrue(deleted.photoURLs.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        let point = try add([.init(data: bytes), .init(data: bytes)])
+        let reopened = try HikingTrackStore(directory: root)
+        reopened.setCloudVisibility(owner: 11)
+        try reopened.activateSyncOwner(11, includeExisting: false)
+        XCTAssertEqual(try reopened.waypoints(for: header.id).first?.photoURLs, point.photoURLs)
+        XCTAssertEqual(try reopened.photoTransfers(owner: 11).count, 3)
+        XCTAssertEqual(try point.photoURLs.map { try Data(contentsOf: $0) }, [bytes, bytes, bytes])
+        header.endedAt = header.startedAt.addingTimeInterval(90)
+        try reopened.save(header)
+        let state = try XCTUnwrap(reopened.syncActivityState(recordID: header.id))
+        let job = try reopened.makeFrozenActivityUpload(state: state, activityID: XCTUnwrap(UUID(uuidString: header.id)))
+        XCTAssertEqual(job.attachments.map { $0.id.uuidString }, point.photoURLs.map { $0.lastPathComponent })
+        XCTAssertEqual(job.attachments.map { $0.sortOrder }, [0, 1, 2])
+        XCTAssertTrue(job.attachments.allSatisfy { $0.waypointID?.uuidString == point.id })
+        try reopened.delete(header.id)
+        XCTAssertTrue(point.photoURLs.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
     @MainActor func testCapturePersistsWhileRecordingAndSnapshotReusesConfirmedPhoto() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -231,6 +268,46 @@ nonisolated final class HikingPhotoTransferTests: XCTestCase {
         let another = HikingTrackHeader(activity: "徒步")
         try store.save(another)
         XCTAssertNil(try store.syncActivityState(recordID: another.id))
+    }
+
+    @MainActor func testRestoreUnorderedMarkerAttachmentsKeepsSingleCoverAndAllFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try HikingTrackStore(directory: root)
+        store.setCloudVisibility(owner: 11)
+        let hike = UUID(), marker = UUID(), extra = UUID(), first = UUID(), second = UUID()
+        let cache = store.cloudRevisionFolder(owner: 11, activity: hike, revision: 1)
+        let directory = cache.appendingPathComponent("Verified")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let bytes = try photo()
+        let digest = await HikingReviewPhotos.digest(bytes)
+        let files = [first: directory.appendingPathComponent(first.uuidString),
+                     second: directory.appendingPathComponent(second.uuidString)]
+        for url in files.values { try bytes.write(to: url) }
+        let revision = try JSONDecoder().decode(HikingCloudActivityRevision.self, from: Data("""
+            {"activity_id":"\(hike)","server_revision":1,"snapshot_id":"\(UUID())",
+             "manifest_hash":"abc","activity_type":"徒步","status":"finished",
+             "started_at":"2026-12-12T05:00:00Z","ended_at":"2026-12-12T05:01:00Z",
+             "active_s":60,"elapsed_s":60,"distance_m":0,"stats_algorithm_version":"2",
+             "waypoints":[{"waypoint_id":"\(marker)","object_revision":1,"name":"山顶","category":"camera",
+             "geometry_kind":"point","lon":117,"lat":31,"sequence":0}],
+             "attachments":[{"attachment_id":"\(extra)","object_revision":1,"waypoint_id":"\(marker)",
+             "role":"waypoint_photo","file_id":"\(second)","size_bytes":\(bytes.count),"sha256":"\(digest)","sort_order":1},
+             {"attachment_id":"\(marker)","object_revision":1,"waypoint_id":"\(marker)",
+             "role":"waypoint_photo","file_id":"\(first)","size_bytes":\(bytes.count),"sha256":"\(digest)","sort_order":0}],
+             "events":[]}
+            """.utf8))
+        let prepared = try await store.prepareCloudPhotos(revision, files: files, cache: cache)
+        _ = try await store.applyCloudRevision(revision, owner: 11, files: files, preparedPhotos: prepared)
+        let points = try store.waypoints(for: hike.uuidString)
+        XCTAssertEqual(points.count, 1)
+        let urls = try XCTUnwrap(points.first).photoURLs
+        XCTAssertEqual(urls.map(\.lastPathComponent), [marker.uuidString, extra.uuidString])
+        XCTAssertEqual(try urls.map { try Data(contentsOf: $0) }, [bytes, bytes])
+        let state = try XCTUnwrap(store.syncActivityState(recordID: hike.uuidString))
+        let job = try store.makeFrozenActivityUpload(state: state, activityID: hike)
+        XCTAssertTrue(job.attachments.isEmpty)
+        XCTAssertEqual(Set(try XCTUnwrap(job.body).attachment_ids), [marker, extra])
     }
 
     @MainActor func testRestoredPhotoPositionSurvivesRevisionAndAccountSwitch() async throws {

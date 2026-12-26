@@ -139,7 +139,12 @@ struct HikingRecordingView: View {
     @State private var drawerDetentAfterSheet: PresentationDetent?
     private var recordingOnMap: Bool { !session.usingTestTrack && session.phase == .recording && (!drawerOpen || detent != .large) }
     private var editingLiveMessage: Bool { live.room != nil && (live.inputOpen || live.composing) }
-    private var liveCoversDrawer: Bool { live.coversRecordingDrawer || editingLiveMessage }
+    private var liveCoversDrawer: Bool {
+        // Keep the presenting sheet (and its detent) alive for the entire chat transition.
+        if live.chatTransitionActive { return !live.chatOverDrawer }
+        if drawerOpen && !editingLiveMessage && (live.openingChat || (live.showingChat && live.chatOverDrawer)) { return false }
+        return live.coversRecordingDrawer || editingLiveMessage
+    }
     @Environment(\.hikingActivityCloudSync) private var photoCloud
     private var savedMessage: String {
         let album = savedMarkerID == session.unlocatedPhotoID?.uuidString
@@ -165,6 +170,7 @@ struct HikingRecordingView: View {
     @State private var savedMarkerID: String?
     @State private var cameraOpen = false
     @State private var highlightedWaypointID: String?
+    @State private var draftWaypoint: HikingWaypoint?
     @State private var returnToRecording = false
     @State private var confirmDiscard = false
     @State private var finishPublic = true
@@ -227,7 +233,7 @@ struct HikingRecordingView: View {
         }
         .task(id: canOpenChat) {
             guard canOpenChat, !Task.isCancelled else { return }
-            live.finishOpeningChat()
+            live.finishOpeningChat(overDrawer: drawerOpen)
         }
         .onChange(of: liveCoversDrawer) {
             updateDrawerVisibility()
@@ -280,8 +286,8 @@ struct HikingRecordingView: View {
             let routesPresented = if case .routes? = live.sheet { true } else { false }
             // Chat temporarily covers the drawer. Keep MapKit's tracking margins stable on return.
             let keepDrawerSpace = drawerOpen || editingLiveMessage || live.openingChat || live.showingChat
-            let fixedInset = routesPresented || highlightedWaypointID != nil
-            let inset = fixedInset ? geo.size.height * 0.52
+            let fixedInset = routesPresented || highlightedWaypointID != nil || draftWaypoint != nil
+            let inset = fixedInset ? geo.size.height * (draftWaypoint == nil ? 0.52 : 0.72)
                 : keepDrawerSpace ? (drawer.mapHeight > 0 ? drawer.mapHeight : miniHeight) : 0
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, drawer: keepDrawerSpace && !fixedInset ? drawer : nil,
@@ -298,7 +304,7 @@ struct HikingRecordingView: View {
                              onWaypointCluster: { members in
                                  live.present(.waypointGroup(HikingWaypointGroup(members: members)))
                              },
-                             waypointClusterPresented: waypointClusterPresented, highlightedWaypointID: highlightedWaypointID,
+                             waypointClusterPresented: waypointClusterPresented, highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
                              recordingTools: recordingOnMap && !routesPresented
                                 ? RecordingMapTools(session: session, live: live) : nil,
                              channelMenus: recordingOnMap ? RecordingChannelMenus(live: live) : nil,
@@ -445,6 +451,20 @@ struct HikingRecordingView: View {
             }
             Button("取消", role: .cancel) {}
         }
+        .background {
+            FullScreenZoomPresenter(item: chatBinding(for: host), sourceView: { [source = live.chatZoomSource] _ in
+                source.view
+            }, onDismiss: {
+                live.chatTransitionActive = false
+                updateDrawerVisibility()
+            }, onPresent: {
+                live.chatTransitionActive = true
+            }) { target in
+                recordingChat(roomID: target.id)
+                    .environment(chatRuntime)
+                    .environment(\.destinationAPI, destinationAPI)
+            }.allowsHitTesting(false)
+        }
         .imagePreviewPresentation(item: active && !drawerDismissing ? $mapPhoto : .constant(nil),
                                   sourceView: { $0.zoomSource }, onDismiss: {
             live.session.viewingImage = false
@@ -475,6 +495,8 @@ struct HikingRecordingView: View {
         let deferredDetent = drawerDetentAfterSheet
         drawerDetentAfterSheet = nil
         switch item {
+        case .conditions:
+            draftWaypoint = nil
         case .waypoint, .waypointGroup, .allWaypoints:
             highlightedWaypointID = nil
         case .completion:
@@ -493,8 +515,34 @@ struct HikingRecordingView: View {
         if let deferredDetent { updateDrawerDetent(deferredDetent) }
     }
 
+    private struct ChatTarget: Identifiable { let id: String }
+
+    private func chatBinding(for host: RecordingSheetPresentation.Host) -> Binding<ChatTarget?> {
+        Binding {
+            guard live.showingChat, live.chatOverDrawer == (host == .drawer) else { return nil }
+            return live.roomID.map { ChatTarget(id: $0) }
+        } set: { value in
+            if value == nil, live.chatOverDrawer == (host == .drawer) { live.showingChat = false }
+        }
+    }
+
+    private func recordingChat(roomID: String) -> some View {
+        @Bindable var live = live
+        return NavigationStack {
+            ConversationPage(roomID: roomID, session: live.session, map: false, pushed: true,
+                             destination: nil, routes: [], selectRoute: nil,
+                             showingOtherPage: $live.showingChat, recording: session)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("返回", systemImage: "chevron.backward") { live.showingChat = false }
+                    }
+                }
+        }
+        .environmentObject(session)
+    }
+
     private var canOpenChat: Bool {
-        live.openingChat && !live.composing && !live.mapKeyboardVisible && !drawerOpen && !drawerDismissing &&
+        live.openingChat && !live.composing && !live.mapKeyboardVisible && !(drawerOpen && editingLiveMessage) && !drawerDismissing &&
             prepared && !closing && live.sheet == nil && mapPhoto == nil
     }
 
@@ -900,8 +948,11 @@ struct HikingRecordingView: View {
                 pill("返回地图", id: "recording.gps.close", action: live.dismissSheet)
             }.padding(24).presentationDetents([.height(280), .large])
         case .conditions:
-            HikingWaypointComposer(session: session, mode: .conditions)
-                .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+            HikingWaypointComposer(session: session, mode: .conditions) { fix in
+                draftWaypoint = HikingWaypoint(id: UUID().uuidString, coordinate: fix.coordinate, title: "标记位置",
+                                               note: "", createdAt: fix.timestamp, photoURL: nil, symbol: "flag.fill")
+            }
+                .presentationDetents([.fraction(0.72), .large]).presentationDragIndicator(.visible)
         case .referenceDetail(let record):
             NavigationStack {
                 HikingSavedActivityView(session: session, record: record, onOpenRecording: live.dismissSheet, onDeleted: {

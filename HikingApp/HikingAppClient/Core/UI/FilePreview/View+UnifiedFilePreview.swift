@@ -81,17 +81,20 @@ extension View {
             sheet(item: item, onDismiss: onDismiss, content: content)
         case .secondCamera:
             background {
-                ImageZoomPresenter(item: item, sourceView: sourceView, onDismiss: onDismiss, content: content)
+                FullScreenZoomPresenter(item: item, sourceView: sourceView, onDismiss: onDismiss, style: .dark, content: content)
                     .allowsHitTesting(false)
             }
         }
     }
 }
 
-private struct ImageZoomPresenter<Item: Identifiable, Content: View>: UIViewControllerRepresentable {
+/// Resolve the source at transition time, even across sheet and map hosting hierarchies.
+struct FullScreenZoomPresenter<Item: Identifiable, Content: View>: UIViewControllerRepresentable {
     @Binding var item: Item?
     let sourceView: @MainActor (Item) -> UIView?
     let onDismiss: () -> Void
+    var style: UIUserInterfaceStyle = .unspecified
+    var onPresent: () -> Void = {}
     let content: (Item) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -122,7 +125,21 @@ private struct ImageZoomPresenter<Item: Identifiable, Content: View>: UIViewCont
         }
     }
 
-    final class Gallery: UIHostingController<Content> {
+    // Full-screen presentation can suspend SwiftUI updates in the underlying map.
+    // Observe the binding from the visible page, including when returning from a nested viewer.
+    struct Page: View {
+        @Binding var selection: Item?
+        let content: Content
+        let close: () -> Void
+
+        var body: some View {
+            content.onChange(of: selection?.id) {
+                if selection == nil { close() }
+            }
+        }
+    }
+
+    final class Gallery: UIHostingController<Page> {
         var finished: (() -> Void)?
         override func viewDidDisappear(_ animated: Bool) {
             super.viewDidDisappear(animated)
@@ -147,8 +164,15 @@ private struct ImageZoomPresenter<Item: Identifiable, Content: View>: UIViewCont
             guard let presenter, presenter.gallery == nil, presenter.view.window != nil,
                   self.item?.id == item.id else { return }
             presenter.pending = nil
-            let gallery = Gallery(rootView: content(item))
-            gallery.overrideUserInterfaceStyle = .dark
+            let gallery = Gallery(rootView: Page(selection: $item, content: content(item)) { [weak presenter] in
+                guard let page = presenter?.gallery, !page.isBeingDismissed else { return }
+                if page.isBeingPresented, let transition = page.transitionCoordinator {
+                    transition.animate(alongsideTransition: nil) { _ in page.dismiss(animated: true) }
+                } else {
+                    page.dismiss(animated: true)
+                }
+            })
+            gallery.overrideUserInterfaceStyle = style
             gallery.modalPresentationStyle = .fullScreen
             if !reduceMotion, sourceView(item) != nil {
                 gallery.preferredTransition = .zoom { [sourceView] _ in sourceView(item) }
@@ -156,11 +180,12 @@ private struct ImageZoomPresenter<Item: Identifiable, Content: View>: UIViewCont
                 gallery.modalTransitionStyle = .crossDissolve
             }
             gallery.finished = { [weak presenter] in
-                guard self.item?.id == item.id else { return }
-                self.item = nil
                 presenter?.gallery = nil
+                if self.item?.id == item.id { self.item = nil }
+                else if self.item != nil { return }
                 onDismiss()
             }
+            onPresent()
             presenter.gallery = gallery
             presenter.present(gallery, animated: true)
         }

@@ -123,7 +123,20 @@ struct HikingReplayMap: UIViewRepresentable {
             view.displayPriority = large ? .required : .defaultHigh
             view.zPriority = large ? .max : .defaultSelected
             let content = UIHostingConfiguration {
-                HikingWaypointThumbnail(url: url, pixels: 480)
+                HStack(spacing: 2) {
+                    HikingWaypointThumbnail(url: url, pixels: 480)
+                    if large {
+                        ForEach(stop.item.group.dropFirst().prefix(2), id: \.self) { extra in
+                            HikingWaypointThumbnail(url: extra, pixels: 320)
+                        }
+                    }
+                }
+                    .overlay(alignment: .bottomTrailing) {
+                        if stop.item.group.count > 1 {
+                            Text("\(stop.item.group.count)").font(.caption2.bold()).foregroundStyle(.white)
+                                .padding(4).background(.black.opacity(0.65), in: Circle()).padding(2)
+                        }
+                    }
                     .clipShape(.rect(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2))
             }.margins(.all, 0).makeContentView()

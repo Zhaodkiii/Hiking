@@ -16,6 +16,12 @@ extension HikingTrackStore {
                 owner INTEGER, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
                 PRIMARY KEY(hike,kind,resource))
             """)
+        try execute("""
+            CREATE TRIGGER IF NOT EXISTS hike_schedule_extra_cleanup BEFORE DELETE ON hike BEGIN
+              INSERT OR IGNORE INTO hike_file_cleanup(hike,kind,resource)
+              SELECT OLD.id,'marker',photo_id FROM hike_waypoint_extra JOIN hike_waypoint ON marker=id WHERE hike=OLD.id;
+            END
+            """)
         // Capture waypoint names before the cascade removes their rows.
         try execute("""
             CREATE TRIGGER IF NOT EXISTS hike_schedule_cleanup BEFORE DELETE ON hike BEGIN
@@ -44,7 +50,7 @@ extension HikingTrackStore {
             let key: [Value] = [.text(record), .text(kind), .text(name)]
             var inUse = false
             let marker = kind == "marker"
-            let lookup = marker ? "SELECT 1 FROM hike_waypoint WHERE id=? COLLATE NOCASE"
+            let lookup = marker ? "SELECT 1 FROM (SELECT id FROM hike_waypoint UNION ALL SELECT photo_id FROM hike_waypoint_extra) WHERE id=? COLLATE NOCASE"
                                 : "SELECT 1 FROM hike WHERE id=? COLLATE NOCASE"
             try query(lookup, [.text(name)]) { _ in inUse = true }
             if !inUse {

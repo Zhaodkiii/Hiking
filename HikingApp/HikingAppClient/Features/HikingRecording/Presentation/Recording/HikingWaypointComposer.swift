@@ -11,6 +11,7 @@ enum HikingWaypointMode: String, Identifiable {
 struct HikingWaypointComposer: View {
     @ObservedObject var session: HikingRecordingSession
     let mode: HikingWaypointMode
+    var onAnchor: ((CLLocation) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
     @State private var selected = Set<String>()
@@ -20,166 +21,210 @@ struct HikingWaypointComposer: View {
     @State private var captureID: UUID?
     @State private var cameraID = UUID()
     @State private var galleryOpen = false
-    @State private var galleryItem: PhotosPickerItem?
-    @State private var frozenLocation: CLLocation?
-    @State private var shutter: HikingPhotoCapture?
-    @State private var pendingPhoto: HikingWaypointPhotoDraft?
-    @State private var frozenDistance: Double?
-    @State private var discardPhoto = false
-    @State private var preview: UIImage?
+    @State private var galleryItems: [PhotosPickerItem] = []
+    @State private var photos: [Shot] = []
+    @State private var index = 0
+    @State private var reviewing = false
+    @State private var mediaOpen = false
+    @State private var allConditions = false
+    @State private var editingCaption = false
+    @State private var confirmLeaving = false
+    @State private var confirmDelete = false
     @State private var processing = false
     @State private var message: String?
-    @State private var markerPhoto: PhotosPickerItem?
-    @State private var markerDraft: HikingWaypointPhotoDraft?
-    private var markerData: Data? { markerDraft?.photo }
-    private var hasConditionChanges: Bool {
-        markerDraft != nil || !note.isEmpty || !placeName.isEmpty || !selected.isEmpty
+    @State private var anchor: CLLocation?
+    @State private var distance: Double?
+    @State private var shutter: HikingPhotoCapture?
+    @State private var pendingFix: CLLocation?
+    @State private var pendingDistance: Double?
+
+    private struct Shot: Identifiable {
+        let id = UUID()
+        var draft: HikingWaypointPhotoDraft
+        var capture: HikingPhotoCapture?
     }
-    @State private var confirmLeavingMarker = false
 
     private static let options = [
-        ("障碍物", "road.lanes"), ("野生动物", "pawprint"), ("植被茂密", "leaf"),
-        ("有毒植物", "allergens"), ("积水", "water.waves"), ("侵蚀", "mountain.2"),
-        ("泥泞", "drop"), ("野花", "camera.macro"), ("蚊虫", "ant"),
-        ("秋叶", "leaf.fill"), ("积雪", "snowflake"), ("结冰", "thermometer.snowflake")
+        ("泥泞", "drop"), ("积水", "water.waves"), ("障碍物", "road.lanes"),
+        ("积雪", "snowflake"), ("结冰", "thermometer.snowflake"), ("野生动物", "pawprint"),
+        ("植被茂密", "leaf"), ("有毒植物", "allergens"), ("侵蚀", "mountain.2"),
+        ("野花", "camera.macro"), ("蚊虫", "ant"), ("秋叶", "leaf.fill")
     ]
+    private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
+    private let lime = Color(red: 0.57, green: 1, blue: 0.43)
+    private var remaining: Int { HikingWaypointAttachment.limit - photos.count }
     private var trimmedName: String { placeName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSaveCondition: Bool { !selected.isEmpty || !trimmedName.isEmpty }
-    private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private var canUseCamera: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera) && cameraStatus == .authorized
     }
 
     var body: some View {
         Group {
-            if mode == .conditions { conditions }
-            else if let pendingPhoto { photoReview(pendingPhoto) }
-            else { cameraView }
+            if mode == .conditions {
+                conditions
+                    .fullScreenCover(isPresented: $mediaOpen) { media }
+                    .alert("地点标记", isPresented: alertBinding(active: !mediaOpen)) {
+                        Button("好") { message = nil }
+                    } message: { Text(message ?? "") }
+                    .confirmationDialog("放弃这个标记？", isPresented: $confirmLeaving, titleVisibility: .visible) {
+                        if !photos.isEmpty {
+                            Button("放弃标记，保留照片") { save(albumOnly: true) }
+                        }
+                        Button("放弃更改", role: .destructive) { dismiss() }
+                        Button("继续编辑", role: .cancel) {}
+                    }
+            } else { media }
         }
-        .interactiveDismissDisabled(processing || pendingPhoto != nil || hasConditionChanges)
-        .confirmationDialog("放弃这个标记？", isPresented: $confirmLeavingMarker, titleVisibility: .visible) {
-            if markerDraft != nil { Button("放弃标记，保留照片") { keepPhotoWithoutMarker() } }
-            Button("放弃更改", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
-        } message: {
-            Text("放弃更改会丢失未保存的内容。")
-        }
-        .alert("地点标记", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            if pendingPhoto != nil { Button("重试保存") { persistPhoto() } }
-            Button("好") { message = nil }
-        } message: { Text(message ?? "") }
-        .onAppear {
-            if session.location == nil { session.requestMapLocation() }
-        }
-        .task(id: markerPhoto) {
-            guard let markerPhoto else { markerDraft = nil; return }
+        .interactiveDismissDisabled(processing || !photos.isEmpty || canSaveCondition || !note.isEmpty)
+        .onChange(of: galleryItems) { _, items in
+            guard !items.isEmpty, !processing else { return }
             processing = true
-            defer { processing = false }
-            do {
-                let data = try await markerPhoto.loadTransferable(type: Data.self)
-                try Task.checkCancellation()
-                guard let data else { throw HikingReviewError.unreadablePhoto }
-                markerDraft = HikingWaypointPhotoDraft(data)
-            } catch is CancellationError {
-            } catch { self.markerPhoto = nil; message = error.localizedDescription }
-        }
-        .task(id: scene) {
-            guard mode == .camera, scene == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
-            cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
-            if cameraStatus == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .video)
-                cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+            Task {
+                defer { processing = false; galleryItems = [] }
+                do {
+                    var batch = [Shot]()
+                    for item in items.prefix(remaining) {
+                        guard let data = try await item.loadTransferable(type: Data.self),
+                              await HikingImageDecoder.shared.image(data, pixels: 120) != nil
+                        else { throw HikingReviewError.unreadablePhoto }
+                        batch.append(Shot(draft: HikingWaypointPhotoDraft(data)))
+                    }
+                    index = photos.count
+                    photos += batch
+                    reviewing = true
+                    if mode == .conditions { mediaOpen = true }
+                } catch { message = error.localizedDescription }
             }
         }
+        .onAppear {
+            if session.location == nil { session.requestMapLocation() }
+            if mode == .conditions && anchor == nil { lockPositionIfAvailable() }
+        }
+        .onChange(of: session.location) {
+            if mode == .conditions && anchor == nil { lockPositionIfAvailable() }
+        }
+    }
+
+    private func lockPositionIfAvailable() {
+        if let fix = try? HikingWaypointFix.validated(session.location) {
+            anchor = fix
+            onAnchor?(fix)
+            distance = session.distanceMeters
+        }
+    }
+
+    private func alertBinding(active: Bool) -> Binding<Bool> {
+        Binding(get: { active && message != nil }, set: { if !$0 && active { message = nil } })
+    }
+
+    private var positionLabel: String {
+        guard let anchor else { return mode == .conditions ? "等待定位" : "仅保存到活动相册" }
+        var parts = [mode == .conditions ? "标记位置" : "拍摄位置"]
+        if let distance { parts.append(RecordingRouteDistance.text(distance)) }
+        if (0...15).contains(anchor.verticalAccuracy), anchor.altitude.isFinite {
+            parts.append("海拔 \(Int(anchor.altitude.rounded())) 米")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var conditions: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("报告当前路况").font(.title2.bold())
-                    Text("在当前位置添加标记").font(.subheadline).foregroundStyle(.secondary)
+        VStack(spacing: 10) {
+            Text("添加标记").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .leading) {
+                    Button {
+                        if !photos.isEmpty || !note.isEmpty || !placeName.isEmpty || !selected.isEmpty { confirmLeaving = true }
+                        else { dismiss() }
+                    } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
+                    }.accessibilityLabel("关闭")
                 }
-                Spacer()
-                Button {
-                    if hasConditionChanges { confirmLeavingMarker = true }
-                    else { dismiss() }
-                } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
-                }.accessibilityLabel("关闭").disabled(processing)
-            }
+            Label(positionLabel, systemImage: "location.fill").font(.subheadline).foregroundStyle(.secondary)
             ScrollView {
-                WaypointChipLayout(spacing: 7) {
-                    ForEach(Self.options, id: \.0) { name, icon in
-                        Button {
-                            if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
-                        } label: {
-                            Label(name, systemImage: icon).font(.subheadline.weight(.medium)).fixedSize()
-                                .padding(.horizontal, 11).frame(minHeight: 44)
-                                .background(selected.contains(name) ? ink.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
-                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(selected.contains(name) ? ink : .gray.opacity(0.35), lineWidth: selected.contains(name) ? 2 : 1))
-                        }.accessibilityAddTraits(selected.contains(name) ? .isSelected : [])
-                            .accessibilityIdentifier("waypoint.condition.\(icon)")
+                VStack(alignment: .leading, spacing: 15) {
+                    HStack {
+                        TextField("地点名称，例如岔路口", text: $placeName).font(.title3.bold())
+                            .accessibilityIdentifier("waypoint.name")
+                        Image(systemName: "pencil").foregroundStyle(.secondary)
+                    }.frame(minHeight: 44)
+                    Divider()
+                    HStack {
+                        Text("路况").font(.headline)
+                        Text("可多选").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(allConditions ? "收起" : "全部", systemImage: allConditions ? "chevron.up" : "chevron.down") {
+                            withAnimation { allConditions.toggle() }
+                        }.font(.subheadline.bold()).foregroundStyle(Color.outingGreen)
                     }
-                }.padding(2)
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("地点名称，例如岔路口", text: $placeName)
-                        .accessibilityIdentifier("waypoint.name")
-                    TextField("备注（选填）", text: $note, axis: .vertical)
-                        .lineLimit(1...4).accessibilityIdentifier("waypoint.note")
-                }.textFieldStyle(.roundedBorder).padding(.vertical, 8)
-                HStack {
-                    let photoLabel = markerData == nil ? "添加照片" : "更换照片"
-                    PhotosPicker(selection: $markerPhoto, matching: .images) {
-                        Label(photoLabel, systemImage: "photo")
-                    }.disabled(processing)
-                    if processing { ProgressView() }
-                    if markerData != nil {
-                        Button("移除照片", role: .destructive) { markerPhoto = nil; markerDraft = nil }
-                            .disabled(processing)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 9) {
+                        ForEach(Self.options.filter { allConditions || Self.options.prefix(6).map(\.0).contains($0.0) || selected.contains($0.0) }, id: \.0) { name, icon in
+                            let on = selected.contains(name)
+                            Button {
+                                if on { selected.remove(name) } else { selected.insert(name) }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: on ? "checkmark" : icon)
+                                    Text(name).lineLimit(1).minimumScaleFactor(0.72)
+                                }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                                    .foregroundStyle(on ? .white : ink)
+                                    .background(on ? ink : Color(.secondarySystemBackground), in: Capsule())
+                            }.accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("waypoint.condition.\(icon)")
+                        }
                     }
-                    Spacer()
-                }.frame(minHeight: 44)
-                if markerDraft != nil {
-                    HikingWaypointMarkupTools(draft: $markerDraft).disabled(processing)
+                    Divider()
+                    HStack {
+                        Text("照片").font(.headline)
+                        Text("\(photos.count)").foregroundStyle(.secondary)
+                        Spacer()
+                        if remaining > 0 {
+                            PhotosPicker(selection: $galleryItems, maxSelectionCount: remaining,
+                                         selectionBehavior: .ordered, matching: .images) {
+                                Label("相册", systemImage: "photo.on.rectangle").font(.subheadline.bold())
+                            }.foregroundStyle(Color.outingGreen)
+                        }
+                    }
+                    strip(dark: false)
+                    Divider()
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("备注").font(.headline)
+                        TextField("补充路况或提醒（选填）", text: $note, axis: .vertical)
+                            .lineLimit(1...4).accessibilityIdentifier("waypoint.note")
+                    }.frame(minHeight: 44)
+                    if anchor == nil, let warning = session.locationMessage {
+                        Text(warning).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                if let warning = session.locationMessage {
-                    Text(warning).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            Button {
-                guard let fix = captureLocation() else { return }
-                let items = Self.options.filter { selected.contains($0.0) }
-                let labels = items.map(\.0).joined(separator: "、")
-                let title = trimmedName.isEmpty ? labels : trimmedName
-                let details = [trimmedName.isEmpty ? "" : labels, note.trimmingCharacters(in: .whitespacesAndNewlines)]
-                    .filter { !$0.isEmpty }.joined(separator: "\n")
-                do {
-                    try session.addWaypoint(title: title, note: details, symbol: items.first?.1 ?? "mappin", location: fix, photo: markerData, markup: markerDraft?.markup)
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    dismiss()
-                } catch { message = error.localizedDescription }
-            } label: {
-                Text("保存").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 48)
-                    .background(canSaveCondition ? ink : .gray, in: Capsule())
-            }.disabled(!canSaveCondition || processing).accessibilityIdentifier("waypoint.saveConditions")
-        }.buttonStyle(.plain).foregroundStyle(ink).padding(20).padding(.top, 8)
+            }.scrollDismissesKeyboard(.interactively)
+            Button { save() } label: {
+                Text("保存标记").font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                    .background(canSaveCondition ? lime : Color(.systemGray5), in: Capsule())
+            }.disabled(!canSaveCondition).accessibilityIdentifier("waypoint.saveConditions")
+        }.buttonStyle(.plain).foregroundStyle(ink).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 8)
+            .disabled(processing).overlay { if processing { ProgressView() } }
     }
 
-    private func keepPhotoWithoutMarker() {
-        guard !processing, let data = markerData else { return }
-        processing = true
-        Task {
-            defer { processing = false }
-            do {
-                // A gallery selection has no verified track position. Do not invent a
-                // marker or attach the location of the user closing the editor.
-                try await session.saveUnlocatedPhoto(data, markup: markerDraft?.markup, note: note)
-                markerDraft = nil
-                markerPhoto = nil
-                dismiss()
-            } catch {
-                message = "未能保存照片，请检查存储空间后重试。"
+    private struct CameraPermissionKey: Equatable {
+        let scene: ScenePhase
+        let reviewing: Bool
+    }
+
+    private var media: some View {
+        Group {
+            if reviewing && !photos.isEmpty { photoReview }
+            else { cameraView }
+        }
+        .interactiveDismissDisabled()
+        .photosPicker(isPresented: $galleryOpen, selection: $galleryItems, maxSelectionCount: max(1, remaining),
+                      selectionBehavior: .ordered, matching: .images)
+        .alert("沿途照片", isPresented: alertBinding(active: true)) {
+            Button("好") { message = nil }
+        } message: { Text(message ?? "") }
+        .task(id: CameraPermissionKey(scene: scene, reviewing: reviewing)) {
+            guard scene == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+            cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+            if !reviewing && cameraStatus == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+                cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
             }
         }
     }
@@ -212,7 +257,9 @@ struct HikingWaypointComposer: View {
             VStack {
                 HStack {
                     Button {
-                        dismiss()
+                        if !photos.isEmpty { reviewing = true }
+                        else if mode == .conditions { mediaOpen = false }
+                        else { dismiss() }
                     } label: {
                         Image(systemName: "xmark").frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle())
                     }.accessibilityLabel("关闭相机").disabled(processing)
@@ -222,15 +269,13 @@ struct HikingWaypointComposer: View {
                 if !processing {
                     HStack {
                         Button {
-                            shutter = nil
-                            frozenLocation = nil
                             galleryOpen = true
                         } label: {
                             Image(systemName: "photo.on.rectangle").frame(width: 48, height: 48)
                                 .background(.black.opacity(0.45), in: Circle())
                         }.accessibilityLabel("从相册添加活动照片").accessibilityIdentifier("waypoint.gallery")
                         Spacer()
-                        if session.photoWaypointFix() == nil {
+                        if mode == .camera && (photos.isEmpty ? session.photoWaypointFix() == nil : anchor == nil) {
                             Text("暂无定位，将保存到活动相册").font(.caption)
                                 .padding(8).background(.black.opacity(0.5), in: Capsule())
                         }
@@ -246,54 +291,27 @@ struct HikingWaypointComposer: View {
             guard !Task.isCancelled, captureID == id else { return }
             resetCamera("拍照超时，请重新拍摄。")
         }
-        .photosPicker(isPresented: $galleryOpen, selection: $galleryItem, matching: .images)
-        .onChange(of: galleryItem) { _, item in
-            guard let item else { return }
-            processing = true
-            Task {
-                defer { processing = false; galleryItem = nil }
-                do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
-                        throw HikingReviewError.unreadablePhoto
-                    }
-                    pendingPhoto = HikingWaypointPhotoDraft(data)
-                } catch { message = error.localizedDescription }
-            }
-        }
-    }
-
-    private func captureLocation() -> CLLocation? {
-        do {
-            return try HikingWaypointFix.validated(session.location)
-        } catch {
-            session.requestMapLocation()
-            message = error.localizedDescription
-            return nil
-        }
     }
 
     private func beginCapture() -> Bool {
-        guard !processing, pendingPhoto == nil else { return false }
+        guard !processing, remaining > 0 else { return false }
         let now = Date()
         guard let capture = session.photoCapture(at: now) else {
             message = "当前徒步无法保存照片，请核对账号和记录状态。"
             return false
         }
-        frozenDistance = session.distanceMeters
+        pendingDistance = session.distanceMeters
         shutter = capture
-        frozenLocation = session.photoWaypointFix(at: now)
+        pendingFix = session.photoWaypointFix(at: now)
         captureID = UUID()
         processing = true
         return true
     }
 
     private func resetCamera(_ reason: String) {
-        if captureID != nil {
-            captureID = nil
-            processing = false
-            frozenLocation = nil
-            shutter = nil
-        }
+        captureID = nil
+        processing = false
+        shutter = nil
         cameraID = UUID()
         message = reason
     }
@@ -303,118 +321,206 @@ struct HikingWaypointComposer: View {
         captureID = nil
         processing = false
         guard let data = image.jpegData(compressionQuality: 0.88) else {
-            message = "没有收到可保存的照片，请重新拍摄。"
+            resetCamera("没有收到可保存的照片，请重新拍摄。")
             return
         }
-        pendingPhoto = HikingWaypointPhotoDraft(data)
+        if mode == .camera && photos.isEmpty {
+            anchor = pendingFix
+            distance = pendingDistance
+        }
+        photos.append(Shot(draft: HikingWaypointPhotoDraft(data), capture: shutter))
+        shutter = nil
+        index = photos.count - 1
+        reviewing = true
     }
 
-    private func photoReview(_ draft: HikingWaypointPhotoDraft) -> some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    ZStack {
-                        Color.black
-                        if let preview {
-                            Image(uiImage: preview).resizable().scaledToFit()
-                        } else { ProgressView().tint(.white) }
+    private func openCamera() {
+        cameraID = UUID()
+        reviewing = false
+        if mode == .conditions { mediaOpen = true }
+    }
+
+    private func strip(dark: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(Array(photos.enumerated()), id: \.element.id) { offset, shot in
+                        Button {
+                            index = offset
+                            reviewing = true
+                            if mode == .conditions { mediaOpen = true }
+                        } label: {
+                            DraftImage(bytes: shot.draft.photo, thumbnail: true)
+                                .frame(width: 74, height: 74).clipShape(.rect(cornerRadius: 14))
+                                .overlay {
+                                    if dark && offset == index {
+                                        RoundedRectangle(cornerRadius: 16).stroke(lime, lineWidth: 2).padding(-2)
+                                    }
+                                }
+                        }.id(offset).accessibilityLabel("照片 \(offset + 1)")
                     }
-                    .frame(height: 300).clipShape(.rect(cornerRadius: 16))
-                    .task(id: draft.photo) {
-                        let result = await HikingImageDecoder.shared.image(draft.photo, pixels: 1280)
-                        guard !Task.isCancelled else { return }
-                        preview = result
-                        if result == nil { message = "无法读取这张照片，请重新选择。" }
+                    if remaining > 0 {
+                        Button {
+                            if dark { galleryOpen = true } else { openCamera() }
+                        } label: {
+                            Image(systemName: dark ? "plus" : "camera.badge.plus").font(.title2)
+                                .frame(width: 74, height: 74)
+                                .background(dark ? Color.white.opacity(0.15) : lime.opacity(0.25), in: .rect(cornerRadius: 14))
+                        }.accessibilityLabel(dark ? "从相册追加" : "拍摄照片")
                     }
-                    HikingWaypointMarkupTools(draft: $pendingPhoto)
-                    if frozenLocation != nil {
-                        TextField("标记名称，例如岔路口", text: $placeName)
+                }.padding(4)
+            }.scrollIndicators(.hidden).defaultScrollAnchor(dark ? .center : .leading)
+                .onChange(of: index, initial: true) {
+                    if dark { proxy.scrollTo(index, anchor: .center) }
+                }
+        }.frame(height: 84)
+    }
+
+    private var currentDraft: Binding<HikingWaypointPhotoDraft?> {
+        Binding(get: { photos.indices.contains(index) ? photos[index].draft : nil }, set: {
+            if let draft = $0, photos.indices.contains(index) { photos[index].draft = draft }
+        })
+    }
+
+    private var photoReview: some View {
+        VStack(spacing: 12) {
+            Text("照片预览").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .leading) {
+                    Button {
+                        if mode == .conditions { mediaOpen = false } else { confirmLeaving = true }
+                    } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).background(.white.opacity(0.14), in: Circle())
+                    }.accessibilityLabel("关闭预览")
+                }
+                .overlay(alignment: .trailing) {
+                    Text("\(index + 1) / \(photos.count)").monospacedDigit()
+                }.padding(.horizontal)
+            TabView(selection: $index) {
+                ForEach(Array(photos.enumerated()), id: \.element.id) { offset, shot in
+                    DraftImage(bytes: shot.draft.photo, thumbnail: false).tag(offset)
+                }
+            }.tabViewStyle(.page(indexDisplayMode: .never))
+                .overlay(alignment: .bottomLeading) {
+                    Button { editingCaption = true } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(trimmedName.isEmpty ? "添加说明" : trimmedName, systemImage: "square.and.pencil")
+                                .font(.headline).lineLimit(1)
+                            Text(positionLabel).font(.subheadline)
+                        }.padding().frame(maxWidth: .infinity, alignment: .leading)
+                            .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
                     }
-                    TextField("补充说明，例如左侧落石，请绕行", text: $note, axis: .vertical)
-                        .lineLimit(2...5).accessibilityIdentifier("waypoint.photoNote")
-                    Label(frozenLocation == nil ? "仅保存到活动相册，不添加地图位置" : "已锁定拍摄位置 · 默认仅自己可见",
-                          systemImage: frozenLocation == nil ? "photo" : "mappin.and.ellipse")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }.textFieldStyle(.roundedBorder).padding()
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("沿途照片").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { discardPhoto = true }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(frozenLocation == nil ? "保存照片" : "保存标记", action: persistPhoto)
-                        .disabled(preview == nil).accessibilityIdentifier("waypoint.savePhoto")
+            strip(dark: true).padding(.horizontal, 12)
+            HStack {
+                HikingWaypointMarkupTools(draft: currentDraft)
+                Button { confirmDelete = true } label: { WaypointTool(title: "删除", icon: "trash") }
+            }.padding(.horizontal)
+            HStack(spacing: 12) {
+                Button(action: openCamera) {
+                    Label("继续拍摄", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 52)
+                        .background(.white.opacity(0.16), in: Capsule())
+                }.disabled(remaining == 0).opacity(remaining == 0 ? 0.4 : 1)
+                    .accessibilityIdentifier("waypoint.continue")
+                Button {
+                    if mode == .conditions { mediaOpen = false }
+                    else { save(albumOnly: anchor == nil) }
+                } label: {
+                    Text("完成（\(photos.count)）").frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(ink).background(lime, in: Capsule())
+                }.accessibilityIdentifier("waypoint.savePhoto")
+            }.font(.headline).padding(.horizontal).padding(.bottom, 8)
+        }
+        .foregroundStyle(.white).buttonStyle(.plain).background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark).disabled(processing).overlay { if processing { ProgressView().tint(.white) } }
+        .confirmationDialog("删除当前照片？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                guard photos.indices.contains(index) else { return }
+                photos.remove(at: index)
+                index = min(index, max(0, photos.count - 1))
+                if photos.isEmpty {
+                    if mode == .conditions { mediaOpen = false }
+                    else { anchor = nil; distance = nil; openCamera() }
                 }
-            }
-            .confirmationDialog("放弃未保存的照片和标注？", isPresented: $discardPhoto, titleVisibility: .visible) {
-                Button("放弃并返回相机", role: .destructive) {
-                    pendingPhoto = nil
-                    preview = nil
-                    frozenLocation = nil
-                    frozenDistance = nil
-                    shutter = nil
-                    note = ""
-                    placeName = ""
-                    cameraID = UUID()
-                }
-                Button("继续编辑", role: .cancel) {}
             }
         }
-        .disabled(processing)
-        .overlay { if processing { ProgressView() } }
+        .confirmationDialog("放弃这组照片及标注？", isPresented: $confirmLeaving, titleVisibility: .visible) {
+            Button("放弃照片", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        }
+        .sheet(isPresented: $editingCaption) {
+            NavigationStack {
+                Form {
+                    if anchor != nil || mode == .conditions { TextField("标记名称", text: $placeName) }
+                    TextField("补充说明", text: $note, axis: .vertical).lineLimit(2...5)
+                        .accessibilityIdentifier("waypoint.photoNote")
+                }.navigationTitle("添加说明").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("完成") { editingCaption = false } }
+            }.presentationDetents([.medium, .large])
+        }
     }
 
-    private func persistPhoto() {
-        guard !processing, let draft = pendingPhoto else { return }
-        let photo = draft.photo
-        let caption = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func save(albumOnly: Bool = false) {
+        guard !processing else { return }
         processing = true
         Task {
             defer { processing = false }
             do {
-                if let fix = frozenLocation {
-                    let digest = await HikingReviewPhotos.digest(photo)
-                    try session.addWaypoint(title: trimmedName.isEmpty ? "地点照片" : trimmedName, note: caption,
-                                            symbol: "camera.fill", location: fix, photo: photo, photoDigest: digest,
-                                            capture: shutter, distanceAtCapture: frozenDistance, markup: draft.markup)
+                let caption = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                if albumOnly {
+                    // Consume only committed photos so a retry cannot duplicate an earlier success.
+                    while let shot = photos.first {
+                        try await session.saveUnlocatedPhoto(shot.draft.photo, capture: shot.capture,
+                                                            markup: shot.draft.markup, note: caption)
+                        photos.removeFirst()
+                        index = 0
+                    }
                 } else {
-                    try await session.saveUnlocatedPhoto(photo, capture: shutter, markup: draft.markup, note: caption)
+                    guard let anchor else {
+                        session.requestMapLocation()
+                        throw HikingWaypointFix.Unavailable.missing
+                    }
+                    let items = Self.options.filter { selected.contains($0.0) }
+                    let labels = items.map(\.0).joined(separator: "、")
+                    let title = trimmedName.isEmpty ? (labels.isEmpty ? "地点照片" : labels) : trimmedName
+                    let details = [trimmedName.isEmpty ? "" : labels, caption].filter { !$0.isEmpty }.joined(separator: "\n")
+                    var attachments = [HikingWaypointAttachment]()
+                    for shot in photos {
+                        let bytes = shot.draft.photo
+                        attachments.append(.init(data: bytes, digest: await HikingReviewPhotos.digest(bytes),
+                                                 capture: shot.capture, markup: shot.draft.markup))
+                    }
+                    let first = attachments.first
+                    try session.addWaypoint(title: title, note: details, symbol: items.first?.1 ?? (mode == .camera ? "camera.fill" : "mappin"),
+                                            location: anchor, photo: first?.data, photoDigest: first?.digest,
+                                            capture: first?.capture, distanceAtCapture: distance, markup: first?.markup,
+                                            additionalPhotos: Array(attachments.dropFirst()))
                 }
-                frozenLocation = nil
-                shutter = nil
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()
-            } catch { message = "未能保存照片。请检查存储空间后重试。" }
+            } catch { message = error.localizedDescription }
         }
     }
 }
 
-private struct WaypointChipLayout: Layout {
-    let spacing: CGFloat
+private struct DraftImage: View {
+    let bytes: Data
+    let thumbnail: Bool
+    @State private var image: UIImage?
+    @State private var failed = false
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(width: proposal.width ?? 320, subviews: subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let positions = arrange(width: bounds.width, subviews: subviews).positions
-        for (view, position) in zip(subviews, positions) {
-            view.place(at: CGPoint(x: bounds.minX + position.x, y: bounds.minY + position.y), anchor: .topLeading, proposal: .unspecified)
+    var body: some View {
+        GeometryReader { box in
+            ZStack {
+                if let image {
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: thumbnail ? .fill : .fit)
+                } else if failed { Image(systemName: "photo.badge.exclamationmark") }
+                else { ProgressView() }
+            }.frame(width: box.size.width, height: box.size.height).clipped()
+        }.task(id: bytes) {
+            let result = await HikingImageDecoder.shared.image(bytes, pixels: thumbnail ? 220 : 1600)
+            guard !Task.isCancelled else { return }
+            image = result
+            failed = result == nil
         }
-    }
-
-    private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, positions: [CGPoint]) {
-        var x = CGFloat.zero, y = CGFloat.zero, rowHeight = CGFloat.zero
-        var positions = [CGPoint]()
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
-            positions.append(CGPoint(x: x, y: y))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return (CGSize(width: width, height: y + rowHeight), positions)
     }
 }

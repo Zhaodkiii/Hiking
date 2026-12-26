@@ -715,9 +715,9 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         livePhotoDidSave?()
     }
 
-    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil, capture: HikingPhotoCapture? = nil, distanceAtCapture: Double? = nil, markup: HikingPhotoMarkup? = nil) throws {
+    func addWaypoint(title: String, note: String, symbol: String, location: CLLocation, photo: Data?, photoDigest: String? = nil, capture: HikingPhotoCapture? = nil, distanceAtCapture: Double? = nil, markup: HikingPhotoMarkup? = nil, additionalPhotos: [HikingWaypointAttachment] = []) throws {
         guard let store, let header, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
-        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest, capture: capture, distance: distanceAtCapture ?? distanceMeters, markup: markup)
+        let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest, capture: capture, distance: distanceAtCapture ?? distanceMeters, markup: markup, additionalPhotos: additionalPhotos)
         waypoints.append(point)
         if photo != nil { livePhotoDidSave?() }
     }

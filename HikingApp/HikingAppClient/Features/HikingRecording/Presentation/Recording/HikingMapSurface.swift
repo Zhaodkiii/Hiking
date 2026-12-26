@@ -127,6 +127,7 @@ struct HikingMapSurface: View {
     var onWaypointCluster: (([HikingWaypoint]) -> Void)?
     var waypointClusterPresented: Bool? = nil
     var highlightedWaypointID: String? = nil
+    var draftWaypoint: HikingWaypoint? = nil
     var recordingTools: RecordingMapTools? = nil
     var channelMenus: RecordingChannelMenus? = nil
     var routeGuidance: AnyView? = nil
@@ -206,7 +207,7 @@ struct HikingMapSurface: View {
                      searchTarget: searchTarget, bottomInset: bottomInset,
                      waypoints: waypoints, onWaypointSelect: onWaypointSelect,
                      onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
-                     highlightedWaypointID: highlightedWaypointID,
+                     highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
                      heading: heading,
                      focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
                      nextMarker: nextMarker, previewID: previewID)
@@ -630,6 +631,7 @@ private struct TrailMapView: UIViewRepresentable {
     let onWaypointCluster: (([HikingWaypoint]) -> Void)?
     let waypointClusterPresented: Bool?
     var highlightedWaypointID: String? = nil
+    var draftWaypoint: HikingWaypoint? = nil
     let heading: CLLocationDirection?
     let focusTarget: HikingMapSearchTarget?
     let onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -736,7 +738,7 @@ private struct TrailMapView: UIViewRepresentable {
         state.fitReferenceIfVisible(on: map, bottomInset: bottomInset, animated: !reduceMotion)
         state.showSearchTarget(searchTarget, on: map, animated: !reduceMotion)
         state.focusMember(focusTarget, on: map, animated: !reduceMotion)
-        state.highlight(highlightedWaypointID.flatMap { id in waypoints.first { $0.id == id } },
+        state.highlight(draftWaypoint ?? highlightedWaypointID.flatMap { id in waypoints.first { $0.id == id } },
                         on: map, animated: !reduceMotion)
     }
 
@@ -1206,6 +1208,15 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is HikingWaypointHighlight {
+                let marker = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-highlight") as? MKMarkerAnnotationView
+                    ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "waypoint-highlight")
+                marker.annotation = annotation
+                marker.markerTintColor = UIColor(Color.outingGreen)
+                marker.glyphImage = UIImage(systemName: "flag.fill")
+                marker.displayPriority = .required
+                return marker
+            }
             if annotation is MKUserLocation {
                 let view = (map.dequeueReusableAnnotationView(withIdentifier: "session-location") as? HikingPositionView)
                     ?? HikingPositionView(annotation: annotation, reuseIdentifier: "session-location")

@@ -185,6 +185,7 @@ struct RecordingChatButton: View {
                     }
             }
             .buttonStyle(.plain)
+            .background { RecordingChatZoomSource.Anchor(source: live.chatZoomSource, slot: \.button) }
             .accessibilityIdentifier("recording.chat")
             .accessibilityLabel("发到" + room.title)
             .contextMenu {

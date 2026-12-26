@@ -8,9 +8,19 @@ struct HikingWaypoint: Identifiable {
     var note: String
     let createdAt: Date
     let photoURL: URL?
+    var additionalPhotoURLs: [URL] = []
+    var photoURLs: [URL] { [photoURL].compactMap { $0 } + additionalPhotoURLs }
     let symbol: String
     var distanceMeters: Double?
     var altitudeMeters: Double?
+}
+
+struct HikingWaypointAttachment {
+    static let limit = 9
+    let data: Data
+    var digest: String?
+    var capture: HikingPhotoCapture?
+    var markup: HikingPhotoMarkup?
 }
 
 enum HikingWaypointError: LocalizedError {

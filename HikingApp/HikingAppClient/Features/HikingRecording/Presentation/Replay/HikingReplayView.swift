@@ -6,6 +6,7 @@ struct HikingReplayStop {
     let coordinate: CLLocationCoordinate2D
     let distance: Double
     let photo: URL?
+    var group: [URL] = []
     let symbol: String
     let title: String
 
@@ -15,11 +16,13 @@ struct HikingReplayStop {
         let photos = source?.photos ?? []
         let attached = Dictionary(grouping: photos, by: \.waypointID)
         var result = points.map { point in
-            let photo = UUID(uuidString: point.id).flatMap { attached[$0]?.first?.localURL } ?? point.photoURL
+            let group = UUID(uuidString: point.id).flatMap { attached[$0]?.compactMap(\.localURL) } ?? []
+            let urls = group.isEmpty ? point.photoURLs : group
+            let photo = urls.first
             let coordinate = HikingCoordinates.mapPoint(point.coordinate)
             let meters = point.distanceMeters ?? (photo == nil ? nil : path.photoDistance(at: coordinate))
             return Self(coordinate: coordinate, distance: meters ?? -1,
-                        photo: photo, symbol: point.symbol, title: point.title)
+                        photo: photo, group: urls, symbol: point.symbol, title: point.title)
         }
         if let source {
             for item in photos where item.waypointID == nil {

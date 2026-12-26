@@ -55,8 +55,8 @@ struct HikingWaypointDetail: View {
                                     .frame(height: 260)
                                     .clipShape(RoundedRectangle(cornerRadius: 16))
                                     .overlay(alignment: .bottomTrailing) {
-                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                            .padding(9).background(.regularMaterial, in: Circle()).padding(8)
+                                        Label("\(waypoint.photoURLs.count)", systemImage: "photo.stack")
+                                            .padding(9).background(.regularMaterial, in: Capsule()).padding(8)
                                     }
                             }.buttonStyle(.plain)
                             .matchedTransitionSource(id: 0, in: photoTransition)
@@ -80,9 +80,9 @@ struct HikingWaypointDetail: View {
             .navigationTitle("沿途标记").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .imagePreviewPresentation(isPresented: $showPhoto, in: photoTransition) {
-                if let url = waypoint.photoURL {
-                    UnifiedFilePreview(count: 1) { _, files in
-                        try await files.image(at: url, title: "沿途照片")
+                if !waypoint.photoURLs.isEmpty {
+                    UnifiedFilePreview(count: waypoint.photoURLs.count) { index, files in
+                        try await files.image(at: waypoint.photoURLs[index], title: "沿途照片")
                     }
                 }
             }

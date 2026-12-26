@@ -89,29 +89,36 @@ struct HikingWaypointMarkupTools: View {
     @State private var error = false
     @State private var reset = false
 
+    @State private var crop = false
+
+    private func edit(cropping: Bool) {
+        do {
+            crop = cropping
+            editor = try draft?.begin()
+            showing = editor != nil
+        } catch { self.error = true }
+    }
+
     var body: some View {
         HStack {
-            Button {
-                do {
-                    editor = try draft?.begin()
-                    showing = editor != nil
-                } catch { self.error = true }
-            } label: {
-                Label(draft?.markup == nil ? "文字与手绘" : "继续标注", systemImage: "pencil.tip.crop.circle")
+            Button { edit(cropping: false) } label: {
+                WaypointTool(title: "标注", icon: "pencil.tip.crop.circle")
             }.accessibilityIdentifier("waypoint.markup")
+            Button { edit(cropping: true) } label: {
+                WaypointTool(title: "裁剪", icon: "crop")
+            }
             if draft?.markup != nil {
-                Button("清空标注", role: .destructive) { reset = true }
+                Button { reset = true } label: { WaypointTool(title: "还原", icon: "arrow.uturn.backward") }
             }
         }
-        .buttonStyle(.bordered)
         .confirmationDialog("还原为原图？", isPresented: $reset, titleVisibility: .visible) {
-            Button("清空标注", role: .destructive) {
+            Button("还原原图", role: .destructive) {
                 if let source = draft?.original { draft = HikingWaypointPhotoDraft(source) }
             }
         }
         .fullScreenCover(isPresented: $showing, onDismiss: { editor = nil }) {
             if let editor {
-                DefaultCustomCapturedMediaScreen.SecondCameraStandaloneImageEditorRepresentable(
+                WaypointEditor(crop: crop,
                     model: editor.model, onDismiss: { showing = false }, onChatResult: { result in
                         switch result {
                         case .completed(let image):
@@ -127,4 +134,33 @@ struct HikingWaypointMarkupTools: View {
         }
         .alert("无法处理照片，已保留之前的草稿。", isPresented: $error) { Button("好") {} }
     }
+}
+
+struct WaypointTool: View {
+    let title: String
+    let icon: String
+    var body: some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.title3)
+            Text(title).font(.caption)
+        }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+    }
+}
+
+// Use the editing engine only. The waypoint flow owns its draft, navigation and result.
+private struct WaypointEditor: UIViewControllerRepresentable {
+    let crop: Bool
+    let model: SecondCameraImageEditorModel
+    let onDismiss: () -> Void
+    let onChatResult: (SecondCameraImageEditorViewController.ChatResult) -> Void
+
+    func makeUIViewController(context: Context) -> SecondCameraImageEditorViewController {
+        let editor = SecondCameraImageEditorViewController(model: model, secondCameraStickerSheetDelegate: nil)
+        editor.startCroppingOnViewAppear = crop
+        editor.onChatResult = onChatResult
+        editor.secondCameraFullScreenCoverDismissHandler = onDismiss
+        return editor
+    }
+
+    func updateUIViewController(_ editor: SecondCameraImageEditorViewController, context: Context) {}
 }

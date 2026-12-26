@@ -1,4 +1,6 @@
 """One atomic commit of a client-prepared revision and its ready attachments."""
+from collections import Counter
+
 from django.db import transaction
 from rest_framework import serializers
 
@@ -6,6 +8,9 @@ from common.exceptions import APIError
 
 from . import activity_services as activity
 from .activity_serializers import ActivityShellRequest, SnapshotWaypoint, RevisionRequest, revision_field
+
+
+MAX_WAYPOINT_PHOTOS = 9
 
 
 class SnapshotAttachment(serializers.Serializer):
@@ -67,6 +72,15 @@ def _expand_objects(manifest, base):
                 item["object_revision"] += 1
             objects.append(item)
         manifest[kind + "s"] = objects
+    # Count the complete revision, including attachments inherited from the base.
+    # Older oversized groups may be retained or reduced without blocking unrelated edits.
+    def counts(items):
+        return Counter(a["waypoint_id"] for a in items if a["role"] == "waypoint_photo")
+
+    previous_counts = counts(base.get("attachments", []))
+    for marker, count in counts(manifest["attachments"]).items():
+        if count > max(MAX_WAYPOINT_PHOTOS, previous_counts[marker]):
+            raise APIError("WAYPOINT_PHOTO_LIMIT", status_code=422)
     activity._validate_review(manifest["revision"].get("review"), manifest["attachments"])
     ids = set(manifest["revision"]["waypoint_ids"])
     if any(a.get("waypoint_id") and a["waypoint_id"] not in ids for a in manifest["attachments"]):

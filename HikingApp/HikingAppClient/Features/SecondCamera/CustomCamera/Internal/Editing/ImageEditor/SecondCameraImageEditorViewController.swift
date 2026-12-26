@@ -214,6 +214,7 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
 
     // Text UI
     var textUIInitialized = false
+    var startCroppingOnViewAppear = false
     var startEditingTextOnViewAppear = false
     var discardTextEditsOnEditingEnd = false
     var secondCameraCurrentTextItem: (textItem: SecondCameraImageEditorTextItem, isNewItem: Bool)?
@@ -311,6 +312,11 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
 
         transitionSecondCameraEditorUI(toState: .final, animated: true) { finished in
             guard finished else { return }
+            if self.startCroppingOnViewAppear {
+                self.startCroppingOnViewAppear = false
+                self.openChatCropEditor()
+                return
+            }
             if self.startEditingTextOnViewAppear, self.canBeginSecondCameraTextEditingOnViewAppear {
                 self.beginSecondCameraTextEditing()
             }
