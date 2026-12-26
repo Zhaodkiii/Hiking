@@ -327,7 +327,7 @@ class PositionSocketTests(Base, TransactionTestCase):
                 "seq": "1",
                 "sampled_at": now().isoformat(),
                 "boundary_revision": 1,
-                "area_key": "a:44001:12001",
+                "point": {"lon": 110.003456, "lat": 30.004321},
                 "accuracy_band": "good",
             },
             "put",

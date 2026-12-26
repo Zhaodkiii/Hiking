@@ -90,6 +90,8 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     var activitySyncDidChange: (() -> Void)?
     var livePhotoDidSave: (() -> Void)?
     private var header: HikingTrackHeader?
+    var liveRecordID: String? { header?.id }
+    let broadcast = HikingBroadcast()
     #if DEBUG
     @Published private(set) var debugRecord: HikingSavedRecord?
     var debugTargetID: String? { phase == .recording ? (debugRecord?.id ?? header?.id) : nil }
@@ -162,7 +164,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     private var motionSampler: HikingMotionSampler?
     private var filter = HikingFixFilter()
     private var failedBatch: (HikingTrackHeader, HikingFixFilter, HikingFixFilter.Batch)?
-    private var pointCount = 0
+    private(set) var pointCount = 0
     @Published var recordsDiagnostics = false
     private var journal: HikingFixJournal?
     @Published private(set) var capacityNotice: String?
@@ -448,6 +450,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func clearSession(finished: Bool = true) {
+        broadcast.stop()
         #if DEBUG
         debugRecord = nil
         #endif
@@ -719,6 +722,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let store, let header, canResume, canShowActiveActivity else { throw HikingWaypointError.inactive }
         let point = try store.addWaypoint(to: header.id, title: title, note: note, symbol: symbol, location: location, photo: photo, photoDigest: photoDigest, capture: capture, distance: distanceAtCapture ?? distanceMeters, markup: markup, additionalPhotos: additionalPhotos)
         waypoints.append(point)
+        broadcast.wake()
         if photo != nil { livePhotoDidSave?() }
     }
 
@@ -726,6 +730,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         guard let store, let header, canResume, canShowActiveActivity,
               let index = waypoints.firstIndex(where: { $0.id == id }) else { throw HikingWaypointError.inactive }
         try store.changeWaypoint(hike: header.id, id: id, edits: edits)
+        broadcast.wake()
         if let edits {
             waypoints[index].title = edits.title
             waypoints[index].note = edits.note
@@ -762,6 +767,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     func bindActivityOwner(_ owner: Int64?) {
         guard let store else { records = []; return }
         if store.cloudVisibilityOwner != owner {
+            broadcast.stop()
             pending = nil
             if phase == .recording { pause() }
             records = []

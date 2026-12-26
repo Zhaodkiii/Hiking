@@ -17,6 +17,7 @@ struct LivePerson: Identifiable {
 
 final class LivePersonPin: NSObject, MKAnnotation {
     let id: String
+    var showsHiker = false
     @objc dynamic var coordinate: CLLocationCoordinate2D
     init(_ person: LivePerson) {
         id = person.id
@@ -30,11 +31,23 @@ final class LiveAvatarView: MKAnnotationView {
     private var request: Task<Void, Never>?
     private var boundID: String?
     private var revision: String?
+    private var portrait: UIImage?
+    // KayKit Adventurers, Rogue by Kay Lousberg (CC0), adapted and rendered in Blender.
+    private static let hiker = UIImage(named: "LiveHiker")
+
+    func refreshAppearance() {
+        let active = (annotation as? LivePersonPin)?.showsHiker == true && Self.hiker != nil
+        clusteringIdentifier = active ? nil : "im.live.people"
+        zPriority = active ? .max : .defaultUnselected
+        image = active ? Self.hiker : portrait
+        centerOffset = CGPoint(x: 0, y: active ? -30 : -26)
+    }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         request?.cancel()
         request = nil
+        portrait = nil
         image = nil
         boundID = nil
         revision = nil
@@ -43,7 +56,6 @@ final class LiveAvatarView: MKAnnotationView {
     }
 
     func bind(_ person: LivePerson, now: Date, load: @escaping Loader) {
-        clusteringIdentifier = "im.live.people"
         displayPriority = .required
         collisionMode = .rectangle
         canShowCallout = false
@@ -55,15 +67,16 @@ final class LiveAvatarView: MKAnnotationView {
         request?.cancel()
         boundID = person.id
         revision = person.avatarRevision
-        image = Self.frameImage(nil, person: person)
-        centerOffset = CGPoint(x: 0, y: -26)
+        portrait = Self.frameImage(nil, person: person)
+        refreshAppearance()
         request = Task { [weak self] in
             let avatar = await load(person)
             guard !Task.isCancelled, let self,
                   self.boundID == person.id, self.revision == person.avatarRevision,
                   (self.annotation as? LivePersonPin)?.id == person.id else { return }
             if avatar == nil && person.author.avatarUrl != nil { self.revision = nil }
-            self.image = Self.frameImage(avatar, person: person)
+            self.portrait = Self.frameImage(avatar, person: person)
+            self.refreshAppearance()
         }
     }
 
@@ -100,14 +113,20 @@ final class LiveAvatarView: MKAnnotationView {
 
 @MainActor
 final class LiveAvatarLayer: ObservableObject {
+    let hike = LiveHikeInspector()
     private var pins: [String: LivePersonPin] = [:]
     private var people: [String: LivePerson] = [:]
     private let load: LiveAvatarView.Loader
-    @Published private(set) var selection: [LivePerson] = []
+    @Published private(set) var selection: [LivePerson] = [] {
+        didSet {
+            if selection.isEmpty && !oldValue.isEmpty { hike.selectAvatar(nil); hike.clear() }
+        }
+    }
     init(load: @escaping LiveAvatarView.Loader) { self.load = load }
 
     // 传完整可见快照，不能把单个增量事件当全量。倒序事件由上游先排除。
-    func apply(_ snapshot: [LivePerson], on map: MKMapView, now: Date) {
+    func apply(_ snapshot: [LivePerson], on map: MKMapView, now: Date, inspector: LiveHikeInspector? = nil) {
+        let detail = inspector ?? hike
         people = Dictionary(snapshot.filter {
             $0.expiresAt > now
         }.map { ($0.id, $0) }, uniquingKeysWith: { $0.sampledAt >= $1.sampledAt ? $0 : $1 })
@@ -134,11 +153,20 @@ final class LiveAvatarLayer: ObservableObject {
                 (map.view(for: pin) as? LiveAvatarView)?.bind(person, now: now, load: load)
             } else {
                 let pin = LivePersonPin(person)
+                pin.showsHiker = detail.avatarID == person.id
                 pins[person.id] = pin
                 added.append(pin)
             }
         }
         if !added.isEmpty { map.addAnnotations(added) }
+        if let id = detail.avatarID { detail.updateLocation(pins[id]?.coordinate) }
+    }
+
+    func detach(from map: MKMapView) {
+        guard hike.map === map else { return }
+        map.removeAnnotations(Array(pins.values))
+        pins.removeAll()
+        hike.detach(from: map)
     }
 
     private func members(_ cluster: MKClusterAnnotation) -> [LivePersonPin]? {
@@ -198,7 +226,7 @@ struct LivePeopleSheet: View {
                 HStack {
                     ChatPortrait(name: person.name, url: person.author.avatarUrl)
                     if person.isMine {
-                        Label("我 · 正在共享大致位置", systemImage: "location.fill").foregroundStyle(.green)
+                        Label("我 · 正在共享精确位置", systemImage: "location.fill").foregroundStyle(.green)
                     } else {
                         Button { openProfile(person) } label: {
                             VStack(alignment: .leading, spacing: 4) {

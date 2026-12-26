@@ -634,7 +634,7 @@ nonisolated struct ChatAvatarUpdateBody: Codable, Hashable, Sendable {
     var generation: Int
     var seq: String
     var sampledAt: String
-    var areaKey: String
+    var point: ChatPoint
     var boundaryRevision: Int
     var accuracyBand: String
 }

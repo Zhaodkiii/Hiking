@@ -33,7 +33,7 @@ def _check_key(upload):
         raise APIError("FILE_NOT_FOUND", status_code=404)
 
 
-def sign_get(upload, *, preview_thumbnail=False):
+def sign_get(upload, *, preview_thumbnail=False, ttl=SIGNED_URL_SECONDS):
     options = {}
     if preview_thumbnail and (not isinstance(upload, HikingUploadSession)
                               or upload.purpose != HikingUploadSession.Purpose.PHOTO):
@@ -52,5 +52,5 @@ def sign_get(upload, *, preview_thumbnail=False):
         if preview_thumbnail:
             options["params"].update(render_params(450, 78))
     return bucket_for_upload(upload.bucket).sign_url(
-        "GET", upload.final_key, SIGNED_URL_SECONDS, slash_safe=True, **options,
+        "GET", upload.final_key, ttl, slash_safe=True, **options,
     )

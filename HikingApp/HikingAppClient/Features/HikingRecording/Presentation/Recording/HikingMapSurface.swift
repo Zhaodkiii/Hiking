@@ -136,6 +136,7 @@ struct HikingMapSurface: View {
     var nearbyTeams: [NearbyTeam] = []
     var onNearby: (([NearbyTeam]) -> Void)?
     var livePeople: [LivePerson] = []
+    var inspector: LiveHikeInspector?
     var onLive: (([LivePerson]) -> Void)? = nil
     var overviewID = 0
     var nextMarker: HikingReferenceMarker? = nil
@@ -209,7 +210,7 @@ struct HikingMapSurface: View {
                      onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
                      highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
                      heading: heading,
-                     focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, onLive: onLive, overviewID: overviewID,
+                     focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, inspector: inspector, onLive: onLive, overviewID: overviewID,
                      nextMarker: nextMarker, previewID: previewID)
             .id(showOffline ? offlineTiles?.version : nil)
             .ignoresSafeArea()
@@ -638,6 +639,7 @@ private struct TrailMapView: UIViewRepresentable {
     let nearbyTeams: [NearbyTeam]
     let onNearby: (([NearbyTeam]) -> Void)?
     let livePeople: [LivePerson]
+    let inspector: LiveHikeInspector?
     let onLive: (([LivePerson]) -> Void)?
     let overviewID: Int
     let nextMarker: HikingReferenceMarker?
@@ -715,6 +717,9 @@ private struct TrailMapView: UIViewRepresentable {
         state.onDiscoveryCenter = onDiscoveryCenter
         state.reportDiscoveryCenter(map)
         state.updateTeams(nearbyTeams, on: map, select: onNearby)
+        state.inspector = inspector
+        inspector?.map = map
+        inspector?.offline = state.useWGS84
         state.updateLive(livePeople, on: map, select: onLive)
         state.showMarker(nextMarker, on: map)
         state.waypointLayer.onSelect = onWaypointSelect
@@ -744,6 +749,7 @@ private struct TrailMapView: UIViewRepresentable {
 
     static func dismantleUIView(_ host: RecordingMapHost, coordinator: Coordinator) {
         let map = host.map
+        coordinator.inspector?.detach(from: map)
         coordinator.cancelFit()
         coordinator.resumeFollow?.cancel()
         map.delegate = nil
@@ -771,6 +777,7 @@ private struct TrailMapView: UIViewRepresentable {
         private var searchPin: MKPointAnnotation?
         let waypointLayer = HikingMapWaypoints()
         var waypointClusterPresented: Bool?
+        weak var inspector: LiveHikeInspector?
         private let liveLayer = LiveAvatarLayer { await AvatarImages.load($0.author.avatarUrl) }
         private var onLive: (([LivePerson]) -> Void)?
         private var liveSource: [LivePerson] = []
@@ -843,7 +850,7 @@ private struct TrailMapView: UIViewRepresentable {
                            avatarRevision: p.avatarRevision, sampledAt: p.sampledAt, expiresAt: p.expiresAt,
                            isMine: p.isMine, outing: p.outing)
             }
-            liveLayer.apply(pins, on: map, now: Date())
+            liveLayer.apply(pins, on: map, now: Date(), inspector: inspector)
         }
 
         func showMarker(_ marker: HikingReferenceMarker?, on map: MKMapView) {
@@ -1180,12 +1187,18 @@ private struct TrailMapView: UIViewRepresentable {
             if mapView.subviews.contains(where: { view in
                 view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
             }) {
+                inspector?.panned()
                 settledFit?.cancel()
                 resumeFollow?.cancel()
             }
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            if let pin = view.annotation as? LiveHikePin {
+                mapView.deselectAnnotation(pin, animated: false)
+                inspector?.selected = pin.markerID
+                return
+            }
             if let pin = view.annotation as? NearbyTeamPin {
                 mapView.deselectAnnotation(pin, animated: false)
                 let current = pin.teams.filter { $0.valid(at: Date()) }
@@ -1208,6 +1221,7 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let pin = annotation as? LiveHikePin { return LiveHikeInspector.view(pin, on: map) }
             if annotation is HikingWaypointHighlight {
                 let marker = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-highlight") as? MKMarkerAnnotationView
                     ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "waypoint-highlight")
@@ -1277,6 +1291,7 @@ private struct TrailMapView: UIViewRepresentable {
             return nil
         }
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let renderer = inspector?.renderer(overlay) { return renderer }
             if let raster = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: raster) }
             if let circle = overlay as? MKCircle {
                 let renderer = MKCircleRenderer(circle: circle)

@@ -7,7 +7,6 @@ extension EnvironmentValues {
 
 struct HikingLiveMapCanvas: View {
     @Environment(\.openOutingChat) private var openChat
-    @State private var pendingChat: (ChatRoom, OutingPerson)?
     @ObservedObject var layer: LiveAvatarLayer
     let people: [LivePerson]
     let destination: HikingDestination?
@@ -19,7 +18,6 @@ struct HikingLiveMapCanvas: View {
     @Binding var routeMode: Bool
     @Binding var showPeople: Bool
     @Binding var showDanmaku: Bool
-    let onMention: (String) -> Void
     let onProfile: (ChatAuthor) -> Void
     var live = true
     var sharing: ChatPublicShare?
@@ -32,8 +30,6 @@ struct HikingLiveMapCanvas: View {
     @State private var locating = false
     @State private var location: CLLocation?
     @State private var locationError = false
-    @State private var pendingProfile: ChatAuthor?
-    @State private var pendingMention: String?
     @State private var recenter = 0
     @Environment(ChatRuntime.self) private var runtime
     @State private var details: [LiveRouteDetail] = []
@@ -84,22 +80,9 @@ struct HikingLiveMapCanvas: View {
             }
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }
-            .sheet(isPresented: Binding(get: { !layer.selection.isEmpty }, set: { if !$0 { layer.dismiss() } }),
-                   onDismiss: {
-                if let pendingChat { openChat?(pendingChat.0, pendingChat.1) }
-                pendingChat = nil
-                if let pendingProfile { onProfile(pendingProfile) }
-                if let pendingMention { onMention(pendingMention) }
-                pendingMention = nil
-                pendingProfile = nil
-            }) {
-                HikingLivePeoplePanel(layer: layer, profile: { person in
-                    pendingProfile = person.author
-                    layer.dismiss()
-                }, mention: { person in
-                    pendingMention = person.name
-                    layer.dismiss()
-                }, onDirect: { pendingChat = ($0, $1) })
+            .overlay(alignment: .bottom) {
+                HikingLivePeoplePanel(layer: layer, profile: { onProfile($0.author) },
+                                      onDirect: { openChat?($0, $1) })
             }
             .task(id: locating) {
                 guard locating else { return }

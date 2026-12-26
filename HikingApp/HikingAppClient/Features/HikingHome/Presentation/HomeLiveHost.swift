@@ -11,6 +11,7 @@ struct HomeLiveHost: ViewModifier {
     @Binding var connection: String?
     let reconnect: Int
     let showPeople: Bool
+    let viewingDetail: () -> Bool
     let exit: () -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
@@ -47,8 +48,13 @@ struct HomeLiveHost: ViewModifier {
             .onChange(of: live.room?.revision) { live.sharing.stop() }
             .onChange(of: runtime.destinationAPI.accountID) { live.leave() }
             .onDisappear {
-                if live.privateRoom != nil || live.member != nil { live.suspend() }
-                else if !live.showingChat && !live.session.viewingImage { live.leave() }
+                // A child push cancels the monitor task, but does not end this room.
+                guard !live.mapCovered, !viewingDetail() else { return }
+                if live.privateRoom != nil {
+                    live.suspend()
+                } else {
+                    live.leave()
+                }
             }
             .task(id: "\(place?.id ?? "")-\(runtime.destinationAPI.accountID ?? 0)-\(reconnect)-\(phase == .background)") {
                 guard phase != .background, let place, runtime.destinationAPI.accountID != nil,
@@ -57,6 +63,11 @@ struct HomeLiveHost: ViewModifier {
                 do {
                     if runtime.disabled { await runtime.retryService() }
                     try Task.checkCancellation()
+                    if let saved = live.lastPlace, live.roomID == saved.id,
+                       saved.destinationId.caseInsensitiveCompare(place.id) == .orderedSame {
+                        try await runtime.open(roomID: saved.id)
+                        return
+                    }
                     let page = try await runtime.destinationAPI.discoverRooms(["destination_id": place.id])
                     try Task.checkCancellation()
                     guard let room = page.items.first(where: {

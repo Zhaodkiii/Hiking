@@ -52,6 +52,8 @@ class Uploads(PrivateJSONView):
         serializer = UploadRequest(data=request.data)
         serializer.is_valid(raise_exception=True)
         upload, created = open_upload(request.user, **serializer.validated_data)
+        from .live import archive_track
+        upload = archive_track(upload)
         payload = _upload_data(upload, issue_put=True)
         payload["is_new"] = created
         return success_response(payload, status_code=201 if created else 200)

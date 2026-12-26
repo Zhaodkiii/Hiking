@@ -95,7 +95,7 @@ struct HikingOSSBackend: HikingOSSFileAPI {
         }
     }
 
-    private struct Empty: Encodable {}
+    private struct Empty: Codable {}
     private struct Files<File: Decodable>: Decodable { let files: [File] }
     private struct SyncErrorFields: Decodable {
         let data: Details?
@@ -172,5 +172,19 @@ extension HikingOSSBackend: HikingActivityWriteAPI, HikingCloudRestoreAPI {
         let baseRevision: Int
 
         enum CodingKeys: String, CodingKey { case baseRevision = "base_revision" }
+    }
+}
+
+extension HikingOSSBackend {
+    func liveGet<T: Decodable>(_ session: UUID, suffix: String = "") async throws -> T {
+        try await send("live/\(session.uuidString.lowercased())/\(suffix)", method: "GET", body: Optional<Empty>.none)
+    }
+
+    func livePost<T: Decodable>(_ activity: UUID, body: LiveUpdate) async throws -> T {
+        try await send(activityPath(activity) + "live/", method: "POST", body: body)
+    }
+
+    func endLive(_ activity: UUID) async throws {
+        let _: Empty = try await send(activityPath(activity) + "live/", method: "DELETE", body: Optional<Empty>.none)
     }
 }

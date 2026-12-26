@@ -490,7 +490,7 @@ private func cloudDate(_ value: String?) -> Date? {
         ?? (try? Date.ISO8601FormatStyle().parse(value))
 }
 
-nonisolated private struct HikingRestoredTrack: Decodable, Sendable {
+nonisolated struct HikingRestoredTrack: Decodable, Sendable {
     let schemaVersion: Int
     let activityID: UUID
     let coordinateSystem: String?

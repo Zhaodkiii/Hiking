@@ -11719,8 +11719,8 @@
             "type": "string",
             "format": "date-time"
           },
-          "area_key": {
-            "type": "string"
+          "point": {
+            "$ref": "#/components/schemas/Point"
           },
           "boundary_revision": {
             "type": "integer",
@@ -11735,7 +11735,7 @@
           "generation",
           "seq",
           "sampled_at",
-          "area_key",
+          "point",
           "boundary_revision",
           "accuracy_band"
         ]

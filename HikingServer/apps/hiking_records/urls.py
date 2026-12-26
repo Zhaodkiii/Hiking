@@ -1,8 +1,11 @@
 from django.urls import path
 
-from . import activity_views, views
+from . import activity_views, live, views
 
 urlpatterns = [
+    path("live/<uuid:session_id>/", live.LiveView.as_view()),
+    path("live/<uuid:session_id>/photos/<uuid:file_id>/", live.LivePhoto.as_view()),
+    path("activities/<uuid:activity_id>/live/", live.LiveWrite.as_view()),
     path(
         "activities/<uuid:activity_id>/snapshots/<uuid:snapshot_id>/",
         activity_views.Snapshots.as_view(), name="hiking-snapshot",

@@ -4,7 +4,7 @@ import re
 import time
 from collections import Counter
 from datetime import timedelta
-from math import ceil
+from math import ceil, floor
 from uuid import uuid4
 
 from django.conf import settings
@@ -14,6 +14,8 @@ from django.core.cache import caches
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_naive, now
+
+from shapely.geometry import Point, shape
 
 from hiking_routes.geometry import distance
 
@@ -291,6 +293,46 @@ def _check(room, kind, user, body):
             fail("RESTRICTED", 403)
 
 
+def _visible_authors(room, user, kind, points):
+    if kind == "team":
+        from hiking_plans.outings import excluded
+        hidden = excluded(user)
+    else:
+        hidden = blocked_ids(user)
+    if kind == "avatar":
+        hidden = set(hidden) | set(
+            Restriction.objects.filter(kind="avatar", revoked_at=None, ends_at__gt=now(),
+                                       user_id__in=[p["uid"] for p in points]).values_list(
+                "user_id", flat=True
+            )
+        )
+        hidden.add(user.pk)
+    authors = {
+        a.user_id: a
+        for a in Author.objects.filter(
+            room=room, disabled_at=None, user__is_active=True, user_id__in=[p["uid"] for p in points]
+        ).select_related("user")
+    }
+    return hidden, authors
+
+
+def live_avatar_owner(user, sid, *, publishing=False):
+    """Use the same lease and visibility rules without generating portraits or outing cards."""
+    lease = CACHE.get("im:lease:" + sid)
+    if not settings.IM_ENABLED or not lease or lease["kind"] != "avatar":
+        return None
+    room = get_room(user, lease["room"])
+    _check(room, "avatar", user, None)
+    points = list(_live(room, "avatar", [sid]))
+    if not points or points[0]["uid"] != lease["uid"]:
+        return None
+    uid = lease["uid"]
+    if publishing:
+        return uid if user.pk == uid else None
+    hidden, authors = _visible_authors(room, user, "avatar", points)
+    return uid if uid in authors and uid not in hidden else None
+
+
 def _snapshot(room, user, kind, ids=None):
     points = list(_live(room, kind, ids))
     version = (
@@ -302,24 +344,7 @@ def _snapshot(room, user, kind, ids=None):
     # permission checks run before projection, including for empty snapshots.
     if not points:
         return dict(items=[], server_time=now(), **version)
-    if kind == "team":
-        from hiking_plans.outings import excluded
-        hidden = excluded(user)
-    else:
-        hidden = blocked_ids(user)
-    if kind == "avatar":
-        hidden = set(hidden) | set(
-            Restriction.objects.filter(kind="avatar", revoked_at=None, ends_at__gt=now()).values_list(
-                "user_id", flat=True
-            )
-        )
-        hidden.add(user.pk)
-    authors = {
-        a.user_id: a
-        for a in Author.objects.filter(
-            room=room, disabled_at=None, user__is_active=True, user_id__in=[p["uid"] for p in points]
-        ).select_related("user")
-    }
+    hidden, authors = _visible_authors(room, user, kind, points)
     portraits = avatar_page(a.user for uid, a in authors.items() if uid not in hidden)
     invitations = {}
     if kind == "avatar" and room.destination_id and (peers := set(authors) - hidden):
@@ -545,10 +570,23 @@ def handle(op, request, body, **kwargs):
         )
     else:
         boundary = _boundary(room, body["boundary_revision"])
+        if kind == "avatar":
+            if body["accuracy_band"] not in ("good", "fine", "0-50", "50-100", "medium"):
+                fail("LOW_ACCURACY", 422)
+            center = body["point"]
+            lon, lat = center["lon"], center["lat"]
+            if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+                fail("INVALID_POINT", 422)
+            if not shape(boundary.geometry).covers(Point(lon, lat)):
+                fail("OUTSIDE_BOUNDARY", 422)
+            key = f"a:{floor(lon * 400)}:{floor(lat * 400)}"
+        else:
+            center = _cell(boundary, body, False)
+            key = body["area_key"]
         point.update(
             version=boundary.pk,
-            center=_cell(boundary, body, kind == "avatar"),
-            area_key=body["area_key"],
+            center=center,
+            area_key=key,
             label=room.destination.name + "附近",
         )
     if kind != "anonymous":

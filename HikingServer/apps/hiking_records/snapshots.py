@@ -108,6 +108,8 @@ def commit(owner, activity_id, snapshot_id, validated):
     manifest = activity._normalized(validated)
     _expand_objects(manifest, head.manifest if head else {})
     revision = activity.finalize_snapshot(state, source, payload, manifest["waypoints"], manifest["attachments"])
+    if source.live_summary:
+        type(source).objects.filter(pk=source.pk).update(live_session=None, live_summary={})
     data = {**activity._revision_response(revision), "track_file_id": revision.manifest.get("track_file_id")}
     activity._receipt(owner, "activity.snapshot", key, digest, data)
     return data, True

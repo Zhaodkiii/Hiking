@@ -7,10 +7,11 @@ struct HikingGuestLiveMap: View {
     @StateObject private var layer = LiveAvatarLayer(load: { _ in nil })
     @State private var people = false
     @State private var comments = false
+    @State private var detail: HikingPublishedRoute?
 
     var body: some View {
         HikingLiveDestination(layer: layer, destination: destination, routes: routes, selectRoute: selectRoute,
-                              showPeople: $people, showDanmaku: $comments)
+                              showPeople: $people, showDanmaku: $comments, detail: $detail)
             .navigationTitle(destination?.name ?? routes.first?.title ?? "现场地图")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -18,7 +19,7 @@ struct HikingGuestLiveMap: View {
 }
 
 struct HikingLiveDestination: View {
-    let layer: LiveAvatarLayer
+    @ObservedObject var layer: LiveAvatarLayer
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
@@ -32,7 +33,6 @@ struct HikingLiveDestination: View {
     var composing = false
     var comments: AnyView?
     var chatBar: AnyView?
-    var onMention: (String) -> Void = { _ in }
     var onProfile: (ChatAuthor) -> Void = { _ in }
     var sharing: ChatPublicShare?
     @Environment(ChatRuntime.self) private var runtime
@@ -40,7 +40,7 @@ struct HikingLiveDestination: View {
     @State private var didSelectInitialRoute = false
     @State private var selectedRouteMode: Bool?
     private var routeMode: Bool { selectedRouteMode ?? (chatBar == nil || initialRouteID != nil) }
-    @State private var detail: HikingPublishedRoute?
+    @Binding var detail: HikingPublishedRoute?
     @State private var loaded: [HikingPublishedRoute]?
     @State private var failed = false
     @State private var retry = 0
@@ -52,7 +52,7 @@ struct HikingLiveDestination: View {
                             areas: areas, places: places, now: now, selectedID: $selectedID,
                             routeMode: Binding(get: { routeMode }, set: { selectedRouteMode = $0 }),
                             showPeople: $showPeople, showDanmaku: $showDanmaku,
-                            onMention: onMention, onProfile: onProfile, live: chatBar != nil,
+                            onProfile: onProfile, live: chatBar != nil,
                             sharing: composing ? nil : sharing)
             .simultaneousGesture(TapGesture().onEnded {
                 if composing {
@@ -78,6 +78,7 @@ struct HikingLiveDestination: View {
                     }
                     chatBar?.liveComposerVisibility(hidden: routeMode)
                 }.padding(.bottom, composing ? 0 : 8)
+                .liveComposerVisibility(hidden: !layer.selection.isEmpty)
             }
             .navigationDestination(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
                 if let detail {

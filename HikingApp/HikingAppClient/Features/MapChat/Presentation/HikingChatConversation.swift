@@ -37,8 +37,7 @@ struct HikingChatConversation: View {
     }
 }
 
-/// Keep the socket and the public location lease alive across a native push/pop
-/// between these two pages. An unrelated destination must release both.
+/// The room owns the socket and location lease across its map, chat and detail pages.
 @MainActor @Observable final class ConversationSession {
     var draftReply: ChatMessage?
     var focusMessage: ChatMessage?
@@ -52,12 +51,12 @@ struct HikingChatConversation: View {
 
     func disappear(_ page: UUID, runtime: ChatRuntime, roomID: String, covered: Bool = false) {
         visiblePages.remove(page)
-        guard !managedByRecording, !viewingImage, visiblePages.isEmpty else { return }
+        guard !managedByRecording, !covered, !viewingImage, visiblePages.isEmpty else { return }
         Task { @MainActor in
             await Task.yield()
             guard visiblePages.isEmpty else { return }
             sharing.stop()
-            if !covered && runtime.activeRoom?.id == roomID { runtime.close() }
+            if runtime.activeRoom?.id == roomID { runtime.close() }
         }
     }
 }
@@ -85,6 +84,10 @@ struct ConversationPage: View {
     @State private var loading = true
     @State private var failure: String?
     @State private var member: ChatAuthor?
+    @State private var routeDetail: HikingPublishedRoute?
+    private var covered: Bool {
+        member != nil || details != nil || routeDetail != nil || (!pushed && showingOtherPage)
+    }
     @State private var report: ChatMessage?
     @State private var confirmDiscard = false
     @State private var pendingSwitch: ChatRoom?
@@ -187,7 +190,7 @@ struct ConversationPage: View {
         .onDisappear {
             visible = false
             if NoticeHub.shared.visibleRoom == roomID { NoticeHub.shared.visibleRoom = nil }
-            session.disappear(pageID, runtime: runtime, roomID: roomID, covered: member != nil || details != nil)
+            session.disappear(pageID, runtime: runtime, roomID: roomID, covered: covered)
         }
         .onChange(of: NoticeHub.shared.focus) { _, link in
             // The focus task can already have presented this exact historical anchor.
@@ -241,7 +244,8 @@ struct ConversationPage: View {
                                                                open: switchPage, session: session,
                                                                inspect: { member = $0 })),
                               chatBar: AnyView(mapBar(room)), composing: composing,
-                              showingChat: session.viewingImage || (!pushed && showingOtherPage), showDanmaku: $showDanmaku)
+                              showingChat: session.viewingImage || covered, showDanmaku: $showDanmaku,
+                              routeDetail: $routeDetail)
                     .environment(\.openOutingChat, { target, person in
                         directTarget = person
                         openDirect(target)

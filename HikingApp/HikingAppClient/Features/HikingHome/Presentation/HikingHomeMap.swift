@@ -116,7 +116,9 @@ struct HikingHomeMap: View {
             }
             .overlay(alignment: .bottom) {
                 if let place {
-                    bottom(place).transition(.move(edge: .bottom).combined(with: .opacity))
+                    bottom(place)
+                        .liveComposerVisibility(hidden: !avatars.selection.isEmpty)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if selection == nil && search == nil {
                     HStack {
                         Spacer()
@@ -177,7 +179,14 @@ struct HikingHomeMap: View {
             }
             .modifier(HomeLiveHost(live: live, place: place, routes: items, selectRoute: selectRoute,
                                    directTarget: $directTarget, connection: $connection,
-                                   reconnect: reconnect, showPeople: showPeople, exit: exit))
+                                   reconnect: reconnect, showPeople: showPeople,
+                                   viewingDetail: { placeDetail || routeDetail != nil }, exit: exit))
+            .onChange(of: place?.id) { old, new in
+                guard let old, old != new else { return }
+                avatars.dismiss()
+                if live.lastPlace?.destinationId.caseInsensitiveCompare(old) == .orderedSame { live.leave() }
+            }
+            .onChange(of: runtime.destinationAPI.accountID) { avatars.dismiss() }
             .onChange(of: shouldEnterLive) { _, ready in
                 guard ready, placeMode == .preview else { return }
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
@@ -213,7 +222,7 @@ struct HikingHomeMap: View {
                             now: live.locationTime, selectedID: mapRouteID,
                             routeMode: Binding(get: { routeMode }, set: { placeMode = $0 ? .routes : .live }),
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
-                            onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
+                            onProfile: { live.member = $0 },
                             live: live.room != nil, home: browse)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
@@ -380,9 +389,9 @@ struct HikingHomeMap: View {
             Form {
                 Picker("共享时间", selection: $shareMinutes) {
                     Text("不共享").tag(0)
-                    ForEach([15,30,60], id: \.self) { Text("共享大致位置 · \($0) 分钟").tag($0) }
+                    ForEach([15,30,60], id: \.self) { Text("共享精确位置 · \($0) 分钟").tag($0) }
                 }.pickerStyle(.inline)
-                Text("仅在地点范围内共享约 200–300 米的片区，场外成员也可见。退出现场或进入后台会停止共享。")
+                Text("仅在地点范围内共享精确位置，场外成员也可见。查看详情时继续共享，退出现场或进入后台会停止共享。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle("共享我的位置").navigationBarTitleDisplayMode(.inline)

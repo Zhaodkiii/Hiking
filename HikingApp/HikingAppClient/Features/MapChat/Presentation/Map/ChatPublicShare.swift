@@ -139,7 +139,7 @@ final class ChatPublicShare {
                 guard ChatMapGeometry.identity(fix, geometry: shape) == "onsite" else { throw ChatMapError.outside }
                 seq += 1
                 let input = ChatAvatarUpdateBody(generation: session.generation, seq: String(seq),
-                    sampledAt: fix.timestamp.ISO8601Format(), areaKey: ChatMapGeometry.cell(fix.coordinate, anonymous: false),
+                    sampledAt: fix.timestamp.ISO8601Format(), point: .init(lon: fix.coordinate.longitude, lat: fix.coordinate.latitude),
                     boundaryRevision: version, accuracyBand: fix.horizontalAccuracy <= 50 ? "good" : "medium")
                 let result: ChatAccepted = try await api.put(endpoint, body: input)
                 guard request == token, !Task.isCancelled, runtime.activeRoom?.id == room.id else { return }
@@ -147,10 +147,7 @@ final class ChatPublicShare {
                 end = try ChatWire.date(result.leaseUntil)
                 let author = result.ownAvatar?.author ?? runtime.messages.last(where: { $0.mine })?.author
                     ?? ChatAuthor(id: session.id, name: "我")
-                // Older servers only acknowledge a grid cell. Never render a raw GPS fix as public.
-                let center = result.ownAvatar?.center ?? ChatPoint(
-                    lon: (floor(fix.coordinate.longitude * 400) + 0.5) / 400,
-                    lat: (floor(fix.coordinate.latitude * 400) + 0.5) / 400)
+                let center = result.ownAvatar?.center ?? input.point
                 let expiry = try ChatWire.date(result.expiresAt)
                 confirm(LivePerson(id: session.id, author: author, area: "我的公开位置",
                     coordinate: .init(latitude: center.lat, longitude: center.lon),

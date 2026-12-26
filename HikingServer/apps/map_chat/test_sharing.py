@@ -71,6 +71,11 @@ class SharingTests(TestCase):
     def cell(key="a:44001:12001"):
         return dict(boundary_revision=1, sampled_at=now().isoformat(), area_key=key, accuracy_band="good")
 
+    @staticmethod
+    def exact():
+        return dict(boundary_revision=1, sampled_at=now().isoformat(),
+                    point={"lon": 110.003456, "lat": 30.004321}, accuracy_band="good")
+
     def test_switch_sliding_lease_renews_only_on_valid_sample_and_expires(self):
         body = {"client_session_id": str(uuid4()), "takeover": False, "boundary_revision": 1, "policy_version": 1}
         origin = now().replace(microsecond=0)
@@ -85,13 +90,13 @@ class SharingTests(TestCase):
         for seq, elapsed in enumerate((0, 45, 120), 1):
             instant = origin + timedelta(seconds=elapsed)
             with patch("map_chat.sharing.now", return_value=instant):
-                sample = dict(self.cell(), sampled_at=instant.isoformat(), generation=lease["generation"], seq=str(seq))
+                sample = dict(self.exact(), sampled_at=instant.isoformat(), generation=lease["generation"], seq=str(seq))
                 ack = self.call("put", path, **sample)
                 self.assertEqual(parse_datetime(ack["lease_until"]), instant + timedelta(seconds=90))
                 self.assertEqual(ack["lease_until"], ack["expires_at"])
                 self.assertEqual(self.call("post", self.path, **body)["lease_until"], ack["lease_until"])
         with patch("map_chat.sharing.now", return_value=origin + timedelta(seconds=180)):
-            self.call("put", path, 422, **dict(sample, seq="4", area_key="a:0:0",
+            self.call("put", path, 422, **dict(sample, seq="4", point={"lat": 30.1, "lon": 109.99999},
                                                  sampled_at=(origin + timedelta(seconds=180)).isoformat()))
             self.client.force_authenticate(self.b)
             self.assertEqual(len(self.call("get", self.path)["items"]), 1)
@@ -102,6 +107,11 @@ class SharingTests(TestCase):
                                                  sampled_at=(origin + timedelta(seconds=211)).isoformat()))
         self.assertFalse(Receipt.objects.filter(operation__in=["avatarStart", "avatarUpdate"]).exists())
 
+    @staticmethod
+    def exact():
+        return dict(boundary_revision=1, sampled_at=now().isoformat(),
+                    point={"lon": 110.003456, "lat": 30.004321}, accuracy_band="good")
+
     def test_switch_stop_twice_and_late_put_cannot_revive_or_cancel_new_session(self):
         def start():
             return self.call("post", self.path, client_session_id=str(uuid4()), takeover=False,
@@ -109,13 +119,13 @@ class SharingTests(TestCase):
 
         first = start()
         path = self.path + first["session_id"] + "/"
-        self.call("put", path, **self.cell(), seq="1", generation=first["generation"])
+        self.call("put", path, **self.exact(), seq="1", generation=first["generation"])
         self.assertTrue(self.call("delete", path)["ok"])
         second = start()
-        self.call("put", self.path + second["session_id"] + "/", **self.cell(),
+        self.call("put", self.path + second["session_id"] + "/", **self.exact(),
                   seq="1", generation=second["generation"])
         self.assertTrue(self.call("delete", path)["ok"])
-        self.call("put", path, 404, **self.cell(), seq="2", generation=first["generation"])
+        self.call("put", path, 404, **self.exact(), seq="2", generation=first["generation"])
         self.client.force_authenticate(self.b)
         self.assertEqual([p["session_id"] for p in self.call("get", self.path)["items"]], [second["session_id"]])
 
@@ -123,7 +133,7 @@ class SharingTests(TestCase):
         start = {"client_session_id": str(uuid4()), "takeover": True, "boundary_revision": 1, "policy_version": 1}
         old = self.call("post", self.path, **start)
         old_path = self.path + old["session_id"] + "/"
-        self.call("put", old_path, seq="1", generation=old["generation"], **self.cell())
+        self.call("put", old_path, seq="1", generation=old["generation"], **self.exact())
         dest = Destination.objects.create(name="邻山", region_code="CN", status="published")
         dest.active_boundary = DestinationBoundary.objects.create(
             destination=dest, revision=1, quality="verified", reason="test",
@@ -134,16 +144,16 @@ class SharingTests(TestCase):
         path = self.root + f"rooms/{room.uuid}/avatar-shares/"
         other = self.call("post", path, **dict(start, client_session_id=str(uuid4())))
         target = path + other["session_id"] + "/"
-        self.call("put", target, seq="1", generation=other["generation"], **self.cell())
+        self.call("put", target, seq="1", generation=other["generation"], **self.exact())
         self.call("post", self.path, 409, **start)
         self.call("delete", old_path)
-        self.call("put", old_path, 404, seq="2", generation=old["generation"], **self.cell())
+        self.call("put", old_path, 404, seq="2", generation=old["generation"], **self.exact())
         self.client.force_authenticate(self.b)
         self.assertEqual(self.call("get", self.path)["items"], [])
         self.assertEqual(len(self.call("get", path)["items"]), 1)
         self.client.force_authenticate(self.a)
         with override_settings(IM_AVATARS=False):
-            self.call("put", target, 403, seq="2", generation=other["generation"], **self.cell())
+            self.call("put", target, 403, seq="2", generation=other["generation"], **self.exact())
             self.assertTrue(self.call("delete", target)["ok"])
 
     def test_boundary_revision_cannot_be_changed_inside_a_session(self):
@@ -158,7 +168,7 @@ class SharingTests(TestCase):
         destination.save()
         for revision in (1, 2):
             self.call("put", path, 409, generation=lease["generation"], seq="1",
-                      **dict(self.cell(), boundary_revision=revision))
+                      **dict(self.exact(), boundary_revision=revision))
         self.call("delete", path)
         self.call("post", self.path, 409, **dict(body, boundary_revision=2))
 
@@ -168,7 +178,7 @@ class SharingTests(TestCase):
         sample = end - timedelta(seconds=30)
         with patch("map_chat.sharing.now", return_value=sample):
             result = self.call("put", self.path + lease["session_id"] + "/", seq="1",
-                               generation=lease["generation"], **dict(self.cell(), sampled_at=sample.isoformat()))
+                               generation=lease["generation"], **dict(self.exact(), sampled_at=sample.isoformat()))
             self.assertEqual(result["lease_until"], lease["lease_until"])
             self.assertEqual(result["expires_at"], lease["lease_until"])
 
@@ -176,10 +186,11 @@ class SharingTests(TestCase):
         def publish():
             lease = self.start()
             target = self.path + lease["session_id"] + "/"
-            ack = self.call("put", target, generation=lease["generation"], seq="1", **self.cell())
+            ack = self.call("put", target, generation=lease["generation"], seq="1", **self.exact())
             return target, ack["own_avatar"]
 
         path_a, a = publish()
+        self.assertEqual(a["center"], self.exact()["point"])
         self.assertEqual(self.call("get", self.path)["items"], [])
         self.client.force_authenticate(self.b)
         self.assertEqual(self.call("get", self.path)["items"], [a])
@@ -197,7 +208,7 @@ class SharingTests(TestCase):
         row = Outing.objects.create(destination=self.room.destination, user=self.a, day=today())
         lease = self.start()
         self.call("put", self.path + lease["session_id"] + "/", generation=lease["generation"],
-                  seq="1", **self.cell())
+                  seq="1", **self.exact())
         self.client.force_authenticate(self.b)
         for visible, invites in [(False, True), (True, False), (True, True)]:
             row.visible, row.invites = visible, invites
@@ -214,7 +225,7 @@ class SharingTests(TestCase):
     def test_owner_takeover_and_replay(self):
         lease = self.start()
         target = self.path + lease["session_id"] + "/"
-        update = dict(self.cell(), generation=lease["generation"], seq="1")
+        update = dict(self.exact(), generation=lease["generation"], seq="1")
         self.call("put", target, **update)
         self.call("put", target, 409, **update)
         self.assertFalse(self.call("get", self.path)["items"])
@@ -227,7 +238,7 @@ class SharingTests(TestCase):
         new = self.start(True)
         self.call("delete", target)
         self.call(
-            "put", self.path + new["session_id"] + "/", generation=new["generation"], seq="1", **self.cell()
+            "put", self.path + new["session_id"] + "/", generation=new["generation"], seq="1", **self.exact()
         )
         self.client.force_authenticate(self.b)
         self.assertEqual(len(self.call("get", self.path)["items"]), 1)

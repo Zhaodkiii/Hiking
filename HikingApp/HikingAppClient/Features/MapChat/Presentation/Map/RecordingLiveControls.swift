@@ -4,8 +4,46 @@ struct RecordingLiveShareToggle: View {
     let live: RecordingLiveSession
     @EnvironmentObject private var recording: HikingRecordingSession
 
+    var placeDetails = true
+    @State private var confirming = false
+    @State private var failed = false
+
     var body: some View {
-        HikingLiveSharing(sharing: live.sharing, enabled: recording.phase == .recording && live.room != nil)
+        let broadcast = recording.broadcast
+        if placeDetails {
+            HikingLiveSharing(sharing: live.sharing, enabled: recording.canResume && live.room != nil,
+                              precise: broadcast.isPublic)
+        }
+        Toggle("公开本次徒步", isOn: Binding(get: { broadcast.isPublic }, set: { value in
+            if value { confirming = true }
+            else {
+                do { try broadcast.makePrivate(recording) }
+                catch { broadcast.stop(); live.sharing.stop(); failed = true }
+            }
+        }))
+        .disabled(!recording.canResume)
+        .alert("公开本次徒步？", isPresented: $confirming) {
+            Button("取消", role: .cancel) {}
+            Button("公开") {
+                do {
+                    try broadcast.start(recording)
+                    if placeDetails { live.sharing.start() }
+                } catch { failed = true }
+            }
+        } message: {
+            Text((placeDetails ? "将同时开启位置共享。" : "") + "共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。")
+        }
+        .alert("无法更新公开设置，请检查登录状态和本地存储", isPresented: $failed) { Button("确定") {} }
+        if placeDetails && broadcast.isPublic {
+            Picker("同步间隔", selection: Bindable(broadcast).interval) {
+                Text("30 秒").tag(30)
+                Text("1 分钟").tag(60)
+                Text("2 分钟").tag(120)
+            }
+            Text(broadcast.delayed ? "同步延迟，将自动重试" :
+                 live.sharing.mine == nil ? "位置共享生效后展示轨迹" : "现场可见本次完整轨迹及标记照片")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -42,7 +80,7 @@ struct RecordingMapComments: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let room = live.room, live.commentsEnabled {
+        if let room = live.room, live.commentsEnabled, !live.showingPeople {
             let expanded = live.expandedComments || live.inputOpen
             let suspended = recording.recordingRouteOffCourse(at: .now) || availableHeight < (live.inputOpen ? 64 : 140)
             VStack(alignment: .leading, spacing: 0) {
@@ -150,7 +188,6 @@ struct RecordingLiveChatStatus: View {
             }
             if recording.phase == .recording {
                 Button("暂停", systemImage: "pause.fill") {
-                    sharing?.stop()
                     recording.pause()
                 }.buttonStyle(.bordered).accessibilityIdentifier("recording.live.pause")
             }
@@ -185,28 +222,16 @@ private struct RecordingLiveHost: ViewModifier {
                 Button("退出现场", role: .destructive) { live.discardPhoto(); live.leave() }
                 Button("取消", role: .cancel) {}
             } message: { Text(live.hasUnsentPhoto ? "将放弃未发送的图片并停止位置共享，跟线和记录继续。" : "将停止位置共享，跟线和记录继续") }
-            .sheet(isPresented: $live.showingPeople, onDismiss: {
-                live.selection.dismiss()
-                if let room = live.pendingPrivateRoom {
-                    live.privateRoom = room
-                    live.pendingPrivateRoom = nil
+            .overlay(alignment: .bottom) {
+                if live.showingPeople {
+                    HikingLivePeoplePanel(layer: live.selection, profile: { live.member = $0.author },
+                                          onDirect: { room, target in
+                        live.sharing.stop()
+                        directTarget = target
+                        live.privateRoom = room
+                    })
+                    .onReceive(live.selection.$selection) { if $0.isEmpty { live.showingPeople = false } }
                 }
-                live.member = live.pendingMember
-                live.pendingMember = nil
-            }) {
-                HikingLivePeoplePanel(layer: live.selection, profile: {
-                    live.pendingMember = $0.author
-                    live.showingPeople = false
-                }, mention: {
-                    live.showingPeople = false
-                    live.mention = $0.name
-                }, onDirect: { room, target in
-                    live.sharing.stop()
-                    directTarget = target
-                    live.pendingPrivateRoom = room
-                    live.showingPeople = false
-                })
-                .onReceive(live.selection.$selection) { if $0.isEmpty { live.showingPeople = false } }
             }
             .navigationDestination(item: $live.member) { author in
                 if let room = live.room {
@@ -218,7 +243,7 @@ private struct RecordingLiveHost: ViewModifier {
             }
             .chatNotice($live.notice)
             .onChange(of: live.sharing.request) {
-                guard let room = live.room, scene == .active, recording.phase == .recording else {
+                guard let room = live.room, scene == .active, recording.canResume else {
                     live.sharing.stop()
                     return
                 }
@@ -245,7 +270,8 @@ private struct RecordingLiveHost: ViewModifier {
             }
             .onChange(of: runtime.destinationAPI.accountID) { live.endSession() }
             .onChange(of: recording.phase) { _, phase in
-                if phase != .recording { live.sharing.stop(); live.team.stopSharing() }
+                recording.broadcast.wake()
+                if phase != .recording { live.team.stopSharing() }
                 if phase == .ready { live.endSession() }
             }
             .onChange(of: recording.location) { _, fix in
@@ -257,12 +283,13 @@ private struct RecordingLiveHost: ViewModifier {
                     live.notice = "已离开地点范围，位置共享已关闭。"
                 }
             }
+            .onChange(of: recording.broadcast.interval) { recording.broadcast.wake() }
             .onChange(of: recording.mapAuthorization) { _, value in
                 if value == .restricted || value == .denied { live.sharing.stop(); live.team.stopSharing() }
             }
             .onChange(of: scene) { _, value in if value == .background { live.suspend() } }
             .onDisappear {
-                if !live.showingChat && live.privateRoom == nil && !live.session.viewingImage { live.suspend() }
+                if !live.mapCovered && live.privateRoom == nil { live.suspend() }
             }
             .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? -1)-\(scene == .background)") {
                 if scene != .background, live.joined, !live.activeTeam { await live.monitor() }

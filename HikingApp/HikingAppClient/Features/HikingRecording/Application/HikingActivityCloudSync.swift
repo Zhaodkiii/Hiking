@@ -64,6 +64,7 @@ final class HikingActivityCloudSync: ObservableObject {
         uploader = nil
         restorer = nil
         self.recording = recording
+        recording.broadcast.context = context
         recording.activitySyncDidChange = { [weak self] in self?.wake() }
         // A shutter press only wakes the file queue. Do not poll remote history
         // or try to commit an unfinished activity on each photo.
@@ -103,7 +104,10 @@ final class HikingActivityCloudSync: ObservableObject {
         photoUploader = HikingPhotoUploader(
             context: context, store: store, canSyncAll: { [weak self] in self?.isEnabled == true },
             wifiOnly: { [weak self] in self?.wifiOnly ?? true },
-            changed: { [weak self] in self?.objectWillChange.send() },
+            changed: { [weak self] in
+                self?.recording?.broadcast.wake()
+                self?.objectWillChange.send()
+            },
             wake: { [weak self] in self?.wake() },
             completed: { [weak self] in
                 guard let self else { return }

@@ -129,3 +129,7 @@ for name, queue, interval in (
 CELERY_BEAT_SCHEDULE["hiking-catalog-delivery"] = {
     "task": "hiking_routes.tasks.deliver_catalog_changes", "schedule": 5.0,
 }
+
+CELERY_BEAT_SCHEDULE["hiking-live-cleanup"] = {
+    "task": "hiking_records.tasks.clean_archived_live_files", "schedule": 60.0,
+}

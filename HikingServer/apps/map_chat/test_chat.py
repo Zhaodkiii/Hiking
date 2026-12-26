@@ -357,7 +357,7 @@ class ChatTests(Base, TestCase):
                 seq="1",
                 boundary_revision=1,
                 sampled_at=now().isoformat(),
-                area_key="a:44001:12001",
+                point={"lon": 110.003456, "lat": 30.004321},
                 accuracy_band="good",
             ),
             "put",

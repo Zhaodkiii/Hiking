@@ -363,13 +363,11 @@ final class RecordingLiveSession {
     var notice: String?
     var member: ChatAuthor?
     var privateRoom: ChatRoom?
-    var pendingMember: ChatAuthor?
-    var pendingPrivateRoom: ChatRoom?
     var joined: Bool { roomID != nil }
     var presenting: Bool { sheetPresentation != nil || coversRecordingDrawer }
     var coversRecordingDrawer: Bool {
         nearbySelection != nil || pendingPlaceAction != nil || choosing || showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
-            privateRoom != nil || pendingPrivateRoom != nil || pendingMember != nil || notice != nil
+            privateRoom != nil || notice != nil
     }
     var sharing: ChatPublicShare { session.sharing }
     var room: ChatRoom? {
@@ -462,8 +460,6 @@ final class RecordingLiveSession {
         mention = nil
         member = nil
         privateRoom = nil
-        pendingPrivateRoom = nil
-        pendingMember = nil
         selection.dismiss()
         showingPeople = false
         peers = []
@@ -473,6 +469,11 @@ final class RecordingLiveSession {
         title = ""
         connectionDelayed = false
         entering = false
+    }
+
+    // A pushed child hides the map without ending the user's location lease.
+    var mapCovered: Bool {
+        member != nil || showingChat || session.viewingImage || sheet != nil
     }
 
     func suspend() {
@@ -500,7 +501,7 @@ final class RecordingLiveSession {
         guard showingPeople else { return }
         let ids = Set(selection.selection.map(\.id))
         let visible = peers.filter { ids.contains($0.id) }
-        if visible.isEmpty { showingPeople = false }
+        if visible.isEmpty { selection.dismiss(); showingPeople = false }
         else { selection.show(visible) }
     }
 

@@ -94,6 +94,38 @@ nonisolated final class ChatMapTests: XCTestCase {
         XCTAssertNil(ChatDiscovery.nearbyQuery(nil))
     }
 
+    @MainActor func testDetailPushPreservesShareUntilConversationExit() async throws {
+        let server = try XCTUnwrap(URL(string: "https://\(UUID().uuidString).invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: server,
+                                     keychainService: "Hiking.RoomTests.\(UUID())")
+        let api = DestinationAPI(baseURL: server, accountID: nil, tokens: auth, cloudAllowed: { false })
+        let runtime = ChatRuntime(api: api, store: try ChatStore(directory: nil))
+        defer { runtime.stop() }
+        let session = ConversationSession()
+        let page = UUID()
+        session.appear(page)
+        session.sharing.start()
+        let token = try XCTUnwrap(session.sharing.request)
+        session.disappear(page, runtime: runtime, roomID: "park", covered: true)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(session.sharing.request, token)
+        session.appear(page)
+        session.disappear(page, runtime: runtime, roomID: "park")
+        for _ in 0..<50 where session.sharing.request != nil { await Task.yield() }
+        XCTAssertNil(session.sharing.request)
+    }
+
+    @MainActor func testLiveMapProfileAndPlaceDetailsAreTemporary() {
+        let live = RecordingLiveSession()
+        live.member = ChatAuthor(id: "1", name: "徒步者")
+        XCTAssertTrue(live.mapCovered)
+        live.member = nil
+        live.present(.placeDetails)
+        XCTAssertTrue(live.mapCovered)
+        live.dismissSheet()
+        XCTAssertFalse(live.mapCovered)
+    }
+
     @MainActor func testRecordingSuspensionAndExitClearPublicLocation() throws {
         let live = RecordingLiveSession()
         live.sharing.start()
@@ -107,16 +139,17 @@ nonisolated final class ChatMapTests: XCTestCase {
         XCTAssertTrue(live.people.isEmpty)
     }
 
-    func testRenewableSharingWireOmitsDurationAndGPSCoordinates() throws {
+    func testRenewableSharingWireSendsExactPointWithoutDuration() throws {
         let body = ChatAvatarStartBody(clientSessionId: "id", takeover: false, policyVersion: 1, boundaryRevision: 4)
         let update = ChatAvatarUpdateBody(generation: 1, seq: "7", sampledAt: "2026-12-14T12:00:00Z",
-                                          areaKey: "a:121:15", boundaryRevision: 4, accuracyBand: "good")
+                                          point: .init(lon: 110.003456, lat: 30.004321), boundaryRevision: 4, accuracyBand: "good")
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let start = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(body)) as? [String: Any])
         XCTAssertEqual(Set(start.keys), ["client_session_id", "takeover", "policy_version", "boundary_revision"])
         let tick = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(update)) as? [String: Any])
-        XCTAssertEqual(Set(tick.keys), ["generation", "seq", "sampled_at", "area_key", "boundary_revision", "accuracy_band"])
+        XCTAssertEqual(tick["point"] as? [String: Double], ["lon": 110.003456, "lat": 30.004321])
+        XCTAssertEqual(Set(tick.keys), ["generation", "seq", "sampled_at", "point", "boundary_revision", "accuracy_band"])
     }
 
     @MainActor func testPublicShareClusterAndStop() async throws {

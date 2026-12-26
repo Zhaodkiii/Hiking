@@ -15,6 +15,7 @@ struct HikingChatMap: View {
     let composing: Bool
     let showingChat: Bool
     @Binding var showDanmaku: Bool
+    @Binding var routeDetail: HikingPublishedRoute?
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
     @StateObject private var layer = LiveAvatarLayer(load: HikingChatMap.avatar)
@@ -80,7 +81,7 @@ struct HikingChatMap: View {
                                       initialRouteID: destinationContext == nil && routes.count == 1 ? routes.first?.versionId : nil,
                                       areas: distribution?.areas ?? [], places: room.places ?? [], now: now,
                                       composing: composing, comments: comments, chatBar: chatBar,
-                                      onMention: onMention, onProfile: onProfile, sharing: sharing)
+                                      onProfile: onProfile, sharing: sharing, detail: $routeDetail)
             }
         }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -435,8 +436,8 @@ struct HikingChatMap: View {
                     guard let revision = room.boundaryRevision, revision == destination?.boundaryRevision,
                           destination?.quality == "verified", let geometry = destination?.geometry,
                           ChatMapGeometry.identity(fix, geometry: geometry) == "onsite" else { throw ChatMapError.outside }
-                    let input = ChatAvatarUpdateBody(generation: session.generation, seq: String(sequence), sampledAt: stamp,
-                        areaKey: ChatMapGeometry.cell(fix.coordinate, anonymous: anonymousOnly),
+                    let input = ChatAnonymousUpdateBody(generation: session.generation, seq: String(sequence), sampledAt: stamp,
+                        areaKey: ChatMapGeometry.cell(fix.coordinate, anonymous: true),
                         boundaryRevision: revision, accuracyBand: fix.horizontalAccuracy <= 50 ? "good" : "medium")
                     result = try await api.put(endpoint, body: input)
                 }

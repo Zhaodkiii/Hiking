@@ -139,7 +139,7 @@ extension HikingTrackStore {
         try query("""
             SELECT c.hike FROM hike_publication_consent c JOIN hike_sync_activity s
             ON s.hike_id=c.hike AND s.owner_id=c.owner
-            WHERE c.owner=? AND c.revision=s.local_revision AND s.local_revision>s.acked_revision AND s.deleted=0
+            WHERE c.owner=? AND ((c.revision=s.local_revision AND s.local_revision>s.acked_revision) OR (c.revision=1 AND s.local_revision=0)) AND s.deleted=0
             """, [.text(String(owner))]) { ids.insert(Self.text($0, 0)) }
         return ids
     }
@@ -177,7 +177,7 @@ extension HikingTrackStore {
             sql += """
 
                  AND EXISTS(SELECT 1 FROM hike_publication_consent c WHERE c.hike=t.hike
-                  AND c.owner=s.owner_id AND c.revision=s.local_revision AND s.local_revision>s.acked_revision)
+                  AND c.owner=s.owner_id AND ((c.revision=s.local_revision AND s.local_revision>s.acked_revision) OR (c.revision=1 AND s.local_revision=0)))
                 """
         }
         // Two active slots plus one lookahead to schedule the next retry.
@@ -189,7 +189,7 @@ extension HikingTrackStore {
                  AND t.blocked=0
                  ORDER BY CASE WHEN COALESCE(t.next_at,0)<=? AND EXISTS(
                     SELECT 1 FROM hike_publication_consent c WHERE c.hike=t.hike
-                    AND c.owner=s.owner_id AND c.revision=s.local_revision AND s.local_revision>s.acked_revision
+                    AND c.owner=s.owner_id AND ((c.revision=s.local_revision AND s.local_revision>s.acked_revision) OR (c.revision=1 AND s.local_revision=0))
                  ) THEN 0 ELSE 1 END, COALESCE(t.next_at,0), t.rowid LIMIT 3
                 """
             values.append(.number(Date().timeIntervalSince1970))
@@ -256,5 +256,25 @@ extension HikingTrackStore {
             UPDATE hike_photo_transfer SET attempts=attempts+1,next_at=?,blocked=? WHERE hike=? AND photo_id=?
             """, [.number(now.timeIntervalSince1970 + max(delay, retryAfter ?? 0)), .number(blocked ? 1 : 0),
                   .text(transfer.activity), .text(transfer.id.uuidString)])
+    }
+}
+
+extension HikingTrackStore {
+    /// Explicitly authorize this open draft's photos and its first finished snapshot only.
+    func authorizeLiveActivity(_ id: String, owner: Int64) throws {
+        guard cloudVisibilityOwner == owner, try ownsOpenDraft(id) else { throw HikingOSSFileError.accountChanged }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try execute("INSERT OR IGNORE INTO hike_sync_activity(hike_id,owner_id,local_revision) VALUES(?,?,0)",
+                        [.text(id), .text(String(owner))])
+            guard let state = try syncActivityState(recordID: id), state.ownerID == owner,
+                  state.localRevision == 0, !state.deleted else { throw HikingOSSFileError.accountChanged }
+            try execute("INSERT OR REPLACE INTO hike_publication_consent(hike,owner,revision) VALUES(?,?,1)",
+                        [.text(id), .text(String(owner))])
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
     }
 }

@@ -104,7 +104,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         map.delegate = nil
         map.showsUserLocation = false
         coordinator.boundaries.clear(map)
-        coordinator.model.layer.apply([], on: map, now: Date())
+        coordinator.model.layer.detach(from: map)
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
@@ -210,6 +210,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     coordinate: HikingCoordinates.display(person.coordinate), avatarRevision: person.avatarRevision,
                     sampledAt: person.sampledAt, expiresAt: person.expiresAt, isMine: person.isMine, outing: person.outing)
             }
+            model.layer.hike.map = map
             model.layer.apply(visible, on: map, now: next.now)
             if let home = next.home {
                 if home.focus == nil, home.location != nil, !map.showsUserLocation {
@@ -263,7 +264,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         }
 
         private func draw(on map: MKMapView) {
-            map.removeOverlays(map.overlays.filter { $0 is MKPolyline })
+            map.removeOverlays(map.overlays.filter { inks[ObjectIdentifier($0)] != nil })
             inks.removeAll()
             guard model.showTracks else { return }
             let selected = model.selectedID
@@ -365,6 +366,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let renderer = model.layer.hike.renderer(overlay) { return renderer }
             if let polygon = overlay as? MKPolygon {
                 let renderer = MKPolygonRenderer(polygon: polygon)
                 renderer.strokeColor = .systemGreen
@@ -384,6 +386,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let pin = annotation as? LiveHikePin { return LiveHikeInspector.view(pin, on: mapView) }
             if let marker = annotation as? HomeMarker {
                 let key = "home.marker"
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: key) as? HomeMarkerView
@@ -408,6 +411,11 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let annotation = view.annotation else { return }
+            if let pin = annotation as? LiveHikePin {
+                mapView.deselectAnnotation(pin, animated: false)
+                model.layer.hike.selected = pin.markerID
+                return
+            }
             if let marker = annotation as? HomeMarker, let home = model.home, home.focus == nil {
                 mapView.deselectAnnotation(marker, animated: false)
                 viewport.select(marker, on: mapView, input: home, animated: !model.reduceMotion)
@@ -434,6 +442,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
             }
             guard dragging else { return }
+            model.layer.hike.panned()
             manuallyPositioned = true
             if model.home?.focus == nil { viewport.beganPan() }
         }
