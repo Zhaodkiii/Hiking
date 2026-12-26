@@ -16,6 +16,7 @@ struct HikingPublishedRouteView: View {
     @State private var cachedVersion: Date?
     @State private var unavailable = false
     @State private var isLoading = false
+    @State private var networkRetry = 0
     @State private var hasLocalBaseMap = false
     @State private var error: String?
     @State private var position = ScrollPosition(edge: .top)
@@ -27,7 +28,14 @@ struct HikingPublishedRouteView: View {
     private let readableWidth: CGFloat = 660
     private let pageBackground = Color(uiColor: .systemBackground)
 
-    private var route: HikingPublishedRoute { version ?? initial }
+    @State private var localGeometry: HikingGeometry?
+    private var route: HikingPublishedRoute {
+        let current = version ?? initial
+        if let localGeometry, current.geometryObject == initial.geometryObject, current.geometryObject != nil {
+            return current.replacingGeometry(localGeometry)
+        }
+        return current
+    }
     private var blocked: Bool {
         guard let id = UUID(uuidString: initial.id), let versionID = UUID(uuidString: initial.versionId) else { return false }
         return HikingRouteAccess.isBlocked(routeID: id, server: api.baseURL) ||
@@ -37,7 +45,7 @@ struct HikingPublishedRouteView: View {
     private var downloaded: HikingDownloadedRoute? { offline.downloaded(route, server: api.baseURL) }
 
     private var selectableRoute: HikingPublishedRoute? {
-        guard cachedVersion == nil, error == nil, let version, version.demo != true,
+        guard cachedVersion == nil, error == nil, let version, version.geometryObject == nil, version.demo != true,
               version.geometry?.lines.contains(where: { $0.count >= 2 }) == true else { return nil }
         return version
     }
@@ -77,7 +85,10 @@ struct HikingPublishedRouteView: View {
         .background(pageBackground.ignoresSafeArea())
         .tint(HikingDiscoveryStyle.forest)
         .toolbarVisibility(.visible, for: .navigationBar)
-        .task(id: initial.versionId) { await load() }
+        .task(id: "\(initial.versionId)-\(networkRetry)") { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in
+            if !unavailable && !isLoading && (cachedVersion != nil || error != nil) { networkRetry += 1 }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { note in
             guard let id = note.object as? UUID,
                   id == UUID(uuidString: initial.id) || id == UUID(uuidString: initial.versionId) else { return }
@@ -365,6 +376,14 @@ struct HikingPublishedRouteView: View {
         isLoading = true
         defer { isLoading = false }
         do {
+            // Draw locally available detail immediately. Only the verified version enables selection.
+            if version == nil, initial.geometryObject != nil, localGeometry == nil {
+                let local = try? await HikingDiscoveryReader.$intent.withValue(.localOnly) {
+                    try await api.routeGeometry(initial)
+                }
+                try Task.checkCancellation()
+                localGeometry = local?.geometry
+            }
             var cacheDate: Date?
             let loaded = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
                 guard !blocked, let cached = snapshot as? HikingPublishedRoute, cached.versionId == initial.versionId else { return }

@@ -551,7 +551,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func selectPublishedReference(_ route: HikingPublishedRoute, reversed: Bool = false) -> Bool {
-        guard canShowActiveActivity, route.demo != true, let geometry = route.geometry,
+        guard canShowActiveActivity, route.geometryObject == nil, route.demo != true, let geometry = route.geometry,
               geometry.hasValidReferenceGeometry else { return false }
         let selected = HikingPublishedReference(id: route.id, versionId: route.versionId,
                                                 versionNo: route.versionNo, title: route.title, geometry: geometry,

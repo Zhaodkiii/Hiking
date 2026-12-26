@@ -1,9 +1,11 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.db.models import F, Func, Value
 from django.test import TestCase
 from django.utils.timezone import now
 
+from hiking_routes.geo_store import PublicTrace
 from hiking_routes.models import Route, RouteVersion
 
 from .discovery import marker_key
@@ -202,6 +204,33 @@ class DiscoveryTests(Base, TestCase):
         self.login(self.b)
         self.assertFalse(self.call(self.detail, dict(action="accept_transfer"))["map_visible"])
         self.assertIsNone(Plan.objects.get().map_consent)
+
+    def test_missing_validity_flag_rejects_team_route_without_fetch(self):
+        route = Route.objects.create(destination=self.dest, status="published")
+        version = RouteVersion.objects.create(
+            route=route, title="环线", version_no=1, coverage="complete", primary_destination=self.dest,
+            distance_m=2000, geometry={"type": "MultiLineString", "coordinates": [[[110, 30], [110, 31]]]},
+        )
+        route.published_version = version
+        route.save()
+        versions = RouteVersion.objects.filter(pk=version.pk)
+        self.assertTrue(versions.filter(geometry__valid_route=True).exists())
+        versions.update(geometry=Func(F("geometry"), Value("$.valid_route"), function="JSON_REMOVE"))
+        self.assertTrue(versions.filter(geometry__valid_route__isnull=True).exists())
+        with patch("hiking_routes.geo_store.load", side_effect=AssertionError("read full geometry")):
+            self.call(self.detail, dict(action="publish", route_revision=0, route_version_id=str(version.uuid)), status=409)
+        self.assertEqual(self.call(self.detail)["route_revision"], 0)
+
+    def test_preview_without_registered_track_cannot_be_published(self):
+        route = Route.objects.create(destination=self.dest, status="published")
+        version = RouteVersion.objects.create(
+            route=route, title="环线", version_no=1, coverage="complete", primary_destination=self.dest,
+            distance_m=2000, geometry=PublicTrace([[[110, 30], [110, 31], [110, 30]]], track=None),
+        )
+        route.published_version = version
+        route.save()
+        self.assertTrue(RouteVersion.objects.filter(pk=version.pk, geometry__valid_route=False).exists())
+        self.call(self.detail, dict(action="publish", route_revision=0, route_version_id=str(version.uuid)), status=409)
 
     def test_partial_route_and_hidden_or_empty_geometry(self):
         route = Route.objects.create(destination=self.dest, status="published")

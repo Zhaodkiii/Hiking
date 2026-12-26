@@ -110,7 +110,7 @@ struct NoticeDestinationView: View {
                     }
                 }
                 .task {
-                    do { route = try await api.currentRoute(link.target) } catch { unavailable = true }
+                    do { route = try await api.routeMetadata(routeID: link.target) } catch { unavailable = true }
                 }
             case "service":
                 ServiceNoticeDetail(id: link.target)

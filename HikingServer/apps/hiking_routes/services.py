@@ -16,7 +16,7 @@ from common.exceptions import APIError
 from hiking_records.models import HikingIdempotencyReceipt
 
 from .geometry import Track
-from .geo_store import preview_geometry, route_reference
+from .geo_store import PublicTrace, boundary_object, preview_geometry, route_reference
 from .models import (
     CatalogState, Destination, DestinationAlias, DestinationBoundary, DestinationPublication,
     DestinationRegionGrant, Route, RouteVersion,
@@ -107,21 +107,21 @@ def search_destinations(query, text, region):
     return query.order_by("id")
 
 
-def boundary_data(boundary):
+def boundary_data(boundary, *, public=False):
     if not boundary:
         return {"geometry": None, "quality": None, "source_kind": None, "source_ref": None}
     return {
-        "geometry": boundary.geometry, "quality": boundary.quality, "source_kind": boundary.source_kind,
+        "geometry": None if public else boundary.geometry, "quality": boundary.quality, "source_kind": boundary.source_kind,
         "source_ref": boundary.source_ref,
     }
 
 
-def profile(destination):
+def profile(destination, *, public=False):
     return {
         "name": destination.name, "region_code": destination.region_code, "summary": destination.summary,
         "center_lon": destination.center_lon, "center_lat": destination.center_lat,
         "aliases": [alias.alias for alias in destination.aliases.all()],
-        **boundary_data(destination.active_boundary),
+        **boundary_data(destination.active_boundary, public=public),
     }
 
 
@@ -147,13 +147,15 @@ def destination_data(destination, *, admin_actions=None, review_count=None):
     if count is None:
         count = published_routes().filter(destination=destination).count()
     data = {
-        "id": str(destination.uuid), **profile(destination), "status": destination.status,
+        "id": str(destination.uuid), **profile(destination, public=admin_actions is None), "status": destination.status,
         "revision": destination.revision, "active_boundary_id": str(boundary.uuid) if boundary else None,
         "boundary_revision": boundary.revision if boundary else None,
         "published_route_count": count, "updated_at": destination.updated_at.isoformat(),
         "merged_into_id": str(destination.merged_into.uuid) if destination.merged_into_id else None,
     }
-    if admin_actions is not None:
+    if admin_actions is None:
+        data["boundary_object"] = boundary_object(boundary)
+    else:
         if review_count is None:
             review_count = destination_review_counts([destination])[destination.pk]
         data.update(guide=destination.guide, draft=destination.draft, draft_revision=destination.draft_revision,
@@ -170,7 +172,7 @@ def published_routes():
     ).select_related("published_version", "destination").order_by("id")
 
 
-def route_data(version, *, include_elevation=False, compact=False):
+def route_data(version, *, include_elevation=False, compact=False, summary=False):
     geometry = preview_geometry(version) if compact else version.geometry
     segments = geometry["coordinates"]
     data = {
@@ -182,12 +184,18 @@ def route_data(version, *, include_elevation=False, compact=False):
         "destination_name": version.primary_destination.name if version.primary_destination_id else None,
         "geometry": geometry, "route_type": version.route_type, "demo": version.demo,
         "start": segments[0][0] if segments else None, "end": segments[-1][-1] if segments else None,
-        "waypoints": version.public_waypoints, "photos": version.public_photos,
         "assignment_origin": version.assignment_origin,
         "assignment_confirmed_at": version.assignment_confirmed_at.isoformat(),
     }
-    if compact and (ref := route_reference(version)):
-        data["geometry_object"] = {"size": ref["size"], "sha256": ref["sha256"]}
+    if not summary:
+        data.update(waypoints=version.public_waypoints, photos=version.public_photos)
+    if compact or isinstance(geometry, PublicTrace):
+        ref = route_reference(version)
+        if ref:
+            data["geometry_object"] = {"size": ref["size"], "sha256": ref["sha256"]}
+        else:
+            # Never offer an unregistered preview as a self-contained route.
+            data["geometry"] = None
     if include_elevation and version.elevation_profile:
         data["elevation_profile"] = version.elevation_profile
     return data
@@ -198,17 +206,35 @@ def route_queryset(destination=None):
     return query.filter(destination=destination) if destination else query
 
 
-def public_guide(destination):
+def summary_routes(destination=None):
+    # Lists only need the cover. Avoid joining each route to the entire guide,
+    # elevation profile and all waypoint media when syncing the catalog.
+    return route_queryset(destination).annotate(cover_photo=F("published_version__public_photos__0")).defer(
+        "published_version__public_photos", "published_version__public_waypoints",
+        "published_version__elevation_profile", "published_version__source_trim",
+        "destination__draft", "destination__guide", "published_version__primary_destination__draft",
+        "published_version__primary_destination__guide",
+    )
+
+
+def route_summary(row):
+    data = route_data(row.published_version, compact=True, summary=True)
+    data["photos"] = [row.cover_photo] if row.cover_photo else []
+    return data
+
+
+def public_guide(destination, visible=None):
     guide = destination.guide
     sights = guide.get("sights", [])
     ids = {key for sight in sights for key in sight.get("route_ids", [])}
     if not ids:
         return guide
     # Re-check at read time: a published route can move or be withdrawn independently.
-    visible = {
-        str(key) for key in published_routes().filter(destination=destination, uuid__in=ids)
-        .values_list("uuid", flat=True)
-    }
+    if visible is None:
+        visible = {
+            str(key) for key in published_routes().filter(destination=destination, uuid__in=ids)
+            .values_list("uuid", flat=True)
+        }
     return {**guide, "sights": [
         {**sight, "route_ids": [key for key in sight.get("route_ids", []) if key in visible]}
         for sight in sights
@@ -475,27 +501,6 @@ def publish(destination_uuid, user, payload):
         reason=payload["reason"], revision=destination.revision, response=response,
     )
     return response
-
-
-def destination_candidates(segments):
-    track = Track(segments)
-    results = []
-    if segments:
-        xs, ys = zip(*(p for segment in segments for p in segment))
-        bounds = (min(xs), min(ys), max(xs), max(ys))
-        for destination in destination_query().filter(intersects(bounds, "active_boundary__"),
-                                                       status=Destination.Status.PUBLISHED):
-            evidence = track.evidence(destination.active_boundary)
-            if evidence["hit"]:
-                results.append({"destination": destination_data(destination), **evidence})
-    results.sort(key=lambda row: (-row["inside_m"], -int(row["start_hit"]) - int(row["end_hit"]), row["destination"]["id"]))
-    suggested = None
-    if results and results[0]["confidence"] == "high":
-        top = results[0]["coverage_ratio"]
-        runner_up = (results[1]["coverage_ratio"] or 0) if len(results) > 1 else 0
-        if top - runner_up >= 0.2:
-            suggested = results[0]["destination"]["id"]
-    return {"items": results, "suggested_destination_id": suggested}
 
 
 @transaction.atomic

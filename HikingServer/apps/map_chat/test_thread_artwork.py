@@ -24,7 +24,8 @@ class ThreadArtworkTests(Base, TestCase):
         self.a.first_name = "阿远"
         self.a.save(update_fields=["first_name"])
         self.call(self.msg, public("起雾了"), status=201)
-        own = self.call(f"rooms/?destination_id={self.dest.uuid}")["items"][0]
+        path = f"/api/v1/hiking/spatial-catalog/rooms/?ids={self.room.uuid}"
+        own = self.api.get(path).json()["data"]["items"][0]
         self.assertEqual(own["preview"]["latest_visible_message"], "阿远：起雾了")
         self.login(self.b)
         followed = self.call(self.r + "me/", dict(followed=True), "patch")
@@ -33,7 +34,7 @@ class ThreadArtworkTests(Base, TestCase):
         self.assertEqual(item["cover_url"], photo)
         self.assertNotIn("avatar_url", item)
         self.assertEqual(item["preview"], "阿远：起雾了")
-        discovery = self.call(f"rooms/?destination_id={self.dest.uuid}")["items"][0]
+        discovery = self.api.get(path).json()["data"]["items"][0]
         self.assertEqual(discovery["preview"]["latest_visible_message"], "阿远：起雾了")
 
         self.dest.guide = {"sights": [{"photo_url": "https://images.example.org/ridge.webp"}]}

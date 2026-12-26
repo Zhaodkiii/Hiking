@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-struct HikingGeometry: Codable, Equatable {
+nonisolated struct HikingGeometry: Codable, Equatable, Sendable {
     let type: String
     private var shape: [[[[Double]]]]
     private enum CodingKeys: String, CodingKey { case type, coordinates }
@@ -10,6 +10,11 @@ struct HikingGeometry: Codable, Equatable {
     var lines: [[CLLocationCoordinate2D]] {
         guard type == "MultiLineString" || type == "LineString" else { return [] }
         return (shape.first ?? []).map { $0.compactMap(Self.coordinate) }
+    }
+
+    var startCoordinate: CLLocationCoordinate2D? {
+        guard type == "LineString" || type == "MultiLineString", let first = shape.first?.first?.first else { return nil }
+        return Self.coordinate(first)
     }
 
     var hasValidReferenceGeometry: Bool {
@@ -74,7 +79,7 @@ struct HikingRegion: Decodable, Identifiable {
     let name: String
 }
 
-struct HikingDestination: Decodable, Identifiable {
+nonisolated struct HikingDestination: Codable, Identifiable, Sendable {
     let id: String
     let name: String
     let regionCode: String
@@ -84,7 +89,8 @@ struct HikingDestination: Decodable, Identifiable {
     let aliases: [String]
     let status: String
     let revision: Int
-    let geometry: HikingGeometry?
+    var geometry: HikingGeometry?
+    var boundaryObject: HikingBoundaryObject? = nil
     let publishedRouteCount: Int
     let activeBoundaryId: String?
     let boundaryRevision: Int?
@@ -99,6 +105,9 @@ struct HikingDestination: Decodable, Identifiable {
     let updatedAt: String?
     var guide: HikingDestinationGuide? = nil
     var forecastAvailable: Bool? = nil
+    var token: String? = nil
+    var roomId: String? = nil
+    var roomState: String? = nil
 
     var center: CLLocationCoordinate2D? {
         guard let centerLon, let centerLat else { return nil }
@@ -115,7 +124,7 @@ struct HikingDestination: Decodable, Identifiable {
     }
 }
 
-struct HikingDestinationFields: Codable, Equatable {
+nonisolated struct HikingDestinationFields: Codable, Equatable, Sendable {
     var name: String = ""
     var regionCode: String = ""
     var summary: String?
@@ -167,7 +176,7 @@ struct HikingDestinationFields: Codable, Equatable {
     }
 }
 
-struct HikingPublishedRoute: Codable, Identifiable {
+nonisolated struct HikingPublishedRoute: Codable, Identifiable, Sendable {
     let id: String
     let versionId: String
     let versionNo: Int
@@ -179,10 +188,11 @@ struct HikingPublishedRoute: Codable, Identifiable {
     let estimatedDurationS: Int?
     let coverage: String
     let destinationId: String?
-    let destinationName: String?
-    let startDistanceM: Double?
+    var destinationName: String?
+    var startDistanceM: Double?
     let routeType: String?
-    let geometry: HikingGeometry?
+    var geometry: HikingGeometry?
+    var geometryObject: HikingRouteGeometryObject? = nil
     var placeMatch: HikingPlaceMatch? = nil
     let demo: Bool?
     let evidence: Evidence?
@@ -210,16 +220,14 @@ struct HikingPublishedRoute: Codable, Identifiable {
     var difficultyTitle: String { HikingRouteDifficulty(rawValue: difficulty)?.title ?? difficulty }
 
     func replacingGeometry(_ geometry: HikingGeometry) -> Self {
-        Self(id: id, versionId: versionId, versionNo: versionNo, title: title, description: description,
-             difficulty: difficulty, distanceM: distanceM, ascentM: ascentM, estimatedDurationS: estimatedDurationS,
-             coverage: coverage, destinationId: destinationId, destinationName: destinationName,
-             startDistanceM: startDistanceM, routeType: routeType, geometry: geometry, demo: demo, evidence: evidence,
-             waypoints: waypoints, photos: photos, assignmentOrigin: assignmentOrigin,
-             assignmentConfirmedAt: assignmentConfirmedAt, elevationProfile: elevationProfile)
+        var full = self
+        full.geometry = geometry
+        full.geometryObject = nil
+        return full
     }
 }
 
-enum HikingRouteDifficulty: String, CaseIterable, Identifiable {
+nonisolated enum HikingRouteDifficulty: String, CaseIterable, Identifiable {
     case easy, moderate, hard, expert
     var id: Self { self }
     var title: String {
@@ -232,23 +240,21 @@ enum HikingRouteDifficulty: String, CaseIterable, Identifiable {
     }
 }
 
-struct HikingPage<Item: Decodable>: Decodable {
+nonisolated struct HikingPage<Item: Decodable>: Decodable {
     let items: [Item]
     let nextCursor: String?
 }
 
-struct HikingDestinationCandidates: Decodable {
-    struct Match: Decodable, Identifiable {
+extension HikingPage: Sendable where Item: Sendable {}
+
+nonisolated struct HikingDestinationCandidates: Sendable {
+    struct Match: Identifiable, Sendable {
         var id: String { destination.id }
         let destination: HikingDestination
         let startHit: Bool
         let endHit: Bool
         let insideM: Double
-        let validTrackM: Double
         let coverageRatio: Double?
-        let confidence: String
-        let algorithmVersion: String
-        let boundaryRevisionId: String
     }
     let items: [Match]
     let suggestedDestinationId: String?

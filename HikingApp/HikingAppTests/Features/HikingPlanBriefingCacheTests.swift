@@ -15,7 +15,7 @@ nonisolated final class HikingPlanBriefingCacheTests: XCTestCase {
         {
             "plan_id": "563E6C56-67F3-4DDB-BDFC-0935C667D751",
             "revision": 4,
-            "itinerary_revision": 2,
+            "itinerary_revision": 2, "route_available": false, "has_route": false,
             "meeting": {"address": "北门集合点","lon": 114.18,"lat": 27.46},
             "restricted_diff": {"meeting": {"from": {"address": "南门"}, "to": {"address": "北门集合点"}}}
         }

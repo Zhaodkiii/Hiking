@@ -11,7 +11,6 @@ struct DestinationAPI {
 
     private struct Empty: Encodable {}
     private struct Capabilities: Decodable { let allowedActions: [String] }
-    private struct Candidates: Encodable { let segments: [[[Double]]] }
 
     func regions(cursor: String? = nil) async throws -> HikingPage<HikingRegion> {
         try await get("regions/", query: ["cursor": cursor])
@@ -19,11 +18,30 @@ struct DestinationAPI {
 
     func destinations(query: String = "", region: String = "", cursor: String? = nil,
                       onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingDestination> {
-        try await get("destinations/", query: ["q": query, "region": region, "cursor": cursor], onCache: onCache)
+        if HikingDiscoveryReader.intent != .refresh, LocalPage.accepts(cursor),
+           let matches = await HikingLocalSpatial.shared.destinations(server: baseURL, query: query, region: region) {
+            return LocalPage.page(matches, cursor: cursor)
+        }
+        return try await get("destinations/", query: ["q": query, "region": region, "cursor": cursor], onCache: onCache)
     }
 
-    func destination(_ id: String, onCache: ((Date?) -> Void)? = nil) async throws -> HikingDestination {
-        try await get("destinations/\(id)/", onCache: onCache)
+    func destination(_ id: String, exactBoundary: Bool = false, onCache: ((Date?) -> Void)? = nil) async throws -> HikingDestination {
+        var place: HikingDestination
+        let local = await HikingLocalSpatial.shared.destination(server: baseURL, id: id)
+        if HikingDiscoveryReader.intent != .refresh, let local {
+            place = local
+        } else {
+            place = try await get("destinations/\(id)/", onCache: onCache)
+            if let local, local.id == place.id, local.boundaryObject?.sha256 == place.boundaryObject?.sha256 {
+                place.geometry = local.geometry
+            }
+        }
+        if exactBoundary, place.boundaryObject != nil && place.geometry == nil {
+            HikingDiscoveryReader.preview?(place, .now)
+            place.geometry = try? await HikingBoundaryLoader.shared.load(place, api: self)
+            try Task.checkCancellation()
+        }
+        return place
     }
 
     func forecast(_ id: String) async throws -> [HikingForecastDay] {
@@ -32,7 +50,12 @@ struct DestinationAPI {
 
     func routes(destination id: String, relation: PlaceRelation? = nil, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
                 cursor: String? = nil, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
-        try await get("destinations/\(id)/routes/", query: [
+        if relation == nil, HikingDiscoveryReader.intent != .refresh,
+           let result = await HikingPublicCatalog.shared.browse(server: baseURL, cursor: cursor, limit: 20,
+                difficulty: difficulty, maxDistance: maxDistance, maxDuration: maxDuration, maxAscent: maxAscent, destination: id) {
+            return HikingPage(items: result.items, nextCursor: result.nextCursor)
+        }
+        return try await get("destinations/\(id)/routes/", query: [
             "relation": relation?.rawValue, "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
             "max_duration_s": maxDuration.map(String.init), "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
         ], onCache: onCache)
@@ -40,37 +63,127 @@ struct DestinationAPI {
 
     func explore(query: String, region: String, cursor: String?,
                  onCache: @escaping (Date?) -> Void) async throws -> HomeExplorePage {
-        try await get("routes/", query: ["q": query, "region": region, "limit": "50",
-                                         "explore": "true", "include_destinations": "true",
+        if HikingDiscoveryReader.intent != .refresh,
+           let result = await HikingPublicCatalog.shared.browse(server: baseURL, query: query, region: region,
+                                                               cursor: cursor, limit: 50, includePlaces: true) {
+            return result
+        }
+        return try await get("routes/", query: ["q": query, "region": region, "limit": "50",
+                                         "explore": "true",
                                          "cursor": cursor], onCache: onCache)
     }
 
     func homeRoutes(query: String = "", region: String = "", limit: Int = 8, cursor: String? = nil,
                     onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
-        try await get("routes/", query: ["q": query, "region": region, "limit": String(limit), "cursor": cursor], onCache: onCache)
+        if HikingDiscoveryReader.intent != .refresh,
+           let result = await HikingPublicCatalog.shared.browse(server: baseURL, query: query, region: region, cursor: cursor, limit: limit) {
+            return HikingPage(items: result.items, nextCursor: result.nextCursor)
+        }
+        return try await get("routes/", query: ["q": query, "region": region, "limit": String(limit), "cursor": cursor], onCache: onCache)
     }
 
     func nearbyRoutes(center: CLLocationCoordinate2D, difficulty: String = "", maxDistance: Int?, maxDuration: Int?,
                       maxAscent: Int?, cursor: String?, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
-        try await get("routes/nearby/", query: [
+        if HikingDiscoveryReader.intent != .refresh,
+           let result = await HikingPublicCatalog.shared.browse(server: baseURL, cursor: cursor, limit: 20, center: center,
+                difficulty: difficulty, maxDistance: maxDistance, maxDuration: maxDuration, maxAscent: maxAscent) {
+            return HikingPage(items: result.items, nextCursor: result.nextCursor)
+        }
+        return try await get("routes/nearby/", query: [
             "lon": String(center.longitude), "lat": String(center.latitude), "radius_m": "20000", "difficulty": difficulty,
             "max_distance_m": maxDistance.map(String.init), "max_duration_s": maxDuration.map(String.init),
             "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
         ], onCache: onCache)
     }
 
+    func routeMetadata(routeID: String? = nil, versionID: String? = nil, number: Int? = nil,
+                               onCache: ((Date?) -> Void)? = nil) async throws -> HikingPublishedRoute {
+        let path: String
+        if let versionID, let id = UUID(uuidString: versionID) {
+            guard !HikingRouteAccess.isBlocked(versionID: id, server: baseURL) else { throw DestinationAPIError.http(410, nil) }
+            path = "route-versions/\(versionID)/"
+        } else if let routeID, let id = UUID(uuidString: routeID) {
+            guard !HikingRouteAccess.isBlocked(routeID: id, server: baseURL) else { throw DestinationAPIError.http(410, nil) }
+            path = "routes/\(routeID)/" + (number.map { "versions/\($0)/" } ?? "")
+        } else {
+            throw DestinationAPIError.response
+        }
+        try Task.checkCancellation()
+        let route: HikingPublishedRoute = try await get(path, onCache: onCache)
+        guard let key = HikingOfflineRouteKey(route: route),
+              routeID == nil || routeID?.lowercased() == route.id.lowercased(),
+              versionID == nil || versionID?.lowercased() == route.versionId.lowercased(),
+              number == nil || number == key.versionNo else { throw DestinationAPIError.response }
+        guard !HikingRouteAccess.isBlocked(routeID: key.routeID, server: baseURL),
+              !HikingRouteAccess.isBlocked(versionID: key.versionID, server: baseURL) else {
+            throw DestinationAPIError.http(410, nil)
+        }
+        return route
+    }
+
+    func routeGeometry(_ route: HikingPublishedRoute) async throws -> HikingPublishedRoute {
+        try await HikingGeometryResources.shared.route(route, api: self)
+    }
+
+    func routePreview(versionID: String) async -> HikingPublishedRoute? {
+        if HikingDiscoveryReader.intent != .refresh,
+           let match = await HikingPublicCatalog.shared.preview(server: baseURL, versionID: versionID) { return match }
+        return try? await routeMetadata(versionID: versionID)
+    }
+
+    func routePreview(routeID: String) async -> HikingPublishedRoute? {
+        if HikingDiscoveryReader.intent != .refresh,
+           let match = await HikingPublicCatalog.shared.preview(server: baseURL, routeID: routeID) { return match }
+        return try? await routeMetadata(routeID: routeID)
+    }
+
     func routeVersion(_ id: String, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPublishedRoute {
-        try await get("route-versions/\(id)/", onCache: onCache)
+        try await routeGeometry(routeMetadata(versionID: id, onCache: onCache))
     }
 
     func routeVersion(routeID: String, number: Int) async throws -> HikingPublishedRoute {
-        try await get("routes/\(routeID)/versions/\(number)/")
+        try await routeGeometry(routeMetadata(routeID: routeID, number: number))
+    }
+
+    // A pinned version can remain installed after it leaves the current public catalog.
+    func routeForFollowing(versionID: String) async throws -> HikingPublishedRoute {
+        guard let id = UUID(uuidString: versionID) else { throw DestinationAPIError.response }
+        let preview = await HikingDiscoveryReader.$intent.withValue(.localOnly) {
+            await routePreview(versionID: versionID)
+        }
+        try Task.checkCancellation()
+        let route: HikingPublishedRoute
+        if let preview, preview.geometryObject != nil {
+            route = try await routeGeometry(preview)
+        } else if let package = HikingOfflineRouteStore.shared.packages(server: baseURL).first(where: { $0.id.versionID == id }),
+                  let content = try? await HikingOfflineRouteStore.shared.open(package) {
+            route = try await routeGeometry(content.route)
+        } else {
+            route = try await routeVersion(versionID)
+        }
+        try Task.checkCancellation()
+        guard UUID(uuidString: route.versionId) == id, route.geometryObject == nil,
+              route.geometry?.hasValidReferenceGeometry == true else { throw DestinationAPIError.response }
+        return route
     }
 
     func candidates(segments: [[CLLocationCoordinate2D]]) async throws -> HikingDestinationCandidates {
         let coordinates = segments.map { $0.map { [$0.longitude, $0.latitude] } }
-        return try await send("destination-candidates/", method: "POST", body: Candidates(segments: coordinates),
-                              authenticated: true)
+        if coordinates.allSatisfy({ $0.isEmpty }) { return .init(items: [], suggestedDestinationId: nil) }
+        let spatial = HikingLocalSpatial.shared
+        if await spatial.tokens(server: baseURL) == nil {
+            guard HikingDiscoveryReader.intent != .localOnly else { throw URLError(.notConnectedToInternet) }
+            try await HikingPublicCatalog.shared.ensurePlaces(server: baseURL)
+        }
+        guard let needed = await spatial.pending(server: baseURL, segments: coordinates) else {
+            throw DestinationAPIError.response
+        }
+        try await HikingBoundaryLoader.shared.prepare(needed, api: self)
+        try Task.checkCancellation()
+        guard let local = await spatial.candidates(server: baseURL, segments: coordinates) else {
+            throw DestinationAPIError.response
+        }
+        return local
     }
 
     func submit(_ fields: HikingDestinationFields) async throws -> HikingDestinationProposal {
@@ -192,7 +305,7 @@ struct DestinationAPI {
         avatar: Bool = false, ifMatch: String? = nil,
         onCache: ((Date?) -> Void)? = nil) async throws -> Value {
         if HikingDiscoveryReader.intent == .localOnly,
-           admin || authenticated || avatar || method != "GET" || !HikingCacheConfiguration.enabled ||
+           admin || authenticated || avatar || method != "GET" ||
             DiscoveryPolicy(path: path, search: (query["q"] ?? nil)?.isEmpty == false) == nil {
             throw URLError(.notConnectedToInternet)
         }
@@ -226,25 +339,37 @@ struct DestinationAPI {
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
         if avatar && method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         let needsToken = avatar || admin || authenticated
+        #if DEBUG && targetEnvironment(simulator)
+        if baseURL.host == "teams-run.invalid" {
+            let stem = URL(fileURLWithPath: "/private/tmp/hkteam1317").appendingPathComponent(UUID().uuidString)
+            let fields = ["user":String(accountID ?? 0), "auth":needsToken ? "yes":"no",
+                          "method":method,"path":url.path(percentEncoded: true) + (url.query.map { "?" + $0 } ?? ""),
+                          "body":String(decoding: request.httpBody ?? Data(), as: UTF8.self),
+                          "key":request.value(forHTTPHeaderField:"Idempotency-Key") ?? UUID().uuidString]
+            try JSONEncoder().encode(fields).write(to: stem.appendingPathExtension("request"),options:.atomic)
+            let reply = stem.appendingPathExtension("reply")
+            for _ in 0..<300 {
+                if let data = try? Data(contentsOf: reply), let nl = data.firstIndex(of: 10) {
+                    try? FileManager.default.removeItem(at:reply)
+                    let code = Int(String(decoding:data[..<nl],as: UTF8.self)) ?? 500
+                    let body = Data(data.dropFirst(nl+1))
+                    guard (200..<300).contains(code) else { throw DestinationAPIError.http(code, "TEST_HTTP") }
+                    return try decode(body)
+                }
+                try await Task.sleep(for:.milliseconds(40))
+            }
+            throw URLError(.timedOut)
+        }
+        #endif
         let generation = needsToken ? await tokens.sessionGeneration() : nil
         if needsToken { request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization") }
         let anonymousRead = !needsToken && method == "GET"
         let policy = DiscoveryPolicy(path: path, search: items.contains { $0.name == "q" })
-        if anonymousRead, let policy, HikingCacheConfiguration.enabled {
+        if anonymousRead, let policy {
             return try await HikingDiscoveryReader.shared.read(request, policy: policy, owner: accountID,
                                                                onCache: onCache, decode: decode)
         }
-        let cacheable = !HikingCacheConfiguration.enabled && policy != nil && anonymousRead && onCache != nil
-        var data: Data
-        var raw: URLResponse
-        do {
-            (data, raw) = try await URLSession.shared.data(for: request)
-        } catch let failure as URLError where cacheable && failure.code != .cancelled && !Task.isCancelled {
-            guard let entry = HikingLegacyDiscoveryCache.load(url) else { throw failure }
-            let value: Value = try decode(entry.data)
-            onCache?(entry.modifiedAt)
-            return value
-        }
+        var (data, raw) = try await URLSession.shared.data(for: request)
         if let generation, (raw as? HTTPURLResponse)?.statusCode == 401 {
             try await tokens.handleUnauthorized(data: data, generation: generation,
                 header: request.value(forHTTPHeaderField: "Authorization"), canRetry: true)
@@ -256,14 +381,7 @@ struct DestinationAPI {
         }
         if needsToken { _ = try await authorization(generation) }
         guard let response = raw as? HTTPURLResponse else { throw DestinationAPIError.response }
-        if cacheable, (500...599).contains(response.statusCode), !Task.isCancelled,
-           let entry = HikingLegacyDiscoveryCache.load(url) {
-            let value: Value = try decode(entry.data)
-            onCache?(entry.modifiedAt)
-            return value
-        }
         guard (200..<300).contains(response.statusCode) else {
-            if cacheable && (response.statusCode == 404 || response.statusCode == 403) { HikingLegacyDiscoveryCache.remove(url) }
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let details = envelope?["data"] as? [String: Any]
             if let message = details?["message"] as? String,
@@ -284,9 +402,7 @@ struct DestinationAPI {
             throw DestinationAPIError.http(response.statusCode, text)
         }
         if response.statusCode == 204, let noContent { return noContent }
-        let value: Value = try decode(data)
-        if cacheable { HikingLegacyDiscoveryCache.store(data, for: url); onCache?(nil) }
-        return value
+        return try decode(data)
     }
 
     private func decode<Value: Decodable>(_ data: Data) throws -> Value {
@@ -310,10 +426,6 @@ struct DestinationAPI {
 }
 
 extension DestinationAPI {
-    func currentRoute(_ routeID: String) async throws -> HikingPublishedRoute {
-        try await get("routes/\(routeID)/")
-    }
-
     func favorites(cursor: String? = nil) async throws -> HikingPage<HikingRouteFavorite> {
         try await send("me/favorites/", method: "GET", query: ["cursor": cursor],
                        body: nil as Empty?, authenticated: true)

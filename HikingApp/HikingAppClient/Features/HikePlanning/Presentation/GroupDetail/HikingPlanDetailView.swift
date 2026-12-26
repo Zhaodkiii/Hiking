@@ -10,9 +10,13 @@ struct HikingPlanDetailView: View {
 
     @Environment(\.hikingPlanningActions) private var planning
     @State private var plan: HikingPlan?
+    @State private var routePreview: HikingPublishedRoute?
+    @State private var previewRetry = 0
     @State private var application: HikingPlanApplication?
     @State private var offlineBriefing: HikingPlanBriefingCache.Entry?
     @State private var loading = true
+    @State private var generation = UUID()
+    @State private var cachedAt: Date?
     @State private var sending = false
     @State private var offerNotifications = false
     @State private var unavailable: String?
@@ -32,6 +36,13 @@ struct HikingPlanDetailView: View {
         Group {
             if let plan {
                 details(plan)
+                    .task(id: "\(plan.routeVersionId ?? "")-\(plan.routeAvailable)-\(cachedAt == nil)-\(previewRetry)") {
+                        guard cachedAt == nil, plan.routeAvailable,
+                              let id = plan.routeVersionId, routePreview?.versionId != id else { return }
+                        let preview = await api.routePreview(versionID: id)
+                        guard !Task.isCancelled, self.plan?.routeVersionId == id else { return }
+                        routePreview = plan.matchingPreview(preview)
+                    }
             } else if let offlineBriefing {
                 List {
                     Section {
@@ -64,14 +75,24 @@ struct HikingPlanDetailView: View {
         .navigationTitle("同行详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
-        .task(id: api.accountID) {
+        .task(id: api.planSnapshot([planID]).identity) {
             plan = nil
+            routePreview = nil
+            cachedAt = nil
             application = nil
             offlineBriefing = nil
             requestKeys = [:]
             await load()
         }
         .refreshable { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in
+            guard !loading else { return }
+            if cachedAt != nil || plan == nil {
+                Task { await load() }
+            } else if plan?.routeAvailable == true && routePreview == nil {
+                previewRetry += 1
+            }
+        }
         .sheet(isPresented: $showingApplication) {
             if let plan {
                 HikingPlanApplicationForm(api: api, plan: plan, refreshing: plan.allowedActions.contains("refresh")) {
@@ -106,6 +127,21 @@ struct HikingPlanDetailView: View {
 
     private func details(_ plan: HikingPlan) -> some View {
         List {
+            if let cachedAt {
+                Section {
+                    Text("本地缓存 · 更新于 " + cachedAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let unavailable {
+                        Button(unavailable + " · 重试") { Task { await load() } }
+                    }
+                    if let offlineBriefing {
+                        NavigationLink("打开已保存的行前卡") {
+                            HikingPlanBriefingView(api: api, planID: planID, title: offlineBriefing.title,
+                                                  route: nil, startAllowed: false, onStart: onStart)
+                        }
+                    }
+                }
+            }
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     TeamLandscape()
@@ -114,7 +150,7 @@ struct HikingPlanDetailView: View {
                         Text(HikingPlanTimeZone.dateLabel(date, timeZone: plan.timeZone) + " 出发")
                             .foregroundStyle(.secondary)
                     }
-                    if let route = plan.route {
+                    if let route = plan.matchingPreview(routePreview) {
                         HStack(alignment: .top) {
                             metric("距离", String(format: "%.1f km", route.distanceM / 1000))
                             if let ascent = route.ascentM { metric("爬升", "\(Int(ascent)) m") }
@@ -136,7 +172,7 @@ struct HikingPlanDetailView: View {
                     }
                 }.listRowBackground(Color.clear)
             }
-            if (plan.role == "organizer" || plan.applicationStatus == "accepted"),
+            if cachedAt == nil, (plan.role == "organizer" || plan.applicationStatus == "accepted"),
                plan.lifecycle != "draft", (plan.maxPeople ?? 2) > 1 {
                 Section {
                     HikingChatEntry(planID: plan.id)
@@ -156,11 +192,11 @@ struct HikingPlanDetailView: View {
             itinerary(plan)
             preparation(plan)
             participantStatus(plan)
-            actions(plan)
+            if cachedAt == nil { actions(plan) }
             if let actionError {
                 Section { Text(actionError).foregroundStyle(.red) }
             }
-            if api.accountID != nil, plan.role != "organizer", plan.lifecycle != "draft" {
+            if cachedAt == nil, api.accountID != nil, plan.role != "organizer", plan.lifecycle != "draft" {
                 Section {
                     Button("举报计划", systemImage: "flag") { showingReport = true }
                     if plan.organizer != nil {
@@ -172,7 +208,7 @@ struct HikingPlanDetailView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemBackground))
-        .safeAreaInset(edge: .bottom, spacing: 0) { primaryAction(plan) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if cachedAt == nil { primaryAction(plan) } }
     }
 
     private func metric(_ title: String, _ value: String) -> some View {
@@ -184,11 +220,13 @@ struct HikingPlanDetailView: View {
 
     private func itinerary(_ plan: HikingPlan) -> some View {
         Group {
-            if plan.displayRouteTitle != nil || plan.routeVersionId != nil {
+            if plan.displayRouteTitle != nil || plan.routeVersionId != nil || plan.routeUnavailable {
                 Section("徒步线路") { routeCard(plan) }
             }
             Section("集合与出发") {
-                PlanAlarmOption(id:planID).task { await NoticeHub.shared.current?.reschedule() }
+                if cachedAt == nil {
+                    PlanAlarmOption(id: planID).task { await NoticeHub.shared.current?.reschedule() }
+                }
                 scheduleRow("集合", icon: "person.2", value: HikingPlanMemberLabels.schedule(plan.meetAt, in: plan.timezone))
                 scheduleRow("出发", icon: "figure.hiking", value: HikingPlanMemberLabels.schedule(plan.startsAt, in: plan.timezone))
                 if let ends = plan.endsEta {
@@ -224,13 +262,14 @@ struct HikingPlanDetailView: View {
     }
 
     @ViewBuilder private func routeCard(_ plan: HikingPlan) -> some View {
-        if let route = plan.route, plan.routeAvailable != false {
+        if let route = plan.matchingPreview(routePreview) {
             NavigationLink {
                 HikingPublishedRouteView(api: api, initial: route, selectRoute: nil)
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let geometry = route.geometry {
-                        HikingPlanRouteMap(geometry: geometry, waypoints: route.waypoints ?? [])
+                    if route.geometry != nil {
+                        HikingPlanRouteMap(api: api, route: route, canRefresh: cachedAt == nil)
+                            .id(route.versionId)
                     }
                     Text(route.title).font(.headline)
                     Text("第 \(route.versionNo) 版 · " + route.difficultyTitle + " · " +
@@ -240,9 +279,14 @@ struct HikingPlanDetailView: View {
                 }
             }
         } else if let title = plan.routeTitle, !title.isEmpty {
+            if plan.routeAvailable, let thumbnail = HikingPlanRouteThumbnail(lines: plan.routePreviewLines ?? []) {
+                thumbnail.frame(height: 165)
+                    .background(HikingHomeColor.moss, in: .rect(cornerRadius: 14))
+                    .accessibilityLabel("线路轨迹预览")
+            }
             LabeledContent("线路", value: title)
         }
-        if plan.routeAvailable == false, plan.routeVersionId != nil {
+        if plan.routeUnavailable {
             Label("线路版本已不可用，等待发起人调整。", systemImage: "exclamationmark.circle")
                 .foregroundStyle(.secondary)
         }
@@ -286,14 +330,14 @@ struct HikingPlanDetailView: View {
         Section {
             if plan.allowedActions.contains("edit"), plan.allowedActions.contains("manage") {
                 NavigationLink(plan.lifecycle == "draft" ? "继续编辑草稿" : "修改行程") {
-                    HikingPlanEditorView(api: api, editing: plan)
+                    HikingPlanEditorView(api: api, editing: plan, initialRoute: plan.matchingPreview(routePreview))
                 }
             }
             if plan.allowedActions.contains("briefing"),
                plan.allowedActions.contains("manage") || plan.allowedActions.contains("reconfirm") {
                 NavigationLink(plan.allowedActions.contains("reconfirm") ? "核对变更后的行程" : "查看行前卡") {
                     HikingPlanBriefingView(
-                        api: api, planID: plan.id, title: plan.title, route: plan.route,
+                        api: api, planID: plan.id, title: plan.title, route: plan.matchingPreview(routePreview),
                         startAllowed: plan.canStartPersonalRecording,
                         expectedItineraryRevision: plan.itineraryRevision, onStart: onStart
                     )
@@ -333,13 +377,13 @@ struct HikingPlanDetailView: View {
                 } label: { footerLabel("管理报名与队伍", icon: "person.2") }
             } else if plan.allowedActions.contains("briefing") {
                 NavigationLink {
-                    HikingPlanBriefingView(api: api, planID: plan.id, title: plan.title, route: plan.route,
+                    HikingPlanBriefingView(api: api, planID: plan.id, title: plan.title, route: plan.matchingPreview(routePreview),
                                            startAllowed: plan.canStartPersonalRecording,
                                            expectedItineraryRevision: plan.itineraryRevision, onStart: onStart)
                 } label: { footerLabel("查看行前卡", icon: "map") }
             } else if plan.allowedActions.contains("edit") {
                 NavigationLink {
-                    HikingPlanEditorView(api: api, editing: plan)
+                    HikingPlanEditorView(api: api, editing: plan, initialRoute: plan.matchingPreview(routePreview))
                 } label: { footerLabel(plan.lifecycle == "draft" ? "继续编辑草稿" : "修改行程", icon: "pencil") }
             } else if let status = application?.status ?? plan.applicationStatus {
                 let pending = status == "pending"
@@ -368,17 +412,28 @@ struct HikingPlanDetailView: View {
     }
 
     private func load() async {
+        let token = UUID()
+        generation = token
         loading = true
         unavailable = nil
         offlineBriefing = nil
-        defer { loading = false }
+        defer { if token == generation { loading = false } }
         do {
-            let latest = try await api.plan(planID)
-            try Task.checkCancellation()
+            let latest = try await api.planSnapshot(["detail", planID.lowercased()]).refresh { saved in
+                guard token == generation, plan == nil, let first = saved.items.first,
+                      first.id.caseInsensitiveCompare(planID) == .orderedSame else { return }
+                plan = first
+                cachedAt = saved.savedAt
+            } request: {
+                try await api.plan(planID)
+            } items: { [$0] }
+            guard token == generation, !Task.isCancelled else { return }
             plan = latest
+            cachedAt = nil
             if latest.lifecycle == "confirmed",latest.role == "organizer" || latest.applicationStatus == "accepted",
                let service = NoticeHub.shared.current, service.account == api.accountID {
                 if service.permission == "unknown" { await service.inspectPermission() }
+                guard token == generation, !Task.isCancelled else { return }
                 let key = "notice.prompted."+service.scope
                 if service.permission == "notDetermined", !UserDefaults.standard.bool(forKey:key),!Task.isCancelled {
                     UserDefaults.standard.set(true,forKey:key)
@@ -394,7 +449,9 @@ struct HikingPlanDetailView: View {
                 cache?.remove(planID)
             }
             if latest.applicationStatus != nil, api.accountID != nil, latest.role != "organizer" {
-                application = try? await api.planApplication(planID)
+                let item = try? await api.planApplication(planID)
+                guard token == generation, !Task.isCancelled else { return }
+                application = item
             }
             if latest.lifecycle == "cancelled", let cancellationNoticeID, !Task.isCancelled {
                 try? await api.readPlanNotice(cancellationNoticeID, key: UUID().uuidString)
@@ -402,10 +459,15 @@ struct HikingPlanDetailView: View {
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled else { return }
-            plan = nil
+            guard token == generation, !Task.isCancelled else { return }
             application = nil
-            if HikingPlanMemberLabels.canUseOfflineAfter(error) { offlineBriefing = cache?.load(planID) }
+            if HikingPlanMemberLabels.canUseOfflineAfter(error) {
+                offlineBriefing = cache?.load(planID)
+                if plan != nil, cachedAt == nil { cachedAt = plan?.serverTime ?? .now }
+            } else {
+                plan = nil
+                cachedAt = nil
+            }
             if case let DestinationAPIError.http(status, _) = error, [401, 403, 404].contains(status) {
                 cache?.remove(planID)
             }
@@ -415,6 +477,7 @@ struct HikingPlanDetailView: View {
 
     private func updateApplication(_ action: String, decision: String? = nil, keepSolo: Bool? = nil) async {
         guard let plan, !sending else { return }
+        generation = UUID()
         sending = true
         actionError = nil
         defer { sending = false }
@@ -436,6 +499,7 @@ struct HikingPlanDetailView: View {
 
     private func blockOrganizer() async {
         guard let id = plan?.organizer?.id, !sending else { return }
+        generation = UUID()
         sending = true
         actionError = nil
         defer { sending = false }
@@ -465,12 +529,19 @@ struct HikingPlanDetailView: View {
 
 
 private struct HikingPlanRouteMap: View {
-    let geometry: HikingGeometry
-    let waypoints: [HikingOfflineWaypoints.Waypoint]
+    let api: DestinationAPI
+    let route: HikingPublishedRoute
+    let canRefresh: Bool
+    @State private var segments: [[CLLocationCoordinate2D]] = []
+    @State private var needsRetry = false
+    @State private var retry = 0
+
+    @concurrent private static func projected(_ geometry: HikingGeometry) async -> [[CLLocationCoordinate2D]] {
+        HikingCoordinates.project(geometry.lines).filter { $0.count >= 2 }
+    }
 
     var body: some View {
-        let segments = HikingCoordinates.project(geometry.lines).filter { $0.count >= 2 }
-        let points = waypoints.filter { $0.location != nil }
+        let points = (route.waypoints ?? []).filter { $0.location != nil }
         Map(interactionModes: []) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 MapPolyline(coordinates: segment)
@@ -498,6 +569,25 @@ private struct HikingPlanRouteMap: View {
         .clipShape(.rect(cornerRadius: 14))
         .allowsHitTesting(false)
         .accessibilityLabel(points.isEmpty ? "线路轨迹预览" : "线路轨迹和 \(points.count) 个航点")
+        .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in
+            if needsRetry { retry += 1 }
+        }
+        .task(id: "\(canRefresh)-\(retry)") {
+            needsRetry = false
+            guard let preview = route.geometry else { return }
+            let lines = await Self.projected(preview)
+            guard !Task.isCancelled else { return }
+            segments = lines
+            // Only the visible map needs full detail. A failed download leaves the preview in place.
+            guard canRefresh, route.geometryObject != nil else { return }
+            guard let complete = try? await api.routeGeometry(route), let geometry = complete.geometry else {
+                if !Task.isCancelled { needsRetry = true }
+                return
+            }
+            let full = await Self.projected(geometry)
+            guard !Task.isCancelled, !full.isEmpty else { return }
+            segments = full
+        }
     }
 }
 

@@ -96,7 +96,6 @@ class Base:
 class ChatTests(Base, TestCase):
     def test_history_receipts_withdraw_replay(self):
         self.login(None)
-        self.assertNotIn("preview", self.call(f"rooms/?destination_id={self.dest.uuid}")["items"][0])
         self.call(self.r, status=401)
         self.login(self.a)
         command = public()
@@ -272,39 +271,6 @@ class ChatTests(Base, TestCase):
         self.assertEqual(self.call(other, method="delete")["state"], "cancelled")
         self.call(self.msg + receipt["message_id"] + "/", method="delete")
         self.assertFalse(self.call(path + "access/", dict(variant="thumb"))["available"])
-
-    def test_bbox_handles_holes_touch_crossing_and_center_fallback(self):
-        from hiking_routes.models import DestinationBoundary
-
-        self.dest.active_boundary = DestinationBoundary.objects.create(
-            destination=self.dest,
-            revision=1,
-            quality="verified",
-            reason="test",
-            geometry={
-                "type": "MultiPolygon",
-                "coordinates": [
-                    [
-                        [[110, 30], [111, 30], [111, 31], [110, 31], [110, 30]],
-                        [[110.3, 30.3], [110.3, 30.7], [110.7, 30.7], [110.7, 30.3], [110.3, 30.3]],
-                    ]
-                ],
-            },
-        )
-        self.dest.center_lon, self.dest.center_lat = 110.5, 30.5
-        self.dest.save()
-        self.login(None)
-
-        def matches(bounds):
-            return [item["match"] for item in self.call("rooms/?bbox=" + bounds)["items"]]
-
-        self.assertEqual(matches("110.4,30.4,110.6,30.6"), [])
-        self.assertEqual(matches("111,30.2,111.1,30.3"), ["touch"])
-        self.assertEqual(matches("109.9,30.1,111.1,30.2"), ["intersects"])
-        Destination.objects.create(
-            name="中心点", status="published", region_code="CN", center_lon=110.5, center_lat=30.5
-        )
-        self.assertEqual(matches("110.4,30.4,110.6,30.6"), ["center"])
 
     def test_disable_preserves_privacy_paths(self):
         mid = self.call(self.msg, public(), status=201)["message_id"]

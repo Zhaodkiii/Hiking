@@ -286,7 +286,7 @@ struct HikingChatMap: View {
             destination = place
         }
         if let id = room.team?.routeVersionId {
-            lines = (try? await runtime.destinationAPI.routeVersion(id))?.geometry?.lines ?? []
+            lines = (try? await runtime.destinationAPI.routeForFollowing(versionID: id))?.geometry?.lines ?? []
         }
         var nextBatch = Date.distantPast
         while !Task.isCancelled && generation == epoch {
@@ -398,6 +398,11 @@ struct HikingChatMap: View {
                 session = try await api.post(path, body: ChatTeamStartBody(clientSessionId: id, takeover: false,
                                             policyVersion: 1, mode: "fixed", durationMinutes: duration, memberRevision: member, itineraryRevision: itinerary))
             } else if anonymousOnly, let revision = room.boundaryRevision, !team {
+                guard let placeID = room.destinationId else { throw ChatMapError.unavailable }
+                let place = try await runtime.destinationAPI.destination(placeID, exactBoundary: true)
+                guard !Task.isCancelled, generation == epoch, place.quality == "verified",
+                      place.boundaryRevision == revision, place.geometry != nil else { throw ChatMapError.unavailable }
+                destination = place
                 session = try await api.post(path, body: ChatAnonymousStartBody(clientSessionId: id, takeover: false,
                                 policyVersion: 1, roomId: room.id, boundaryRevision: revision))
             } else { throw ChatMapError.unavailable }

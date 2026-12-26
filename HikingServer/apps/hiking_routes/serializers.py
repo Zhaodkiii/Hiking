@@ -4,6 +4,18 @@ from .guide import GuideInput
 from .geometry import normalize_geometry, normalize_segments
 
 
+class GeometryLinksInput(serializers.Serializer):
+    version_ids = serializers.ListField(child=serializers.UUIDField(), default=list, max_length=20)
+    destination_ids = serializers.ListField(child=serializers.UUIDField(), default=list, max_length=20)
+
+    def validate(self, attrs):
+        if set(self.initial_data) - set(self.fields):
+            raise serializers.ValidationError("仅支持线路版本和目的地 ID")
+        if not 1 <= sum(len(ids) for ids in attrs.values()) <= 20:
+            raise serializers.ValidationError("每批需要 1 至 20 个 ID")
+        return {field: list(dict.fromkeys(ids)) for field, ids in attrs.items()}
+
+
 class DestinationInput(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     region_code = serializers.RegexField(r"^[A-Za-z0-9_-]+$", max_length=32)
@@ -91,13 +103,6 @@ class PublishRouteInput(serializers.Serializer):
         if not any(len(set(segment)) >= 2 for segment in segments):
             raise serializers.ValidationError("线路至少需要一条可绘制的轨迹段")
         return segments
-
-
-class CandidateInput(serializers.Serializer):
-    segments = serializers.JSONField()
-
-    def validate_segments(self, value):
-        return normalize_segments(value)
 
 
 class NearbyInput(serializers.Serializer):

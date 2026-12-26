@@ -84,7 +84,7 @@ struct RecordingLiveChooser: View {
                         .disabled(live.entering)
                     }
                 }
-                if loading {
+                if loading && items.isEmpty {
                     ProgressView("正在查找现场").frame(maxWidth: .infinity)
                 } else if let error {
                     message(error)
@@ -244,14 +244,17 @@ struct RecordingLiveChooser: View {
         let api = runtime.destinationAPI
         var request = parameters
         request["cursor"] = cursor
+        let prior = cursor == nil ? [] : items
+        func show(_ page: ChatDiscoveryPage) {
+            guard !Task.isCancelled, query == parameters, api.accountID == runtime.destinationAPI.accountID else { return }
+            var ids = Set(prior.map(\.id))
+            items = prior + page.items.filter { ids.insert($0.id).inserted }
+            next = page.nextCursor == cursor ? nil : page.nextCursor
+        }
         defer { if !Task.isCancelled, query == parameters { loading = false } }
         do {
-            let page: ChatDiscoveryPage = try await api.send("map-chat/rooms/", method: "GET", query: request,
-                body: nil as [String: String]?, authenticated: api.accountID != nil)
-            guard !Task.isCancelled, query == parameters, api.accountID == runtime.destinationAPI.accountID else { return }
-            var ids = Set(items.map(\.id))
-            items += page.items.filter { ids.insert($0.id).inserted }
-            next = page.nextCursor == cursor ? nil : page.nextCursor
+            let page = try await api.discoverRooms(request, preview: show)
+            show(page)
         } catch {
             guard !Task.isCancelled, query == parameters, api.accountID == runtime.destinationAPI.accountID else { return }
             self.error = issue(for: error)

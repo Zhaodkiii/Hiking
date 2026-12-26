@@ -3,6 +3,38 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class HikingPlanEditorTests: XCTestCase {
+    @MainActor func testTeamNeedsOnlyDestinationAndDay() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for visibility in [HikingPlanVisibility.invite, .publicPlan] {
+            var fields = HikingPlanDraft.Fields()
+            fields.visibility = visibility
+            fields.destinationID = UUID().uuidString
+            fields.destinationName = "雨崩"
+            fields.setSchedule(day: now.addingTimeInterval(86400), now: now)
+            fields.fillTeamTitle()
+            XCTAssertEqual(fields.title, "雨崩徒步计划")
+            XCTAssertTrue(fields.itineraryErrors.isEmpty)
+            XCTAssertTrue(fields.recruitmentErrors.isEmpty)
+            XCTAssertFalse(fields.repairTeamSchedule(now: now))
+        }
+    }
+
+    @MainActor func testBrokenTeamDraftRepairsDatesAndPreservesCustomName() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var fields = HikingPlanDraft.Fields()
+        fields.visibility = .invite
+        fields.title = "周末小分队"
+        fields.destinationName = "雨崩"
+        fields.destinationID = UUID().uuidString
+        fields.setSchedule(day: now, now: now)
+        fields.endsEta = now.addingTimeInterval(-86400)
+        fields.fillTeamTitle()
+        XCTAssertTrue(fields.repairTeamSchedule(now: now))
+        XCTAssertEqual(fields.title, "周末小分队")
+        XCTAssertTrue(fields.itineraryErrors.isEmpty)
+        XCTAssertTrue((fields.signupEndsAt ?? .distantPast) > now)
+    }
+
     @MainActor func testGuestDraftAndAccountDraftsStaySeparate() throws {
         let server = try XCTUnwrap(URL(string: "https://\(UUID().uuidString).example.test"))
         let guest = HikingPlanDraftStore(baseURL: server, accountID: nil, planID: nil)
@@ -61,7 +93,7 @@ nonisolated final class HikingPlanEditorTests: XCTestCase {
         {
           "id":"c80e754d-dc64-48bd-b4d7-8ec3e74ccf4e",
           "title":"","visibility":"private","lifecycle":"draft","join_state":"locked",
-          "revision":1,"itinerary_revision":1,"starts_at":null,
+          "revision":1,"itinerary_revision":1,"starts_at":null,"route_available":false,"has_route":false,
           "server_time":"2027-01-16T08:00:00.123456+08:00","allowed_actions":["edit","publish"]
         }
         """

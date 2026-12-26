@@ -39,16 +39,7 @@ HK-18K V1.3 保持已执行的初始迁移不变。新增 hiking_routes 0017、m
 | IM_AVATAR_RESOLVER | 可选受控头像适配器 Python 路径。接收 User，返回 HTTPS 地址和有效期的二元组，时效不超过 5 分钟。没有正式头像资源时客户端使用默认头像 |
 | IM_REDIS_URL | 默认 `redis://127.0.0.1:6379/4`。本机 .env 覆盖为 6379/0，缓存和 Channels 使用带前缀的键，勿暴露公网。生产限制访问者，临时位置实例不持久化，不与其他系统共享缓存 |
 
-总开关使用 true 或 1，其余布尔开关使用 1。新地点先写 closed 群，正式发布后开放。先开总开关保持只读，执行回填，再按验证结果放开文字、媒体和位置。每次更新环境需重启对应进程。
-
-```sh
-python manage.py backfill_chat_rooms --dry-run --kind destination
-python manage.py backfill_chat_rooms --dry-run --kind plan
-python manage.py backfill_chat_rooms --apply --kind destination --after 0 --limit 500
-python manage.py backfill_chat_rooms --apply --kind plan --after 0 --limit 500
-```
-
-按输出的 last 分批续跑。出现失败清单请先处理同批失败主键，回到原 after 重试。全部完成后再从 0 做 dry-run，核对两类 missing 均为 0。只回填已发布的多人活动计划，不向历史已结束的行程追授新成员权限。
+总开关使用 true 或 1，其余布尔开关使用 1。创建地点或多人行程前开启 IM_ENABLED。保存地点时自动绑定群聊，草稿群为 closed，正式发布后开放。多人行程和参与人变更由保存事件同步群聊及成员权限。每次更新环境需重启对应进程。
 
 ## 本机和容器启动
 
@@ -102,8 +93,8 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 
 记录地图和地点地图均使用同一套接口。选参考线路、查询附近和进入房间都不会创建位置共享会话。下列路径均相对于 `/api/v1/hiking/map-chat/`。
 
-- 用户主动打开附近列表后请求 `GET rooms/?near=经度,纬度,精度米`。经纬度使用 WGS84，建议保留四位小数，水平精度必须为正。与 `q`、`bbox`、`destination_id` 四选一。游客可查询，不返回聊天预览。附近只给出包含查询点或距边界不超过 20 km 的已发布开放或只读地点。无边界时按中心点筛选，不返回 `distance_m`。分页游标绑定查询条件且不含明文坐标。部署时反向代理应避免记录查询串。
-- `match=inside` 要求已核验且点在范围内，到最近边界的距离大于水平精度加 8 米的舍入余量。重叠区域全部返回，客户端让用户选择。其余返回 `nearby`，按距离排序。`distance_m` 为到最近边界的估算米数，含内孔。发现结果不授予共享权限。
+- 客户端从 [空间目录](../../docs/spatial-catalog.md) 同步已发布地点及其可见房间，在本地完成文字搜索、地图范围和附近匹配。附近匹配不上传经纬度。重叠区域由用户选择，发现结果不授予位置共享权限。
+- 通过 `GET /api/v1/hiking/spatial-catalog/rooms/?ids=id1,id2` 查询最多 20 个房间的可见状态。游客无消息预览，正式账号仅看到有权读取的最新消息和未读数。仅已核验边界返回 `boundary_revision`。客户端按房间 ID 合并结果，边界版本变更后重新核对范围。
 - 打开共享时请求 `POST rooms/{room_id}/avatar-shares/`，携带唯一 `client_session_id`、`takeover=false`、`policy_version=1` 和当前 `boundary_revision`。省略 `duration_minutes`。旧客户端显式传入时仍遵守原同意时限。创建后尚无公开标记。
 - 每隔返回的 `interval_seconds`（默认 15 秒）使用 `PUT rooms/{room_id}/avatar-shares/{session_id}/` 上传片区键、精度档、采样时间、边界版本、代次和递增序号。只有有效样本延长 `lease_until` 至服务端当前时间后 90 秒。公开头像的 `expires_at` 最迟为采样后 90 秒，且不得晚于租约。未上传原始坐标、历史轨迹和方向。公开头像仅向有权限的房间成员展示，包含场外成员。
 - 关闭或退出时立即停止采样并对同一会话调用 `DELETE`。重试删除已停止会话仍成功，旧会话的迟到更新不能覆盖后续会话。网络中断后客户端优先补撤销，失联时标记与租约自行过期。再次打开使用新会话标识。
@@ -111,11 +102,11 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 在 HikingServer 目录下运行隔离验收。配置使用 SQLite 内存库、进程内缓存和内存消息通道。
 
 ```sh
-.venv/bin/python manage.py test map_chat.test_nearby map_chat.test_sharing --settings=hiking_server.test_settings
+.venv/bin/python manage.py test hiking_routes.test_spatial_catalog map_chat.test_sharing --settings=hiking_server.test_settings
 .venv/bin/python manage.py test map_chat --settings=hiking_server.test_settings
 ```
 
-专项覆盖重叠范围、内孔、定位误差、中心回退、游标、双账号可见性、跨租约续期、无效样本拒绝、换地点、迟到请求、重复关闭、权限撤回和旧版固定时限。
+服务端专项覆盖房间批量查询、边界版本、可见性、账号权限、双账号可见性、跨租约续期、无效样本拒绝、换地点、迟到请求、重复关闭、权限撤回和旧版固定时限。
 
 ## HK-18L 图片、协作与私有任务
 

@@ -3,8 +3,8 @@ from datetime import timezone as utc_timezone
 from django.db.models import Count, F, Q
 from django.utils import timezone
 
+from hiking_routes.geo_store import preview_geometry
 from hiking_routes.models import Destination, Route
-from hiking_routes.services import route_data
 
 from .extras import blocked_between, invite_access
 from .models import Participant, Plan, PlanMeeting
@@ -30,7 +30,10 @@ def profile(user):
 
 def plan_query():
     return Plan.objects.select_related(
-        "organizer", "destination", "route_version__primary_destination", "route_version__route",
+        "organizer", "destination", "route_version__route",
+    ).defer(
+        "destination__draft", "destination__guide", "route_version__public_waypoints",
+        "route_version__public_photos", "route_version__elevation_profile", "route_version__description",
     )
 
 
@@ -241,11 +244,13 @@ def plan_data(plan, user, *, detail=False, now=None, route_preview=True):
         "id": str(plan.uuid), "client_uuid": str(plan.client_uuid) if owner else None,
         "title": plan.title, "intro": plan.intro,
         "organizer": profile(plan.organizer),
-        "destination_id": uuid_value(plan.destination), "route_version_id": uuid_value(plan.route_version),
-        "route_id": uuid_value(plan.route_version.route) if plan.route_version_id else None,
+        "destination_id": uuid_value(plan.destination),
+        "has_route": bool(plan.route_version_id),
+        "route_version_id": uuid_value(plan.route_version) if available else None,
+        "route_id": uuid_value(plan.route_version.route) if available else None,
         "destination_name": plan.destination_name_snapshot or (plan.destination.name if plan.destination else None),
         "route_title": plan.route_title_snapshot or (plan.route_version.title if plan.route_version else None),
-        "difficulty": plan.route_version.difficulty if plan.route_version_id else None,
+        "difficulty": plan.route_version.difficulty if available else None,
         "visibility": plan.visibility, "lifecycle": lifecycle, "join_state": join_state,
         "revision": plan.revision, "itinerary_revision": plan.itinerary_revision,
         "timezone": plan.timezone, "min_people": plan.min_people, "max_people": plan.max_people,
@@ -264,10 +269,8 @@ def plan_data(plan, user, *, detail=False, now=None, route_preview=True):
         "confirmed_at", "cancelled_at",
     ):
         data[field] = time_value(getattr(plan, field))
-    if detail and available:
-        data["route"] = route_data(plan.route_version)
-    if not detail and available and route_preview:
-        data["route_preview_lines"] = _route_preview_lines(plan.route_version.geometry)
+    if available and route_preview:
+        data["route_preview_lines"] = _route_preview_lines(preview_geometry(plan.route_version))
     if detail and owner and not plan.hidden_at:
         data["meeting"] = meeting_data(plan)
     if plan.lifecycle == Plan.Lifecycle.CANCELLED and (owner or person):

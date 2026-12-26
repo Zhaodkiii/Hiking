@@ -611,7 +611,7 @@ struct HikingHomeView: View {
         let request = routes.start(region: key)
         requestID = request
         defer { if requestID == request { requestID = nil } }
-        if cursor == nil, !isReady, HikingCacheConfiguration.enabled {
+        if cursor == nil, !isReady {
             // Allow the independent destination snapshot to paint even when recommendations time out.
             var timestamp: Date?
             let snapshot = try? await HikingDiscoveryReader.$intent.withValue(.localOnly) {
@@ -636,7 +636,7 @@ struct HikingHomeView: View {
                 let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
                     guard firstPage, routeKey == key, requestID == request,
                           let cached = snapshot as? HomeExplorePage else { return }
-                    places = cached.destinations ?? []
+                    places = cached.destinations
                     routes.complete(request, items: cached.items, cacheDate: date)
                 }) {
                     try await destinationAPI.explore(query: "", region: current, cursor: token) {
@@ -645,22 +645,7 @@ struct HikingHomeView: View {
                 }
                 guard !Task.isCancelled, routeKey == key, requestID == request else { return }
                 items += page.items.filter { seen.insert($0.id).inserted }
-                destinations += (page.destinations ?? []).filter { ids.insert($0.id).inserted }
-                if token == nil && page.explore != true {
-                    if !items.isEmpty && !destinations.isEmpty {
-                        places = destinations
-                        nextCursor = page.nextCursor
-                        routes.complete(request, items: items, cacheDate: cacheDate)
-                    }
-                    // Compatibility with servers which only attach parents of listed routes.
-                    var placeCursor: String?
-                    repeat {
-                        guard let extra = try? await destinationAPI.destinations(region: current, cursor: placeCursor) else { break }
-                        destinations += extra.items.filter { ids.insert($0.id).inserted }
-                        placeCursor = extra.nextCursor == placeCursor ? nil : extra.nextCursor
-                    } while placeCursor != nil && !Task.isCancelled
-                }
-                guard !Task.isCancelled, routeKey == key, requestID == request else { return }
+                destinations += page.destinations.filter { ids.insert($0.id).inserted }
                 token = page.nextCursor
                 if let token, !cursors.insert(token).inserted { throw DestinationAPIError.response }
                 nextCursor = token
@@ -811,7 +796,7 @@ private extension HikingHomeView {
             if let plan = item.plan { planDetail(plan, api: api) }
         case .briefing:
             if let plan = item.plan {
-                HikingPlanBriefingView(api: api, planID: plan.id, title: plan.displayTitle, route: plan.route,
+                HikingPlanBriefingView(api: api, planID: plan.id, title: plan.displayTitle, route: nil,
                                       startAllowed: plan.canStartPersonalRecording,
                                       expectedItineraryRevision: plan.itineraryRevision, onStart: planning.start)
             }

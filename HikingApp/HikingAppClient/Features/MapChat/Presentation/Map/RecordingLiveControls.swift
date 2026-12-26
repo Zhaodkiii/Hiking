@@ -21,31 +21,31 @@ struct RecordingMapComments: View {
             let expanded = live.expandedComments || live.inputOpen
             let suspended = recording.recordingRouteOffCourse(at: .now) || availableHeight < (live.inputOpen ? 64 : 140)
             VStack(alignment: .leading, spacing: 0) {
-                if !suspended && !live.inputOpen && runtime.transcript.contains(where: {
-                    $0.roomId == room.id && $0.kind != "withdrawn" && $0.kind != "revoked"
-                }) {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                            live.expandedComments.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("弹幕").font(.footnote.weight(.semibold))
-                            Image(systemName: "chevron.down").font(.caption2.bold())
-                                .rotationEffect(.degrees(expanded ? 180 : 0))
-                        }
-                        .padding(.horizontal, 12)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .frame(minHeight: 30)
-                        .background(.thinMaterial, in: Capsule())
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(expanded ? "收起弹幕" : "展开弹幕")
-                    .accessibilityIdentifier(expanded ? "recording.collapseComments" : "recording.expandComments")
-                }
+//                if !suspended && !live.inputOpen && runtime.transcript.contains(where: {
+//                    $0.roomId == room.id && $0.kind != "withdrawn" && $0.kind != "revoked"
+//                }) {
+//                    Button {
+//                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+//                            live.expandedComments.toggle()
+//                        }
+//                    } label: {
+//                        HStack(spacing: 6) {
+//                            Text("弹幕").font(.footnote.weight(.semibold))
+//                            Image(systemName: "chevron.down").font(.caption2.bold())
+//                                .rotationEffect(.degrees(expanded ? 180 : 0))
+//                        }
+//                        .padding(.horizontal, 12)
+//                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+//                        .frame(minHeight: 30)
+//                        .background(.thinMaterial, in: Capsule())
+//                        .glassEffect(.regular.interactive(), in: .capsule)
+//                        .frame(height: 44)
+//                        .contentShape(Rectangle())
+//                    }
+//                    .buttonStyle(.plain)
+//                    .accessibilityLabel(expanded ? "收起弹幕" : "展开弹幕")
+//                    .accessibilityIdentifier(expanded ? "recording.collapseComments" : "recording.expandComments")
+//                }
                 if expanded {
                     LiveMapComments(enabled: true, composing: live.composing, open: live.openMapChat,
                                     inset: 0, session: live.session, suspended: suspended, recording: recording,

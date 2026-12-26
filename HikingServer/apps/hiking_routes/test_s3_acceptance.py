@@ -59,8 +59,10 @@ class HikingS3AcceptanceTests(TestCase):
         data = self.payload(self.public_api.get(f"{PUBLIC}destinations/{place.uuid}/"))
         self.assertEqual(data["boundary_revision"], 1)
         self.assertEqual(data["quality"], "approximate")
-        self.assertEqual(data["geometry"], original)
-        area = shape(data["geometry"])
+        self.assertIsNone(data["geometry"])
+        self.assertEqual(data["boundary_object"]["sha256"], boundary.__dict__["geometry"]["sha256"])
+        area = shape(original)
+        self.assertEqual(data["boundary_object"]["bounds"], list(area.bounds))
         for point in [(114.165662, 27.459162), (114.1987477, 27.5250677), (114.2353034, 27.5616236)]:
             self.assertTrue(area.contains(Point(*point)))
         self.assertFalse(area.covers(Point(114.4, 27.8)))
@@ -219,7 +221,8 @@ class HikingS3AcceptanceTests(TestCase):
         self.assertEqual(public["name"], "S3 验收地点")
         self.assertEqual(public["center_lon"], 114.17)
         self.assertIn("S3 别名", public["aliases"])
-        self.assertIsNotNone(public["geometry"])
+        self.assertIsNone(public["geometry"])
+        self.assertIsNotNone(public["boundary_object"])
         matches = self.payload(self.public_api.get(f"{PUBLIC}destinations/", {"q": "S3 别名"}))
         self.assertEqual([item["id"] for item in matches["items"]], [destination_id])
 
@@ -356,11 +359,6 @@ class HikingS3AcceptanceTests(TestCase):
 
         self.assertIn(route["id"], {row["id"] for row in self.groups(target_id, "matched")})
         self.assertEqual(self.groups(target_id, "assigned"), [])
-        request_path = f"{PUBLIC}destination-candidates/"
-        anonymous_match = self.public_api.post(request_path, {"segments": segments}, format="json")
-        self.assertIn(anonymous_match.status_code, (401, 403))
-        candidates = self.payload(self.reader_api.post(request_path, {"segments": segments}, format="json"))["items"]
-        self.assertIn(target_id, {row["destination"]["id"] for row in candidates})
         self.assertIn(route["id"], {row["id"] for row in self.payload(self.public_api.get(route_path))["items"]})
 
         reassign = f"/api/admin/v1/routes/{route['id']}/reassign/"

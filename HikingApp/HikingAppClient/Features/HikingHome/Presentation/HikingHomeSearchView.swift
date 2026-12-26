@@ -246,7 +246,7 @@ struct HikingHomeSearchView: View {
             let item: HikingHomeDestination
             switch entry.kind {
             case .place: item = .place(try await drawer.api.destination(entry.targetID))
-            case .route: item = .route(try await drawer.api.currentRoute(entry.targetID))
+            case .route: item = .route(try await drawer.api.routeMetadata(routeID: entry.targetID))
             }
             try Task.checkCancellation()
             guard pendingRecent == entry else { return }

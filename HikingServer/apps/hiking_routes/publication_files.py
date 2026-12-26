@@ -12,6 +12,7 @@ from common.exceptions import APIError
 from common.oss_direct import bucket_for_upload, sign_put
 from hiking_records.storage import SIGNED_URL_SECONDS, sign_get
 
+from .geo_store import boundary_reference, mobile_object_key, route_reference
 from .models import Destination, RouteVersion
 from .services import published_routes, route_data
 
@@ -31,25 +32,45 @@ def get_manifest_file(version):
     return get_object_or_404(version.offline_files, role="manifest")
 
 
-def geometry_link(version):
-    from .geo_store import route_reference
-    ref = route_reference(version)
-    if not ref:
-        raise APIError("FILE_NOT_FOUND", status_code=404)
-    url = bucket_for_upload(settings.ALIYUN_OSS_BUCKET).sign_url(
-        "GET", ref["key"], SIGNED_URL_SECONDS, slash_safe=True,
-        params={"response-cache-control": "private, no-store"},
-    )
-    return {"version_id": str(version.uuid), "size": ref["size"], "sha256": ref["sha256"],
-            "url": url, "expires_at": timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS)}
+def geometry_links(*, version_ids, destination_ids):
+    """Authorize by public IDs only. Never accept object keys or return private paths."""
+    refs = []
+    if version_ids:
+        versions = visible_versions().select_related(None).select_related("route").only(
+            "uuid", "geometry", "content_source_id", "route__uuid", "route__owner_id"
+        ).in_bulk(version_ids, field_name="uuid")
+        for uid in version_ids:
+            if uid in versions and (ref := route_reference(versions[uid])):
+                refs.append(("version_id", uid, ref))
+    if destination_ids:
+        places = Destination.objects.filter(status=Destination.Status.PUBLISHED).select_related(
+            "active_boundary"
+        ).only("uuid", "active_boundary__geometry").in_bulk(destination_ids, field_name="uuid")
+        for uid in destination_ids:
+            if uid in places and (ref := boundary_reference(places[uid].active_boundary)):
+                refs.append(("destination_id", uid, ref))
+    if not refs:
+        return []
+
+    signer = bucket_for_upload(settings.ALIYUN_OSS_BUCKET)
+    expires_at = timezone.now() + timedelta(seconds=SIGNED_URL_SECONDS)
+    items = []
+    for field, uid, ref in refs:
+        url = signer.sign_url(
+            "GET", ref["key"], SIGNED_URL_SECONDS, slash_safe=True,
+            params={"response-cache-control": "private, no-store"},
+        )
+        items.append({field: str(uid), "size": ref["size"], "sha256": ref["sha256"],
+                      "url": url, "expires_at": expires_at})
+    return items
 
 
-def public_detail(version, *, direct=False):
+def public_detail(version):
     """Attach only validated, immutable display descriptors to an authorized detail.
 
     Do not rewrite stored manifests, expose source identities or sign on a cache hit.
     """
-    data = route_data(version, include_elevation=True, compact=direct)
+    data = route_data(version, include_elevation=True, compact=True)
     if not (data["photos"] or any(point.get("photos") for point in data["waypoints"])):
         return data
     assets = {}
@@ -128,11 +149,6 @@ def _file_type(path):
     return ("photo" if match[2] == "display" else "thumbnail"), "image/jpeg"
 
 
-def _object_key(owner_id, route_id, version_id, file_id, digest, path):
-    return (f"hiking/{settings.HIKING_OSS_ENV}/mobile-routes/{owner_id}/"
-            f"{route_id}/{version_id}/{file_id}/{digest}/{path}")
-
-
 def grants(user, values):
     from .models import Route
     route_id, version_id = values["route_id"], values["version_id"]
@@ -145,7 +161,7 @@ def grants(user, values):
     for row in values["files"]:
         path, uid, digest = row["path"], row["file_id"], row["sha256"]
         _, mime = _file_type(path)
-        key = _object_key(user.pk, route_id, version_id, uid, digest, path)
+        key = mobile_object_key(user.pk, route_id, version_id, uid, digest, path)
         url, headers = sign_put(signer, key, 900, mime, md5=row["content_md5"], size=row["size"])
         token = signing.dumps([user.pk, str(route_id), str(version_id), str(uid), path, digest, row["size"]],
                               salt=SALT)
@@ -170,7 +186,7 @@ def descriptors(user, values):
         role, _ = _file_type(path)
         assets[path] = dict(uuid=UUID(uid), path=path, size=size, sha256=digest,
                             role=role, required=role != "photo", bucket=settings.ALIYUN_OSS_BUCKET,
-                            final_key=_object_key(owner, route, version, uid, digest, path))
+                            final_key=mobile_object_key(owner, route, version, uid, digest, path))
     photos = [*values["photos"], *(photo for point in values["waypoints"] for photo in point["photos"])]
     if (not CORE_FILES.keys() <= assets.keys() or len(assets) != len(CORE_FILES) + 2 * len(photos)
             or len({photo["sort_order"] for photo in photos}) != len(photos)):
@@ -194,8 +210,9 @@ def _validate_reference(asset, version):
     if asset.role != role:
         raise APIError("FILE_NOT_FOUND", status_code=404)
     route = version.route
-    if route.owner_id and asset.final_key == _object_key(route.owner_id, route.uuid, version.uuid,
-                                                         asset.uuid, asset.sha256, asset.path):
+    if route.owner_id and asset.final_key == mobile_object_key(
+        route.owner_id, route.uuid, version.uuid, asset.uuid, asset.sha256, asset.path
+    ):
         return
     # The operator's local KMZ importer creates deterministic UUIDs and a
     # separate immutable catalog namespace. Never accept private activity keys.

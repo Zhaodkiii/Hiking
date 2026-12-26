@@ -33,12 +33,10 @@ nonisolated final class HikingImagePipelineTests: XCTestCase {
             XCTAssertEqual(payload, data)
         }
         XCTAssertEqual(calls, 1)
-        if HikingCacheConfiguration.enabled {
-            service.clear()
-            let fromDisk = try await service.bytes(resource)
-            XCTAssertEqual(fromDisk, data)
-            XCTAssertEqual(calls, 1)
-        }
+        service.clear()
+        let fromDisk = try await service.bytes(resource)
+        XCTAssertEqual(fromDisk, data)
+        XCTAssertEqual(calls, 1)
     }
 
     @MainActor func testResponseLimitsAndPrivateContentNeverReused() {
@@ -98,7 +96,6 @@ nonisolated final class HikingImagePipelineTests: XCTestCase {
     }
 
     @MainActor func testExpiredImageWithMatchingETagReusesVerifiedBytes() async throws {
-        guard HikingCacheConfiguration.enabled else { throw XCTSkip("Public cache disabled") }
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let disk = HikingCache(root: root, enabled: true)

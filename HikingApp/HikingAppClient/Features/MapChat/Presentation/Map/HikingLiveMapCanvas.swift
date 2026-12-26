@@ -24,8 +24,6 @@ struct HikingLiveMapCanvas: View {
     var live = true
     var sharing: ChatPublicShare?
     var home: HomeMapBrowse? = nil
-    // The place endpoint includes full geometry, while explore returns sampled paths.
-    var hasFullVersions = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
@@ -50,7 +48,6 @@ struct HikingLiveMapCanvas: View {
     private struct DetailRequest: Equatable {
         let versionID: String?
         let retry: Int
-        let full: Bool
     }
 
     var body: some View {
@@ -60,26 +57,26 @@ struct HikingLiveMapCanvas: View {
                              areas: showPeople ? areas : [], places: places, now: now,
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
-                             detail: detail)
+                             detail: detail, boundaryAPI: runtime.destinationAPI)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
                 if home?.live != false { controls.padding(.top, home == nil ? 0 : 52) }
             }
-            .task(id: DetailRequest(versionID: route?.versionId, retry: retry, full: hasFullVersions)) {
+            .task(id: DetailRequest(versionID: route?.versionId, retry: retry)) {
                 failedVersion = nil
                 guard let route, detail == nil else { return }
                 do {
-                    let result: LiveRouteDetail
-                    if hasFullVersions, route.geometry != nil {
-                        result = try await LiveRouteDetail.prepare(route, for: route)
-                    } else {
-                        result = try await LiveRouteDetail.load(route, api: runtime.destinationAPI)
-                    }
+                    // Let a swipe across several cards settle before requesting a file.
+                    try await Task.sleep(for: .milliseconds(120))
+                    let result = try await LiveRouteDetail.load(route, api: runtime.destinationAPI)
                     try Task.checkCancellation()
                     details = [result] + details.prefix(2)
                 } catch {
                     if !Task.isCancelled { failedVersion = route.versionId }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in
+                if let failedVersion, failedVersion == route?.versionId { retry += 1 }
             }
             .onChange(of: home?.live) {
                 location = nil

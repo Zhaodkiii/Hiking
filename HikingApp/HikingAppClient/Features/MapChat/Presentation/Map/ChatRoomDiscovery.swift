@@ -43,7 +43,7 @@ struct ChatRoomDiscovery: View {
                 }
                 .frame(minHeight: 150, maxHeight: 280)
             List {
-                if loading { ProgressView("正在查找聊天室") }
+                if loading && results.isEmpty { ProgressView("正在查找聊天室") }
                 if moved {
                     Text("地图范围已变化，请重新搜索。").foregroundStyle(.secondary)
                 } else if !loading && results.isEmpty {
@@ -118,12 +118,15 @@ struct ChatRoomDiscovery: View {
             do {
                 var terms = query
                 terms["cursor"] = cursor
-                let page: ChatDiscoveryPage = try await api.send("map-chat/rooms/", method: "GET", query: terms,
-                    body: nil as [String: String]?, authenticated: api.accountID != nil)
-                guard request == id, api.accountID == runtime.destinationAPI.accountID else { return }
-                var ids = Set(results.map(\.roomId))
-                results += page.items.filter { ids.insert($0.roomId).inserted }
-                next = page.nextCursor == cursor ? nil : page.nextCursor
+                let prior = cursor == nil ? [] : results
+                func show(_ page: ChatDiscoveryPage) {
+                    guard request == id, api.accountID == runtime.destinationAPI.accountID else { return }
+                    var ids = Set(prior.map(\.roomId))
+                    results = prior + page.items.filter { ids.insert($0.roomId).inserted }
+                    next = page.nextCursor == cursor ? nil : page.nextCursor
+                }
+                let page = try await api.discoverRooms(terms, preview: show)
+                show(page)
             } catch { if request == id { notice = error.localizedDescription } }
         }
     }

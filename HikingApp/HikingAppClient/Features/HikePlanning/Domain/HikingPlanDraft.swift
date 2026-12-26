@@ -111,6 +111,25 @@ struct HikingPlanDraft: Codable, Equatable {
             endsEta = start.addingTimeInterval(6 * 3600)
         }
 
+        mutating func fillTeamTitle() {
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let destinationName {
+                title = String(destinationName.prefix(56)) + "徒步计划"
+            }
+        }
+
+        @discardableResult
+        mutating func repairTeamSchedule(now: Date = .now) -> Bool {
+            if let start = startsAt, let meet = meetAt, let end = endsEta,
+               let cutoff = signupEndsAt, cutoff > now, cutoff <= meet, meet <= start, end > start {
+                return false
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let day = startsAt.flatMap { $0 >= calendar.startOfDay(for: now) ? $0 : nil }
+            setSchedule(day: day, now: now)
+            return true
+        }
+
         var itineraryErrors: [String] {
             var errors: [String] = []
             if destinationID == nil { errors.append("请选择徒步目的地。") }
@@ -163,7 +182,6 @@ struct HikingPlanDraft: Codable, Equatable {
         fields.intro = plan.intro ?? ""
         fields.destinationID = plan.destinationId
         fields.destinationName = plan.destinationName
-        if let route = plan.route { fields.selectRoute(route) }
         fields.routeVersionID = plan.routeVersionId
         fields.routeID = plan.routeId
         fields.routeTitle = plan.displayRouteTitle

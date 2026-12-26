@@ -18,6 +18,7 @@ struct TeamRouteView: View {
     @State private var route: HikingPublishedRoute?
     @State private var retry = 0
     @State private var errorText: String?
+    @State private var pickedPreview: HikingPublishedRoute?
 
     private var current: TrailTeamRoute? {
         guard recordingMode, let reference = recording.publishedReference, UUID(uuidString: reference.versionId) != nil,
@@ -45,7 +46,7 @@ struct TeamRouteView: View {
                         .font(.headline)
                 }
                 if value.isLeader { leaderOptions }
-                if let target, route?.versionId == target.id {
+                if let target {
                     if publishing {
                         primary("发布到队伍", id: "team.route.publish") {
                             change("publish", id: target.id)
@@ -79,7 +80,11 @@ struct TeamRouteView: View {
         .interactiveDismissDisabled(busy)
         .navigationTitle("队伍线路")
         .navigationDestination(isPresented: $picking) {
-            TeamRouteChooser(api: runtime.destinationAPI, destinationID: value.destinationId) { picked in choice = picked; picking = false }
+            TeamRouteChooser(api: runtime.destinationAPI, destinationID: value.destinationId) { picked in
+                pickedPreview = picked
+                choice = TrailTeamRoute(id: picked.versionId, title: picked.title)
+                picking = false
+            }
         }
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
         .onChange(of: value.routeVersion) {
@@ -92,31 +97,17 @@ struct TeamRouteView: View {
             route = nil
             errorText = nil
             guard let id = target?.id else { return }
-            do {
-                let api = runtime.destinationAPI
-                let loaded: HikingPublishedRoute
-                if let package = HikingOfflineRouteStore.shared.packages(server: api.baseURL)
-                    .first(where: { $0.route.versionId == id }),
-                   let offline = try? await HikingOfflineRouteStore.shared.open(package) {
-                    loaded = offline.route
-                } else { loaded = try await api.routeVersion(id) }
-                try Task.checkCancellation()
-                guard loaded.versionId == id else {
-                    throw TrackStoreError(message: "线路版本已变更，请重新选择。")
-                }
-                guard loaded.demo != true else {
-                    throw TrackStoreError(message: "演示线路无法用于组队，请选择公开线路。")
-                }
-                guard ["complete", "partial"].contains(loaded.coverage) else {
-                    throw TrackStoreError(message: "这条线路缺少可用的轨迹覆盖信息，请选择其他线路。")
-                }
-                guard loaded.distanceM > 0, loaded.geometry?.hasValidReferenceGeometry == true else {
-                    throw TrackStoreError(message: "线路缺少有效轨迹，请选择其他线路。")
-                }
-                route = loaded
-            } catch DestinationAPIError.http(404, _) {
-                if !Task.isCancelled { errorText = "找不到该线路版本，可能已下架。请重新选择线路。" }
-            } catch { if !Task.isCancelled { errorText = error.localizedDescription } }
+            if let pickedPreview, pickedPreview.versionId == id {
+                route = pickedPreview
+                return
+            }
+            let preview = await runtime.destinationAPI.routePreview(versionID: id)
+            guard !Task.isCancelled, target?.id == id else { return }
+            guard let preview, preview.versionId == id else {
+                errorText = "暂时无法显示预览，可重试或直接加载完整线路。"
+                return
+            }
+            route = preview
         }
         .confirmationDialog("取消推荐后，已跟随的队友仍会保留当前线路。", isPresented: $removing, titleVisibility: .visible) {
             Button("取消线路推荐", role: .destructive) { change("clear") }
@@ -215,7 +206,7 @@ struct TeamRouteMap: View {
 struct TeamRouteChooser: View {
     let api: DestinationAPI
     let destinationID: String?
-    let choose: (TrailTeamRoute) -> Void
+    let choose: (HikingPublishedRoute) -> Void
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var search = ""
     @State private var routes: [HikingPublishedRoute] = []
@@ -248,7 +239,7 @@ struct TeamRouteChooser: View {
         if !items.isEmpty {
             Section(title) {
                 ForEach(items, id: \.versionId) { route in
-                    Button { choose(.init(id: route.versionId, title: route.title)) } label: {
+                    Button { choose(route) } label: {
                         HStack {
                             HikingTrailThumbnail(geometry: route.geometry, color: .orange)
                             VStack(alignment: .leading, spacing: 5) {
@@ -272,7 +263,8 @@ struct TeamRouteChooser: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         var found = Set<String>()
         func keep(_ item: HikingPublishedRoute) -> Bool {
-            guard item.demo != true, UUID(uuidString: item.versionId) != nil,
+            guard destinationID == nil || item.destinationId == destinationID,
+                  item.demo != true, UUID(uuidString: item.versionId) != nil,
                   ["complete", "partial"].contains(item.coverage), item.distanceM > 0 else { return false }
             return found.insert(item.versionId).inserted
         }

@@ -98,7 +98,7 @@ struct HikingOfflineWaypoints: Decodable {
     let waypoints: [Waypoint]
     let photos: [Waypoint.Photo]?
 
-    struct Waypoint: Codable, Identifiable {
+    nonisolated struct Waypoint: Codable, Identifiable, Sendable {
         let id: UUID
         let name: String
         let lon: Double

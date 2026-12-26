@@ -162,15 +162,6 @@ class Area(models.Model):
         unique_together = [["room", "boundary", "area_key"]]
 
 
-class AreaPlace(models.Model):
-    area = models.ForeignKey("Area", on_delete=models.CASCADE, related_name="+")
-    place = models.ForeignKey("Place", on_delete=models.CASCADE, related_name="+")
-
-    class Meta:
-        db_table = "map_chat_area_place"
-        unique_together = [["area", "place"]]
-
-
 class Message(models.Model):
     uuid = models.UUIDField(unique=True, default=uuid4)
     room = models.ForeignKey("Room", on_delete=models.CASCADE, related_name="+")

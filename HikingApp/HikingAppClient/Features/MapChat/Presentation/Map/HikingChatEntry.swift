@@ -170,7 +170,7 @@ private struct DestinationChatLink: View {
         failed = false
         loaded = false
         do {
-            let page: ChatDiscoveryPage = try await runtime.api.get("rooms/", query: ["destination_id": id])
+            let page = try await runtime.destinationAPI.discoverRooms(["destination_id": id])
             try Task.checkCancellation()
             if let server = try? ChatWire.date(page.serverTime) {
                 serverOffset = server.timeIntervalSinceNow
@@ -228,6 +228,7 @@ private struct DestinationChatLink: View {
 }
 
 private struct DestinationChatCard: View {
+    @Environment(ChatRuntime.self) private var runtime
     let action: String
     let message: String
     var unread = 0
@@ -267,7 +268,7 @@ private struct DestinationChatCard: View {
                 }.foregroundStyle(HikingDiscoveryStyle.forest)
             }
             if let map, let destination = map.destination {
-                DestinationTrailPreview(destination: destination, routes: map.routes)
+                DestinationTrailPreview(destination: destination, routes: map.routes, boundaryAPI: runtime.destinationAPI)
                 let count = map.relation == .all ? max(map.routes.count, destination.publishedRouteCount) : map.routes.count
                 Text(["\(count) 条线路", metadata].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(.secondary)

@@ -306,10 +306,52 @@ final class TrailTeamSession {
         return value
     }
 
+    /// Both publishing and adopting use the pinned version. The dashboard
+    /// preview never authorizes a route, even when its polyline looks valid.
+    static func verifiedRoute(_ versionID: String, destinationID: String?,
+                              api: DestinationAPI) async throws -> HikingPublishedRoute {
+        guard UUID(uuidString: versionID) != nil else { throw ChatFailure.stale }
+        let loaded = try await api.routeForFollowing(versionID: versionID)
+        try Task.checkCancellation()
+        try await validateRoute(loaded, versionID: versionID, destinationID: destinationID)
+        try Task.checkCancellation()
+        return loaded
+    }
+
+    @concurrent static func validateRoute(_ route: HikingPublishedRoute, versionID: String,
+                                          destinationID: String?) async throws {
+        guard let version = UUID(uuidString: versionID), version == UUID(uuidString: route.versionId),
+              UUID(uuidString: route.id) != nil else {
+            throw TrackStoreError(message: "线路版本已变更，请重新选择。")
+        }
+        if let destinationID, destinationID.lowercased() != route.destinationId?.lowercased() {
+            throw TrackStoreError(message: "请选择队伍目的地的线路。")
+        }
+        guard route.demo != true, ["complete", "partial"].contains(route.coverage) else {
+            throw TrackStoreError(message: "请选择有轨迹覆盖信息的公开线路。")
+        }
+        guard route.distanceM.isFinite, route.distanceM > 0, route.geometryObject == nil,
+              route.geometry?.hasValidReferenceGeometry == true else {
+            throw TrackStoreError(message: "未能确认完整轨迹，请重试或选择其他线路。")
+        }
+    }
+
     func act(_ action: String, targetId: String? = nil, routeVersionId: String? = nil) async throws {
         guard let current = team else { throw ChatFailure.stale }
-        if action == "adopt", let routeVersionId, routeVersionId != current.routeVersionId {
-            throw TeamError("队伍线路已更新，请查看最新版。")
+        if action == "publish" {
+            guard let runtime, let routeVersionId, current.isLeader, !offline else { throw ChatFailure.stale }
+            let token = binding
+            _ = try await Self.verifiedRoute(routeVersionId, destinationID: current.destinationId, api: runtime.destinationAPI)
+            guard binding == token, team?.id == current.id, team?.isLeader == true,
+                  team?.memberRevision == current.memberRevision, team?.itineraryRevision == current.itineraryRevision,
+                  team?.routeRevision == current.routeRevision else {
+                throw TeamError("队伍或线路已更新，请重新确认。")
+            }
+        }
+        if action == "adopt" {
+            guard let routeVersionId, routeVersionId == current.routeVersionId else {
+                throw TeamError("队伍线路已更新，请查看最新版。")
+            }
         }
         let command = TrailTeamAction(action: action, targetId: targetId,
             routeVersionId: action == "publish" ? routeVersionId : nil,

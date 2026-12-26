@@ -73,7 +73,7 @@ nonisolated final class HikingHomeItineraryTests: XCTestCase {
                                 attention: String? = nil, actions: [String] = []) -> [String: Any] {
         var data: [String: Any] = [
             "id": id, "title": id, "visibility": "public", "lifecycle": status, "join_state": "open",
-            "revision": 1, "itinerary_revision": 1, "allowed_actions": actions,
+            "revision": 1, "itinerary_revision": 1, "allowed_actions": actions, "route_available": false, "has_route": false,
             "action_due_at": "2026-12-11T04:30:00Z",
         ]
         if status != "draft" {
@@ -148,7 +148,7 @@ extension HikingHomeGroupTests {
         ]}
         """
         let page = try JSONDecoder().decode(HomeExplorePage.self, from: Data(data.utf8))
-        let places = try XCTUnwrap(page.destinations)
+        let places = page.destinations
         let groups = HomeExploreGroup.make(routes: page.items, places: places, layer: .mixed, area: nil, distance: .all)
         XCTAssertEqual(groups.map(\.id), ["place-p", "b", "place-q"])
         XCTAssertEqual(groups.map(\.target), ["place-p", "b", "place-q"])

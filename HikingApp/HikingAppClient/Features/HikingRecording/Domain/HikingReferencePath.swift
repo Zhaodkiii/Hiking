@@ -50,7 +50,7 @@ struct HikingReferencePath {
     private var lengths: [Int: Double] = [:]
     private var markers: [(HikingReferenceMarker, Projection)] = []
 
-    static func isUsable(_ lines: [[CLLocationCoordinate2D]]) -> Bool {
+    nonisolated static func isUsable(_ lines: [[CLLocationCoordinate2D]]) -> Bool {
         lines.allSatisfy { $0.allSatisfy(CLLocationCoordinate2DIsValid) } && lines.contains { line in
             zip(line, line.dropFirst()).contains { $0.latitude != $1.latitude || $0.longitude != $1.longitude }
         }

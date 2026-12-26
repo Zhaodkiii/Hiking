@@ -11,6 +11,8 @@ struct HikingPlanDiscoveryView: View {
     @Environment(\.hikingPlanningActions) private var actions
     @State private var destination: HikingDestination?
     @State private var route: HikingPublishedRoute?
+    @State private var generation = UUID()
+    @State private var shownFilters: HikingPlanFilters?
     @State private var plans: [HikingPlan] = []
     @State private var cursor: String?
     @State private var filters = HikingPlanFilters()
@@ -56,7 +58,7 @@ struct HikingPlanDiscoveryView: View {
                     }
                 }
                 if let lastUpdated {
-                    Label("离线结果 · 更新于 " + lastUpdated.formatted(date: .abbreviated, time: .shortened),
+                    Label("本地缓存 · 更新于 " + lastUpdated.formatted(date: .abbreviated, time: .shortened),
                           systemImage: "clock.arrow.circlepath")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -78,8 +80,11 @@ struct HikingPlanDiscoveryView: View {
                         }
                     }
                 }
-                if loading {
+                if loading && plans.isEmpty {
                     ProgressView("正在查找同行…").frame(maxWidth: .infinity).padding(.vertical, 36)
+                } else if let error, !plans.isEmpty {
+                    Button(error + " · 重试") { Task { await load(cursor: cursor) } }
+                        .font(.footnote)
                 } else if let error {
                     ContentUnavailableView {
                         Label("行程加载失败", systemImage: "wifi.exclamationmark")
@@ -99,7 +104,7 @@ struct HikingPlanDiscoveryView: View {
                             .foregroundStyle(HikingHomeColor.cream)
                     }
                     .frame(maxWidth: .infinity)
-                } else if let cursor {
+                } else if !loading, let cursor {
                     Button("加载更多") { Task { await load(cursor: cursor) } }
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -232,23 +237,48 @@ struct HikingPlanDiscoveryView: View {
     }
 
     private func load(cursor next: String? = nil) async {
+        if next != nil && loading { return }
         let requestFilters = filters
+        let token = UUID()
+        generation = token
         loading = true
+        defer { if generation == token { loading = false } }
         error = nil
-        if next == nil { plans = []; cursor = nil; lastUpdated = nil }
-        var cacheDate: Date?
+        if next == nil {
+            cursor = nil
+            if shownFilters != requestFilters { plans = []; lastUpdated = nil }
+            shownFilters = requestFilters
+        }
+        let key = ["discover", filters.destinationId ?? "", filters.routeId ?? "", filters.region ?? "",
+                   filters.from.map(HikingPlanDate.string) ?? "", filters.until.map(HikingPlanDate.string) ?? "",
+                   filters.difficulty, String(filters.seatsAvailable)]
         do {
-            let page = try await api.plans(requestFilters, cursor: next) { cacheDate = $0 }
-            guard !Task.isCancelled, filters == requestFilters else { return }
+            let page: HikingPage<HikingPlan>
+            if next == nil {
+                page = try await api.planSnapshot(key).refresh { saved in
+                    guard token == generation, requestFilters == filters, plans.isEmpty else { return }
+                    plans = saved.items
+                    lastUpdated = saved.savedAt
+                } request: {
+                    try await api.plans(requestFilters)
+                } items: { $0.items }
+            } else {
+                page = try await api.plans(requestFilters, cursor: next)
+            }
+            guard !Task.isCancelled, token == generation, filters == requestFilters else { return }
+            if next == nil { plans = [] }
             var seen = Set(plans.map(\.id))
             plans += page.items.filter { seen.insert($0.id).inserted }
             cursor = page.nextCursor
-            if let cacheDate { lastUpdated = cacheDate }
+            lastUpdated = nil
         } catch {
-            guard !Task.isCancelled, filters == requestFilters else { return }
+            guard !Task.isCancelled, token == generation, filters == requestFilters else { return }
+            if case let DestinationAPIError.http(status, _) = error, [401, 403, 404, 410].contains(status) {
+                plans = []
+                lastUpdated = nil
+            }
             self.error = error.localizedDescription
         }
-        loading = false
     }
 }
 
@@ -332,7 +362,7 @@ struct HikingPlanDiscoveryCard: View {
     }
 }
 
-private struct HikingPlanRouteThumbnail: View {
+struct HikingPlanRouteThumbnail: View {
     private let lines: [[CGPoint]]
     private let bounds: CGRect
 

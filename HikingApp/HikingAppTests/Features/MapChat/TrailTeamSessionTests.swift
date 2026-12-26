@@ -162,6 +162,10 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
             try await model.act("adopt", routeVersionId: "v2")
             XCTFail("Stale version should never acknowledge the active route")
         } catch {}
+        do {
+            try await model.act("adopt")
+            XCTFail("Missing version must never acknowledge the active route")
+        } catch {}
         XCTAssertEqual(actions, 0)
         try await model.act("adopt", routeVersionId: "v3")
         XCTAssertEqual(actions, 1)
@@ -272,5 +276,33 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         let result = try await place.joinFromMap(planID: "p", action: "apply")
         XCTAssertEqual(result.status, "pending")
         XCTAssertEqual(calls, 1)
+    }
+}
+
+extension TrailTeamSessionTests {
+    @MainActor func testTeamRecommendationRequiresValidatedPinnedGeometry() async throws {
+        let id = UUID().uuidString
+        let version = UUID().uuidString
+        let destination = UUID().uuidString
+        let json = """
+        {"id":"\(id)","version_id":"\(version)","version_no":2,"title":"山路","distance_m":950,
+         "destination_id":"\(destination)","coverage":"partial","difficulty":"easy",
+         "geometry":{"type":"MultiLineString","coordinates":[[[117,31],[117.01,31]]]}}
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let route = try decoder.decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        try await TrailTeamSession.validateRoute(route, versionID: version, destinationID: destination)
+        var preview = route
+        preview.geometryObject = .init(size: 432, sha256: String(repeating: "a", count: 64))
+        var missing = route
+        missing.geometry = nil
+        for (item, requested, place) in [(preview, version, destination), (missing, version, destination),
+                                         (route, UUID().uuidString, destination), (route, version, UUID().uuidString)] {
+            do {
+                try await TrailTeamSession.validateRoute(item, versionID: requested, destinationID: place)
+                XCTFail("accepted an invalid recommendation")
+            } catch is TrackStoreError {}
+        }
     }
 }

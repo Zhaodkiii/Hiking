@@ -108,8 +108,6 @@ final class HomeMarkerView: MKAnnotationView {
     private var beforeSelection: MKMapRect?
     private var showingSelection = false
     private var searchPan = false
-    private var boundaries: [MKPolygon] = []
-    private var boundaryKeys: [String] = []
 
     func update(_ map: MKMapView, input: HomeMapBrowse, animated: Bool) {
         if let search = input.search {
@@ -128,9 +126,6 @@ final class HomeMarkerView: MKAnnotationView {
             beforeSelection = nil
             showingSelection = false
             searchPan = false
-            map.removeOverlays(boundaries)
-            boundaries = []
-            boundaryKeys = []
             removeMarkers(map)
             map.setVisibleMapRect(original, animated: false)
         }
@@ -260,21 +255,6 @@ final class HomeMarkerView: MKAnnotationView {
             }
         }
         showingSelection = search.selected != nil
-        let places = input.markerGroups.compactMap(\.place)
-        let keys = places.map { "\($0.id)-\($0.revision)" }
-        if keys != boundaryKeys {
-            map.removeOverlays(boundaries)
-            boundaryKeys = keys
-            boundaries = places.flatMap { place in
-                (place.geometry?.polygons ?? []).compactMap { polygon -> MKPolygon? in
-                    let rings = polygon.map { $0.compactMap(HikingGeometry.coordinate).map(HikingCoordinates.mapPoint) }
-                    guard let outer = rings.first, outer.count >= 3 else { return nil }
-                    let holes = rings.dropFirst().filter { $0.count >= 3 }.map { MKPolygon(coordinates: $0, count: $0.count) }
-                    return MKPolygon(coordinates: outer, count: outer.count, interiorPolygons: holes)
-                }
-            }
-            map.addOverlays(boundaries, level: .aboveRoads)
-        }
         render(map, groups: input.markerGroups)
         guard search.stop != .list, !search.keyboardVisible, !searchPan,
               searchFrame != search.frameID,
@@ -290,6 +270,10 @@ final class HomeMarkerView: MKAnnotationView {
                 for line in HikingCoordinates.project(route.geometry?.lines ?? []) where line.count > 1 {
                     rect = rect.union(MKPolyline(coordinates: line, count: line.count).boundingMapRect)
                 }
+            }
+            if let place = group.place, let frame = HikingBoundaryDisplay.frame(place) {
+                rect = rect.union(frame)
+                continue
             }
             for polygon in group.place?.geometry?.polygons ?? [] {
                 for point in polygon.first ?? [] {

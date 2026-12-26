@@ -249,7 +249,7 @@ private struct ChatAreaAttachment: View {
             // refresh must bypass the normal TTL if the room has a newer revision.
             let intent: HikingDiscoveryReader.Intent = retry == 0 ? .normal : .refresh
             let destination = try await HikingDiscoveryReader.$intent.withValue(intent) {
-                try await runtime.destinationAPI.destination(id, onCache: { _ in })
+                try await runtime.destinationAPI.destination(id, exactBoundary: true, onCache: { _ in })
             }
             guard !Task.isCancelled, available else { return }
             guard destination.id == id, destination.quality == "verified", destination.boundaryRevision == room.boundaryRevision,

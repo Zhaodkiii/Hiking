@@ -59,7 +59,8 @@ class AttachmentPanelTests(Base, TestCase):
         destination = self.read(f"destinations/{room['destination_id']}/")
         self.assertEqual(destination["quality"], "verified")
         self.assertEqual(destination["boundary_revision"], room["boundary_revision"])
-        self.assertTrue(destination["geometry"])
+        self.assertIsNone(destination["geometry"])
+        self.assertTrue(destination["boundary_object"])
         path = self.r + "location-preview/"
         preview = dict(
             area_key="a:44001:12001", accuracy_band="medium",

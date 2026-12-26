@@ -11,7 +11,6 @@ from time import monotonic
 from uuid import uuid4
 
 from accounts.auth.authentication import SparkJWTAuthentication
-from accounts.models import SocialIdentity
 from django.conf import settings
 from django.core.cache import caches
 from django.db import DatabaseError, transaction
@@ -26,7 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import collaboration, personal
-from .core import Failure, fail
+from .core import Failure, fail, formal_account
 from .models import Receipt
 
 spec = json.loads(Path(__file__).with_name("openapi.json").read_text())
@@ -112,7 +111,7 @@ def dispatch_operation(op, request, body, **params):
         from .socket import ticket
 
         return ticket(request, body)
-    if op in {"discoverRooms", "getRoom", "teamRoom", "inbox", "setThread"}:
+    if op in {"getRoom", "teamRoom", "inbox", "setThread"}:
         from .rooms import handle
     elif op in {
         "history",
@@ -327,16 +326,10 @@ class Endpoint(APIView):
         }
         if not settings.IM_ENABLED and op not in privacy_ops and not request.path.startswith("/api/admin/"):
             fail("IM_DISABLED", 503)
-        if op != "discoverRooms" and not request.user.is_authenticated:
+        if not request.user.is_authenticated:
             fail("AUTH_REQUIRED", 401)
-        if request.user.is_authenticated:
-            providers = set(
-                SocialIdentity.objects.filter(user=request.user).values_list("provider", flat=True)
-            )
-            if not request.user.is_active or (
-                "device" in providers and providers.isdisjoint({"phone", "google", "apple", "email"})
-            ):
-                fail("FORMAL_ACCOUNT_REQUIRED", 403)
+        if not formal_account(request.user):
+            fail("FORMAL_ACCOUNT_REQUIRED", 403)
         if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
             fail("PAYLOAD_TOO_LARGE", 413)
         if op in (personal.OPS | collaboration.OPS) or op in {

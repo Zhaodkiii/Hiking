@@ -115,7 +115,7 @@ final class ChatPublicShare {
                 throw ChatMapError.unavailable
             }
             guard room.capabilities.contains("avatar") else { throw ChatMapError.changed }
-            let place = try await runtime.destinationAPI.destination(id)
+            let place = try await runtime.destinationAPI.destination(id, exactBoundary: true)
             guard place.quality == "verified", place.boundaryRevision == version,
                   let shape = place.geometry else { throw ChatMapError.unavailable }
             guard request == token, !Task.isCancelled else { return }

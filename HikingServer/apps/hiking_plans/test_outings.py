@@ -93,6 +93,19 @@ class OutingTests(TestCase):
         pending = self.get(self.host_api, f"plans/{pid}/applications/?status=pending")["items"]
         self.assertEqual([item["application_id"] for item in pending], [application["application_id"]])
 
+    def test_only_invite_publishes_with_active_team_code(self):
+        team = self.create_team(False)
+        plan = Plan.objects.get()
+        plan.meet_at = plan.starts_at - timedelta(minutes=30)
+        plan.save()
+        live = self.get(self.host_api, "map-chat/plan-live/" + team["plan_id"] + "/")
+        self.assertEqual(live["departure"], "08:00")
+        self.assertRegex(team["code"], r"^[0-9]{6}$")
+        preview = self.write(self.member_api, "post", "map-chat/plan-live/join/",
+                             {"code": team["code"], "action": "preview"})
+        self.assertNotIn("code", preview)
+        self.assertNotIn("code", self.create_team(True))
+
     def test_code_application_approved_from_plan_without_route_or_meeting(self):
         pid = self.create_team(False)["plan_id"]
         path = f"map-chat/plan-live/{pid}/"

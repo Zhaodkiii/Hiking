@@ -57,7 +57,7 @@ struct HomeLiveHost: ViewModifier {
                 do {
                     if runtime.disabled { await runtime.retryService() }
                     try Task.checkCancellation()
-                    let page: ChatDiscoveryPage = try await runtime.api.get("rooms/", query: ["destination_id": place.id])
+                    let page = try await runtime.destinationAPI.discoverRooms(["destination_id": place.id])
                     try Task.checkCancellation()
                     guard let room = page.items.first(where: {
                         $0.destinationId.caseInsensitiveCompare(place.id) == .orderedSame

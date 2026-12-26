@@ -71,7 +71,15 @@ def mutate(user, operation, key, request, work):
     if not created:
         if receipt.request_hash != digest:
             raise APIError("IDEMPOTENCY_CONFLICT", status_code=409)
-        return receipt.response
+        data = receipt.response
+        if data.get("route_available") and not RouteVersion.objects.filter(
+            uuid=data["route_version_id"], route__uuid=data["route_id"], route__status="published",
+            route__published_version__isnull=False, primary_destination__status="published",
+            primary_destination__uuid=data["destination_id"], coverage="complete", demo=False,
+        ).exists():
+            data.update(route_available=False, route_id=None, route_version_id=None, difficulty=None)
+            data.pop("route_preview_lines", None)
+        return data
     from map_chat.journal import collect
     with collect():
         result = wire(work())
@@ -275,6 +283,9 @@ def publish(plan_uuid, user, values):
     plan.lifecycle = Plan.Lifecycle.SCHEDULED
     plan.join_state = Plan.JoinState.LOCKED if plan.visibility == Plan.Visibility.PRIVATE else Plan.JoinState.OPEN
     plan.published_at = now
+    if plan.visibility == Plan.Visibility.INVITE and settings.IM_TRAIL_TEAMS:
+        from map_chat.trail import new_code
+        new_code(plan)
     _apply_snapshots(plan)
     bump(plan, user, public_diff={"lifecycle": {"from": Plan.Lifecycle.DRAFT, "to": plan.lifecycle}})
     if plan.max_people > 1:
@@ -657,12 +668,13 @@ def briefing(plan, user):
         revision = plan.revisions.filter(itinerary_revision=plan.itinerary_revision).order_by("revision").first()
     fields = (
         "revision", "itinerary_revision", "meet_at", "starts_at", "timezone", "equipment", "requirements",
-        "transport_note", "route_version_id", "route_id", "route_title", "destination_name",
-        "updated_at", "server_time", "route_available", "lifecycle",
+        "route_version_id", "route_id", "route_title", "destination_name",
+        "updated_at", "server_time", "has_route", "route_available", "lifecycle", "destination_id", "difficulty",
     )
     return {
         "plan_id": str(plan.uuid), **{field: data[field] for field in fields},
-        "meeting": meeting_data(plan), "announcements": announcements_data(plan), "route": data.get("route"),
+        "meeting": meeting_data(plan), "announcements": announcements_data(plan),
+        "route_preview_lines": data.get("route_preview_lines", []),
         "transport_note": plan.transport_note,
         "change_reason": revision.change_reason if revision else None,
         "public_diff": revision.public_diff if revision else {},

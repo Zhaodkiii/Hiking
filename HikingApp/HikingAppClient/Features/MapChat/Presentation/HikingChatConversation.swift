@@ -833,7 +833,7 @@ struct ChatRoomDetails: View {
             guard let id = team.team?.routeVersionId ?? room.team?.routeVersionId, active else { return }
             if route?.versionId == id { return }
             route = nil
-            if let value = try? await runtime.destinationAPI.routeVersion(id),
+            if let value = await runtime.destinationAPI.routePreview(versionID: id),
                !Task.isCancelled, value.versionId == id, value.demo != true {
                 route = value
             }
