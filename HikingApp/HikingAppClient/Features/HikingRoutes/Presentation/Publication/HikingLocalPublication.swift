@@ -32,10 +32,13 @@ extension HikingLocalPublication {
                 for photo in restored.sorted(by: { $0.attachment.sortOrder < $1.attachment.sortOrder }) {
                     images.append(.init(id: photo.attachment.id, waypointID: marker, title: point.title, localURL: photo.url))
                 }
-            } else if let url = point.photoURL {
-                images.append(.init(id: marker, waypointID: marker, title: point.title, localURL: url,
-                                    segmentID: captures[marker]?.position?.segmentID,
-                                    offsetMM: captures[marker]?.position?.offsetMM))
+            } else {
+                for url in point.photoURLs {
+                    guard let id = UUID(uuidString: url.lastPathComponent) else { throw HikingOSSFileError.corruptFile }
+                    images.append(.init(id: id, waypointID: marker, title: point.title, localURL: url,
+                                        segmentID: captures[id]?.position?.segmentID,
+                                        offsetMM: captures[id]?.position?.offsetMM))
+                }
             }
         }
         for photo in try store.album(for: record.id).photoIDs {

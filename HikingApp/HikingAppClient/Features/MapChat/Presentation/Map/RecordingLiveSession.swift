@@ -306,15 +306,22 @@ final class RecordingLiveSession {
     }
 
     func openMapChat() {
-        guard room != nil, !openingChat, !showingChat, !session.viewingImage else { return }
+        guard room != nil, !openingChat, !showingChat, !chatTransitionActive, !session.viewingImage else { return }
         openingChat = true
     }
 
-    func finishOpeningChat() {
+    let chatZoomSource = RecordingChatZoomSource()
+    private(set) var chatOverDrawer = false
+    var chatTransitionActive = false
+
+    func finishOpeningChat(overDrawer: Bool = false) {
         guard openingChat, !composing else { return }
         openingChat = false
         inputOpen = false
-        if room != nil { showingChat = true }
+        if room != nil {
+            chatOverDrawer = overDrawer
+            showingChat = true
+        }
     }
 
     var composing = false

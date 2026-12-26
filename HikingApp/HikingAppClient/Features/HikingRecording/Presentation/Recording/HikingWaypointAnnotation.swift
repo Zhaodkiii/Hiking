@@ -36,7 +36,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
             let photo = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-photo") as? WaypointPhotoPin
                 ?? WaypointPhotoPin(annotation: self, reuseIdentifier: "waypoint-photo")
             photo.annotation = self
-            photo.load(url)
+            photo.load(url, count: waypoint.photoURLs.count)
             view = photo
         } else {
             let marker = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-mark") as? MKMarkerAnnotationView
@@ -86,6 +86,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
 
 private final class WaypointPhotoPin: MKAnnotationView {
     private let photo = UIImageView()
+    private let badge = UILabel()
     private var task: Task<Void, Never>?
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
@@ -115,6 +116,14 @@ private final class WaypointPhotoPin: MKAnnotationView {
         photo.backgroundColor = .secondarySystemBackground
         photo.clipsToBounds = true
         frameView.addSubview(photo)
+        badge.frame = CGRect(x: 31, y: 31, width: 20, height: 18)
+        badge.textAlignment = .center
+        badge.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        badge.backgroundColor = .black.withAlphaComponent(0.72)
+        badge.textColor = .white
+        badge.layer.cornerRadius = 6
+        badge.clipsToBounds = true
+        frameView.addSubview(badge)
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 2, height: 2)
@@ -123,7 +132,9 @@ private final class WaypointPhotoPin: MKAnnotationView {
 
     required init?(coder: NSCoder) { nil }
 
-    func load(_ url: URL) {
+    func load(_ url: URL, count: Int) {
+        badge.text = String(count)
+        badge.isHidden = count < 2
         task?.cancel()
         photo.contentMode = .scaleAspectFit
         photo.image = UIImage(systemName: "photo")
@@ -201,7 +212,7 @@ final class HikingMapWaypoints {
                 if previous.coordinate.latitude == point.coordinate.latitude,
                    previous.coordinate.longitude == point.coordinate.longitude,
                    previous.title == point.title, previous.note == point.note, previous.createdAt == point.createdAt,
-                   previous.symbol == point.symbol, previous.photoURL == point.photoURL { continue }
+                   previous.symbol == point.symbol, previous.photoURLs == point.photoURLs { continue }
                 map.removeAnnotation(old)
             }
             let pin = HikingWaypointAnnotation(point, useWGS84: useWGS84)

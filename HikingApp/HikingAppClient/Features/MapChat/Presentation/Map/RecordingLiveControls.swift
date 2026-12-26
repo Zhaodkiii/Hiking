@@ -9,6 +9,31 @@ struct RecordingLiveShareToggle: View {
     }
 }
 
+@MainActor final class RecordingChatZoomSource {
+    weak var comments: UIView?
+    weak var button: UIView?
+
+    var view: UIView? {
+        [comments, button].compactMap { $0 }.first { $0.window != nil && !$0.bounds.isEmpty }
+    }
+
+    struct Anchor: UIViewRepresentable {
+        let source: RecordingChatZoomSource
+        let slot: ReferenceWritableKeyPath<RecordingChatZoomSource, UIView?>
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            source[keyPath: slot] = view
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) {
+            source[keyPath: slot] = view
+        }
+    }
+}
+
 struct RecordingMapComments: View {
     let live: RecordingLiveSession
     @ObservedObject var recording: HikingRecordingSession
@@ -56,6 +81,7 @@ struct RecordingMapComments: View {
                         .padding(.top, 4)
                 }
             }
+            .background { RecordingChatZoomSource.Anchor(source: live.chatZoomSource, slot: \.comments) }
             .id(room.id)
         }
     }
@@ -189,14 +215,6 @@ private struct RecordingLiveHost: ViewModifier {
             }
             .navigationDestination(item: $live.privateRoom) { target in
                 HikingChatConversation(roomID: target.id, outing: directTarget)
-            }
-            .navigationDestination(isPresented: $live.showingChat) {
-                if let roomID = live.roomID {
-                    ConversationPage(roomID: roomID, session: live.session, map: false, pushed: true,
-                                     destination: nil, routes: [], selectRoute: nil,
-                                     showingOtherPage: $live.showingChat, recording: recording)
-                        .toolbar(.visible, for: .navigationBar)
-                }
             }
             .chatNotice($live.notice)
             .onChange(of: live.sharing.request) {

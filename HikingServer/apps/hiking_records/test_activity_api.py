@@ -158,6 +158,30 @@ class HikingActivityHTTPTests(APITestCase):
         self.assertEqual(self.register(self.revision_payload()).status_code, 404)
         self.assertEqual(self.client.get(BASE + "changes/").json()["data"]["changes"], [])
 
+    def test_single_marker_photo_can_grow_and_shrink_across_snapshots(self):
+        self.assertEqual(self.shell().status_code, 201)
+        marker = str(uuid4())
+        point = {"waypoint_id": marker, "category": "junction", "geometry_kind": "point",
+                 "name": "Fork", "lon": 114.0, "lat": 27.0, "location_source": "recorded"}
+        ids = [marker] + [str(uuid4()) for _ in range(9)]
+        photos = [{"attachment_id": uid, "file_id": str(self.ready_file().file_uuid),
+                   "role": "waypoint_photo", "waypoint_id": marker, "sort_order": i}
+                  for i, uid in enumerate(ids)]
+        del photos[0]["sort_order"]
+
+        def save(base, inventory, changes):
+            return self.register(self.revision_payload(base_revision=base, waypoint_ids=[marker],
+                                 attachment_ids=inventory), waypoints=[] if base else [point], attachments=changes)
+
+        self.assertEqual(save(0, ids[:1], photos[:1]).status_code, 201)
+        self.assertEqual(save(1, ids[:9], photos[1:9]).status_code, 201)
+        self.assertEqual(save(2, ids, photos[9:]).status_code, 422)
+        data = self.client.get(self.activity_url).json()["data"]
+        self.assertEqual([a["sort_order"] for a in data["attachments"]], list(range(9)))
+        self.assertEqual({a["waypoint_id"] for a in data["attachments"]}, {marker})
+        self.assertEqual(save(2, ids[:1], []).status_code, 201)
+        self.assertEqual(self.client.get(self.activity_url).json()["data"]["attachment_ids"], [marker])
+
     def test_snapshot_inventory_controls_attachments_and_revision_file_links(self):
         self.assertEqual(self.shell().status_code, 201)
         selected = self.ready_file()

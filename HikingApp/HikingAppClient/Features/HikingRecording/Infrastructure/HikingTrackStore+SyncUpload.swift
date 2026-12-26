@@ -65,7 +65,10 @@ extension HikingTrackStore {
                              waypoint: nil, order: index, state: state, existing: cloudPhotos[photoID])
         }
         for (marker, frozen) in zip(markers, waypoints) where marker.photoURL != nil && !photoMarkers.contains(frozen.waypoint_id) {
-            attachments.append(frozenAttachment(frozen.waypoint_id, role: "waypoint_photo", waypoint: frozen.waypoint_id, order: 0, state: state))
+            for (order, url) in marker.photoURLs.enumerated() {
+                guard let id = UUID(uuidString: url.lastPathComponent) else { throw HikingOSSFileError.corruptFile }
+                attachments.append(frozenAttachment(id, role: "waypoint_photo", waypoint: frozen.waypoint_id, order: order, state: state))
+            }
         }
         let captures = try photoCaptures(hike: id)
         for index in attachments.indices {

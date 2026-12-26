@@ -252,6 +252,27 @@ nonisolated final class RecordingChannelTests: XCTestCase {
             XCTAssertEqual(drawer.view.bounds.height, initialHeight, accuracy: 1)
         }
 
+        // Opening from the idle map should never dismiss and recreate the drawer.
+        live.openMapChat()
+        live.openMapChat()
+        for _ in 0..<100 {
+            if let chat = drawer.presentedViewController, !chat.isBeingPresented,
+               find(chat.view, ChatPhotoView.self) != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let chat = try XCTUnwrap(drawer.presentedViewController)
+        XCTAssertNotNil(find(chat.view, ChatPhotoView.self))
+        if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(chat.preferredTransition) }
+        XCTAssertTrue(live.showingChat && live.chatOverDrawer)
+        XCTAssertTrue(root.presentedViewController === drawer)
+        chat.dismiss(animated: true)
+        for _ in 0..<100 where drawer.presentedViewController != nil || live.showingChat {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertTrue(root.presentedViewController === drawer)
+        XCTAssertEqual(drawer.view.bounds.height, initialHeight, accuracy: 1)
+        XCTAssertEqual(record.phase, .recording)
+        XCTAssertFalse(live.showingChat || live.chatTransitionActive)
         let mapCanvas = try XCTUnwrap(find(window, TrailMapCanvas.self))
         let initialSize = mapCanvas.bounds.size
         live.startMapInput(in: room.id)
@@ -308,7 +329,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertTrue(live.openingChat)
         XCTAssertFalse(live.showingChat, "Wait for the map text field to resign first")
         for _ in 0..<100 {
-            if root.presentedViewController == nil, let list = find(window, UICollectionView.self),
+            if let page = root.presentedViewController, !page.isBeingPresented, let list = find(page.view, UICollectionView.self),
                find(list, ChatPhotoView.self) != nil { break }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -317,16 +338,18 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertTrue(live.showingChat)
         XCTAssertFalse(live.inputOpen || live.composing || live.openingChat)
         XCTAssertEqual(runtime.draft(for: room.id), "在路口集合")
-        let list = try XCTUnwrap(find(window, UICollectionView.self))
+        let page = try XCTUnwrap(root.presentedViewController)
+        if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(page.preferredTransition) }
+        let list = try XCTUnwrap(find(page.view, UICollectionView.self))
         let image = try XCTUnwrap(find(list, ChatPhotoView.self))
         let offset = list.contentOffset.y
         runtime.thumbnailFrames.viewer.release()
         XCTAssertTrue(image.accessibilityActivate())
         XCTAssertTrue(live.session.viewingImage)
-        for _ in 0..<100 where root.presentedViewController == nil {
+        for _ in 0..<100 where page.presentedViewController == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let viewer = try XCTUnwrap(root.presentedViewController)
+        let viewer = try XCTUnwrap(page.presentedViewController)
         if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(viewer.preferredTransition) }
         for _ in 0..<100 where viewer.isBeingPresented || runtime.cachedViewerImage(photo) == nil {
             try await Task.sleep(for: .milliseconds(20))
@@ -337,7 +360,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         list.reloadData()
         window.overrideUserInterfaceStyle = .dark
         try await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(root.presentedViewController === viewer)
+        XCTAssertTrue(page.presentedViewController === viewer)
         XCTAssertTrue(live.session.viewingImage)
         XCTAssertEqual(record.phase, .recording)
         runtime.activeRoom?.visibilityRevision += 1
@@ -346,7 +369,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         }
         XCTAssertFalse(live.session.viewingImage)
         XCTAssertTrue(live.showingChat)
-        XCTAssertNil(root.presentedViewController)
+        XCTAssertNil(page.presentedViewController)
         XCTAssertEqual(list.contentOffset.y, offset, accuracy: 1)
 
         // The recorder keeps accepting fixes while the hidden map defers rendering.
@@ -360,7 +383,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertEqual(record.segments.map(\.count), [2])
         XCTAssertFalse(mapCanvas.overlays.contains { $0 is MKPolyline })
         live.showingChat = false
-        for _ in 0..<100 where root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
+        for _ in 0..<100 where live.chatTransitionActive || root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
             try await Task.sleep(for: .milliseconds(30))
         }
         for _ in 0..<100 where mapCanvas.window == nil {
@@ -376,15 +399,16 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         live.openMapChat()
         live.openMapChat()
         for _ in 0..<100 where !live.showingChat || find(window, ChatInputBar.self) == nil ||
-            root.transitionCoordinator != nil {
+            root.presentedViewController?.isBeingPresented != false {
             try await Task.sleep(for: .milliseconds(30))
         }
         XCTAssertTrue(live.showingChat)
         XCTAssertFalse(live.inputOpen || live.composing || live.openingChat)
-        XCTAssertNil(root.presentedViewController)
+        let repeated = try XCTUnwrap(root.presentedViewController)
+        if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(repeated.preferredTransition) }
         XCTAssertEqual(record.phase, .recording)
         live.showingChat = false
-        for _ in 0..<100 where root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
+        for _ in 0..<100 where live.chatTransitionActive || root.presentedViewController == nil || root.presentedViewController?.isBeingPresented == true {
             try await Task.sleep(for: .milliseconds(30))
         }
         XCTAssertNotNil(root.presentedViewController)

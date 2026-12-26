@@ -204,9 +204,9 @@ extension HikingTrackStore {
         let albumAttachments = revision.attachments.filter { $0.role != "waypoint_photo" }.sorted {
             $0.sortOrder == $1.sortOrder ? $0.id.uuidString < $1.id.uuidString : $0.sortOrder < $1.sortOrder
         }
-        let earliestMarkerPhotos = Dictionary(grouping: revision.attachments.filter { $0.role == "waypoint_photo" }) {
+        let markerPhotos = Dictionary(grouping: revision.attachments.filter { $0.role == "waypoint_photo" }) {
             $0.waypointID
-        }.compactMapValues { $0.min { $0.sortOrder == $1.sortOrder ? $0.id.uuidString < $1.id.uuidString : $0.sortOrder < $1.sortOrder } }
+        }.mapValues { $0.sorted { $0.sortOrder == $1.sortOrder ? $0.id.uuidString < $1.id.uuidString : $0.sortOrder < $1.sortOrder } }
         let albumIDs = albumAttachments.map(\.id)
         let localReview = try restoredReview(revision.review, album: albumIDs)
         let recordID = try localRecordID(revision.activityID) ?? revision.activityID.uuidString
@@ -282,17 +282,18 @@ extension HikingTrackStore {
                     ON CONFLICT(hike) DO UPDATE SET assignment='skipped',destination_id=NULL,display_name=NULL
                     """, [.text(recordID)])
             }
-            let oldMarkerFiles = try waypoints(for: recordID).compactMap(\.photoURL)
+            let oldMarkerFiles = try waypoints(for: recordID).flatMap(\.photoURLs)
             try execute("DELETE FROM hike_waypoint WHERE hike=?", [.text(recordID)])
             let markerFolder = directory.appendingPathComponent("WaypointPhotos", isDirectory: true)
-            if !earliestMarkerPhotos.isEmpty {
+            if !markerPhotos.isEmpty {
                 try FileManager.default.createDirectory(at: markerFolder, withIntermediateDirectories: true)
             }
             var keptMarkerFiles = Set<URL>()
             for marker in revision.waypoints {
-                let photo = earliestMarkerPhotos[marker.id]
-                if let photo {
-                    let markedFile = markerFolder.appendingPathComponent(marker.id.uuidString)
+                let photos = markerPhotos[marker.id] ?? []
+                for (index, photo) in photos.enumerated() {
+                    if index > 0 && markerIDs.contains(photo.id) { throw HikingOSSFileError.badResponse }
+                    let markedFile = markerFolder.appendingPathComponent((index == 0 ? marker.id : photo.id).uuidString)
                     guard let source = files[photo.fileID] else { throw HikingOSSFileError.badResponse }
                     if FileManager.default.fileExists(atPath: markedFile.path) {
                         do {
@@ -312,7 +313,11 @@ extension HikingTrackStore {
                     """, [.text(marker.id.uuidString), .text(recordID), .number(marker.latitude), .number(marker.longitude),
                           .text(marker.name), .text(marker.description ?? ""),
                           .number((cloudDate(marker.observedAt) ?? started).timeIntervalSince1970),
-                          .text(cloudWaypointSymbol(marker.category, withPhoto: photo != nil)), .number(photo == nil ? 0 : 1)])
+                          .text(cloudWaypointSymbol(marker.category, withPhoto: !photos.isEmpty)), .number(photos.isEmpty ? 0 : 1)])
+                for (index, photo) in photos.enumerated().dropFirst() {
+                    try execute("INSERT INTO hike_waypoint_extra(photo_id,marker,position) VALUES(?,?,?)",
+                                [.text(photo.id.uuidString), .text(marker.id.uuidString), .number(Double(index))])
+                }
             }
             if revision.review != nil {
                 try writeReview(localReview, recordID: recordID, draft: false)

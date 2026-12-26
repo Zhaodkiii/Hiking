@@ -405,7 +405,8 @@ struct ConversationPage: View {
     }
 
     private func switchPage() {
-        if pushed { dismiss() }
+        if pushed && recording != nil { showingOtherPage = false }
+        else if pushed { dismiss() }
         else { showingOtherPage = true }
     }
 

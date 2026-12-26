@@ -89,16 +89,14 @@ struct HikingRecordingWaypointBrowser: View {
                     }
                 }
                 .imagePreviewPresentation(isPresented: $fullScreen, sourceID: selection, in: zoom) {
-                    let photos = points.filter { $0.photoURL != nil }
-                    if let start = photos.firstIndex(where: { $0.id == selection }) {
+                    let photos = points.flatMap { point in point.photoURLs.map { (point: point, url: $0) } }
+                    if let start = photos.firstIndex(where: { $0.point.id == selection }) {
                         UnifiedFilePreview(count: photos.count, startIndex: start, onSelection: { index in
-                            move(index, in: photos)
+                            if photos.indices.contains(index) { selection = photos[index].point.id }
                         }, thumbnail: { index in
-                            guard let url = photos[index].photoURL else { return nil }
-                            return await HikingWaypointThumbnail.mapImage(at: url)
+                            await HikingWaypointThumbnail.mapImage(at: photos[index].url)
                         }) { index, files in
-                            guard let url = photos[index].photoURL else { throw CocoaError(.fileNoSuchFile) }
-                            return try await files.image(at: url, title: photos[index].title)
+                            try await files.image(at: photos[index].url, title: photos[index].point.title)
                         }
                     }
                 }
@@ -128,8 +126,8 @@ struct HikingRecordingWaypointBrowser: View {
             Button { fullScreen = true } label: {
                 HikingWaypointThumbnail(url: url, fit: true, pixels: 900)
                     .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .padding(10).background(.regularMaterial, in: Circle()).padding(8)
+                        Label("\(point.photoURLs.count)", systemImage: "photo.stack")
+                            .padding(10).background(.regularMaterial, in: Capsule()).padding(8)
                     }
             }.buttonStyle(.plain).accessibilityLabel("放大照片")
                 .matchedTransitionSource(id: point.id, in: zoom)
