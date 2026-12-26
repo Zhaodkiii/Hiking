@@ -13,20 +13,13 @@ struct LiveRouteDetail {
     }
 
     static func load(_ route: HikingPublishedRoute, api: DestinationAPI) async throws -> Self {
-        let store = HikingOfflineRouteStore.shared
-        if let package = store.downloaded(route, server: api.baseURL),
-           let content = try? await store.open(package),
-           let detail = try? await prepare(content.route, for: route) {
-            return detail
-        }
-        try Task.checkCancellation()
-        let version = try await api.routeVersion(route.versionId, onCache: { _ in })
+        let version = try await api.routeForFollowing(versionID: route.versionId)
         return try await prepare(version, for: route)
     }
 
     static func prepare(_ version: HikingPublishedRoute, for route: HikingPublishedRoute) async throws -> Self {
         try Task.checkCancellation()
-        guard version.id == route.id, version.versionId == route.versionId,
+        guard version.geometryObject == nil, version.id == route.id, version.versionId == route.versionId,
               let geometry = version.geometry, geometry.hasValidReferenceGeometry else {
             throw DestinationAPIError.response
         }

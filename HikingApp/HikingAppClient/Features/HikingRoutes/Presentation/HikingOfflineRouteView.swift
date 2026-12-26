@@ -145,8 +145,9 @@ struct HikingOfflineRouteView: View {
         }
         .task(id: network.isSatisfied) {
             guard network.isSatisfied else { return }
-            if let latest = try? await api.currentRoute(package.route.id), latest.versionNo > package.route.versionNo {
-                update = latest
+            if let latest = try? await api.routeMetadata(routeID: package.route.id),
+               latest.versionNo > package.route.versionNo {
+                update = try? await api.routeGeometry(latest)
             }
         }
         .confirmationDialog("移除第 \(package.route.versionNo) 版的下载？", isPresented: $showsRemove, titleVisibility: .visible) {

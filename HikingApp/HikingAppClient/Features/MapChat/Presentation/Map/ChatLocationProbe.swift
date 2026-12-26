@@ -135,7 +135,7 @@ final class ChatLocationProbe: NSObject, ObservableObject, CLLocationManagerDele
     func prepare(room: ChatRoom, runtime: ChatRuntime) async throws -> ChatPresenceInput {
         last = nil
         guard let id = room.destinationId else { throw ChatMapError.unavailable }
-        let destination = try await runtime.destinationAPI.destination(id)
+        let destination = try await runtime.destinationAPI.destination(id, exactBoundary: true)
         guard destination.quality == "verified", let geometry = destination.geometry,
               let revision = destination.boundaryRevision, revision == room.boundaryRevision else {
             throw ChatMapError.unavailable

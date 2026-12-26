@@ -39,7 +39,7 @@ struct TeamEntranceView: View {
                     .accessibilityIdentifier("team.scan")
                 Button("输入队伍码", systemImage: "number") { code = ""; codeInput = true }
                     .accessibilityIdentifier("team.code")
-                Button("发起计划", systemImage: "plus") {
+                Button("发起队伍", systemImage: "plus") {
                     perform(switchTeam: true) { create() }
                 }
                     .accessibilityIdentifier("team.create")
@@ -56,7 +56,7 @@ struct TeamEntranceView: View {
         .disabled(busy)
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
         .interactiveDismissDisabled(busy)
-        .navigationTitle("选择同行计划")
+        .navigationTitle("加入队伍")
         .navigationDestination(isPresented: $codeInput) {
             TeamCodeEntry(session: session, initial: code, busy: busy) { open($0) }
                 .id(code)
@@ -183,6 +183,7 @@ private struct TeamCodeEntry: View {
                         if value.isEmpty && errorText != nil { return }
                         if let digits = TeamInviteLink.extract(value) {
                             code = digits
+                            if value == digits && !working && !busy { request("preview") }
                         } else if value.count > 6 || !value.allSatisfy({ $0.isASCII && $0.isNumber }) {
                             code = ""
                             errorText = "请粘贴完整的徒步邀请链接，或输入六位数字。"
@@ -206,7 +207,7 @@ private struct TeamCodeEntry: View {
                     if preview.status == "member", let id = preview.planId {
                         Button("已加入 · 进入") { open(id) }.accessibilityIdentifier("team.code.enter")
                     } else if preview.status == "pending" {
-                        Label("等待队长同意，可返回地图继续记录", systemImage: "clock")
+                        Label("等待队长同意，可先关闭此页", systemImage: "clock")
                         Button("撤回申请", role: .destructive) { request("withdraw") }
                     } else if preview.status == "rejected" {
                         Text("队长已拒绝本次申请").foregroundStyle(.secondary)

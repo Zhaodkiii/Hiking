@@ -39,6 +39,8 @@ private struct HikingPlanEditor: View {
     var onPublished: ((HikingPlan) -> Void)?
     let importGuestDraft: Bool
 
+    private var quickCreate: Bool { editing == nil && draft.fields.visibility != .privatePlan }
+
     private enum Step: Int, CaseIterable {
         case itinerary, preview
 
@@ -66,6 +68,7 @@ private struct HikingPlanEditor: View {
     @State private var showingSheet: Sheet?
     @State private var moreSettings = false
     @State private var customSchedule = false
+    @State private var choosingDay = false
     @State private var loaded = false
     @State private var restored = false
     @State private var membershipPreview = false
@@ -90,7 +93,7 @@ private struct HikingPlanEditor: View {
             }
         }
         .tint(HikingHomeColor.ink)
-        .navigationTitle(editing == nil ? "发起计划" : "编辑计划")
+        .navigationTitle(quickCreate ? "发起队伍" : (editing == nil ? "发起计划" : "编辑计划"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .interactiveDismissDisabled(busy)
@@ -98,22 +101,6 @@ private struct HikingPlanEditor: View {
             if presentedAsSheet {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", systemImage: "xmark") { dismiss() }.disabled(busy)
-                }
-                if loaded && result == nil {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("发布计划", systemImage: "checkmark") {
-                            if api.accountID == nil {
-                                signInToContinue()
-                            } else {
-                                Task {
-                                    await submit(publish: true)
-                                    if !issues.isEmpty { moreSettings = true }
-                                }
-                            }
-                        }.disabled(busy || draft.pending != nil)
-                        .buttonStyle(.borderedProminent).tint(.hikingPine)
-                        .accessibilityIdentifier("hiking.plan.editorPrimary")
-                    }
                 }
             }
         }
@@ -149,10 +136,9 @@ private struct HikingPlanEditor: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
-                    if presentedAsSheet {
-                        TeamLandscape().frame(maxWidth: 260).frame(maxWidth: .infinity)
-                        TextField("计划名称", text: $draft.fields.title)
-                            .font(.title.bold()).accessibilityIdentifier("hiking.plan.title")
+                    if quickCreate {
+                        TeamLandscape().frame(maxWidth: 200).frame(maxWidth: .infinity)
+                            .accessibilityHidden(true)
                     } else {
                         HStack(spacing: 5) {
                             ForEach(Step.allCases, id: \.rawValue) { item in
@@ -205,7 +191,7 @@ private struct HikingPlanEditor: View {
                 }
                 .id("issues")
             }
-            if draft.pending == nil && (!presentedAsSheet || moreSettings) {
+            if draft.pending == nil && (!quickCreate || moreSettings) {
                 Section {
                     Button("保存到本机") {
                         if persist() { dismiss() }
@@ -228,28 +214,41 @@ private struct HikingPlanEditor: View {
         .scrollDismissesKeyboard(.interactively)
         .environment(\.timeZone, draft.fields.timeZone)
         .safeAreaInset(edge: .bottom) {
-            if !presentedAsSheet || draft.pending != nil { progressActions }
+            progressActions
         }
     }
 
     private var itinerary: some View {
         Group {
-            if presentedAsSheet {
+            if quickCreate {
                 Section {
                     Button { showingSheet = .destinations } label: {
-                        LabeledContent("目的地", value: draft.fields.destinationName ?? "选择目的地")
+                        selectionRow("目的地", value: draft.fields.destinationName ?? "选择目的地",
+                                     symbol: "mountain.2.fill")
                     }
-                    DatePicker("出发", selection: teamDeparture, in: OutingClock.today...)
-                    if draft.fields.visibility != .privatePlan {
-                        Stepper("人数上限  \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...1000)
+                    Button { choosingDay = true } label: {
+                        HStack {
+                            Label("出发日期", systemImage: "calendar")
+                            Spacer()
+                            Text(departureDate.wrappedValue, format: .dateTime.year().month().day())
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(HikingHomeColor.moss, in: Capsule())
+                        }.contentShape(Rectangle())
                     }
-                    Picker("可见范围", selection: $draft.fields.visibility) {
-                        ForEach(HikingPlanVisibility.allCases.filter { $0 != .privatePlan || draft.fields.visibility == .privatePlan }) {
-                            Text($0.title).tag($0)
-                        }
+                    .popover(isPresented: $choosingDay) {
+                        DatePicker("出发日期", selection: Binding(get: { departureDate.wrappedValue }, set: { day in
+                            departureDate.wrappedValue = day
+                            choosingDay = false
+                        }), in: OutingClock.today..., displayedComponents: .date)
+                            .datePickerStyle(.graphical)
+                            .padding(8)
+                            .frame(minWidth: 320)
+                            .presentationCompactAdaptation(.popover)
                     }
                 } footer: {
-                    if let meet = draft.fields.meetAt { Text("\(meet, style: .time) 集合 · 人数含发起人") }
+                    if let start = draft.fields.startsAt, let meet = draft.fields.meetAt {
+                        Text("\(meet, style: .time) 集合 · \(start, style: .time) 出发 · 最多 \(draft.fields.maxPeople) 人")
+                    }
                 }
             } else {
                 Section("基本信息") {
@@ -278,10 +277,14 @@ private struct HikingPlanEditor: View {
                 }
             }
             Section {
-                DisclosureGroup("更多设置", isExpanded: $moreSettings) {
+                DisclosureGroup(quickCreate ? "补充信息（选填）" : "更多设置", isExpanded: $moreSettings) {
+                    if quickCreate {
+                        TextField("队伍名称（自动生成）", text: $draft.fields.title)
+                            .accessibilityIdentifier("hiking.plan.title")
+                    }
                     if let startsAt = draft.fields.startsAt {
                         datePicker("集合", field: $draft.fields.meetAt, fallback: startsAt)
-                        if !presentedAsSheet { datePicker("出发", field: $draft.fields.startsAt, fallback: startsAt) }
+                        datePicker("出发", field: $draft.fields.startsAt, fallback: startsAt)
                         datePicker("预计结束", field: $draft.fields.endsEta, fallback: startsAt)
                         if draft.fields.visibility != .privatePlan {
                             datePicker("报名截止", field: $draft.fields.signupEndsAt, fallback: startsAt)
@@ -368,7 +371,7 @@ private struct HikingPlanEditor: View {
             if draft.fields.visibility != .privatePlan {
                 Section {
                     Stepper("最少 \(draft.fields.minPeople) 人", value: $draft.fields.minPeople, in: 1...1000)
-                    if !presentedAsSheet { Stepper("最多 \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...1000) }
+                    Stepper("最多 \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...1000)
                 } header: {
                     Text("同行人数")
                 } footer: {
@@ -487,6 +490,14 @@ private struct HikingPlanEditor: View {
                     .buttonStyle(.bordered)
                     .frame(minHeight: 44)
             }
+            if quickCreate && draft.pending == nil {
+                Picker("可见范围", selection: $draft.fields.visibility) {
+                    Text("仅邀请").tag(HikingPlanVisibility.invite)
+                    Text("公开招募").tag(HikingPlanVisibility.publicPlan)
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
             Button(action: proceed) {
                 Group {
                     if busy { ProgressView().tint(HikingHomeColor.surface) }
@@ -509,6 +520,7 @@ private struct HikingPlanEditor: View {
 
     private var primaryTitle: String {
         if draft.pending != nil { return "核对提交结果" }
+        if quickCreate { return api.accountID == nil ? "登录后继续" : "发布队伍" }
         switch step {
         case .itinerary: return "预览计划"
         case .preview:
@@ -528,6 +540,19 @@ private struct HikingPlanEditor: View {
             return
         }
         problem = nil
+        if quickCreate {
+            guard draft.fields.destinationID != nil else { showingSheet = .destinations; return }
+            draft.fields.fillTeamTitle()
+            if api.accountID == nil {
+                signInToContinue()
+            } else {
+                Task {
+                    await submit(publish: true)
+                    if !issues.isEmpty { moreSettings = true }
+                }
+            }
+            return
+        }
         switch step {
         case .itinerary:
             issues = draft.fields.itineraryErrors + draft.fields.recruitmentErrors
@@ -618,17 +643,6 @@ private struct HikingPlanEditor: View {
         place = destination
     }
 
-    private var teamDeparture: Binding<Date> {
-        Binding(get: { draft.fields.startsAt ?? .now }, set: { date in
-            guard let old = draft.fields.startsAt else { return }
-            let delta = date.timeIntervalSince(old)
-            draft.fields.startsAt = date
-            for key in [\HikingPlanDraft.Fields.meetAt, \.signupEndsAt, \.endsEta] {
-                draft.fields[keyPath: key] = draft.fields[keyPath: key]?.addingTimeInterval(delta)
-            }
-        })
-    }
-
     private var departureDate: Binding<Date> {
         Binding(get: { draft.fields.startsAt ?? OutingClock.today }, set: { day in
             guard let start = draft.fields.startsAt else { return }
@@ -641,8 +655,12 @@ private struct HikingPlanEditor: View {
             } else {
                 for key in [\HikingPlanDraft.Fields.startsAt, \.meetAt, \.endsEta, \.signupEndsAt] {
                     if let value = draft.fields[keyPath: key] {
-                        draft.fields[keyPath: key] = OutingClock.add(offset, to: value)
+                        draft.fields[keyPath: key] = calendar.date(byAdding: .day, value: offset, to: value)
                     }
+                }
+                if quickCreate && draft.fields.repairTeamSchedule() {
+                    customSchedule = false
+                    status = "原时间已失效，已按新日期重新安排。"
                 }
             }
         })
@@ -670,7 +688,8 @@ private struct HikingPlanEditor: View {
         basePlan = editing
         restored = false
         draft = editing.map(HikingPlanDraft.init(plan:)) ?? HikingPlanDraft()
-        chosenRoute = editing?.route
+        chosenRoute = editing?.matchingPreview(initialRoute)
+        if let chosenRoute { draft.fields.selectRoute(chosenRoute) }
         place = nil
         if editing == nil {
             draft.fields.visibility = initialPlace == nil ? .invite : .publicPlan
@@ -716,17 +735,23 @@ private struct HikingPlanEditor: View {
         }
         if draft.pending == nil {
             if draft.fields.startsAt == nil { draft.fields.setSchedule(day: initialDay) }
-            if draft.fields.title.isEmpty, let name = draft.fields.destinationName {
-                draft.fields.title = String(name.prefix(56)) + "徒步计划"
+            draft.fields.fillTeamTitle()
+            moreSettings = editing != nil
+            customSchedule = editing != nil || restored
+            if quickCreate && draft.fields.repairTeamSchedule() {
+                customSchedule = false
+                status = "草稿时间已失效，已重新安排，请核对出发日期。"
             }
-            moreSettings = editing != nil || restored
-            customSchedule = moreSettings
         }
         loaded = true
         if let id = draft.fields.routeVersionID, chosenRoute == nil {
             Task {
-                let latest = try? await api.routeVersion(id)
-                if draft.fields.routeVersionID == id { chosenRoute = latest }
+                let latest = await api.routePreview(versionID: id)
+                if let latest, draft.fields.routeVersionID == latest.versionId, latest.versionId == id,
+                   draft.fields.routeID == latest.id {
+                    chosenRoute = latest
+                    draft.fields.selectRoute(latest)
+                }
             }
         }
     }

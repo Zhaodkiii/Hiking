@@ -47,7 +47,7 @@ private struct RecordingRouteOption: Identifiable {
         var warning: String?
         if route.demo == true { warning = "示意线路，不能用于跟线" }
         else if HikingOfflineRouteKey(route: route) == nil { warning = "版本信息不完整" }
-        else if route.geometry?.hasValidReferenceGeometry == false { warning = "无有效轨迹" }
+        else if route.geometryObject == nil && route.geometry?.hasValidReferenceGeometry == false { warning = "无有效轨迹" }
         return Self(id: route.versionId, title: route.title,
                     source: package.map(RecordingRouteSource.offline) ?? .published(route),
                     meters: route.distanceM, origin: package != nil ? "已下载" : route.destinationName,

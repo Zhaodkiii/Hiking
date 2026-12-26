@@ -12,7 +12,6 @@ struct HikingPlan: Codable, Identifiable {
     let routeId: String?
     let routeTitle: String?
     let routePreviewLines: [[[Double]]]?
-    let route: HikingPublishedRoute?
     let difficulty: String?
     let visibility: String
     let lifecycle: String
@@ -49,7 +48,8 @@ struct HikingPlan: Codable, Identifiable {
     @HikingPlanDate var createdAt: Date?
     @HikingPlanDate var updatedAt: Date?
     @HikingPlanDate var serverTime: Date?
-    let routeAvailable: Bool?
+    let routeAvailable: Bool
+    let hasRoute: Bool
     let meeting: HikingPlanMeeting?
 
     struct Organizer: Codable {
@@ -59,7 +59,18 @@ struct HikingPlan: Codable, Identifiable {
 
     var timeZone: TimeZone { timezone.flatMap(TimeZone.init(identifier:)) ?? HikingPlanTimeZone.defaultZone }
     var displayTitle: String { title.isEmpty ? "未命名计划" : title }
-    var displayRouteTitle: String? { routeTitle ?? route?.title }
+    var displayRouteTitle: String? { routeTitle?.isEmpty == false ? routeTitle : nil }
+
+    /// Resolve only the exact public version pinned to this itinerary. A newer
+    /// publication for the same route does not silently change the plan.
+    func matchingPreview(_ candidate: HikingPublishedRoute?) -> HikingPublishedRoute? {
+        guard hasRoute, routeAvailable, let candidate,
+              candidate.id.lowercased() == routeId?.lowercased(),
+              candidate.versionId.lowercased() == routeVersionId?.lowercased() else { return nil }
+        return candidate
+    }
+
+    var routeUnavailable: Bool { hasRoute && !routeAvailable }
 
     var statusLabel: String {
         switch lifecycle {
@@ -67,8 +78,8 @@ struct HikingPlan: Codable, Identifiable {
         case "cancelled": "已取消"
         case "completed": "已结束"
         case "expired": "未成行"
-        case "scheduled" where routeVersionId != nil && routeAvailable == false,
-             "confirmed" where routeVersionId != nil && routeAvailable == false: "线路待更新"
+        case "scheduled" where routeUnavailable,
+             "confirmed" where routeUnavailable: "线路待更新"
         case "confirmed" where joinState == "open" && (seatsRemaining ?? 0) > 0: "已成行 · 可报名"
         case "confirmed": "已成行"
         case "scheduled" where visibility == "private": "私人计划"

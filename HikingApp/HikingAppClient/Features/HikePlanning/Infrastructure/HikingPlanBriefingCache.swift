@@ -10,12 +10,14 @@ struct HikingPlanBriefingCache {
         let briefing: HikingPlanMemberBriefing
     }
 
+    private let snapshots: HikingPlanSnapshot
     private let directory: URL
 
     init(server: URL, accountID: Int64, workspace: URL? = nil) {
         let hostKey = SHA256.hash(data: Data(server.absoluteString.utf8))
             .map { String(format: "%02x", $0) }.joined()
         let root = workspace ?? HikingFiles.root
+        snapshots = HikingPlanSnapshot(server: server, accountID: accountID, key: [], workspace: root)
         directory = root.appending(path: "account-\(accountID)/PlanBriefings/\(hostKey)", directoryHint: .isDirectory)
     }
 
@@ -51,6 +53,7 @@ struct HikingPlanBriefingCache {
     }
 
     func clear() {
+        Task { await snapshots.clear() }
         try? FileManager.default.removeItem(at: directory)
     }
 

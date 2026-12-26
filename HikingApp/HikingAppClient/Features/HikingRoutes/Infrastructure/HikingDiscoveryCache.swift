@@ -171,7 +171,7 @@ final class HikingDiscoveryReader {
                 onCache?(lifetime.validatedAt)
                 return cachedValue
             }
-            if HikingCacheConfiguration.backgroundRefresh, now() < lifetime.previewUntil, let preview = Self.preview {
+            if now() < lifetime.previewUntil, let preview = Self.preview {
                 preview(cachedValue, lifetime.validatedAt)
             }
         }
@@ -213,7 +213,7 @@ final class HikingDiscoveryReader {
     private func fetch(_ original: URLRequest, key: HikingCacheKey, generation: UInt64, policy: DiscoveryPolicy,
                        previous: HikingCacheEntry?, lifetime: DiscoveryLifetime?, validate: (Data) throws -> Void) async throws -> Data {
         var request = original
-        if HikingCacheConfiguration.etagEnabled, let lifetime {
+        if let lifetime {
             if let tag = lifetime.headers["etag"] { request.setValue(tag, forHTTPHeaderField: "If-None-Match") }
             else if let modified = lifetime.headers["last-modified"] { request.setValue(modified, forHTTPHeaderField: "If-Modified-Since") }
         }

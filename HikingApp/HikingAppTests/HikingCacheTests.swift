@@ -171,7 +171,32 @@ nonisolated final class HikingCacheManagementTests: XCTestCase {
         let page: HikingCatalogSync.Page = try await api.send("resource-changes/",method:"GET",body:nil as String?)
         XCTAssertFalse(page.nextCursor.isEmpty)
         let routes = try await api.homeRoutes()
-        if let route = routes.items.first {
+        if ProcessInfo.processInfo.environment["HK_P1_MOCK_OSS"] == "1" {
+            let route = try XCTUnwrap(routes.items.first)
+            let placeID = try XCTUnwrap(route.destinationId)
+            let place = try await api.destination(placeID)
+            XCTAssertNotNil(route.geometryObject)
+            XCTAssertNotNil(place.boundaryObject)
+            let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let resources = HikingGeometryResources(cache: HikingCache(root: root)) { request in
+                let url = try XCTUnwrap(request.url)
+                XCTAssertEqual(url.host, "fixture.oss-cn-beijing.aliyuncs.com")
+                let (data, _) = try await URLSession.shared.data(from: base.appending(path: "objects" + url.path))
+                return data
+            }
+            async let track = resources.route(route, api: api)
+            async let boundary = resources.boundary(place, api: api)
+            let (complete, rings) = try await (track, boundary)
+            XCTAssertNil(complete.geometryObject)
+            XCTAssertEqual(complete.geometry?.hasValidReferenceGeometry, true)
+            XCTAssertFalse(rings.polygons.isEmpty)
+            let metadata: HikingPublishedRoute = try await api.send("route-versions/\(route.versionId)/",
+                                                                     method: "GET", body: nil as String?)
+            XCTAssertEqual(metadata.geometryObject, route.geometryObject)
+            let detail = try await resources.route(metadata, api: api)
+            XCTAssertEqual(detail.geometry, complete.geometry)
+        } else if let route = routes.items.first {
             let detail = try await api.routeVersion(route.versionId)
             XCTAssertEqual(route.id,detail.id)
         }

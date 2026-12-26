@@ -3,6 +3,35 @@ import MapKit
 @testable import HikingApp
 
 nonisolated final class ChatMapTests: XCTestCase {
+    @MainActor func testLocalDiscoveryOnlyUsesCachedRoomsWhenOffline() async throws {
+        let server = try XCTUnwrap(URL(string: "https://\(UUID().uuidString).invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: server,
+                                     keychainService: "Hiking.RoomTests.\(UUID())")
+        let api = DestinationAPI(baseURL: server, accountID: nil, tokens: auth, cloudAllowed: { false })
+        let spatial = HikingLocalSpatial.shared
+        do {
+            _ = try await api.discoverRooms(["near":"110,30,10"])
+            XCTFail("Missing catalog must not trigger remote discovery")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+        let data = Data("""
+        {"id":"p","room_id":"r","room_state":"open","token":"a","status":"published",
+         "name":"山峰","region_code":"CN","aliases":[],"revision":1,"published_route_count":0,
+         "center_lon":110,"center_lat":30}
+        """.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let place = try decoder.decode(HikingDestination.self, from: data)
+        try await spatial.apply(server: server, manifest: ["p":"a"], updates: [place])
+        for query in [["near":"110,30,10"], ["bbox":"109,29,111,31"], ["destination_id":"p"], ["q":"山"]] {
+            let page = try await api.discoverRooms(query)
+            XCTAssertEqual(page.items.map(\.roomId), ["r"])
+            XCTAssertNil(page.insidePlace)
+        }
+        await spatial.clear(server: server)
+    }
+
     @MainActor func testSearchBoundsRejectDatelineAndUseLongitudeFirst() {
         let span = MKCoordinateSpan(latitudeDelta: 2, longitudeDelta: 2)
         XCTAssertEqual(ChatRoomDiscovery.bounds(.init(center: .init(latitude: 30, longitude: 110), span: span)),

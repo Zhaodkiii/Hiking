@@ -653,23 +653,18 @@ private struct TrailMapView: UIViewRepresentable {
         }
         map.showsCompass = false
         map.showsScale = false
-        let scale = MKScaleView(mapView: map)
-        scale.scaleVisibility = .visible
-        scale.translatesAutoresizingMaskIntoConstraints = false
-        map.addSubview(scale)
         let compass = MKCompassButton(mapView: map)
         compass.compassVisibility = .adaptive
         compass.translatesAutoresizingMaskIntoConstraints = false
         compass.accessibilityIdentifier = "recording.compass"
         map.addSubview(compass)
-        let scaleTop = scale.topAnchor.constraint(equalTo: map.safeAreaLayoutGuide.topAnchor, constant: toolbarHeight)
-        context.coordinator.scaleTop = scaleTop
+        context.coordinator.toolbarTopInset = toolbarHeight
         context.coordinator.compassLeading = compass.leadingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.leadingAnchor, constant: 18)
         context.coordinator.compassTrailing = compass.trailingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.trailingAnchor, constant: -18)
         NSLayoutConstraint.activate([
-            compass.topAnchor.constraint(equalTo: scale.bottomAnchor, constant: 8),
-            scale.leadingAnchor.constraint(equalTo: map.leadingAnchor, constant: 18),
-            scaleTop
+            compass.topAnchor.constraint(equalTo: map.safeAreaLayoutGuide.topAnchor, constant: toolbarHeight),
+            context.coordinator.compassLeading!,
+            context.coordinator.compassTrailing!
         ])
         return RecordingMapHost(map: map, surface: "recording")
     }
@@ -680,7 +675,7 @@ private struct TrailMapView: UIViewRepresentable {
         // chat navigation. The recorder keeps collecting fixes independently.
         guard !deferUpdates else { return }
         let state = context.coordinator
-        state.scaleTop?.constant = toolbarHeight
+        state.toolbarTopInset = toolbarHeight
         if reserveCommentSpace {
             state.compassLeading?.isActive = false
             state.compassTrailing?.isActive = true
@@ -764,7 +759,7 @@ private struct TrailMapView: UIViewRepresentable {
         var style: TrailMapStyle?
         var showsPlaces: Bool?
         weak var tracking: HikingMapTracking?
-        weak var scaleTop: NSLayoutConstraint?
+        var toolbarTopInset: CGFloat = 0
         var compassLeading: NSLayoutConstraint?
         var compassTrailing: NSLayoutConstraint?
         var fix: CLLocation?
@@ -1172,7 +1167,7 @@ private struct TrailMapView: UIViewRepresentable {
 
         private func applyFit(_ rect: MKMapRect, on map: MKMapView, animated: Bool) {
             let safe = map.window?.safeAreaInsets ?? map.safeAreaInsets
-            let top = safe.top + max(54, scaleTop?.constant ?? 0) + 28
+            let top = safe.top + max(54, toolbarTopInset) + 28
             let bottom = min(bottomInset + safe.bottom + 38, map.bounds.height - top - 72)
             let right = min(78, map.bounds.width * 0.21)
             map.setVisibleMapRect(rect, edgePadding: .init(top: top, left: 50, bottom: max(bottom, 0), right: right),

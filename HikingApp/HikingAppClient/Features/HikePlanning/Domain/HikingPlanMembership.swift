@@ -33,12 +33,14 @@ struct HikingPlanMemberBriefing: Codable {
     let routeVersionId: String?
     let routeId: String?
     let routeTitle: String?
+    let routePreviewLines: [[[Double]]]?
     let destinationName: String?
     let announcements: [HikingPlanAnnouncement]?
     let changeReason: String?
     let updatedAt: String?
     let serverTime: String?
-    let routeAvailable: Bool?
+    let routeAvailable: Bool
+    let hasRoute: Bool
     let lifecycle: String?
     let publicDiff: PublicDiff?
     let restrictedDiff: RestrictedDiff?
@@ -146,7 +148,7 @@ struct HikingPlanInviteSummary: Decodable, Identifiable {
 extension HikingPlan {
     var canStartPersonalRecording: Bool {
         allowedActions.contains("briefing") && !allowedActions.contains("reconfirm")
-            && (routeAvailable != false || routeVersionId == nil)
+            && !routeUnavailable
             && (lifecycle == "confirmed" || (visibility == "private" && lifecycle == "scheduled"))
     }
 }

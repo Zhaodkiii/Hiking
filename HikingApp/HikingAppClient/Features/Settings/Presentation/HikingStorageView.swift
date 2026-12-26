@@ -48,6 +48,10 @@ final class HikingStorageManager {
             for category in HikingCacheCategory.allCases where selected.contains(category) {
                 if Task.isCancelled { break }
                 if category == .api { HikingDiscoveryReader.shared.reset() }
+                if category == .resource && cache === HikingCache.shared {
+                    HikingGeometryResources.shared.reset()
+                    await HikingPublicCatalog.shared.clear()
+                }
                 if category == .image { AvatarUploadPreview.shared.clear(); NotificationCenter.default.post(name:.hikingCacheDidClear,object:nil) }
                 do { removed += try await cache.clear(category) }
                 catch { failures.append(category.label) }

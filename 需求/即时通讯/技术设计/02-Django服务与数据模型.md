@@ -10,7 +10,7 @@
 map_chat/
   apps.py                       注册应用，不在进程启动时扫描业务表
   models/
-    room.py                     Room、Author、TeamMember、Inbox、Place、Area、AreaPlace
+    room.py                     Room、Author、TeamMember、Inbox、Place、Area
     message.py                  Message、MessageLocation、PresenceSnapshot、TeamPin、Media、Reaction
     delivery.py                 Event、Receipt
     contacts.py                 Pair、FriendRequest、DMQuota、DMReservation、Block、Deny、Preferences
@@ -29,7 +29,7 @@ map_chat/
   queries/                      inbox、timeline、events、reports 的批量查询
   realtime/                     routing、consumer、tickets、dispatcher
   tasks.py urls.py admin_urls.py migrations/ tests/
-  management/commands/          backfill_chat_rooms、reconcile_chat、purge_chat
+  management/commands/          check_im_schema、im_loadcheck
 ~~~
 
 [根路由](../../../HikingServer/hiking_server/urls.py) 增加 api/v1/hiking/map-chat/ 和 api/admin/v1/map-chat/。按接口表 operationId 命名 DRF handler 或 url name。HTTP views 仅负责验参、鉴权、调用领域函数和映射响应。跨域调用通过服务函数传已锁定的业务对象，不能请求本进程 HTTP。WebSocket consumer 不重复实现写消息，异步入口对 ORM 事务使用独立同步函数边界，不能跨 await 持锁。

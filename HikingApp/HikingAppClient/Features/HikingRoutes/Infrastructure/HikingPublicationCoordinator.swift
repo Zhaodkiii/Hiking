@@ -405,7 +405,7 @@ final class HikingPublicationCoordinator: ObservableObject {
             try remove(intent.activityID)
         }
         try? FileManager.default.removeItem(at: api.packageFolder(intent.key))
-        await HikingCatalogSync.shared.published()
+        await HikingCatalogSync.shared.published(server: api.baseURL)
     }
 
     private static func requiresLocalRepair(_ error: Error) -> Bool {

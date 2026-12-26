@@ -53,10 +53,6 @@ CREATE TABLE map_chat_area (
  grid_version INT NOT NULL,state VARCHAR(16) NOT NULL,UNIQUE(room_id,boundary_id,area_key),
  FOREIGN KEY(room_id) REFERENCES map_chat_room(id)
 ) ENGINE=InnoDB;
-CREATE TABLE map_chat_area_place (
- id BIGINT AUTO_INCREMENT PRIMARY KEY, area_id BIGINT NOT NULL, place_id BIGINT NOT NULL, UNIQUE(area_id,place_id),
- FOREIGN KEY(area_id) REFERENCES map_chat_area(id),FOREIGN KEY(place_id) REFERENCES map_chat_place(id)
-) ENGINE=InnoDB;
 CREATE TABLE map_chat_message (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, uuid CHAR(32) NOT NULL UNIQUE, room_id BIGINT NOT NULL,
  author_id BIGINT, client_message_id CHAR(32) NOT NULL, request_hash CHAR(64) NOT NULL,

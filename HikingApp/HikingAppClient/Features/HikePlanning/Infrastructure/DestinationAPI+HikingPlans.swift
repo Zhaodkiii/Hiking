@@ -21,7 +21,10 @@ extension DestinationAPI {
     }
 
     func plan(_ id: String) async throws -> HikingPlan {
-        try await send("plans/\(id)/", method: "GET", body: nil as HikingPlanEmpty?, authenticated: accountID != nil)
+        let plan: HikingPlan = try await send("plans/\(id)/", method: "GET",
+                                               body: nil as HikingPlanEmpty?, authenticated: accountID != nil)
+        guard plan.id.caseInsensitiveCompare(id) == .orderedSame else { throw DestinationAPIError.response }
+        return plan
     }
 
     func myPlans(scope: String, cursor: String? = nil) async throws -> HikingPage<HikingPlan> {
@@ -35,18 +38,24 @@ extension DestinationAPI {
     }
 
     func createPlan(_ request: HikingPlanEditRequest, key: UUID) async throws -> HikingPlan {
-        try await send("plans/", method: "POST", body: request, authenticated: true, key: key.uuidString)
+        let created: HikingPlan = try await send("plans/", method: "POST", body: request, authenticated: true, key: key.uuidString)
+        await planSnapshot([]).clear()
+        return created
     }
 
     func updatePlan(_ id: String, request: HikingPlanEditRequest, key: UUID) async throws -> HikingPlan {
-        try await send("plans/\(id)/", method: "PATCH", body: request, authenticated: true, key: key.uuidString)
+        let updated: HikingPlan = try await send("plans/\(id)/", method: "PATCH", body: request, authenticated: true, key: key.uuidString)
+        await planSnapshot([]).clear()
+        return updated
     }
 
     func publishPlan(_ id: String, revision: Int, visibility: String, key: UUID) async throws -> HikingPlan {
         struct PublishRequest: Encodable { let revision: Int; let visibility: String }
-        return try await send("plans/\(id)/publish/", method: "POST",
+        let published: HikingPlan = try await send("plans/\(id)/publish/", method: "POST",
                               body: PublishRequest(revision: revision, visibility: visibility),
                               authenticated: true, key: key.uuidString)
+        await planSnapshot([]).clear()
+        return published
     }
 }
 

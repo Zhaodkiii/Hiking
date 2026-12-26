@@ -44,7 +44,7 @@ class HomeTests(TestCase):
         ids, seen = set(), set()
         for _ in range(30):
             data = self.client.get(url, params).json()["data"]
-            self.assertTrue(data["explore"])
+            self.assertEqual(set(data), {"items", "destinations", "next_cursor"})
             parents = {d["id"] for d in data["destinations"]}
             ids.update(parents)
             for row in data["items"]:

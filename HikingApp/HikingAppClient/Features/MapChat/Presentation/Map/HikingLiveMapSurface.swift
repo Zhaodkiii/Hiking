@@ -60,6 +60,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     let reduceMotion: Bool
     var home: HomeMapBrowse? = nil
     var detail: LiveRouteDetail? = nil
+    var boundaryAPI: DestinationAPI? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -102,6 +103,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         let map = host.map
         map.delegate = nil
         map.showsUserLocation = false
+        coordinator.boundaries.clear(map)
         coordinator.model.layer.apply([], on: map, now: Date())
     }
 
@@ -121,6 +123,16 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         private var hasFrame = false
         private var initialized = false
         private let viewport = HomeMapViewport()
+        let boundaries = HikingBoundaryOverlay()
+
+        private func updateBoundaries(_ map: MKMapView) {
+            guard let api = model.boundaryAPI else { return }
+            if let home = model.home, home.search != nil {
+                boundaries.update(map, places: home.markerGroups.compactMap(\.place), api: api)
+            } else {
+                boundaries.update(map, places: [model.destination].compactMap { $0 }, api: api)
+            }
+        }
         private var lastSelection: String?
         private var manuallyPositioned = false
         private var lastMode: HikingLiveMapMode?
@@ -165,6 +177,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let resized = preview != nil && model.home?.bottom != next.home?.bottom
             let fit = focusChanged || ((changed || resized) && !manuallyPositioned)
             model = next
+            defer { updateBoundaries(map) }
             if style {
                 switch mode {
                 case .terrain:
@@ -319,6 +332,9 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let chosen = tracks.filter { $0.id == model.selectedID }
             let active = chosen.isEmpty ? tracks : chosen
             var bounds = active.reduce(MKMapRect.null) { $0.union($1.path.boundingMapRect) }
+            if bounds.isNull, let place = model.destination, let frame = HikingBoundaryDisplay.frame(place) {
+                bounds = frame
+            }
             if bounds.isNull {
                 for polygon in model.destination?.geometry?.polygons ?? [] {
                     let ring = polygon.first?.compactMap(HikingGeometry.coordinate) ?? []
@@ -424,6 +440,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             if let home = model.home { viewport.moved(mapView, input: home) }
+            updateBoundaries(mapView)
         }
 
         @objc func tap(_ recognizer: UITapGestureRecognizer) {

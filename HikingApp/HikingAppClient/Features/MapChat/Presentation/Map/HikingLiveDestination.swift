@@ -53,8 +53,7 @@ struct HikingLiveDestination: View {
                             routeMode: Binding(get: { routeMode }, set: { selectedRouteMode = $0 }),
                             showPeople: $showPeople, showDanmaku: $showDanmaku,
                             onMention: onMention, onProfile: onProfile, live: chatBar != nil,
-                            sharing: composing ? nil : sharing,
-                            hasFullVersions: destination != nil && loaded != nil && !failed)
+                            sharing: composing ? nil : sharing)
             .simultaneousGesture(TapGesture().onEnded {
                 if composing {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
@@ -120,15 +119,7 @@ struct HikingLiveDestination: View {
                     guard let next = page.nextCursor, cursors.insert(next).inserted else { break }
                     cursor = next
                 } while cursor != nil
-                // Keep known geometry while the list endpoint supplies summaries.
-                // Dropping it would zoom out to the place and reframe per download.
-                let known = Dictionary(routes.map { ($0.versionId, $0) }, uniquingKeysWith: { first, _ in first })
-                result = fetched.map { item in
-                    if item.geometry == nil, let geometry = known[item.versionId]?.geometry {
-                        return item.replacingGeometry(geometry)
-                    }
-                    return item
-                }
+                result = fetched
             } catch {
                 guard !Task.isCancelled else { return }
                 failed.wrappedValue = true
@@ -136,17 +127,6 @@ struct HikingLiveDestination: View {
             }
         }
         loaded.wrappedValue = result
-        for index in result.indices where result[index].geometry == nil {
-            guard !Task.isCancelled else { return }
-            do {
-                let full = try await api.routeVersion(result[index].versionId)
-                try Task.checkCancellation()
-                result[index] = full
-                loaded.wrappedValue = result
-            } catch {
-                if !Task.isCancelled { failed.wrappedValue = true }
-            }
-        }
     }
 }
 

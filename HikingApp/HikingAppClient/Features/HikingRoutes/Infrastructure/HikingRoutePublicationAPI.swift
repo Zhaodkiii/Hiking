@@ -104,7 +104,7 @@ extension DestinationAPI {
         let route = try await commitRoute(package)
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: folder)
-        await HikingCatalogSync.shared.published()
+        await HikingCatalogSync.shared.published(server: baseURL)
         return route
     }
 

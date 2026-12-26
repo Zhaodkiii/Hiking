@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HikingElevationChart: View {
     let profile: HikingElevationProfile
+    var compact = false
 
     var body: some View {
         let samples = profile.samples
@@ -32,24 +33,26 @@ struct HikingElevationChart: View {
                         Text("暂无海拔数据").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if let minimum, let maximum {
+                if !compact, let minimum, let maximum {
                     VStack(alignment: .trailing) {
                         Text("\(Int(maximum.rounded())) m")
                         Spacer()
                         Text("\(Int(minimum.rounded())) m")
                     }.font(.caption2)
                 }
-            }.frame(height: 68)
-            Divider()
-            HStack {
-                Text("0 km")
-                Spacer()
-                if profile.distance > 0 {
-                    Text(String(format: "%.2f km", profile.distance / 2000))
+            }.frame(height: compact ? 50 : 68)
+            if !compact {
+                Divider()
+                HStack {
+                    Text("0 km")
                     Spacer()
-                    Text(String(format: "%.2f km", profile.distance / 1000))
-                }
-            }.font(.caption2)
+                    if profile.distance > 0 {
+                        Text(String(format: "%.2f km", profile.distance / 2000))
+                        Spacer()
+                        Text(String(format: "%.2f km", profile.distance / 1000))
+                    }
+                }.font(.caption2)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("海拔剖面")

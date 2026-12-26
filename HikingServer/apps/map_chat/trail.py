@@ -1,6 +1,7 @@
 """Live map, invitation and recording operations for a published hiking plan."""
 
 import secrets
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from datetime import timedelta
 
 from django.conf import settings
@@ -20,7 +21,6 @@ from hiking_plans.services import (
     request_membership,
     reschedule_if_underfilled,
 )
-from hiking_routes.geometry import normalize_segments
 from hiking_routes.models import RouteVersion
 from hiking_routes.services import published_routes
 from push_core.sources import trail as notify_trail
@@ -34,25 +34,19 @@ DAY = timedelta(days=1)
 
 def available_routes():
     return RouteVersion.objects.filter(
+        geometry__valid_route=True,
         pk__in=published_routes().order_by().values("published_version_id"),
         coverage__in=("complete", "partial"),
-        geometry__profile__samples__0__isnull=False,
         distance_m__gt=0,
         demo=False,
-    )
+    ).only("uuid", "title", "route_id", "primary_destination_id")
 
 
 def publishable_route(version_id):
-    route = available_routes().filter(uuid=version_id).first()
-    if route and settings.IM_TRAIL_ROUTES:
-        try:
-            geometry = route.geometry
-            if geometry.get("type") == "MultiLineString":
-                segments = normalize_segments(geometry.get("coordinates"))
-                if any(len(set(segment)) > 1 for segment in segments):
-                    return route
-        except APIError:
-            pass
+    if version_id and settings.IM_TRAIL_ROUTES:
+        route = available_routes().filter(uuid=version_id).first()
+        if route:
+            return route
     fail("ROUTE_UNAVAILABLE", 409)
 
 
@@ -92,8 +86,15 @@ def join(plan, user):
     )
 
 
+def trip_zone(plan):
+    try:
+        return ZoneInfo(plan.timezone) if plan.timezone else ZONE
+    except (ValueError, ZoneInfoNotFoundError):
+        return ZONE
+
+
 def departure_day(plan):
-    return plan.starts_at.astimezone(ZONE).date() if plan.starts_at else None
+    return plan.starts_at.astimezone(trip_zone(plan)).date() if plan.starts_at else None
 
 
 def active_plans():
@@ -142,7 +143,7 @@ def snapshot(plan, user, *, leaving=False):
         destination_id=str(plan.destination.uuid) if plan.destination else None,
         destination_name=plan.destination.name if plan.destination else None,
         day=day.isoformat() if day else None,
-        departure=plan.meet_at.astimezone(ZONE).strftime("%H:%M") if plan.meet_at else None,
+        departure=plan.starts_at.astimezone(trip_zone(plan)).strftime("%H:%M") if plan.starts_at else None,
         meeting=getattr(getattr(plan, "meeting_details", None), "address", "") or plan.public_meet_area,
         recruiting=plan.visibility == "public" and plan.join_state == "open" and not ended
         and (not plan.signup_ends_at or plan.signup_ends_at > stamp),

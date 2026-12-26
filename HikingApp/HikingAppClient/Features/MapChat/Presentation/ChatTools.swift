@@ -322,7 +322,9 @@ struct ChatToolView: View {
     private func sendResource(_ row: ChatSharedResource) {
         perform {
             if let routeID = row.routeId {
-                let live = try await runtime.destinationAPI.currentRoute(routeID)
+                let live = try await HikingDiscoveryReader.$intent.withValue(.refresh) {
+                    try await runtime.destinationAPI.routeMetadata(routeID: routeID)
+                }
                 guard live.versionId == row.versionId else { throw ChatFailure.stale }
             } else if let planID = row.planId {
                 _ = try await runtime.destinationAPI.plan(planID)
@@ -408,8 +410,11 @@ struct ChatResourceDetail: View {
             } else { ProgressView() }
         }.task(id: resource.id) {
             do {
-                if let id = resource.versionId { route = try await runtime.destinationAPI.routeVersion(id) }
-                else if let id = resource.destinationId { destination = try await runtime.destinationAPI.destination(id) }
+                if let id = resource.versionId {
+                    route = try await runtime.destinationAPI.routeMetadata(versionID: id)
+                } else if let id = resource.destinationId {
+                    destination = try await runtime.destinationAPI.destination(id)
+                }
             } catch { self.error = ChatAttachmentError.message(error) }
         }
     }

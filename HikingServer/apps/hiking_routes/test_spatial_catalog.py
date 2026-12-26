@@ -1,0 +1,194 @@
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.management import call_command
+from django.test import TestCase, override_settings
+from django.utils.timezone import now
+from rest_framework.test import APIClient
+
+from accounts.models import SocialIdentity
+from map_chat.models import Message, MessageFlag, Room
+from map_chat.trail import publishable_route
+
+from .models import Destination, DestinationBoundary, Route
+
+BASE = "/api/v1/hiking/"
+CAT = BASE + "spatial-catalog/"
+
+
+@override_settings(IM_ENABLED=True, IM_TRAIL_ROUTES=True)
+class SpatialCatalogTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_hiking_routes", "--demo", "--with-guide", stdout=StringIO())
+        cls.route = Route.objects.get(seed_key="demo-loop")
+        cls.place = cls.route.destination
+        cls.room, _ = Room.objects.update_or_create(
+            destination=cls.place, defaults=dict(type="destination", state="open", timezone="Asia/Shanghai")
+        )
+
+    def setUp(self):
+        cache.clear()
+
+    def test_cold_web_requests_never_get_oss(self):
+        self.enterContext(patch("hiking_routes.geo_store._fetch", side_effect=AssertionError("OSS GET")))
+        self.enterContext(patch("hiking_routes.geo_store.load", side_effect=AssertionError("resolved geometry")))
+        version = self.route.published_version
+        version.demo = False
+        version.save(update_fields=["demo"])
+        for path in [
+            "destinations/", f"destinations/{self.place.uuid}/", "routes/?include_destinations=true",
+            f"route-versions/{version.uuid}/", f"spatial-catalog/rooms/?ids={self.room.uuid}",
+        ]:
+            with self.subTest(path=path):
+                response = self.client.get(BASE + path)
+                self.assertEqual(response.status_code, 200, response.content)
+        with patch("hiking_routes.geo_store.GeoJSONField.from_db_value", side_effect=AssertionError("parsed route")):
+            self.assertEqual(publishable_route(version.uuid).pk, version.pk)
+
+    def test_inventory_visibility_changes_and_filtered_rooms(self):
+        def manifest():
+            return self.client.get(CAT).json()["data"]
+
+        def token():
+            return next(d["token"] for d in manifest()["destinations"] if d["id"] == str(self.place.uuid))
+
+        self.enterContext(patch("hiking_routes.geo_store._fetch", side_effect=AssertionError("OSS GET")))
+        self.assertIn({"id": str(self.route.uuid), "version_id": str(self.route.published_version.uuid)},
+                      manifest()["routes"])
+        before = token()
+        d, = self.client.get(CAT, {"destinations": self.place.uuid}).json()["data"]["items"]
+        self.assertEqual(d["token"], before)
+        self.assertIsNone(d["geometry"])
+        self.assertEqual(len(d["boundary_object"]["bounds"]), 4)
+        self.assertTrue(d["guide"]["photos"])
+        self.assertIn("forecast_available", d)
+        self.assertEqual(d["room_id"], str(self.room.uuid))
+        r, = self.client.get(CAT, {"routes": self.route.uuid}).json()["data"]["items"]
+        self.assertIn("geometry_object", r)
+        ids = {"ids": f"{self.room.uuid},{uuid4()}"}
+        found = self.client.get(CAT + "rooms/", ids)
+        self.assertIn("no-store", found["Cache-Control"])
+        item, = found.json()["data"]["items"]
+        self.assertEqual(item["room_id"], str(self.room.uuid))
+        self.assertNotIn("preview", item)
+        Room.objects.filter(pk=self.room.pk).update(state="closed")
+        second = token()
+        self.assertNotEqual(second, before)
+        self.assertEqual(self.client.get(CAT + "rooms/", ids).json()["data"]["items"], [])
+        Route.objects.filter(pk=self.route.pk).update(status="withdrawn")
+        self.assertNotEqual(second, token())
+        self.assertEqual(self.client.get(CAT, {"routes": self.route.uuid}).json()["data"]["items"], [])
+        Destination.objects.filter(pk=self.place.pk).update(status="hidden")
+        self.assertNotIn(str(self.place.uuid), [d["id"] for d in manifest()["destinations"]])
+        self.assertEqual(self.client.get(CAT, {"destinations": self.place.uuid}).json()["data"]["items"], [])
+
+    def test_rooms_batch_respects_hidden_messages_with_no_inbox(self):
+        client = APIClient()
+        user = get_user_model().objects.create_user(username="catalog-reader")
+        client.force_authenticate(user)
+        stamp = now()
+        for seq, text in enumerate(["shown", "hidden"], start=1):
+            msg = Message.objects.create(
+                room=self.room, client_message_id=uuid4(), request_hash="a"*64, kind="system", state="published",
+                publish_seq=seq, published_at=stamp, expires_at=stamp + timedelta(hours=1), body=text,
+            )
+        MessageFlag.objects.create(message=msg, user=user, kind="hidden")
+        data = client.get(CAT + "rooms/", {"ids": self.room.uuid}).json()["data"]
+        item, = data["items"]
+        self.assertEqual(item["preview"]["latest_visible_message"], "shown")
+        self.assertEqual(item["preview"]["unread"], 1)
+
+    def test_room_ids_are_deduplicated_and_require_visible_destinations(self):
+        self.enterContext(patch("hiking_routes.geo_store.load", side_effect=AssertionError("resolved geometry")))
+        path = CAT + "rooms/"
+        place = Destination.objects.create(name="山口", region_code="CN", status="published")
+        other = Room.objects.get(destination=place)
+        Room.objects.filter(pk=other.pk).update(state="read_only")
+        boundary = DestinationBoundary.objects.filter(pk=self.place.active_boundary_id)
+        boundary.update(quality="verified")
+        ids = {"ids": f"{other.uuid},{self.room.uuid},{other.uuid}"}
+        page = self.client.get(path, ids).json()["data"]
+        self.assertIsNone(page["next_cursor"])
+        first, second = page["items"]
+        self.assertEqual(first["room_id"], str(other.uuid))
+        self.assertEqual(first["state"], "read_only")
+        self.assertNotIn("boundary_revision", first)
+        self.assertEqual(second["boundary_revision"], self.place.active_boundary.revision)
+        self.assertNotIn("distance_m", second)
+        self.assertNotIn("preview", second)
+        boundary.update(quality="approximate")
+        Destination.objects.filter(pk=place.pk).update(status="hidden")
+        item, = self.client.get(path, ids).json()["data"]["items"]
+        self.assertEqual(item["room_id"], str(self.room.uuid))
+        self.assertNotIn("boundary_revision", item)
+
+    def test_room_batch_validates_ids_and_account_access(self):
+        path = CAT + "rooms/"
+        ids = {"ids": str(self.room.uuid)}
+        for params in ({}, {"ids": "bad"}, {"ids": ",".join([str(uuid4())] * 21)}):
+            self.assertEqual(self.client.get(path, params).status_code, 400)
+        with override_settings(IM_ENABLED=False):
+            self.assertEqual(self.client.get(path, ids).status_code, 503)
+        user = get_user_model().objects.create_user(username="device-only")
+        SocialIdentity.objects.create(user=user, provider="device", provider_uid=str(uuid4()))
+        client = APIClient()
+        client.force_authenticate(user)
+        self.assertEqual(client.get(path, ids).status_code, 403)
+
+    def test_batch_limits(self):
+        for params in [{"destinations": "bad"}, {"routes": ",".join([str(uuid4())] * 21)},
+                       {"destinations": uuid4(), "routes": uuid4()}]:
+            self.assertEqual(self.client.get(CAT, params).status_code, 400)
+
+    def test_signed_boundary_link_is_version_scoped_and_not_cached(self):
+        path = BASE + f"destinations/{self.place.uuid}/"
+        with patch("hiking_routes.publication_files.bucket_for_upload") as signer, \
+             patch("hiking_routes.geo_store.load", side_effect=AssertionError("read geometry")):
+            metadata = self.client.get(path).json()["data"]["boundary_object"]
+            self.assertEqual(set(metadata), {"size", "sha256", "bounds"})
+            self.assertEqual(len(metadata["bounds"]), 4)
+            signer.assert_not_called()
+            signer.return_value.sign_url.return_value = "https://unit.oss-cn-beijing.aliyuncs.com/boundary"
+            version_id = str(self.route.published_version.uuid)
+
+            def links():
+                return self.client.post(BASE + "geometry-links/", {
+                    "destination_ids": [str(self.place.uuid), str(uuid4()), str(self.place.uuid)],
+                    "version_ids": [version_id],
+                }, content_type="application/json")
+            with self.assertNumQueries(2):
+                response = links()
+            self.assertIn("no-store", response["Cache-Control"])
+            version, link = response.json()["data"]["items"]
+            self.assertEqual(version["version_id"], str(self.route.published_version.uuid))
+            self.assertEqual(link["destination_id"], str(self.place.uuid))
+            self.assertIn("expires_at", link)
+            self.assertEqual(link["sha256"], metadata["sha256"])
+            self.assertEqual(link["size"], metadata["size"])
+            Destination.objects.filter(pk=self.place.pk).update(status="hidden")
+            self.assertEqual(links().json()["data"]["items"], [])
+            signer.assert_called_once()
+            self.assertEqual(signer.return_value.sign_url.call_count, 2)
+
+    def test_geometry_links_bounds_and_identifier_validation(self):
+        route = str(self.route.published_version.uuid)
+        for body in [{}, {"version_ids": ["bad"]}, {"destination_ids": [], "version_ids": []},
+                     {"destination_ids": [str(self.place.uuid)], "version_ids": [route] * 20},
+                     {"version_ids": [route], "key": "not-an-id"}]:
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post(BASE + "geometry-links/", body,
+                                                  content_type="application/json").status_code, 400)
+
+    def test_list_omits_waypoints_and_gallery_but_keeps_cover(self):
+        version = self.route.published_version
+        version.public_photos = [{"file_id": "cover"}, {"file_id": "second"}]
+        version.public_waypoints = [{"id": str(uuid4())}]
+        version.save(update_fields=["public_photos", "public_waypoints"])
+        row, = self.client.get(CAT, {"routes": self.route.uuid}).json()["data"]["items"]
+        self.assertNotIn("waypoints", row)
+        self.assertEqual(row["photos"], version.public_photos[:1])

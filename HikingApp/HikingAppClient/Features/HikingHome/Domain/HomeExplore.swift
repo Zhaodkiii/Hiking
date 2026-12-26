@@ -1,10 +1,9 @@
 import MapKit
 
-struct HomeExplorePage: Decodable {
+nonisolated struct HomeExplorePage: Decodable, Sendable {
     let items: [HikingPublishedRoute]
-    let destinations: [HikingDestination]?
+    let destinations: [HikingDestination]
     let nextCursor: String?
-    let explore: Bool?
 }
 
 enum HomeLayer: String, CaseIterable {

@@ -21,7 +21,7 @@ struct PlaceRelationPicker: View {
     }
 }
 
-struct HikingPlaceMatch: Codable {
+nonisolated struct HikingPlaceMatch: Codable, Sendable {
     let primary: Bool
     let startHit: Bool
     let endHit: Bool

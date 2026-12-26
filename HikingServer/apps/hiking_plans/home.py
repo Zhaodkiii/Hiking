@@ -70,7 +70,7 @@ def home_plan_data(plan, user, now):
         "route_title", "difficulty", "visibility", "lifecycle", "join_state", "revision", "itinerary_revision",
         "starts_at", "meet_at", "ends_eta", "signup_ends_at", "timezone", "public_meet_area", "min_people",
         "max_people", "seats_remaining", "role", "application_status", "needs_attention", "action_due_at",
-        "allowed_actions", "route_available", "created_at", "updated_at", "server_time", "cancel_reason",
+        "allowed_actions", "has_route", "route_available", "created_at", "updated_at", "server_time", "cancel_reason",
     )
     return {
         **{field: data[field] for field in fields if field in data},

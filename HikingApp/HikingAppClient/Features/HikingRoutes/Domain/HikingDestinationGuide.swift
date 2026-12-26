@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-struct HikingDestinationGuide: Decodable {
+nonisolated struct HikingDestinationGuide: Codable, Sendable {
     let highestElevationM: Int?
     let season: String?
     let transport: String?
@@ -24,7 +24,7 @@ struct HikingDestinationGuide: Decodable {
     var updates: [HikingDestinationUpdate] { updatesValue ?? [] }
 }
 
-struct HikingDestinationPoint: Decodable, Identifiable {
+nonisolated struct HikingDestinationPoint: Codable, Sendable, Identifiable {
     let name: String
     let description: String?
     let photoUrl: String?
@@ -43,7 +43,7 @@ struct HikingDestinationPoint: Decodable, Identifiable {
     }
 }
 
-struct HikingDestinationUpdate: Decodable {
+nonisolated struct HikingDestinationUpdate: Codable, Sendable {
     let date: String
     let title: String
     let body: String?

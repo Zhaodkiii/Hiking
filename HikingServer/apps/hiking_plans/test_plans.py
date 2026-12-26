@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -82,9 +83,38 @@ class PlanWorkflowTests(TestCase):
             "itinerary_revision": revision, "rules_accepted": True, "note": "本人已阅读路线说明",
         }, 201)
 
+    def test_plan_direct_reads_only_metadata_and_previews(self):
+        with patch("hiking_routes.geo_store.load", side_effect=AssertionError("read full route")):
+            live, path = self.create_plan()
+            self.assertNotIn("route", live)
+            self.assertTrue(live["has_route"])
+            self.assertEqual(live["route_id"], str(self.route.uuid))
+            self.assertTrue(live["route_preview_lines"])
+            self.assertTrue(self.get(self.public_api, "plans/")["items"][0]["route_preview_lines"])
+            self.assertTrue(self.get(self.host_api, "me/plans/")["items"][0]["route_preview_lines"])
+            detail = self.get(self.public_api, path)
+            self.assertNotIn("route", detail)
+            self.assertEqual(detail["route_version_id"], str(self.version.uuid))
+            self.assertEqual(detail["route_preview_lines"], live["route_preview_lines"])
+
+    def test_replayed_plan_write_hides_withdrawn_route_without_repeating_creation(self):
+        payload, key = self.draft_data(), str(uuid4())
+        first = self.write(self.host_api, "post", "plans/", payload, 201, key)
+        Route.objects.filter(pk=self.route.pk).update(status=Route.Status.WITHDRAWN)
+        with patch("hiking_routes.geo_store.load", side_effect=AssertionError("read full route")):
+            replay = self.write(self.host_api, "post", "plans/", payload, 201, key)
+        self.assertEqual(replay["id"], first["id"])
+        self.assertTrue(replay["has_route"])
+        self.assertFalse(replay["route_available"])
+        self.assertIsNone(replay["route_version_id"])
+        self.assertIsNone(replay["route_id"])
+        self.assertNotIn("route_preview_lines", replay)
+        self.assertNotIn("route", replay)
+
     def test_discovery_thumbnail_uses_only_bounded_public_route_segments(self):
         self.create_plan()
-        trail = [[114 + i / 1000, 27.5, 600] for i in range(60)]
+        # Enough points to exercise the 24-point cap even after the 500 m preview sampling.
+        trail = [[114 + i / 1000, 27.5, 600] for i in range(180)]
         second = [[114.2, 27.7], [114.3, 27.8]]
         self.version.geometry = {"type": "MultiLineString", "coordinates": [trail, second]}
         self.version.save(update_fields=["geometry"])
@@ -130,6 +160,9 @@ class PlanWorkflowTests(TestCase):
         remaining = self.get(self.host_api, path + "applications/?status=pending")["items"]
         self.assertEqual(remaining[0]["allowed_actions"], ["reject"])
         card = self.get(self.member_api, path + "briefing/")
+        self.assertTrue(card["has_route"])
+        self.assertNotIn("route", card)
+        self.assertTrue(card["route_preview_lines"])
         self.assertEqual(card["meeting"]["lat"], 27.41)
         self.assertEqual(card["transport_note"], "准确上车地点")
         self.get(self.other_api, path + "briefing/", 404)
@@ -186,11 +219,16 @@ class PlanWorkflowTests(TestCase):
         self.route.published_version = next_version
         self.route.save(update_fields=["published_version"])
         self.assertEqual(self.get(self.public_api, path)["route_version_id"], str(self.version.uuid))
-        self.assertEqual(self.get(self.public_api, path)["route"]["version_no"], 1)
+        self.assertEqual(self.get(self.public_api, path)["route_title"], self.version.title)
         self.route.status = "withdrawn"
         self.route.save(update_fields=["status"])
         self.assertEqual(self.get(self.public_api, "plans/")["items"], [])
-        self.assertFalse(self.get(self.public_api, path)["route_available"])
+        hidden = self.get(self.public_api, path)
+        self.assertFalse(hidden["route_available"])
+        self.assertTrue(hidden["has_route"])
+        self.assertIsNone(hidden["route_version_id"])
+        self.assertIsNone(hidden["route_id"])
+        self.assertNotIn("route_preview_lines", hidden)
         self.write(self.member_api, "post", path + "applications/", {
             "itinerary_revision": live["itinerary_revision"], "rules_accepted": True,
         }, 409)
@@ -245,6 +283,7 @@ class PlanWorkflowTests(TestCase):
         first = response["items"][0]
         self.assertEqual(first["id"], changed["id"])
         self.assertEqual(first["home_attention"], "itinerary_changed")
+        self.assertTrue(first["has_route"])
         self.assertEqual(first["server_time"], response["server_time"])
         self.assertIsNotNone(first["action_due_at"])
         self.assertFalse({"meeting", "transport_note", "requirements", "route_preview_lines"} & first.keys())

@@ -73,7 +73,7 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         "items":[{"id":"a","versionId":"a1","versionNo":1,"title":"线路","difficulty":"easy","coverage":"complete","distanceM":800,"destinationId":"p"}]}
         """
         let page = try JSONDecoder().decode(HomeExplorePage.self, from: Data(data.utf8))
-        let groups = HomeExploreGroup.make(routes: page.items, places: try XCTUnwrap(page.destinations),
+        let groups = HomeExploreGroup.make(routes: page.items, places: page.destinations,
                                            layer: .mixed, area: nil, distance: .all)
         let viewport = HomeMapViewport()
         let map = MKMapView()

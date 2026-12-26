@@ -82,19 +82,16 @@ final class RecordingLiveSession {
     }
 
     func followTeamRoute(_ id: String, recording: HikingRecordingSession, api: DestinationAPI) async throws {
-        let plan = team.team?.id
-        let store = HikingOfflineRouteStore.shared
-        let route: HikingPublishedRoute
-        if let package = store.packages(server: api.baseURL).first(where: { $0.route.versionId == id }),
-           let offline = try? await store.open(package) {
-            route = offline.route
-        } else {
-            route = try await api.routeVersion(id)
+        guard recording.canResume, let current = team.team, current.routeVersionId == id else {
+            throw ChatFailure.stale
         }
-        try Task.checkCancellation()
-        // Team membership persists while the destination chat is in the foreground.
-        guard recording.canResume, let plan, team.team?.id == plan, team.team?.routeVersionId == id,
-              route.versionId == id, recording.selectPublishedReference(route) else {
+        let route = try await TrailTeamSession.verifiedRoute(id, destinationID: current.destinationId, api: api)
+        // Recheck after the download. Never overwrite a newer recommendation
+        // or the user's previous reference with a late result.
+        guard recording.canResume, team.team?.id == current.id,
+              team.team?.routeRevision == current.routeRevision, team.team?.routeVersionId == id,
+              current.routeId == nil || current.routeId?.lowercased() == route.id.lowercased(),
+              recording.selectPublishedReference(route) else {
             throw TrackStoreError(message: "线路已变更或数据不完整，原跟线已保留。")
         }
         routeNotice = false
@@ -150,8 +147,7 @@ final class RecordingLiveSession {
                 nextDiscovery = Date().addingTimeInterval(20)
                 let key = generation
                 do {
-                    let page: ChatDiscoveryPage = try await api.send("map-chat/rooms/", method: "GET",
-                        query: ["near": near], body: nil as [String: String]?, authenticated: true)
+                    let page = try await api.discoverRooms(["near": near], automatic: true)
                     if ready(), key == generation, let place = page.insidePlace,
                        let latest = recording.reliableRecordingFix(at: .now), latest.distance(from: fix) < 30 {
                         try await enter(place, runtime: runtime)

@@ -14,7 +14,6 @@ from django.core.cache import caches
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_naive, now
-from shapely.geometry import box, shape
 
 from hiking_routes.geometry import distance
 
@@ -47,7 +46,7 @@ def _boundary(room, revision):
     if (
         not boundary
         or boundary.quality != "verified"
-        or not boundary.geometry
+        or boundary.min_lon is None
         or boundary.revision != revision
     ):
         fail("BOUNDARY_CHANGED", 409)
@@ -65,12 +64,11 @@ def _cell(boundary, body, fine):
     x, y = int(x), int(y)
     if key != f"{prefix}:{x}:{y}":
         fail("INVALID_AREA", 422)
-    cell = box(x / scale, y / scale, (x + 1) / scale, (y + 1) / scale)
-    portion = shape(boundary.geometry).intersection(cell)
-    if not portion.area:
+    west, east = max(boundary.min_lon, x / scale), min(boundary.max_lon, (x + 1) / scale)
+    south, north = max(boundary.min_lat, y / scale), min(boundary.max_lat, (y + 1) / scale)
+    if west >= east or south >= north:
         fail("OUTSIDE_BOUNDARY", 422)
-    center = portion.representative_point()
-    return {"lon": center.x, "lat": center.y}
+    return {"lon": (west + east) / 2, "lat": (south + north) / 2}
 
 
 def _bucket(n):
@@ -178,7 +176,7 @@ def _distribution(room):
     ):
         return dict(result, status="disabled")
     boundary = room.destination.active_boundary
-    if not boundary or boundary.quality != "verified" or not boundary.geometry:
+    if not boundary or boundary.quality != "verified" or boundary.min_lon is None:
         return dict(result, status="unavailable")
     key = f"im:batch:{room.pk}:{room.revision}:{boundary.pk}:{batch}"
     cached = CACHE.get(key)

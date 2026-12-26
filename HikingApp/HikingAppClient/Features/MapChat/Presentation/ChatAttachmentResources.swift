@@ -262,7 +262,9 @@ struct ChatAttachmentResources: View {
         let api = runtime.destinationAPI
         let payload: ChatSharedResource
         if let route = item.routeId {
-            let live = try await api.currentRoute(route)
+            let live = try await HikingDiscoveryReader.$intent.withValue(.refresh) {
+                try await api.routeMetadata(routeID: route)
+            }
             guard live.id == route, live.versionId == item.versionId, live.demo != true, live.coverage == "complete"
             else { throw ChatFailure.stale }
             payload = .init(type: "route", routeId: route, versionId: live.versionId)

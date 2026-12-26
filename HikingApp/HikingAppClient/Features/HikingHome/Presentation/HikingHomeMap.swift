@@ -214,7 +214,7 @@ struct HikingHomeMap: View {
                             routeMode: Binding(get: { routeMode }, set: { placeMode = $0 ? .routes : .live }),
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onMention: { live.mention = $0 }, onProfile: { live.member = $0 },
-                            live: live.room != nil, home: browse, hasFullVersions: place != nil && loaded != nil && !failed)
+                            live: live.room != nil, home: browse)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
                 live.sharing.stop()

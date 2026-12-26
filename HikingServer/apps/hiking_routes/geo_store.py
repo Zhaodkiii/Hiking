@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from uuid import UUID
 
 import oss2
 from django.conf import settings
@@ -25,22 +26,50 @@ def route_profile(version):
     geometry = version.__dict__["geometry"]
     if _valid_ref(geometry, "route"):
         return geometry["profile"]
-    # User routes contain only the already simplified public trace.
+    # The index only needs the mobile preview, never the full upload.
     samples = geometry["coordinates"]
     xs, ys = zip(*(point for segment in samples for point in segment))
     return {"samples": samples, "bounds": [min(xs), min(ys), max(xs), max(ys)],
             "start": samples[0][0], "end": samples[-1][-1]}
 
 
+def mobile_object_key(owner_id, route_id, version_id, file_id, digest, path):
+    return (f"hiking/{settings.HIKING_OSS_ENV}/mobile-routes/{owner_id}/"
+            f"{route_id}/{version_id}/{file_id}/{digest}/{path}")
+
+
+def _valid_mobile_track(version, track):
+    if (not isinstance(track, dict) or track.get("bucket") != settings.ALIYUN_OSS_BUCKET
+            or type(track.get("size")) is not int or track["size"] <= 0
+            or not isinstance(track.get("sha256"), str) or not re.fullmatch("[a-f0-9]{64}", track["sha256"])):
+        return False
+    # Reassignment creates a new version referencing the original upload.
+    try:
+        _, source, file_id, _, _ = str(track.get("key", "")).rsplit("/", 4)
+        source, file_id = UUID(source), UUID(file_id)
+    except ValueError:
+        return False
+    if not version.content_source_id and source != version.uuid:
+        return False
+    route = version.route
+    return bool(route.owner_id) and track["key"] == mobile_object_key(
+        route.owner_id, route.uuid, source, file_id, track["sha256"], "track.geojson"
+    )
+
+
 def route_reference(version):
     """Never use the resolving descriptor when issuing a direct-read grant."""
     ref = version.__dict__["geometry"]
-    if isinstance(ref, dict) and "_geo" in ref:
-        if (not _valid_ref(ref, "route") or type(ref.get("size")) is not int
-                or ref["size"] <= 0 or not ref.get("profile", {}).get("samples")):
+    if isinstance(ref, PublicTrace):
+        if ref.track is None:
+            return None
+        if not _valid_mobile_track(version, ref.track):
             raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
-        return ref
-    return None
+        return ref.track
+    if (not _valid_ref(ref, "route") or type(ref.get("size")) is not int
+            or ref["size"] <= 0 or not ref.get("profile", {}).get("samples")):
+        raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
+    return ref
 
 
 def preview_geometry(version):
@@ -48,6 +77,25 @@ def preview_geometry(version):
     if not _valid_ref(stored, "route"):
         return stored
     return {"type": "MultiLineString", "coordinates": stored["profile"].get("samples", [])}
+
+
+def boundary_reference(boundary):
+    if not boundary:
+        return None
+    ref = boundary.__dict__["geometry"]
+    if ref is None:
+        return None
+    if not _valid_ref(ref, "boundary") or type(ref.get("size")) is not int or ref["size"] <= 0:
+        raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503)
+    return ref
+
+
+def boundary_object(boundary):
+    ref = boundary_reference(boundary)
+    if not ref:
+        return None
+    bounds = [boundary.min_lon, boundary.min_lat, boundary.max_lon, boundary.max_lat]
+    return {"size": ref["size"], "sha256": ref["sha256"], "bounds": None if None in bounds else bounds}
 
 
 def _key(kind, digest):
@@ -103,12 +151,21 @@ def load(ref):
         raise APIError("GEO_OBJECT_UNAVAILABLE", status_code=503) from exc
 
 
+def _valid_route(geometry):
+    # A loop can have identical start and end. Check for movement within each segment.
+    return geometry.get("type") == "MultiLineString" and any(
+        any(point[:2] != segment[0][:2] for point in segment[1:]) for segment in geometry["coordinates"]
+    )
+
+
 def store(kind, geometry):
     raw = json.dumps(geometry, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     digest = hashlib.sha256(raw).hexdigest()
     ref = {"_geo": 1, "key": _key(kind, digest), "sha256": digest, "size": len(raw)}
     if kind == "route":
-        ref["profile"] = profile(geometry["coordinates"], distance)
+        segments = geometry["coordinates"]
+        ref["profile"] = profile(segments, distance)
+        ref["valid_route"] = _valid_route(geometry)
     if cache.get(_cache_key(ref)) == raw:
         if getattr(settings, "HIKING_TEST_GEO_STORE", None) is None:
             require_private_reuse(_bucket(), ref["key"])
@@ -158,7 +215,11 @@ class GeoAttribute(DeferredAttribute):
 
 
 class PublicTrace(dict):
-    """Validated compact public coordinates, persisted inline without an OSS round trip."""
+    """Only preview coordinates serialize as GeoJSON. The track is DB metadata."""
+
+    def __init__(self, coordinates, *, track):
+        super().__init__(type="MultiLineString", coordinates=coordinates)
+        self.track = track
 
 
 class GeoJSONField(models.JSONField):
@@ -179,7 +240,7 @@ class GeoJSONField(models.JSONField):
         if result is not None and getattr(expression, "target", None) is self:
             geo = result.get("geometry") if self.nested else result
             if self.kind == "route" and isinstance(geo, dict) and geo.get("type") == "MultiLineString":
-                return {**result, "geometry": PublicTrace(geo)} if self.nested else PublicTrace(geo)
+                return PublicTrace(geo["coordinates"], track=geo.get("_track"))
             if geo is not None and not _valid_ref(geo, self.kind):
                 raise APIError("INVALID_GEO_REFERENCE", status_code=503)
         return result
@@ -191,7 +252,9 @@ class GeoJSONField(models.JSONField):
                 if not isinstance(geometry, dict) or "coordinates" not in geometry:
                     raise ValueError("Expected GeoJSON geometry")
                 if self.kind == "route" and isinstance(geometry, PublicTrace):
-                    return super().get_db_prep_save(value, connection)
-                ref = store(self.kind, geometry)
-                value = {**value, "geometry": ref} if self.nested else ref
+                    value = {**geometry, "_track": geometry.track,
+                             "valid_route": bool(geometry.track) and _valid_route(geometry)}
+                else:
+                    ref = store(self.kind, geometry)
+                    value = {**value, "geometry": ref} if self.nested else ref
         return super().get_db_prep_save(value, connection)

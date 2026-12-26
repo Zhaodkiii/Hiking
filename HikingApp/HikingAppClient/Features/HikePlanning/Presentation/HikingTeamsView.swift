@@ -77,6 +77,10 @@ struct HikingTeamsView: View {
     @State private var refresh = UUID()
     @State private var mapsFailed = false
     @State private var continueDraft = false
+    @State private var inviteAfterPublish: String?
+    @State private var confirming = false
+    @State private var confirmError: String?
+    @State private var confirmationKeys: [String: String] = [:]
 
     private var activeID: String? {
         guard recording.canResume else { return nil }
@@ -89,7 +93,7 @@ struct HikingTeamsView: View {
                 HStack {
                     Text("队伍").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button("发起计划", systemImage: "plus") { panel = .create }
+                    Button("发起队伍", systemImage: "plus") { panel = .create }
                         .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                         .controlSize(.large).accessibilityIdentifier("teams.create")
                 }
@@ -145,7 +149,10 @@ struct HikingTeamsView: View {
             if page == .create {
                 NavigationStack {
                     HikingPlanEditorView(api: api, presentedAsSheet: true) { published in
+                        plans.removeAll { $0.id == published.id }
+                        plans.insert(published, at: 0)
                         selectedPlanID = published.id
+                        inviteAfterPublish = published.visibility == "invite" ? published.id : nil
                         panel = nil
                     }
                         .environment(\.hikingPlanningActions, sheetActions)
@@ -235,7 +242,7 @@ struct HikingTeamsView: View {
             } else {
                 TeamLandscape()
                 Text(weekend ? "本周末暂无招募" : "暂时没有招募中的队伍").font(.title2.bold())
-                Button(weekend ? "查看最近出发" : "发起计划") {
+                Button(weekend ? "查看最近出发" : "发起队伍") {
                     if weekend { weekend = false } else { panel = .create }
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             }
@@ -287,7 +294,7 @@ struct HikingTeamsView: View {
                         Text(live ? "徒步中" : pending ? "报名待审核" : "行程有变更").font(.largeTitle.bold())
                     } else if let date {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                            Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(identifier: "en_GB"), timeZone: plan.timeZone)))
                                 .font(.system(size: 64, weight: .semibold, design: .rounded))
                             Text(plan.meetAt == nil ? "出发" : "集合").font(.title2.bold())
                         }.minimumScaleFactor(0.65).lineLimit(1)
@@ -296,7 +303,11 @@ struct HikingTeamsView: View {
                         Text(plan.displayTitle).font(.title2.weight(.semibold))
                         Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
                     }
-                    if plan.lifecycle == "scheduled" && !pending { Text("等待成行").foregroundStyle(.secondary) }
+                    if !pending && !changed && !live {
+                        Text(plan.lifecycle == "confirmed" ? "已成行" :
+                             (plan.allowedActions.contains("confirm") ? "人数已达标，待确认成行" : "等待成行"))
+                            .foregroundStyle(.secondary)
+                    }
                     TeamLandscape(people: snapshot?.members.count ?? 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -308,9 +319,17 @@ struct HikingTeamsView: View {
                     }
                 }
             }
+            if let confirmError { Text(confirmError).font(.footnote).foregroundStyle(.red) }
             Group {
                 if live {
                     Button(action: openRecording) { primary("返回徒步地图", "map.fill") }
+                } else if plan.role == "organizer", plan.lifecycle == "scheduled",
+                          !changed, plan.allowedActions.contains("confirm") {
+                    Button { Task { await confirmTeam(plan) } } label: {
+                        primary(confirming ? "正在确认…" : "确认成行", "checkmark.seal")
+                    }
+                    .disabled(confirming)
+                    .accessibilityIdentifier("teams.confirm")
                 } else if let snapshot, !changed, plan.lifecycle == "confirmed",
                           let start = plan.startsAt, start <= Date.now {
                     NavigationLink {
@@ -332,6 +351,24 @@ struct HikingTeamsView: View {
                 }
             }.buttonStyle(.glassProminent).controlSize(.large)
         }.environment(\.timeZone, plan.timeZone)
+    }
+
+    private func confirmTeam(_ plan: HikingPlan) async {
+        guard !confirming, plans.first?.id == plan.id else { return }
+        confirming = true
+        defer { confirming = false }
+        confirmError = nil
+        let operation = "\(plan.id)-\(plan.revision)"
+        let key = confirmationKeys[operation] ?? UUID().uuidString
+        confirmationKeys[operation] = key
+        do {
+            try await api.changePlanState(plan.id, action: "confirm", revision: plan.revision, reason: nil, key: key)
+            confirmationKeys.removeValue(forKey: operation)
+            reload()
+        } catch {
+            if plans.first?.id == plan.id { confirmError = HikingPlanMemberLabels.message(error) }
+            if case DestinationAPIError.http(409, _) = error { reload() }
+        }
     }
 
     private func primary(_ title: String, _ icon: String) -> some View {
@@ -380,6 +417,7 @@ struct HikingTeamsView: View {
             } else {
                 selectedPlanID = nil
             }
+            if plans.first?.id != upcoming.first?.id || upcoming.first?.lifecycle == "confirmed" { confirmError = nil }
             plans = upcoming
             meeting = nil
             request = nil
@@ -398,6 +436,11 @@ struct HikingTeamsView: View {
             let snapshot = try? await team.fetch(planID: first.id)
             guard generation == token, !Task.isCancelled else { return }
             if let snapshot { team.enter(snapshot) } else { team.close(onlyCurrent: true) }
+            if inviteAfterPublish == first.id, first.visibility == "invite",
+               let snapshot, snapshot.isLeader, panel == nil {
+                inviteAfterPublish = nil
+                panel = .invite
+            }
             if first.allowedActions.contains("briefing"), first.lifecycle == "confirmed",
                let date = first.meetAt ?? first.startsAt, date.timeIntervalSinceNow < 86400 {
                 let briefing = try? await api.planBriefing(first.id)

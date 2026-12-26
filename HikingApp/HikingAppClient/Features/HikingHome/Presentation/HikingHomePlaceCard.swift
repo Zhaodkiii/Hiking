@@ -123,8 +123,8 @@ struct HikingHomePlaceCard: View {
     }
 
     @ViewBuilder private func fallback(_ height: CGFloat) -> some View {
-        if place.center != nil || !routes.isEmpty || place.geometry != nil {
-            DestinationTrailPreview(destination: place, routes: routes, previewHeight: height, showAll: true)
+        if place.center != nil || !routes.isEmpty || place.geometry != nil || place.boundaryObject != nil {
+            DestinationTrailPreview(destination: place, routes: routes, previewHeight: height, showAll: true, boundaryAPI: api)
         } else {
             HikingHomeColor.moss.overlay { Image(systemName: "mountain.2").font(.largeTitle) }
         }

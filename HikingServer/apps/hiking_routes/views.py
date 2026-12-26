@@ -202,9 +202,9 @@ class RouteList(PublicJSONView):
             match = Q(published_version_id__in=links.values("source__version_id"))
             if not field:
                 match |= Q(destination=destination)
-            query = s.route_queryset().filter(match)
+            query = s.summary_routes().filter(match)
         else:
-            query = s.route_queryset(destination)
+            query = s.summary_routes(destination)
         rows, cursor = page(request, s.route_filters(query, filters), filters)
         explore = filters.get("explore") and destination is None and filters["purpose"] == "browse"
         by_version = {}
@@ -213,19 +213,22 @@ class RouteList(PublicJSONView):
                 source__version_id__in=[row.published_version_id for row in rows]).select_related("source")}
         items = []
         for row in rows:
-            item = s.route_data(row.published_version, compact=True)
+            item = s.route_summary(row)
             if row.published_version_id in by_version:
                 item["place_match"] = by_version[row.published_version_id]
             items.append(item)
         result = {"items": items, "next_cursor": cursor}
-        if explore:
-            # Both streams use the same signed offset. Include every parent on
-            # its child's page, even for a query matching only the trail name.
-            places = s.destination_query().filter(status=Destination.Status.PUBLISHED)
-            standalone = s.search_destinations(places.filter(published_count=0), filters["q"], filters["region"])
-            extras, extra_cursor = page(request, standalone, filters)
+        if explore or filters.get("include_destinations"):
+            places = s.destination_query().select_related(None).defer("draft").filter(
+                status=Destination.Status.PUBLISHED
+            )
+            extras = []
+            if explore:
+                standalone = s.search_destinations(places.filter(published_count=0), filters["q"], filters["region"])
+                extras, extra_cursor = page(request, standalone, filters)
+                result["next_cursor"] = cursor or extra_cursor
             parents = places.filter(pk__in={row.destination_id for row in rows if row.destination_id})
-            result.update(explore=True, next_cursor=cursor or extra_cursor, destinations=[
+            result["destinations"] = [
                 {
                     "id": str(place.uuid), "name": place.name, "region_code": place.region_code,
                     "center_lon": place.center_lon, "center_lat": place.center_lat,
@@ -234,13 +237,6 @@ class RouteList(PublicJSONView):
                     "published_route_count": place.published_count,
                     "guide": {"photos": (place.guide or {}).get("photos", [])},
                 } for place in [*parents.order_by("id"), *extras]
-            ])
-        elif filters.get("include_destinations"):
-            place_ids = {row.destination_id for row in rows if row.destination_id}
-            places = s.destination_query().filter(pk__in=place_ids, status=Destination.Status.PUBLISHED)
-            result["destinations"] = [
-                {**s.destination_data(place), "guide": {"photos": place.guide.get("photos", [])}}
-                for place in places.order_by("id")
             ]
         return success_response(result)
 
@@ -277,20 +273,22 @@ class NearbyRoutes(PublicJSONView):
     def get(self, request):
         filters = validated(inputs.RouteListInput, request.query_params)
         params = validated(inputs.NearbyInput, request.query_params)
-        query = nearby_routes(s.route_filters(s.route_queryset(), filters), **params)
+        query = nearby_routes(s.route_filters(s.summary_routes(), filters), **params)
         rows, cursor = page(request, query, {**filters, **params})
         return success_response({
-            "items": [{**s.route_data(row.published_version, compact=True),
+            "items": [{**s.route_summary(row),
                        "start_distance_m": round(row.start_distance_m, 1)} for row in rows],
             "next_cursor": cursor,
         })
 
 
-class RouteGeometryLink(PublicJSONView):
-    def get(self, request, version_id):
-        from .publication_files import geometry_link, visible_versions
-        version = get_object_or_404(visible_versions(), uuid=version_id)
-        response = success_response(geometry_link(version))
+class GeometryLinks(PublicJSONView):
+    requires_catalog_authority = True
+
+    def post(self, request):
+        from .publication_files import geometry_links
+        ids = validated(inputs.GeometryLinksInput, request.data)
+        response = success_response({"items": geometry_links(**ids)})
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -309,15 +307,7 @@ class RouteDetail(PublicJSONView):
         else:
             version = get_object_or_404(s.route_queryset(), uuid=route_id).published_version
         from .publication_files import public_detail
-        return success_response(public_detail(version, direct=request.query_params.get("geometry_delivery") == "direct"))
-
-
-class CandidateList(JSONView):
-    def post(self, request):
-        values = validated(inputs.CandidateInput, request.data)
-        response = success_response(s.destination_candidates(values["segments"]))
-        response["Cache-Control"] = "private, no-store"
-        return response
+        return success_response(public_detail(version))
 
 
 class AdminDestinations(ManagementJSONView):

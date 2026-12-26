@@ -375,12 +375,7 @@ struct HikingRecordingView: View {
                         expandedContent(expanded: expanded).padding(.horizontal, 22).padding(.top, 4)
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        VStack(spacing: 0) {
-                            if session.canResume { Divider() }
-                            footer
-                        }
-                        .padding(.bottom, missingInset)
-                        .background(.white)
+                        footer.padding(.bottom, missingInset).background(.regularMaterial)
                     }
                 }
             }
@@ -581,11 +576,6 @@ struct HikingRecordingView: View {
             if session.phase == .ready {
                 pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
                     .frame(width: 82)
-            } else if session.phase == .paused {
-                Button(action: session.resume) {
-                    Image(systemName: "play.fill").frame(width: 44, height: 44)
-                        .foregroundStyle(ink).background(lime, in: Circle())
-                }.buttonStyle(.plain).accessibilityLabel("继续").accessibilityIdentifier("recording.resume")
             }
         }
         .padding(.horizontal, 16)
@@ -630,9 +620,9 @@ struct HikingRecordingView: View {
 
     private func expandedContent(expanded: Bool) -> some View {
         let paused = session.phase == .paused
-        return VStack(spacing: paused && !expanded ? 10 : 16) {
+        return VStack(spacing: expanded ? 16 : 8) {
             if session.canResume {
-                if paused {
+                if paused && (expanded || session.pauseReason != .user) {
                     Text(session.pauseReason?.title ?? "徒步已暂停")
                         .font(.headline)
                         .multilineTextAlignment(.center)
@@ -646,12 +636,12 @@ struct HikingRecordingView: View {
                 } else {
                     HStack(alignment: .bottom, spacing: 8) {
                         VStack(spacing: 4) {
-                            clock.font(.title2.weight(.medium))
+                            clock.font(.title2.bold())
                                 .lineLimit(1).minimumScaleFactor(0.75)
-                            Text("时间").font(.caption).foregroundStyle(.secondary)
+                            Text("耗时").font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
-                        stat(distance, "距离 · km", size: 34)
-                        stat(climb, "爬升 · m")
+                        stat(distance, "里程 · km", size: 26)
+                        stat(climb, "爬升 · m", size: 26)
                     }
                 }
                 if paused {
@@ -666,7 +656,7 @@ struct HikingRecordingView: View {
                         .frame(minHeight: 44)
                     }
                     if session.pauseReason == .storageError {
-                        Text("请检查本机剩余空间，再点“结束”重试。")
+                        Text("请检查本机剩余空间，再长按红色停止按钮重试。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if expanded && session.restoredOnLaunch {
@@ -677,11 +667,11 @@ struct HikingRecordingView: View {
                             .buttonStyle(.bordered)
                     }
                 }
-                if expanded || !paused {
+                if expanded || !paused || session.pauseReason == .user {
                     if paused && session.elevationProfile.samples.isEmpty {
                         Text("暂无海拔数据").font(.caption).foregroundStyle(.secondary)
                     } else {
-                        HikingElevationChart(profile: session.elevationProfile)
+                        HikingElevationChart(profile: session.elevationProfile, compact: !expanded)
                     }
                 }
                 if expanded {
@@ -712,10 +702,10 @@ struct HikingRecordingView: View {
                 HStack {
                     VStack(spacing: 4) {
                         clock.font(.title2)
-                        Text("时间").font(.caption).foregroundStyle(.secondary)
+                        Text("耗时").font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity)
                     stat(distance, "距离 · km")
-                    stat(climb, "爬升 · m")
+                    stat(climb, "爬升 · m", size: 26)
                 }
                 VStack(spacing: 2) {
                     row("figure.hiking", "活动类型", session.activity) { live.present(.activity) }
@@ -800,11 +790,12 @@ struct HikingRecordingView: View {
         }.buttonStyle(.plain)
     }
 
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if !session.canResume {
-                pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
-            } else {
+    @ViewBuilder private var footer: some View {
+        if !session.canResume {
+            pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
+                .padding(.horizontal, 18).padding(.vertical, 6)
+        } else {
+            HStack(spacing: 8) {
                 Menu {
                     if session.phase == .recording && !session.usingTestTrack {
                         Button("选择同行计划", systemImage: "person.2") {
@@ -828,17 +819,32 @@ struct HikingRecordingView: View {
                         Button("放弃本次记录", systemImage: "trash", role: .destructive) { confirmDiscard = true }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 48, height: 48)
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
                         .background(Color(white: 0.91), in: Circle())
                 }.accessibilityLabel("更多操作")
-                if session.phase == .paused {
-                    pill("继续", color: lime, labelColor: ink, id: "recording.resume", action: session.resume)
-                } else {
-                    pill("暂停", color: lime, labelColor: ink, id: "recording.pause", action: session.pause)
+                HStack(spacing: 32) {
+                    if session.phase == .paused {
+                        Button(action: session.resume) {
+                            RecordingCircle(symbol: "play.fill", color: Color(red: 0, green: 0.58, blue: 0.20))
+                        }
+                        .accessibilityLabel("继续记录")
+                        .accessibilityIdentifier("recording.resume")
+                        finishButton()
+                    } else {
+                        Button(action: session.pause) {
+                            RecordingCircle(symbol: "pause.fill", color: .orange)
+                        }
+                        .accessibilityLabel("暂停记录")
+                        .accessibilityIdentifier("recording.pause")
+                    }
                 }
-                finishButton()
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                // Balance the menu so the primary actions stay centered.
+                Color.clear.frame(width: 44, height: 1).allowsHitTesting(false)
             }
-        }.padding(.horizontal, 18).padding(.vertical, 6)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+        }
     }
 
     private func start() {
@@ -928,7 +934,7 @@ struct HikingRecordingView: View {
     }
 
     private func finishButton() -> some View {
-        RecordingFinishControl(paused: session.phase == .paused, pause: session.pause) {
+        RecordingFinishControl {
             guard live.sheet == nil, session.canResume, session.phase == .paused else { return }
             if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
                 live.present(.completion(record))
@@ -991,9 +997,23 @@ private struct TrailActivityPicker: View {
     }
 }
 
+private struct RecordingCircle: View {
+    static let diameter: CGFloat = 64
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 23, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: Self.diameter, height: Self.diameter)
+            .background(color, in: Circle())
+            .contentShape(Circle())
+    }
+}
+
 private struct RecordingFinishControl: View {
-    let paused: Bool
-    let pause: () -> Void
+    private static let holdDuration = 1.2
     let finish: () -> Void
     @Environment(\.scenePhase) private var scene
     @GestureState private var touching = false
@@ -1003,84 +1023,64 @@ private struct RecordingFinishControl: View {
     @State private var hint = false
 
     var body: some View {
-        Group {
-            if paused {
-                label.overlay {
-                    GeometryReader { proxy in
-                        Color.clear.contentShape(Capsule())
-                            .gesture(hold(in: CGRect(origin: .zero, size: proxy.size)))
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("结束记录")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { confirming = true }
-            } else {
-                Button(action: pause) { label }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("先暂停，再长按结束记录")
-            }
-        }
-        .accessibilityIdentifier("recording.finish")
-        .overlay(alignment: .top) {
-            if hint {
-                Text("长按结束记录").font(.caption.bold()).fixedSize()
-                    .padding(8).background(.regularMaterial, in: Capsule())
-                    .offset(y: -36).allowsHitTesting(false)
-            }
-        }
-        .task(id: hint) {
-            guard hint else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            hint = false
-        }
-        .task(id: holding) {
-            guard holding else { return }
-            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
-            guard holding, touching, paused, scene == .active else { return }
-            confirming = true
-            holding = false
-        }
-        .onChange(of: touching) {
-            if !touching { holding = false; cancelled = false }
-        }
-        .onChange(of: scene) {
-            if scene != .active { cancelled = touching; holding = false; hint = false }
-        }
-        .onChange(of: paused) { holding = false; confirming = false; hint = false }
-        .alert("结束本次记录？", isPresented: $confirming) {
-            Button("保持暂停", role: .cancel) {}
-            Button("结束并保存", action: finish)
-        } message: { Text("保存后将无法继续本次记录。") }
-    }
-
-    private var label: some View {
-        HStack(spacing: 5) {
-            ZStack {
-                Image(systemName: "stop.fill").font(.caption)
-                if paused {
-                    Circle().stroke(.white.opacity(0.35), lineWidth: 2)
+        RecordingCircle(symbol: "stop.fill", color: .red)
+            .overlay {
+                ZStack {
+                    Circle().stroke(Color.secondary.opacity(0.2), lineWidth: 4)
                     Circle().trim(from: 0, to: holding ? 1 : 0)
-                        .stroke(.white, lineWidth: 2).rotationEffect(.degrees(-90))
-                        .animation(holding ? .linear(duration: 1.2) : nil, value: holding)
+                        .stroke(.red, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(holding ? .linear(duration: Self.holdDuration) : nil, value: holding)
                 }
-            }.frame(width: 22, height: 22)
-            Text(paused ? "长按结束" : "结束")
-                .font(.headline)
-                .lineLimit(1).minimumScaleFactor(0.65)
-        }
-        .foregroundStyle(.white)
-        .frame(minWidth: 86, maxWidth: .infinity, minHeight: 46)
-        .background(Color.black, in: Capsule())
+                .padding(-6).opacity(holding ? 1 : 0).allowsHitTesting(false)
+            }
+            .gesture(hold)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("结束并保存记录")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { confirming = true }
+            .accessibilityIdentifier("recording.finish")
+            .overlay(alignment: .top) {
+                if hint {
+                    Text("长按结束记录").font(.caption.bold()).fixedSize()
+                        .padding(8).background(.regularMaterial, in: Capsule())
+                        .offset(y: -36).allowsHitTesting(false)
+                }
+            }
+            .task(id: hint) {
+                guard hint else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                hint = false
+            }
+            .task(id: holding) {
+                guard holding else { return }
+                do { try await Task.sleep(for: .seconds(Self.holdDuration)) } catch { return }
+                guard holding, touching, !cancelled, scene == .active else { return }
+                cancelled = true
+                holding = false
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                finish()
+            }
+            .onChange(of: touching) {
+                if !touching { holding = false; cancelled = false }
+            }
+            .onChange(of: scene) {
+                if scene != .active { cancelled = touching; holding = false; hint = false }
+            }
+            .alert("结束本次记录？", isPresented: $confirming) {
+                Button("保持暂停", role: .cancel) {}
+                Button("结束并保存", action: finish)
+            } message: { Text("保存后将无法继续本次记录。") }
     }
 
-    private func hold(in bounds: CGRect) -> some Gesture {
+    private var hold: some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($touching) { _, active, _ in active = true }
             .onChanged { value in
                 guard !cancelled, !confirming, scene == .active else { return }
                 hint = false
-                if Capsule().path(in: bounds).contains(value.location) {
+                let diameter = RecordingCircle.diameter
+                if Circle().path(in: CGRect(x: 0, y: 0, width: diameter, height: diameter)).contains(value.location) {
                     holding = true
                 } else {
                     cancelled = true

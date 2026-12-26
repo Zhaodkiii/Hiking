@@ -15,6 +15,8 @@ struct HikingMyPlansView: View {
     @State private var localDraft: HikingPlanDraft?
     @State private var draftReadError: String?
     @State private var generation = UUID()
+    @State private var shown: Query?
+    @State private var lastUpdated: Date?
 
     var body: some View {
         Group {
@@ -85,6 +87,10 @@ struct HikingMyPlansView: View {
                 }
             }
             Section(selection.title) {
+                if let lastUpdated {
+                    Text("本地缓存 · 更新于 " + lastUpdated.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if items.isEmpty {
                     if loading {
                         ProgressView("正在读取")
@@ -216,7 +222,12 @@ struct HikingMyPlansView: View {
         let selected = selection
         if !more {
             cursor = nil
-            items = []
+            let query = Query(accountID: api.accountID, scope: selected)
+            if shown != query {
+                items = []
+                lastUpdated = nil
+                shown = query
+            }
             cachedBriefings = []
         }
         loading = true
@@ -224,9 +235,21 @@ struct HikingMyPlansView: View {
         defer { if generation == key { loading = false } }
         guard let accountID = api.accountID else { return }
         do {
-            let page = try await api.myPlans(scope: selected.rawValue, cursor: nextCursor)
+            let page: HikingPage<HikingPlan>
+            if more {
+                page = try await api.myPlans(scope: selected.rawValue, cursor: nextCursor)
+            } else {
+                page = try await api.planSnapshot(["mine", selected.rawValue]).refresh { saved in
+                    guard generation == key, selection == selected, items.isEmpty else { return }
+                    items = saved.items
+                    lastUpdated = saved.savedAt
+                } request: {
+                    try await api.myPlans(scope: selected.rawValue)
+                } items: { $0.items }
+            }
             try Task.checkCancellation()
             guard generation == key, selection == selected else { return }
+            if !more { items = []; lastUpdated = nil }
             let existing = Set(items.map(\.id))
             items += page.items.filter { !existing.contains($0.id) }
             cursor = page.nextCursor
@@ -237,6 +260,9 @@ struct HikingMyPlansView: View {
             if HikingPlanMemberLabels.canUseOfflineAfter(error) {
                 cachedBriefings = cache.entries()
             } else if case let DestinationAPIError.http(status, _) = error, [401, 403].contains(status) {
+                items = []
+                cursor = nil
+                lastUpdated = nil
                 cache.clear()
             }
         }

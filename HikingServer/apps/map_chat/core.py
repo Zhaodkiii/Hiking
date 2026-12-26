@@ -192,17 +192,28 @@ def get_room(user, room_id, *, write=False, lock=False):
     return room
 
 
+def _message_visibility(user, *, direct):
+    from .models import MessageFlag
+    hidden = MessageFlag.objects.filter(user=user, kind="hidden").values("message_id")
+    qs = Message.objects.filter(state="published", expires_at__gt=now()).exclude(pk__in=hidden)
+    if not direct:
+        qs = qs.exclude(author__user_id__in=blocked_ids(user))
+    return qs
+
+
+def visible_destination_messages(user):
+    return _message_visibility(user, direct=False).filter(
+        room__type="destination", room__state__in=["open", "read_only"], room__destination__status="published"
+    )
+
+
 def visible_messages(room, user):
-    qs = Message.objects.filter(room=room, state="published", expires_at__gt=now())
+    qs = _message_visibility(user, direct=room.type == "direct").filter(room=room)
     if room.type == "team":
         m = TeamMember.objects.filter(user=user, room=room, revoked_at=None).first()
         if not m:
             return qs.none()
         qs = qs.filter(publish_seq__gte=m.visible_from_seq)
-    if room.type != "direct":
-        qs = qs.exclude(author__user_id__in=blocked_ids(user))
-    from .models import MessageFlag
-    qs=qs.exclude(pk__in=MessageFlag.objects.filter(user=user,kind="hidden").values("message_id"))
     return qs.select_related("author__user", "room", "topic_place", "reply_to")
 
 
@@ -265,3 +276,11 @@ def emit(room, kind, subject_uuid, version):
     )
     transaction.on_commit(lambda: dispatch(event.pk), robust=True)
     return event.seq
+
+
+def formal_account(user):
+    from accounts.models import SocialIdentity
+    providers = set(SocialIdentity.objects.filter(user=user).values_list("provider", flat=True))
+    return user.is_active and ("device" not in providers or not providers.isdisjoint(
+        {"phone", "google", "apple", "email"}
+    ))

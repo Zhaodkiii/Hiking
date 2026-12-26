@@ -155,7 +155,7 @@ private struct HikingSightRoute: View {
         }.task(id: attempt) {
             guard route == nil else { return }
             failed = false
-            let value = try? await api.currentRoute(routeID)
+            let value = await api.routePreview(routeID: routeID)
             guard !Task.isCancelled else { return }
             if let value, value.destinationId == destinationID { route = value }
             else { failed = true }

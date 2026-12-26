@@ -325,7 +325,7 @@ final class HikingImagePipeline {
         defer { releaseSlot() }
         try Task.checkCancellation()
         prefetched[key.id] = nil
-        let tag = HikingCacheConfiguration.etagEnabled ? old?.metadata["tag"] : nil
+        let tag = old?.metadata["tag"]
         counters.originReads += 1
         await disk.networkRequest()
         try Task.checkCancellation()

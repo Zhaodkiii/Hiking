@@ -31,14 +31,15 @@ private struct TrailMapContent {
     let center: CLLocationCoordinate2D?
     let name: String?
 
-    init(routes: [HikingPublishedRoute], destination: HikingDestination?, preview: Bool = false, paletteOffset: Int = 0) {
+    init(routes: [HikingPublishedRoute], destination: HikingDestination?, preview: Bool = false, paletteOffset: Int = 0,
+         previewBoundary: [[CLLocationCoordinate2D]] = [], showAll: Bool = false) {
         var mapped: [Trail] = []
         for (index, route) in routes.enumerated() {
             guard let source = route.geometry?.lines else { continue }
             let lines = HikingCoordinates.project(source).filter { $0.count >= 2 }
             guard !lines.isEmpty else { continue }
             mapped.append(Trail(route: route, lines: lines, color: HikingTrailPalette.color(at: paletteOffset + index)))
-            if preview && mapped.count == 3 { break }
+            if preview && !showAll && mapped.count == 3 { break }
         }
         trails = mapped
         func pins(_ points: [HikingDestinationPoint]?, layer: TrailLayer) -> [Pin] {
@@ -49,10 +50,16 @@ private struct TrailMapContent {
         }
         self.pins = pins(destination?.guide?.sights, layer: .sights)
             + pins(destination?.guide?.services, layer: .services)
-        let rings = destination?.geometry?.polygons.compactMap { polygon in
-            polygon.first?.compactMap(HikingGeometry.coordinate)
-        } ?? []
-        boundary = trails.isEmpty && self.pins.isEmpty ? HikingCoordinates.project(rings).filter { $0.count >= 2 } : []
+        if !trails.isEmpty || !self.pins.isEmpty {
+            boundary = []
+        } else if preview {
+            boundary = previewBoundary
+        } else {
+            let rings = destination?.geometry?.polygons.flatMap { polygon in
+                polygon.map { $0.compactMap(HikingGeometry.coordinate) }
+            } ?? []
+            boundary = HikingCoordinates.project(rings).filter { $0.count >= 2 }
+        }
         center = destination?.center.map { HikingCoordinates.display($0) }
         name = destination?.name
     }
@@ -146,21 +153,46 @@ struct DestinationTrailPreview: View {
     var previewHeight: CGFloat = 154
     var showAll = false
     var paletteOffset = 0
+    var boundaryAPI: DestinationAPI? = nil
+    @State private var projection: (key: String, lines: [[CLLocationCoordinate2D]])?
 
     var body: some View {
-        let content = TrailMapContent(routes: routes, destination: destination, preview: !showAll, paletteOffset: paletteOffset)
-        if !content.isEmpty {
-            Group {
+        let key = [boundaryAPI?.baseURL.absoluteString, destination?.id,
+                   destination?.token, destination?.boundaryObject?.sha256,
+                   destination?.boundaryRevision.map(String.init)].compactMap { $0 }.joined(separator: "|")
+        let content = TrailMapContent(routes: routes, destination: destination, preview: true, paletteOffset: paletteOffset,
+                                      previewBoundary: projection?.key == key ? projection?.lines ?? [] : [],
+                                      showAll: showAll)
+        let needsBoundary = content.trails.isEmpty && content.pins.isEmpty &&
+            (destination?.geometry != nil || destination?.boundaryObject != nil)
+        Group {
+            if !content.isEmpty {
                 if content.trails.isEmpty {
                     TrailMap(content: content, layer: .all, interactive: false, selection: .constant(nil))
                 } else {
                     preview(trails: content.trails)
                 }
+            } else if needsBoundary {
+                Color.secondary.opacity(0.06).overlay { Image(systemName: "map").foregroundStyle(.secondary) }
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .frame(height: previewHeight)
-            .clipShape(.rect(cornerRadius: 13))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .frame(height: content.isEmpty && !needsBoundary ? 0 : previewHeight)
+        .clipShape(.rect(cornerRadius: 13))
+        .task(id: needsBoundary ? key : nil) {
+            guard needsBoundary, projection?.key != key, let destination else { return }
+            let geometry: HikingGeometry
+            if let local = destination.geometry {
+                geometry = local
+            } else if let boundaryAPI {
+                // Give the parallel route page a chance to supply the thumbnail first.
+                do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+                guard let loaded = try? await HikingBoundaryLoader.shared.load(destination, api: boundaryAPI) else { return }
+                geometry = loaded
+            } else { return }
+            let rings = await HikingBoundaryDisplay.polygons(geometry, tolerance: 20)
+            if !Task.isCancelled { projection = (key, rings.flatMap { $0 }) }
         }
     }
 

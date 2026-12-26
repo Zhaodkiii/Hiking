@@ -61,7 +61,7 @@ def _receipts(owner, key):
 
 
 def _result(version):
-    return {**route_data(version, include_elevation=True), "route_id": str(version.route.uuid)}
+    return {**route_data(version, include_elevation=True, compact=True), "route_id": str(version.route.uuid)}
 
 
 def _replay(receipt):
@@ -127,13 +127,17 @@ def publish(owner, key, values):
             if Route.objects.filter(uuid=values["route_id"]).exists():
                 raise APIError("REVISION_CONFLICT", status_code=409)
             route = Route.objects.create(uuid=values["route_id"], destination=destination, owner=owner)
+        track = next(asset for asset in assets if asset["role"] == "track")
         version = RouteVersion.objects.create(
             uuid=values["version_id"], version_no=values["version_no"], route=route,
             primary_destination=destination, assignment_boundary_id=destination.active_boundary_id,
             assignment_confirmed_by=owner, source_activity=activity,
             source_trim=[values["trim_start_m"], values["trim_end_m"]],
             public_waypoints=payload["waypoints"], public_photos=payload["photos"],
-            geometry=PublicTrace(type="MultiLineString", coordinates=values["segments"]),
+            geometry=PublicTrace(values["segments"], track={
+                "bucket": track["bucket"], "key": track["final_key"],
+                "size": track["size"], "sha256": track["sha256"],
+            }),
             **{name: values[name] for name in (*_FIELDS, "elevation_profile", "distance_m", "ascent_m")},
         )
         RouteVersionFile.objects.bulk_create(RouteVersionFile(version=version, **file) for file in assets)

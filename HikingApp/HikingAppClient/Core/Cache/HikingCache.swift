@@ -3,16 +3,6 @@ import Foundation
 import SQLite3
 
 nonisolated enum HikingCacheConfiguration {
-    // New read paths roll out independently. No production enablement before staged acceptance.
-    #if DEBUG
-    static let enabled = true
-    #else
-    static let enabled = false
-    #endif
-    static let readEnabled = enabled
-    static let writeEnabled = enabled
-    static let etagEnabled = enabled
-    static let backgroundRefresh = enabled
     static let imagePrefetchEnabled = false
     static let imagePrefetchBudget = 16_000_000 // admitted thumbnail bytes per 5 minutes
     static let decodedImageLimit = 65_000_000
@@ -107,7 +97,7 @@ actor HikingCache {
     }
 
     func read(_ key: HikingCacheKey) -> HikingCacheEntry? {
-        guard enabled, (key.category == .image || HikingCacheConfiguration.readEnabled), key.scope == "public" else { return nil }
+        guard enabled, key.scope == "public" else { return nil }
         if let value = hot.object(forKey: key.id as NSString)?.value {
             metrics.hits += 1
             return value
@@ -130,7 +120,7 @@ actor HikingCache {
     @discardableResult
     func store(_ data: Data, for key: HikingCacheKey, generation: UInt64, metadata: [String: String] = [:],
                storedAt: Date = Date()) -> Bool {
-        guard enabled, (key.category == .image || HikingCacheConfiguration.writeEnabled), !Task.isCancelled, key.scope == "public",
+        guard enabled, !Task.isCancelled, key.scope == "public",
               generation == self.generation(for: key), let limit = limits[key.category],
               !data.isEmpty, data.count <= min(limit, 32_000_000) else { return false }
         do {
@@ -159,10 +149,15 @@ actor HikingCache {
     /// Only evict representations containing a changed public identifier.
     @discardableResult
     func invalidateAPI(_ ids: Set<UUID>) throws -> Bool {
+        try invalidate(ids, category: .api)
+    }
+
+    @discardableResult
+    func invalidate(_ ids: Set<UUID>, category: HikingCacheCategory) throws -> Bool {
         guard !ids.isEmpty else { return false }
-        let changed = try database(.api).invalidate(ids)
+        let changed = try database(category).invalidate(ids)
         if changed {
-            epochs[.api, default: 0] &+= 1
+            epochs[category, default: 0] &+= 1
             hot.removeAllObjects()
         }
         return changed
@@ -295,8 +290,8 @@ private nonisolated final class CacheDatabase {
                 }
                 try done(s)
             }
+            var targets = Set<UUID>()
             if key.category == .api, let json = try? JSONSerialization.jsonObject(with: entry.data) {
-                var targets = Set<UUID>()
                 func collect(_ value: Any) {
                     if let fields = value as? [String: Any] {
                         for field in fields.values { collect(field) }
@@ -307,6 +302,10 @@ private nonisolated final class CacheDatabase {
                     }
                 }
                 collect(json)
+            } else if key.category == .resource, let raw = entry.metadata["geometryOwner"], let owner = UUID(uuidString: raw) {
+                targets.insert(owner)
+            }
+            if !targets.isEmpty {
                 try statement("INSERT INTO dependencies(target,entry) VALUES(?,?)") { s in
                     for target in targets {
                         sqlite3_reset(s)

@@ -103,8 +103,13 @@ struct HikingPlanBriefingView: View {
         }
         comparisons(snapshot)
         meeting(snapshot.meeting)
-        if snapshot.routeVersionId != nil {
+        if snapshot.routeAvailable {
             Section("固定线路") {
+                if let thumbnail = HikingPlanRouteThumbnail(lines: snapshot.routePreviewLines ?? []) {
+                    thumbnail.frame(height: 135)
+                        .background(HikingHomeColor.moss, in: .rect(cornerRadius: 14))
+                        .accessibilityLabel("线路轨迹预览")
+                }
                 if let package = package(for: snapshot) {
                     NavigationLink {
                         HikingOfflineRouteView(api: api, package: package, selectRoute: nil)
@@ -185,7 +190,7 @@ struct HikingPlanBriefingView: View {
     }
 
     private func canStart(_ snapshot: HikingPlanMemberBriefing) async -> Bool {
-        guard snapshot.routeAvailable != false || snapshot.routeVersionId == nil else { return false }
+        guard snapshot.routeAvailable || !snapshot.hasRoute else { return false }
         if let expected = expectedItineraryRevision {
             return startAllowed && expected == snapshot.itineraryRevision
                 && snapshot.lifecycle.map { $0 == "confirmed" || $0 == "scheduled" } != false
@@ -251,9 +256,11 @@ struct HikingPlanBriefingView: View {
                 actionError = "无法将行前卡保存到此设备。"
             }
             entry = fresh
-            if snapshot.routeAvailable != false, let versionID = snapshot.routeVersionId,
-               route.map({ sameVersion($0, versionID) && $0.geometry != nil }) != true {
-                loadedRoute = try? await fetchRouteVersion(versionID)
+            if snapshot.routeAvailable, let versionID = snapshot.routeVersionId,
+               route.map({ sameVersion($0, versionID) }) != true {
+                let preview = await api.routePreview(versionID: versionID)
+                guard !Task.isCancelled, entry?.briefing.routeVersionId == versionID else { return }
+                loadedRoute = preview
             }
         } catch is CancellationError {
             return
@@ -277,50 +284,33 @@ struct HikingPlanBriefingView: View {
         actionError = nil
         defer { starting = false }
         let snapshot = record.briefing
-        if let package = package(for: snapshot) {
-            do {
-                let content = try await offlineRoutes.open(package)
-                onStart(planID, snapshot.routeVersionId, content.route)
-                return
-            } catch is CancellationError {
-                return
-            } catch {
-                actionError = "已下载线路校验失败。"
-            }
-        }
-        guard let versionID = snapshot.routeVersionId else {
+        guard snapshot.hasRoute else {
             onStart(planID, nil, nil)
             return
         }
-        if !fromCache {
-            do {
-                let candidate = loadedRoute ?? route
-                let resolved: HikingPublishedRoute
-                if let candidate, sameVersion(candidate, versionID), candidate.geometry != nil {
-                    resolved = candidate
-                } else {
-                    resolved = try await fetchRouteVersion(versionID)
-                }
-                onStart(planID, versionID, resolved)
-                return
-            } catch is CancellationError {
-                return
-            } catch DestinationAPIError.http(let status, _) where [401, 403, 404].contains(status) {
-                await load()
-                actionError = "参考线路已无法访问。请检查最新的行前安排。"
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-            }
+        guard snapshot.routeAvailable, let versionID = snapshot.routeVersionId, let routeID = snapshot.routeId else {
+            actionError = "参考线路已无法访问。请检查最新的行前安排。"
+            return
         }
-        showsStartWithoutMap = true
-    }
-
-    private func fetchRouteVersion(_ versionID: String) async throws -> HikingPublishedRoute {
-        let exact = try await api.routeVersion(versionID)
-        try Task.checkCancellation()
-        guard sameVersion(exact, versionID), exact.geometry != nil else { throw DestinationAPIError.response }
-        return exact
+        do {
+            let resolved = try await api.routeForFollowing(versionID: versionID)
+            try Task.checkCancellation()
+            guard entry?.briefing.itineraryRevision == snapshot.itineraryRevision,
+                  entry?.briefing.routeVersionId == versionID,
+                  routeID.lowercased() == resolved.id.lowercased() else {
+                actionError = "行程线路已变更，请重新确认。"
+                return
+            }
+            onStart(planID, versionID, resolved)
+        } catch is CancellationError {
+            return
+        } catch DestinationAPIError.http(let status, _) where [401, 403, 404, 410].contains(status) {
+            await load()
+            actionError = "参考线路已无法访问。请检查最新的行前安排。"
+        } catch {
+            guard !Task.isCancelled else { return }
+            showsStartWithoutMap = true
+        }
     }
 
     private func package(for snapshot: HikingPlanMemberBriefing) -> HikingDownloadedRoute? {

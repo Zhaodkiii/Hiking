@@ -9,8 +9,10 @@ from rest_framework.test import APIClient, APITestCase
 from common.exceptions import APIError
 from hiking_records.models import HikingActivity
 
+from .geo_store import route_reference
 from .models import Destination, Route, RouteVersion, RouteVersionFile
 from .publication_files import sign_file
+from .services import reassign
 
 BASE = "/api/v1/hiking/"
 GRANT = BASE + "route-file-uploads/"
@@ -107,6 +109,56 @@ class UserRoutePublicationTests(APITestCase):
             self.assertNotIn("source_activity_id", public)
             self.assertNotIn("files", public)
         self.bucket.sign_url.assert_not_called()
+
+    def test_mobile_track_grants_use_original_upload_across_reassignments(self):
+        packet = self.package()
+        self.bucket.reset_mock()
+        with patch("hiking_routes.geo_store.store", side_effect=AssertionError("remote write")), \
+                patch("hiking_routes.geo_store.load", side_effect=AssertionError("remote read")):
+            published = self.post(packet)
+            track = RouteVersionFile.objects.get(role="track")
+            expected = {"size": track.size, "sha256": track.sha256}
+            preview = {"type": "MultiLineString", "coordinates": packet["segments"]}
+            self.assertTrue(RouteVersion.objects.filter(geometry__valid_route=True).exists())
+            moved = published
+            for name in ("山口", "山脚"):
+                place = Destination.objects.create(
+                    name=name, region_code="CN-JX-PX", status=Destination.Status.PUBLISHED, revision=1,
+                )
+                current = Route.objects.get().published_version
+                moved = reassign(current.route.uuid, self.author, {
+                    "destination_id": place.uuid, "version_id": current.uuid, "reason": name,
+                })
+            self.assertNotEqual(moved["version_id"], published["version_id"])
+            self.assertEqual(RouteVersionFile.objects.filter(role="track").count(), 1)
+            detail = self.data(APIClient().get(BASE + "route-versions/" + moved["version_id"] + "/"))
+            summary, = self.data(APIClient().get(BASE + "spatial-catalog/", {
+                "routes": published["route_id"],
+            }))["items"]
+            for data in (published, moved, detail, summary):
+                self.assertEqual(data["geometry_object"], expected)
+                self.assertEqual(data["geometry"], preview)
+                self.assertNotIn(track.final_key, str(data))
+            self.bucket.sign_url.assert_not_called()
+            versions = [published["version_id"], moved["version_id"]]
+            links = self.data(APIClient().post(BASE + "geometry-links/", {
+                "version_ids": versions,
+            }, format="json"))["items"]
+            self.assertEqual([item["version_id"] for item in links], versions)
+            for item in links:
+                self.assertEqual({key: item[key] for key in expected}, expected)
+            self.assertEqual([call.args[:2] for call in self.bucket.sign_url.call_args_list],
+                             [("GET", track.final_key)] * 2)
+
+    def test_mobile_reference_cannot_point_at_another_version_or_object(self):
+        self.post(self.package())
+        version = RouteVersion.objects.get()
+        track = version.geometry.track
+        for key in (track["key"].replace(str(version.uuid), uid()),
+                    track["key"].replace("track.geojson", "waypoints.json")):
+            version.geometry.track = {**track, "key": key}
+            with self.assertRaises(APIError):
+                route_reference(version)
 
     def test_owner_and_revision_are_checked(self):
         data = self.package()

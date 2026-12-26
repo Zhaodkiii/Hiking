@@ -20,6 +20,7 @@ extension DestinationAPI {
             body: Body(itineraryRevision: itineraryRevision, note: note), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        await planSnapshot([]).clear()
     }
 
     func decidePlanApplication(_ planID: String, applicationID: String, decision: String,
@@ -30,6 +31,7 @@ extension DestinationAPI {
             body: Body(revision: revision, decision: decision, reason: reason), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        await planSnapshot([]).clear()
     }
 
     func changePlanApplication(_ planID: String, action: String, itineraryRevision: Int,
@@ -41,6 +43,7 @@ extension DestinationAPI {
                        rulesAccepted: action == "refresh" ? true : nil, keepSolo: keepSolo), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        await planSnapshot([]).clear()
     }
 
     func changePlanState(_ planID: String, action: String, revision: Int, reason: String?, key: String) async throws {
@@ -49,6 +52,7 @@ extension DestinationAPI {
             "plans/\(planID)/\(action)/", method: "POST", body: Body(revision: revision, reason: reason),
             authenticated: true, key: key, noContent: HikingPlanMemberNoContent()
         )
+        await planSnapshot([]).clear()
     }
 
     func removePlanParticipant(_ planID: String, applicationID: String,
@@ -59,6 +63,7 @@ extension DestinationAPI {
             body: Body(revision: revision, reason: reason), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        await planSnapshot([]).clear()
     }
 
     func planBriefing(_ planID: String) async throws -> HikingPlanMemberBriefing {
@@ -101,6 +106,7 @@ extension DestinationAPI {
             "me/blocks/", method: "POST", body: Body(userId: String(accountID)), authenticated: true,
             key: key, noContent: HikingPlanMemberNoContent()
         )
+        await planSnapshot([]).clear()
     }
 
     func planNotices(cursor: String?) async throws -> HikingPage<HikingPlanNotice> {
