@@ -156,3 +156,19 @@ class VersionFileLinks(PublicJSONView):
         result = super().finalize_response(request, response, *args, **kwargs)
         result["Cache-Control"] = "private, no-store"
         return result
+
+
+class PublicationPrivate(PrivateJSONView):
+    def post(self, request):
+        publication.make_private_by_key(request.user, _key(request))
+        return Response(status=204)
+
+
+class RouteVisibility(PrivateJSONView):
+    def post(self, request, route_id):
+        values = validated(publication_inputs.RouteVisibilityInput, request.data)
+        if values["visibility"] == "public":
+            from .community_rules import enforce
+            enforce(request.user, "publish")
+        publication.set_visibility(request.user, route_id, **values)
+        return Response(status=204)

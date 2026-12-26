@@ -110,6 +110,8 @@ struct HikingPublicationIntent: Codable, Identifiable {
     var trackHash: String?
     var scope: HikingPublicationScope?
     var approvedPhotoHashes: [UUID: String]?
+    var allowUnassigned: Bool?
+    var makePrivate: Bool?
     var needsDestination: Bool?
     var hasAttemptedSubmission = false
     var result: HikingRoutePublicationDraft.Published?

@@ -301,9 +301,16 @@ def application_data(plan, participant, *, now=None):
 
 
 def public_plans(now):
+    return recruitment_plans(now)
+
+
+def recruitment_plans(now, *, include_invites_for=None):
+    scope = Q(visibility=Plan.Visibility.PUBLIC)
+    if include_invites_for is not None:
+        scope |= Q(visibility=Plan.Visibility.INVITE, organizer_id=include_invites_for)
     return plan_query().filter(
-        available_route_filter(),
-        visibility=Plan.Visibility.PUBLIC, hidden_at__isnull=True, lifecycle__in=ACTIVE_TRIPS,
+        available_route_filter(), scope,
+        hidden_at__isnull=True, lifecycle__in=ACTIVE_TRIPS,
         starts_at__gt=now,
     ).filter(Q(lifecycle=Plan.Lifecycle.CONFIRMED) | Q(meet_at__gt=now)).annotate(
         occupied_member_count=Count("participants", filter=occupied_filter(now, "participants__"))

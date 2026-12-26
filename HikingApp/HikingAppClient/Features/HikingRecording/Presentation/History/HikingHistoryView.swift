@@ -201,11 +201,13 @@ private struct DebugHikeControls: ViewModifier {
 
 struct DebugHikeDetail: View {
     let close: () -> Void
+    var autoReplay = false
+    var slot: HikingDebugImport = .shared
 
     var body: some View {
-        if let session = HikingDebugImport.shared.session, let record = session.records.first {
+        if let session = slot.session, let record = session.records.first {
             HikingSavedActivityView(session: session, record: record, onOpenRecording: close,
-                                    onDeleted: { close(); try? HikingDebugImport.shared.clear() }, localPreview: true)
+                                    onDeleted: { close(); try? slot.clear() }, localPreview: true, autoReplay: autoReplay)
                 .environment(\.hikingActivityCloudSync, nil)
                 .environment(\.destinationAPI, nil)
         }

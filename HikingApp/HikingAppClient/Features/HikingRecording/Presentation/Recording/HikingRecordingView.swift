@@ -167,6 +167,9 @@ struct HikingRecordingView: View {
     @State private var highlightedWaypointID: String?
     @State private var returnToRecording = false
     @State private var confirmDiscard = false
+    @State private var finishPublic = true
+    @State private var confirmPublicAccount: Int64?
+    @State private var finishIssue: String?
     @State private var endAtCheckpoint = true
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
@@ -645,6 +648,10 @@ struct HikingRecordingView: View {
                     }
                 }
                 if paused {
+                    if !session.usingTestTrack, let owner = photoCloud?.publicationOwner, owner == destinationAPI?.accountID {
+                        Toggle("结束后自动上传并公开轨迹、标记和照片", isOn: $finishPublic)
+                            .font(.footnote).padding(.horizontal, 12)
+                    }
                     if session.restoredOnLaunch, let checkpoint = session.recoveredCheckpoint {
                         Toggle(isOn: $endAtCheckpoint) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -864,9 +871,9 @@ struct HikingRecordingView: View {
             HikingCompletionFlow(session: session, record: record, onOpenRecording: {
                 returnToRecording = true
                 live.dismissSheet()
-            }, onDone: live.dismissSheet)
+            }, onDone: live.dismissSheet, finishIssue: finishIssue)
             .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            .presentationDragIndicator(.hidden)
         case .waypoint(let waypoint):
             HikingRecordingWaypointBrowser(session: session,
                 points: waypoint.photoURL == nil ? [waypoint] : session.waypoints.filter { $0.photoURL != nil },
@@ -935,13 +942,49 @@ struct HikingRecordingView: View {
 
     private func finishButton() -> some View {
         RecordingFinishControl {
-            guard live.sheet == nil, session.canResume, session.phase == .paused else { return }
-            if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
-                live.present(.completion(record))
-            } else if session.phase == .paused {
-                updateDrawerDetent(HikingDrawer.preferred(for: session.phase))
-                drawerOpen = true
+            if finishPublic, !session.usingTestTrack, let account = destinationAPI?.accountID, account == photoCloud?.publicationOwner,
+               !UserDefaults.standard.bool(forKey: "hike.publicNotice.\(account)") {
+                confirmPublicAccount = account
+            } else {
+                saveHike(publish: finishPublic)
             }
+        }
+        .alert("结束后自动公开本次徒步？", isPresented: Binding(
+            get: { confirmPublicAccount != nil }, set: { if !$0 { confirmPublicAccount = nil } }
+        ), presenting: confirmPublicAccount) { account in
+            Button("公开并保存") {
+                guard account == destinationAPI?.accountID else { return }
+                UserDefaults.standard.set(true, forKey: "hike.publicNotice.\(account)")
+                saveHike(publish: true)
+            }
+            Button("仅自己可见") { saveHike(publish: false) }
+            Button("继续暂停", role: .cancel) {}
+        } message: { _ in
+            Text("今后默认公开新活动。其他人可查看和下载包含起终点的轨迹、标记、备注和照片。原图仅自己可见。可在结束前关闭或在活动详情修改。")
+        }
+    }
+
+    private func saveHike(publish: Bool) {
+        guard live.sheet == nil, session.canResume, session.phase == .paused else { return }
+        let shouldPublish = publish && !session.usingTestTrack
+        if let record = session.finish(atLastCheckpoint: endAtCheckpoint) {
+            finishPublic = true
+            finishIssue = nil
+            if shouldPublish, record.pointCount > 1, let api = destinationAPI, let account = api.accountID,
+               let cloud = photoCloud, account == cloud.publicationOwner,
+               UserDefaults.standard.bool(forKey: "hike.publicNotice.\(account)") {
+                do {
+                    let place = try session.store?.destination(for: record.id)
+                    try HikingQuickPublication.publish(record: record, session: session, cloud: cloud, api: api,
+                                                       destination: place, automatic: true)
+                } catch {
+                    finishIssue = "已保存，未能自动公开。\(error.localizedDescription)"
+                }
+            }
+            live.present(.completion(record))
+        } else if session.phase == .paused {
+            updateDrawerDetent(HikingDrawer.preferred(for: session.phase))
+            drawerOpen = true
         }
     }
 

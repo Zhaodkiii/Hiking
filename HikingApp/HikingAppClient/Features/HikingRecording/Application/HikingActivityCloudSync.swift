@@ -15,6 +15,8 @@ final class HikingActivityCloudSync: ObservableObject {
 
     private let preferences: UserDefaults
     private var offlineSyncOwner: Int64?
+    // The offline identity can write its own outbox, never start a network worker.
+    var publicationOwner: Int64? { accountID ?? offlineSyncOwner }
     private weak var recording: HikingRecordingSession?
     private var uploader: HikingActivitySyncUploader?
     private var photoUploader: HikingPhotoUploader?
@@ -151,8 +153,8 @@ final class HikingActivityCloudSync: ObservableObject {
 
     /// One immutable activity revision only. Never switches on future auto backup.
     func enrollForPublication(_ record: HikingSavedRecord) throws {
-        guard let accountID, let store = recording?.store, let uploader else { throw HikingOSSFileError.accountChanged }
-        _ = try uploader.status(recordID: record.id)
+        guard let accountID = publicationOwner, let store = recording?.store else { throw HikingOSSFileError.accountChanged }
+        if let uploader { _ = try uploader.status(recordID: record.id) }
         try store.authorizePublicationSync(record.id, owner: accountID)
         retry()
     }

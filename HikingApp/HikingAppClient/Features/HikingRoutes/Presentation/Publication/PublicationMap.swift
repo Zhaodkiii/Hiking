@@ -55,6 +55,12 @@ nonisolated struct PublicationPath: Sendable {
     return 2 * 6_371_008.8 * asin(sqrt(min(1, h)))
   }
 
+  func position(segment: String, offsetMM: Int) -> Double? {
+    guard let range = ranges[segment],
+          includes(segment: segment, offsetMM: offsetMM, start: 0, end: 0) == true else { return nil }
+    return min(range.upperBound, range.lowerBound + Double(offsetMM) / 1000)
+  }
+
   /// nil means that the position cannot be verified. Never silently drop that photo.
   func includes(segment: String, offsetMM: Int, start: Int, end: Int) -> Bool? {
     guard let part = ranges[segment], offsetMM >= 0,

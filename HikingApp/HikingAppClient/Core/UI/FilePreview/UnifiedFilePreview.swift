@@ -151,6 +151,7 @@ struct PreviewImageLoading: View {
     var prepared: UIImage? = nil
     var selected = true
     let failed: Bool
+    var showsPlaceholder = true
     let retry: () -> Void
     @State private var frame: UIImage?
     @State private var source: Int?
@@ -162,7 +163,7 @@ struct PreviewImageLoading: View {
                 Image(uiImage: image).resizable().scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel("当前为缩略图").allowsHitTesting(false)
-            } else {
+            } else if showsPlaceholder {
                 Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)

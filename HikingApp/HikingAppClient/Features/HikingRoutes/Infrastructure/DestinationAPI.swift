@@ -339,28 +339,6 @@ struct DestinationAPI {
         if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
         if avatar && method != "GET" { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
         let needsToken = avatar || admin || authenticated
-        #if DEBUG && targetEnvironment(simulator)
-        if baseURL.host == "teams-run.invalid" {
-            let stem = URL(fileURLWithPath: "/private/tmp/hkteam1317").appendingPathComponent(UUID().uuidString)
-            let fields = ["user":String(accountID ?? 0), "auth":needsToken ? "yes":"no",
-                          "method":method,"path":url.path(percentEncoded: true) + (url.query.map { "?" + $0 } ?? ""),
-                          "body":String(decoding: request.httpBody ?? Data(), as: UTF8.self),
-                          "key":request.value(forHTTPHeaderField:"Idempotency-Key") ?? UUID().uuidString]
-            try JSONEncoder().encode(fields).write(to: stem.appendingPathExtension("request"),options:.atomic)
-            let reply = stem.appendingPathExtension("reply")
-            for _ in 0..<300 {
-                if let data = try? Data(contentsOf: reply), let nl = data.firstIndex(of: 10) {
-                    try? FileManager.default.removeItem(at:reply)
-                    let code = Int(String(decoding:data[..<nl],as: UTF8.self)) ?? 500
-                    let body = Data(data.dropFirst(nl+1))
-                    guard (200..<300).contains(code) else { throw DestinationAPIError.http(code, "TEST_HTTP") }
-                    return try decode(body)
-                }
-                try await Task.sleep(for:.milliseconds(40))
-            }
-            throw URLError(.timedOut)
-        }
-        #endif
         let generation = needsToken ? await tokens.sessionGeneration() : nil
         if needsToken { request.setValue(try await authorization(generation), forHTTPHeaderField: "Authorization") }
         let anonymousRead = !needsToken && method == "GET"

@@ -89,10 +89,10 @@ class Range(fields.Serializer):
     days = fields.IntegerField(min_value=1, max_value=42, default=1)
 
 
-def active_teams(place, start, end):
-    from .presentation import public_plans
+def active_teams(place, start, end, *, owner_id=None):
+    from .presentation import recruitment_plans
     now = timezone.now()
-    return public_plans(now).filter(
+    return recruitment_plans(now, include_invites_for=owner_id).filter(
         destination=place, join_state="open", organizer__is_active=True,
         starts_at__gte=instant(max(today(), start)), starts_at__lt=instant(end),
     ).filter(Q(signup_ends_at=None) | Q(signup_ends_at__gt=now))
@@ -101,7 +101,7 @@ def active_teams(place, start, end):
 def joined(place, day, user):
     if pairs.active().filter(pairs.involved(user), destination=place, day=day).exists():
         return True
-    return active_teams(place, day, day + timedelta(days=1)).filter(
+    return active_teams(place, day, day + timedelta(days=1), owner_id=user.pk).filter(
         Q(organizer=user) | Q(participants__user=user, participants__status="accepted")
     ).exists()
 
@@ -129,7 +129,8 @@ def calendar_data(v, place, user, *, admin=False):
     faces = defaultdict(list)
     accepted = Participant.objects.filter(status="accepted", user__is_active=True,
                                           confirmed_revision=F("plan__itinerary_revision"))
-    plans = active_teams(place, start, end).exclude(organizer_id__in=hidden).prefetch_related(
+    owner_id = user.pk if user.is_authenticated and not admin else None
+    plans = active_teams(place, start, end, owner_id=owner_id).exclude(organizer_id__in=hidden).prefetch_related(
         Prefetch("participants", queryset=accepted, to_attr="enrolled"))
     if detail:
         from map_chat.trail import available_routes
@@ -156,6 +157,7 @@ def calendar_data(v, place, user, *, admin=False):
             else:
                 # Discovery never exposes the roster, room, invitation code or exact meeting point.
                 teams.append(dict(id=str(plan.uuid), title=plan.title, size=len(ids), capacity=plan.max_people,
+                                  visibility=plan.visibility,
                                   departure=departure.strftime("%H:%M"),
                                   route_title=plan.route_version.title if plan.route_visible else None,
                                   member=member, pending=not member and plan.requested))

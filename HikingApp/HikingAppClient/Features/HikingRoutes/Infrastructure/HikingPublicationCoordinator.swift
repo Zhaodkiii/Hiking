@@ -98,7 +98,7 @@ final class HikingPublicationCoordinator: ObservableObject {
 
     func enqueue(_ value: HikingPublicationIntent, api: DestinationAPI,
                  cloud: HikingActivityCloudSync, session: HikingRecordingSession) throws {
-        guard api.accountID == value.account, cloud.accountID == value.account else { throw DestinationAPIError.signIn }
+        guard api.accountID == value.account, cloud.publicationOwner == value.account else { throw DestinationAPIError.signIn }
         try bind(value.account)
         guard intents[value.activityID] == nil else { throw DestinationAPIError.http(409, "ACTIVE_PUBLICATION") }
         try persist(value)
@@ -143,6 +143,24 @@ final class HikingPublicationCoordinator: ObservableObject {
         wake(api: api, cloud: cloud, session: session)
     }
 
+    // Persist the privacy request before any network hop. If publication won
+    // the race, the server resolves its receipt under the same owner lock.
+    func makePrivate(activity: UUID, published: HikingOwnedRoute?, api: DestinationAPI,
+                     cloud: HikingActivityCloudSync, session: HikingRecordingSession) throws {
+        guard let account = api.accountID, cloud.publicationOwner == account else { throw DestinationAPIError.signIn }
+        try bind(account)
+        if var current = intents[activity] {
+            current.makePrivate = true
+            if current.phase == .publishedBeforeCancel { current.phase = .cancelling }
+            try recordCancellation(current)
+        } else if let published, published.sourceActivityId == activity {
+            let intent = HikingPublicationIntent(account: account, activityID: activity, key: UUID(),
+                title: published.route.title, phase: .cancelling, makePrivate: true, result: published.published)
+            try persist(intent)
+        } else { throw DestinationAPIError.response }
+        wake(api: api, cloud: cloud, session: session)
+    }
+
     func cancelForActivityDeletion(account: Int64, activityID: UUID) throws {
         try bind(account)
         guard let current = intents[activityID], current.phase != .publishedBeforeCancel else { return }
@@ -165,7 +183,9 @@ final class HikingPublicationCoordinator: ObservableObject {
 
     func restore(api: DestinationAPI, cloud: HikingActivityCloudSync,
                  session: HikingRecordingSession, activity: UUID? = nil) async {
-        guard let account = api.accountID, cloud.accountID == account else { return }
+        guard let account = api.accountID, cloud.publicationOwner == account else { return }
+        do { try bind(account) }
+        catch { storageError = "无法读取本机发布队列。"; return }
         wake(api: api, cloud: cloud, session: session)
     }
 
@@ -314,7 +334,12 @@ final class HikingPublicationCoordinator: ObservableObject {
                 // Match only the visible track. A transport failure leaves the intent queued.
                 let match = try await HikingQuickPublication.candidate(api: api, path: PublicationPath(lines), input: input)
                 guard active() else { return }
-                guard let match, value.bindDestination(match) else {
+                if let match, value.bindDestination(match) {
+                    // Continue with the matched destination.
+                } else if value.allowUnassigned == true {
+                    value.phase = .prepared
+                    value.issue = nil
+                } else {
                     value.needsDestination = true
                     try review("未找到明确匹配的地点，请选择所属地点后发布。")
                     return
@@ -331,7 +356,7 @@ final class HikingPublicationCoordinator: ObservableObject {
                 try await advance(value, api: api, cloud: cloud, session: session, run: run)
                 return
             }
-            guard let fields = value.input, fields.destinationId != nil else { throw DestinationAPIError.response }
+            guard let fields = value.input, fields.destinationId != nil || value.allowUnassigned == true else { throw DestinationAPIError.response }
             let local = try HikingLocalPublication(record: record, session: session, lines: lines, state: state)
             let preview = try local.preview(fields)
             guard value.scope == HikingPublicationScope(preview) else {
@@ -374,6 +399,23 @@ final class HikingPublicationCoordinator: ObservableObject {
             guard active() else { return }
             try await complete(response, for: value, api: api)
         } else if value.phase == .cancelling {
+            if value.makePrivate == true {
+                if let route = value.result {
+                    try await api.setActivityVisibility(route, activity: id, isPublic: false, key: value.key)
+                } else {
+                    try await api.makePrivateByKey(value.key)
+                }
+                guard active() else { return }
+                let files = HikingRoutePublicationFiles(accountID: value.account, activityID: id)
+                if var draft = try files.read() {
+                    draft.submission = nil
+                    draft.published?.withdrawn = true
+                    try files.write(draft)
+                }
+                try remove(id)
+                try? FileManager.default.removeItem(at: api.packageFolder(value.key))
+                return
+            }
             do {
                 try await api.cancelPublication(key: value.key)
                 if active() {

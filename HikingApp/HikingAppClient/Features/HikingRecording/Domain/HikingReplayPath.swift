@@ -158,6 +158,31 @@ nonisolated struct HikingReplayPath: Sendable {
     }
 
     /// Local grade over up to 60 m. Do not infer a slope across a recording break.
+    /// Imported KMZ points have coordinates but no recorded odometer. Project
+    /// onto a real segment, never across a GPS gap or onto a remote trail.
+    func photoDistance(at coordinate: CLLocationCoordinate2D) -> Double? {
+        let point = MKMapPoint(coordinate)
+        var limit = pow(150 * MKMapPointsPerMeterAtLatitude(coordinate.latitude), 2)
+        var result: Double?
+        for part in parts {
+            for (a, b) in zip(part, part.dropFirst()) {
+                let start = MKMapPoint(a.coordinate), end = MKMapPoint(b.coordinate)
+                let dx = end.x - start.x, dy = end.y - start.y
+                let lengthSquared = dx * dx + dy * dy
+                guard lengthSquared > 0 else { continue }
+                let x = point.x - start.x, y = point.y - start.y
+                let t = min(1, max(0, (x * dx + y * dy) / lengthSquared))
+                let rx = x - t * dx, ry = y - t * dy
+                let squared = rx * rx + ry * ry
+                if squared < limit {
+                    limit = squared
+                    result = a.distance + (b.distance - a.distance) * t
+                }
+            }
+        }
+        return result
+    }
+
     func grade(at progress: Double) -> Double? {
         let here = frame(at: progress)
         let line = parts[here.part]

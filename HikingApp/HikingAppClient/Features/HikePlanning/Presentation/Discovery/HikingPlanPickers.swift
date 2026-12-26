@@ -1,11 +1,133 @@
 import SwiftUI
 
+struct HikingPlanRegions {
+    // Available immediately for cached places and older servers that return raw codes.
+    private var names = [
+        "CN-HN-CS": "湖南 · 长沙", "CN-BJ-BJ": "北京", "CN-TJ-TJ": "天津",
+        "CN-AH-HF": "安徽 · 合肥", "CN-AH-TC": "安徽 · 天长", "CN-FJ-FZ": "福建 · 福州",
+        "CN-JX-PX": "江西 · 萍乡", "3603": "江西 · 萍乡", "CN-SD-QD": "山东 · 青岛",
+        "CN-JX": "江西", "CN-YN-DQ": "云南 · 迪庆 · 德钦"
+    ]
+
+    func label(_ code: String) -> String? {
+        let key = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        return names[key.uppercased()] ?? (Self.isChinese(key) ? key : nil)
+    }
+
+    private static func isChinese(_ value: String) -> Bool {
+        value.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
+    }
+
+    @MainActor
+    static func load(_ api: DestinationAPI) async -> Self {
+        var result = Self()
+        var cursor: String?
+        repeat {
+            guard !Task.isCancelled, let page = try? await api.regions(cursor: cursor) else { break }
+            for item in page.items where isChinese(item.name) {
+                let key = item.regionCode.uppercased()
+                if result.names[key] == nil { result.names[key] = item.name }
+            }
+            if page.nextCursor == cursor { break }
+            cursor = page.nextCursor
+        } while cursor != nil
+        return result
+    }
+}
+
+struct HikingPlanPlaceCard: View {
+    enum Mode { case choice(Bool), editor }
+    let place: HikingDestination?
+    let name: String?
+    let region: String?
+    let mode: Mode
+
+    private var illustration: String? {
+        switch name {
+        case "洋湖湿地", "洋湖国家湿地公园": "TeamYanghu"
+        case "武功山": "TeamMountain"
+        default: nil
+        }
+    }
+
+    private var photo: URL? {
+        if let first = place?.galleryPhotos.first { return first }
+        guard let raw = place?.coverPhotoUrl, let url = URL(string: raw),
+              url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+
+    private var pin: some View {
+        Image(systemName: "mappin")
+            .font(.title2.weight(.medium))
+            .foregroundStyle(HikingHomeColor.ink)
+            .frame(width: 44, height: 44)
+            .background(HikingHomeColor.moss, in: .rect(cornerRadius: 13))
+    }
+
+    @ViewBuilder private var thumbnail: some View {
+        if let illustration {
+            Image(illustration).resizable().scaledToFit()
+        } else if let photo {
+            DestinationPhotoImage(url: photo, pixels: 256) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill().frame(width: 72, height: 52)
+                        .clipShape(.rect(cornerRadius: 12))
+                } else { pin }
+            }
+        } else { pin }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            thumbnail.frame(width: 72, height: 52).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name ?? "选择目的地").font(.headline)
+                    .foregroundStyle(HikingHomeColor.ink)
+                if let region {
+                    Text(region).font(.subheadline).foregroundStyle(HikingHomeColor.muted)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            switch mode {
+            case .choice(let selected):
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(selected ? HikingHomeColor.ink : HikingHomeColor.muted.opacity(0.65))
+                    .accessibilityHidden(true)
+            case .editor:
+                if name != nil {
+                    HStack(spacing: 5) {
+                        Text("更换")
+                        Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize()
+                    .foregroundStyle(HikingHomeColor.ink)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(HikingHomeColor.moss, in: Capsule())
+                } else {
+                    Image(systemName: "chevron.right").foregroundStyle(HikingHomeColor.muted)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 80)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+
 struct HikingPlanDestinationPicker: View {
     let api: DestinationAPI
     let selectedID: String?
     let onSelect: (HikingDestination) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var regions = HikingPlanRegions()
     @State private var query = ""
     @State private var destinations: [HikingDestination] = []
     @State private var cursor: String?
@@ -20,24 +142,16 @@ struct HikingPlanDestinationPicker: View {
                         onSelect(destination)
                         dismiss()
                     } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "mountain.2.fill")
-                                .font(.headline)
-                                .foregroundStyle(HikingHomeColor.ink)
-                                .frame(width: 40, height: 40)
-                                .background(HikingHomeColor.moss, in: .rect(cornerRadius: 11))
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(destination.name).font(.headline)
-                                Text(destination.regionCode).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if destination.id == selectedID { Image(systemName: "checkmark") }
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        HikingPlanPlaceCard(place: destination, name: destination.name,
+                                            region: regions.label(destination.regionCode),
+                                            mode: .choice(destination.id == selectedID))
+                            .padding(.horizontal, 16)
+                            .background(HikingHomeColor.surface, in: .rect(cornerRadius: 20))
                     }
                     .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                     .accessibilityAddTraits(destination.id == selectedID ? .isSelected : [])
                 }
                 if loading { ProgressView("正在查找目的地…") }
@@ -49,6 +163,10 @@ struct HikingPlanDestinationPicker: View {
                 } else if let cursor {
                     Button("加载更多") { Task { await load(cursor: cursor) } }
                 }
+            }
+            .listStyle(.plain)
+            .task(id: api.baseURL) {
+                regions = await HikingPlanRegions.load(api)
             }
             .scrollContentBackground(.hidden)
             .background(HikingHomeColor.paper)
