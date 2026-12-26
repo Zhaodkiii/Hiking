@@ -23,7 +23,30 @@ final class RecordingLiveSession {
     var canPreviewInvite: Bool {
         pendingInvite != nil && !presenting && !entering && !inputOpen && pendingChannel == nil
     }
-    var placeDetails = false
+    enum PlaceAction { case people, change, exit }
+    private var pendingPlaceAction: PlaceAction?
+
+    func dismissPlaceDetails(then action: PlaceAction) {
+        guard case .placeDetails? = sheet, sheetPresentation?.isDismissing == false else { return }
+        pendingPlaceAction = action
+        dismissSheet()
+    }
+
+    // The people panel, chooser and exit confirmation are owned by the map.
+    // Wait for both the details sheet and its drawer host to finish dismissing.
+    func finishPlaceAction(runtime: ChatRuntime) {
+        guard sheet == nil, let action = pendingPlaceAction else { return }
+        pendingPlaceAction = nil
+        guard !teamChannel, joined else { return }
+        switch action {
+        case .people: showPeople(people)
+        case .change: select(.changePlace, runtime: runtime)
+        case .exit:
+            if hasUnsentPhoto || sharing.request != nil { confirmingExit = true }
+            else { leave() }
+        }
+    }
+
     var mapKeyboardVisible = false
     var inputOpen = false {
         didSet { if !inputOpen { mapKeyboardVisible = false } }
@@ -68,7 +91,7 @@ final class RecordingLiveSession {
 
     func sheetDidDismiss(from host: RecordingSheetPresentation.Host) -> RecordingSheet? {
         guard let presentation = sheetPresentation, presentation.host == host else { return nil }
-        resetSheetPresentation()
+        clearSheet()
         return presentation.sheet
     }
 
@@ -77,6 +100,11 @@ final class RecordingLiveSession {
     }
 
     func resetSheetPresentation() {
+        pendingPlaceAction = nil
+        clearSheet()
+    }
+
+    private func clearSheet() {
         if teamSheetPresented { previewInvite = nil }
         sheetPresentation = nil
     }
@@ -179,7 +207,7 @@ final class RecordingLiveSession {
             }
         case .place:
             guard let place = lastPlace else { choosing = true; return }
-            if !activeTeam && room != nil { placeDetails = true; return }
+            if !activeTeam && room != nil { present(.placeDetails); return }
             Task {
                 do { try await enter(place, runtime: runtime) }
                 catch is CancellationError {}
@@ -340,7 +368,7 @@ final class RecordingLiveSession {
     var joined: Bool { roomID != nil }
     var presenting: Bool { sheetPresentation != nil || coversRecordingDrawer }
     var coversRecordingDrawer: Bool {
-        nearbySelection != nil || placeDetails || choosing || showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
+        nearbySelection != nil || pendingPlaceAction != nil || choosing || showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
             privateRoom != nil || pendingPrivateRoom != nil || pendingMember != nil || notice != nil
     }
     var sharing: ChatPublicShare { session.sharing }
@@ -415,7 +443,8 @@ final class RecordingLiveSession {
             replies[roomID] = session.draftReply
         }
         teamChannel = false
-        placeDetails = false
+        pendingPlaceAction = nil
+        if case .placeDetails? = sheet { dismissSheet() }
         focusedMember = nil
         inputOpen = false
         expandedComments = true

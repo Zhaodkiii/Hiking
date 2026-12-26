@@ -177,6 +177,29 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         }, store: store)
         record.start()
         try await live.enter(ChatDiscovery(roomId: room.id, destinationId: "park", title: room.title, region: "", state: "open", match: "inside"), runtime: runtime)
+        // Follow-up actions must wait for the owning presentation to finish.
+        live.select(.place, runtime: runtime)
+        live.attachSheet(to: .drawer)
+        live.dismissPlaceDetails(then: .change)
+        live.finishPlaceAction(runtime: runtime)
+        XCTAssertFalse(live.choosing)
+        XCTAssertNil(live.sheetDidDismiss(from: .map))
+        XCTAssertEqual(live.sheetDidDismiss(from: .drawer)?.id, RecordingSheet.placeDetails.id)
+        live.finishPlaceAction(runtime: runtime)
+        XCTAssertTrue(live.choosing)
+        live.choosing = false
+
+        live.select(.place, runtime: runtime)
+        live.attachSheet(to: .map)
+        live.sharing.start()
+        live.dismissPlaceDetails(then: .exit)
+        _ = live.sheetDidDismiss(from: .map)
+        live.finishPlaceAction(runtime: runtime)
+        XCTAssertTrue(live.confirmingExit)
+        XCTAssertTrue(live.joined)
+        live.confirmingExit = false
+        live.sharing.stop()
+
         let link = ChatLink(mediaId: photo.id, variant: "display", available: true, resourceRev: 1, readValidUntil: until)
         let rect = CGRect(x: 0, y: 0, width: 900, height: 700)
         let data = UIGraphicsImageRenderer(bounds: rect).jpegData(withCompressionQuality: 0.9) {
@@ -225,6 +248,24 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         }
         let drawer = try XCTUnwrap(root.presentedViewController)
         let initialHeight = drawer.view.bounds.height
+        live.select(.place, runtime: runtime)
+        XCTAssertEqual(live.sheet?.id, RecordingSheet.placeDetails.id)
+        XCTAssertFalse(live.coversRecordingDrawer)
+        for _ in 0..<100 {
+            if let details = drawer.presentedViewController, !details.isBeingPresented,
+               details.view.window != nil { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let details = try XCTUnwrap(drawer.presentedViewController)
+        XCTAssertEqual(live.sheetPresentation?.host, .drawer)
+        XCTAssertTrue(root.presentedViewController === drawer)
+        details.dismiss(animated: true)
+        for _ in 0..<100 where live.sheet != nil || drawer.presentedViewController != nil {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertNil(live.sheet)
+        XCTAssertTrue(root.presentedViewController === drawer)
+        XCTAssertEqual(drawer.view.bounds.height, initialHeight, accuracy: 1)
         for _ in 0..<2 {
             let image = try XCTUnwrap(find(window, ChatPhotoView.self))
             XCTAssertTrue(image.accessibilityActivate())
