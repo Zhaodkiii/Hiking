@@ -11,6 +11,7 @@ enum RecordingSheet: Identifiable {
     case waypoint(HikingWaypoint)
     case waypointGroup(HikingWaypointGroup)
     case completion(HikingSavedRecord)
+    case placeDetails
     case team(TeamPanel)
 
     var id: String {
@@ -25,13 +26,14 @@ enum RecordingSheet: Identifiable {
         case .waypoint(let waypoint): "waypoint.\(waypoint.id)"
         case .waypointGroup(let group): "waypointGroup.\(group.id)"
         case .completion(let record): "completion.\(record.id)"
+        case .placeDetails: "placeDetails"
         case .team(let panel): "team.\(panel.id)"
         }
     }
 
     var usesRecordingAppearance: Bool {
         switch self {
-        case .waypoint, .waypointGroup, .allWaypoints, .completion: false
+        case .waypoint, .waypointGroup, .allWaypoints, .completion, .placeDetails: false
         default: true
         }
     }
@@ -214,7 +216,10 @@ struct HikingRecordingView: View {
             guard drawerDismissing || closing else { return }
             drawerDismissing = false
             if closing { onClose() }
-            else { updateDrawerVisibility() }
+            else {
+                live.finishPlaceAction(runtime: chatRuntime)
+                updateDrawerVisibility()
+            }
         }) {
             presentations(recordingDrawer, host: .drawer)
         }
@@ -495,6 +500,8 @@ struct HikingRecordingView: View {
         let deferredDetent = drawerDetentAfterSheet
         drawerDetentAfterSheet = nil
         switch item {
+        case .placeDetails:
+            if host == .map { live.finishPlaceAction(runtime: chatRuntime) }
         case .conditions:
             draftWaypoint = nil
         case .waypoint, .waypointGroup, .allWaypoints:
@@ -982,6 +989,9 @@ struct HikingRecordingView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(Color(uiColor: .systemGroupedBackground))
+        case .placeDetails:
+            RecordingPlaceDetails(live: live)
+                .environmentObject(session)
         case .team(let panel):
             TeamPanelView(panel: panel, team: live.team, enter: { id in
                 try await live.enterTeam(id, runtime: chatRuntime)

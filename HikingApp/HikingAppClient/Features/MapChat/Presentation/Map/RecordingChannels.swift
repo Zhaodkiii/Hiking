@@ -31,22 +31,6 @@ struct RecordingChannelNotice: View {
 struct RecordingTeamHost: ViewModifier {
     @Bindable var live: RecordingLiveSession
     @Environment(ChatRuntime.self) private var runtime
-    @State private var afterPlace: PlaceAction?
-    private enum PlaceAction { case people, change, exit }
-
-    private func finishPlaceSheet() {
-        defer { afterPlace = nil }
-        guard !live.teamChannel, live.joined else { return }
-        switch afterPlace {
-        case .people: live.showPeople(live.people)
-        case .change: live.select(.changePlace, runtime: runtime)
-        case .exit:
-            if live.hasUnsentPhoto || live.sharing.request != nil { live.confirmingExit = true }
-            else { live.leave() }
-        case nil: break
-        }
-    }
-
     @EnvironmentObject private var recording: HikingRecordingSession
     @Environment(\.scenePhase) private var scene
 
@@ -84,7 +68,6 @@ struct RecordingTeamHost: ViewModifier {
                 }
             }
             .modifier(NearbyTeamHost(live: live))
-            .sheet(isPresented: $live.placeDetails, onDismiss: finishPlaceSheet) { placeSheet }
             .confirmationDialog("取消发图并切换？", isPresented: Binding(
                 get: { live.pendingChannel != nil },
                 set: { if !$0 { live.pendingChannel = nil } }
@@ -96,8 +79,12 @@ struct RecordingTeamHost: ViewModifier {
                 Button("留在这里", role: .cancel) { live.previewInvite = nil }
             }
     }
+}
 
-    private var placeSheet: some View {
+struct RecordingPlaceDetails: View {
+    let live: RecordingLiveSession
+
+    var body: some View {
         NavigationStack {
             List {
                 Section {
@@ -105,23 +92,20 @@ struct RecordingTeamHost: ViewModifier {
                 }
                 Section {
                     Button("现场人员 · \(live.people.count)", systemImage: "person.2") {
-                        afterPlace = .people
-                        live.placeDetails = false
+                        live.dismissPlaceDetails(then: .people)
                     }.disabled(live.people.isEmpty)
                     Button("换地点", systemImage: "arrow.left.arrow.right") {
-                        afterPlace = .change
-                        live.placeDetails = false
+                        live.dismissPlaceDetails(then: .change)
                     }
                     Button("退出现场", role: .destructive) {
-                        afterPlace = .exit
-                        live.placeDetails = false
+                        live.dismissPlaceDetails(then: .exit)
                     }
                 }
             }
             .navigationTitle(live.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { live.placeDetails = false }
+                    Button("完成") { live.dismissSheet() }
                 }
             }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
