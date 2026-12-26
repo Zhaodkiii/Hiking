@@ -89,9 +89,9 @@ enum HikingQuickPublication {
                         cloud: HikingActivityCloudSync, api: DestinationAPI,
                         destination: HikingActivityDestination? = nil,
                         input: HikingRoutePublicationInput? = nil,
-                        approved: HikingLocalPublication? = nil) async throws {
+                        approved: HikingLocalPublication? = nil, automatic: Bool = false) throws {
         try Task.checkCancellation()
-        guard let account = api.accountID, account == cloud.accountID else { throw DestinationAPIError.signIn }
+        guard let account = api.accountID, account == cloud.publicationOwner else { throw DestinationAPIError.signIn }
         guard let store = session.store else { throw Failure.sourceChanged }
         let queue = HikingPublicationCoordinator.shared
         guard queue.intent(owner: account, activity: record.id) == nil else {
@@ -99,7 +99,7 @@ enum HikingQuickPublication {
         }
         let lines = try store.segments(for: record.id)
         let local = try HikingLocalPublication(record: record, session: session, lines: lines,
-                                               state: cloud.activityState(for: record))
+                                               state: try store.syncActivityState(recordID: record.id))
         if let approved, !unchanged(approved, local) { throw Failure.sourceChanged }
         let files = HikingRoutePublicationFiles(accountID: account, activityID: local.source)
         var draft = try files.read() ?? HikingRoutePublicationDraft()
@@ -112,20 +112,20 @@ enum HikingQuickPublication {
         }
         let preview = try prepare(&fields, local: local, record: record)
         try cloud.enrollForPublication(record)
-        guard let state = cloud.activityState(for: record), !state.hasConflict, !state.deleted,
+        guard let state = try store.syncActivityState(recordID: record.id), !state.hasConflict, !state.deleted,
               state.ownerID == account, local.revision == nil || state.localRevision == local.revision,
               state.serverRevision == local.remoteRevision else { throw Failure.sourceChanged }
         let frozen = try store.frozenActivityUpload(ownerID: account, activityID: local.source)
         let target = HikingPublicationIntent.targetRevision(server: state.serverRevision, local: state.localRevision,
                                                             acknowledged: state.ackedRevision, frozen: frozen?.localRevision)
-        let hashes = cloud.photoItems(for: record).reduce(into: [UUID: String]()) { $0[$1.id] = $1.sha256 }
+        let hashes = try store.photoTransfers(owner: account, activity: record.id).reduce(into: [UUID: String]()) { $0[$1.id] = $1.sha256 }
         // Always persist before networking. The coordinator signs a registered
         // snapshot immediately or validates the committed server preview.
         let intent = HikingPublicationIntent(
             account: account, activityID: local.source, key: UUID(), title: preview.title,
             phase: .waitingSync, input: fields, localRevision: state.localRevision, sourceRevision: target,
             trackHash: HikingLocalPublication.digest(lines), scope: HikingPublicationScope(preview),
-            approvedPhotoHashes: hashes)
+            approvedPhotoHashes: hashes, allowUnassigned: automatic)
         draft.input = fields
         draft.lastPreviewID = nil
         try files.write(draft)

@@ -236,3 +236,61 @@ extension UnifiedFilePreviewTests {
         XCTAssertTrue(safe.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/account-1/Attachments/"))
     }
 }
+
+extension UnifiedFilePreviewTests {
+    @MainActor func testPagerMaintainsHalfSwipeThroughRefreshAndCommitsOnce() throws {
+        let pager = PhotoPagerController<Text>()
+        pager.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        var selections: [Int] = []
+        func refresh(_ index: Int) {
+            pager.configure(count: 100, index: index, page: { Text(String($0)) }, select: { selections.append($0) })
+        }
+        refresh(2)
+        let scroll = try XCTUnwrap(pager.view.subviews.first as? UIScrollView)
+        XCTAssertEqual(scroll.contentOffset.x, 800)
+        let original = pager.children.map(ObjectIdentifier.init)
+        scroll.contentOffset.x = 1000
+        refresh(2)
+        XCTAssertEqual(scroll.contentOffset.x, 1000)
+        XCTAssertEqual(pager.children.map(ObjectIdentifier.init), original)
+        XCTAssertEqual(pager.children.filter { $0.view.frame.intersects(scroll.bounds) }.count, 2)
+        pager.scrollViewDidEndDragging(scroll, willDecelerate: true)
+        XCTAssertTrue(selections.isEmpty)
+        scroll.contentOffset.x = 1200
+        pager.scrollViewDidEndDecelerating(scroll)
+        refresh(3)
+        pager.scrollViewDidEndDecelerating(scroll)
+        XCTAssertEqual(selections, [3])
+        scroll.contentOffset.x = 800
+        pager.scrollViewDidEndDragging(scroll, willDecelerate: false)
+        XCTAssertEqual(selections, [3, 2])
+        refresh(99)
+        XCTAssertEqual(scroll.contentOffset.x, 39600)
+        XCTAssertEqual(pager.children.count, 2)
+        pager.view.frame.size = CGSize(width: 800, height: 400)
+        pager.view.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.x, 79200)
+    }
+
+    @MainActor func testReplacingThumbnailPreservesZoomAndFocalPoint() throws {
+        func photo(_ width: CGFloat) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: width, height: width)).image { _ in }
+        }
+        let controller = SecondCameraUIKitImagePreviewViewController(
+            imageID: 1, image: photo(200), contentInsets: .zero, cornerRadius: 0, maximumZoomScaleMultiplier: 5
+        )
+        controller.onZoomChange = { _ in }
+        controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        controller.view.layoutIfNeeded()
+        let inner = try XCTUnwrap(controller.view.subviews.first as? UIScrollView)
+        XCTAssertFalse(inner.gestureRecognizerShouldBegin(inner.panGestureRecognizer))
+        inner.zoomScale = inner.minimumZoomScale * 2
+        inner.contentOffset = CGPoint(x: 90, y: 50)
+        let scale = inner.zoomScale
+        let offset = inner.contentOffset
+        controller.update(imageID: 1, image: photo(800), contentInsets: .zero, cornerRadius: 0, maximumZoomScaleMultiplier: 5)
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(inner.zoomScale, scale)
+        XCTAssertEqual(inner.contentOffset, offset)
+    }
+}

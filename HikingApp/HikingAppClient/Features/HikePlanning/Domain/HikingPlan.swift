@@ -80,13 +80,24 @@ struct HikingPlan: Codable, Identifiable {
         case "expired": "未成行"
         case "scheduled" where routeUnavailable,
              "confirmed" where routeUnavailable: "线路待更新"
-        case "confirmed" where joinState == "open" && (seatsRemaining ?? 0) > 0: "已成行 · 可报名"
-        case "confirmed": "已成行"
-        case "scheduled" where visibility == "private": "私人计划"
-        case "scheduled" where joinState != "open": "报名已关闭"
-        case "scheduled" where seatsRemaining == 0: "已满员"
+        case "confirmed", "scheduled":
+            recruitmentLabel
         default: "招募中"
         }
+    }
+
+    private var recruitmentLabel: String {
+        if visibility == "private" { return lifecycle == "confirmed" ? "已成行" : "私人计划" }
+        var parts: [String] = lifecycle == "confirmed" ? ["已成行"] : []
+        let open = joinState == "open" && seatsRemaining != 0
+        if visibility == "invite" {
+            parts.append("仅限邀请")
+        } else if visibility == "public" {
+            parts.append(open ? "公开招募中" : "公开招募")
+        }
+        if joinState != "open" { parts.append("报名已关闭") }
+        else if seatsRemaining == 0 { parts.append("已满员") }
+        return parts.joined(separator: " · ")
     }
 }
 

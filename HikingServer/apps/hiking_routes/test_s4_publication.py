@@ -181,6 +181,50 @@ class UserRoutePublicationTests(APITestCase):
         self.assertEqual(item["trim"], [100,50])
         self.assertFalse(self.data(self.other.get(url))["items"])
 
+    def test_unmatched_activity_requires_synced_source(self):
+        packet = self.package()
+        del packet["destination_id"]
+        self.post(packet, status=400)
+        packet.update(activity_id=str(self.activity.uuid), source_revision=1)
+        self.assertIsNone(self.post(packet)["destination_id"])
+
+    def test_visibility_reuses_snapshot_and_enforces_ownership(self):
+        packet = dict(self.package(), activity_id=str(self.activity.uuid), source_revision=1)
+        item = self.post(packet)
+        url = BASE + "routes/" + item["route_id"] + "/visibility/"
+        data = dict(expected_version_id=item["version_id"], activity_id=packet["activity_id"], visibility="private")
+        self.assertEqual(self.other.post(url, data, format="json").status_code, 404)
+        self.assertEqual(self.client.post(url, dict(data, expected_version_id=uid()), format="json").status_code, 409)
+        for state in ("private", "private", "public", "public"):
+            data["visibility"] = state
+            self.assertEqual(self.client.post(url, data, format="json").status_code, 204)
+            self.assertEqual(Route.objects.get().status, "published" if state == "public" else "withdrawn")
+        self.assertEqual(RouteVersion.objects.count(), 1)
+        Route.objects.update(withdrawal_requires_operator=True, status="withdrawn")
+        self.assertEqual(self.client.post(url, data, format="json").status_code, 403)
+
+    def test_private_receipt_does_not_withdraw_another_owner_or_later_version(self):
+        url = PUBLISH + "private-by-key/"
+        first = self.post(self.package())
+        self.assertEqual(self.other.post(url, HTTP_IDEMPOTENCY_KEY=self.key).status_code, 204)
+        self.assertEqual(Route.objects.get().status, "published")
+        second = self.post(self.package(first), key=uid())
+        self.assertEqual(self.client.post(url, HTTP_IDEMPOTENCY_KEY=self.key).status_code, 409)
+        self.assertEqual(str(Route.objects.get().published_version.uuid), second["version_id"])
+        self.assertEqual(Route.objects.get().status, "published")
+
+    def test_private_before_and_after_publication(self):
+        url = PUBLISH + "private-by-key/"
+        packet = self.package()
+        self.assertEqual(self.client.post(url, HTTP_IDEMPOTENCY_KEY=self.key).status_code, 204)
+        self.post(packet, status=409)
+        self.key = uid()
+        self.post(packet)
+        for _ in range(2):
+            self.assertEqual(self.client.post(url, HTTP_IDEMPOTENCY_KEY=self.key).status_code, 204)
+        self.assertEqual(Route.objects.get().status, "withdrawn")
+        self.assertEqual(self.client.get(BASE+"routes/"+str(Route.objects.get().uuid)+"/versions/1/offline-manifest/").status_code, 404)
+
     def test_cancel_and_publish_are_mutually_exclusive(self):
         cancel = PUBLISH+"cancel-by-key/"
         packet = self.package()

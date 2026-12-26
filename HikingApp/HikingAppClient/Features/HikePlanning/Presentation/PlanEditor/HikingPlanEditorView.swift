@@ -64,6 +64,7 @@ private struct HikingPlanEditor: View {
     @State private var basePlan: HikingPlan?
     @State private var chosenRoute: HikingPublishedRoute?
     @State private var place: HikingDestination?
+    @State private var regions = HikingPlanRegions()
     @State private var step = Step.itinerary
     @State private var showingSheet: Sheet?
     @State private var moreSettings = false
@@ -134,39 +135,41 @@ private struct HikingPlanEditor: View {
 
     private var editorList: some View {
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 14) {
-                    if quickCreate {
-                        TeamLandscape().frame(maxWidth: 200).frame(maxWidth: .infinity)
+            if !quickCreate || draft.fields.destinationID == nil || restored || status != nil {
+                Section {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if quickCreate && draft.fields.destinationID == nil {
+                            TeamLandscape().frame(maxWidth: 200).frame(maxWidth: .infinity)
+                                .accessibilityHidden(true)
+                        } else if !quickCreate {
+                            HStack(spacing: 5) {
+                                ForEach(Step.allCases, id: \.rawValue) { item in
+                                    Capsule()
+                                        .fill(item.rawValue <= step.rawValue ? HikingHomeColor.ink : HikingHomeColor.moss)
+                                        .frame(height: 4)
+                                }
+                            }
                             .accessibilityHidden(true)
-                    } else {
-                        HStack(spacing: 5) {
-                            ForEach(Step.allCases, id: \.rawValue) { item in
-                                Capsule()
-                                    .fill(item.rawValue <= step.rawValue ? HikingHomeColor.ink : HikingHomeColor.moss)
-                                    .frame(height: 4)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(step.title).font(.title.bold())
+                                Spacer()
+                                Text("\(step.rawValue + 1) / 2")
+                                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(HikingHomeColor.ink)
+                                    .accessibilityLabel("第 \(step.rawValue + 1) 步，共 2 步")
                             }
                         }
-                        .accessibilityHidden(true)
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(step.title).font(.title.bold())
-                            Spacer()
-                            Text("\(step.rawValue + 1) / 2")
-                                .font(.subheadline.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(HikingHomeColor.ink)
-                                .accessibilityLabel("第 \(step.rawValue + 1) 步，共 2 步")
+                        if restored {
+                            Label("已恢复本机草稿", systemImage: "clock.arrow.circlepath")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
+                        if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
                     }
-                    if restored {
-                        Label("已恢复本机草稿", systemImage: "clock.arrow.circlepath")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 4, trailing: 12))
+                    .listRowBackground(Color.clear)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                 }
-                .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 4, trailing: 12))
-                .listRowBackground(Color.clear)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
             }
             if draft.pending != nil {
                 Section {
@@ -222,10 +225,7 @@ private struct HikingPlanEditor: View {
         Group {
             if quickCreate {
                 Section {
-                    Button { showingSheet = .destinations } label: {
-                        selectionRow("目的地", value: draft.fields.destinationName ?? "选择目的地",
-                                     symbol: "mountain.2.fill")
-                    }
+                    destinationButton
                     Button { choosingDay = true } label: {
                         HStack {
                             Label("出发日期", systemImage: "calendar")
@@ -254,18 +254,32 @@ private struct HikingPlanEditor: View {
                 Section("基本信息") {
                     TextField("计划名称", text: $draft.fields.title)
                         .accessibilityIdentifier("hiking.plan.title")
-                    Button { showingSheet = .destinations } label: {
-                        selectionRow("目的地", value: draft.fields.destinationName ?? "选择目的地",
-                                     symbol: "mountain.2.fill")
-                    }
+                    destinationButton
                 }
-                Section("谁可以参加") {
-                    Picker("计划范围", selection: $draft.fields.visibility) {
-                        ForEach(HikingPlanVisibility.allCases.filter { $0 != .privatePlan || draft.fields.visibility == .privatePlan }) {
-                            Text($0.title).tag($0)
+                Section {
+                    if !isDraft && basePlan?.visibility == "private" {
+                        LabeledContent("计划范围", value: "仅自己可见")
+                    } else {
+                        Picker("计划范围", selection: $draft.fields.visibility) {
+                            if isDraft && draft.fields.visibility == .privatePlan {
+                                Text("仅自己可见").tag(HikingPlanVisibility.privatePlan)
+                            }
+                            Text("公开招募").tag(HikingPlanVisibility.publicPlan)
+                            Text("仅邀请").tag(HikingPlanVisibility.invite)
                         }
+                        .pickerStyle(.segmented)
                     }
-                    .disabled(!isDraft)
+                } header: {
+                    Text("谁可以参加")
+                } footer: {
+                    if draft.fields.visibility == .invite {
+                        Text("地点页仅你可见，队友可通过邀请加入。")
+                    } else if draft.fields.visibility == .publicPlan {
+                        Text("招募期间，其他人可在地点页找到队伍并申请加入。")
+                    }
+                    if !isDraft, let basePlan, basePlan.visibility != draft.fields.visibility.rawValue {
+                        Text("保存后原邀请码和邀请链接将失效，已加入的队员不受影响。")
+                    }
                 }
                 Section("出发时间") {
                     DatePicker("出发日期", selection: departureDate, in: OutingClock.today..., displayedComponents: .date)
@@ -338,6 +352,31 @@ private struct HikingPlanEditor: View {
         }
         .listRowBackground(HikingHomeColor.surface)
         .disabled(busy)
+    }
+
+    private var destinationButton: some View {
+        let id = draft.fields.destinationID
+        let selected = place?.id == id ? place : nil
+        let title = id == nil ? nil : (selected?.name ?? draft.fields.destinationName)
+        return Button { showingSheet = .destinations } label: {
+            HikingPlanPlaceCard(place: selected, name: title,
+                                region: selected.flatMap { regions.label($0.regionCode) },
+                                mode: .editor)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .accessibilityIdentifier("hiking.plan.destination")
+        .task(id: id) {
+            // Restored drafts and route entry points may only provide the ID and name.
+            guard let id else { return }
+            if selected == nil, let loadedPlace = try? await api.destination(id),
+               !Task.isCancelled, draft.fields.destinationID == id, loadedPlace.id == id {
+                place = loadedPlace
+            }
+            guard !Task.isCancelled, let current = place, current.id == id,
+                  regions.label(current.regionCode) == nil else { return }
+            regions = await HikingPlanRegions.load(api)
+        }
     }
 
     private func selectionRow(_ title: String, value: String, symbol: String) -> some View {
@@ -492,8 +531,8 @@ private struct HikingPlanEditor: View {
             }
             if quickCreate && draft.pending == nil {
                 Picker("可见范围", selection: $draft.fields.visibility) {
-                    Text("仅邀请").tag(HikingPlanVisibility.invite)
                     Text("公开招募").tag(HikingPlanVisibility.publicPlan)
+                    Text("仅邀请").tag(HikingPlanVisibility.invite)
                 }
                 .pickerStyle(.menu)
                 .fixedSize()
@@ -585,6 +624,7 @@ private struct HikingPlanEditor: View {
         } description: {
             VStack(spacing: 6) {
                 Text(plan.displayTitle)
+                if plan.lifecycle != "draft", plan.visibility != "private" { Text(plan.statusLabel) }
                 if let saveProblem { Text(saveProblem) }
                 if let count = plan.affectedCount, count > 0, let deadline = plan.reconfirmDueAt {
                     Text("\(count) 位成员需在 \(HikingPlanTimeZone.dateLabel(deadline, timeZone: plan.timeZone)) 前重新确认。")
@@ -692,7 +732,7 @@ private struct HikingPlanEditor: View {
         if let chosenRoute { draft.fields.selectRoute(chosenRoute) }
         place = nil
         if editing == nil {
-            draft.fields.visibility = initialPlace == nil ? .invite : .publicPlan
+            draft.fields.visibility = .publicPlan
             draft.fields.setSchedule(day: initialDay)
             if let initialPlace {
                 draft.fields.destinationID = initialPlace.id

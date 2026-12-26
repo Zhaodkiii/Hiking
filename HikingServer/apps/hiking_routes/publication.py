@@ -24,7 +24,7 @@ def _check_update(owner, route_uuid, version_uuid, destination):
         raise APIError("ROUTE_WITHDRAWN_BY_OPERATOR", status_code=403)
     if current.uuid != version_uuid:
         raise APIError("REVISION_CONFLICT", status_code=409, details={"current_version_id": str(current.uuid), "current_status": route.status})
-    if current.primary_destination_id != destination.pk:
+    if current.primary_destination_id != getattr(destination, "pk", None):
         raise APIError("USE_ROUTE_REASSIGNMENT", status_code=422)
     return route, current.version_no + 1
 
@@ -113,7 +113,8 @@ def publish(owner, key, values):
             if activity.sync_revision != values.get("source_revision", activity.sync_revision):
                 raise APIError("ROUTE_SOURCE_CHANGED", status_code=409)
         lock_catalog()
-        destination = get_object_or_404(visible_destinations(), uuid=values["destination_id"])
+        destination = (get_object_or_404(visible_destinations(), uuid=values["destination_id"])
+                       if "destination_id" in values else None)
         if RouteVersion.objects.filter(uuid=values["version_id"]).exists():
             raise APIError("REVISION_CONFLICT", status_code=409)
         ids = [file["uuid"] for file in assets]
@@ -130,7 +131,7 @@ def publish(owner, key, values):
         track = next(asset for asset in assets if asset["role"] == "track")
         version = RouteVersion.objects.create(
             uuid=values["version_id"], version_no=values["version_no"], route=route,
-            primary_destination=destination, assignment_boundary_id=destination.active_boundary_id,
+            primary_destination=destination, assignment_boundary_id=destination.active_boundary_id if destination else None,
             assignment_confirmed_by=owner, source_activity=activity,
             source_trim=[values["trim_start_m"], values["trim_end_m"]],
             public_waypoints=payload["waypoints"], public_photos=payload["photos"],
@@ -151,3 +152,50 @@ def publish(owner, key, values):
             response={"version_id": str(version.uuid)},
         )
     return _result(version)
+
+
+@transaction.atomic
+def make_private_by_key(owner, key):
+    """Serialize with publish, including a POST whose response never reached the phone."""
+    _lock_owner(owner)
+    receipt = _receipts(owner, key).first()
+    if not receipt:
+        cancel(owner, key)
+        return
+    if receipt.response.get("cancelled"):
+        return
+    version = get_object_or_404(RouteVersion.objects.select_related("route"),
+                                route__owner=owner, uuid=receipt.response["version_id"])
+    withdraw(owner, version.route.uuid, version.uuid, "owner_private")
+
+
+@transaction.atomic
+def set_visibility(owner, route_id, activity_id, expected_version_id, visibility):
+    # Reuse only the owner's already published, privacy-filtered immutable snapshot.
+    _lock_owner(owner)
+    public = visibility == "public"
+    if public:
+        get_object_or_404(HikingActivity.objects.select_for_update(), owner=owner, uuid=activity_id,
+                          status="finished", deleted_at=None)
+    lock_catalog()
+    route = get_object_or_404(Route.objects.select_for_update(), owner=owner, uuid=route_id)
+    version = route.published_version
+    if not version or version.uuid != expected_version_id:
+        raise APIError("REVISION_CONFLICT", status_code=409)
+    if not version.source_activity or version.source_activity.uuid != activity_id or version.source_activity.owner_id != owner.pk:
+        raise APIError("ROUTE_SOURCE_CHANGED", status_code=409)
+    if not public:
+        withdraw(owner, route_id, expected_version_id, "owner_private")
+        return
+    if route.withdrawal_requires_operator:
+        raise APIError("ROUTE_WITHDRAWN_BY_OPERATOR", status_code=403)
+    if version.primary_destination_id:
+        get_object_or_404(visible_destinations(), pk=version.primary_destination_id)
+    if route.status == Route.Status.PUBLISHED:
+        return
+    if route.status != Route.Status.WITHDRAWN:
+        raise APIError("REVISION_CONFLICT", status_code=409)
+    route.status = Route.Status.PUBLISHED
+    route.withdrawn_at = None
+    route.withdrawal_reason = ""
+    route.save(update_fields=["status", "withdrawn_at", "withdrawal_reason", "updated_at"])

@@ -120,7 +120,7 @@ struct OutingRoster: View {
     @ViewBuilder private func teamList(_ data: OutingData) -> some View {
         ForEach(data.teams) { teamRow($0) }
         if data.teams.isEmpty {
-            Text("当天还没有公开计划").foregroundStyle(.secondary)
+            Text("当天暂无可见计划").foregroundStyle(.secondary)
         }
     }
 
@@ -195,8 +195,14 @@ struct OutingRoster: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(item.member ? "已加入" : item.pending ? "已申请" : item.size >= item.capacity ? "已满员" : "查看计划")
-                    .foregroundStyle(Color.outingGreen)
+                if item.visibility == "invite" {
+                    Label("仅限邀请", systemImage: "lock.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.outingGreen)
+                } else {
+                    Text(item.member ? "已加入" : item.pending ? "已申请" : item.size >= item.capacity ? "已满员" : "查看计划")
+                        .foregroundStyle(Color.outingGreen)
+                }
             }
             .contentShape(Rectangle())
         }

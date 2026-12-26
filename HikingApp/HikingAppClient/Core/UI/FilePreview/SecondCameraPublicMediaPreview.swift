@@ -14,18 +14,14 @@ struct SecondCameraPublicMediaPreview: View {
     @State private var frames = PreviewNeighborhood()
 
     var body: some View {
-        TabView(selection: $index) {
-            ForEach(items.indices, id: \.self) { page in
-                CameraPreviewPage(
-                    page: page, input: items[page], selected: page == index, resolved: resolvedImage?(page),
-                    preview: frames[page] ?? (initialFrame?.page == page ? initialFrame?.image : nil),
-                    failed: failed && page == index, retry: retry
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .tag(page)
-            }
+        PhotoPager(count: items.count, index: $index) { page in
+            CameraPreviewPage(
+                page: page, input: items[page], selected: page == index, resolved: resolvedImage?(page),
+                frames: frames, initial: initialFrame?.page == page ? initialFrame?.image : nil,
+                local: abs(page - index) > 1 ? placeholder : nil,
+                failed: failed && page == index, retry: retry
+            )
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
         .task(id: index) {
             await frames.prepare(index: index, count: items.count, local: placeholder)
         }
@@ -108,46 +104,66 @@ private struct CameraPreviewPage: View {
     let selected: Bool
     let resolved: UIImage?
     @State private var pageID = UUID()
-    let preview: UIImage?
+    let frames: PreviewNeighborhood
+    let initial: UIImage?
+    let local: UnifiedFilePreview.Thumbnail?
+    @State private var fallback: UIImage?
+    private var preview: UIImage? { frames[page] ?? initial ?? fallback }
     let failed: Bool
     let retry: () -> Void
     @State private var image: UIImage?
     @State private var decodeFailed = false
     @State private var attempt = 0
 
+    @Environment(\.displayScale) private var scale
+    @State private var zoomed = false
+    @State private var decodedID: UUID?
+    @State private var decodedPixels = 0
+
     var body: some View {
-        Group {
-            if let resolved {
-                SecondCameraMediaPreviewViewport(item: .init(
-                    id: pageID, title: "图片", revision: 0, thumbnail: nil,
-                    content: .image(resolved)
-                ), contentInsets: .zero)
-            } else if let image, let input {
-                SecondCameraMediaPreviewViewport(item: .init(
-                    id: input.id, title: input.resolvedDisplayName, revision: 0, thumbnail: nil,
-                    content: .image(image)
-                ), contentInsets: .zero)
-            } else {
-                PreviewImageLoading(page: page, load: nil, prepared: preview, selected: selected,
-                                    failed: failed || decodeFailed) {
-                    if decodeFailed { attempt += 1 } else { retry() }
+        GeometryReader { geometry in
+            let pixels = zoomed ? 4096 : min(4096, max(1, Int(ceil(max(geometry.size.width, geometry.size.height) * scale))))
+            ZStack {
+                if let frame = resolved ?? image ?? preview {
+                    SecondCameraUIKitImagePreviewRepresentable(
+                        imageID: pageID, image: frame, contentInsets: .zero, cornerRadius: 0,
+                        onZoomChange: { zoomed = $0 }
+                    )
+                }
+                if resolved == nil && (image == nil || failed || decodeFailed) {
+                    PreviewImageLoading(page: page, load: nil, selected: selected,
+                                        failed: failed || decodeFailed, showsPlaceholder: preview == nil && image == nil) {
+                        if decodeFailed { attempt += 1 } else { retry() }
+                    }
                 }
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .task {
+                // Fast successive swipes can get ahead of the selected neighborhood.
+                if !selected, input == nil, resolved == nil, preview == nil,
+                   let local, let frame = await local(page), !Task.isCancelled {
+                    fallback = frame
+                }
+            }
+            .task(id: DecodeID(input: input?.id, attempt: attempt, pixels: pixels)) {
+                decodeFailed = false
+                guard let input else { image = nil; decodedID = nil; return }
+                guard pixels > 1, decodedID != input.id || decodedPixels < pixels else { return }
+                let result = await HikingImageDecoder.shared.image(at: input.fileURL, pixels: pixels)
+                guard !Task.isCancelled else { return }
+                if let result {
+                    decodedID = input.id
+                    decodedPixels = pixels
+                    image = result
+                } else if decodedID != input.id { decodeFailed = true }
+            }
         }
-        .task(id: DecodeID(input: input?.id, attempt: attempt)) {
-            decodeFailed = false
-            guard let input else { image = nil; return }
-            let result = await HikingImageDecoder.shared.image(at: input.fileURL, pixels: 4096)
-            guard !Task.isCancelled else { return }
-            if let result { image = result }
-            else { image = nil; decodeFailed = true }
-        }
-        .onDisappear { image = nil }
     }
 
     private struct DecodeID: Equatable {
         let input: UUID?
         let attempt: Int
+        let pixels: Int
     }
 }
 

@@ -14,6 +14,20 @@ nonisolated final class HikingQuickPublicationTests: XCTestCase {
                                                revision: 3, remoteRevision: 2))
     }
 
+    @MainActor func testPrivacyRequestPersistsAcrossRestart() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = HikingPublicationOutbox(account: 31, root: root)
+        let item = HikingPublicationIntent(account: 31, activityID: UUID(), key: UUID(), title: "徒步",
+            phase: .cancelling, allowUnassigned: true, makePrivate: true, hasAttemptedSubmission: true)
+        try queue.save(item)
+        let pending = try XCTUnwrap(queue.all()[item.activityID])
+        XCTAssertEqual(pending.makePrivate, true)
+        XCTAssertTrue(pending.needsWork)
+        XCTAssertFalse(pending.canDiscardLocally)
+        XCTAssertTrue(try HikingPublicationOutbox(account: 32, root: root).all().isEmpty)
+    }
+
     @MainActor func testDetectReturnLoopAndOpenTracks() {
         let destination = HikingActivityDestination(id: UUID().uuidString, name: "武功山")
         let (record, back) = source([(0,0), (0,0.01), (0,0)], ascent: 600)

@@ -59,7 +59,9 @@ struct ChatPhotoTestScreen: View {
 
     var body: some View {
         Group {
-            if let runtime, let recording {
+            if ProcessInfo.processInfo.arguments.contains("-gallery-paging") {
+                PagingFixture()
+            } else if let runtime, let recording {
                 HikingRecordingView(session: recording, onClose: {})
                     .environment(runtime)
                     .environment(\.destinationAPI, runtime.destinationAPI)
@@ -78,7 +80,7 @@ struct ChatPhotoTestScreen: View {
             }
         }
         .task {
-            guard runtime == nil else { return }
+            guard runtime == nil, !ProcessInfo.processInfo.arguments.contains("-gallery-paging") else { return }
             do {
                 let (client, room, _) = try await ChatPhotoFixture.make()
                 if ProcessInfo.processInfo.arguments.contains("-recording-photos") {
@@ -93,6 +95,25 @@ struct ChatPhotoTestScreen: View {
                 runtime = client
             }
             catch { failure = true }
+        }
+    }
+}
+
+private struct PagingFixture: View {
+    private func frame(_ index: Int, width: CGFloat) -> UIImage {
+        let size = CGSize(width: width, height: width * 4 / 3)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(hue: CGFloat(index) / 6, saturation: 0.85, brightness: 0.95, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+    }
+
+    var body: some View {
+        UnifiedFilePreview(count: 6, startIndex: 2, style: .secondCamera,
+                           thumbnail: { frame($0, width: 48) }, placeholder: { frame($0, width: 96) }) { index, files in
+            try await Task.sleep(for: .milliseconds(350))
+            guard let data = frame(index, width: 450).jpegData(compressionQuality: 0.9) else { throw ChatFailure.image }
+            return try await files.image(data: data, title: "Photo")
         }
     }
 }

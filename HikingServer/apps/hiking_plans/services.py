@@ -323,7 +323,7 @@ def edit(plan_uuid, user, values):
     reconfirm_due_at = None
     key_change = bool(diff.keys() & CRITICAL_FIELDS or meeting_changed)
     if not draft:
-        if "visibility" in diff:
+        if "visibility" in diff and Plan.Visibility.PRIVATE in (before["visibility"], plan.visibility):
             raise APIError("PLAN_VISIBILITY_FIXED", status_code=409)
         if plan.max_people < occupied(plan, now):
             raise APIError("CAPACITY_BELOW_OCCUPANCY", status_code=409)
@@ -350,6 +350,14 @@ def edit(plan_uuid, user, values):
                 )
                 plan.lifecycle = Plan.Lifecycle.SCHEDULED
                 plan.confirmed_at = None
+    if not draft and "visibility" in diff:
+        from .extras import revoke_plan_invites
+        # Old credentials must not grant access after a later switch back to invite-only.
+        revoke_plan_invites(plan)
+        plan.code = plan.code_expires_at = None
+        if plan.visibility == Plan.Visibility.INVITE and settings.IM_TRAIL_TEAMS:
+            from map_chat.trail import new_code
+            new_code(plan)
     _save_meeting(plan, details)
     restricted_diff = {"meeting": {"from": old_meeting, "to": details}} if meeting_changed else {}
     if "transport_note" in diff:

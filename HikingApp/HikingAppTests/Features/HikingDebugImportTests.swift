@@ -1,5 +1,7 @@
 #if DEBUG
 import XCTest
+import SwiftUI
+import MapKit
 @testable import HikingApp
 
 nonisolated final class HikingDebugImportTests: XCTestCase {
@@ -32,7 +34,48 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         XCTAssertEqual(try other.records().map(\.id), [original.id])
     }
 
-    @MainActor func testSampleKMZ() async throws {
+    @MainActor func testImportedCompletionAutoplaysAndCollapsesLocally() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let slot = HikingDebugImport(root: root.appending(path: "Debug"))
+        let file = try sampleKMZ(in: root)
+        try await slot.replace(with: file)
+        let session = try XCTUnwrap(slot.session)
+        let record = try XCTUnwrap(session.records.first)
+        let regular = HikingRecordingSession(storeDirectory: root.appending(path: "Tracks"))
+        let screen = HikingCompletionFlow(session: regular, record: record, onOpenRecording: {},
+                                          onDone: {}, debugImport: slot)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: screen.environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        func findMap(_ view: UIView) -> MKMapView? {
+            if let map = view as? MKMapView { return map }
+            for child in view.subviews {
+                if let map = findMap(child) { return map }
+            }
+            return nil
+        }
+        for _ in 0..<40 {
+            if let map = findMap(host.view), map.bounds.height > 400 { break }
+            try await Task.sleep(for: .milliseconds(125))
+        }
+        let map = try XCTUnwrap(findMap(host.view))
+        XCTAssertGreaterThan(map.bounds.height, 400)
+        for _ in 0..<100 {
+            if abs(map.bounds.height - 236) < 1 { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(map === findMap(host.view))
+        XCTAssertEqual(map.bounds.height, 236, accuracy: 1)
+        XCTAssertNil(try session.store?.syncActivityState(recordID: record.id))
+    }
+
+    private func sampleKMZ(in root: URL) throws -> URL {
         // Small KMZ with a gx:Track, start marker and embedded photo with a millisecond timestamp.
         let encoded = """
         UEsDBBQAAAAIAPgymF3kqaBXHAEAAB8CAAAHAAAAZG9jLmttbJVRS07DMBS8Ssia5sWm4RO9WKoo+y6yourCckxqNbajxJCs
@@ -44,11 +87,16 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         AxQAAAAIAPgymF3kqaBXHAEAAB8CAAAHAAAAAAAAAAAAAACAAQAAAABkb2Mua21sUEsBAhQDFAAAAAgA+DKYXTMzCnE/AAAA
         RAAAAA0AAAAAAAAAAAAAAIABQQEAAGZpbGVzL3BpYy5wbmdQSwUGAAAAAAIAAgBwAAAAqwEAAAAA
         """
+        let file = root.appending(path: "example.kmz")
+        try XCTUnwrap(Data(base64Encoded: encoded, options: .ignoreUnknownCharacters)).write(to: file)
+        return file
+    }
+
+    @MainActor func testSampleKMZ() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let file = root.appending(path: "example.kmz")
-        try XCTUnwrap(Data(base64Encoded: encoded, options: .ignoreUnknownCharacters)).write(to: file)
+        let file = try sampleKMZ(in: root)
         let slot = HikingDebugImport(root: root)
         try await slot.replace(with: file)
         let session = try XCTUnwrap(slot.session)

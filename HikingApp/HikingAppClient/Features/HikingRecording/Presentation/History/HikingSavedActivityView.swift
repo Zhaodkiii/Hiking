@@ -8,6 +8,17 @@ struct HikingSavedActivityView: View {
     let onOpenRecording: () -> Void
     var onDeleted: (() -> Void)?
     var localPreview = false
+    var autoReplay = false
+    var finishIssue: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var replayPath: HikingReplayPath?
+    @State private var stops: [HikingReplayStop] = []
+    @State private var replayDone = false
+    @State private var showReplayCredit = false
+    @State private var availableHeight: CGFloat = 0
+    @State private var publicationLookup = UUID()
+    @State private var checkingVisibility = true
+    private var expanded: Bool { autoReplay && !replayDone && !reducedMotion && !trimmed && !draftFailed }
     @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
@@ -55,8 +66,6 @@ struct HikingSavedActivityView: View {
     @State private var titleDraft = ""
     @State private var privacy = false
     @State private var submitting = false
-    @State private var withdrawal = false
-    @State private var withdrawalKey = UUID()
     @State private var checkUnknown = false
     @State private var quickError: String?
     @State private var cropped: HikingRoutePublicationPreview?
@@ -83,13 +92,12 @@ struct HikingSavedActivityView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                hero.clipShape(.rect(cornerRadius:24)).padding(.horizontal,16)
+                activityMap
+                    .clipShape(.rect(cornerRadius: expanded ? 0 : 24))
+                    .padding(.horizontal, expanded ? 0 : 16)
                 VStack(alignment: .leading, spacing: 16) {
                     headline
                     keyMetrics
-                    HikingReplayEntry(record: record, title: displayedTitle, lines: segments, samples: mapSamples,
-                                      start: input.trimStartM ?? 0, end: input.trimEndM ?? 0,
-                                      unavailable: draftFailed || (trimmed && source == nil))
                     HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                     photoStrip
                     if !localPreview { publicationCard }
@@ -102,8 +110,13 @@ struct HikingSavedActivityView: View {
                     }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
+                .opacity(expanded ? 0 : 1).accessibilityHidden(expanded)
             }
         }
+        .scrollDisabled(expanded)
+        .interactiveDismissDisabled(expanded)
+        .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .background(Color(uiColor:.systemGroupedBackground))
         .sheet(isPresented:$showPublisher,onDismiss:{ Task{await checkPublication()} }){
             NavigationStack{
@@ -137,6 +150,9 @@ struct HikingSavedActivityView: View {
                     if publication != nil || pending != nil {
                         Button("管理公开线路", systemImage: "globe") { showPublisher = true }
                     }
+                    if autoReplay {
+                        Button("回放角色署名", systemImage: "info.circle") { showReplayCredit = true }
+                    }
                     Divider()
                     Button("删除这次活动", systemImage: "trash", role: .destructive) { proposedDeletion = record }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("活动操作")
@@ -148,6 +164,11 @@ struct HikingSavedActivityView: View {
         .sheet(isPresented: $privacy, onDismiss: applyPrivacy) {
             if let source { NavigationStack { PublicationPrivacy(path: source.path, input: $input) } }
         }
+        .alert("回放角色署名", isPresented: $showReplayCredit) {
+            Button("好") {}
+        } message: {
+            Text("Ellie · Sprite Fright © Blender Studio / Blender Foundation · CC BY 4.0\nhttps://studio.blender.org/characters/ellie/v1/\nhttps://creativecommons.org/licenses/by/4.0/\n基于 BadmintonRally 骨骼适配，隐藏球拍并加入徒步动作。")
+        }
         .alert("线路名称", isPresented: $editingTitle) {
             TextField("线路名称", text: $titleDraft)
             Button("保存") {
@@ -156,10 +177,6 @@ struct HikingSavedActivityView: View {
             }.disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleDraft.unicodeScalars.count > 120)
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("撤回公开线路？", isPresented: $withdrawal, titleVisibility: .visible) {
-            Button("撤回线路", role: .destructive) { Task { await withdraw() } }
-            Button("取消", role: .cancel) {}
-        } message: { Text("停止公开浏览和下载，保留你的原始记录。") }
         .sheet(isPresented: $checkUnknown) { unknownSheet }
         .task(id: matchID) { await matchDestination() }
         .task(id: destinationAPI?.accountID) {
@@ -191,6 +208,18 @@ struct HikingSavedActivityView: View {
             signalGaps = mapSamples.filter { $0.first?.segmentReason == "signal_recovered" }.count
             loadReview()
             publishedReference = try? session.store?.readPublishedReference(for: record.id)
+            if autoReplay && !replayDone {
+                let lines = segments
+                let heights = mapSamples.map { $0.map(\.altitude) }
+                let path = await Task.detached(priority: .userInitiated) {
+                    HikingReplayPath(lines: lines, heights: heights)
+                }.value
+                guard !Task.isCancelled else { return }
+                if let path, !trimmed, !draftFailed {
+                    stops = HikingReplayStop.make(path: path, points: waypoints, source: source)
+                    replayPath = path
+                } else { replayDone = true }
+            }
         }
         .overlay(alignment: .bottom) {
             if showSaveFeedback {
@@ -351,14 +380,21 @@ struct HikingSavedActivityView: View {
     }
 
     private func checkPublication() async {
-        guard let api = destinationAPI, let account = api.accountID else { return }
+        guard let api = destinationAPI, let account = api.accountID else {
+            checkingVisibility = false
+            return
+        }
+        checkingVisibility = true
+        let request = UUID()
+        publicationLookup = request
+        defer { if publicationLookup == request { checkingVisibility = false } }
         lookupError = false
         if let cloud, let id = UUID(uuidString: record.id) {
             await publicationQueue.restore(api: api, cloud: cloud, session: session, activity: id)
         }
         do{
             let result=try await api.ownedRoutes(activity:record.id)
-            guard account==destinationAPI?.accountID,!Task.isCancelled else{return}
+            guard request == publicationLookup, account==destinationAPI?.accountID,!Task.isCancelled else{return}
             publication=result.items.first(where:{$0.status=="published"}) ?? result.items.first
             if let result = publication, let trim = result.trim, trim.count == 2, pending == nil {
                 input.trimStartM = Int(trim[0])
@@ -366,9 +402,22 @@ struct HikingSavedActivityView: View {
                 updatePreview()
             }
         } catch {
-            if account == destinationAPI?.accountID && !Task.isCancelled { lookupError = true }
+            if request == publicationLookup && account == destinationAPI?.accountID && !Task.isCancelled { lookupError = true }
         }
     }
+    @ViewBuilder private var activityMap: some View {
+        if let path = replayPath, !trimmed, !draftFailed {
+            HikingReplayView(path: path, record: record, title: displayedTitle, stops: stops,
+                             visibility: localPreview ? nil : AnyView(visibilityMenu(compact: true))) {
+                withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.8)) { replayDone = true }
+            }
+            .frame(height: expanded ? max(236, availableHeight) : 236)
+            .overlay { if !expanded { openMapButton } }
+        } else if expanded && !draftFailed && !trimmed {
+            ProgressView("正在准备轨迹").frame(maxWidth: .infinity, minHeight: max(236, availableHeight))
+        } else { hero }
+    }
+
     @ViewBuilder private var hero: some View {
         if trimmed, let source {
             PublicationMap(lines: source.path.cropped(start: input.trimStartM ?? 0, end: input.trimEndM ?? 0),
@@ -606,19 +655,52 @@ private extension HikingSavedActivityView {
                     .disabled(submitting)
                 }
             }
-            if live || pending?.phase == .publishedBeforeCancel {
-                Label("已公开", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            } else if pending != nil {
-                Label("尚未公开", systemImage: "lock.fill").foregroundStyle(.secondary)
-            } else if publication != nil {
-                Label("已撤回 · 仅自己可见", systemImage: "lock.fill").foregroundStyle(.secondary)
-            } else {
-                Label {
-                    Text(lookupError ? "已保存 · 公开状态待确认" : "已保存 · 仅自己可见")
-                } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                .foregroundStyle(.secondary)
-            }
+            if !localPreview { visibilityMenu(compact: false) }
         }
+    }
+
+    var visibilityText: String {
+        if let pending {
+            if pending.makePrivate == true { return pending.issue == nil ? "正在设为私有" : "私有待确认，可能仍公开" }
+            if pending.phase == .publishedBeforeCancel { return "已公开" }
+            if pending.phase == .cancelling { return "取消待确认" }
+            if pending.needsReview { return "公开待处理" }
+            if cloud?.accountID == nil { return "等待联网" }
+            if pending.issue != nil { return "等待重试" }
+            if let cloud, cloud.photoProgress(for: record).waitingForNetwork { return cloud.wifiOnly ? "等待 Wi-Fi" : "等待网络" }
+            return "上传中"
+        }
+        if checkingVisibility { return "正在确认可见性" }
+        if lookupError { return "公开状态待确认" }
+        return live ? "已公开" : "已保存 · 仅自己可见"
+    }
+
+    func visibilityMenu(compact: Bool) -> some View {
+        let publicIntent = pending != nil ? pending?.phase != .cancelling : live
+        return HStack(spacing: 8) {
+            Label(visibilityText, systemImage: pending == nil ? "checkmark.circle.fill" : "icloud.and.arrow.up")
+                .font(.footnote).foregroundStyle(compact ? Color.white : Color.secondary)
+            if !compact { Spacer() }
+            Menu {
+                Button("公开", systemImage: "globe") {
+                    if destinationAPI?.accountID == nil { planning.signIn() }
+                    else { Task { await makePublic() } }
+                }.disabled(checkingVisibility || publicIntent || publication?.operatorLocked == true || record.pointCount < 2 || lookupError)
+                Button("仅自己可见", systemImage: "lock") { makePrivate() }
+                    .disabled(!publicIntent)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: publicIntent ? "globe" : "lock")
+                    Text(pending == nil && (lookupError || checkingVisibility) ? "可见性" : publicIntent ? "公开" : "仅自己可见")
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.font(.subheadline.bold()).padding(.horizontal, 9).frame(minHeight: 34)
+                    .foregroundStyle(compact ? Color.white : Color.accentColor)
+                    .background(Color.accentColor.opacity(compact ? 0 : 0.1), in: Capsule())
+            }.disabled(submitting || pending?.phase == .cancelling)
+                .accessibilityIdentifier("activity.visibility")
+        }
+        .padding(.horizontal, compact ? 10 : 0)
+        .background(Color.black.opacity(compact ? 0.48 : 0), in: Capsule())
     }
 
     func originalURL(_ item: HikingPublicationPhotoChoice) -> URL? {
@@ -657,9 +739,7 @@ private extension HikingSavedActivityView {
             Text("\(pointCount) 个标记点 · \(visiblePhotos.count) 张照片").font(.subheadline)
             Spacer()
             if pending == nil {
-                if live {
-                    Button("撤回") { withdrawal = true }.disabled(submitting)
-                } else if publication == nil, let source, source.path.length > 0 {
+                if publication == nil, let source, source.path.length > 0 {
                     Button(trimmed ? "已裁剪 · 修改" : "隐私裁剪") { privacy = true }
                         .disabled(submitting).accessibilityIdentifier("hiking.quick.privacy")
                 }
@@ -676,45 +756,29 @@ private extension HikingSavedActivityView {
     }
 
     @ViewBuilder var publicationCard: some View {
-        if let pending, let cloud, let api = destinationAPI {
+        if let pending, pending.makePrivate == true {
+            Text(pending.issue ?? "正在确认私有设置，确认前其他人可能仍可查看。").font(.footnote)
+        } else if let pending, let cloud, let api = destinationAPI {
             HikingInlinePublication(cloud: cloud, session: session, record: record, api: api,
                                     intent: pending, open: { showPublisher = true })
-        } else if let publication, let api = destinationAPI {
-            if live {
-                NavigationLink {
-                    ActivityOwnedRouteDetail(owner: api.accountID, route: publication, session: session, onOpenRecording: onOpenRecording)
-                } label: {
-                    Label("查看线路", systemImage: "map").font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                }.buttonStyle(.glassProminent).controlSize(.large).accessibilityIdentifier("hiking.quick.public")
-            } else {
-                Button("管理公开线路") { showPublisher = true }.buttonStyle(.bordered)
-            }
+        } else if live, let publication, let api = destinationAPI {
+            NavigationLink {
+                ActivityOwnedRouteDetail(owner: api.accountID, route: publication, session: session, onOpenRecording: onOpenRecording)
+            } label: { Label("查看线路", systemImage: "map") }
         } else if record.pointCount < 2 || source?.path.length == 0 {
             Label("已保留本次记录。轨迹不足，无法公开线路。", systemImage: "map")
                 .foregroundStyle(.secondary).font(.footnote)
         } else {
-            let signedIn = destinationAPI?.accountID != nil
-            VStack(alignment: .leading, spacing: 9) {
-                if signedIn {
-                    Label(cloud?.isEnabled == true
-                          ? "所有人可查看和下载轨迹、标记和照片。"
-                          : "仅上传本次活动，公开轨迹、标记和照片。原图仅自己可见。",
-                          systemImage: "globe").font(.footnote).foregroundStyle(.secondary)
-                }
-                Button {
-                    if signedIn { Task { await submitQuick() } } else { planning.signIn() }
-                } label: {
-                    HStack {
-                        if submitting { ProgressView() }
-                        Text(!signedIn ? "登录后公开线路" : submitting ? "正在提交" : "公开线路").font(.headline)
-                    }.frame(maxWidth: .infinity, minHeight: 36)
-                }.buttonStyle(.glassProminent).controlSize(.large)
-                    .accessibilityIdentifier("hiking.publication.fromActivity")
-                    .disabled(submitting || (signedIn && (source == nil || draftFailed || loadedOwner != destinationAPI?.accountID)))
+            if publication?.operatorLocked == true {
+                Text("线路已被管理员下架。").font(.footnote)
+            } else if lookupError {
+                Button("重新检查公开状态") { Task { await checkPublication() } }
+            } else {
+                Text("公开后所有人都可查看和下载轨迹、标记和照片。原图仅自己可见。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        if let error = quickError ?? publicationQueue.storageError ?? publicationNote {
+        if let error = quickError ?? publicationQueue.storageError ?? publicationNote ?? (live || pending != nil ? nil : finishIssue) {
             Text(error).font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -847,7 +911,7 @@ private extension HikingSavedActivityView {
         quickError = nil
         defer { submitting = false }
         do {
-            try await HikingQuickPublication.publish(record: record, session: session, cloud: cloud, api: api,
+            try HikingQuickPublication.publish(record: record, session: session, cloud: cloud, api: api,
                                                       destination: destination, input: input, approved: source)
         } catch HikingQuickPublication.Failure.destinationRequired {
             if account == destinationAPI?.accountID { showDestinationPicker = true }
@@ -859,21 +923,29 @@ private extension HikingSavedActivityView {
         } catch { quickError = error.localizedDescription }
     }
 
-    func withdraw() async {
-        guard !submitting, let route = publication, let api = destinationAPI, let files else { return }
+    func makePrivate() {
+        guard let api = destinationAPI, let cloud, let id = UUID(uuidString: record.id) else { return }
+        do {
+            quickError = nil
+            try publicationQueue.makePrivate(activity: id, published: publication, api: api, cloud: cloud, session: session)
+        } catch { quickError = error.localizedDescription }
+    }
+
+    func makePublic() async {
+        guard let route = publication else { await submitQuick(); return }
+        guard let api = destinationAPI, !route.operatorLocked, let id = UUID(uuidString: record.id),
+              !submitting, pending == nil else { return }
         submitting = true
         defer { submitting = false }
+        quickError = nil
         do {
-            try await api.withdrawPublishedRoute(route.published, key: withdrawalKey)
+            try await api.setActivityVisibility(route.published, activity: id, isPublic: true, key: UUID())
             guard api.accountID == destinationAPI?.accountID else { return }
-            withdrawalKey = UUID()
-            if var draft = try? files.read() {
-                draft.published?.withdrawn = true
+            if let files, var draft = try? files.read() {
+                draft.published?.withdrawn = false
                 try? files.write(draft)
             }
-            publication = nil
-            publicationNote = "公开线路已撤回，原始记录仍保留。"
-            await checkPublication()
         } catch { quickError = error.localizedDescription }
+        await checkPublication()
     }
 }

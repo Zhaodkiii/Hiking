@@ -82,7 +82,7 @@ class Publication(PublishRouteInput, StrictInput):
     version_id = serializers.UUIDField()
     version_no = serializers.IntegerField(min_value=1, max_value=2**31 - 1)
     expected_version_id = serializers.UUIDField(required=False)
-    destination_id = serializers.UUIDField()
+    destination_id = serializers.UUIDField(required=False)
     activity_id = serializers.UUIDField(required=False)
     source_revision = serializers.IntegerField(min_value=1, required=False)
     trim_start_m = FiniteFloatField(min_value=0, max_value=1_000_000, default=0)
@@ -97,6 +97,8 @@ class Publication(PublishRouteInput, StrictInput):
     def validate(self, attrs):
         if ("expected_version_id" in attrs) != (attrs["version_no"] > 1):
             raise serializers.ValidationError("EXPECTED_VERSION_REQUIRED")
+        if "destination_id" not in attrs and not {"activity_id", "source_revision"} <= attrs.keys():
+            raise serializers.ValidationError("MISSING_DESTINATION")
         if "source_revision" in attrs and "activity_id" not in attrs:
             raise serializers.ValidationError("MISSING_ACTIVITY")
         if sum(map(len, attrs["segments"])) > 2048 or any(len(s) < 2 for s in attrs["segments"]):
@@ -106,3 +108,9 @@ class Publication(PublishRouteInput, StrictInput):
         if len({row["id"] for row in attrs["waypoints"]}) != len(attrs["waypoints"]):
             raise serializers.ValidationError("DUPLICATE_WAYPOINT")
         return attrs
+
+
+class RouteVisibilityInput(StrictInput):
+    expected_version_id = serializers.UUIDField()
+    activity_id = serializers.UUIDField()
+    visibility = serializers.ChoiceField(choices=["public", "private"])

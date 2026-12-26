@@ -103,6 +103,7 @@ nonisolated struct HikingDestination: Codable, Identifiable, Sendable {
     let sourceKind: String?
     let sourceRef: String?
     let updatedAt: String?
+    var coverPhotoUrl: String? = nil
     var guide: HikingDestinationGuide? = nil
     var forecastAvailable: Bool? = nil
     var token: String? = nil

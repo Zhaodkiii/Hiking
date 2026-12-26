@@ -1,8 +1,20 @@
 import UIKit
 
+private final class PhotoZoomScrollView: UIScrollView {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer && zoomScale <= minimumZoomScale * 1.001 && !isZooming {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
 /// UIKit 大图预览控制器：UIScrollView 双指缩放 / 拖动 / 居中，对齐 Signal AttachmentPrep。
 final class SecondCameraUIKitImagePreviewViewController: UIViewController {
-    private let scrollView = UIScrollView()
+    private let scrollView = PhotoZoomScrollView()
+    var onZoomChange: ((Bool) -> Void)?
+    private var reportedZoom = false
+    private var canvasSize: CGSize = .zero
     private let imageContainerView = SecondCameraRoundedImageContainerView()
 
     private var image: UIImage
@@ -77,6 +89,18 @@ final class SecondCameraUIKitImagePreviewViewController: UIViewController {
     ) {
         let didChangeImage = imageID != lastImageIdentifier
 
+        // A higher resolution of the same photograph only replaces pixels.
+        // Keep the canvas, zoom and focal point unchanged, even during a pinch.
+        if !didChangeImage, isViewConfigured, contentInsets == self.contentInsets,
+           cornerRadius == self.cornerRadius, maximumZoomScaleMultiplier == self.maximumZoomScaleMultiplier {
+            guard self.image !== image else { return }
+            if onZoomChange != nil, canvasSize.height > 0, image.size.height > 0,
+               abs(canvasSize.width / canvasSize.height - image.size.width / image.size.height) < 0.015 {
+                self.image = image
+                imageContainerView.setImage(image)
+                return
+            }
+        }
         self.imageID = imageID
         self.image = image
         self.contentInsets = contentInsets
@@ -134,6 +158,7 @@ final class SecondCameraUIKitImagePreviewViewController: UIViewController {
     }
 
     private func configureImageContainer() {
+        canvasSize = image.size
         imageContainerView.setImage(image)
         imageContainerView.setCornerRadius(cornerRadius)
         scrollView.addSubview(imageContainerView)
@@ -152,7 +177,7 @@ final class SecondCameraUIKitImagePreviewViewController: UIViewController {
         }
 
         let target = SecondCameraImagePreviewLayout.doubleTapZoomScale(
-            imageScale: image.scale,
+            imageScale: image.scale * image.size.width / max(canvasSize.width, 1),
             displayScale: scrollView.traitCollection.displayScale,
             minimum: minimum,
             maximum: scrollView.maximumZoomScale
@@ -170,6 +195,7 @@ final class SecondCameraUIKitImagePreviewViewController: UIViewController {
     // MARK: - Updates
 
     private func applyImageAndChrome(resetZoom: Bool) {
+        canvasSize = image.size
         imageContainerView.setImage(image)
         imageContainerView.setCornerRadius(cornerRadius)
         updateConstraintsForInsets()
@@ -187,7 +213,7 @@ final class SecondCameraUIKitImagePreviewViewController: UIViewController {
 
     /// 内容尺寸使用图片原始 point size，再由 minZoomScale 适配可视区域（与 Signal 一致）。
     private func updateImageContainerSizeIfNeeded(force: Bool = false) {
-        let imageSize = image.size
+        let imageSize = canvasSize
         guard imageSize.width > 0, imageSize.height > 0 else { return }
 
         let sizeChanged = imageContainerView.bounds.size != imageSize
@@ -264,5 +290,10 @@ extension SecondCameraUIKitImagePreviewViewController: UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContentIfNeeded()
+        let zoomed = scrollView.zoomScale > scrollView.minimumZoomScale * 1.001
+        if zoomed != reportedZoom {
+            reportedZoom = zoomed
+            DispatchQueue.main.async { [weak self] in self?.onZoomChange?(zoomed) }
+        }
     }
 }

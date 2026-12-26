@@ -225,7 +225,7 @@ struct HikingPlanDiscoveryView: View {
         NavigationLink {
             HikingPlanEditorView(api: api, initialRoute: route, initialDestination: destination)
         } label: {
-            Label("发起计划", systemImage: "plus")
+            Label("发起队伍", systemImage: "plus")
         }
         .accessibilityIdentifier("hiking.plans.create")
     }

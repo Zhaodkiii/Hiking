@@ -104,7 +104,7 @@ struct HikingMyPlansView: View {
                                 .foregroundStyle(HikingHomeColor.ink)
                             Text(selection.empty).font(.subheadline).foregroundStyle(HikingHomeColor.muted)
                             if selection == .organized || (selection == .drafts && localDraft == nil) {
-                                NavigationLink("发起计划") { HikingPlanEditorView(api: api) }
+                                NavigationLink("发起队伍") { HikingPlanEditorView(api: api) }
                                     .buttonStyle(.bordered)
                             }
                         }
@@ -179,7 +179,9 @@ struct HikingMyPlansView: View {
                     Text(HikingPlanMemberLabels.schedule(startsAt, in: plan.timezone))
                         .font(.footnote).foregroundStyle(HikingHomeColor.muted)
                 }
-                Text(plan.applicationStatus.map(HikingPlanMemberLabels.participation) ?? plan.statusLabel)
+                Text(["completed", "cancelled", "expired"].contains(plan.lifecycle)
+                     ? plan.statusLabel
+                     : (plan.applicationStatus.map(HikingPlanMemberLabels.participation) ?? plan.statusLabel))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(plan.needsAttention == true ? HikingHomeColor.ochre : HikingHomeColor.ink)
                     .padding(.horizontal, 8)

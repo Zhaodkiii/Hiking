@@ -147,11 +147,52 @@ class OutingTests(TestCase):
             self.assertEqual(current["lifecycle"], "active")
         self.assertEqual(self.calendar(self.member_api)["teams"][0]["id"], team["plan_id"])
 
-    def test_private_teams_do_not_affect_counts(self):
-        self.create_team(False)
-        for api in (self.public_api, self.member_api, self.host_api):
+    def test_invite_calendar_is_personal_to_organizer(self):
+        team = self.create_team(False)
+        owner = self.calendar(self.host_api)
+        self.assertEqual(owner["teams"][0]["visibility"], "invite")
+        self.assertEqual(owner["days"][0]["my_teams"][0]["id"], team["plan_id"])
+        self.assertEqual(owner["days"][0]["count"], 1)
+        for api in (self.public_api, self.member_api, self.other_api):
             self.assertFalse(self.calendar(api)["teams"])
             self.assertFalse(self.calendar(api)["days"])
+
+    def test_change_published_visibility(self):
+        team = self.create_team(False)
+        path = f"plans/{team['plan_id']}/"
+        plan = Plan.objects.get()
+        link = self.write(self.host_api, "post", path + "invites/",
+                          {"expires_at": plan.signup_ends_at.isoformat()}, 201)
+        patch = dict(revision=plan.revision, visibility="public")
+        self.write(self.member_api, "patch", path, patch, 404)
+        self.write(self.host_api, "patch", path, {**patch, "visibility": "private"}, 409)
+        self.write(self.host_api, "patch", path, patch)
+        self.assertEqual(self.calendar(self.public_api)["teams"][0]["visibility"], "public")
+        self.write(self.other_api, "post", "map-chat/plan-live/join/",
+                   dict(code=team["code"], action="preview"), 404)
+        self.apply(team["plan_id"])
+        plan.refresh_from_db()
+        self.write(self.host_api, "patch", path, dict(revision=plan.revision, visibility="invite"))
+        plan.refresh_from_db()
+        self.assertTrue(plan.code)
+        self.assertFalse(self.calendar(self.other_api)["days"])
+        self.assertFalse(self.calendar(self.member_api)["teams"])
+        self.assertEqual(self.calendar(self.host_api)["teams"][0]["id"], team["plan_id"])
+        self.assertEqual(plan.participants.get().status, "pending")
+        self.write(self.other_api, "post", "invites/redeem/", {"token": link["token"]}, 410)
+
+    def test_visibility_change_preserves_membership_without_listing_for_members(self):
+        team = self.create_team()
+        pid = team["plan_id"]
+        applied = self.apply(pid)
+        live = f"map-chat/plan-live/{pid}/"
+        self.write(self.host_api, "post", live, dict(action="approve", target_id=applied["application_id"]))
+        plan = Plan.objects.get()
+        self.write(self.host_api, "patch", f"plans/{pid}/", dict(revision=plan.revision, visibility="invite"))
+        self.assertEqual(plan.participants.get().status, "accepted")
+        self.assertFalse(self.calendar(self.member_api)["days"])
+        self.assertEqual(self.calendar(self.host_api)["days"][0]["count"], 2)
+        self.assertEqual(self.get(self.member_api, live)["room_id"], team["room_id"])
 
     def test_calendar_team_block(self):
         self.create_team()

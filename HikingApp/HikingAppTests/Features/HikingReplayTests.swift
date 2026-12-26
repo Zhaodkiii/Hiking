@@ -7,10 +7,34 @@ import MapKit
 nonisolated final class HikingReplayTests: XCTestCase {
     private func p(_ x: Double) -> CLLocationCoordinate2D { .init(latitude: 0, longitude: x) }
 
+    @MainActor func testReplayOnlyPlacesAnchoredPhotosAndConvertsCoordinatesOnce() throws {
+        let a = CLLocationCoordinate2D(latitude: 30.2, longitude: 120.1)
+        let b = CLLocationCoordinate2D(latitude: 30.21, longitude: 120.1)
+        let lines = [[a, b]]
+        let path = try XCTUnwrap(HikingReplayPath(lines: lines, heights: []))
+        let url = URL(fileURLWithPath: "/tmp/example.jpg")
+        let marker = HikingWaypoint(id: UUID().uuidString, coordinate: a, title: "山脚", note: "",
+                                    createdAt: Date(), photoURL: url, symbol: "flag", distanceMeters: 0)
+        let photos = [HikingPublicationPhotoChoice(id: UUID(), waypointID: nil, title: "沿途", localURL: url,
+                                                    segmentID: "s", offsetMM: 500000),
+                      HikingPublicationPhotoChoice(id: UUID(), waypointID: nil, title: "未知", localURL: url)]
+        let local = HikingLocalPublication(source: UUID(), path: PublicationPath(lines, segmentIDs: ["s"]),
+                                           points: [marker], photos: photos, revision: 1, remoteRevision: 0)
+        let stops = HikingReplayStop.make(path: path, points: [marker], source: local)
+        XCTAssertEqual(stops.map(\.title), ["山脚", "沿途"])
+        let anchor = try XCTUnwrap(stops.first?.coordinate)
+        XCTAssertLessThan(PublicationPath.meters(anchor, path.frame(at: 0).coordinate), 0.01)
+        XCTAssertEqual(try XCTUnwrap(stops.last?.distance), 500, accuracy: 0.1)
+        let cut = try XCTUnwrap(HikingReplayPath(lines: lines, heights: [], start: 50))
+        XCTAssertTrue(HikingReplayStop.make(path: cut, points: [marker], source: local).isEmpty)
+    }
+
     func testNoJumpDistanceAndSeeking() throws {
         let path = try XCTUnwrap(HikingReplayPath(lines: [[p(0),p(0),p(0.01)], [p(11),p(11.01)]],
                                                 heights: [[0,0,60],[100,50]]))
         XCTAssertEqual(path.length, 2224, accuracy: 2)
+        XCTAssertEqual(try XCTUnwrap(path.photoDistance(at: p(11.005))), path.length * 0.75, accuracy: 1)
+        XCTAssertNil(path.photoDistance(at: p(5)), "A gap between track segments is not part of the route")
         XCTAssertEqual(path.frame(at: 0.49).part, 0)
         XCTAssertEqual(path.frame(at: 0.51).part, 1)
         XCTAssertEqual(path.frame(at: 0.75).coordinate.longitude, 11.005, accuracy: 0.00001)
@@ -86,8 +110,11 @@ nonisolated final class HikingReplayTests: XCTestCase {
                                        seconds: 863, distanceMeters: path.length, ascentMeters: 45,
                                        descentMeters: 29, pointCount: points.count)
         record.hasElevation = true
-        let screen = HikingReplayView(path: path, record: record, title: "山林徒步 · 回放测试")
-        let host = UIHostingController(rootView: screen)
+        var finishes = 0
+        let screen = HikingReplayView(path: path, record: record, title: "山林徒步 · 回放测试",
+                                       onFinish: { finishes += 1 })
+        // This manually constructed UIWindow does not inherit SwiftUI's active Scene.
+        let host = UIHostingController(rootView: screen.environment(\.scenePhase, .active))
         window.rootViewController = host
         window.makeKeyAndVisible()
         func find(_ view: UIView) -> MKMapView? {
@@ -99,7 +126,7 @@ nonisolated final class HikingReplayTests: XCTestCase {
         let map = try XCTUnwrap(find(host.view))
         XCTAssertEqual(map.overlays.compactMap { $0 as? MKPolyline }.count, 2)
         let before = map.centerCoordinate
-        for _ in 0..<19 {
+        for _ in 0..<6 {
             try await Task.sleep(for: .seconds(1))
             if !UIAccessibility.isReduceMotionEnabled {
                 let center = map.convert(map.camera.centerCoordinate, toPointTo: map)
@@ -118,6 +145,8 @@ nonisolated final class HikingReplayTests: XCTestCase {
             XCTAssertGreaterThan(map.camera.pitch, 0)
             XCTAssertGreaterThan(map.centerCoordinate.latitude, before.latitude)
         }
+        for _ in 0..<22 where finishes == 0 { try await Task.sleep(for: .seconds(1)) }
+        XCTAssertEqual(finishes, 1)
         let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }

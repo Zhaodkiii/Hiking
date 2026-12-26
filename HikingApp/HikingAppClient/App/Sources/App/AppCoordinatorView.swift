@@ -106,7 +106,6 @@ struct SupportMainCoordinatorView: View {
     @State private var failedPermissionAccountID: Int64?
     @State private var notices = NoticeHub.shared
     @State private var chatRuntime: ChatRuntime
-    @State private var testRuntime: ChatRuntime?
     @State private var permissionRetry = 0
     private var destinationAPI: DestinationAPI { dependencies.makeDestinationAPI(session?.accountID) }
     private var planningActions: HikingPlanningActions {
@@ -366,7 +365,7 @@ struct SupportMainCoordinatorView: View {
         .environment(\.hikingActivityCloudSync, hikingCloud)
         .environment(importInbox)
         .environment(\.destinationAPI, destinationAPI)
-        .environment(testRuntime ?? chatRuntime)
+        .environment(chatRuntime)
         .environmentObject(recordingSession)
         .environment(\.placeOpenRecording, { showsRecording = true })
         .task(id: HikingSyncWake(active: scenePhase == .active, reachable: cloudReady,
@@ -631,12 +630,8 @@ struct SupportMainCoordinatorView: View {
             }
 
             Tab("队伍", systemImage: "person.2.fill", value: SupportRootTab.teams) {
-                #if DEBUG && targetEnvironment(simulator)
-                TeamRunHost(runtime: $testRuntime, original: destinationAPI, actions: planningActions, open: { showsRecording = true })
-                #else
                 HikingTeamsView(api: planningActions.api ?? destinationAPI, openRecording: { showsRecording = true })
                     .id(formalOwner)
-                #endif
             }
 
             Tab("消息", systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
@@ -834,33 +829,3 @@ enum AccountRoute: Hashable {
     case settings
     case management
 }
-
-#if DEBUG && targetEnvironment(simulator)
-private struct TeamRunHost: View {
-    @Binding var runtime: ChatRuntime?
-    let original: DestinationAPI
-    var actions: HikingPlanningActions
-    let open: () -> Void
-    var body: some View {
-        Group {
-            if let runtime {
-                HikingTeamsView(api: runtime.destinationAPI, openRecording: open)
-                    .environment(runtime)
-                    .environment(\.hikingPlanningActions, HikingPlanningActions(api:runtime.destinationAPI,start:actions.start))
-                    .id(ObjectIdentifier(runtime))
-            } else { ProgressView() }
-        }.task {
-            var current = ""
-            while !Task.isCancelled {
-                let next = (try? String(contentsOfFile:"/private/tmp/hkteam1317/actor", encoding:.utf8)) ?? "1"
-                if current != next {
-                    current = next
-                    let api = DestinationAPI(baseURL:URL(string:"https://teams-run.invalid")!, accountID:next.hasPrefix("2") ? 2 : 1,tokens:original.tokens)
-                    runtime = ChatRuntime(api:api)
-                }
-                try? await Task.sleep(for:.milliseconds(400))
-            }
-        }
-    }
-}
-#endif

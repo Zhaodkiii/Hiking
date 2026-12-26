@@ -156,3 +156,29 @@ nonisolated final class ChatPhotoUITests: XCTestCase {
         }
     }
 }
+
+extension ChatPhotoUITests {
+    @MainActor func testGalleryPagingBothDirections() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat-photo-ui-test", "-gallery-paging"]
+        app.launch()
+        func check(_ page: Int) {
+            let button = app.buttons["第 \(page) 张，共 6 张"]
+            XCTAssertTrue(button.waitForExistence(timeout: 6))
+            XCTAssertTrue(button.isSelected)
+        }
+        check(3)
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        var previous = 3
+        for page in [4, 5, 6, 5, 4, 3, 2, 1] {
+            let delta = app.frame.width * (page > previous ? 0.62 : -0.62)
+            previous = page
+            center.withOffset(CGVector(dx: delta / 2, dy: 0)).press(forDuration: 0.05,
+                thenDragTo: center.withOffset(CGVector(dx: -delta / 2, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+            check(page)
+        }
+        app.buttons["第 4 张，共 6 张"].tap()
+        check(4)
+    }
+}

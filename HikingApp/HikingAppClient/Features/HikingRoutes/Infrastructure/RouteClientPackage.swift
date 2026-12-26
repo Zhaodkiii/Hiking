@@ -24,7 +24,8 @@ nonisolated struct RouteClientPackage: Codable, Sendable {
         let versionNo: Int
         let expectedVersionId, activityId: String?
         let sourceRevision: Int?
-        let destinationId, title, description, difficulty, routeType, coverage: String
+        let destinationId: String?
+        let title, description, difficulty, routeType, coverage: String
         let estimatedDurationS: Int?
         let distanceM, trimStartM, trimEndM: Int
         let segments: [[[Double]]]
@@ -261,7 +262,7 @@ nonisolated struct RouteClientPackage: Codable, Sendable {
         let start = input.trimStartM ?? 0, end = input.trimEndM ?? 0
         let lines = path.cropped(start: start, end: end)
         let length = path.length - Double(start + end)
-        guard let destination = preview.destinationId, !lines.isEmpty, lines.count <= 1024,
+        guard preview.destinationId != nil || preview.sourceActivityId != nil, !lines.isEmpty, lines.count <= 1024,
               length.isFinite, length >= 1, abs(length - preview.distanceM) < 0.1 else {
             throw HikingOSSFileError.corruptFile
         }
@@ -270,7 +271,7 @@ nonisolated struct RouteClientPackage: Codable, Sendable {
                            versionId: UUID().uuidString.lowercased(), versionNo: (previous?.versionNo ?? 0) + 1,
                            expectedVersionId: previous?.versionID.lowercased(),
                            activityId: preview.sourceActivityId?.uuidString.lowercased(), sourceRevision: revision,
-                           destinationId: destination.uuidString.lowercased(), title: preview.title,
+                           destinationId: preview.destinationId?.uuidString.lowercased(), title: preview.title,
                            description: input.description, difficulty: input.difficulty, routeType: input.routeType,
                            coverage: input.coverage, estimatedDurationS: input.estimatedDurationMinutes.map { $0 * 60 },
                            distanceM: Int(length.rounded()), trimStartM: start, trimEndM: end,

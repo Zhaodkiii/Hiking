@@ -64,6 +64,7 @@ struct OutingData: Decodable {
     struct Listing: Decodable, Identifiable {
         let id, title: String
         let departure, routeTitle: String?
+        var visibility: String? = nil
         let size, capacity: Int
         let member, pending: Bool
     }

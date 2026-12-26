@@ -6,18 +6,23 @@ struct HikingCompletionFlow: View {
     let record: HikingSavedRecord
     let onOpenRecording: () -> Void
     let onDone: () -> Void
+    var finishIssue: String? = nil
+
+    #if DEBUG
+    var debugImport: HikingDebugImport = .shared
+    #endif
 
     private var savedDetail: some View {
         HikingSavedActivityView(session: session, record: record,
-                                onOpenRecording: onOpenRecording, onDeleted: onDone)
+                                onOpenRecording: onOpenRecording, onDeleted: onDone, autoReplay: true, finishIssue: finishIssue)
     }
 
     var body: some View {
         NavigationStack {
             Group {
                 #if DEBUG
-                if HikingDebugImport.shared.session?.records.first?.id == record.id {
-                    DebugHikeDetail(close: onDone)
+                if debugImport.session?.records.first?.id == record.id {
+                    DebugHikeDetail(close: onDone, autoReplay: true, slot: debugImport)
                 } else {
                     savedDetail
                 }

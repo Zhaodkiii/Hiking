@@ -32,6 +32,8 @@ urlpatterns = [
     path("route-file-uploads/", s4.FileUploads.as_view()),
     path("route-publications/", s4.RoutePublications.as_view()),
     path("route-publications/by-key/", s4.PublicationDetail.as_view()),
+    path("route-publications/private-by-key/", s4.PublicationPrivate.as_view()),
+    path("routes/<uuid:route_id>/visibility/", s4.RouteVisibility.as_view()),
     path("route-publications/cancel-by-key/", s4.PublicationCancel.as_view()),
     path("me/routes/", s4.OwnedRoutes.as_view()),
     path("me/favorites/", s4.Favorites.as_view()),

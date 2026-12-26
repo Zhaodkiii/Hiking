@@ -103,7 +103,19 @@ class DestinationList(JSONView):
             s.destination_query().filter(status=Destination.Status.PUBLISHED), filters["q"], filters["region"]
         )
         rows, cursor = page(request, query, filters)
-        return success_response({"items": [s.destination_data(row) for row in rows], "next_cursor": cursor})
+        items = []
+        for row in rows:
+            item = s.destination_data(row)
+            # Keep the list light without making a partial guide look like a complete guide.
+            guide = row.guide or {}
+            photos = guide.get("photos") or []
+            cover = photos[0] if photos else next(
+                (point["photo_url"] for point in guide.get("sights", []) if point.get("photo_url")), None
+            )
+            if cover:
+                item["cover_photo_url"] = cover
+            items.append(item)
+        return success_response({"items": items, "next_cursor": cursor})
 
     def post(self, request):
         values = validated(inputs.DestinationProposalInput, request.data)
@@ -146,6 +158,11 @@ class DestinationDetail(PublicJSONView):
 
 
 REGION_NAMES = {
+    "CN-BJ-BJ": "北京市",
+    "CN-TJ-TJ": "天津市",
+    "CN-HN-CS": "湖南省 · 长沙市",
+    "CN-SD-QD": "山东省 · 青岛市",
+    "CN-FJ-FZ": "福建省 · 福州市",
     "CN-AH-HF": "安徽省 · 合肥市",
     "CN-AH-TC": "安徽省 · 天长市",
     "CN-JX": "江西省",

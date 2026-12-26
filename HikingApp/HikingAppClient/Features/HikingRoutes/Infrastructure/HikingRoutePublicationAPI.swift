@@ -113,6 +113,29 @@ extension DestinationAPI {
                        authenticated: true, key: key.uuidString)
     }
 
+    func makePrivateByKey(_ key: UUID) async throws {
+        let _: PublicationEmpty = try await send("route-publications/private-by-key/", method: "POST",
+            body: PublicationEmpty(), authenticated: true, key: key.uuidString, noContent: PublicationEmpty())
+        await HikingCatalogSync.shared.published(server: baseURL)
+    }
+
+    func setActivityVisibility(_ route: HikingRoutePublicationDraft.Published, activity: UUID,
+                               isPublic: Bool, key: UUID) async throws {
+        struct Request: Encodable { let expectedVersionId, activityId, visibility: String }
+        let _: PublicationEmpty = try await send("routes/\(route.routeID)/visibility/", method: "POST",
+            body: Request(expectedVersionId: route.versionID, activityId: activity.uuidString,
+                          visibility: isPublic ? "public" : "private"),
+            authenticated: true, key: key.uuidString, noContent: PublicationEmpty())
+        if !isPublic, let id = UUID(uuidString: route.routeID) {
+            await HikingCatalogSync.shared.withdrawn(id, server: baseURL)
+        } else {
+            if let id = UUID(uuidString: route.routeID) {
+                HikingOfflineRouteStore.shared.unblock(routeID: id, server: baseURL)
+            }
+            await HikingCatalogSync.shared.published(server: baseURL)
+        }
+    }
+
     func cancelPublication(key: UUID) async throws {
         let _: PublicationEmpty = try await send("route-publications/cancel-by-key/", method: "POST",
             body: PublicationEmpty(), authenticated: true, key: key.uuidString, noContent: PublicationEmpty())
