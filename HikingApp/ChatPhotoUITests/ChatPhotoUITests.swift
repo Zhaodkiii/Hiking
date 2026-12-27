@@ -182,3 +182,88 @@ extension ChatPhotoUITests {
         check(4)
     }
 }
+
+extension ChatPhotoUITests {
+    @MainActor func testCaptureRequirementsScreens() {
+        let app = XCUIApplication()
+        func launch() {
+            app.terminate()
+            app.launch()
+            _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
+        }
+        func capture(_ name: String) {
+            Thread.sleep(forTimeInterval: 2)
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        func tapText(_ text: String) -> Bool {
+            let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
+            guard item.waitForExistence(timeout: 5), item.isHittable else { return false }
+            item.tap()
+            return true
+        }
+        launch()
+        app.tabBars.buttons["徒步记录"].tap()
+        if tapText("进入记录地图") { capture("记录-地图") }
+
+        launch()
+        app.tabBars.buttons["更多"].tap()
+        let camera = app.staticTexts["相机"].firstMatch
+        if camera.waitForExistence(timeout: 5), camera.isHittable {
+            camera.tap()
+            capture("相机-主页")
+        }
+
+        launch()
+        app.tabBars.buttons["更多"].tap()
+        let profile = app.staticTexts["我的"].firstMatch
+        if profile.waitForExistence(timeout: 5), profile.isHittable {
+            profile.tap()
+            capture("我的-主页")
+        }
+
+        launch()
+        app.tabBars.buttons["队伍"].tap()
+        if tapText("发起队伍") { capture("队伍-发起") }
+
+        launch()
+        if tapText("搜索地点或线路") { capture("首页-搜索") }
+    }
+}
+
+extension ChatPhotoUITests {
+    @MainActor func testCaptureModuleScreens() {
+        let app = XCUIApplication()
+        func capture(_ name: String) {
+            Thread.sleep(forTimeInterval: 2)
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = name
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        func openText(_ name: String) -> Bool {
+            let item = app.staticTexts[name].firstMatch
+            guard item.waitForExistence(timeout: 4), item.isHittable else { return false }
+            item.tap()
+            return true
+        }
+        func back() {
+            let button = app.navigationBars.buttons.element(boundBy: 0)
+            if button.exists, button.isHittable { button.tap() }
+        }
+        app.launch()
+        _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
+        app.tabBars.buttons["徒步记录"].tap()
+        if openText("徒步云同步") { capture("记录-云同步"); back() }
+        app.tabBars.buttons["更多"].tap()
+        if openText("我的") {
+            if openText("路线与活动") { capture("我的-路线与活动"); back() }
+            if openText("收藏线路") { capture("我的-收藏线路"); back() }
+            if openText("离线下载") { capture("我的-离线下载"); back() }
+            let settings = app.buttons["设置"].firstMatch
+            if settings.exists, settings.isHittable { settings.tap(); capture("我的-设置") }
+        }
+    }
+}
