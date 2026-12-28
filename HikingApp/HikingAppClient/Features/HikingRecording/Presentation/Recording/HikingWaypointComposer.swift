@@ -64,15 +64,15 @@ struct HikingWaypointComposer: View {
             if mode == .conditions {
                 conditions
                     .fullScreenCover(isPresented: $mediaOpen) { media }
-                    .alert("地点标记", isPresented: alertBinding(active: !mediaOpen)) {
-                        Button("好") { message = nil }
+                    .alert(L10n.ui("地点标记"), isPresented: alertBinding(active: !mediaOpen)) {
+                        Button(L10n.ui("好")) { message = nil }
                     } message: { Text(message ?? "") }
-                    .confirmationDialog("放弃这个标记？", isPresented: $confirmLeaving, titleVisibility: .visible) {
+                    .confirmationDialog(L10n.ui("放弃这个标记？"), isPresented: $confirmLeaving, titleVisibility: .visible) {
                         if !photos.isEmpty {
-                            Button("放弃标记，保留照片") { save(albumOnly: true) }
+                            Button(L10n.ui("放弃标记，保留照片")) { save(albumOnly: true) }
                         }
-                        Button("放弃更改", role: .destructive) { dismiss() }
-                        Button("继续编辑", role: .cancel) {}
+                        Button(L10n.ui("放弃更改"), role: .destructive) { dismiss() }
+                        Button(L10n.ui("继续编辑"), role: .cancel) {}
                     }
             } else { media }
         }
@@ -119,40 +119,40 @@ struct HikingWaypointComposer: View {
     }
 
     private var positionLabel: String {
-        guard let anchor else { return mode == .conditions ? "等待定位" : "仅保存到活动相册" }
-        var parts = [mode == .conditions ? "标记位置" : "拍摄位置"]
+        guard let anchor else { return mode == .conditions ? L10n.ui("等待定位") : L10n.ui("仅保存到活动相册") }
+        var parts = [mode == .conditions ? L10n.ui("标记位置") : L10n.ui("拍摄位置")]
         if let distance { parts.append(RecordingRouteDistance.text(distance)) }
         if (0...15).contains(anchor.verticalAccuracy), anchor.altitude.isFinite {
-            parts.append("海拔 \(Int(anchor.altitude.rounded())) 米")
+            parts.append(L10n.ui("海拔 {1} 米", "\(Int(anchor.altitude.rounded()))"))
         }
         return parts.joined(separator: " · ")
     }
 
     private var conditions: some View {
         VStack(spacing: 10) {
-            Text("添加标记").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
+            Text(L10n.ui("添加标记")).font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
                 .overlay(alignment: .leading) {
                     Button {
                         if !photos.isEmpty || !note.isEmpty || !placeName.isEmpty || !selected.isEmpty { confirmLeaving = true }
                         else { dismiss() }
                     } label: {
                         Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
-                    }.accessibilityLabel("关闭")
+                    }.accessibilityLabel(L10n.ui("关闭"))
                 }
             Label(positionLabel, systemImage: "location.fill").font(.subheadline).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     HStack {
-                        TextField("地点名称，例如岔路口", text: $placeName).font(.title3.bold())
+                        TextField(L10n.ui("地点名称，例如岔路口"), text: $placeName).font(.title3.bold())
                             .accessibilityIdentifier("waypoint.name")
                         Image(systemName: "pencil").foregroundStyle(.secondary)
                     }.frame(minHeight: 44)
                     Divider()
                     HStack {
-                        Text("路况").font(.headline)
-                        Text("可多选").font(.subheadline).foregroundStyle(.secondary)
+                        Text(L10n.ui("路况")).font(.headline)
+                        Text(L10n.ui("可多选")).font(.subheadline).foregroundStyle(.secondary)
                         Spacer()
-                        Button(allConditions ? "收起" : "全部", systemImage: allConditions ? "chevron.up" : "chevron.down") {
+                        Button(allConditions ? L10n.ui("收起") : L10n.ui("全部"), systemImage: allConditions ? "chevron.up" : "chevron.down") {
                             withAnimation { allConditions.toggle() }
                         }.font(.subheadline.bold()).foregroundStyle(Color.outingGreen)
                     }
@@ -164,7 +164,7 @@ struct HikingWaypointComposer: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: on ? "checkmark" : icon)
-                                    Text(name).lineLimit(1).minimumScaleFactor(0.72)
+                                    Text(L10n.ui(name)).lineLimit(1).minimumScaleFactor(0.72)
                                 }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
                                     .foregroundStyle(on ? .white : ink)
                                     .background(on ? ink : Color(.secondarySystemBackground), in: Capsule())
@@ -173,21 +173,21 @@ struct HikingWaypointComposer: View {
                     }
                     Divider()
                     HStack {
-                        Text("照片").font(.headline)
+                        Text(L10n.ui("照片")).font(.headline)
                         Text("\(photos.count)").foregroundStyle(.secondary)
                         Spacer()
                         if remaining > 0 {
                             PhotosPicker(selection: $galleryItems, maxSelectionCount: remaining,
                                          selectionBehavior: .ordered, matching: .images) {
-                                Label("相册", systemImage: "photo.on.rectangle").font(.subheadline.bold())
+                                Label(L10n.ui("相册"), systemImage: "photo.on.rectangle").font(.subheadline.bold())
                             }.foregroundStyle(Color.outingGreen)
                         }
                     }
                     strip(dark: false)
                     Divider()
                     HStack(alignment: .firstTextBaseline) {
-                        Text("备注").font(.headline)
-                        TextField("补充路况或提醒（选填）", text: $note, axis: .vertical)
+                        Text(L10n.ui("备注")).font(.headline)
+                        TextField(L10n.ui("补充路况或提醒（选填）"), text: $note, axis: .vertical)
                             .lineLimit(1...4).accessibilityIdentifier("waypoint.note")
                     }.frame(minHeight: 44)
                     if anchor == nil, let warning = session.locationMessage {
@@ -196,7 +196,7 @@ struct HikingWaypointComposer: View {
                 }
             }.scrollDismissesKeyboard(.interactively)
             Button { save() } label: {
-                Text("保存标记").font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                Text(L10n.ui("保存标记")).font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                     .background(canSaveCondition ? lime : Color(.systemGray5), in: Capsule())
             }.disabled(!canSaveCondition).accessibilityIdentifier("waypoint.saveConditions")
         }.buttonStyle(.plain).foregroundStyle(ink).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 8)
@@ -216,8 +216,8 @@ struct HikingWaypointComposer: View {
         .interactiveDismissDisabled()
         .photosPicker(isPresented: $galleryOpen, selection: $galleryItems, maxSelectionCount: max(1, remaining),
                       selectionBehavior: .ordered, matching: .images)
-        .alert("沿途照片", isPresented: alertBinding(active: true)) {
-            Button("好") { message = nil }
+        .alert(L10n.ui("沿途照片"), isPresented: alertBinding(active: true)) {
+            Button(L10n.ui("好")) { message = nil }
         } message: { Text(message ?? "") }
         .task(id: CameraPermissionKey(scene: scene, reviewing: reviewing)) {
             guard scene == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
@@ -247,10 +247,10 @@ struct HikingWaypointComposer: View {
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "camera").font(.largeTitle)
-                    Text(UIImagePickerController.isSourceTypeAvailable(.camera) ? "需要相机权限" : "此设备没有可用相机").font(.headline)
-                    Text("也可以从相册添加到本次徒步。").font(.subheadline)
+                    Text(UIImagePickerController.isSourceTypeAvailable(.camera) ? L10n.ui("需要相机权限") : L10n.ui("此设备没有可用相机")).font(.headline)
+                    Text(L10n.ui("也可以从相册添加到本次徒步。")).font(.subheadline)
                     if cameraStatus == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
-                        Link("打开系统设置", destination: url).buttonStyle(.bordered)
+                        Link(L10n.ui("打开系统设置"), destination: url).buttonStyle(.bordered)
                     }
                 }.multilineTextAlignment(.center).padding()
             }
@@ -262,7 +262,7 @@ struct HikingWaypointComposer: View {
                         else { dismiss() }
                     } label: {
                         Image(systemName: "xmark").frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle())
-                    }.accessibilityLabel("关闭相机").disabled(processing)
+                    }.accessibilityLabel(L10n.ui("关闭相机")).disabled(processing)
                     Spacer()
                 }
                 Spacer()
@@ -273,10 +273,10 @@ struct HikingWaypointComposer: View {
                         } label: {
                             Image(systemName: "photo.on.rectangle").frame(width: 48, height: 48)
                                 .background(.black.opacity(0.45), in: Circle())
-                        }.accessibilityLabel("从相册添加活动照片").accessibilityIdentifier("waypoint.gallery")
+                        }.accessibilityLabel(L10n.ui("从相册添加活动照片")).accessibilityIdentifier("waypoint.gallery")
                         Spacer()
                         if mode == .camera && (photos.isEmpty ? session.photoWaypointFix() == nil : anchor == nil) {
-                            Text("暂无定位，将保存到活动相册").font(.caption)
+                            Text(L10n.ui("暂无定位，将保存到活动相册")).font(.caption)
                                 .padding(8).background(.black.opacity(0.5), in: Capsule())
                         }
                     }.frame(height: 72).disabled(processing)
@@ -289,7 +289,7 @@ struct HikingWaypointComposer: View {
             guard let id = captureID else { return }
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, captureID == id else { return }
-            resetCamera("拍照超时，请重新拍摄。")
+            resetCamera(L10n.ui("拍照超时，请重新拍摄。"))
         }
     }
 
@@ -297,7 +297,7 @@ struct HikingWaypointComposer: View {
         guard !processing, remaining > 0 else { return false }
         let now = Date()
         guard let capture = session.photoCapture(at: now) else {
-            message = "当前徒步无法保存照片，请核对账号和记录状态。"
+            message = L10n.ui("当前徒步无法保存照片，请核对账号和记录状态。")
             return false
         }
         pendingDistance = session.distanceMeters
@@ -321,7 +321,7 @@ struct HikingWaypointComposer: View {
         captureID = nil
         processing = false
         guard let data = image.jpegData(compressionQuality: 0.88) else {
-            resetCamera("没有收到可保存的照片，请重新拍摄。")
+            resetCamera(L10n.ui("没有收到可保存的照片，请重新拍摄。"))
             return
         }
         if mode == .camera && photos.isEmpty {
@@ -357,7 +357,7 @@ struct HikingWaypointComposer: View {
                                         RoundedRectangle(cornerRadius: 16).stroke(lime, lineWidth: 2).padding(-2)
                                     }
                                 }
-                        }.id(offset).accessibilityLabel("照片 \(offset + 1)")
+                        }.id(offset).accessibilityLabel(L10n.ui("照片 {1}", "\(offset + 1)"))
                     }
                     if remaining > 0 {
                         Button {
@@ -366,7 +366,7 @@ struct HikingWaypointComposer: View {
                             Image(systemName: dark ? "plus" : "camera.badge.plus").font(.title2)
                                 .frame(width: 74, height: 74)
                                 .background(dark ? Color.white.opacity(0.15) : lime.opacity(0.25), in: .rect(cornerRadius: 14))
-                        }.accessibilityLabel(dark ? "从相册追加" : "拍摄照片")
+                        }.accessibilityLabel(dark ? L10n.ui("从相册追加") : L10n.ui("拍摄照片"))
                     }
                 }.padding(4)
             }.scrollIndicators(.hidden).defaultScrollAnchor(dark ? .center : .leading)
@@ -384,13 +384,13 @@ struct HikingWaypointComposer: View {
 
     private var photoReview: some View {
         VStack(spacing: 12) {
-            Text("照片预览").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+            Text(L10n.ui("照片预览")).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                 .overlay(alignment: .leading) {
                     Button {
                         if mode == .conditions { mediaOpen = false } else { confirmLeaving = true }
                     } label: {
                         Image(systemName: "xmark").frame(width: 44, height: 44).background(.white.opacity(0.14), in: Circle())
-                    }.accessibilityLabel("关闭预览")
+                    }.accessibilityLabel(L10n.ui("关闭预览"))
                 }
                 .overlay(alignment: .trailing) {
                     Text("\(index + 1) / \(photos.count)").monospacedDigit()
@@ -403,7 +403,7 @@ struct HikingWaypointComposer: View {
                 .overlay(alignment: .bottomLeading) {
                     Button { editingCaption = true } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label(trimmedName.isEmpty ? "添加说明" : trimmedName, systemImage: "square.and.pencil")
+                            Label(trimmedName.isEmpty ? L10n.ui("添加说明") : trimmedName, systemImage: "square.and.pencil")
                                 .font(.headline).lineLimit(1)
                             Text(positionLabel).font(.subheadline)
                         }.padding().frame(maxWidth: .infinity, alignment: .leading)
@@ -413,11 +413,11 @@ struct HikingWaypointComposer: View {
             strip(dark: true).padding(.horizontal, 12)
             HStack {
                 HikingWaypointMarkupTools(draft: currentDraft)
-                Button { confirmDelete = true } label: { WaypointTool(title: "删除", icon: "trash") }
+                Button { confirmDelete = true } label: { WaypointTool(title: L10n.ui("删除"), icon: "trash") }
             }.padding(.horizontal)
             HStack(spacing: 12) {
                 Button(action: openCamera) {
-                    Label("继续拍摄", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 52)
+                    Label(L10n.ui("继续拍摄"), systemImage: "camera").frame(maxWidth: .infinity, minHeight: 52)
                         .background(.white.opacity(0.16), in: Capsule())
                 }.disabled(remaining == 0).opacity(remaining == 0 ? 0.4 : 1)
                     .accessibilityIdentifier("waypoint.continue")
@@ -425,15 +425,15 @@ struct HikingWaypointComposer: View {
                     if mode == .conditions { mediaOpen = false }
                     else { save(albumOnly: anchor == nil) }
                 } label: {
-                    Text("完成（\(photos.count)）").frame(maxWidth: .infinity, minHeight: 52)
+                    Text(L10n.ui("完成（{1}）", "\(photos.count)")).frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(ink).background(lime, in: Capsule())
                 }.accessibilityIdentifier("waypoint.savePhoto")
             }.font(.headline).padding(.horizontal).padding(.bottom, 8)
         }
         .foregroundStyle(.white).buttonStyle(.plain).background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark).disabled(processing).overlay { if processing { ProgressView().tint(.white) } }
-        .confirmationDialog("删除当前照片？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) {
+        .confirmationDialog(L10n.ui("删除当前照片？"), isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button(L10n.ui("删除"), role: .destructive) {
                 guard photos.indices.contains(index) else { return }
                 photos.remove(at: index)
                 index = min(index, max(0, photos.count - 1))
@@ -443,18 +443,18 @@ struct HikingWaypointComposer: View {
                 }
             }
         }
-        .confirmationDialog("放弃这组照片及标注？", isPresented: $confirmLeaving, titleVisibility: .visible) {
-            Button("放弃照片", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
+        .confirmationDialog(L10n.ui("放弃这组照片及标注？"), isPresented: $confirmLeaving, titleVisibility: .visible) {
+            Button(L10n.ui("放弃照片"), role: .destructive) { dismiss() }
+            Button(L10n.ui("继续编辑"), role: .cancel) {}
         }
         .sheet(isPresented: $editingCaption) {
             NavigationStack {
                 Form {
-                    if anchor != nil || mode == .conditions { TextField("标记名称", text: $placeName) }
-                    TextField("补充说明", text: $note, axis: .vertical).lineLimit(2...5)
+                    if anchor != nil || mode == .conditions { TextField(L10n.ui("标记名称"), text: $placeName) }
+                    TextField(L10n.ui("补充说明"), text: $note, axis: .vertical).lineLimit(2...5)
                         .accessibilityIdentifier("waypoint.photoNote")
-                }.navigationTitle("添加说明").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("完成") { editingCaption = false } }
+                }.navigationTitle(L10n.ui("添加说明")).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button(L10n.ui("完成")) { editingCaption = false } }
             }.presentationDetents([.medium, .large])
         }
     }
@@ -480,8 +480,8 @@ struct HikingWaypointComposer: View {
                         throw HikingWaypointFix.Unavailable.missing
                     }
                     let items = Self.options.filter { selected.contains($0.0) }
-                    let labels = items.map(\.0).joined(separator: "、")
-                    let title = trimmedName.isEmpty ? (labels.isEmpty ? "地点照片" : labels) : trimmedName
+                    let labels = items.map { L10n.ui($0.0) }.joined(separator: L10n.usesChinese ? "、" : ", ")
+                    let title = trimmedName.isEmpty ? (labels.isEmpty ? L10n.ui("地点照片") : labels) : trimmedName
                     let details = [trimmedName.isEmpty ? "" : labels, caption].filter { !$0.isEmpty }.joined(separator: "\n")
                     var attachments = [HikingWaypointAttachment]()
                     for shot in photos {

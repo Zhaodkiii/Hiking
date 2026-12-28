@@ -64,7 +64,7 @@ private extension DefaultCustomCameraScreen.BottomBar {
         .disabled(!parent.isCameraControlsEnabled)
         .opacity(parent.isCameraControlsEnabled ? 1 : 0.5)
         .transition(.scale)
-        .accessibilityLabel("从相册选择")
+        .accessibilityLabel(L10n.ui("从相册选择"))
     }}
     @ViewBuilder func createCaptureButton() -> some View { if isCaptureButtonVisible {
         DefaultCustomCameraScreen.CaptureButton(

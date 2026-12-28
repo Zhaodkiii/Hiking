@@ -26,8 +26,8 @@ struct RecordingRouteGuidance: View {
                 if session.recordingRouteOffCourse(at: now), case .offRoute(let meters) = session.deviationStatus {
                     HStack(spacing: 7) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                        Text("偏离参考线约 \(meters) 米").font(.subheadline.bold())
-                        Text("查看线路").font(.caption.bold()).fixedSize()
+                        Text(L10n.ui("偏离参考线约 {1} 米", "\(meters)")).font(.subheadline.bold())
+                        Text(L10n.ui("查看线路")).font(.caption.bold()).fixedSize()
                             .padding(.horizontal, 9).padding(.vertical, 6)
                             .background(.background, in: .capsule)
                     }
@@ -46,7 +46,7 @@ struct RecordingRouteGuidance: View {
                         let progress = session.recordingRouteProgress(at: now)
                         VStack(alignment: .leading, spacing: 4) {
                             if let marker = progress?.marker, let distance = progress?.markerDistance {
-                                Text("前方 " + RecordingRouteDistance.text(distance) + " · " + marker.name)
+                                Text(L10n.ui("前方 ") + RecordingRouteDistance.text(distance) + " · " + marker.name)
                                     .font(.headline).lineLimit(1)
                             } else {
                                 Text(session.recordingRouteName).font(.headline).lineLimit(1)
@@ -63,22 +63,22 @@ struct RecordingRouteGuidance: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityHint(session.recordingRouteOffCourse(at: now) ? "查看线路" : "管理跟线")
+            .accessibilityHint(session.recordingRouteOffCourse(at: now) ? L10n.ui("查看线路") : L10n.ui("管理跟线"))
             .accessibilityIdentifier("recording.guidance")
         }
     }
 
     private func subtitle(at now: Date) -> String {
-        guard session.reliableRecordingFix(at: now) != nil else { return "等待准确定位" }
+        guard session.reliableRecordingFix(at: now) != nil else { return L10n.ui("等待准确定位") }
         switch session.deviationStatus {
         case .approaching(let meters):
-            return "尚未到达线路 · 距线路约 " + RecordingRouteDistance.text(Double(meters))
-        case .weakSignal: return "定位精度不足，暂停偏航判断"
-        case .waiting: return "等待可靠定位"
+            return L10n.ui("尚未到达线路 · 距线路约 ") + RecordingRouteDistance.text(Double(meters))
+        case .weakSignal: return L10n.ui("定位精度不足，暂停偏航判断")
+        case .waiting: return L10n.ui("等待可靠定位")
         default: break
         }
-        guard let progress = session.recordingRouteProgress(at: now) else { return "暂无法判断所在路段" }
-        let prefix = progress.segmented ? "本段剩余" : "剩余"
-        return (session.referenceReversed ? "反向 · " : "") + prefix + " " + RecordingRouteDistance.text(progress.remaining)
+        guard let progress = session.recordingRouteProgress(at: now) else { return L10n.ui("暂无法判断所在路段") }
+        let prefix = progress.segmented ? L10n.ui("本段剩余") : L10n.ui("剩余")
+        return (session.referenceReversed ? L10n.ui("反向 · ") : "") + prefix + " " + RecordingRouteDistance.text(progress.remaining)
     }
 }

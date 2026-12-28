@@ -58,9 +58,9 @@ struct UnifiedFilePreview: View {
             if items.indices.contains(index), items[index]?.isThumbnail == true {
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
                 layout {
-                    Text(upgrading ? "缩略图 · 正在加载大图" : "当前为缩略图")
+                    Text(upgrading ? L10n.ui("缩略图 · 正在加载大图") : L10n.ui("当前为缩略图"))
                     if !upgrading {
-                        Button("重新加载大图", action: upgrade)
+                        Button(L10n.ui("重新加载大图"), action: upgrade)
                             .frame(minHeight: 44)
                     }
                 }.font(.subheadline).padding(.horizontal, 10)
@@ -116,16 +116,16 @@ struct UnifiedFilePreview: View {
                     QuickLookPreviewBridge(inputs: items, startIndex: index, onSelect: select, onDismiss: close)
                 }
                 if items.isEmpty {
-                    ContentUnavailableView("没有可预览的文件", systemImage: "doc")
+                    ContentUnavailableView(L10n.ui("没有可预览的文件"), systemImage: "doc")
                 } else if items[index] == nil {
                     Color(uiColor: .systemBackground).allowsHitTesting(false)
                     PreviewImageLoading(page: index, load: placeholder, failed: failedIndex == index) { retry += 1 }
                     if !items.contains(where: { $0 != nil }), items.count > 1 {
                         HStack {
-                            Button("上一张", systemImage: "chevron.left") { select(index - 1) }
+                            Button(L10n.ui("上一张"), systemImage: "chevron.left") { select(index - 1) }
                                 .disabled(index == 0)
                             Spacer()
-                            Button("下一张", systemImage: "chevron.right") { select(index + 1) }
+                            Button(L10n.ui("下一张"), systemImage: "chevron.right") { select(index + 1) }
                                 .disabled(index + 1 == items.count)
                         }
                         .labelStyle(.iconOnly).buttonStyle(.bordered).padding()
@@ -134,7 +134,7 @@ struct UnifiedFilePreview: View {
             }
             .navigationTitle(items.count > 1 ? "\(index + 1) / \(items.count)" : items.first.flatMap { $0?.resolvedDisplayName } ?? "")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成", action: close) } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("完成"), action: close) } }
         }
     }
 
@@ -162,19 +162,19 @@ struct PreviewImageLoading: View {
             if let image = prepared ?? (source == page ? frame : nil) {
                 Image(uiImage: image).resizable().scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("当前为缩略图").allowsHitTesting(false)
+                    .accessibilityLabel(L10n.ui("当前为缩略图")).allowsHitTesting(false)
             } else if showsPlaceholder {
                 Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)
             }
             if failed {
-                Button("加载失败，重试", systemImage: "arrow.clockwise", action: retry)
+                Button(L10n.ui("加载失败，重试"), systemImage: "arrow.clockwise", action: retry)
                     .buttonStyle(.borderedProminent).padding(.bottom, 12)
             } else if loading && selected {
                 ProgressView().controlSize(.small).padding(9)
                     .background(.regularMaterial, in: Circle()).padding(.bottom, 10)
-                    .allowsHitTesting(false).accessibilityLabel("正在加载大图")
+                    .allowsHitTesting(false).accessibilityLabel(L10n.ui("正在加载大图"))
             }
         }
         .task(id: page) {

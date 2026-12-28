@@ -39,25 +39,25 @@ struct HikingHomeItinerary: Identifiable {
         let slot: (status: String, action: Action, title: String, symbol: String, priority: Int)
         let meetup = plan.meetAt ?? plan.startsAt
         if plan.lifecycle == "cancelled" && plan.homeAttention == "plan_cancelled" {
-            slot = ("行程已取消", .detail, "查看变更", "calendar.badge.minus", 0)
+            slot = (L10n.ui("行程已取消"), .detail, L10n.ui("查看变更"), "calendar.badge.minus", 0)
         } else if plan.homeAttention == "route_unavailable" {
-            slot = ("参考线路有变化", .detail, "查看变更", "exclamationmark.triangle", 0)
+            slot = (L10n.ui("参考线路有变化"), .detail, L10n.ui("查看变更"), "exclamationmark.triangle", 0)
         } else if plan.applicationStatus == "reconfirm", (plan.actionDueAt ?? .distantFuture) > now {
-            slot = ("行程待重新确认", .detail, "查看变更", "calendar.badge.exclamationmark", 0)
+            slot = (L10n.ui("行程待重新确认"), .detail, L10n.ui("查看变更"), "calendar.badge.exclamationmark", 0)
         } else if plan.lifecycle == "draft" {
-            slot = ("计划草稿", .edit, "继续编辑", "square.and.pencil", 3)
+            slot = (L10n.ui("计划草稿"), .edit, L10n.ui("继续编辑"), "square.and.pencil", 3)
         } else if plan.applicationStatus == "pending", (meetup ?? .distantPast) > now {
-            slot = (isCached ? "报名状态待更新" : "报名待审核", .detail, "查看报名", "hourglass", 2)
+            slot = (isCached ? L10n.ui("报名状态待更新") : L10n.ui("报名待审核"), .detail, L10n.ui("查看报名"), "hourglass", 2)
         } else if ["scheduled", "confirmed"].contains(plan.lifecycle),
                   plan.role == "organizer" || plan.applicationStatus == "accepted",
                   (plan.endsEta ?? plan.startsAt ?? .distantFuture) > now {
             let near = meetup.map { $0 > now && $0.timeIntervalSince(now) <= 86_400 } ?? false
             if plan.lifecycle == "scheduled", plan.visibility != "private" {
-                slot = (isCached ? "成行状态待更新" : "等待成行", .detail, "查看计划", "clock", near ? 1 : 2)
+                slot = (isCached ? L10n.ui("成行状态待更新") : L10n.ui("等待成行"), .detail, L10n.ui("查看计划"), "clock", near ? 1 : 2)
             } else if plan.allowedActions.contains("briefing") {
-                slot = (near && !isCached ? "即将集合" : "我的行程", .briefing, "查看行前卡", "checklist", near ? 1 : 2)
+                slot = (near && !isCached ? L10n.ui("即将集合") : L10n.ui("我的行程"), .briefing, L10n.ui("查看行前卡"), "checklist", near ? 1 : 2)
             } else {
-                slot = ("我的行程", .detail, "查看计划", "calendar", 2)
+                slot = (L10n.ui("我的行程"), .detail, L10n.ui("查看计划"), "calendar", 2)
             }
         } else {
             return nil
@@ -78,9 +78,9 @@ struct HikingHomeItinerary: Identifiable {
         let fields = draft.fields
         let title = fields.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let context = [fields.destinationName, fields.routeTitle].compactMap { $0 }.filter { !$0.isEmpty }
-        return [Self(id: draft.clientUUID.uuidString.lowercased(), plan: nil, title: title.isEmpty ? "未命名计划" : title,
+        return [Self(id: draft.clientUUID.uuidString.lowercased(), plan: nil, title: title.isEmpty ? L10n.ui("未命名计划") : title,
                      subtitle: context.joined(separator: " · "), date: fields.meetAt ?? fields.startsAt,
-                     timeZone: fields.timeZone, action: .localDraft, status: "本机计划草稿", actionTitle: "继续编辑",
+                     timeZone: fields.timeZone, action: .localDraft, status: L10n.ui("本机计划草稿"), actionTitle: L10n.ui("继续编辑"),
                      symbol: "square.and.pencil", priority: 3)]
     }
 }

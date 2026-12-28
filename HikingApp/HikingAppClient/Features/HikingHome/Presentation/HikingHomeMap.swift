@@ -7,7 +7,6 @@ struct HikingHomeMapLocation {
 }
 
 struct HikingHomeMap: View {
-    @Namespace private var recordingZoom
     var search: HomeSearchSession? = nil
     let preview: HomeBrowsePreview?
     var photoPin: HomePhotoPin? = nil
@@ -86,12 +85,12 @@ struct HikingHomeMap: View {
                     if !search.term.isEmpty {
                         HStack {
                             if let visibleArea = search.pendingArea {
-                                Button("搜索此区域", systemImage: "magnifyingglass") {
+                                Button(L10n.ui("搜索此区域"), systemImage: "magnifyingglass") {
                                     if let rect = visibleArea(controlsInset) { search.setArea(rect) }
                                 }
                             }
                             if search.area != nil {
-                                Button("清除范围", systemImage: "xmark.circle") { search.setArea(nil) }
+                                Button(L10n.ui("清除范围"), systemImage: "xmark.circle") { search.setArea(nil) }
                             }
                         }
                         .buttonStyle(.glass).controlSize(.regular).padding(.top, 10)
@@ -106,7 +105,7 @@ struct HikingHomeMap: View {
                 } else if selection == nil && search == nil {
                     HStack {
                         Spacer()
-                        Button("定位到我", systemImage: "location") { launch.interrupt(); locating = true }
+                        Button(L10n.ui("定位到我"), systemImage: "location") { launch.interrupt(); locating = true }
                             .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
                             .disabled(locating)
                     }.padding(.trailing, 16).padding(.bottom, controlsInset + 12)
@@ -125,17 +124,17 @@ struct HikingHomeMap: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: choices.isEmpty)
             .onChange(of: search?.frameID) { choices = [] }
             .onChange(of: layer) { choices = [] }
-            .alert("暂时无法定位", isPresented: $locationFailed) {
+            .alert(L10n.ui("暂时无法定位"), isPresented: $locationFailed) {
                 if CLLocationManager().authorizationStatus == .denied {
-                    Button("打开设置") {
+                    Button(L10n.ui("打开设置")) {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
                 } else {
-                    Button("重试") { locating = true }
+                    Button(L10n.ui("重试")) { locating = true }
                 }
-                Button("继续浏览", role: .cancel) {}
+                Button(L10n.ui("继续浏览"), role: .cancel) {}
             } message: {
-                Text("请检查定位权限和信号。你也可以手动选择地区。")
+                Text(L10n.ui("请检查定位权限和信号。你也可以手动选择地区。"))
             }
             .task(id: locating) {
                 guard locating else { return }
@@ -254,18 +253,18 @@ struct HikingHomeMap: View {
 
     private var exploreHeader: some View {
         HStack {
-            Button("账户", systemImage: "person.crop.circle", action: account)
+            Button(L10n.ui("账户"), systemImage: "person.crop.circle", action: account)
                 .accessibilityIdentifier("hiking.home.account")
             Spacer()
             Menu {
-                Picker("显示内容", selection: $layer) {
-                    ForEach(HomeLayer.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker(L10n.ui("显示内容"), selection: $layer) {
+                    ForEach(HomeLayer.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
                 }
-                Picker("底图", selection: $satellite) {
-                    Text("标准地图").tag(false)
-                    Text("卫星地图").tag(true)
+                Picker(L10n.ui("底图"), selection: $satellite) {
+                    Text(L10n.ui("标准地图")).tag(false)
+                    Text(L10n.ui("卫星地图")).tag(true)
                 }
-                Button("显示全部标记", systemImage: "viewfinder") {
+                Button(L10n.ui("显示全部标记"), systemImage: "viewfinder") {
                     launch.interrupt()
                     launch.city = nil
                     UserDefaults.standard.removeObject(forKey: HomeMapLaunch.historyKey)
@@ -274,7 +273,7 @@ struct HikingHomeMap: View {
                     target = nil
                     reset += 1
                 }
-            } label: { Label("图层", systemImage: "square.2.layers.3d") }
+            } label: { Label(L10n.ui("图层"), systemImage: "square.2.layers.3d") }
         }
         .labelStyle(.iconOnly).font(.title3).buttonStyle(.glass).controlSize(.large)
         .buttonBorderShape(.circle).padding(.horizontal, 16).padding(.top, 8)
@@ -282,33 +281,33 @@ struct HikingHomeMap: View {
 
     private func header(_ place: HikingDestination) -> some View {
         HStack {
-            Button("退出现场", systemImage: "xmark") {
+            Button(L10n.ui("退出现场"), systemImage: "xmark") {
                 if live.hasUnsentPhoto { live.confirmingExit = true } else { exit() }
             }.accessibilityIdentifier("home.exitLive")
             Spacer()
             Button { placeDetail = true } label: {
                 VStack(spacing: 0) {
                     Text(place.name).font(.headline)
-                    if live.sharing.request != nil { Text("正在共享位置").font(.caption) }
+                    if live.sharing.request != nil { Text(L10n.ui("正在共享位置")).font(.caption) }
                     else if live.room != nil && showPeople && !runtime.offline {
-                        Text(live.people.isEmpty ? "暂无位置共享" : "\(live.people.count) 人共享位置").font(.caption)
-                    } else { Text("地点详情").font(.caption) }
+                        Text(live.people.isEmpty ? L10n.ui("暂无位置共享") : L10n.ui("{1} 人共享位置", "\(live.people.count)")).font(.caption)
+                    } else { Text(L10n.ui("地点详情")).font(.caption) }
                 }.lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
                     .glassEffect(.regular.interactive())
             }.buttonStyle(.plain).accessibilityIdentifier("home.livePlace")
             Spacer()
             Menu {
-                Button("地点详情", systemImage: "mountain.2") { placeDetail = true }
+                Button(L10n.ui("地点详情"), systemImage: "mountain.2") { placeDetail = true }
                 if live.sharing.request != nil {
-                    Button("停止共享位置", systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
+                    Button(L10n.ui("停止共享位置"), systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
                 } else if live.room?.capabilities.contains("avatar") == true {
-                    Button("共享我的位置", systemImage: "location") { shareMinutes = 0; sharingSheet = true }
+                    Button(L10n.ui("共享我的位置"), systemImage: "location") { shareMinutes = 0; sharingSheet = true }
                 }
                 if live.room != nil {
-                    Toggle("显示现场头像", isOn: $showPeople)
-                    Toggle("显示弹幕", isOn: $live.commentsEnabled)
+                    Toggle(L10n.ui("显示现场头像"), isOn: $showPeople)
+                    Toggle(L10n.ui("显示弹幕"), isOn: $live.commentsEnabled)
                 }
-            } label: { Label("更多", systemImage: live.sharing.request == nil ? "ellipsis" : "location.fill") }
+            } label: { Label(L10n.ui("更多"), systemImage: live.sharing.request == nil ? "ellipsis" : "location.fill") }
         }
         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).buttonBorderShape(.circle)
         .padding(.horizontal, 14).padding(.top, 6)
@@ -318,13 +317,13 @@ struct HikingHomeMap: View {
         VStack(spacing: 8) {
             if !live.composing && avatars.selection.isEmpty {
                 let route = routesVisibility.visible ? items.first { $0.versionId == selectedID } : nil
-                LiveMapRecordingButton(route: route, zoom: recordingZoom)
+                LiveMapRecordingButton(route: route)
                     .id(route?.versionId)
                     .padding(.bottom, 8)
             }
             if routesVisibility.visible && !live.composing {
                 if failed {
-                    Button("线路未全部加载，轻点重试") { retry += 1 }.buttonStyle(.glass)
+                    Button(L10n.ui("线路未全部加载，轻点重试")) { retry += 1 }.buttonStyle(.glass)
                 }
                 if loaded == nil && items.isEmpty && !failed && place.publishedRouteCount > 0 {
                     ProgressView().padding().glassEffect()
@@ -348,7 +347,7 @@ struct HikingHomeMap: View {
     @ViewBuilder private var chatBar: some View {
         if let room = live.room {
             if !runtime.connected || live.connectionDelayed {
-                Button("连接中断 · 重试", systemImage: "wifi.exclamationmark") {
+                Button(L10n.ui("连接中断 · 重试"), systemImage: "wifi.exclamationmark") {
                     runtime.reconnectIfNeeded()
                     reconnect += 1
                 }.font(.caption.bold()).buttonStyle(.glass)
@@ -360,35 +359,35 @@ struct HikingHomeMap: View {
                              mention: $live.mention, mapControls: controls) { live.composing = false }
             } else {
                 HStack {
-                    Text(runtime.offline ? "连接后可发送消息" : room.chatRestriction)
+                    Text(runtime.offline ? L10n.ui("连接后可发送消息") : room.chatRestriction)
                         .frame(maxWidth: .infinity, minHeight: 44).glassEffect()
                     controls
                 }.padding(.horizontal)
             }
         } else if runtime.destinationAPI.accountID == nil {
-            Button("登录后参与现场聊天", action: planning.signIn).buttonStyle(.glass).controlSize(.large)
+            Button(L10n.ui("登录后参与现场聊天"), action: planning.signIn).buttonStyle(.glass).controlSize(.large)
         } else if let connection {
             Button(connection) { reconnect += 1 }.buttonStyle(.glass).controlSize(.large)
         } else {
-            ProgressView("连接现场…").controlSize(.small).padding(8).glassEffect()
+            ProgressView(L10n.ui("连接现场…")).controlSize(.small).padding(8).glassEffect()
         }
     }
 
     private var sharingOptions: some View {
         NavigationStack {
             Form {
-                Picker("共享时间", selection: $shareMinutes) {
-                    Text("不共享").tag(0)
-                    ForEach([15,30,60], id: \.self) { Text("共享精确位置 · \($0) 分钟").tag($0) }
+                Picker(L10n.ui("共享时间"), selection: $shareMinutes) {
+                    Text(L10n.ui("不共享")).tag(0)
+                    ForEach([15,30,60], id: \.self) { Text(L10n.ui("共享精确位置 · {1} 分钟", "\($0)")).tag($0) }
                 }.pickerStyle(.inline)
-                Text("仅在地点范围内共享精确位置，场外成员也可见。查看详情时继续共享，退出现场或进入后台会停止共享。")
+                Text(L10n.ui("仅在地点范围内共享精确位置，场外成员也可见。查看详情时继续共享，退出现场或进入后台会停止共享。"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            .navigationTitle("共享我的位置").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.ui("共享我的位置")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { sharingSheet = false } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { sharingSheet = false } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
+                    Button(L10n.ui("完成")) {
                         sharingSheet = false
                         guard shareMinutes > 0, let room = live.room else { return }
                         live.sharing.start()
@@ -432,7 +431,7 @@ struct HomeMapChoiceMenu: View {
                     .glassEffect(.regular, in: .rect(cornerRadius: 32))
                     .padding(.vertical, 12)
                     .accessibilityElement(children: .contain)
-                    .accessibilityLabel("选择地点或线路")
+                    .accessibilityLabel(L10n.ui("选择地点或线路"))
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape, dismiss)
                 }

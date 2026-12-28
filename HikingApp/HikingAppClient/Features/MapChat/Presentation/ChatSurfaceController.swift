@@ -302,7 +302,7 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
             }
         }
         var empty = UIContentUnavailableConfiguration.empty()
-        empty.text = "暂无消息"
+        empty.text = L10n.ui("暂无消息")
         empty.image = UIImage(systemName: "bubble.left.and.bubble.right")
         list.backgroundView = next.messages.isEmpty ? UIContentUnavailableView(configuration: empty) : nil
         applying = false
@@ -392,7 +392,7 @@ final class ChatSurfaceController: UIViewController, UICollectionViewDelegate {
         if tail.atBottom { unseen = ChatUnreadPosition() }
         back.isHidden = !tail.showsReturn
         if !back.isHidden {
-            let title = unseen.count > 0 ? "有 \(unseen.count) 条新消息" : "回到底部"
+            let title = unseen.count > 0 ? L10n.ui("有 {1} 条新消息", "\(unseen.count)") : L10n.ui("回到底部")
             if lastBackTitle != title {
                 back.configuration?.title = title
                 lastBackTitle = title

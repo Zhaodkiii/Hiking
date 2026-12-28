@@ -3,10 +3,10 @@ import SwiftUI
 struct HikingPlanRegions {
     // Available immediately for cached places and older servers that return raw codes.
     private var names = [
-        "CN-HN-CS": "湖南 · 长沙", "CN-BJ-BJ": "北京", "CN-TJ-TJ": "天津",
-        "CN-AH-HF": "安徽 · 合肥", "CN-AH-TC": "安徽 · 天长", "CN-FJ-FZ": "福建 · 福州",
-        "CN-JX-PX": "江西 · 萍乡", "3603": "江西 · 萍乡", "CN-SD-QD": "山东 · 青岛",
-        "CN-JX": "江西", "CN-YN-DQ": "云南 · 迪庆 · 德钦"
+        "CN-HN-CS": L10n.ui("湖南 · 长沙"), "CN-BJ-BJ": L10n.ui("北京"), "CN-TJ-TJ": L10n.ui("天津"),
+        "CN-AH-HF": L10n.ui("安徽 · 合肥"), "CN-AH-TC": L10n.ui("安徽 · 天长"), "CN-FJ-FZ": L10n.ui("福建 · 福州"),
+        "CN-JX-PX": L10n.ui("江西 · 萍乡"), "3603": L10n.ui("江西 · 萍乡"), "CN-SD-QD": L10n.ui("山东 · 青岛"),
+        "CN-JX": L10n.ui("江西"), "CN-YN-DQ": L10n.ui("云南 · 迪庆 · 德钦")
     ]
 
     func label(_ code: String) -> String? {
@@ -24,9 +24,9 @@ struct HikingPlanRegions {
         var cursor: String?
         repeat {
             guard !Task.isCancelled, let page = try? await api.regions(cursor: cursor) else { break }
-            for item in page.items where isChinese(item.name) {
+            for item in page.items where !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let key = item.regionCode.uppercased()
-                if result.names[key] == nil { result.names[key] = item.name }
+                if result.names[key] == nil || isChinese(item.name) == L10n.usesChinese { result.names[key] = item.name }
             }
             if page.nextCursor == cursor { break }
             cursor = page.nextCursor
@@ -82,7 +82,7 @@ struct HikingPlanPlaceCard: View {
         HStack(spacing: 12) {
             thumbnail.frame(width: 72, height: 52).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(name ?? "选择目的地").font(.headline)
+                Text(name ?? L10n.ui("选择目的地")).font(.headline)
                     .foregroundStyle(HikingHomeColor.ink)
                 if let region {
                     Text(region).font(.subheadline).foregroundStyle(HikingHomeColor.muted)
@@ -99,7 +99,7 @@ struct HikingPlanPlaceCard: View {
             case .editor:
                 if name != nil {
                     HStack(spacing: 5) {
-                        Text("更换")
+                        Text(L10n.ui("更换"))
                         Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
                     }
                     .font(.subheadline.weight(.medium))
@@ -154,14 +154,14 @@ struct HikingPlanDestinationPicker: View {
                     .listRowSeparator(.hidden)
                     .accessibilityAddTraits(destination.id == selectedID ? .isSelected : [])
                 }
-                if loading { ProgressView("正在查找目的地…") }
+                if loading { ProgressView(L10n.ui("正在查找目的地…")) }
                 else if let error {
                     Text(error).foregroundStyle(.secondary)
-                    Button("重试") { Task { await load() } }
+                    Button(L10n.ui("重试")) { Task { await load() } }
                 } else if destinations.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else if let cursor {
-                    Button("加载更多") { Task { await load(cursor: cursor) } }
+                    Button(L10n.ui("加载更多")) { Task { await load(cursor: cursor) } }
                 }
             }
             .listStyle(.plain)
@@ -171,10 +171,10 @@ struct HikingPlanDestinationPicker: View {
             .scrollContentBackground(.hidden)
             .background(HikingHomeColor.paper)
             .tint(HikingHomeColor.ink)
-            .navigationTitle("选择目的地")
+            .navigationTitle(L10n.ui("选择目的地"))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "名称、别名或地区")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .searchable(text: $query, prompt: L10n.ui("名称、别名或地区"))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } } }
             .task(id: query) {
                 do {
                     if !query.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
@@ -224,23 +224,23 @@ struct HikingPlanRoutePicker: View {
                         routeLabel(route)
                     }
                 }
-                if loading { ProgressView("正在获取可选线路…") }
+                if loading { ProgressView(L10n.ui("正在获取可选线路…")) }
                 else if let error {
                     Text(error).foregroundStyle(.secondary)
-                    Button("重试") { Task { await load() } }
+                    Button(L10n.ui("重试")) { Task { await load() } }
                 } else if routes.isEmpty {
-                    ContentUnavailableView("暂无可选线路", systemImage: "map",
-                                           description: Text("可先保存草稿，或选择其他目的地。"))
+                    ContentUnavailableView(L10n.ui("暂无可选线路"), systemImage: "map",
+                                           description: Text(L10n.ui("可先保存草稿，或选择其他目的地。")))
                 } else if let cursor {
-                    Button("加载更多") { Task { await load(cursor: cursor) } }
+                    Button(L10n.ui("加载更多")) { Task { await load(cursor: cursor) } }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(HikingHomeColor.paper)
             .tint(HikingHomeColor.ink)
-            .navigationTitle("选择线路版本")
+            .navigationTitle(L10n.ui("选择线路版本"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } } }
             .task { await load() }
         }
     }
@@ -248,10 +248,10 @@ struct HikingPlanRoutePicker: View {
     private func routeLabel(_ route: HikingPublishedRoute) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(route.title).font(.headline)
-            Text("第 \(route.versionNo) 版 · \(route.difficultyTitle) · \(route.distanceM / 1_000, format: .number.precision(.fractionLength(1))) km")
+            Text(L10n.ui("第 {1} 版 · {2} · {3} km", "\(route.versionNo)", "\(route.difficultyTitle)", (route.distanceM / 1_000).formatted(.number.precision(.fractionLength(1)))))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if route.versionId == selectedVersionID { Label("已选线路", systemImage: "checkmark") }
+            if route.versionId == selectedVersionID { Label(L10n.ui("已选线路"), systemImage: "checkmark") }
         }
         .frame(minHeight: 44)
     }
@@ -261,21 +261,21 @@ struct HikingPlanRoutePicker: View {
             VStack(alignment: .leading, spacing: 20) {
                 if let geometry = route.geometry {
                     HikingDestinationMapPreview(geometry: nil, line: geometry)
-                        .accessibilityLabel("线路地图")
+                        .accessibilityLabel(L10n.ui("线路地图"))
                 }
                 routeLabel(route)
                 if let type = route.routeType {
-                    LabeledContent("线路形式", value: ["loop": "环线", "out_and_back": "往返", "point_to_point": "穿越"][type] ?? type)
+                    LabeledContent(L10n.ui("线路形式"), value: ["loop": L10n.ui("环线"), "out_and_back": L10n.ui("往返"), "point_to_point": L10n.ui("穿越")][type] ?? type)
                 }
                 if let ascent = route.ascentM {
-                    LabeledContent("累计爬升", value: "\(Int(ascent)) 米")
+                    LabeledContent(L10n.ui("累计爬升"), value: L10n.ui("{1} 米", "\(Int(ascent))"))
                 } else {
-                    LabeledContent("累计爬升", value: "暂无资料")
+                    LabeledContent(L10n.ui("累计爬升"), value: L10n.ui("暂无资料"))
                 }
                 if let minutes = route.estimatedDurationS.map({ $0 / 60 }) {
-                    LabeledContent("预计用时", value: "\(minutes) 分钟")
+                    LabeledContent(L10n.ui("预计用时"), value: L10n.ui("{1} 分钟", "\(minutes)"))
                 } else {
-                    LabeledContent("预计用时", value: "暂无资料")
+                    LabeledContent(L10n.ui("预计用时"), value: L10n.ui("暂无资料"))
                 }
                 if let description = route.description, !description.isEmpty {
                     Text(description).foregroundStyle(.secondary)
@@ -291,7 +291,7 @@ struct HikingPlanRoutePicker: View {
                 onSelect(route)
                 dismiss()
             } label: {
-                Text("选用第 \(route.versionNo) 版").frame(maxWidth: .infinity, minHeight: 44)
+                Text(L10n.ui("选用第 {1} 版", "\(route.versionNo)")).frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
             .tint(HikingHomeColor.pine)

@@ -30,7 +30,7 @@ struct HikingElevationChart: View {
                         context.stroke(path, with: .color(Color(red: 0.2, green: 0.49, blue: 0.21)), lineWidth: 2)
                     }
                     if samples.isEmpty {
-                        Text("暂无海拔数据").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.ui("暂无海拔数据")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if !compact, let minimum, let maximum {
@@ -55,8 +55,8 @@ struct HikingElevationChart: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("海拔剖面")
-        .accessibilityValue(minimum.flatMap { low in maximum.map { high in "\(Int(low.rounded())) 至 \(Int(high.rounded())) 米" } } ?? "暂无海拔数据")
+        .accessibilityLabel(L10n.ui("海拔剖面"))
+        .accessibilityValue(minimum.flatMap { low in maximum.map { high in L10n.ui("{1} 至 {2} 米", "\(Int(low.rounded()))", "\(Int(high.rounded()))") } } ?? L10n.ui("暂无海拔数据"))
     }
 }
 

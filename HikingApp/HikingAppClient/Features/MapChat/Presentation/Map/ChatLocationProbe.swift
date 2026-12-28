@@ -6,10 +6,10 @@ enum ChatMapError: LocalizedError {
     case location, outside, unavailable, changed
     var errorDescription: String? {
         switch self {
-        case .location: "定位不可用或精度不足，请检查定位权限和信号。"
-        case .outside: "只有确认在地点范围内才能共享位置。"
-        case .unavailable: "地点边界尚未核实，暂时无法共享。"
-        case .changed: "共享资格已变化，请重新进入会话。"
+        case .location: L10n.ui("定位不可用或精度不足，请检查定位权限和信号。")
+        case .outside: L10n.ui("只有确认在地点范围内才能共享位置。")
+        case .unavailable: L10n.ui("地点边界尚未核实，暂时无法共享。")
+        case .changed: L10n.ui("共享资格已变化，请重新进入会话。")
         }
     }
 }

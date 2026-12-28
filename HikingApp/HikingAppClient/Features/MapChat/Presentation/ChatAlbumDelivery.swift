@@ -7,7 +7,7 @@ extension ChatAlbumController {
     func openCamera() {
         guard !stopped, presentedViewController == nil else { return }
         let remaining = session.limit - session.selected.count
-        guard remaining > 0 else { albumAlert("已达到本次选择上限"); return }
+        guard remaining > 0 else { albumAlert(L10n.ui("已达到本次选择上限")); return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined:
             Task { [weak self] in
@@ -15,13 +15,13 @@ extension ChatAlbumController {
                 self?.openCamera()
             }
             return
-        case .restricted: albumAlert("此设备限制了相机访问"); return
+        case .restricted: albumAlert(L10n.ui("此设备限制了相机访问")); return
         case .authorized: break
         default:
-            albumAlert("未获相机访问权限", action: "前往设置") { [weak self] in self?.settings() }
+            albumAlert(L10n.ui("未获相机访问权限"), action: L10n.ui("前往设置")) { [weak self] in self?.settings() }
             return
         }
-        guard AVCaptureDevice.default(for: .video) != nil else { albumAlert("当前设备没有可用相机"); return }
+        guard AVCaptureDevice.default(for: .video) != nil else { albumAlert(L10n.ui("当前设备没有可用相机")); return }
         camera.setActive(false)
         // Weakly track photos while the camera owns them. Removing a photo
         // from the in-camera rail releases its reservation for the next append.
@@ -104,7 +104,7 @@ extension ChatAlbumController {
     func commit() {
         guard !stopped, !handedOff, export == nil, !session.selected.isEmpty else { return }
         revalidate()
-        guard session.selected.count <= config.limit else { albumAlert("会话图片权限已改变，请重新选择"); return }
+        guard session.selected.count <= config.limit else { albumAlert(L10n.ui("会话图片权限已改变，请重新选择")); return }
         guard !session.selected.contains(where: \.unavailable) else { albumAlert(ChatAlbumFailure.permission.localizedDescription); return }
         if !appending, let handoff = config.handoff {
             handoff(self)
@@ -117,7 +117,7 @@ extension ChatAlbumController {
         title.font = .preferredFont(forTextStyle: .headline)
         title.textAlignment = .center
         let progress = UIProgressView(progressViewStyle: .default)
-        let cancel = UIButton.albumButton("取消") { [weak self] in self?.export?.cancel() }
+        let cancel = UIButton.albumButton(L10n.ui("取消")) { [weak self] in self?.export?.cancel() }
         let box = UIStackView(arrangedSubviews: [title, progress, cancel])
         box.axis = .vertical
         box.spacing = 20
@@ -142,7 +142,7 @@ extension ChatAlbumController {
                 for i in items.indices {
                     index = i
                     try Task.checkCancellation()
-                    title.text = "正在准备照片  \(i + 1) / \(items.count)"
+                    title.text = L10n.ui("正在准备照片  {1} / {2}", "\(i + 1)", "\(items.count)")
                     progress.progress = 0
                     let image = try await ChatAlbumMedia.image(items[i], edge: appending ? 6000 : session.original ? nil : 2048) { value in
                         progress.progress = Float(value)
@@ -157,19 +157,19 @@ extension ChatAlbumController {
                 cancel.isHidden = true
                 if let returningToCamera { returningToCamera(items) }
                 else {
-                    title.text = "正在保存待发照片"
+                    title.text = L10n.ui("正在保存待发照片")
                     try await config.onSend(payload, session.caption, session.original, session.grouped, items.map { $0.asset == nil ? "camera" : "album" })
                     discardSelectionSnapshot()
                 }
             } catch is CancellationError {
                 return
             } catch ChatAlbumFailure.animated {
-                albumAlert(ChatAlbumFailure.animated.localizedDescription, action: "使用静态画面") { [weak self] in
+                albumAlert(ChatAlbumFailure.animated.localizedDescription, action: L10n.ui("使用静态画面")) { [weak self] in
                     self?.session.selected[index].acceptsStill = true
                     self?.commit()
                 }
             } catch {
-                albumAlert(ChatAttachmentError.message(error), action: "重试") { [weak self] in self?.commit() }
+                albumAlert(ChatAttachmentError.message(error), action: L10n.ui("重试")) { [weak self] in self?.commit() }
             }
         }
     }
@@ -289,7 +289,7 @@ final class ChatAlbumPreparation {
         committing = false
         failure = nil
         animatedID = nil
-        label = "正在准备照片"
+        label = L10n.ui("正在准备照片")
         let background = UIApplication.shared.beginBackgroundTask(withName: "Prepare chat photos") { [weak self] in
             self?.cancel()
         }
@@ -313,7 +313,7 @@ final class ChatAlbumPreparation {
                     index = i
                     try Task.checkCancellation()
                     guard validate() else { throw ChatFailure.stale }
-                    label = "正在准备照片 \(i + 1)/\(count)"
+                    label = L10n.ui("正在准备照片 {1}/{2}", "\(i + 1)", "\(count)")
                     ChatPhotoTiming.mark("read_begin", picker.config.timingID, n: i)
                     let image = try await ChatAlbumMedia.image(item, edge: session.original ? nil : 2048) { [weak self] value in
                         guard let self, self.task != nil, !self.committing else { return }
@@ -336,7 +336,7 @@ final class ChatAlbumPreparation {
                 guard validate() else { throw ChatFailure.stale }
                 committing = true
                 if let client { runtime?.cancelPreparation[client] = nil }
-                label = "正在保存待发照片"
+                label = L10n.ui("正在保存待发照片")
                 try await submit(payload, session.caption, session.original, session.grouped,
                                  session.selected.map { $0.asset == nil ? "camera" : "album" })
                 // ChatStore.enqueue removes the sealed draft in the outbox transaction.
@@ -349,7 +349,7 @@ final class ChatAlbumPreparation {
                 if case ChatAlbumFailure.animated = error { animatedID = session.selected[index].id }
                 recovery = session
                 recoveryFiles = files
-                failure = error is CancellationError ? "已暂停发送，照片已保留" : ChatAttachmentError.message(error)
+                failure = error is CancellationError ? L10n.ui("已暂停发送，照片已保留") : ChatAttachmentError.message(error)
             }
         }
         return true
@@ -368,7 +368,7 @@ final class ChatAlbumPreparation {
         let animated = animatedID
         clear()
         if let animated {
-            picker.albumAlert(ChatAlbumFailure.animated.localizedDescription, action: "使用静态画面") { [weak picker] in
+            picker.albumAlert(ChatAlbumFailure.animated.localizedDescription, action: L10n.ui("使用静态画面")) { [weak picker] in
                 guard let picker, let index = picker.session.index(animated) else { return }
                 picker.session.selected[index].acceptsStill = true
                 picker.commit()

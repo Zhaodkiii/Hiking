@@ -14,8 +14,8 @@ struct ChatInboxToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Menu("筛选", systemImage: inbox.category == "all" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
-                Picker("会话类型", selection: $inbox.category) {
+            Menu(L10n.ui("筛选"), systemImage: inbox.category == "all" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
+                Picker(L10n.ui("会话类型"), selection: $inbox.category) {
                     ForEach(["all", "unread", "destination", "team", "direct"], id: \.self) { key in
                         Text(InboxStyle.categoryTitle(key)).tag(key).accessibilityIdentifier("messages.category.\(key)")
                     }
@@ -23,7 +23,7 @@ struct ChatInboxToolbar: ToolbarContent {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button("搜索", systemImage: "magnifyingglass") { inbox.search = ""; inbox.searching = true }
+            Button(L10n.ui("搜索"), systemImage: "magnifyingglass") { inbox.search = ""; inbox.searching = true }
         }
         ToolbarItem(placement: .topBarTrailing) { ChatInboxMenu() }
     }
@@ -35,21 +35,21 @@ struct ChatInboxMenu: View {
 
     var body: some View {
         Menu {
-            NavigationLink(value: ChatInboxDestination.contacts) { Label("联系人", systemImage: "person.2") }
-            NavigationLink(value: ChatInboxDestination.discovery) { Label("寻找地点聊天室", systemImage: "map") }
+            NavigationLink(value: ChatInboxDestination.contacts) { Label(L10n.ui("联系人"), systemImage: "person.2") }
+            NavigationLink(value: ChatInboxDestination.discovery) { Label(L10n.ui("寻找地点聊天室"), systemImage: "map") }
             NavigationLink(value: ChatInboxDestination.requests) {
-                Label(count == 0 ? "陌生人消息" : "陌生人消息（\(count)）", systemImage: "tray")
+                Label(count == 0 ? L10n.ui("陌生人消息") : L10n.ui("陌生人消息（{1}）", "\(count)"), systemImage: "tray")
             }
             Divider()
-            NavigationLink(value: ChatInboxDestination.center) { Label("通知中心", systemImage:"bell.badge") }
-            NavigationLink(value: ChatInboxDestination.notices) { Label("行程通知", systemImage: "bell") }
-            NavigationLink(value: ChatInboxDestination.outings) { Label("同行邀请", systemImage: "person.2.fill") }
+            NavigationLink(value: ChatInboxDestination.center) { Label(L10n.ui("通知中心"), systemImage:"bell.badge") }
+            NavigationLink(value: ChatInboxDestination.notices) { Label(L10n.ui("行程通知"), systemImage: "bell") }
+            NavigationLink(value: ChatInboxDestination.outings) { Label(L10n.ui("同行邀请"), systemImage: "person.2.fill") }
         } label: {
-            Label("消息菜单", systemImage: "plus").overlay(alignment: .topTrailing) {
+            Label(L10n.ui("消息菜单"), systemImage: "plus").overlay(alignment: .topTrailing) {
                 if count > 0 { Circle().fill(.red).frame(width: 8, height: 8).offset(x: 4, y: -4) }
             }
         }
-        .accessibilityValue(count > 0 ? "\(count) 条陌生人消息" : "")
+        .accessibilityValue(count > 0 ? L10n.ui("{1} 条陌生人消息", "\(count)") : "")
         .accessibilityIdentifier("messages.contacts")
     }
 }
@@ -66,18 +66,18 @@ struct HikingMessagesView: View {
             if let api = planning.api, let account = api.accountID {
                 if runtime.disabled {
                     List {
-                        NavigationLink("通知中心") { NoticeCenterView() }
-                        NavigationLink("同行邀请") { OutingInboxView(api: api) }
-                        NavigationLink("隐私与举报") { ChatPrivacySettings() }
-                        NavigationLink("行程通知") {
+                        NavigationLink(L10n.ui("通知中心")) { NoticeCenterView() }
+                        NavigationLink(L10n.ui("同行邀请")) { OutingInboxView(api: api) }
+                        NavigationLink(L10n.ui("隐私与举报")) { ChatPrivacySettings() }
+                        NavigationLink(L10n.ui("行程通知")) {
                             HikingPlanNoticesView(api: api, onStart: planning.start, onSignIn: signIn)
                         }
                         ContentUnavailableView {
-                            Label("聊天服务暂未开放", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+                            Label(L10n.ui("聊天服务暂未开放"), systemImage: "bubble.left.and.exclamationmark.bubble.right")
                         } description: {
-                            Text("已暂停自动连接，服务恢复后可手动重试。")
+                            Text(L10n.ui("已暂停自动连接，服务恢复后可手动重试。"))
                         } actions: {
-                            Button("重新连接") { Task { await runtime.retryService() } }
+                            Button(L10n.ui("重新连接")) { Task { await runtime.retryService() } }
                         }
                     }
                 } else {
@@ -86,12 +86,12 @@ struct HikingMessagesView: View {
                 }
             } else {
                 ContentUnavailableView {
-                    Label("登录后查看消息", systemImage: "bubble.left.and.bubble.right")
+                    Label(L10n.ui("登录后查看消息"), systemImage: "bubble.left.and.bubble.right")
                 } description: {
-                    Text("查看行程通知、同行申请和聊天消息。")
+                    Text(L10n.ui("查看行程通知、同行申请和聊天消息。"))
                 } actions: {
-                    Button("登录", action: signIn).buttonStyle(.borderedProminent)
-                    NavigationLink("寻找地点聊天室") { ChatRoomDiscovery() }
+                    Button(L10n.ui("登录"), action: signIn).buttonStyle(.borderedProminent)
+                    NavigationLink(L10n.ui("寻找地点聊天室")) { ChatRoomDiscovery() }
                 }
             }
         }
@@ -135,7 +135,7 @@ struct ChatInboxList: View {
                 if unread > 0 || latest != nil {
                     let stamp = latest?.date ?? service.verified ?? Date()
                     result.append(InboxEntry(id:"service:center",timestamp:stamp,service:
-                        ChatServiceItem(kind:"center",title:"通知中心",preview:latest?.summary ?? "查看服务通知",
+                        ChatServiceItem(kind:"center",title:L10n.ui("通知中心"),preview:latest?.summary ?? L10n.ui("查看服务通知"),
                                         latestAt:stamp.ISO8601Format(),unread:unread)))
                 }
             }
@@ -156,7 +156,7 @@ struct ChatInboxList: View {
         let entries = rows
         List {
             if !entries.isEmpty, let issue {
-                Button(issue + " · 重试") { Task { await refresh() } }
+                Button(issue + L10n.ui(" · 重试")) { Task { await refresh() } }
                     .disabled(refreshing)
             }
             ForEach(entries) { item in
@@ -169,7 +169,7 @@ struct ChatInboxList: View {
             if !entries.isEmpty && canPage {
                 if paging { ProgressView() }
                 else if !controls.searching || !controls.search.isEmpty {
-                    Button(controls.searching ? "继续搜索更多会话" : "加载更多会话") { Task { await next() } }
+                    Button(controls.searching ? L10n.ui("继续搜索更多会话") : L10n.ui("加载更多会话")) { Task { await next() } }
                         .task { if !controls.searching && failure == nil && controls.category == "all" { await next() } }
                 }
             }
@@ -188,18 +188,18 @@ struct ChatInboxList: View {
                     NoticeActionProblem(service:service,failure:failure)
                 }
                 if let service = NoticeHub.shared.current, service.failed && !runtime.offline {
-                    Button("部分通知暂不可用 · 重试") { Task { await service.refresh(force:true) } }
+                    Button(L10n.ui("部分通知暂不可用 · 重试")) { Task { await service.refresh(force:true) } }
                         .font(.footnote).frame(minHeight:44)
                 }
                 if runtime.offline && !validating && !entries.isEmpty {
-                    Label(controls.searching ? "仅搜索本机已加载会话" : "当前离线，仅显示本机已有消息", systemImage: "wifi.slash")
+                    Label(controls.searching ? L10n.ui("仅搜索本机已加载会话") : L10n.ui("当前离线，仅显示本机已有消息"), systemImage: "wifi.slash")
                         .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
                 }
                 if controls.category != "all" {
                     HStack {
                         Text(InboxStyle.categoryTitle(controls.category) + " · \(entries.count)").font(.subheadline.bold())
                         Spacer()
-                        Button("清除筛选", systemImage: "xmark.circle.fill") { controls.category = "all" }.labelStyle(.iconOnly)
+                        Button(L10n.ui("清除筛选"), systemImage: "xmark.circle.fill") { controls.category = "all" }.labelStyle(.iconOnly)
                     }.frame(minHeight: 44)
                 }
             }
@@ -218,45 +218,45 @@ struct ChatInboxList: View {
     private var issue: String? {
         if let failure { return failure }
         if runtime.offline { return nil }
-        if runtime.inboxNeedsRepair { return "部分会话尚未同步" }
+        if runtime.inboxNeedsRepair { return L10n.ui("部分会话尚未同步") }
         if runtime.services?.unavailable.isEmpty == false && controls.category == "all" && !controls.searching {
-            return "部分通知暂不可用"
+            return L10n.ui("部分通知暂不可用")
         }
         return nil
     }
 
     @ViewBuilder private var emptyState: some View {
         if controls.searching && controls.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView("搜索会话", systemImage: "magnifyingglass",
-                                   description: Text("按会话名、最近消息或草稿搜索"))
+            ContentUnavailableView(L10n.ui("搜索会话"), systemImage: "magnifyingglass",
+                                   description: Text(L10n.ui("按会话名、最近消息或草稿搜索")))
         } else if first || refreshing || paging || validating && !controls.searching && controls.category == "all" {
-            ProgressView(runtime.inboxNeedsRepair ? "正在核对会话…" : "正在加载消息…")
+            ProgressView(runtime.inboxNeedsRepair ? L10n.ui("正在核对会话…") : L10n.ui("正在加载消息…"))
         } else if let issue, !runtime.offline {
             ContentUnavailableView {
-                Label("消息暂未同步", systemImage: "arrow.triangle.2.circlepath")
+                Label(L10n.ui("消息暂未同步"), systemImage: "arrow.triangle.2.circlepath")
             } description: {
                 Text(issue)
             } actions: {
-                Button("重新同步") { Task { await refresh() } }.buttonStyle(.borderedProminent)
+                Button(L10n.ui("重新同步")) { Task { await refresh() } }.buttonStyle(.borderedProminent)
             }
         } else if canPage {
             ContentUnavailableView {
-                Label("还有会话未加载", systemImage: "text.bubble")
+                Label(L10n.ui("还有会话未加载"), systemImage: "text.bubble")
             } actions: {
-                Button(controls.searching ? "继续搜索" : "加载更多会话") { Task { await next() } }
+                Button(controls.searching ? L10n.ui("继续搜索") : L10n.ui("加载更多会话")) { Task { await next() } }
                     .task { if !controls.searching && controls.category == "all" { await next() } }
             }
         } else if runtime.offline {
             ContentUnavailableView {
-                Label("当前离线", systemImage: "wifi.slash")
+                Label(L10n.ui("当前离线"), systemImage: "wifi.slash")
             } description: {
-                Text(controls.searching ? "本机没有匹配的会话，联网后可继续搜索。" : "暂无可离线查看的会话，联网后将自动同步。")
+                Text(controls.searching ? L10n.ui("本机没有匹配的会话，联网后可继续搜索。") : L10n.ui("暂无可离线查看的会话，联网后将自动同步。"))
             }
         } else if controls.searching {
             ContentUnavailableView {
-                Label("未找到相关会话", systemImage: "magnifyingglass")
+                Label(L10n.ui("未找到相关会话"), systemImage: "magnifyingglass")
             } actions: {
-                Button("清除搜索") { controls.search = "" }
+                Button(L10n.ui("清除搜索")) { controls.search = "" }
             }
         } else if controls.category == "all" {
             ContentUnavailableView {
@@ -264,19 +264,19 @@ struct ChatInboxList: View {
                     Image(systemName: "bubble.left.and.bubble.right")
                         .font(.system(size: 56, weight: .regular)).foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text("还没有消息").font(.title3.weight(.semibold))
+                    Text(L10n.ui("还没有消息")).font(.title3.weight(.semibold))
                 }
             } description: {
-                Text("和徒友聊聊路线，或加入感兴趣的地点聊天室。")
+                Text(L10n.ui("和徒友聊聊路线，或加入感兴趣的地点聊天室。"))
                     .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: 260)
             } actions: {
                 VStack(spacing: 8) {
                     NavigationLink(value: ChatInboxDestination.discovery) {
-                        Text("发现地点聊天室").font(.headline).padding(.horizontal, 10)
+                        Text(L10n.ui("发现地点聊天室")).font(.headline).padding(.horizontal, 10)
                     }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                     NavigationLink(value: ChatInboxDestination.contacts) {
-                        Text("查看联系人").frame(minHeight: 44)
+                        Text(L10n.ui("查看联系人")).frame(minHeight: 44)
                     }.buttonStyle(.plain).foregroundStyle(.tint)
                 }
             }
@@ -284,17 +284,17 @@ struct ChatInboxList: View {
             .accessibilityIdentifier("messages.empty")
         } else {
             ContentUnavailableView {
-                Label(controls.category == "unread" ? "暂无未读消息" : "暂无" + InboxStyle.categoryTitle(controls.category) + "会话",
+                Label(controls.category == "unread" ? L10n.ui("暂无未读消息") : L10n.ui("暂无") + InboxStyle.categoryTitle(controls.category) + L10n.ui("会话"),
                       systemImage: "bubble.left.and.bubble.right")
             } actions: {
                 switch controls.category {
-                case "direct": NavigationLink("查看联系人", value: ChatInboxDestination.contacts)
+                case "direct": NavigationLink(L10n.ui("查看联系人"), value: ChatInboxDestination.contacts)
                 case "team":
-                    NavigationLink("我的计划") {
+                    NavigationLink(L10n.ui("我的计划")) {
                         HikingMyPlansView(api: runtime.destinationAPI, onStart: planning.start, onSignIn: planning.signIn)
                     }
-                case "destination": NavigationLink("发现地点聊天室", value: ChatInboxDestination.discovery)
-                default: Button("查看全部会话") { controls.category = "all" }
+                case "destination": NavigationLink(L10n.ui("发现地点聊天室"), value: ChatInboxDestination.discovery)
+                default: Button(L10n.ui("查看全部会话")) { controls.category = "all" }
                 }
             }
         }
@@ -355,7 +355,7 @@ private struct ChatUnreadCount: View {
             Text(count > 99 ? "99+" : String(count)).font(.caption.bold()).foregroundStyle(.white)
                 .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
                 .background(muted ? Color.gray : .red, in: .capsule).fixedSize()
-                .accessibilityLabel("\(count) 条未读")
+                .accessibilityLabel(L10n.ui("{1} 条未读", "\(count)"))
         }
     }
 }
@@ -372,13 +372,13 @@ struct ChatMessageRequests: View {
                 }
                 ChatPageFooter(pages: requests, reload: refresh)
             } footer: {
-                Text("陌生人图片默认折叠。对方回复前最多主动发送 3 条消息，回复后可持续聊天。")
+                Text(L10n.ui("陌生人图片默认折叠。对方回复前最多主动发送 3 条消息，回复后可持续聊天。"))
             }
         }
-        .navigationTitle("陌生人消息")
+        .navigationTitle(L10n.ui("陌生人消息"))
         .overlay {
             if requests.items.isEmpty && !requests.loading && requests.errorMessage == nil {
-                ContentUnavailableView("暂无陌生人消息", systemImage: "tray")
+                ContentUnavailableView(L10n.ui("暂无陌生人消息"), systemImage: "tray")
             }
         }
         .task { await refresh(false) }
@@ -410,11 +410,11 @@ private struct ChatThreadRow: View {
                             .font(.headline)
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         if thread.teamEnded == true {
-                            Text("已结束").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            Text(L10n.ui("已结束")).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 6).padding(.vertical, 3)
                                 .background(.quaternary, in: Capsule()).fixedSize()
                         }
-                        if thread.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("已置顶") }
+                        if thread.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel(L10n.ui("已置顶")) }
                         Spacer(minLength: 4)
                         Text(InboxStyle.timestamp(thread.latestAt))
                             .font(.caption)
@@ -424,13 +424,13 @@ private struct ChatThreadRow: View {
                     HStack(spacing: 8) {
                         Group {
                             if thread.teamEnded == true || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text(thread.preview ?? "暂无消息")
+                                Text(thread.preview ?? L10n.ui("暂无消息"))
                             } else {
-                                Text("\(Text("[草稿]").foregroundStyle(.red)) \(draft)")
+                                Text("\(Text(L10n.ui("[草稿]")).foregroundStyle(.red)) \(draft)")
                             }
                         }.font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         Spacer(minLength: 4)
-                        if thread.muted { Image(systemName: "bell.slash").font(.caption).accessibilityLabel("免打扰") }
+                        if thread.muted { Image(systemName: "bell.slash").font(.caption).accessibilityLabel(L10n.ui("免打扰")) }
                         ChatUnreadCount(count: thread.unread, muted: thread.muted)
                     }
                     .foregroundStyle(.secondary)
@@ -442,29 +442,29 @@ private struct ChatThreadRow: View {
         .disabled(busy)
         .listRowBackground(thread.pinned ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemBackground))
         .swipeActions(allowsFullSwipe: false) {
-            Button("移出列表", role: .destructive) { confirm = true }
-            Button(thread.muted ? "恢复提醒" : "免打扰") { change(.init(muted: !thread.muted)) }.tint(.orange)
+            Button(L10n.ui("移出列表"), role: .destructive) { confirm = true }
+            Button(thread.muted ? L10n.ui("恢复提醒") : L10n.ui("免打扰")) { change(.init(muted: !thread.muted)) }.tint(.orange)
         }
-        .confirmationDialog("从我的列表移出「\(thread.title)」？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("确认移出", role: .destructive) { change(.init(hide: true)) }
+        .confirmationDialog(L10n.ui("从我的列表移出「{1}」？", "\(thread.title)"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(L10n.ui("确认移出"), role: .destructive) { change(.init(hide: true)) }
         } message: {
-            Text(thread.teamEnded == true ? "队伍已结束，移出后将无法从消息列表回看记录。" : "保留聊天记录和草稿。收到新消息后会重新出现。")
+            Text(thread.teamEnded == true ? L10n.ui("队伍已结束，移出后将无法从消息列表回看记录。") : L10n.ui("保留聊天记录和草稿。收到新消息后会重新出现。"))
         }
         .accessibilityIdentifier("messages.thread.\(thread.id)")
-        .accessibilityAction(named: Text(thread.pinned ? "取消置顶" : "置顶")) {
+        .accessibilityAction(named: Text(thread.pinned ? L10n.ui("取消置顶") : L10n.ui("置顶"))) {
             change(.init(pinned: !thread.pinned))
         }
-        .accessibilityAction(named: Text(thread.muted ? "恢复提醒" : "免打扰")) {
+        .accessibilityAction(named: Text(thread.muted ? L10n.ui("恢复提醒") : L10n.ui("免打扰"))) {
             change(.init(muted: !thread.muted))
         }
-        .accessibilityAction(named: "移出列表") { confirm = true }
+        .accessibilityAction(named: L10n.ui("移出列表")) { confirm = true }
         .contextMenu {
-            Button(thread.pinned ? "取消置顶" : "置顶") { change(.init(pinned: !thread.pinned)) }
-            Button(thread.muted ? "恢复提醒" : "免打扰") { change(.init(muted: !thread.muted)) }
+            Button(thread.pinned ? L10n.ui("取消置顶") : L10n.ui("置顶")) { change(.init(pinned: !thread.pinned)) }
+            Button(thread.muted ? L10n.ui("恢复提醒") : L10n.ui("免打扰")) { change(.init(muted: !thread.muted)) }
             if thread.type == "destination" {
-                Button(thread.followed ? "取消关注" : "关注") { change(.init(followed: !thread.followed)) }
+                Button(thread.followed ? L10n.ui("取消关注") : L10n.ui("关注")) { change(.init(followed: !thread.followed)) }
             }
-            Button("移出列表", role: .destructive) { confirm = true }
+            Button(L10n.ui("移出列表"), role: .destructive) { confirm = true }
         }
         .chatNotice($notice)
     }
@@ -481,7 +481,7 @@ private struct ChatThreadRow: View {
                 await reload()
             } catch DestinationAPIError.http(409, _) {
                 await reload()
-                notice = "会话设置已更新，请确认后重试。"
+                notice = L10n.ui("会话设置已更新，请确认后重试。")
             } catch { notice = error.localizedDescription }
         }
     }

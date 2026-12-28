@@ -8,7 +8,7 @@ struct TeamDiscoveryToggle: View {
             live.showNearby = enabled
             if enabled { live.explicitlyOff = false }
         })) {
-            PlaceLabel("在地图上看附近队伍", icon: "map", hint: "只影响你的地图，不会公开本队")
+            PlaceLabel(L10n.ui("在地图上看附近队伍"), icon: "map", hint: L10n.ui("只影响你的地图，不会公开本队"))
         }
         .accessibilityIdentifier("recording.channel.nearbyTeams")
     }
@@ -16,7 +16,7 @@ struct TeamDiscoveryToggle: View {
 
 extension PlanLiveSnapshot {
     var departureLabel: String {
-        let date = day.map { String($0.suffix(5)).replacingOccurrences(of: "-", with: " 月 ") + " 日" }
+        let date = day.map { raw in OutingClock.wire.date(from: raw).map { OutingClock.display("MMMd").string(from: $0) } ?? raw }
         return [date, departure.map { String($0.prefix(5)) }].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -29,9 +29,9 @@ struct RecordingTeamHome: View {
     @Environment(\.dismiss) private var dismiss
 
     private var visibility: String {
-        if !live.team.sharing { return "已关闭" }
-        if value.mapVisible == true { return "附近可见" }
-        return value.mapEnabled == true ? "等待定位" : "仅队内"
+        if !live.team.sharing { return L10n.ui("已关闭") }
+        if value.mapVisible == true { return L10n.ui("附近可见") }
+        return value.mapEnabled == true ? L10n.ui("等待定位") : L10n.ui("仅队内")
     }
 
     var body: some View {
@@ -39,48 +39,48 @@ struct RecordingTeamHome: View {
             HStack(alignment: .top, spacing: 3) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(value.title).font(.title3.bold()).lineLimit(2).accessibilityAddTraits(.isHeader)
-                    Text([value.departureLabel, value.isLeader ? "我是队长" : "我是队员"]
+                    Text([value.departureLabel, value.isLeader ? L10n.ui("我是队长") : L10n.ui("我是队员")]
                         .filter { !$0.isEmpty }.joined(separator: "　·　"))
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(.top, 4)
                 Spacer(minLength: 0)
                 Menu {
-                    Button("队伍管理", systemImage: "person.2") { push(.manage) }
-                    Button("队伍群聊", systemImage: "bubble.left.and.bubble.right") { push(.chat) }
-                    if value.isLeader { Button("管理计划", systemImage: "pencil") { push(.edit) } }
-                    Button("关闭全部互动", systemImage: "power", role: .destructive) { closing = true }
+                    Button(L10n.ui("队伍管理"), systemImage: "person.2") { push(.manage) }
+                    Button(L10n.ui("队伍群聊"), systemImage: "bubble.left.and.bubble.right") { push(.chat) }
+                    if value.isLeader { Button(L10n.ui("管理计划"), systemImage: "pencil") { push(.edit) } }
+                    Button(L10n.ui("关闭全部互动"), systemImage: "power", role: .destructive) { closing = true }
                         .accessibilityIdentifier("recording.channel.off")
                 } label: { TeamPanelIcon(symbol: "ellipsis") }
-                .accessibilityLabel("更多队伍操作")
+                .accessibilityLabel(L10n.ui("更多队伍操作"))
                 Button { dismiss() } label: { TeamPanelIcon(symbol: "xmark") }
-                    .accessibilityLabel("关闭").accessibilityIdentifier("team.panel.close")
+                    .accessibilityLabel(L10n.ui("关闭")).accessibilityIdentifier("team.panel.close")
             }.padding(.horizontal, 20).padding(.top, 26)
             ScrollView {
                 VStack(spacing: 0) {
                     members.padding(.vertical, 12)
                     if !value.requests.isEmpty || value.transferTo == value.myId {
-                        Button(value.transferTo == value.myId ? "查看队长转让邀请" : "处理 \(value.requests.count) 条入队申请") {
+                        Button(value.transferTo == value.myId ? L10n.ui("查看队长转让邀请") : L10n.ui("处理 {1} 条入队申请", "\(value.requests.count)")) {
                             push(.manage)
                         }.frame(minHeight: 44)
                     }
                     Divider()
-                    link("队伍线路", "point.topleft.down.to.point.bottomright.curvepath",
-                         (live.hasUpdate ? "有更新 · " : "") + (value.route?.title ?? (value.isLeader ? "选择线路" : "暂未推荐")), .route)
+                    link(L10n.ui("队伍线路"), "point.topleft.down.to.point.bottomright.curvepath",
+                         (live.hasUpdate ? L10n.ui("有更新 · ") : "") + (value.route?.title ?? (value.isLeader ? L10n.ui("选择线路") : L10n.ui("暂未推荐"))), .route)
                         .accessibilityIdentifier("recording.channel.teamRoute")
                     Divider()
-                    link("位置共享", "location", visibility, .sharing)
+                    link(L10n.ui("位置共享"), "location", visibility, .sharing)
                     Divider()
                     if live.teamOnMap {
-                        Toggle(isOn: $live.commentsEnabled) { PlaceLabel("显示弹幕", icon: "text.bubble") }
+                        Toggle(isOn: $live.commentsEnabled) { PlaceLabel(L10n.ui("显示弹幕"), icon: "text.bubble") }
                             .frame(minHeight: 58)
                     } else {
-                        Button("进入队伍聊天", systemImage: "bubble.left") { push(.chat) }.frame(minHeight: 58)
+                        Button(L10n.ui("进入队伍聊天"), systemImage: "bubble.left") { push(.chat) }.frame(minHeight: 58)
                     }
                     Divider()
-                    Button("切换队伍", systemImage: "arrow.left.arrow.right") { push(.join) }
+                    Button(L10n.ui("切换队伍"), systemImage: "arrow.left.arrow.right") { push(.join) }
                         .font(.subheadline.weight(.medium)).frame(minHeight: 56)
                     if let notice = live.team.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                    if live.team.offline { Label("网络中断，轨迹仍在记录", systemImage: "wifi.slash").font(.footnote) }
+                    if live.team.offline { Label(L10n.ui("网络中断，轨迹仍在记录"), systemImage: "wifi.slash").font(.footnote) }
                 }.padding(.horizontal, 22)
             }.scrollBounceBehavior(.basedOnSize)
         }
@@ -94,18 +94,18 @@ struct RecordingTeamHome: View {
                 HStack(spacing: 8) {
                     HStack(spacing: -7) {
                         ForEach(value.members.prefix(3)) { person in
-                            ChatPortrait(name: person.id == value.myId ? "我" : person.name,
+                            ChatPortrait(name: person.id == value.myId ? L10n.ui("我") : person.name,
                                          url: person.avatarUrl, size: 36)
                                 .overlay { Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2) }
                         }
                     }
-                    Text("\(value.members.count)/\(value.maxPeople) 人").font(.subheadline).foregroundStyle(.secondary)
+                    Text(L10n.ui("{1}/{2} 人", "\(value.members.count)", "\(value.maxPeople)")).font(.subheadline).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }.frame(minHeight: 44)
             }.buttonStyle(.plain)
             Spacer()
             if value.isLeader {
-                Button("邀请", systemImage: "person.badge.plus") { push(.invite) }
+                Button(L10n.ui("邀请"), systemImage: "person.badge.plus") { push(.invite) }
                     .font(.subheadline.weight(.medium)).buttonStyle(.bordered).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("team.invite")
             }
@@ -126,11 +126,11 @@ struct RecordingTeamHome: View {
 
 extension View {
     func confirmInteractionOff(_ live: RecordingLiveSession, isPresented: Binding<Bool>) -> some View {
-        confirmationDialog("关闭全部互动？", isPresented: isPresented, titleVisibility: .visible) {
-            Button("关闭全部互动", role: .destructive) { live.disableInteraction() }
-            Button("取消", role: .cancel) {}
+        confirmationDialog(L10n.ui("关闭全部互动？"), isPresented: isPresented, titleVisibility: .visible) {
+            Button(L10n.ui("关闭全部互动"), role: .destructive) { live.disableInteraction() }
+            Button(L10n.ui("取消"), role: .cancel) {}
         } message: {
-            Text((live.hasUnsentPhoto ? "将放弃未发送的图片。" : "") + "停止现场和队内位置共享，隐藏附近队伍及弹幕。徒步记录和跟线继续。")
+            Text((live.hasUnsentPhoto ? L10n.ui("将放弃未发送的图片。") : "") + L10n.ui("停止现场和队内位置共享，隐藏附近队伍及弹幕。徒步记录和跟线继续。"))
         }
     }
 }

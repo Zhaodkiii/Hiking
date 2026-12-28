@@ -67,25 +67,25 @@ struct HikingLibraryGallery: View {
                     HStack {
                         Button { showSort = true } label: {
                             HStack(spacing: 6) {
-                                Text(query.order.rawValue).font(.subheadline.weight(.semibold))
+                                Text(L10n.ui(query.order.rawValue)).font(.subheadline.weight(.semibold))
                                 Image(systemName: "chevron.down").font(.caption.bold())
                             }.frame(minHeight: 44)
                         }.foregroundStyle(.primary)
                         Spacer()
-                        Text("\(visible.count) 条线路").font(.subheadline).foregroundStyle(.secondary)
-                        Button(compact ? "切换到大图" : "切换到列表", systemImage: compact ? "rectangle.grid.1x2" : "list.bullet") {
+                        Text(L10n.ui("{1} 条线路", "\(visible.count)")).font(.subheadline).foregroundStyle(.secondary)
+                        Button(compact ? L10n.ui("切换到大图") : L10n.ui("切换到列表"), systemImage: compact ? "rectangle.grid.1x2" : "list.bullet") {
                             compact.toggle()
                         }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                     }
                 }
                 if visible.isEmpty {
                     ContentUnavailableView {
-                        Label(items.isEmpty ? "暂无线路" : "没有匹配的线路", systemImage: items.isEmpty ? "map" : "magnifyingglass")
+                        Label(items.isEmpty ? L10n.ui("暂无线路") : L10n.ui("没有匹配的线路"), systemImage: items.isEmpty ? "map" : "magnifyingglass")
                     } description: {
-                        Text(items.isEmpty ? "轻点右上角 + 导入路线，或从活动中生成。" : "试试其他名称。")
+                        Text(items.isEmpty ? L10n.ui("轻点右上角 + 导入路线，或从活动中生成。") : L10n.ui("试试其他名称。"))
                     } actions: {
                         if !items.isEmpty {
-                            Button("清除筛选") { search = ""; query.source = .all }
+                            Button(L10n.ui("清除筛选")) { search = ""; query.source = .all }
                         }
                     }.padding(.top, 40)
                 } else {
@@ -108,7 +108,7 @@ struct HikingLibraryGallery: View {
                                 showSort = false
                             } label: {
                                 HStack {
-                                    Text(order.rawValue)
+                                    Text(L10n.ui(order.rawValue))
                                     Spacer()
                                     if query.order == order { Image(systemName: "checkmark") }
                                 }.padding().contentShape(Rectangle())
@@ -118,19 +118,19 @@ struct HikingLibraryGallery: View {
                             }.buttonStyle(.plain)
                         }
                     }.padding()
-                }.navigationTitle("排序").navigationBarTitleDisplayMode(.inline)
+                }.navigationTitle(L10n.ui("排序")).navigationBarTitleDisplayMode(.inline)
             }.presentationDetents([.height(440), .large]).presentationDragIndicator(.visible)
         }
         .background(Color(uiColor: .systemBackground))
         .tint(.hikingPine)
         .safeAreaInset(edge: .bottom) {
             if !loading && visible.contains(where: { $0.summary?.samples.isEmpty == false }) {
-                Button("地图", systemImage: "map.fill") { showMap = true }
+                Button(L10n.ui("地图"), systemImage: "map.fill") { showMap = true }
                     .font(.headline).buttonStyle(.glassProminent).controlSize(.large)
                     .tint(Color(red: 0.03, green: 0.4, blue: 0.28)).padding(.bottom, 8)
             }
             if loading {
-                HStack { ProgressView("解析轨迹…"); Spacer(); Button("取消", action: cancel) }.padding().background(.bar)
+                HStack { ProgressView(L10n.ui("解析轨迹…")); Spacer(); Button(L10n.ui("取消"), action: cancel) }.padding().background(.bar)
             }
         }
     }
@@ -149,11 +149,11 @@ struct HikingLibraryGallery: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
                     if let summary = item.summary {
-                        Text(summary.samples.isEmpty && local ? "仅含航点" : summary.km + (summary.ascent == nil ? "" : " · ↑ " + summary.climb))
+                        Text(summary.samples.isEmpty && local ? L10n.ui("仅含航点") : summary.km + (summary.ascent == nil ? "" : " · ↑ " + summary.climb))
                             .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
                     if (item.summary?.gapCount ?? 0) > 0 {
-                        Label("轨迹不完整", systemImage: "exclamationmark.triangle")
+                        Label(L10n.ui("轨迹不完整"), systemImage: "exclamationmark.triangle")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Label(index.visibility(item.id), systemImage: index.unverified.contains(item.id) ? "icloud.slash" : visible ? "globe" : "lock")
@@ -169,32 +169,32 @@ struct HikingLibraryGallery: View {
                         .foregroundStyle(item.starred == true ? Color.red : Color.primary)
                         .frame(width: 36, height: 36).background(.regularMaterial, in: Circle())
                         .frame(width: 56, height: 56)
-                }.accessibilityLabel(item.starred == true ? "取消标星" : "标星")
+                }.accessibilityLabel(item.starred == true ? L10n.ui("取消标星") : L10n.ui("标星"))
             }
         }
         .overlay(alignment: list ? .trailing : .bottomTrailing) {
             Menu {
                 if let route {
                     if visible {
-                        Button("设为私密", systemImage: "lock") { makePrivate(route) }
+                        Button(L10n.ui("设为私密"), systemImage: "lock") { makePrivate(route) }
                     }
-                    Button(visible ? "编辑公开版本" : "重新公开", systemImage: "globe") { edit(route) }
+                    Button(visible ? L10n.ui("编辑公开版本") : L10n.ui("重新公开"), systemImage: "globe") { edit(route) }
                         .disabled(route.operatorLocked)
                 } else if !index.unverified.contains(item.id) {
-                    Button("查看并公开", systemImage: "globe") { open(item) }
+                    Button(L10n.ui("查看并公开"), systemImage: "globe") { open(item) }
                 }
                 if local {
-                    Button(item.starred == true ? "取消标星" : "标星", systemImage: "heart") { star(item) }
-                    Button("沿此路线走", systemImage: "location.north") { use(item) }
-                    Button("重命名", systemImage: "pencil") { rename(item) }
-                    ShareLink(item: files.original(item)) { Label("分享 GPX 原件", systemImage: "square.and.arrow.up") }
+                    Button(item.starred == true ? L10n.ui("取消标星") : L10n.ui("标星"), systemImage: "heart") { star(item) }
+                    Button(L10n.ui("沿此路线走"), systemImage: "location.north") { use(item) }
+                    Button(L10n.ui("重命名"), systemImage: "pencil") { rename(item) }
+                    ShareLink(item: files.original(item)) { Label(L10n.ui("分享 GPX 原件"), systemImage: "square.and.arrow.up") }
                     Divider()
-                    Button("删除本机原件", systemImage: "trash", role: .destructive) { remove(item) }
+                    Button(L10n.ui("删除本机原件"), systemImage: "trash", role: .destructive) { remove(item) }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.body.bold()).foregroundStyle(.primary)
                     .frame(width: 31, height: 31).background(.regularMaterial, in: Circle()).frame(width: 46, height: 46)
-            }.accessibilityLabel(item.name + "的更多操作")
+            }.accessibilityLabel(item.name + L10n.ui("的更多操作"))
         }
     }
 }
@@ -329,14 +329,14 @@ struct HikingLibraryMap<Detail: View>: View {
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("返回列表", systemImage: "chevron.down") { dismiss() }
+                Button(L10n.ui("返回列表"), systemImage: "chevron.down") { dismiss() }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("显示全部", systemImage: "arrow.up.left.and.arrow.down.right") {
+                Button(L10n.ui("显示全部"), systemImage: "arrow.up.left.and.arrow.down.right") {
                     selected = nil
                     position = .automatic
                 }
-                Button("切换底图", systemImage: "square.2.layers.3d") { satellite.toggle() }
+                Button(L10n.ui("切换底图"), systemImage: "square.2.layers.3d") { satellite.toggle() }
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -346,7 +346,7 @@ struct HikingLibraryMap<Detail: View>: View {
                         ForEach(items) { item in
                             NavigationLink { detail(item) } label: {
                                 HStack {
-                                    ImportLibraryRow(entry: item, visibility: index.visibility(item.id))
+                                    ImportLibraryRow(entry: item, visibility: index.visibilityState(item.id))
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                 }.padding(12).background(.regularMaterial, in: .rect(cornerRadius: 20))

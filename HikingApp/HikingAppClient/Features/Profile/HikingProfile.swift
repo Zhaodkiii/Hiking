@@ -117,7 +117,7 @@ struct HikerHeader<Action: View>: View {
                     VStack(alignment: .leading) { name; totals }
                 }
                 if !compact && counts != nil && profile?.bio.isEmpty == true {
-                    Text(profile?.isPublic == true ? "已公开 " + String(profile?.routeCount ?? 0) + " 条线路" : "主页仅自己可见").font(.subheadline).foregroundStyle(.secondary)
+                    Text(profile?.isPublic == true ? L10n.ui("已公开 ") + String(profile?.routeCount ?? 0) + L10n.ui(" 条线路") : L10n.ui("主页仅自己可见")).font(.subheadline).foregroundStyle(.secondary)
                 } else if let profile, !profile.bio.isEmpty {
                     Text(profile.bio).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -127,17 +127,17 @@ struct HikerHeader<Action: View>: View {
 
     private var name: some View {
         HStack {
-            Text(profile?.nickname ?? localName ?? "我的").font(.title2.bold())
-            if profile?.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue).accessibilityLabel("认证创作者") }
+            Text(profile?.nickname ?? localName ?? L10n.ui("我的")).font(.title2.bold())
+            if profile?.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue).accessibilityLabel(L10n.ui("认证创作者")) }
         }
     }
     @ViewBuilder private var totals: some View {
         if let counts {
             HStack(spacing: 5) {
                 Text(String(counts.followingCount)).bold()
-                Text("关注").foregroundStyle(.secondary).padding(.trailing, 8)
+                Text(L10n.ui("关注")).foregroundStyle(.secondary).padding(.trailing, 8)
                 Text(String(counts.followerCount)).bold()
-                Text("粉丝").foregroundStyle(.secondary)
+                Text(L10n.ui("粉丝")).foregroundStyle(.secondary)
             }.font(.subheadline)
         }
     }

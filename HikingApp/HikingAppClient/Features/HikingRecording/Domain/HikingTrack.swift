@@ -24,12 +24,12 @@ enum HikingPauseReason: String {
 
     var title: String {
         switch self {
-        case .user: "徒步已暂停"
-        case .permissionDenied: "定位权限不可用，已暂停"
-        case .storageError: "本地写入失败，已暂停"
-        case .interrupted: "上次录制中断，已恢复进度"
-        case .imported: "已载入 GPX 轨迹"
-        case .unknown: "已恢复未完成活动"
+        case .user: L10n.ui("徒步已暂停")
+        case .permissionDenied: L10n.ui("定位权限不可用，已暂停")
+        case .storageError: L10n.ui("本地写入失败，已暂停")
+        case .interrupted: L10n.ui("上次录制中断，已恢复进度")
+        case .imported: L10n.ui("已载入 GPX 轨迹")
+        case .unknown: L10n.ui("已恢复未完成活动")
         }
     }
 }

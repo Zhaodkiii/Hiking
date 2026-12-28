@@ -17,23 +17,23 @@ struct HikingMapPlaceSearch: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("搜索地点").font(.headline)
+            Text(L10n.ui("搜索地点")).font(.headline)
             HStack {
-                TextField("山峰、步道口或地名", text: $query)
+                TextField(L10n.ui("山峰、步道口或地名"), text: $query)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.search)
                     .onSubmit(submit)
-                Button("搜索", action: submit)
+                Button(L10n.ui("搜索"), action: submit)
                     .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if search != nil { ProgressView("正在搜索") }
+            if search != nil { ProgressView(L10n.ui("正在搜索")) }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             ForEach(results, id: \.self) { item in
                 Button {
-                    onSelect(.init(name: item.name ?? "搜索地点", coordinate: item.location.coordinate))
+                    onSelect(.init(name: item.name ?? L10n.ui("搜索地点"), coordinate: item.location.coordinate))
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(item.name ?? "地点")
+                        Text(item.name ?? L10n.ui("地点"))
                         if let address = item.address?.shortAddress {
                             Text(address).font(.caption).foregroundStyle(.secondary)
                         }
@@ -68,11 +68,11 @@ struct HikingMapPlaceSearch: View {
                 let response = try await lookup.start()
                 guard search === lookup else { return }
                 results = response.mapItems
-                if results.isEmpty { message = "没有找到地点，可换个名称再试。" }
+                if results.isEmpty { message = L10n.ui("没有找到地点，可换个名称再试。") }
             } catch {
                 guard search === lookup else { return }
                 message = (error as NSError).code == MKError.placemarkNotFound.rawValue
-                    ? "没有找到地点，可换个名称再试。" : "地点搜索暂不可用，请检查网络后重试。"
+                    ? L10n.ui("没有找到地点，可换个名称再试。") : L10n.ui("地点搜索暂不可用，请检查网络后重试。")
             }
             search = nil
         }

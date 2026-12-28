@@ -22,7 +22,7 @@ nonisolated struct TrailLook: Codable, Hashable {
         TrailLook(hair: 2, hat: 1, coat: 1, gear: 1, skill: 1)
     ]
     static let palette = [0xFF831A, 0x268DE1, 0xF9D7A0, 0x729542, 0xB39AF0, 0xF9706E]
-    var specialty: String { Self.skills.indices.contains(skill) ? Self.skills[skill] : "徒步" }
+    var specialty: String { L10n.ui(Self.skills.indices.contains(skill) ? Self.skills[skill] : "徒步") }
     var tint: UIColor {
         let value = Self.palette.indices.contains(coat) ? Self.palette[coat] : Self.palette[0]
         return UIColor(red: CGFloat(value >> 16)/255, green: CGFloat(value >> 8 & 255)/255,

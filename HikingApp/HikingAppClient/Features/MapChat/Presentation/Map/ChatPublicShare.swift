@@ -147,10 +147,10 @@ final class ChatPublicShare {
                 guard result.accepted else { throw ChatMapError.changed }
                 end = try ChatWire.date(result.leaseUntil)
                 let author = result.ownAvatar?.author ?? runtime.messages.last(where: { $0.mine })?.author
-                    ?? ChatAuthor(id: session.id, name: "我")
+                    ?? ChatAuthor(id: session.id, name: L10n.ui("我"))
                 let center = result.ownAvatar?.center ?? input.point
                 let expiry = try ChatWire.date(result.expiresAt)
-                confirm(LivePerson(id: session.id, author: author, area: "我的公开位置",
+                confirm(LivePerson(id: session.id, author: author, area: L10n.ui("我的公开位置"),
                     coordinate: .init(latitude: center.lat, longitude: center.lon),
                     avatarRevision: author.avatarRevision ?? author.avatarUrl ?? "", sampledAt: fix.timestamp, expiresAt: expiry),
                     for: token, until: end)

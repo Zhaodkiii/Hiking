@@ -36,35 +36,35 @@ struct SettingsView: View {
                         : L10n.text("settings.account_management", fallback: "账户管理")
                 )
                 NavigationLink { NoticeSettingsView(signIn:onAccountEntryTap) } label: {
-                    Label("消息通知",systemImage:"bell.badge")
+                    Label(L10n.ui("消息通知"),systemImage:"bell.badge")
                 }.accessibilityIdentifier("notice.settings")
                 NavigationLink {
                     HikingStorageView(api: api, pendingCount: pendingCount)
                 } label: {
-                    Label("存储空间", systemImage: "internaldrive")
+                    Label(L10n.ui("存储空间"), systemImage: "internaldrive")
                 }
                 .accessibilityIdentifier("settings.storage")
                 if let retryManagementPermissions {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("地点管理权限加载失败")
-                        Button("重新检查权限", action: retryManagementPermissions)
+                        Text(L10n.ui("地点管理权限加载失败"))
+                        Button(L10n.ui("重新检查权限"), action: retryManagementPermissions)
                             .buttonStyle(.borderless)
                     }
                 }
             }
-            Section("徒步记录") {
+            Section(L10n.ui("徒步记录")) {
                 if let cloudSync {
                     NavigationLink {
                         HikingCloudSyncSettings(cloud: cloudSync)
                     } label: {
-                        Label("徒步云同步", systemImage: "icloud")
+                        Label(L10n.ui("徒步云同步"), systemImage: "icloud")
                     }
                     .accessibilityIdentifier("hiking.sync.settings")
                 }
                 NavigationLink {
                     HikingLocationPrivacyView()
                 } label: {
-                    Label("定位与隐私", systemImage: "hand.raised")
+                    Label(L10n.ui("定位与隐私"), systemImage: "hand.raised")
                 }
             }
         }

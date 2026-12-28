@@ -140,11 +140,11 @@ final class ChatAlbumPhotoCell: UICollectionViewCell {
             let seconds = max(0, Int(asset.duration.rounded()))
             annotation.text = String(format: "%d:%02d", seconds / 60, seconds % 60)
         } else {
-            annotation.text = unavailable ? "不可用" : blocked ? "已添加" : edited ? "已编辑" : nil
+            annotation.text = unavailable ? L10n.ui("不可用") : blocked ? L10n.ui("已添加") : edited ? L10n.ui("已编辑") : nil
         }
-        let date = asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "照片"
-        thumbnail.accessibilityLabel = [date, annotation.text, video ? "暂不支持发送视频" : "预览"].compactMap { $0 }.joined(separator: "，")
-        check.accessibilityLabel = order.map { "取消选择第 \($0 + 1) 张，共 \(session.selected.count) 张" } ?? "选择照片"
+        let date = asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? L10n.ui("照片")
+        thumbnail.accessibilityLabel = [date, annotation.text, video ? L10n.ui("暂不支持发送视频") : L10n.ui("预览")].compactMap { $0 }.joined(separator: "，")
+        check.accessibilityLabel = order.map { L10n.ui("取消选择第 {1} 张，共 {2} 张", "\($0 + 1)", "\(session.selected.count)") } ?? L10n.ui("选择照片")
         check.accessibilityIdentifier = "chat.album.select"
     }
 
@@ -196,7 +196,7 @@ final class ChatAlbumFolderController: UITableViewController {
         for view in cell.contentView.subviews where view is ChatAlbumThumbnail { view.removeFromSuperview() }
         var config = cell.defaultContentConfiguration()
         if indexPath.row == folders.count {
-            config.text = "管理可访问照片"
+            config.text = L10n.ui("管理可访问照片")
             config.textProperties.color = .systemBlue
             cell.accessoryType = .none
         } else {

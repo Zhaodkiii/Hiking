@@ -37,7 +37,7 @@ extension UIViewController {
     func albumAlert(_ text: String, action: String? = nil, perform: (() -> Void)? = nil) {
         guard presentedViewController == nil, viewIfLoaded?.window != nil else { return }
         let alert = UIAlertController(title: text, message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: action == nil ? "知道了" : "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: action == nil ? L10n.ui("知道了") : L10n.ui("取消"), style: .cancel))
         if let action { alert.addAction(UIAlertAction(title: action, style: .default) { _ in perform?() }) }
         present(alert, animated: true)
     }
@@ -143,22 +143,22 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         recipient.accessibilityIdentifier = "chat.album.recipient"
         recipient.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            self.albumAlert("发送给 " + self.config.roomTitle)
+            self.albumAlert(L10n.ui("发送给 ") + self.config.roomTitle)
         }, for: .touchUpInside)
         [grip, close, titleButton].forEach(header.addSubview)
         grip.backgroundColor = .tertiarySystemFill
         grip.layer.cornerRadius = 2.5
         grip.isAccessibilityElement = true
         grip.accessibilityTraits = .button
-        grip.accessibilityLabel = "调整相册高度"
+        grip.accessibilityLabel = L10n.ui("调整相册高度")
         grip.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "展开") { [weak self] _ in self?.snap(true); return true },
-            UIAccessibilityCustomAction(name: "收起") { [weak self] _ in self?.snap(false); return true }
+            UIAccessibilityCustomAction(name: L10n.ui("展开")) { [weak self] _ in self?.snap(true); return true },
+            UIAccessibilityCustomAction(name: L10n.ui("收起")) { [weak self] _ in self?.snap(false); return true }
         ]
         close.configuration = .glass()
         close.configuration?.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium))
         close.tintColor = .label
-        close.accessibilityLabel = "关闭"
+        close.accessibilityLabel = L10n.ui("关闭")
         close.accessibilityIdentifier = "chat.album.close"
         close.addAction(UIAction { [weak self] _ in self?.requestClose() }, for: .touchUpInside)
         titleButton.addAction(UIAction { [weak self] _ in self?.openFolders() }, for: .touchUpInside)
@@ -276,7 +276,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         let curtain = UIView(frame: window.bounds)
         curtain.backgroundColor = .systemBackground
         curtain.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        curtain.accessibilityLabel = "照片已遮挡"
+        curtain.accessibilityLabel = L10n.ui("照片已遮挡")
         window.addSubview(curtain)
         privacyCurtain = curtain
     }
@@ -406,9 +406,9 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         guard export == nil else { return }
         if tabs.searching { endSearch(); return }
         guard !session.selected.isEmpty || session.caption != config.caption else { cancel(); return }
-        let alert = UIAlertController(title: "放弃已选择的照片？", message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "继续编辑", style: .cancel))
-        alert.addAction(UIAlertAction(title: "放弃照片", style: .destructive) { [weak self] _ in self?.cancel() })
+        let alert = UIAlertController(title: L10n.ui("放弃已选择的照片？"), message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: L10n.ui("继续编辑"), style: .cancel))
+        alert.addAction(UIAlertAction(title: L10n.ui("放弃照片"), style: .destructive) { [weak self] _ in self?.cancel() })
         present(alert, animated: true)
     }
 
@@ -467,7 +467,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             cfg.imagePlacement = .top
             cfg.imagePadding = 2
             cfg.contentInsets = .init(top: 2, leading: 5, bottom: 2, trailing: 5)
-            cfg.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .caption2)]))
+            cfg.attributedTitle = AttributedString(L10n.ui(title), attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .caption2)]))
             cfg.baseForegroundColor = selected ? .systemBlue : .label
             button.configuration = cfg
             button.configurationUpdateHandler = { button in
@@ -477,7 +477,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             }
             button.isSelected = selected
             button.accessibilityTraits = selected ? [.button, .selected] : .button
-            button.accessibilityLabel = title
+            button.accessibilityLabel = L10n.ui(title)
             button.accessibilityIdentifier = "chat.album.category." + title
             button.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
@@ -496,7 +496,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         recipient.isHidden = count == 0 || appending || config.roomTitle.isEmpty
         var destination = UIButton.Configuration.glass()
         destination.baseForegroundColor = .label
-        destination.title = "发送给 " + config.roomTitle
+        destination.title = L10n.ui("发送给 ") + config.roomTitle
         destination.titleLineBreakMode = .byTruncatingMiddle
         destination.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var next = attributes
@@ -506,24 +506,24 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         recipient.configuration = destination
         recipient.accessibilityLabel = destination.title
         merge.isHidden = count < 2 || appending
-        merge.configuration?.title = session.grouped ? "合并展示" : "逐张展示"
+        merge.configuration?.title = session.grouped ? L10n.ui("合并展示") : L10n.ui("逐张展示")
         merge.configuration?.image = UIImage(systemName: session.grouped ? "checkmark.circle.fill" : "circle")
         merge.configuration?.imagePadding = 5
         actions.arrangedSubviews.forEach { $0.removeFromSuperview() }
         categories.isHidden = count > 0 || appending
         actions.isHidden = count == 0 && !appending
         if !actions.isHidden {
-            let see = UIButton.albumButton("预览(\(count))") { [weak self] in self?.openPreview(nil) }
+            let see = UIButton.albumButton(L10n.ui("预览({1})", "\(count)")) { [weak self] in self?.openPreview(nil) }
             see.isEnabled = count > 0
             see.tintColor = .label
             actions.addArrangedSubview(see)
             if !appending {
-                let quality = UIButton.albumButton(" 原图") { [weak self] in
+                let quality = UIButton.albumButton(L10n.ui(" 原图")) { [weak self] in
                     self?.session.original.toggle()
                     self?.refreshSelection()
                 }
                 quality.setImage(UIImage(systemName: session.original ? "checkmark.circle.fill" : "circle"), for: .normal)
-                quality.accessibilityValue = session.original ? "已开启" : "未开启"
+                quality.accessibilityValue = session.original ? L10n.ui("已开启") : L10n.ui("未开启")
                 actions.addArrangedSubview(quality)
             }
             let submit = UIButton.albumButton("") { [weak self] in
@@ -531,7 +531,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
                 self?.commit()
             }
             submit.configuration = .prominentGlass()
-            submit.configuration?.title = (appending ? "添加" : "发送") + "(\(count))"
+            submit.configuration?.title = (appending ? L10n.ui("添加") : L10n.ui("发送")) + "(\(count))"
             submit.accessibilityIdentifier = "chat.album.send"
             submit.isEnabled = count > 0 && !session.selected.contains(where: \.unavailable)
             actions.addArrangedSubview(submit)
@@ -583,14 +583,14 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         status.isHidden = (source.assets?.count ?? 0) > 0
         guard !status.isHidden else { return }
         let copy: (String, String?)
-        if session.limit == 0 { copy = ("当前会话不能发送照片", nil) }
+        if session.limit == 0 { copy = (L10n.ui("当前会话不能发送照片"), nil) }
         else {
             switch source.access {
-            case .notDetermined: copy = ("访问照片，选择要发送的图片", "允许访问")
-            case .denied: copy = ("未获照片访问权限", "前往设置")
-            case .restricted: copy = ("此设备限制了照片访问", nil)
-            case .limited: copy = ("没有可访问的照片", "管理可访问照片")
-            default: copy = ("这里还没有照片", nil)
+            case .notDetermined: copy = (L10n.ui("访问照片，选择要发送的图片"), L10n.ui("允许访问"))
+            case .denied: copy = (L10n.ui("未获照片访问权限"), L10n.ui("前往设置"))
+            case .restricted: copy = (L10n.ui("此设备限制了照片访问"), nil)
+            case .limited: copy = (L10n.ui("没有可访问的照片"), L10n.ui("管理可访问照片"))
+            default: copy = (L10n.ui("这里还没有照片"), nil)
             }
         }
         let label = UILabel()
@@ -625,7 +625,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         let identity = anchor.flatMap { asset($0) }
         let delta = anchor.flatMap { grid.layoutAttributesForItem(at: $0)?.frame.minY }.map { oldOffset - $0 }
         var cfg = UIButton.Configuration.plain()
-        cfg.title = source.collection?.localizedTitle ?? "最近"
+        cfg.title = source.collection?.localizedTitle ?? L10n.ui("最近")
         cfg.titleLineBreakMode = .byTruncatingTail
         cfg.baseForegroundColor = .label
         cfg.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
@@ -717,7 +717,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             cell.backgroundColor = .secondarySystemFill
             cell.isAccessibilityElement = true
             cell.accessibilityTraits = .button
-            cell.accessibilityLabel = appending ? "返回拍摄" : "拍摄"
+            cell.accessibilityLabel = appending ? L10n.ui("返回拍摄") : L10n.ui("拍摄")
             cell.accessibilityIdentifier = "chat.album.camera"
             for child in [camera as UIView, cameraHint] {
                 child.isUserInteractionEnabled = false
@@ -728,7 +728,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             if appending {
                 let label = UILabel(frame: CGRect(x: 0, y: cell.bounds.midY + 22, width: cell.bounds.width, height: 26))
                 label.textAlignment = .center
-                label.text = "返回拍摄"
+                label.text = L10n.ui("返回拍摄")
                 label.font = .preferredFont(forTextStyle: .footnote)
                 label.tag = 510
                 cell.contentView.viewWithTag(510)?.removeFromSuperview()
@@ -767,8 +767,8 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             return
         }
         guard let asset = asset(path) else { return }
-        guard asset.mediaType == .image else { albumAlert("暂不支持发送视频"); return }
-        guard !session.excluded.contains(asset.localIdentifier) else { albumAlert("此照片已添加"); return }
+        guard asset.mediaType == .image else { albumAlert(L10n.ui("暂不支持发送视频")); return }
+        guard !session.excluded.contains(asset.localIdentifier) else { albumAlert(L10n.ui("此照片已添加")); return }
         openPreview(asset)
     }
 
@@ -784,7 +784,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             let cell = grid.visibleCells.compactMap { $0 as? ChatAlbumPhotoCell }.first { $0.id == selected.id }
             if let thumb = cell?.thumbnail.image, !thumb.isSymbolImage { selected.senderThumbnail = thumb }
             do { try session.append([selected]) }
-            catch { albumAlert(session.limit == 1 ? "当前只能发送单张照片" : "最多选择 \(session.limit) 张"); return }
+            catch { albumAlert(session.limit == 1 ? L10n.ui("当前只能发送单张照片") : L10n.ui("最多选择 {1} 张", "\(session.limit)")); return }
         }
         tabs.feedback.selectionChanged()
         month.alpha = 0
@@ -813,8 +813,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         source.warm(max(0, first - 1 - span)..<min(result.count, last + span), pixelSize: pixelSize)
         guard expanded || detent >= 1 || compact,
               let date = result.object(at: first - 1).creationDate else { month.alpha = 0; return }
-        let calendar = Calendar.current
-        let label = "\(calendar.component(.year, from: date))年\(calendar.component(.month, from: date))月"
+        let label = date.formatted(.dateTime.year().month(.wide))
         if label != previousMonth { monthLabel.text = label; previousMonth = label }
         month.alpha = 1
         fade?.cancel()

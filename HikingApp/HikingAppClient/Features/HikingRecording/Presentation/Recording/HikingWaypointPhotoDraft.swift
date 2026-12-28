@@ -102,17 +102,17 @@ struct HikingWaypointMarkupTools: View {
     var body: some View {
         HStack {
             Button { edit(cropping: false) } label: {
-                WaypointTool(title: "标注", icon: "pencil.tip.crop.circle")
+                WaypointTool(title: L10n.ui("标注"), icon: "pencil.tip.crop.circle")
             }.accessibilityIdentifier("waypoint.markup")
             Button { edit(cropping: true) } label: {
-                WaypointTool(title: "裁剪", icon: "crop")
+                WaypointTool(title: L10n.ui("裁剪"), icon: "crop")
             }
             if draft?.markup != nil {
-                Button { reset = true } label: { WaypointTool(title: "还原", icon: "arrow.uturn.backward") }
+                Button { reset = true } label: { WaypointTool(title: L10n.ui("还原"), icon: "arrow.uturn.backward") }
             }
         }
-        .confirmationDialog("还原为原图？", isPresented: $reset, titleVisibility: .visible) {
-            Button("还原原图", role: .destructive) {
+        .confirmationDialog(L10n.ui("还原为原图？"), isPresented: $reset, titleVisibility: .visible) {
+            Button(L10n.ui("还原原图"), role: .destructive) {
                 if let source = draft?.original { draft = HikingWaypointPhotoDraft(source) }
             }
         }
@@ -132,7 +132,7 @@ struct HikingWaypointMarkupTools: View {
                     .ignoresSafeArea().interactiveDismissDisabled()
             }
         }
-        .alert("无法处理照片，已保留之前的草稿。", isPresented: $error) { Button("好") {} }
+        .alert(L10n.ui("无法处理照片，已保留之前的草稿。"), isPresented: $error) { Button(L10n.ui("好")) {} }
     }
 }
 

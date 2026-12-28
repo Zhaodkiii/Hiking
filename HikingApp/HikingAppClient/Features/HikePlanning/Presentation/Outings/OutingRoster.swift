@@ -43,7 +43,7 @@ struct OutingRoster: View {
                 HikingPlanEditorView(api: api, initialRoute: initialRoute, initialPlace: place, initialDay: day)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { creating = false }
+                            Button(L10n.ui("关闭")) { creating = false }
                         }
                     }
             }
@@ -63,30 +63,30 @@ struct OutingRoster: View {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
                     if initialRoute != nil {
-                        DatePicker("出发日期", selection: Binding(get: { day }, set: {
+                        DatePicker(L10n.ui("出发日期"), selection: Binding(get: { day }, set: {
                             changed(OutingClock.calendar.startOfDay(for: $0))
                         }), in: OutingClock.today...OutingClock.last, displayedComponents: .date)
                         .labelsHidden().environment(\.timeZone, OutingClock.calendar.timeZone).disabled(busy)
                     } else {
                         Text(OutingClock.label.string(from: day)).font(.title.bold())
                     }
-                    Text(place.name + (data.map { " · \($0.days.first?.count ?? 0) 人预计前往" } ?? ""))
+                    Text(place.name + (data.map { L10n.ui(" · {1} 人预计前往", "\($0.days.first?.count ?? 0)") } ?? ""))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if api.accountID != nil {
-                    Button("我的计划") { showingPlans = true }
+                    Button(L10n.ui("我的计划")) { showingPlans = true }
                         .font(.subheadline.weight(.medium)).foregroundStyle(Color.outingGreen)
                         .frame(minHeight: 44).accessibilityIdentifier("outing.myTeams")
                 }
-                Button("关闭", systemImage: "xmark", role: .close) { dismiss() }
+                Button(L10n.ui("关闭"), systemImage: "xmark", role: .close) { dismiss() }
                     .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle)
                     .frame(minWidth: 44, minHeight: 44)
             }.padding(.horizontal).padding(.top, 20)
             if let initialRoute { Label(initialRoute.detailTitle, systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.subheadline).padding(.horizontal) }
             if let data {
                 if let initialRoute, let mine, mine.routeId != initialRoute.versionId {
-                    Button("当天已登记其他行程 · 修改登记") { editor = mine }
+                    Button(L10n.ui("当天已登记其他行程 · 修改登记")) { editor = mine }
                 }
                 if let pair = data.days.first?.myPair {
                     NavigationLink {
@@ -94,15 +94,15 @@ struct OutingRoster: View {
                             .onDisappear { reload += 1; changed(day) }
                     } label: {
                         HStack {
-                            Label("两人同行 · 我和" + pair.name, systemImage: "person.2.fill")
+                            Label(L10n.ui("两人同行 · 我和") + pair.name, systemImage: "person.2.fill")
                             Spacer()
-                            Text("继续聊天 ›").font(.subheadline)
+                            Text(L10n.ui("继续聊天 ›")).font(.subheadline)
                         }.padding().background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 16))
                     }
                 }
                 let teamCount = teams(data).count
                 let soloCount = initialRoute == nil ? (data.days.first?.singles ?? 0) : people(data).count
-                OutingSegments(first: "计划 \(teamCount)", second: "单人 \(soloCount)",
+                OutingSegments(first: L10n.ui("计划 {1}", "\(teamCount)"), second: L10n.ui("单人 {1}", "\(soloCount)"),
                                selection: $singles)
                     .padding(.horizontal).accessibilityIdentifier("outing.roster.tabs")
                 ScrollView {
@@ -124,9 +124,9 @@ struct OutingRoster: View {
 
     @ViewBuilder private var feedback: some View {
         if let error {
-            Button(error + " · 重试") { reload += 1 }.font(.footnote)
+            Button(error + L10n.ui(" · 重试")) { reload += 1 }.font(.footnote)
         } else if data == nil {
-            ProgressView("正在读取同行名单")
+            ProgressView(L10n.ui("正在读取同行名单"))
         }
     }
 
@@ -144,27 +144,27 @@ struct OutingRoster: View {
     @ViewBuilder private func teamList(_ data: OutingData) -> some View {
         ForEach(teams(data)) { teamRow($0) }
         if teams(data).isEmpty {
-            Text("当天暂无可见计划").foregroundStyle(.secondary)
+            Text(L10n.ui("当天暂无可见计划")).foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private func registration(_ data: OutingData) -> some View {
         if api.accountID == nil {
-            Button("登录查看同行") { dismiss(); planning.signIn() }.buttonStyle(OutingButton())
+            Button(L10n.ui("登录查看同行")) { dismiss(); planning.signIn() }.buttonStyle(OutingButton())
         } else if day >= OutingClock.today {
             let canRegister = mine == nil && !joined && data.days.first?.myPair == nil
             if canRegister {
-                Toggle("公开单人登记", isOn: $visible).font(.subheadline).tint(Color.outingGreen)
+                Toggle(L10n.ui("公开单人登记"), isOn: $visible).font(.subheadline).tint(Color.outingGreen)
                     .onChange(of: visible) { key = UUID().uuidString }
-                Text(visible ? "公开后，登录用户可查看你的行程并私聊邀请你。" : "仅自己可见，只计入预计人数。")
+                Text(visible ? L10n.ui("公开后，登录用户可查看你的行程并私聊邀请你。") : L10n.ui("仅自己可见，只计入预计人数。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
                 if canRegister {
-                    Button("单人前往") { Task { await register() } }
+                    Button(L10n.ui("单人前往")) { Task { await register() } }
                         .buttonStyle(OutingButton(secondary: true)).accessibilityIdentifier("outing.register")
                 }
-                Button("发起计划") { creating = true }.buttonStyle(OutingButton())
+                Button(L10n.ui("发起计划")) { creating = true }.buttonStyle(OutingButton())
                     .accessibilityIdentifier("outing.createTeam")
             }
         }
@@ -183,7 +183,7 @@ struct OutingRoster: View {
                 Divider()
             }
         } else if matching.isEmpty {
-            Text(api.accountID == nil ? "登录后查看单人名单" : "暂无公开的单人出行").foregroundStyle(.secondary).font(.subheadline)
+            Text(api.accountID == nil ? L10n.ui("登录后查看单人名单") : L10n.ui("暂无公开的单人出行")).foregroundStyle(.secondary).font(.subheadline)
         }
     }
 
@@ -216,16 +216,16 @@ struct OutingRoster: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.title).font(.headline)
                     if let route = item.routeTitle { Text(route).font(.subheadline) }
-                    Label("\(item.size)/\(item.capacity) 人 · " + (item.departure ?? "时间待定"), systemImage: "person.2")
+                    Label(L10n.ui("{1}/{2} 人 · ", "\(item.size)", "\(item.capacity)") + (item.departure ?? L10n.ui("时间待定")), systemImage: "person.2")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if item.visibility == "invite" {
-                    Label("仅限邀请", systemImage: "lock.fill")
+                    Label(L10n.ui("仅限邀请"), systemImage: "lock.fill")
                         .font(.subheadline)
                         .foregroundStyle(Color.outingGreen)
                 } else {
-                    Text(item.member ? "已加入" : item.pending ? "已申请" : item.size >= item.capacity ? "已满员" : "查看计划")
+                    Text(item.member ? L10n.ui("已加入") : item.pending ? L10n.ui("已申请") : item.size >= item.capacity ? L10n.ui("已满员") : L10n.ui("查看计划"))
                         .foregroundStyle(Color.outingGreen)
                 }
             }
@@ -243,15 +243,15 @@ struct OutingRoster: View {
                 AvatarPhoto(url: p.avatarUrl)
             }.frame(width: 52, height: 52).clipShape(Circle())
             VStack(alignment: .leading, spacing: 8) {
-                Text(p.name + (p.mine ? "（我）" : "")).font(.headline)
-                if let departure = p.departure { Text(String(departure.prefix(5)) + " 出发") }
+                Text(p.name + (p.mine ? L10n.ui("（我）") : "")).font(.headline)
+                if let departure = p.departure { Text(String(departure.prefix(5)) + L10n.ui(" 出发")) }
                 if let route = p.route { Text(route).foregroundStyle(.secondary) }
                 if !p.note.isEmpty { Text(p.note) }
                 if p.mine {
-                    Text(p.visible ? "公开" : "仅自己可见").foregroundStyle(.secondary)
-                    Button("编辑我的出行") { editor = p }
+                    Text(p.visible ? L10n.ui("公开") : L10n.ui("仅自己可见")).foregroundStyle(.secondary)
+                    Button(L10n.ui("编辑我的出行")) { editor = p }
                 } else {
-                    Button("聊一聊") { Task { await direct(p) } }
+                    Button(L10n.ui("聊一聊")) { Task { await direct(p) } }
                         .buttonStyle(.borderedProminent).tint(Color.outingGreen)
                 }
             }.font(.subheadline)
@@ -280,7 +280,7 @@ struct OutingRoster: View {
             data = result
             saved = false
         }
-        catch { if !Task.isCancelled && request == loadID { self.error = saved ? "已登记，名单刷新失败" : outingError(error) } }
+        catch { if !Task.isCancelled && request == loadID { self.error = saved ? L10n.ui("已登记，名单刷新失败") : outingError(error) } }
     }
 
     private func direct(_ person: OutingPerson) async {

@@ -37,11 +37,11 @@ struct HikingManagedRouteImporter: View {
     }
 
     private var validationMessage: String? {
-        if title.count > 120 { return "线路名称最多 120 字。" }
-        if description.count > 4000 { return "线路说明最多 4,000 字。" }
-        if reason.count > 300 { return "归属确认依据最多 300 字。" }
-        if let minutes, !(1...10080).contains(minutes) { return "预计时间须在 1 至 10,080 分钟之间。" }
-        if let ascent, !(0...20000).contains(ascent) { return "累计爬升须在 0 至 20,000 米之间。" }
+        if title.count > 120 { return L10n.ui("线路名称最多 120 字。") }
+        if description.count > 4000 { return L10n.ui("线路说明最多 4,000 字。") }
+        if reason.count > 300 { return L10n.ui("归属确认依据最多 300 字。") }
+        if let minutes, !(1...10080).contains(minutes) { return L10n.ui("预计时间须在 1 至 10,080 分钟之间。") }
+        if let ascent, !(0...20000).contains(ascent) { return L10n.ui("累计爬升须在 0 至 20,000 米之间。") }
         return nil
     }
 
@@ -50,11 +50,11 @@ struct HikingManagedRouteImporter: View {
             if let response {
                 VStack(spacing: 18) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(.green)
-                    Text("线路已发布").font(.title.bold())
+                    Text(L10n.ui("线路已发布")).font(.title.bold())
                     Text("\(response.title) · \(destination.name)").foregroundStyle(.secondary)
                     NavigationLink {
                         HikingPublishedRouteView(api: api, initial: response)
-                    } label: { Text("查看公开线路").padding(.horizontal, 12) }
+                    } label: { Text(L10n.ui("查看公开线路")).padding(.horizontal, 12) }
                     .buttonStyle(.borderedProminent)
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -64,35 +64,35 @@ struct HikingManagedRouteImporter: View {
                             HikingDestinationMapPreview(geometry: destination.geometry, line: track.geometry)
                             if let fileName { Text(fileName).font(.subheadline).foregroundStyle(.secondary) }
                         }
-                        Button(track == nil ? "选择 GeoJSON 文件" : "更换轨迹文件", systemImage: "doc.badge.plus") { importing = true }
-                    } header: { Text("线路轨迹") } footer: {
-                        if track == nil { Text("选择包含线路轨迹的 GeoJSON 文件，最大 2 MB。") }
+                        Button(track == nil ? L10n.ui("选择 GeoJSON 文件") : L10n.ui("更换轨迹文件"), systemImage: "doc.badge.plus") { importing = true }
+                    } header: { Text(L10n.ui("线路轨迹")) } footer: {
+                        if track == nil { Text(L10n.ui("选择包含线路轨迹的 GeoJSON 文件，最大 2 MB。")) }
                     }
 
                     if track != nil {
-                        Section("线路资料") {
-                            TextField("线路名称", text: $title)
-                            Picker("难度", selection: $difficulty) {
+                        Section(L10n.ui("线路资料")) {
+                            TextField(L10n.ui("线路名称"), text: $title)
+                            Picker(L10n.ui("难度"), selection: $difficulty) {
                                 ForEach(HikingRouteDifficulty.allCases) { Text($0.title).tag($0) }
                             }
-                            Picker("走法", selection: $routeType) {
-                                Text("往返").tag("out_and_back")
-                                Text("环线").tag("loop")
-                                Text("穿越").tag("point_to_point")
+                            Picker(L10n.ui("走法"), selection: $routeType) {
+                                Text(L10n.ui("往返")).tag("out_and_back")
+                                Text(L10n.ui("环线")).tag("loop")
+                                Text(L10n.ui("穿越")).tag("point_to_point")
                             }
-                            Toggle("完整线路", isOn: $complete)
-                            DisclosureGroup("补充线路资料") {
-                                TextField("线路说明", text: $description, axis: .vertical)
-                                TextField("预计分钟数（选填）", value: $minutes, format: .number)
+                            Toggle(L10n.ui("完整线路"), isOn: $complete)
+                            DisclosureGroup(L10n.ui("补充线路资料")) {
+                                TextField(L10n.ui("线路说明"), text: $description, axis: .vertical)
+                                TextField(L10n.ui("预计分钟数（选填）"), value: $minutes, format: .number)
                                     .keyboardType(.numberPad)
-                                TextField("累计爬升（米，选填）", value: $ascent, format: .number)
+                                TextField(L10n.ui("累计爬升（米，选填）"), value: $ascent, format: .number)
                                     .keyboardType(.numberPad)
                             }
                         }
                         Section {
-                            TextField("归属确认依据", text: $reason, axis: .vertical)
-                        } header: { Text("归属地点 · \(destination.name)") } footer: {
-                            Text("写明判断依据，例如线路经过的地标。")
+                            TextField(L10n.ui("归属确认依据"), text: $reason, axis: .vertical)
+                        } header: { Text(L10n.ui("归属地点 · {1}", "\(destination.name)")) } footer: {
+                            Text(L10n.ui("写明判断依据，例如线路经过的地标。"))
                         }
                         if let validationMessage { Text(validationMessage).font(.footnote).foregroundStyle(.red) }
                     }
@@ -105,7 +105,7 @@ struct HikingManagedRouteImporter: View {
                         Button {
                             confirming = true
                         } label: {
-                            Text(sending ? "正在发布…" : "确认归属并发布")
+                            Text(sending ? L10n.ui("正在发布…") : L10n.ui("确认归属并发布"))
                                 .frame(maxWidth: .infinity).padding(.vertical, 5)
                         }
                         .buttonStyle(.borderedProminent).controlSize(.large)
@@ -115,7 +115,7 @@ struct HikingManagedRouteImporter: View {
                 }
             }
         }
-        .navigationTitle(response == nil ? "发布线路" : "发布结果")
+        .navigationTitle(response == nil ? L10n.ui("发布线路") : L10n.ui("发布结果"))
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, UTType(filenameExtension: "geojson") ?? .json]) {
             do {
                 let file = try $0.get()
@@ -132,11 +132,11 @@ struct HikingManagedRouteImporter: View {
                 self.error = error.localizedDescription
             }
         }
-        .confirmationDialog("发布到「\(destination.name)」？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("公开线路") { Task { await publish() } }
-            Button("继续编辑", role: .cancel) {}
+        .confirmationDialog(L10n.ui("发布到「{1}」？", "\(destination.name)"), isPresented: $confirming, titleVisibility: .visible) {
+            Button(L10n.ui("公开线路")) { Task { await publish() } }
+            Button(L10n.ui("继续编辑"), role: .cancel) {}
         } message: {
-            Text("发布后，用户可在此地点查看轨迹和线路资料。请确认文件可公开使用。")
+            Text(L10n.ui("发布后，用户可在此地点查看轨迹和线路资料。请确认文件可公开使用。"))
         }
     }
 

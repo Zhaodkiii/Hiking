@@ -18,34 +18,34 @@ struct RecordingLiveShareToggle: View {
             }
         })) {
             if placeDetails {
-                PlaceLabel("公开本次徒步", icon: "globe", hint: "包含完整轨迹、标记和照片")
-            } else { Text("公开本次徒步") }
+                PlaceLabel(L10n.ui("公开本次徒步"), icon: "globe", hint: L10n.ui("包含完整轨迹、标记和照片"))
+            } else { Text(L10n.ui("公开本次徒步")) }
         }
         .padding(.vertical, placeDetails ? 12 : 0)
         .disabled(!recording.canResume || (placeDetails && !broadcast.isPublic && !live.canShareInPlace))
-        .alert("公开本次徒步？", isPresented: $confirming) {
-            Button("取消", role: .cancel) {}
-            Button("公开") {
+        .alert(L10n.ui("公开本次徒步？"), isPresented: $confirming) {
+            Button(L10n.ui("取消"), role: .cancel) {}
+            Button(L10n.ui("公开")) {
                 do {
                     try broadcast.start(recording)
                     if placeDetails { live.sharing.start() }
                 } catch { failed = true }
             }
         } message: {
-            Text((placeDetails ? "将同时开启位置共享。" : "") + "共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。")
+            Text((placeDetails ? L10n.ui("将同时开启位置共享。") : "") + L10n.ui("共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。"))
         }
-        .alert("无法更新公开设置，请检查登录状态和本地存储", isPresented: $failed) { Button("确定") {} }
+        .alert(L10n.ui("无法更新公开设置，请检查登录状态和本地存储"), isPresented: $failed) { Button(L10n.ui("确定")) {} }
         if placeDetails && broadcast.isPublic {
             Divider()
             HStack {
-                PlaceLabel("同步间隔", icon: "clock",
-                           hint: broadcast.delayed ? "同步延迟，将自动重试" :
-                               live.sharing.mine == nil ? "位置共享生效后展示轨迹" : nil)
+                PlaceLabel(L10n.ui("同步间隔"), icon: "clock",
+                           hint: broadcast.delayed ? L10n.ui("同步延迟，将自动重试") :
+                               live.sharing.mine == nil ? L10n.ui("位置共享生效后展示轨迹") : nil)
                 Spacer()
-                Picker("同步间隔", selection: Bindable(broadcast).interval) {
-                    Text("30 秒").tag(30)
-                    Text("1 分钟").tag(60)
-                    Text("2 分钟").tag(120)
+                Picker(L10n.ui("同步间隔"), selection: Bindable(broadcast).interval) {
+                    Text(L10n.ui("30 秒")).tag(30)
+                    Text(L10n.ui("1 分钟")).tag(60)
+                    Text(L10n.ui("2 分钟")).tag(120)
                 }.labelsHidden()
             }
             .frame(minHeight: 57)
@@ -167,7 +167,7 @@ struct RecordingLiveInput: View {
                 if !hasPhoto && !live.composing { live.inputOpen = false }
             }
         } else if live.joined {
-            Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") {
+            Button(L10n.ui("现场连接已中断，重新进入"), systemImage: "arrow.clockwise") {
                 if live.activeTeam { live.select(.team, runtime: runtime) }
                 else { live.openPlaceSheet() }
             }
@@ -186,17 +186,17 @@ struct RecordingLiveChatStatus: View {
                 HStack(spacing: 6) {
                     Circle().fill(recording.phase == .recording ? Color.green : .orange)
                         .frame(width: 8, height: 8)
-                    Text(recording.phase == .recording ? "记录中" : "已暂停")
+                    Text(recording.phase == .recording ? L10n.ui("记录中") : L10n.ui("已暂停"))
                     Text(Duration.seconds(recording.seconds).formatted(.time(pattern: .hourMinuteSecond)))
                         .monospacedDigit()
                 }.font(.subheadline.weight(.medium))
             }
             Spacer(minLength: 0)
             if let sharing, sharing.request != nil {
-                Button("关闭共享") { sharing.stop() }.buttonStyle(.bordered)
+                Button(L10n.ui("关闭共享")) { sharing.stop() }.buttonStyle(.bordered)
             }
             if recording.phase == .recording {
-                Button("暂停", systemImage: "pause.fill") {
+                Button(L10n.ui("暂停"), systemImage: "pause.fill") {
                     recording.pause()
                 }.buttonStyle(.bordered).accessibilityIdentifier("recording.live.pause")
             }
@@ -286,7 +286,7 @@ private struct RecordingLiveHost: ViewModifier {
                       abs(fix.timestamp.timeIntervalSinceNow) < 8 else { return }
                 if ChatMapGeometry.identity(fix, geometry: geometry) == "offsite" {
                     live.sharing.stop()
-                    live.notice = "已离开地点范围，位置共享已关闭。"
+                    live.notice = L10n.ui("已离开地点范围，位置共享已关闭。")
                 }
             }
             .onChange(of: recording.broadcast.interval) { recording.broadcast.wake() }

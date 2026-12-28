@@ -4,10 +4,10 @@ enum PlaceRelation: String, CaseIterable {
     case all, start, via, end
     var title: String {
         switch self {
-        case .all: "全部"
-        case .start: "从这里出发"
-        case .via: "途经这里"
-        case .end: "到达这里"
+        case .all: L10n.ui("全部")
+        case .start: L10n.ui("从这里出发")
+        case .via: L10n.ui("途经这里")
+        case .end: L10n.ui("到达这里")
         }
     }
 }
@@ -15,7 +15,7 @@ enum PlaceRelation: String, CaseIterable {
 struct PlaceRelationPicker: View {
     @Binding var selection: PlaceRelation
     var body: some View {
-        Picker("与地点的关系", selection: $selection) {
+        Picker(L10n.ui("与地点的关系"), selection: $selection) {
             ForEach(PlaceRelation.allCases, id: \.self) { Text($0.title).tag($0) }
         }.pickerStyle(.segmented)
     }
@@ -29,13 +29,13 @@ nonisolated struct HikingPlaceMatch: Codable, Sendable {
     let insideM: Double
 
     var labels: String {
-        [primary ? "主要地点" : nil, startHit ? "起点" : nil, via ? "途经" : nil, endHit ? "终点" : nil]
+        [primary ? L10n.ui("主要地点") : nil, startHit ? L10n.ui("起点") : nil, via ? L10n.ui("途经") : nil, endHit ? L10n.ui("终点") : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
     var summary: String {
         guard insideM > 0 else { return labels }
         let distance = insideM < 1000 ? String(format: "%.0f m", insideM) : String(format: "%.2f km", insideM / 1000)
-        return labels + "　区域内约 " + distance
+        return labels + L10n.ui("　区域内约 ") + distance
     }
 }
 
@@ -50,11 +50,11 @@ struct HikingPlaceActivity: Decodable, Identifiable {
     var id: String { activityId + "/" + destinationId }
 
     var dateLabel: String {
-        guard let startedAt else { return "活动记录" }
+        guard let startedAt else { return L10n.ui("活动记录") }
         let parser = ISO8601DateFormatter()
         let whole = parser.date(from: startedAt)
         parser.formatOptions.insert(.withFractionalSeconds)
-        return (whole ?? parser.date(from: startedAt))?.formatted(date: .numeric, time: .shortened) ?? "活动记录"
+        return (whole ?? parser.date(from: startedAt))?.formatted(date: .numeric, time: .shortened) ?? L10n.ui("活动记录")
     }
 }
 
@@ -85,9 +85,9 @@ struct HikingPlaceActivities: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("我的活动").font(.headline)
+                Text(L10n.ui("我的活动")).font(.headline)
                 Spacer()
-                Label("仅自己可见", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+                Label(L10n.ui("仅自己可见"), systemImage: "lock").font(.caption).foregroundStyle(.secondary)
             }
             ForEach(rows) { row in
                 NavigationLink {
@@ -112,11 +112,11 @@ struct HikingPlaceActivities: View {
                 ProgressView()
             } else if let error {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
-                Button("重新加载") { Task { await load(more: cursor != nil) } }
+                Button(L10n.ui("重新加载")) { Task { await load(more: cursor != nil) } }
             } else if cursor != nil {
-                Button("更多活动") { Task { await load(more: true) } }
+                Button(L10n.ui("更多活动")) { Task { await load(more: true) } }
             } else if rows.isEmpty {
-                Text("暂无匹配的已同步活动").font(.footnote).foregroundStyle(.secondary)
+                Text(L10n.ui("暂无匹配的已同步活动")).font(.footnote).foregroundStyle(.secondary)
             }
         }.padding(.horizontal, 18).padding(.vertical, rows.isEmpty && !loading && error == nil ? 0:12)
         .frame(height:rows.isEmpty && !loading && error == nil ? 0:nil).clipped().accessibilityHidden(rows.isEmpty && !loading && error == nil)
@@ -153,12 +153,12 @@ private struct LinkedActivityDetail: View {
     var body: some View {
         Group {
             if owner == nil || api?.accountID != owner {
-                ContentUnavailableView("账号已切换", systemImage: "lock")
+                ContentUnavailableView(L10n.ui("账号已切换"), systemImage: "lock")
             } else if let record {
                 HikingSavedActivityView(session: session, record: record, onOpenRecording: openRecording)
             } else if loaded {
-                ContentUnavailableView("本机暂无这条记录", systemImage: "icloud.and.arrow.down",
-                    description: Text("请在徒步记录中同步活动后再查看完整轨迹。"))
+                ContentUnavailableView(L10n.ui("本机暂无这条记录"), systemImage: "icloud.and.arrow.down",
+                    description: Text(L10n.ui("请在徒步记录中同步活动后再查看完整轨迹。")))
             } else {
                 ProgressView()
             }

@@ -173,7 +173,7 @@ nonisolated final class ChatMapTests: XCTestCase {
         share.confirm(me, for: token, until: end)
         XCTAssertEqual(snapshot().count, 2)
         XCTAssertEqual(share.visible(peers: [peer, me], showPeers: true, now: now).count, 2)
-        XCTAssertEqual(share.visible(peers: [peer], showPeers: false, now: now).first?.name, "我")
+        XCTAssertEqual(share.visible(peers: [peer], showPeers: false, now: now).first?.name, (L10n.usesChinese ? "我" : "Me"))
         XCTAssertTrue(share.visible(peers: [peer], showPeers: true, now: end).isEmpty)
         let layer = LiveAvatarLayer { _ in nil }
         let map = MKMapView()
@@ -186,7 +186,7 @@ nonisolated final class ChatMapTests: XCTestCase {
         let cluster = MKClusterAnnotation(memberAnnotations: pins)
         XCTAssertEqual((layer.view(for: cluster, on: map) as? MKMarkerAnnotationView)?.glyphText, "2")
         XCTAssertTrue(layer.select(cluster, on: map))
-        XCTAssertEqual(Set(layer.selection.map(\.name)), ["我", "peer"])
+        XCTAssertEqual(Set(layer.selection.map(\.name)), [(L10n.usesChinese ? "我" : "Me"), "peer"])
         share.stop()
         share.confirm(me, for: token, until: end)
         XCTAssertNil(share.mine)

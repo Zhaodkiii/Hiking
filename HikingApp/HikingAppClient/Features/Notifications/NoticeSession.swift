@@ -16,6 +16,14 @@ final class NoticeSession {
     var capabilities: NoticeValue = [:]
     var binding = ""
     var revokeHandle = ""
+    enum RegistrationPhase { case pending, connected, unavailable }
+    var registrationPhase: RegistrationPhase {
+        switch endpointState {
+        case "正在登记设备", "等待设备令牌", "等待登记": .pending
+        case "已连接": .connected
+        default: .unavailable
+        }
+    }
     var endpointState = "等待登记"
     var diagnostics: NoticeValue = .null
     var entries = [NoticeValue]()
@@ -302,7 +310,7 @@ final class NoticeSession {
             try await db.enqueue(op)
             try await reloadCache()
             await flush()
-        } catch { queueMessage = "操作未保存，请检查可用空间并重试" }
+        } catch { queueMessage = L10n.ui("操作未保存，请检查可用空间并重试") }
     }
     func clearFailedAction() async {
         failedAction = nil
@@ -388,7 +396,7 @@ final class NoticeSession {
                         open(response)
                     case "actions/":
                         if response["result"].text == "failed" {
-                            await recordFailure(op, reason: "快捷操作失败，请进入会话查看")
+                            await recordFailure(op, reason: L10n.ui("快捷操作失败，请进入会话查看"))
                         } else if ["pending", "accepted", "processing"].contains(response["result"].text),
                             UUID(uuidString: response["operation_id"].text) != nil
                         {
@@ -403,7 +411,7 @@ final class NoticeSession {
                             if ["pending", "accepted", "processing"].contains(response["result"].text) {
                                 throw URLError(.timedOut)
                             }
-                            if response["result"].text == "failed" { await recordFailure(op, reason: "快捷操作未完成，请回到原会话") }
+                            if response["result"].text == "failed" { await recordFailure(op, reason: L10n.ui("快捷操作未完成，请回到原会话")) }
                         }
                         if op.path.hasPrefix("consents/") { await refreshPreferences() }
                     }
@@ -417,21 +425,21 @@ final class NoticeSession {
                             let changes = op.body?["changes"]
                         {
                             preferenceConflict = changes
-                            queueMessage = "其他设备已更改设置，请核对后选择"
+                            queueMessage = L10n.ui("其他设备已更改设置，请核对后选择")
                         } else {
-                            queueMessage = "未能保存，已重新检查云端设置"
+                            queueMessage = L10n.ui("未能保存，已重新检查云端设置")
                         }
                         continue
                     } else if op.path.hasPrefix("actions/") {
-                        let label = op.body?["action"].text == "reply" ? "快捷回复未发送" : "快捷操作未完成"
-                        await recordFailure(op, reason: label + (fault.status == 410 ? "，此通知已过期" : "，请检查当前会话权限"))
+                        let label = op.body?["action"].text == "reply" ? L10n.ui("快捷回复未发送") : L10n.ui("快捷操作未完成")
+                        await recordFailure(op, reason: label + (fault.status == 410 ? L10n.ui("，此通知已过期") : L10n.ui("，请检查当前会话权限")))
                     } else if op.path == "resolve/" {
                         guard try await db.containsCommand(op.id), epoch == detailEpoch, alive else { continue }
                         if !op.eventRef.isEmpty { track("route_failed", op.eventRef) }
-                        hub.message = "通知已失效或没有访问权限"
+                        hub.message = L10n.ui("通知已失效或没有访问权限")
                         hub.link = NoticeLink(kind: "center", target: "")
                     } else {
-                        queueMessage = "操作已失效，请打开最新详情"
+                        queueMessage = L10n.ui("操作已失效，请打开最新详情")
                         hub.message = queueMessage
                     }
                     try await db.remove(op.id)
@@ -465,7 +473,7 @@ final class NoticeSession {
             if postponed { throw URLError(.timedOut) }
             if queue.contains(where: { $0.path != "events/" }) { changeHint() }
         } catch {
-            queueMessage = "有操作等待同步，联网后将重试"
+            queueMessage = L10n.ui("有操作等待同步，联网后将重试")
             retry?.cancel()
             retry = Task {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
@@ -476,7 +484,7 @@ final class NoticeSession {
 
     func resolve(_ route: String, eventRef: String = "") async {
         guard NoticeCard.valid(route), online else {
-            hub.message = "请联网后再打开详情"
+            hub.message = L10n.ui("请联网后再打开详情")
             return
         }
         let command = NoticeCommand(
@@ -488,7 +496,7 @@ final class NoticeSession {
         do {
             try await db.transfer(command, unique: nil)
             await flush()
-        } catch { hub.message = "暂时无法打开，请重试" }
+        } catch { hub.message = L10n.ui("暂时无法打开，请重试") }
     }
     func open(_ data: NoticeValue) {
         let target = data["target"]
@@ -498,7 +506,7 @@ final class NoticeSession {
             "chat", "requests", "plan", "approval", "invite", "trail", "profile", "route", "service", "settings",
         ]
         guard alive, kinds.contains(kind), ["settings", "requests"].contains(kind) || NoticeCard.valid(id) else {
-            hub.message = "暂无可访问的详情"
+            hub.message = L10n.ui("暂无可访问的详情")
             hub.link = NoticeLink(kind: "center", target: "")
             return
         }
@@ -546,15 +554,15 @@ final class NoticeSession {
         guard show else { return }
         let title: String
         if !prefs["in_app_detail"].bool() {
-            title = "徒步有新消息"
+            title = L10n.ui("徒步有新消息")
         } else if scene.hasPrefix("plan.") {
-            title = "行程有更新，点按查看"
+            title = L10n.ui("行程有更新，点按查看")
         } else if scene == "im.mention" {
-            title = "有人在会话中提到了你"
+            title = L10n.ui("有人在会话中提到了你")
         } else if scene.hasPrefix("outing.") {
-            title = "同行邀请有更新"
+            title = L10n.ui("同行邀请有更新")
         } else {
-            title = "徒步有新消息"
+            title = L10n.ui("徒步有新消息")
         }
         hub.offer(.init(group: room ?? event, id: event, route: route, title: title,
                         opensInbox: scene.hasPrefix("im.") && scene != "im.request"))

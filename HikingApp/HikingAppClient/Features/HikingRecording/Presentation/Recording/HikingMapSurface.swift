@@ -5,9 +5,9 @@ import Combine
 extension MKUserTrackingMode {
     var hikingButton: (symbol: String, title: String, next: MKUserTrackingMode) {
         switch self {
-        case .follow: ("location.fill", "北向跟随", .followWithHeading)
-        case .followWithHeading: ("location.north.line.fill", "航向跟随", .none)
-        default: ("location", "自由浏览", .follow)
+        case .follow: ("location.fill", L10n.ui("北向跟随"), .followWithHeading)
+        case .followWithHeading: ("location.north.line.fill", L10n.ui("航向跟随"), .none)
+        default: ("location", L10n.ui("自由浏览"), .follow)
         }
     }
 
@@ -218,17 +218,17 @@ struct HikingMapSurface: View {
     private func deviationBanner(_ status: HikingReferenceDeviation.Status) -> some View {
         switch status {
         case .approaching(let meters):
-            Text("尚未到达线路 · 距线路约 " + RecordingRouteDistance.text(Double(meters)))
+            Text(L10n.ui("尚未到达线路 · 距线路约 ") + RecordingRouteDistance.text(Double(meters)))
                 .font(.footnote.bold()).padding(10).background(.regularMaterial, in: Capsule())
         case .offRoute(let meters):
-            Label("已偏离参考线路约 \(meters) 米", systemImage: "exclamationmark.triangle.fill")
+            Label(L10n.ui("已偏离参考线路约 {1} 米", "\(meters)"), systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.bold())
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .foregroundStyle(.black)
                 .background(.yellow, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityIdentifier("recording.offRoute")
         case .waiting, .weakSignal:
-            Label(status == .weakSignal ? "定位精度不足，暂停偏航判断" : "等待可靠定位", systemImage: "location.slash")
+            Label(status == .weakSignal ? L10n.ui("定位精度不足，暂停偏航判断") : L10n.ui("等待可靠定位"), systemImage: "location.slash")
                 .font(.footnote)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -239,9 +239,9 @@ struct HikingMapSurface: View {
     }
 
     private func gpsStatus(at now: Date) -> String {
-        guard let location, location.horizontalAccuracy >= 0 else { return "等待定位" }
-        if now.timeIntervalSince(location.timestamp) > 30 { return "上次定位" }
-        return location.horizontalAccuracy > 50 ? "定位较弱" : "GPS"
+        guard let location, location.horizontalAccuracy >= 0 else { return L10n.ui("等待定位") }
+        if now.timeIntervalSince(location.timestamp) > 30 { return L10n.ui("上次定位") }
+        return location.horizontalAccuracy > 50 ? L10n.ui("定位较弱") : "GPS"
     }
 
     var body: some View {
@@ -295,11 +295,11 @@ struct HikingMapSurface: View {
                 if available > 90 {
                     VStack(spacing: 4) {
                         if isPaused {
-                            Text("已暂停").font(.subheadline.bold()).frame(maxWidth: .infinity)
+                            Text(L10n.ui("已暂停")).font(.subheadline.bold()).frame(maxWidth: .infinity)
                                 .padding(.vertical, 6).background(Color(red: 1, green: 0.83, blue: 0.27))
                         }
                         HStack(alignment: .top) {
-                            tool("chevron.down", "收起记录页面", action: onClose)
+                            tool("chevron.down", L10n.ui("收起记录页面"), action: onClose)
                                 .accessibilityIdentifier("recording.close")
                             #if DEBUG
                             if isActive && !isPaused && !editingComment {
@@ -313,13 +313,13 @@ struct HikingMapSurface: View {
                                 }
                                 Menu {
                                     if !showShortcuts {
-                                        if let onCapture { Button("拍摄沿途照片", systemImage: "camera", action: onCapture) }
-                                        if let onMark { Button("添加路况标记", systemImage: "mappin.and.ellipse", action: onMark) }
+                                        if let onCapture { Button(L10n.ui("拍摄沿途照片"), systemImage: "camera", action: onCapture) }
+                                        if let onMark { Button(L10n.ui("添加路况标记"), systemImage: "mappin.and.ellipse", action: onMark) }
                                         Divider()
                                     }
-                                    Button("地图图层", systemImage: "square.2.layers.3d") { sheet = .layers }
-                                    Button("搜索地点", systemImage: "magnifyingglass") { sheet = .search }
-                                    Button("位置详情", systemImage: "info.circle") { sheet = .gps }
+                                    Button(L10n.ui("地图图层"), systemImage: "square.2.layers.3d") { sheet = .layers }
+                                    Button(L10n.ui("搜索地点"), systemImage: "magnifyingglass") { sheet = .search }
+                                    Button(L10n.ui("位置详情"), systemImage: "info.circle") { sheet = .gps }
                                 } label: {
                                     TimelineView(.periodic(from: .now, by: 5)) { timeline in
                                         let weakGPS = gpsStatus(at: timeline.date) != "GPS"
@@ -328,19 +328,19 @@ struct HikingMapSurface: View {
                                             .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
                                             .accessibilityValue(gpsStatus(at: timeline.date))
                                     }
-                                }.accessibilityLabel("更多地图工具").accessibilityIdentifier("recording.tools")
+                                }.accessibilityLabel(L10n.ui("更多地图工具")).accessibilityIdentifier("recording.tools")
                             } else {
                                 Button { sheet = .layers } label: {
                                     HikingMapLayerTile(center: reference.first?.first ?? location?.coordinate,
                                                        mapType: style == .standard ? .standard : style == .hybrid ? .hybrid : .satellite,
-                                                       label: style.rawValue, symbol: style.symbol)
-                                }.accessibilityLabel("地图图层")
+                                                       label: L10n.ui(style.rawValue), symbol: style.symbol)
+                                }.accessibilityLabel(L10n.ui("地图图层"))
                             }
                         }
                         .padding(.horizontal, 14)
                         #if DEBUG
                         if isActive && !isPaused && previewingRecovery {
-                            Label("测试轨迹 · 已停止 GPS 采集", systemImage: "hammer.fill")
+                            Label(L10n.ui("测试轨迹 · 已停止 GPS 采集"), systemImage: "hammer.fill")
                                 .font(.caption.weight(.medium))
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.regularMaterial, in: Capsule())
@@ -387,8 +387,8 @@ struct HikingMapSurface: View {
                             navigationButton
                             Spacer()
                             VStack(spacing: 5) {
-                                tool("magnifyingglass", "搜索地点") { sheet = .search }
-                                tool("info.circle", "位置详情") { sheet = .gps }
+                                tool("magnifyingglass", L10n.ui("搜索地点")) { sheet = .search }
+                                tool("info.circle", L10n.ui("位置详情")) { sheet = .gps }
                             }
                         } else {
                             recordingToolRow(showShortcuts: showShortcuts)
@@ -402,7 +402,7 @@ struct HikingMapSurface: View {
                     VStack {
                         HStack {
                             Spacer()
-                            tool("xmark", "关闭地图面板") { sheet = nil }
+                            tool("xmark", L10n.ui("关闭地图面板")) { sheet = nil }
                         }
                         ScrollView { inspector(item) }
                     }
@@ -442,7 +442,7 @@ struct HikingMapSurface: View {
             VStack(spacing: 8) {
                 RecordingChatButton(live: tools.live)
                 if showShortcuts, let onCapture {
-                    tool("camera", "拍摄沿途照片", action: onCapture)
+                    tool("camera", L10n.ui("拍摄沿途照片"), action: onCapture)
                         .accessibilityIdentifier("recording.quickCamera")
                 }
             }
@@ -454,7 +454,7 @@ struct HikingMapSurface: View {
         }
         VStack(spacing: 8) {
             if showShortcuts, let onMark {
-                tool("mappin.and.ellipse", "添加路况标记", action: onMark)
+                tool("mappin.and.ellipse", L10n.ui("添加路况标记"), action: onMark)
                     .accessibilityIdentifier("recording.quickMark")
             }
             navigationButton
@@ -465,17 +465,17 @@ struct HikingMapSurface: View {
             switch item {
             case .layers:
                 VStack(alignment: .leading, spacing: 20) {
-                    Picker("地图设置", selection: $details) {
-                        Text("图层").tag(false)
-                        Text("细节").tag(true)
+                    Picker(L10n.ui("地图设置"), selection: $details) {
+                        Text(L10n.ui("图层")).tag(false)
+                        Text(L10n.ui("细节")).tag(true)
                     }.pickerStyle(.segmented).frame(width: 166).frame(maxWidth: .infinity)
                     if details {
-                        Toggle("地图兴趣点", isOn: $showPlaces)
-                        Toggle("本次轨迹", isOn: $showTrack)
+                        Toggle(L10n.ui("地图兴趣点"), isOn: $showPlaces)
+                        Toggle(L10n.ui("本次轨迹"), isOn: $showTrack)
                     } else {
-                        Text("底图").font(.headline)
+                        Text(L10n.ui("底图")).font(.headline)
                         if let offlineTiles {
-                            Toggle("使用离线底图 · 级别 \(offlineTiles.minZoom)–\(offlineTiles.maxZoom)", isOn: $showOffline)
+                            Toggle(L10n.ui("使用离线底图 · 级别 {1}–{2}", "\(offlineTiles.minZoom)", "\(offlineTiles.maxZoom)"), isOn: $showOffline)
                         }
                         HStack(spacing: 10) {
                             ForEach(TrailMapStyle.allCases, id: \.self) { item in
@@ -485,21 +485,21 @@ struct HikingMapSurface: View {
                                 } label: {
                                     VStack(spacing: 9) {
                                         Image(systemName: item.symbol).font(.title2)
-                                        Text(item.rawValue).font(.subheadline)
+                                        Text(L10n.ui(item.rawValue)).font(.subheadline)
                                     }.frame(maxWidth: .infinity).padding(.vertical, 14)
                                         .background(.green.opacity(style == item ? 0.19 : 0.06), in: RoundedRectangle(cornerRadius: 12))
                                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(style == item ? Color.primary : .clear))
                                 }.accessibilityAddTraits(style == item ? .isSelected : [])
                             }
                         }
-                        Text(showOffline ? "底图来自本地 MBTiles，覆盖范围外仍显示轨迹。" : "Apple 地图提供底图。离线时，已采集的位置和轨迹仍可显示。")
+                        Text(showOffline ? L10n.ui("底图来自本地 MBTiles，覆盖范围外仍显示轨迹。") : L10n.ui("Apple 地图提供底图。离线时，已采集的位置和轨迹仍可显示。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }.padding(.horizontal, 12).padding(.bottom, 12)
             case .search:
                 if searchTarget != nil {
-                    Button("移除搜索标记") { searchTarget = nil }
+                    Button(L10n.ui("移除搜索标记")) { searchTarget = nil }
                 }
                 HikingMapPlaceSearch(center: reference.first?.first ?? location?.coordinate) { place in
                     searchTarget = place
@@ -507,47 +507,47 @@ struct HikingMapSurface: View {
                 }.padding(.horizontal, 12)
             case .gps:
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("位置详情", systemImage: "location.circle").font(.title2.bold())
+                    Label(L10n.ui("位置详情"), systemImage: "location.circle").font(.title2.bold())
                     if let fix = location, CLLocationCoordinate2DIsValid(fix.coordinate) {
-                        LabeledContent("经度", value: String(format: "%.6f°", fix.coordinate.longitude))
-                        LabeledContent("纬度", value: String(format: "%.6f°", fix.coordinate.latitude))
+                        LabeledContent(L10n.ui("经度"), value: String(format: "%.6f°", fix.coordinate.longitude))
+                        LabeledContent(L10n.ui("纬度"), value: String(format: "%.6f°", fix.coordinate.latitude))
                         if fix.horizontalAccuracy >= 0 {
-                            LabeledContent("水平精度", value: "±\(Int(fix.horizontalAccuracy.rounded())) 米")
+                            LabeledContent(L10n.ui("水平精度"), value: L10n.ui("±{1} 米", "\(Int(fix.horizontalAccuracy.rounded()))"))
                         }
                         if let meters = HikingRouteProximity.meters(from: fix.coordinate, to: reference) {
-                            LabeledContent("至参考线路的估算距离",
-                                           value: meters.formatted(.number.precision(.fractionLength(0))) + " 米")
+                            LabeledContent(L10n.ui("至参考线路的估算距离"),
+                                           value: meters.formatted(.number.precision(.fractionLength(0))) + L10n.ui(" 米"))
                         }
-                        LabeledContent("采样时间", value: fix.timestamp.formatted(date: .omitted, time: .standard))
+                        LabeledContent(L10n.ui("采样时间"), value: fix.timestamp.formatted(date: .omitted, time: .standard))
                     } else {
-                        Text("尚未获得有效的位置。").foregroundStyle(.secondary)
-                        Button("请求当前位置", action: onRequestLocation)
+                        Text(L10n.ui("尚未获得有效的位置。")).foregroundStyle(.secondary)
+                        Button(L10n.ui("请求当前位置"), action: onRequestLocation)
                     }
                     Spacer()
                 }.padding(.horizontal, 12).padding(.bottom, 12)
             }
     }
 
-    private var modeName: String { authorized ? tracking.mode.hikingButton.title : "定位未授权" }
+    private var modeName: String { authorized ? tracking.mode.hikingButton.title : L10n.ui("定位未授权") }
 
     private var trackingHint: String? {
         if case .approaching = deviationStatus, tracking.mode == .none, !isPaused, previewID == nil {
-            return "回到我的位置"
+            return L10n.ui("回到我的位置")
         }
         return navigationFeedback
     }
 
     private var navigationButton: some View {
         let button = tracking.mode.hikingButton
-        return tool(HikingMapTracking.symbol(for: tracking.mode, authorization: authorization), tracking.mode == .none ? "回到我的位置" : "地图导航模式") { selectTracking(button.next) }
+        return tool(HikingMapTracking.symbol(for: tracking.mode, authorization: authorization), tracking.mode == .none ? L10n.ui("回到我的位置") : L10n.ui("地图导航模式")) { selectTracking(button.next) }
             .accessibilityIdentifier("recording.recenter")
             .accessibilityValue(modeName)
-            .accessibilityHint("轻点切换跟随模式，长按选择。")
+            .accessibilityHint(L10n.ui("轻点切换跟随模式，长按选择。"))
             .contextMenu {
-                Picker("地图导航模式", selection: Binding(get: { tracking.mode }, set: selectTracking)) {
-                    Text("自由浏览").tag(MKUserTrackingMode.none)
-                    Text("北向跟随").tag(MKUserTrackingMode.follow)
-                    Text("航向跟随").tag(MKUserTrackingMode.followWithHeading)
+                Picker(L10n.ui("地图导航模式"), selection: Binding(get: { tracking.mode }, set: selectTracking)) {
+                    Text(L10n.ui("自由浏览")).tag(MKUserTrackingMode.none)
+                    Text(L10n.ui("北向跟随")).tag(MKUserTrackingMode.follow)
+                    Text(L10n.ui("航向跟随")).tag(MKUserTrackingMode.followWithHeading)
                 }.pickerStyle(.inline)
             }
             .overlay(alignment: isActive ? .trailing : .leading) {
@@ -599,7 +599,7 @@ private final class HikingPositionView: MKAnnotationView {
         collisionMode = .none
         isEnabled = false
         isAccessibilityElement = true
-        accessibilityLabel = "当前位置"
+        accessibilityLabel = L10n.ui("当前位置")
 
         beam.bounds = CGRect(x: 0, y: 0, width: 32, height: 44)
         beam.anchorPoint = CGPoint(x: 0.5, y: 1)
@@ -900,8 +900,8 @@ private struct TrailMapView: UIViewRepresentable {
                 guard let first = group.first else { continue }
                 let pin = teamPins[key] ?? NearbyTeamPin()
                 pin.teams = group
-                let suffix = first.locationAge(at: Date()) ?? (first.locationSource == "member" ? "队员位置" : nil)
-                let title = group.count > 1 ? "\(group.count) 支队伍" : first.title
+                let suffix = first.locationAge(at: Date()) ?? (first.locationSource == "member" ? L10n.ui("队员位置") : nil)
+                let title = group.count > 1 ? L10n.ui("{1} 支队伍", "\(group.count)") : first.title
                 if pin.title != title {
                     pin.title = title
                 }
@@ -1094,6 +1094,7 @@ private struct TrailMapView: UIViewRepresentable {
         private var savedCamera: MKMapCamera?
         private var savedTracking = MKUserTrackingMode.none
         private var savedReference: String?
+        private weak var guideStart: MKPointAnnotation?
         private var guidePins: [MKPointAnnotation] = []
         private var pendingReferenceRect: MKMapRect?
         private var settledFit: Task<Void, Never>?
@@ -1231,7 +1232,7 @@ private struct TrailMapView: UIViewRepresentable {
                     extent = extent.union(line.boundingMapRect)
                 } else if let only = segment.first {
                     let pin = MKPointAnnotation()
-                    pin.title = "参考轨迹点"
+                    pin.title = L10n.ui("参考轨迹点")
                     pin.coordinate = only
                     guidePins.append(pin)
                     let p = MKMapPoint(only)
@@ -1240,16 +1241,17 @@ private struct TrailMapView: UIViewRepresentable {
             }
             let paths = projectedGuide.lines.filter { $0.count > 1 }
             if let start = paths.first?.first, let end = paths.last?.last {
-                func addPin(_ point: CLLocationCoordinate2D, _ name: String) {
+                func addPin(_ point: CLLocationCoordinate2D, _ name: String, isStart: Bool = false) {
                     let pin = MKPointAnnotation()
                     pin.coordinate = point
-                    pin.title = name
+                    pin.title = L10n.ui(name)
+                    if isStart { guideStart = pin }
                     guidePins.append(pin)
                 }
-                if HikingReferencePath.shapeLabel(paths) == "环线" {
+                if HikingReferencePath.shape(paths) == .loop {
                     addPin(start, "起终点")
                 } else {
-                    addPin(start, "起点")
+                    addPin(start, "起点", isStart: true)
                     addPin(end, "终点")
                 }
                 if let path = paths.max(by: { $0.count < $1.count }) {
@@ -1374,7 +1376,7 @@ private struct TrailMapView: UIViewRepresentable {
                     ?? NearbyTeamMarker(annotation: pin, reuseIdentifier: key)
                 marker.annotation = pin
                 let first = pin.teams.count == 1 ? pin.teams.first : nil
-                let detail = first?.locationAge(at: Date()) ?? (first?.locationSource == "member" ? "队员位置" : nil)
+                let detail = first?.locationAge(at: Date()) ?? (first?.locationSource == "member" ? L10n.ui("队员位置") : nil)
                 marker.configure(title: pin.title, detail: detail)
                 return marker
             }
@@ -1418,7 +1420,7 @@ private struct TrailMapView: UIViewRepresentable {
                     ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "guide-point")
                 marker.annotation = annotation
                 marker.markerTintColor = .routeForest
-                marker.glyphImage = UIImage(systemName: annotation.title == "起点" ? "play.fill" : "flag.checkered")
+                marker.glyphImage = UIImage(systemName: annotation === guideStart ? "play.fill" : "flag.checkered")
                 marker.titleVisibility = .hidden
                 return marker
             }
@@ -1511,7 +1513,7 @@ private final class NearbyTeamMarker: MKAnnotationView {
     func configure(title: String?, detail: String?) {
         label.numberOfLines = detail == nil ? 1 : 2
         label.text = [title, detail].compactMap { $0 }.joined(separator: "\n")
-        accessibilityLabel = ["附近队伍", title, detail].compactMap { $0 }.joined(separator: "，")
+        accessibilityLabel = [L10n.ui("附近队伍"), title, detail].compactMap { $0 }.joined(separator: "，")
         let width = min(114, ceil(label.intrinsicContentSize.width))
         bounds.size = CGSize(width: width + 47, height: 44)
         label.frame = CGRect(x: 35, y: 0, width: width, height: 34)
@@ -1528,7 +1530,7 @@ private struct DebugMapImportButton: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 5) {
                     icon(busy)
-                    Text(busy ? "导入中" : "导入").font(.subheadline.weight(.medium))
+                    Text(busy ? L10n.ui("导入中") : L10n.ui("导入")).font(.subheadline.weight(.medium))
                 }.fixedSize().padding(.horizontal, 12)
                 icon(busy).frame(width: 44)
             }
@@ -1536,8 +1538,8 @@ private struct DebugMapImportButton: View {
             .glassEffect(.regular.interactive(), in: .capsule)
         }
         .disabled(busy)
-        .accessibilityLabel(busy ? "正在导入测试行程" : "导入测试行程")
-        .accessibilityHint("用文件替换本次记录的轨迹和标记")
+        .accessibilityLabel(busy ? L10n.ui("正在导入测试行程") : L10n.ui("导入测试行程"))
+        .accessibilityHint(L10n.ui("用文件替换本次记录的轨迹和标记"))
         .accessibilityIdentifier("recording.debugImport")
     }
 

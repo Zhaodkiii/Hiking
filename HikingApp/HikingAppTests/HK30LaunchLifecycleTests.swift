@@ -136,7 +136,7 @@ nonisolated final class HK30LaunchLifecycleTests: XCTestCase {
             try await online(lifecycle) { lifecycle.authorization == .requiresLogin }
             XCTAssertEqual(store.state, .signedOut)
             XCTAssertFalse(lifecycle.canUseCloud)
-            XCTAssertTrue(lifecycle.invalidationMessage?.contains("其他设备") == true)
+            XCTAssertTrue(lifecycle.invalidationMessage?.contains((L10n.usesChinese ? "其他设备" : "another device")) == true)
             let saved = await snapshot.load()
             XCTAssertNil(saved)
             lifecycle.suspendValidation()

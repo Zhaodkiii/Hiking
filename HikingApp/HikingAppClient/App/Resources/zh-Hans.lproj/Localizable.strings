@@ -316,3 +316,12 @@
 "auth.notification.phone_login_failed" = "验证码错误或已过期，请重新输入";
 "settings.account.device_not_linked" = "未登录";
 "settings.account.device_not_linked.accessibility_hint" = "打开登录页绑定 Apple 或手机号";
+"common.done" = "完成";
+"account_management.sign_in.email" = "邮箱验证码";
+"account_management.sign_in.google" = "Google 登录";
+"account_management.sign_in.device" = "游客模式";
+"打开徒步相机" = "打开徒步相机";
+"Enable Camera Access" = "允许访问相机";
+"Enable Microphone Access" = "允许访问麦克风";
+"Open Settings" = "打开设置";
+"account_management.deactivation.retention_day" = "%d 天";

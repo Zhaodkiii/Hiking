@@ -26,7 +26,28 @@ nonisolated final class ChatPhotoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testRecordingMapZoomRoundTrip() {
+    @MainActor func testRecordingLinkReturnsToPushedPage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 30))
+        let close = app.buttons["recording.close"]
+        if close.waitForExistence(timeout: 3) {
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        }
+        profile.tap()
+        app.buttons["设置"].firstMatch.tap()
+        let storage = app.buttons["settings.storage"]
+        XCTAssertTrue(storage.waitForExistence(timeout: 10))
+        XCUIDevice.shared.system.open(URL(string: "hiking://recording")!)
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        close.tap()
+        XCTAssertTrue(storage.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
+    @MainActor func testRecordingMapRoundTrip() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-chat-photo-ui-test", "-recording-zoom"]

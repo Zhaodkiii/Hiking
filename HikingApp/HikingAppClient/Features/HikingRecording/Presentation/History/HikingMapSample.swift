@@ -54,22 +54,22 @@ struct HikingMapLegend: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Menu {
-                Picker("轨迹颜色", selection: $mode) {
+                Picker(L10n.ui("轨迹颜色"), selection: $mode) {
                     ForEach(HikingMapMode.allCases, id: \.self) { item in
-                        Text(item.rawValue).tag(item)
+                        Text(L10n.ui(item.rawValue)).tag(item)
                     }
                 }
             } label: {
-                Label(mode.rawValue, systemImage: "paintpalette")
+                Label(L10n.ui(mode.rawValue), systemImage: "paintpalette")
                     .font(.subheadline.bold())
                     .frame(minHeight: 36)
             }
             if mode == .speed && !hasSpeed {
-                Text("缺少有效速度数据")
+                Text(L10n.ui("缺少有效速度数据"))
             } else if mode == .altitude && !hasAltitude {
-                Text("缺少有效海拔数据")
+                Text(L10n.ui("缺少有效海拔数据"))
             } else if mode != .normal {
-                Text(mode == .speed ? "速度 km/h" : "海拔 m").bold()
+                Text(mode == .speed ? L10n.ui("速度 km/h") : L10n.ui("海拔 m")).bold()
                 HStack(spacing: 5) {
                     ForEach(0..<4, id: \.self) { index in
                         let values = mode.thresholds
@@ -80,7 +80,7 @@ struct HikingMapLegend: View {
                         }
                     }
                 }.frame(width: 174)
-                Label("未知", systemImage: "minus").foregroundStyle(.secondary)
+                Label(L10n.ui("未知"), systemImage: "minus").foregroundStyle(.secondary)
             }
         }
         .font(.caption2.monospacedDigit())

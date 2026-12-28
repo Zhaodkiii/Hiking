@@ -5,8 +5,8 @@ enum HikingActivitySyncError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .conflict: "云端活动已有变更，本机内容保留，等待核对。"
-        case .invalidReceipt: "服务端同步回执无效，待办仍保存在本机。"
+        case .conflict: L10n.ui("云端活动已有变更，本机内容保留，等待核对。")
+        case .invalidReceipt: L10n.ui("服务端同步回执无效，待办仍保存在本机。")
         }
     }
 }

@@ -14,15 +14,23 @@ enum OutingClock {
     }
     static func formatter(_ pattern: String) -> DateFormatter {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = calendar
         f.timeZone = calendar.timeZone
         f.dateFormat = pattern
         return f
     }
+    static func display(_ template: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = .autoupdatingCurrent
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.setLocalizedDateFormatFromTemplate(template)
+        return f
+    }
     static let wire = formatter("yyyy-MM-dd")
-    static let label = formatter("M月d日 EEE")
-    static let month = formatter("yyyy年M月")
+    static let label = display("MMMEd")
+    static let month = display("yMMMM")
     static let clock = formatter("HH:mm")
     static func time(_ value: String?) -> Date {
         clock.date(from: String((value ?? "08:00").prefix(5))) ?? Date()
@@ -123,16 +131,16 @@ extension DestinationAPI {
 func outingError(_ error: Error) -> String {
     if case DestinationAPIError.http(let status, let message) = error {
         switch message {
-        case "ALREADY_IN_TEAM": return "这一天已有队伍，请先查看当天同行。"
-        case "STRANGER_LIMIT_REACHED": return "等待对方回复后可继续聊天。"
-        case "CONTACT_UNAVAILABLE": return "对方目前无法接收邀请。"
-        case "DATE_RANGE": return "请选择今天起一年内的日期。"
-        case "DEPARTURE_PASSED": return "出发时间已过，请重新选择时间。"
-        case "ALREADY_REGISTERED": return "当天已登记，请在我的出行中修改。"
-        case "FORMAL_ACCOUNT_REQUIRED": return "请先在账户中绑定正式登录方式。"
+        case "ALREADY_IN_TEAM": return L10n.ui("这一天已有队伍，请先查看当天同行。")
+        case "STRANGER_LIMIT_REACHED": return L10n.ui("等待对方回复后可继续聊天。")
+        case "CONTACT_UNAVAILABLE": return L10n.ui("对方目前无法接收邀请。")
+        case "DATE_RANGE": return L10n.ui("请选择今天起一年内的日期。")
+        case "DEPARTURE_PASSED": return L10n.ui("出发时间已过，请重新选择时间。")
+        case "ALREADY_REGISTERED": return L10n.ui("当天已登记，请在我的出行中修改。")
+        case "FORMAL_ACCOUNT_REQUIRED": return L10n.ui("请先在账户中绑定正式登录方式。")
         default: break
         }
-        if status == 409 || status == 404 { return "行程已变更或不再可用，请刷新后重试。" }
+        if status == 409 || status == 404 { return L10n.ui("行程已变更或不再可用，请刷新后重试。") }
     }
     return error.localizedDescription
 }
@@ -157,7 +165,7 @@ struct OutingSegments: View {
     let second: String
     @Binding var selection: Bool
     var body: some View {
-        Picker("切换视图", selection: $selection) {
+        Picker(L10n.ui("切换视图"), selection: $selection) {
             Text(first).tag(false)
             Text(second).tag(true)
         }

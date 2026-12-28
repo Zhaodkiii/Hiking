@@ -14,9 +14,9 @@ nonisolated final class HikingPlaceActivityTests: XCTestCase {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let page = try decoder.decode(HikingPage<HikingPlaceActivity>.self, from: data)
         let row = try XCTUnwrap(page.items.first)
-        XCTAssertEqual(row.placeMatch.labels, "途经 · 终点")
+        XCTAssertEqual(row.placeMatch.labels, (L10n.usesChinese ? "途经 · 终点" : "Via · Finish"))
         XCTAssertTrue(row.placeMatch.summary.contains("13.20 km"))
-        XCTAssertNotEqual(row.dateLabel, "活动记录")
+        XCTAssertNotEqual(row.dateLabel, (L10n.usesChinese ? "活动记录" : "Activities"))
     }
 
     @MainActor func testPreviewKeepsGapsAndLastFix() throws {

@@ -312,16 +312,16 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                    let last = tracks.last(where: { $0.id == selected })?.path {
                     let start = first.points()[0].coordinate
                     let end = last.points()[last.pointCount - 1].coordinate
-                    entries.append(("起点", start, "figure.hiking"))
+                    entries.append((L10n.ui("起点"), start, "figure.hiking"))
                     if MKMapPoint(start).distance(to: MKMapPoint(end)) > 25 {
-                        entries.append(("终点", end, "flag.checkered"))
+                        entries.append((L10n.ui("终点"), end, "flag.checkered"))
                     }
                 }
             }
             for area in model.areas {
                 names.insert(area.name)
                 let point = CLLocationCoordinate2D(latitude: area.center.lat, longitude: area.center.lon)
-                entries.append(("\(area.name) · \(area.range) 人", HikingCoordinates.display(point), "person.2.fill"))
+                entries.append((L10n.ui("{1} · {2} 人", "\(area.name)", "\(area.range)"), HikingCoordinates.display(point), "person.2.fill"))
             }
             for place in model.places where names.insert(place.name).inserted {
                 let point = CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon)

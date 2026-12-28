@@ -62,7 +62,7 @@ struct HikingPublishedRouteView: View {
                 detailPage
             }
         }
-        .navigationTitle(unavailable || blocked ? "线路详情" : (compact ? route.detailTitle : ""))
+        .navigationTitle(unavailable || blocked ? L10n.ui("线路详情") : (compact ? route.detailTitle : ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackgroundVisibility(unavailable || compact ? .visible : .hidden, for: .navigationBar)
         .toolbar {
@@ -73,7 +73,7 @@ struct HikingPublishedRouteView: View {
                     ShareLink(item: shareText) {
                         Image(systemName: "square.and.arrow.up")
                     }
-                    .accessibilityLabel("分享线路")
+                    .accessibilityLabel(L10n.ui("分享线路"))
                 }
             }
         }
@@ -146,7 +146,7 @@ struct HikingPublishedRouteView: View {
             }
         }
         .navigationDestination(isPresented: $showOffline) {
-            ScrollView { offlineSection }.navigationTitle("离线使用").navigationBarTitleDisplayMode(.inline)
+            ScrollView { offlineSection }.navigationTitle(L10n.ui("离线使用")).navigationBarTitleDisplayMode(.inline)
         }
         .refreshable { await load(); plazaRevision += 1 }
         .ignoresSafeArea(.container, edges: place == nil ? [] : .top)
@@ -161,8 +161,8 @@ struct HikingPublishedRouteView: View {
                             PublishedRouteRelatedSection(api: api, route: route, selectRoute: selectRoute, fromLiveMap: fromLiveMap)
                                 .padding(inset)
                         }
-                    }.navigationTitle("行前准备").navigationBarTitleDisplayMode(.inline)
-                } label: { Image(systemName: "info.circle") }.accessibilityLabel("行前准备与线路信息")
+                    }.navigationTitle(L10n.ui("行前准备")).navigationBarTitleDisplayMode(.inline)
+                } label: { Image(systemName: "info.circle") }.accessibilityLabel(L10n.ui("行前准备与线路信息"))
             }
         }
     }
@@ -170,12 +170,12 @@ struct HikingPublishedRouteView: View {
     private var unavailablePage: some View {
         VStack {
             Spacer()
-            ContentUnavailableView("该线路版本已不可访问", systemImage: "map")
+            ContentUnavailableView(L10n.ui("该线路版本已不可访问"), systemImage: "map")
             if let downloaded {
                 NavigationLink {
                     HikingOfflineRouteView(api: api, package: downloaded, selectRoute: selectRoute)
                 } label: {
-                    Label("打开此版本的本机副本", systemImage: "arrow.down.circle")
+                    Label(L10n.ui("打开此版本的本机副本"), systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.bordered)
                 .padding(.bottom, 24)
@@ -190,17 +190,17 @@ struct HikingPublishedRouteView: View {
         if route.demo == true || route.coverage != "complete" || cachedVersion != nil || error != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if route.demo == true {
-                    Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")
+                    Label(L10n.ui("示意线路 · 不可用于实地参考"), systemImage: "info.circle")
                 }
                 if route.coverage != "complete" {
-                    Label("部分线路", systemImage: "point.3.connected.trianglepath.dotted").foregroundStyle(.orange)
+                    Label(L10n.ui("部分线路"), systemImage: "point.3.connected.trianglepath.dotted").foregroundStyle(.orange)
                 }
                 if let cachedVersion {
                     HikingBrowseCacheNotice(date: cachedVersion)
                 }
                 if let error {
                     Text(error)
-                    Button("重新加载") { Task { await load() } }
+                    Button(L10n.ui("重新加载")) { Task { await load() } }
                         .disabled(isLoading)
                 }
             }
@@ -214,14 +214,14 @@ struct HikingPublishedRouteView: View {
 
     private var offlineSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("离线使用")
+            Text(L10n.ui("离线使用"))
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
             HikingRouteSaveActions(route: route, api: api, selectRoute: selectRoute, inline: true)
             Divider()
             Label {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("离线地图")
+                    Text(L10n.ui("离线地图"))
                     Text(baseMapStatus)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -237,8 +237,8 @@ struct HikingPublishedRouteView: View {
     }
 
     private var baseMapStatus: String {
-        guard downloaded != nil else { return "下载线路数据后可导入" }
-        return hasLocalBaseMap ? "本机已保存底图文件" : "尚未导入底图"
+        guard downloaded != nil else { return L10n.ui("下载线路数据后可导入") }
+        return hasLocalBaseMap ? L10n.ui("本机已保存底图文件") : L10n.ui("尚未导入底图")
     }
 
     private func refreshBaseMapStatus() {
@@ -247,8 +247,8 @@ struct HikingPublishedRouteView: View {
     }
 
     private var shareText: String {
-        [route.title, route.destinationName, "第 \(route.versionNo) 版",
-         route.demo == true ? "示意线路 · 不可用于实地参考" : nil]
+        [route.title, route.destinationName, L10n.ui("第 {1} 版", "\(route.versionNo)"),
+         route.demo == true ? L10n.ui("示意线路 · 不可用于实地参考") : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
     }
@@ -264,23 +264,23 @@ struct HikingPublishedRouteView: View {
                     Button { showOffline = true } label: {
                         Image(systemName: downloaded == nil ? "arrow.down.to.line" : "checkmark.circle")
                             .frame(width: 46, height: 46).background(.regularMaterial, in: Circle())
-                    }.accessibilityLabel("离线使用").accessibilityIdentifier("hikingRoute.offline")
+                    }.accessibilityLabel(L10n.ui("离线使用")).accessibilityIdentifier("hikingRoute.offline")
                 }
                 if canNavigateToStart {
                     Button(action: openStart) {
-                        actionLabel(route.waypoints?.first(where: { $0.category == "start" }).map { "去" + $0.name } ?? "去起点", icon: "location.fill", primary: false)
+                        actionLabel(route.waypoints?.first(where: { $0.category == "start" }).map { L10n.ui("去") + $0.name } ?? L10n.ui("去起点"), icon: "location.fill", primary: false)
                     }.accessibilityIdentifier("hikingRoute.directions")
                 }
                 if let selectRoute {
                     Button {
                         if let selectableRoute { selectRoute(selectableRoute) }
                     } label: {
-                        actionLabel("设为参考线", icon: "map", primary: true)
+                        actionLabel(L10n.ui("设为参考线"), icon: "map", primary: true)
                     }
                     .disabled(selectableRoute == nil)
                     .opacity(selectableRoute == nil ? 0.5 : 1)
-                    .accessibilityHint(selectableRoute != nil ? "将这条线路带入地图，可在地图中开始记录" :
-                        (version == nil && error == nil ? "正在校验线路" : "当前线路暂不可用作参考"))
+                    .accessibilityHint(selectableRoute != nil ? L10n.ui("将这条线路带入地图，可在地图中开始记录") :
+                        (version == nil && error == nil ? L10n.ui("正在校验线路") : L10n.ui("当前线路暂不可用作参考")))
                     .accessibilityIdentifier("hikingRoute.useAsReference")
                 } else if !lines.isEmpty {
                     NavigationLink {
@@ -288,10 +288,10 @@ struct HikingPublishedRouteView: View {
                                              isPartial: route.coverage != "complete", isInteractive: true)
                             .navigationTitle(route.detailTitle).navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        actionLabel("打开线路地图", icon: "map", primary: true)
+                        actionLabel(L10n.ui("打开线路地图"), icon: "map", primary: true)
                     }
                 } else if fromLiveMap {
-                    Button { dismiss() } label: { actionLabel("返回现场地图", icon: "map", primary: true) }
+                    Button { dismiss() } label: { actionLabel(L10n.ui("返回现场地图"), icon: "map", primary: true) }
                 }
             }
             .buttonStyle(.plain)
@@ -377,18 +377,18 @@ private struct RoutePlanningSection: View {
 
     var body: some View {
         if let planningAPI = planning.api, route.coverage == "complete" {
-            Text("一起出发").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(L10n.ui("一起出发")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 12)
             NavigationLink {
                 HikingPlanDiscoveryView(api: planningAPI, initialRoute: route)
             } label: {
-                RouteRelatedRow(title: "寻找同行", symbol: "person.2")
+                RouteRelatedRow(title: L10n.ui("寻找同行"), symbol: "person.2")
             }
             if planningAPI.accountID != nil {
                 NavigationLink {
                     HikingPlanEditorView(api: planningAPI, initialRoute: route)
                 } label: {
-                    RouteRelatedRow(title: "发起徒步计划", symbol: "calendar.badge.plus")
+                    RouteRelatedRow(title: L10n.ui("发起徒步计划"), symbol: "calendar.badge.plus")
                 }
             }
         }
@@ -403,21 +403,21 @@ private struct RouteInformationSection: View {
     var body: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 12) {
-                Text("\(route.title) · 第 \(route.versionNo) 版").font(.subheadline).foregroundStyle(.secondary)
+                Text(L10n.ui("{1} · 第 {2} 版", "\(route.title)", "\(route.versionNo)")).font(.subheadline).foregroundStyle(.secondary)
                 HikingPublisherRow(api: api, versionID: route.versionId, selectRoute: selectRoute)
                     .id(route.versionId)
                 if route.versionNo > 1 {
                     NavigationLink {
                         HikingRouteVersionComparisonView(api: api, route: route)
                     } label: {
-                        RouteRelatedRow(title: "版本对比", symbol: "arrow.left.arrow.right")
+                        RouteRelatedRow(title: L10n.ui("版本对比"), symbol: "arrow.left.arrow.right")
                     }.accessibilityIdentifier("hikingRoute.compareVersions")
                 }
                 CommunityReportButton(api: api, target: route.id, photos: route.publicAlbum.map(\.fileId))
                     .font(.footnote)
             }.padding(.vertical, 10)
         } label: {
-            Label("线路信息", systemImage: "info.circle").frame(minHeight: 44)
+            Label(L10n.ui("线路信息"), systemImage: "info.circle").frame(minHeight: 44)
         }
     }
 }
@@ -451,14 +451,14 @@ struct HikingRouteFavoriteButton: View {
     @State private var message: String?
 
     private var label: String {
-        if api.accountID == nil { return "登录后可收藏线路" }
-        return isFavorite == true ? "取消收藏" : "收藏线路"
+        if api.accountID == nil { return L10n.ui("登录后可收藏线路") }
+        return isFavorite == true ? L10n.ui("取消收藏") : L10n.ui("收藏线路")
     }
 
     var body: some View {
         Button {
             if api.accountID == nil {
-                message = "登录后可收藏线路。"
+                message = L10n.ui("登录后可收藏线路。")
             } else {
                 Task { await toggleFavorite() }
             }
@@ -473,11 +473,11 @@ struct HikingRouteFavoriteButton: View {
             let result = try? await api.isFavorite(routeID)
             if !Task.isCancelled, !isUpdating, isFavorite == nil { isFavorite = result }
         }
-        .alert("线路收藏", isPresented: Binding(
+        .alert(L10n.ui("线路收藏"), isPresented: Binding(
             get: { message != nil },
             set: { if !$0 { message = nil } }
         )) {
-            Button("好", role: .cancel) { message = nil }
+            Button(L10n.ui("好"), role: .cancel) { message = nil }
         } message: {
             Text(message ?? "")
         }

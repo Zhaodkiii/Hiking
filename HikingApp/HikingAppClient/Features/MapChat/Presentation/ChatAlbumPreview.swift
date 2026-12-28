@@ -21,16 +21,16 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
     private var retry = false
     private var keyboardHeight: CGFloat = 0
     private lazy var check = UIButton.albumButton("") { [weak self] in self?.toggle() }
-    private lazy var edit = UIButton.albumButton("编辑") { [weak self] in self?.editCurrent() }
-    private lazy var back = UIButton.albumButton("返回") { [weak self] in self?.finish(false) }
+    private lazy var edit = UIButton.albumButton(L10n.ui("编辑")) { [weak self] in self?.editCurrent() }
+    private lazy var back = UIButton.albumButton(L10n.ui("返回")) { [weak self] in self?.finish(false) }
     private lazy var confirm = UIButton.albumButton("") { [weak self] in self?.finish(true) }
-    private lazy var transfer: UIButton = UIButton.albumButton("取消下载") { [weak self] in
+    private lazy var transfer: UIButton = UIButton.albumButton(L10n.ui("取消下载")) { [weak self] in
         guard let self else { return }
         if self.retry { self.display() }
         else {
             self.cancel()
             self.retry = true
-            self.transfer.setTitle("重新下载", for: .normal)
+            self.transfer.setTitle(L10n.ui("重新下载"), for: .normal)
         }
     }
 
@@ -67,11 +67,11 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
         recipient.titleLabel?.adjustsFontForContentSizeCategory = true
         recipient.addAction(UIAction { [weak self] _ in
             guard let self, let album = self.album else { return }
-            self.albumAlert("发送给 " + album.config.roomTitle)
+            self.albumAlert(L10n.ui("发送给 ") + album.config.roomTitle)
         }, for: .touchUpInside)
         refreshRecipient()
         caption.borderStyle = .roundedRect
-        caption.placeholder = "添加配文"
+        caption.placeholder = L10n.ui("添加配文")
         caption.text = session.caption
         caption.delegate = self
         caption.returnKeyType = .done
@@ -103,7 +103,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
     func refreshRecipient() {
         let name = album?.config.roomTitle ?? ""
         recipient.isHidden = appending || name.isEmpty
-        recipient.setTitle("发送给 " + name, for: .normal)
+        recipient.setTitle(L10n.ui("发送给 ") + name, for: .normal)
         viewIfLoaded?.setNeedsLayout()
     }
 
@@ -177,11 +177,11 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
 
     private func sync() {
         let index = session.index(current.id)
-        titleLabel.text = index.map { "\($0 + 1) / \(session.selected.count)" } ?? "预览"
-        check.setTitle(index == nil ? "选择" : "移除", for: .normal)
+        titleLabel.text = index.map { "\($0 + 1) / \(session.selected.count)" } ?? L10n.ui("预览")
+        check.setTitle(index == nil ? L10n.ui("选择") : L10n.ui("移除"), for: .normal)
         check.isEnabled = index != nil || (!current.unavailable && session.selected.count < session.limit)
         edit.isEnabled = !current.unavailable && image.image != nil && check.isEnabled
-        confirm.configuration?.title = session.selected.isEmpty ? "完成" : (appending ? "添加" : "发送") + "(\(session.selected.count))"
+        confirm.configuration?.title = session.selected.isEmpty ? L10n.ui("完成") : (appending ? L10n.ui("添加") : L10n.ui("发送")) + "(\(session.selected.count))"
         confirm.isEnabled = !session.selected.contains(where: \.unavailable)
         rail.subviews.filter { $0 is UIButton }.forEach { $0.removeFromSuperview() }
         for (i, item) in session.selected.enumerated() {
@@ -199,8 +199,8 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
             let thumbnail = ChatAlbumThumbnail(frame: button.bounds)
             if let manager = album?.source.manager { thumbnail.show(item, via: manager, size: CGSize(width: 160, height: 160)) }
             button.addSubview(thumbnail)
-            button.accessibilityLabel = "第 \(i + 1) 张" + (item.edited ? "，已编辑" : "") + (item.unavailable ? "，不可用" : "")
-            button.accessibilityCustomActions = [(-1, "上移"), (1, "下移")].compactMap { direction, name in
+            button.accessibilityLabel = L10n.ui("第 {1} 张", "\(i + 1)") + (item.edited ? L10n.ui("，已编辑") : "") + (item.unavailable ? L10n.ui("，不可用") : "")
+            button.accessibilityCustomActions = [(-1, L10n.ui("上移")), (1, L10n.ui("下移"))].compactMap { direction, name in
                 guard session.selected.indices.contains(i + direction) else { return nil }
                 return UIAccessibilityCustomAction(name: name) { [weak self] _ in
                     self?.session.move(from: i, to: i + direction)
@@ -254,10 +254,10 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
         sync()
         retry = false
         transfer.isHidden = current.unavailable
-        transfer.setTitle("取消下载", for: .normal)
+        transfer.setTitle(L10n.ui("取消下载"), for: .normal)
         progress.isHidden = current.unavailable
         progress.progress = 0
-        if current.unavailable { titleLabel.text = "照片已失效，请移除"; return }
+        if current.unavailable { titleLabel.text = L10n.ui("照片已失效，请移除"); return }
         let item = current
         reading = Task { [weak self] in
             do {
@@ -282,14 +282,14 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
                 guard let self, !Task.isCancelled else { return }
                 cancel()
                 retry = true
-                transfer.setTitle("使用静态画面", for: .normal)
+                transfer.setTitle(L10n.ui("使用静态画面"), for: .normal)
                 current.acceptsStill = true
-                titleLabel.text = "动图只发送静帧"
+                titleLabel.text = L10n.ui("动图只发送静帧")
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 cancel()
                 retry = true
-                transfer.setTitle("下载中断，点此重试", for: .normal)
+                transfer.setTitle(L10n.ui("下载中断，点此重试"), for: .normal)
             }
         }
     }

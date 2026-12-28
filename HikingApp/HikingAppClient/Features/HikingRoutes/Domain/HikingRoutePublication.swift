@@ -134,12 +134,12 @@ struct HikingPublicationIntent: Codable, Identifiable {
     var needsReview: Bool { phase == .review }
     var status: String {
         switch phase {
-        case .publishedBeforeCancel: return "线路已公开，取消未生效"
-        case .cancelling: return "取消待确认"
-        case .review: return "请重新核对公开内容"
-        case .uncertain: return "正在确认发布结果"
-        case .prepared: return fileCount > 0 ? "上传公开文件 \(uploadedFiles)/\(fileCount)" : "正在本机生成公开线路"
-        case .waitingSync: return "已保存在本机，等待同步"
+        case .publishedBeforeCancel: return L10n.ui("线路已公开，取消未生效")
+        case .cancelling: return L10n.ui("取消待确认")
+        case .review: return L10n.ui("请重新核对公开内容")
+        case .uncertain: return L10n.ui("正在确认发布结果")
+        case .prepared: return fileCount > 0 ? L10n.ui("上传公开文件 {1}/{2}", "\(uploadedFiles)", "\(fileCount)") : L10n.ui("正在本机生成公开线路")
+        case .waitingSync: return L10n.ui("已保存在本机，等待同步")
         }
     }
 

@@ -8,11 +8,11 @@ enum HikingQuickPublication {
 
         var errorDescription: String? {
             switch self {
-            case .destinationRequired: "请选择线路所属地点。"
-            case .unlocated: "请先核对没有位置信息的照片。"
-            case .invalidTitle: "请输入 1 至 120 字的线路名称。"
-            case .sourceChanged: "徒步记录已变化，请重新查看公开范围。"
-            case .alreadyPublished: "该活动已发布，请在已发布线路中管理。"
+            case .destinationRequired: L10n.ui("请选择线路所属地点。")
+            case .unlocated: L10n.ui("请先核对没有位置信息的照片。")
+            case .invalidTitle: L10n.ui("请输入 1 至 120 字的线路名称。")
+            case .sourceChanged: L10n.ui("徒步记录已变化，请重新查看公开范围。")
+            case .alreadyPublished: L10n.ui("该活动已发布，请在已发布线路中管理。")
             }
         }
     }
@@ -25,8 +25,8 @@ enum HikingQuickPublication {
         input.routeType = routeType(local.path)
         let activity = record.activity.trimmingCharacters(in: .whitespacesAndNewlines)
         let suffix = ["loop": "环线", "out_and_back": "往返"][input.routeType] ?? "徒步"
-        let fallback = destination?.name.map { $0 + suffix } ??
-            record.startedAt.formatted(.dateTime.month().day()) + "徒步"
+        let fallback = destination?.name.map { L10n.joining([$0, L10n.ui(suffix)]) } ??
+            L10n.joining([record.startedAt.formatted(.dateTime.month().day()), L10n.ui("徒步")])
         let title = activity.isEmpty || activity == "徒步" ? fallback : activity
         input.title = String(title.unicodeScalars.prefix(120))
         applyMetrics(&input, record: record, path: local.path)

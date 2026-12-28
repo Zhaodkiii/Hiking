@@ -4,7 +4,7 @@ private extension PlazaVisit {
     static let weekday = OutingClock.formatter("EEE")
     var departureText: String {
         let clock = team?.departure ?? person?.departure ?? ""
-        return clock.isEmpty ? "待定" : String(clock.prefix(5))
+        return clock.isEmpty ? L10n.ui("待定") : String(clock.prefix(5))
     }
 
     var shortTime: String { Self.weekday.string(from: date) + " " + departureText }
@@ -138,7 +138,7 @@ private struct TimelineStop: View {
                 if let team = visit.team {
                     Text("\(team.size)/\(team.capacity)").foregroundStyle(Color.outingGreen).fixedSize()
                 } else if visit.person?.mine == true {
-                    Text("我").foregroundStyle(Color.outingGreen).fixedSize()
+                    Text(L10n.ui("我")).foregroundStyle(Color.outingGreen).fixedSize()
                 }
             }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.86).padding(.horizontal, 5)
             Text(visit.shortTime).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
@@ -146,7 +146,7 @@ private struct TimelineStop: View {
         .frame(maxWidth: .infinity).contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(visit.label + "，" + visit.time)
-        .accessibilityHint("查看出行详情")
+        .accessibilityHint(L10n.ui("查看出行详情"))
     }
 }
 
@@ -164,7 +164,7 @@ struct PlazaTimeline<Dates: View, Detail: View>: View {
 
     private var summary: String {
         let teams = visits.filter { $0.team != nil }.count
-        return guest && visits.count == teams ? "\(teams) 支队伍" : "\(teams) 支队伍 · \(visits.count-teams) 人"
+        return guest && visits.count == teams ? L10n.ui("{1} 支队伍", "\(teams)") : L10n.ui("{1} 支队伍 · {2} 人", "\(teams)", "\(visits.count-teams)")
     }
 
     var body: some View {
@@ -184,9 +184,9 @@ struct PlazaTimeline<Dates: View, Detail: View>: View {
             if loading && visits.isEmpty {
                 ProgressView().frame(height: 90)
             } else if let error {
-                Button(error + " · 重试", action: retry).frame(minHeight: 70)
+                Button(error + L10n.ui(" · 重试"), action: retry).frame(minHeight: 70)
             } else if visits.isEmpty {
-                Text(guest ? "暂无公开队伍 · 登录查看单人" : "这段时间没有公开约伴")
+                Text(guest ? L10n.ui("暂无公开队伍 · 登录查看单人") : L10n.ui("这段时间没有公开约伴"))
                     .font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 70)
                     .accessibilityIdentifier("timeline.empty")
             } else {
@@ -224,15 +224,15 @@ private struct TimelineDirectory<Detail: View>: View {
         let visible = visits.filter { filter == 0 || ($0.team != nil ? filter == 1 : filter == 2) }
         let groups = Dictionary(grouping: visible, by: { OutingClock.calendar.startOfDay(for: $0.date) })
         VStack(spacing: 0) {
-            Picker("同行类型", selection: $filter) {
-                Text("全部").tag(0)
-                Text("队伍").tag(1)
-                Text("单人").tag(2)
+            Picker(L10n.ui("同行类型"), selection: $filter) {
+                Text(L10n.ui("全部")).tag(0)
+                Text(L10n.ui("队伍")).tag(1)
+                Text(L10n.ui("单人")).tag(2)
             }.pickerStyle(.segmented).padding(.horizontal, 19).padding(.vertical, 8)
             ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if visible.isEmpty {
-                    ContentUnavailableView("暂无相关出行", systemImage: "figure.hiking")
+                    ContentUnavailableView(L10n.ui("暂无相关出行"), systemImage: "figure.hiking")
                 }
                 ForEach(groups.keys.sorted(), id: \.self) { day in
                     Text(OutingClock.label.string(from: day)).font(.headline)
@@ -248,7 +248,7 @@ private struct TimelineDirectory<Detail: View>: View {
                                         .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
-                                Text(visit.team.map { "\($0.size)/\($0.capacity)" } ?? "单人")
+                                Text(visit.team.map { "\($0.size)/\($0.capacity)" } ?? L10n.ui("单人"))
                                     .font(.subheadline.weight(.medium)).foregroundStyle(Color.outingGreen)
                                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                             }.padding(.vertical, 10).contentShape(Rectangle())
@@ -258,7 +258,7 @@ private struct TimelineDirectory<Detail: View>: View {
                 }
             }.padding(.horizontal, 19)
             }
-        }.navigationTitle("全部同行").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(L10n.ui("全部同行")).navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -272,9 +272,9 @@ struct PlazaTimelineDetail: View {
     private var status: String {
         if let team = visit.team {
             let remaining = team.capacity - team.size
-            return "\(team.size)/\(team.capacity) 人  ·  " + (remaining > 0 ? "余 \(remaining) 位" : "已满员")
+            return L10n.ui("{1}/{2} 人  ·  ", "\(team.size)", "\(team.capacity)") + (remaining > 0 ? L10n.ui("余 {1} 位", "\(remaining)") : L10n.ui("已满员"))
         }
-        return "单人前往" + (visit.person?.invites == true ? "  ·  接受邀约" : "")
+        return L10n.ui("单人前往") + (visit.person?.invites == true ? L10n.ui("  ·  接受邀约") : "")
     }
 
     private var lineup: some View {
@@ -285,7 +285,7 @@ struct PlazaTimelineDetail: View {
                     VStack(spacing: 5) {
                         LiveTrailCast(cast: [look], height: height, seed: index * 5, detail: true)
                         Text(index == 0 && (visit.team?.member == true || visit.person?.mine == true)
-                             ? "我 · " + (look?.specialty ?? "未设置") : look?.specialty ?? "未公开")
+                             ? L10n.ui("我 · ") + (look?.specialty ?? L10n.ui("未设置")) : look?.specialty ?? L10n.ui("未公开"))
                             .font(.caption.weight(.medium)).foregroundStyle(Color.outingGreen)
                             .padding(.horizontal, 11).padding(.vertical, 5)
                             .background(.background, in: Capsule())
@@ -312,7 +312,7 @@ struct PlazaTimelineDetail: View {
                     Label(visit.time, systemImage: "calendar")
                     if let area = visit.team?.area, !area.isEmpty { Label(area, systemImage: "mappin.and.ellipse") }
                     Divider()
-                    Text("计划线路").font(.headline)
+                    Text(L10n.ui("计划线路")).font(.headline)
                     if let route {
                         Button { open(route) } label: {
                             HStack(spacing: 14) {
@@ -328,16 +328,16 @@ struct PlazaTimelineDetail: View {
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityIdentifier("timeline.route")
                     } else {
-                        Text(visit.trail ?? "未指定线路").foregroundStyle(.secondary)
+                        Text(visit.trail ?? L10n.ui("未指定线路")).foregroundStyle(.secondary)
                     }
                 }.padding(22)
             }
         }
-        .navigationTitle(visit.team == nil ? "同行详情" : "队伍详情")
+        .navigationTitle(visit.team == nil ? L10n.ui("同行详情") : L10n.ui("队伍详情"))
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             Button(action: activate) {
-                Text(busy ? "正在连接…" : visit.action).font(.headline).foregroundStyle(.white)
+                Text(busy ? L10n.ui("正在连接…") : visit.action).font(.headline).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Color.outingGreen, in: Capsule())
             }.disabled(busy).accessibilityIdentifier("plaza.action")

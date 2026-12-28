@@ -64,20 +64,20 @@ struct HikingRoutePublicationView: View {
   }
   private var composeTitle: String {
     if let record = initialSource.record, queue.intent(owner: api?.accountID, activity: record.id) != nil {
-      return "发布进度"
+      return L10n.ui("发布进度")
     }
-    if managing { return "管理公开线路" }
-    if editing { return "发布新版" }
-    return "公开路线"
+    if managing { return L10n.ui("管理公开线路") }
+    if editing { return L10n.ui("发布新版") }
+    return L10n.ui("公开路线")
   }
 
   var body: some View {
     Group {
       if api?.accountID == nil {
         ContentUnavailableView(
-          "登录后发布线路", systemImage: "person.crop.circle", description: Text("请先在设置中登录账号。"))
+          L10n.ui("登录后发布线路"), systemImage: "person.crop.circle", description: Text(L10n.ui("请先在设置中登录账号。")))
       } else if !initialized || loadedAccount != api?.accountID {
-        ProgressView("正在准备线路…")
+        ProgressView(L10n.ui("正在准备线路…"))
       } else if let api, let cloud,
                 case .activity(let record, let session, _) = initialSource,
                 let item = queue.intent(owner: api.accountID, activity: record.id) {
@@ -92,7 +92,7 @@ struct HikingRoutePublicationView: View {
     .toolbar {
       if presentedAsSheet && (initialSource.record.flatMap { queue.intent(owner: api?.accountID, activity: $0.id) } == nil) {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭", systemImage: "xmark") { dismiss() }.disabled(sending)
+          Button(L10n.ui("关闭"), systemImage: "xmark") { dismiss() }.disabled(sending)
         }
       }
     }
@@ -187,11 +187,11 @@ struct HikingRoutePublicationView: View {
                   if let preview, readyInput == draft.input {
                     HikingPublicationContents(preview: preview, choices: photoChoices)
                   } else {
-                    Text("请先补齐线路信息并核对隐藏范围。")
+                    Text(L10n.ui("请先补齐线路信息并核对隐藏范围。"))
                   }
                 } else {
                   Toggle(
-                    "公开 GPX 航点",
+                    L10n.ui("公开 GPX 航点"),
                     isOn: Binding(
                       get: { draft.input.includeGPXWaypoints == true },
                       set: { draft.input.includeGPXWaypoints = $0 }))
@@ -199,12 +199,12 @@ struct HikingRoutePublicationView: View {
                 }
               }
             }
-            .navigationTitle(item == .details ? "线路信息" : "公开预览").navigationBarTitleDisplayMode(
+            .navigationTitle(item == .details ? L10n.ui("线路信息") : L10n.ui("公开预览")).navigationBarTitleDisplayMode(
               .inline
             )
             .toolbar {
               ToolbarItem(placement: .confirmationAction) {
-                Button("完成", systemImage: "checkmark") { panel = nil }
+                Button(L10n.ui("完成"), systemImage: "checkmark") { panel = nil }
               }
             }
           }
@@ -223,18 +223,18 @@ struct HikingRoutePublicationView: View {
         sourceError = error.localizedDescription
       }
     }
-    .confirmationDialog("上传后自动发布？", isPresented: $confirmAfterUpload, titleVisibility: .visible) {
-      Button("上传后自动发布") { queueActivity() }
-      Button("取消", role: .cancel) {}
+    .confirmationDialog(L10n.ui("上传后自动发布？"), isPresented: $confirmAfterUpload, titleVisibility: .visible) {
+      Button(L10n.ui("上传后自动发布")) { queueActivity() }
+      Button(L10n.ui("取消"), role: .cancel) {}
     } message: {
       Text(uploadConfirmation)
     }
-    .confirmationDialog("有 \(unlocated.count) 张照片没有定位", isPresented: $confirmPhotos, titleVisibility: .visible) {
-      Button("保留裁剪，确认随线路公开这些照片") {
+    .confirmationDialog(L10n.ui("有 {1} 张照片没有定位", "\(unlocated.count)"), isPresented: $confirmPhotos, titleVisibility: .visible) {
+      Button(L10n.ui("保留裁剪，确认随线路公开这些照片")) {
         draft.input.confirmedUnlocatedPhotoIds = unlocated.map { $0.id.uuidString.lowercased() }.sorted()
         Task { await prepare() }
       }
-      Button("取消隐藏，预览完整线路") {
+      Button(L10n.ui("取消隐藏，预览完整线路")) {
         draft.input.trimStartM = 0
         draft.input.trimEndM = 0
         draft.input.confirmedUnlocatedPhotoIds = nil
@@ -245,22 +245,22 @@ struct HikingRoutePublicationView: View {
         }
         Task { await prepare() }
       }
-      Button("返回核对", role: .cancel) {}
+      Button(L10n.ui("返回核对"), role: .cancel) {}
     } message: {
-      Text("这些照片可能拍于隐藏路段，画面可能暴露位置。选择后会自动更新预览，尚不会发布。")
+      Text(L10n.ui("这些照片可能拍于隐藏路段，画面可能暴露位置。选择后会自动更新预览，尚不会发布。"))
     }
-    .confirmationDialog("下架这条线路？", isPresented: $confirmWithdraw, titleVisibility: .visible) {
-      Button("下架线路", role: .destructive) { Task { await withdraw() } }
-      Button("取消", role: .cancel) {}
+    .confirmationDialog(L10n.ui("下架这条线路？"), isPresented: $confirmWithdraw, titleVisibility: .visible) {
+      Button(L10n.ui("下架线路"), role: .destructive) { Task { await withdraw() } }
+      Button(L10n.ui("取消"), role: .cancel) {}
     } message: {
-      Text("其他人将无法再浏览或下载这条线路。已经下载的副本和你的原始活动会保留。")
+      Text(L10n.ui("其他人将无法再浏览或下载这条线路。已经下载的副本和你的原始活动会保留。"))
     }
-    .confirmationDialog("从另一份 GPX 创建线路？", isPresented: $confirmNew, titleVisibility: .visible) {
-      Button("选择文件") {
+    .confirmationDialog(L10n.ui("从另一份 GPX 创建线路？"), isPresented: $confirmNew, titleVisibility: .visible) {
+      Button(L10n.ui("选择文件")) {
         startNewDraft()
         importing = true
       }
-      Button("取消", role: .cancel) {}
+      Button(L10n.ui("取消"), role: .cancel) {}
     }
   }
 
@@ -278,63 +278,63 @@ struct HikingRoutePublicationView: View {
   private var composer: some View {
     Form {
       if let pending = draft.submission {
-        Section("等待发布结果") {
-          Label("正在确认公开状态", systemImage: "clock.arrow.circlepath")
-          Text("可以先离开，稍后再查看公开结果。").foregroundStyle(.secondary)
-          Button("再次确认结果") { Task { await submit(pending.previewID) } }.disabled(sending)
+        Section(L10n.ui("等待发布结果")) {
+          Label(L10n.ui("正在确认公开状态"), systemImage: "clock.arrow.circlepath")
+          Text(L10n.ui("可以先离开，稍后再查看公开结果。")).foregroundStyle(.secondary)
+          Button(L10n.ui("再次确认结果")) { Task { await submit(pending.previewID) } }.disabled(sending)
         }
       } else if let published = draft.published, !editing {
         publishedSection(published)
       } else if initialSource.record == nil && draft.input.gpx == nil {
         Section {
           if libraryEntry == nil {
-            Button("选择 GPX 文件", systemImage: "doc.badge.plus") { importing = true }
+            Button(L10n.ui("选择 GPX 文件"), systemImage: "doc.badge.plus") { importing = true }
           } else if sourceError == nil {
-            ProgressView("正在准备线路…")
+            ProgressView(L10n.ui("正在准备线路…"))
           }
         } footer: {
-          Text("支持 UTF-8 GPX，最多 50 万个轨迹点。选择后将私密上传以生成预览。")
+          Text(L10n.ui("支持 UTF-8 GPX，最多 50 万个轨迹点。选择后将私密上传以生成预览。"))
         }
       } else {
         previewSection
         if !unlocated.isEmpty {
-          Section("请核对 \(unlocated.count) 张无定位照片") {
-            Text("无法判断这些照片是否拍于隐藏路段，请检查画面是否会暴露位置。")
+          Section(L10n.ui("请核对 {1} 张无定位照片", "\(unlocated.count)")) {
+            Text(L10n.ui("无法判断这些照片是否拍于隐藏路段，请检查画面是否会暴露位置。"))
             ScrollView(.horizontal) {
               LazyHStack {
                 ForEach(unlocated) { photo in
-                  HikingPublicationPhotoRow(choice: photo, title: "无定位照片", imageOnly: true)
+                  HikingPublicationPhotoRow(choice: photo, title: L10n.ui("无定位照片"), imageOnly: true)
                 }
               }
             }
           }
         }
         Section {
-          entry(.details, "线路信息", "pencil", detailsLabel)
-          entry(.destination, "所属地点", "mappin.and.ellipse", draft.input.destinationName ?? "请选择")
+          entry(.details, L10n.ui("线路信息"), "pencil", detailsLabel)
+          entry(.destination, L10n.ui("所属地点"), "mappin.and.ellipse", draft.input.destinationName ?? L10n.ui("请选择"))
             .disabled(draft.published != nil)
-          entry(.privacy, "隐藏起终点", "hand.raised", trimLabel).disabled(path.length < 1)
-          entry(.contents, initialSource.record == nil ? "GPX 航点" : "公开预览",
+          entry(.privacy, L10n.ui("隐藏起终点"), "hand.raised", trimLabel).disabled(path.length < 1)
+          entry(.contents, initialSource.record == nil ? L10n.ui("GPX 航点") : L10n.ui("公开预览"),
                 "photo.on.rectangle", selectionLabel)
           if initialSource.record != nil, let preview, readyInput == draft.input, !preview.photos.isEmpty {
             let byID = Dictionary(photoChoices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             ScrollView(.horizontal) {
               LazyHStack(spacing: 5) {
                 ForEach(preview.photos) { photo in
-                  HikingPublicationPhotoRow(choice: byID[photo.id], title: "公开照片", imageOnly: true)
+                  HikingPublicationPhotoRow(choice: byID[photo.id], title: L10n.ui("公开照片"), imageOnly: true)
                 }
               }
             }.scrollIndicators(.hidden)
           }
         } footer: {
           VStack(alignment: .leading, spacing: 6) {
-            Label("所有人都能查看和下载图中线路", systemImage: "globe").foregroundStyle(Color.primary)
+            Label(L10n.ui("所有人都能查看和下载图中线路"), systemImage: "globe").foregroundStyle(Color.primary)
             Label(
-              initialSource.record == nil ? "原始 GPX 文件不会公开" : "线路、标记点和照片将一起公开。原图和私人笔记仅自己可见。", systemImage: "lock")
+              initialSource.record == nil ? L10n.ui("原始 GPX 文件不会公开") : L10n.ui("线路、标记点和照片将一起公开。原图和私人笔记仅自己可见。"), systemImage: "lock")
             if initialSource.record != nil {
-              Text("请检查照片中的人脸和门牌。公开照片会移除定位信息。")
+              Text(L10n.ui("请检查照片中的人脸和门牌。公开照片会移除定位信息。"))
               if draft.input.trimStartM == 0 && draft.input.trimEndM == 0 {
-                Label("未隐藏起终点，请确认位置可以公开。", systemImage: "exclamationmark.triangle")
+                Label(L10n.ui("未隐藏起终点，请确认位置可以公开。"), systemImage: "exclamationmark.triangle")
                   .foregroundStyle(.orange)
               }
             }
@@ -343,18 +343,18 @@ struct HikingRoutePublicationView: View {
         if let preview, readyInput == draft.input {
           ForEach(preview.warnings ?? [], id: \.self) { Text($0).foregroundStyle(.secondary) }
         }
-        if initialSource.record == nil && libraryEntry == nil { Button("更换 GPX 文件") { importing = true } }
+        if initialSource.record == nil && libraryEntry == nil { Button(L10n.ui("更换 GPX 文件")) { importing = true } }
         if let record = initialSource.record, record.seconds > 0,
           record.distanceMeters / Double(record.seconds) > 5
         {
-          Label("平均速度明显高于通常徒步速度，请核对轨迹和难度。", systemImage: "exclamationmark.triangle")
+          Label(L10n.ui("平均速度明显高于通常徒步速度，请核对轨迹和难度。"), systemImage: "exclamationmark.triangle")
             .foregroundStyle(.orange)
         }
       }
       if let sourceError { Text(sourceError).foregroundStyle(.secondary) }
       if let actionError { Text(actionError).foregroundStyle(.red) }
       if let draftError { Text(draftError).foregroundStyle(.red) }
-      if sending { ProgressView("正在确认…") }
+      if sending { ProgressView(L10n.ui("正在确认…")) }
     }
     .disabled(sending || previewing || isLoadingSource)
     .safeAreaInset(edge: .bottom) {
@@ -387,16 +387,16 @@ struct HikingRoutePublicationView: View {
         } label: {
           Group {
             if previewing || isLoadingSource {
-              ProgressView("正在生成预览…")
+              ProgressView(L10n.ui("正在生成预览…"))
             } else if sending {
-              ProgressView("正在发布…")
+              ProgressView(L10n.ui("正在发布…"))
             } else {
               Text(
                 canPublish
-                  ? (editing ? "公开新版" : "确认公开")
-                  : sourceError != nil && initialSource.record != nil ? "重新读取活动"
-                  : !unlocated.isEmpty ? "核对无定位照片"
-                  : draft.input.destinationId == nil ? "选择所属地点" : !validInput ? "补充线路信息" : "重试")
+                  ? (editing ? L10n.ui("公开新版") : L10n.ui("确认公开"))
+                  : sourceError != nil && initialSource.record != nil ? L10n.ui("重新读取活动")
+                  : !unlocated.isEmpty ? L10n.ui("核对无定位照片")
+                  : draft.input.destinationId == nil ? L10n.ui("选择所属地点") : !validInput ? L10n.ui("补充线路信息") : L10n.ui("重试"))
             }
           }.font(.headline).frame(maxWidth: .infinity, minHeight: 36)
         }.buttonStyle(.glassProminent).controlSize(.large)
@@ -408,21 +408,21 @@ struct HikingRoutePublicationView: View {
   }
   private var detailsLabel: String {
     let type =
-      ["out_and_back": "往返", "loop": "环线", "point_to_point": "单程"][draft.input.routeType] ?? ""
-    let difficulty = HikingRouteDifficulty(rawValue: draft.input.difficulty)?.title ?? "请选择难度"
-    return difficulty + " · " + (type.isEmpty ? "请选择走法" : type)
+      ["out_and_back": L10n.ui("往返"), "loop": L10n.ui("环线"), "point_to_point": L10n.ui("单程")][draft.input.routeType] ?? ""
+    let difficulty = HikingRouteDifficulty(rawValue: draft.input.difficulty)?.title ?? L10n.ui("请选择难度")
+    return difficulty + " · " + (type.isEmpty ? L10n.ui("请选择走法") : type)
   }
   private var trimLabel: String {
     let a = draft.input.trimStartM ?? 0
     let b = draft.input.trimEndM ?? 0
-    return a == b ? (a == 0 ? "不隐藏" : "各 \(a) m") : "\(a) / \(b) m"
+    return a == b ? (a == 0 ? L10n.ui("不隐藏") : L10n.ui("各 {1} m", "\(a)")) : "\(a) / \(b) m"
   }
   private var selectionLabel: String {
     if initialSource.record == nil {
-      return draft.input.includeGPXWaypoints == true ? "公开 \(sourceMarkers.count) 个" : "不公开"
+      return draft.input.includeGPXWaypoints == true ? L10n.ui("公开 {1} 个", "\(sourceMarkers.count)") : L10n.ui("不公开")
     }
-    guard let preview, readyInput == draft.input else { return "待核对" }
-    return "\(preview.waypoints.count) 个标记点 · \(preview.photos.count) 张照片"
+    guard let preview, readyInput == draft.input else { return L10n.ui("待核对") }
+    return L10n.ui("{1} 个标记点 · {2} 张照片", "\(preview.waypoints.count)", "\(preview.photos.count)")
   }
   private func entry(_ item: Panel, _ title: String, _ icon: String, _ value: String) -> some View {
     Button {
@@ -451,13 +451,13 @@ struct HikingRoutePublicationView: View {
       } else if !sourceLines.isEmpty {
         PublicationMap(lines: sourceLines).id(mapID).frame(height: 220).listRowInsets(EdgeInsets())
           .overlay(alignment: .topLeading) {
-            Text("私密原图").font(.caption).padding(8).background(.regularMaterial, in: Capsule())
+            Text(L10n.ui("私密原图")).font(.caption).padding(8).background(.regularMaterial, in: Capsule())
               .padding(8)
           }
       }
       LabeledContent(
         draft.input.title,
-        value: preview.map { String(format: "%.2f km", $0.distanceM / 1000) } ?? "待预览"
+        value: preview.map { String(format: "%.2f km", $0.distanceM / 1000) } ?? L10n.ui("待预览")
       ).font(.headline)
     }
   }
@@ -496,7 +496,7 @@ struct HikingRoutePublicationView: View {
         draft.input.destinationRevision = candidate.destination.revision
         draft.input.destinationName = candidate.destination.name
         if let record=initialSource.record,draft.input.title==record.activity {
-            draft.input.title = record.activity == "徒步" ? candidate.destination.name + record.activity : record.activity
+            draft.input.title = record.activity == "徒步" ? L10n.joining([candidate.destination.name, L10n.ui(record.activity)]) : record.activity
         }
       }
     }
@@ -532,25 +532,25 @@ struct HikingRoutePublicationView: View {
 
   private var routeDetails: some View {
     Group {
-      Section("线路资料") {
-        TextField("线路名称", text: $draft.input.title)
-        TextField("线路说明（可选）", text: $draft.input.description, axis: .vertical)
+      Section(L10n.ui("线路资料")) {
+        TextField(L10n.ui("线路名称"), text: $draft.input.title)
+        TextField(L10n.ui("线路说明（可选）"), text: $draft.input.description, axis: .vertical)
           .lineLimit(2...5)
-        Picker("难度", selection: $draft.input.difficulty) {
-          if initialSource.record != nil { Text("请选择").tag("") }
+        Picker(L10n.ui("难度"), selection: $draft.input.difficulty) {
+          if initialSource.record != nil { Text(L10n.ui("请选择")).tag("") }
           ForEach(HikingRouteDifficulty.allCases) { Text($0.title).tag($0.rawValue) }
         }
-        Picker("走法", selection: $draft.input.routeType) {
-          if initialSource.record != nil { Text("请选择").tag("") }
-          Text("往返").tag("out_and_back")
-          Text("环线").tag("loop")
-          Text("穿越").tag("point_to_point")
+        Picker(L10n.ui("走法"), selection: $draft.input.routeType) {
+          if initialSource.record != nil { Text(L10n.ui("请选择")).tag("") }
+          Text(L10n.ui("往返")).tag("out_and_back")
+          Text(L10n.ui("环线")).tag("loop")
+          Text(L10n.ui("穿越")).tag("point_to_point")
         }
-        Picker("完整度", selection: $draft.input.coverage) {
-          Text("部分线路").tag("partial")
-          Text("完整线路").tag("complete")
+        Picker(L10n.ui("完整度"), selection: $draft.input.coverage) {
+          Text(L10n.ui("部分线路")).tag("partial")
+          Text(L10n.ui("完整线路")).tag("complete")
         }
-        TextField("预计分钟数（可选）", value: $draft.input.estimatedDurationMinutes, format: .number)
+        TextField(L10n.ui("预计分钟数（可选）"), value: $draft.input.estimatedDurationMinutes, format: .number)
           .keyboardType(.numberPad)
       }
     }
@@ -558,21 +558,21 @@ struct HikingRoutePublicationView: View {
   }
 
   private func publishedSection(_ route: HikingRoutePublicationDraft.Published) -> some View {
-    Section("发布状态") {
+    Section(L10n.ui("发布状态")) {
       Label(
-        route.withdrawn ? "线路已下架" : "线路已公开",
+        route.withdrawn ? L10n.ui("线路已下架") : L10n.ui("线路已公开"),
         systemImage: route.withdrawn ? "eye.slash" : "checkmark.circle"
       )
       .foregroundStyle(route.withdrawn ? Color.secondary : Color.green)
-      LabeledContent("线路版本", value: "第 \(route.versionNo) 版")
+      LabeledContent(L10n.ui("线路版本"), value: L10n.ui("第 {1} 版", "\(route.versionNo)"))
       if let details = publishedDetails, let lines = details.geometry?.lines {
         PublicationMap(lines: lines).frame(height: 160).listRowInsets(EdgeInsets())
         Text(details.title).font(.headline)
       }
       if operatorLocked {
-        Text("该线路由管理员下架，无法自行重新发布。")
+        Text(L10n.ui("该线路由管理员下架，无法自行重新发布。"))
       } else if route.withdrawn {
-        Button("编辑并重新发布") {
+        Button(L10n.ui("编辑并重新发布")) {
           editing = true
           Task {
             if initialSource.record != nil {await loadActivity()}
@@ -581,22 +581,22 @@ struct HikingRoutePublicationView: View {
         }
       } else {
         if let api, let publishedDetails {
-          NavigationLink("查看公开线路") {
+          NavigationLink(L10n.ui("查看公开线路")) {
             HikingPublishedRouteView(api: api, initial: publishedDetails)
           }
         }
-        Button("编辑并发布新版") {
+        Button(L10n.ui("编辑并发布新版")) {
           editing = true
           Task {
             if initialSource.record != nil {await loadActivity()}
             await prepare()
           }
         }
-        Button("下架线路", role: .destructive) { confirmWithdraw = true }
+        Button(L10n.ui("下架线路"), role: .destructive) { confirmWithdraw = true }
           .disabled(sending)
       }
       if case .gpx = initialSource, existing == nil, libraryEntry == nil {
-        Button("从另一份 GPX 创建线路") { confirmNew = true }
+        Button(L10n.ui("从另一份 GPX 创建线路")) { confirmNew = true }
       }
     }
   }
@@ -653,14 +653,14 @@ struct HikingRoutePublicationView: View {
       if let saved = try files?.read() {
         draft = saved
       } else if case .activity(let record, _, let destination) = initialSource {
-        draft.input.title = record.activity == "徒步" ? (destination?.name ?? "") + record.activity : record.activity
+        draft.input.title = record.activity == "徒步" ? L10n.joining([destination?.name, L10n.ui(record.activity)].compactMap { $0 }) : record.activity
         draft.input.routeType = "point_to_point"
         draft.input.difficulty = HikingRouteDifficulty.moderate.rawValue
         draft.input.destinationId = destination?.id
         draft.input.destinationName = destination?.name
       }
     } catch {
-      draftError = "无法读取本机草稿。\(error.localizedDescription)"
+      draftError = L10n.ui("无法读取本机草稿。{1}", "\(error.localizedDescription)")
     }
     if let existing, draft.submission == nil {
       operatorLocked = existing.operatorLocked
@@ -726,14 +726,14 @@ struct HikingRoutePublicationView: View {
       local = source
       path = source.path
       guard path.length > 0 else {
-        sourceError = "这次活动没有可绘制的轨迹，无法发布。"
+        sourceError = L10n.ui("这次活动没有可绘制的轨迹，无法发布。")
         return
       }
       if state?.hasConflict == true || state?.deleted == true {
-        sourceError = "活动在其他设备上有更新，请先核对同步冲突。"
+        sourceError = L10n.ui("活动在其他设备上有更新，请先核对同步冲突。")
       }
     } catch {
-      if local == nil { sourceError = "无法读取活动轨迹或照片，请检查本机记录。" }
+      if local == nil { sourceError = L10n.ui("无法读取活动轨迹或照片，请检查本机记录。") }
     }
   }
 
@@ -741,8 +741,8 @@ struct HikingRoutePublicationView: View {
     guard let record = initialSource.record, let cloud, let preview else { return "" }
     let p = cloud.photoProgress(for: record)
     let remaining = max(0, p.total - p.uploaded)
-    let photos = remaining > 0 ? "还有 \(remaining) 张照片待上传。" : ""
-    return "\(photos)仅授权上传本次活动，不改变自动备份设置。完成后自动公开线路、\(preview.waypoints.count) 个标记点和 \(preview.photos.count) 张照片。"
+    let photos = remaining > 0 ? L10n.ui("还有 {1} 张照片待上传。", "\(remaining)") : ""
+    return L10n.ui("{1}仅授权上传本次活动，不改变自动备份设置。完成后自动公开线路、{2} 个标记点和 {3} 张照片。", "\(photos)", "\(preview.waypoints.count)", "\(preview.photos.count)")
   }
 
   private func queueActivity() {
@@ -776,7 +776,7 @@ struct HikingRoutePublicationView: View {
       try queue.enqueue(intent, api: api, cloud: cloud, session: session)
       if presentedAsSheet { dismiss() }
     } catch {
-      actionError = "无法保存发布请求。请检查本机空间和活动同步状态，重新预览后再试。"
+      actionError = L10n.ui("无法保存发布请求。请检查本机空间和活动同步状态，重新预览后再试。")
       readyInput = nil
     }
   }
@@ -833,7 +833,7 @@ struct HikingRoutePublicationView: View {
     var performing = draft
     performing.submission = submission
     do { try files.write(performing) } catch {
-      actionError = "无法保存发布请求，请释放本机空间后重试。"
+      actionError = L10n.ui("无法保存发布请求，请释放本机空间后重试。")
       return
     }
     draft = performing
@@ -872,7 +872,7 @@ struct HikingRoutePublicationView: View {
           draft = performing
           preview = nil
         } catch {
-          actionError = "无法更新本机草稿。请保留当前页面后重试。"
+          actionError = L10n.ui("无法更新本机草稿。请保留当前页面后重试。")
           return
         }
       }
@@ -886,30 +886,30 @@ struct HikingRoutePublicationView: View {
   private static func publicationMessage(_ error: Error) -> String {
     switch error {
     case DestinationAPIError.http(409, "ROUTE_ALREADY_PUBLISHED"):
-      "该预览已经发布，请到公开线路中管理。"
+      L10n.ui("该预览已经发布，请到公开线路中管理。")
     case DestinationAPIError.http(409, "REVISION_CONFLICT"):
-      "线路已在其他设备更新，请关闭并刷新后再编辑。"
+      L10n.ui("线路已在其他设备更新，请关闭并刷新后再编辑。")
     case DestinationAPIError.http(403, "ROUTE_WITHDRAWN_BY_OPERATOR"):
-      "该线路由管理员下架，暂时不能发布。"
+      L10n.ui("该线路由管理员下架，暂时不能发布。")
     case DestinationAPIError.http(409, "ROUTE_SOURCE_CHANGED"):
-      "活动的云端版本有变化，请按最新版本重新预览。"
+      L10n.ui("活动的云端版本有变化，请按最新版本重新预览。")
     case DestinationAPIError.http(409, "ROUTE_DESTINATION_CHANGED"):
-      "目的地有变化，请重新选择地点并生成预览。"
+      L10n.ui("目的地有变化，请重新选择地点并生成预览。")
     case DestinationAPIError.http(422, "ACTIVITY_CONTENT_LIMIT"):
-      "单次活动最多可发布 1000 个标记点和 1000 张照片，完整记录已保留在本机。"
+      L10n.ui("单次活动最多可发布 1000 个标记点和 1000 张照片，完整记录已保留在本机。")
     case DestinationAPIError.http(422, "INVALID_ROUTE_WAYPOINT"):
-      "部分标记点距离轨迹过远，请返回记录核对位置。"
+      L10n.ui("部分标记点距离轨迹过远，请返回记录核对位置。")
     case DestinationAPIError.http(422, "ROUTE_PHOTO_POSITION_REQUIRED"),
          DestinationAPIError.http(422, "ROUTE_PHOTO_CONFIRMATION_MISMATCH"):
-      "照片位置已变化，请重新读取活动并核对无定位照片。"
+      L10n.ui("照片位置已变化，请重新读取活动并核对无定位照片。")
     case DestinationAPIError.http(422, "TRIM_REMOVES_ROUTE"):
-      "裁剪后没有剩余轨迹，请减少移除的米数。"
+      L10n.ui("裁剪后没有剩余轨迹，请减少移除的米数。")
     case DestinationAPIError.http(422, "GPX_TOO_MANY_WAYPOINTS"):
-      "一条线路最多可公开 1000 个航点。请精简 GPX 文件，或关闭「公开 GPX 航点」后重新预览。"
-    case DestinationAPIError.http(403, _): "没有权限公开这条线路，请核对账号。"
-    case DestinationAPIError.http(422, _): "线路信息不完整，请核对轨迹、地点和照片。"
-    case DestinationAPIError.http: "暂时无法准备线路，已保留草稿，请稍后重试。"
-    default: "暂时无法准备线路，已保留草稿，请稍后重试。"
+      L10n.ui("一条线路最多可公开 1000 个航点。请精简 GPX 文件，或关闭「公开 GPX 航点」后重新预览。")
+    case DestinationAPIError.http(403, _): L10n.ui("没有权限公开这条线路，请核对账号。")
+    case DestinationAPIError.http(422, _): L10n.ui("线路信息不完整，请核对轨迹、地点和照片。")
+    case DestinationAPIError.http: L10n.ui("暂时无法准备线路，已保留草稿，请稍后重试。")
+    default: L10n.ui("暂时无法准备线路，已保留草稿，请稍后重试。")
     }
   }
 

@@ -263,7 +263,7 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
             Capsule().fill(.tertiary).frame(width: 36, height: 5)
                 .frame(maxWidth: .infinity, minHeight: 26)
                 .accessibilityElement()
-                .accessibilityLabel("线路面板")
+                .accessibilityLabel(L10n.ui("线路面板"))
                 .accessibilityAdjustableAction { direction in
                     if direction == .increment { stop = stop == .map ? .preview : .list }
                     if direction == .decrement { stop = stop == .list ? .preview : .map }

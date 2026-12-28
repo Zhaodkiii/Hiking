@@ -46,33 +46,33 @@ struct HikingPlanDetailView: View {
             } else if let offlineBriefing {
                 List {
                     Section {
-                        Label("离线行前卡", systemImage: "wifi.slash")
-                        Text("保存于 " + offlineBriefing.savedAt.formatted(date: .abbreviated, time: .shortened))
+                        Label(L10n.ui("离线行前卡"), systemImage: "wifi.slash")
+                        Text(L10n.ui("保存于 ") + offlineBriefing.savedAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        NavigationLink("打开已保存的行前卡") {
+                        NavigationLink(L10n.ui("打开已保存的行前卡")) {
                             HikingPlanBriefingView(api: api, planID: planID, title: offlineBriefing.title,
                                                   route: nil, startAllowed: false, onStart: onStart)
                         }
-                        Button("重新加载") { Task { await load() } }
+                        Button(L10n.ui("重新加载")) { Task { await load() } }
                     }
                 }
             } else if loading {
-                ProgressView("加载行程")
+                ProgressView(L10n.ui("加载行程"))
             } else {
                 ContentUnavailableView {
-                    Label("暂时无法查看行程", systemImage: "calendar.badge.exclamationmark")
+                    Label(L10n.ui("暂时无法查看行程"), systemImage: "calendar.badge.exclamationmark")
                 } description: {
-                    Text(unavailable ?? "该计划可能已取消或失效。")
+                    Text(unavailable ?? L10n.ui("该计划可能已取消或失效。"))
                 } actions: {
-                    Button("重试") { Task { await load() } }
-                    if api.accountID == nil { Button("登录", action: onSignIn) }
+                    Button(L10n.ui("重试")) { Task { await load() } }
+                    if api.accountID == nil { Button(L10n.ui("登录"), action: onSignIn) }
                 }
             }
         }
         .tint(HikingHomeColor.ink)
         .noticeGuide(isPresented: $offerNotifications)
-        .navigationTitle("同行详情")
+        .navigationTitle(L10n.ui("同行详情"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: api.planSnapshot([planID]).identity) {
@@ -105,23 +105,23 @@ struct HikingPlanDetailView: View {
                 HikingPlanReportForm(api: api, planID: plan.id)
             }
         }
-        .confirmationDialog("退出这个行程？", isPresented: $showingExit, titleVisibility: .visible) {
+        .confirmationDialog(L10n.ui("退出这个行程？"), isPresented: $showingExit, titleVisibility: .visible) {
             if plan?.applicationStatus == "accepted", let start = plan?.startsAt, start > Date() {
-                Button("退出并保留匿名单人登记") { Task { await updateApplication("withdraw", keepSolo: true) } }
+                Button(L10n.ui("退出并保留匿名单人登记")) { Task { await updateApplication("withdraw", keepSolo: true) } }
             }
-            Button("确认退出", role: .destructive) { Task { await updateApplication("withdraw") } }
-            Button("继续查看", role: .cancel) {}
+            Button(L10n.ui("确认退出"), role: .destructive) { Task { await updateApplication("withdraw") } }
+            Button(L10n.ui("继续查看"), role: .cancel) {}
         }
-        .confirmationDialog("确认变更后的行程？", isPresented: $showingReconfirm, titleVisibility: .visible) {
-            Button("接受新安排") { Task { await updateApplication("reconfirm", decision: "accept") } }
-            Button("退出行程", role: .destructive) { Task { await updateApplication("reconfirm", decision: "decline") } }
-            Button("稍后决定", role: .cancel) {}
+        .confirmationDialog(L10n.ui("确认变更后的行程？"), isPresented: $showingReconfirm, titleVisibility: .visible) {
+            Button(L10n.ui("接受新安排")) { Task { await updateApplication("reconfirm", decision: "accept") } }
+            Button(L10n.ui("退出行程"), role: .destructive) { Task { await updateApplication("reconfirm", decision: "decline") } }
+            Button(L10n.ui("稍后决定"), role: .cancel) {}
         }
-        .confirmationDialog("屏蔽发起人？", isPresented: $showingBlock, titleVisibility: .visible) {
-            Button("确认屏蔽", role: .destructive) { Task { await blockOrganizer() } }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(L10n.ui("屏蔽发起人？"), isPresented: $showingBlock, titleVisibility: .visible) {
+            Button(L10n.ui("确认屏蔽"), role: .destructive) { Task { await blockOrganizer() } }
+            Button(L10n.ui("取消"), role: .cancel) {}
         } message: {
-            Text("屏蔽后将无法与对方发起新的招募交互。")
+            Text(L10n.ui("屏蔽后将无法与对方发起新的招募交互。"))
         }
     }
 
@@ -129,13 +129,13 @@ struct HikingPlanDetailView: View {
         List {
             if let cachedAt {
                 Section {
-                    Text("本地缓存 · 更新于 " + cachedAt.formatted(date: .abbreviated, time: .shortened))
+                    Text(L10n.ui("本地缓存 · 更新于 ") + cachedAt.formatted(date: .abbreviated, time: .shortened))
                         .font(.footnote).foregroundStyle(.secondary)
                     if let unavailable {
-                        Button(unavailable + " · 重试") { Task { await load() } }
+                        Button(unavailable + L10n.ui(" · 重试")) { Task { await load() } }
                     }
                     if let offlineBriefing {
-                        NavigationLink("打开已保存的行前卡") {
+                        NavigationLink(L10n.ui("打开已保存的行前卡")) {
                             HikingPlanBriefingView(api: api, planID: planID, title: offlineBriefing.title,
                                                   route: nil, startAllowed: false, onStart: onStart)
                         }
@@ -147,27 +147,27 @@ struct HikingPlanDetailView: View {
                     TeamLandscape()
                     Text(plan.displayTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                     if let date = plan.startsAt {
-                        Text(HikingPlanTimeZone.dateLabel(date, timeZone: plan.timeZone) + " 出发")
+                        Text(HikingPlanTimeZone.dateLabel(date, timeZone: plan.timeZone) + L10n.ui(" 出发"))
                             .foregroundStyle(.secondary)
                     }
                     if let route = plan.matchingPreview(routePreview) {
                         HStack(alignment: .top) {
-                            metric("距离", String(format: "%.1f km", route.distanceM / 1000))
-                            if let ascent = route.ascentM { metric("爬升", "\(Int(ascent)) m") }
-                            metric("难度", route.difficultyTitle)
+                            metric(L10n.ui("距离"), String(format: "%.1f km", route.distanceM / 1000))
+                            if let ascent = route.ascentM { metric(L10n.ui("爬升"), "\(Int(ascent)) m") }
+                            metric(L10n.ui("难度"), route.difficultyTitle)
                         }.padding(.vertical, 6)
                     }
                     Divider()
                     if let name = plan.destinationName { Label(name, systemImage: "mappin") }
                     if let organizer = plan.organizer {
-                        Label(organizer.displayName + " 发起", systemImage: "person.crop.circle")
+                        Label(organizer.displayName + L10n.ui(" 发起"), systemImage: "person.crop.circle")
                     }
                     if let seats = plan.seatsRemaining, let max = plan.maxPeople, plan.visibility != "private" {
-                        Label("上限 \(max) 人 · 余 \(seats) 位", systemImage: "person.2")
+                        Label(L10n.ui("上限 {1} 人 · 余 {2} 位", "\(max)", "\(seats)"), systemImage: "person.2")
                     }
                     Text(plan.statusLabel).font(.subheadline.weight(.medium)).foregroundStyle(Color.hikingPine)
                     if plan.role != "organizer" && plan.applicationStatus != "accepted" && plan.visibility != "private" {
-                        Label("具体集合点仅队伍成员可见", systemImage: "lock")
+                        Label(L10n.ui("具体集合点仅队伍成员可见"), systemImage: "lock")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }.listRowBackground(Color.clear)
@@ -184,10 +184,10 @@ struct HikingPlanDetailView: View {
                 }
             }
             if let intro = plan.intro, !intro.isEmpty {
-                Section("行程介绍") { Text(intro) }
+                Section(L10n.ui("行程介绍")) { Text(intro) }
             }
             if let reason = plan.cancelReason, !reason.isEmpty {
-                Section { LabeledContent("取消原因", value: reason) }
+                Section { LabeledContent(L10n.ui("取消原因"), value: reason) }
             }
             itinerary(plan)
             preparation(plan)
@@ -198,9 +198,9 @@ struct HikingPlanDetailView: View {
             }
             if cachedAt == nil, api.accountID != nil, plan.role != "organizer", plan.lifecycle != "draft" {
                 Section {
-                    Button("举报计划", systemImage: "flag") { showingReport = true }
+                    Button(L10n.ui("举报计划"), systemImage: "flag") { showingReport = true }
                     if plan.organizer != nil {
-                        Button("屏蔽发起人", systemImage: "person.crop.circle.badge.xmark") { showingBlock = true }
+                        Button(L10n.ui("屏蔽发起人"), systemImage: "person.crop.circle.badge.xmark") { showingBlock = true }
                     }
                 }
                 .disabled(sending)
@@ -221,25 +221,25 @@ struct HikingPlanDetailView: View {
     private func itinerary(_ plan: HikingPlan) -> some View {
         Group {
             if plan.displayRouteTitle != nil || plan.routeVersionId != nil || plan.routeUnavailable {
-                Section("徒步线路") { routeCard(plan) }
+                Section(L10n.ui("徒步线路")) { routeCard(plan) }
             }
-            Section("集合与出发") {
+            Section(L10n.ui("集合与出发")) {
                 if cachedAt == nil {
                     PlanAlarmOption(id: planID).task { await NoticeHub.shared.current?.reschedule() }
                 }
-                scheduleRow("集合", icon: "person.2", value: HikingPlanMemberLabels.schedule(plan.meetAt, in: plan.timezone))
-                scheduleRow("出发", icon: "figure.hiking", value: HikingPlanMemberLabels.schedule(plan.startsAt, in: plan.timezone))
+                scheduleRow(L10n.ui("集合"), icon: "person.2", value: HikingPlanMemberLabels.schedule(plan.meetAt, in: plan.timezone))
+                scheduleRow(L10n.ui("出发"), icon: "figure.hiking", value: HikingPlanMemberLabels.schedule(plan.startsAt, in: plan.timezone))
                 if let ends = plan.endsEta {
-                    scheduleRow("预计结束", icon: "flag.checkered", value: HikingPlanMemberLabels.schedule(ends, in: plan.timezone))
+                    scheduleRow(L10n.ui("预计结束"), icon: "flag.checkered", value: HikingPlanMemberLabels.schedule(ends, in: plan.timezone))
                 }
                 if let area = plan.publicMeetArea, !area.isEmpty {
-                    scheduleRow("集合区域", icon: "mappin", value: area)
+                    scheduleRow(L10n.ui("集合区域"), icon: "mappin", value: area)
                 }
                 if let signup = plan.signupEndsAt, plan.visibility != "private" {
-                    scheduleRow("报名截止", icon: "calendar.badge.clock", value: HikingPlanMemberLabels.schedule(signup, in: plan.timezone))
+                    scheduleRow(L10n.ui("报名截止"), icon: "calendar.badge.clock", value: HikingPlanMemberLabels.schedule(signup, in: plan.timezone))
                 }
                 if let timezone = plan.timezone {
-                    LabeledContent("行程时区", value: timezone).font(.footnote).foregroundStyle(.secondary)
+                    LabeledContent(L10n.ui("行程时区"), value: timezone).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -272,7 +272,7 @@ struct HikingPlanDetailView: View {
                             .id(route.versionId)
                     }
                     Text(route.title).font(.headline)
-                    Text("第 \(route.versionNo) 版 · " + route.difficultyTitle + " · " +
+                    Text(L10n.ui("第 {1} 版 · ", "\(route.versionNo)") + route.difficultyTitle + " · " +
                          (route.distanceM / 1_000).formatted(.number.precision(.fractionLength(1))) + " km")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -282,28 +282,28 @@ struct HikingPlanDetailView: View {
             if plan.routeAvailable, let thumbnail = HikingPlanRouteThumbnail(lines: plan.routePreviewLines ?? []) {
                 thumbnail.frame(height: 165)
                     .background(HikingHomeColor.moss, in: .rect(cornerRadius: 14))
-                    .accessibilityLabel("线路轨迹预览")
+                    .accessibilityLabel(L10n.ui("线路轨迹预览"))
             }
-            LabeledContent("线路", value: title)
+            LabeledContent(L10n.ui("线路"), value: title)
         }
         if plan.routeUnavailable {
-            Label("线路版本已不可用，等待发起人调整。", systemImage: "exclamationmark.circle")
+            Label(L10n.ui("线路版本已不可用，等待发起人调整。"), systemImage: "exclamationmark.circle")
                 .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private func preparation(_ plan: HikingPlan) -> some View {
         let details = [
-            ("报名要求", plan.requirements),
-            ("装备准备", plan.equipment),
-            ("交通准备", plan.transportNote),
-            ("取消安排", plan.cancellationNote),
-            ("费用预算", estimate(plan)),
+            (L10n.ui("报名要求"), plan.requirements),
+            (L10n.ui("装备准备"), plan.equipment),
+            (L10n.ui("交通准备"), plan.transportNote),
+            (L10n.ui("取消安排"), plan.cancellationNote),
+            (L10n.ui("费用预算"), estimate(plan)),
         ].compactMap { title, text in
             text.flatMap { $0.isEmpty ? nil : (title, $0) }
         }
         if !details.isEmpty {
-            Section("行前准备") {
+            Section(L10n.ui("行前准备")) {
                 ForEach(details, id: \.0) { detail in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(detail.0).font(.headline)
@@ -316,11 +316,11 @@ struct HikingPlanDetailView: View {
 
     @ViewBuilder private func participantStatus(_ plan: HikingPlan) -> some View {
         if let status = application?.status ?? plan.applicationStatus {
-            Section("我的报名") {
+            Section(L10n.ui("我的报名")) {
                 Text(HikingPlanMemberLabels.participation(status))
                 if let note = application?.note, !note.isEmpty { Text(note).foregroundStyle(.secondary) }
                 if let due = HikingPlanMemberLabels.date(application?.reconfirmDueAt) {
-                    LabeledContent("重新确认截止", value: HikingPlanMemberLabels.schedule(due, in: plan.timezone))
+                    LabeledContent(L10n.ui("重新确认截止"), value: HikingPlanMemberLabels.schedule(due, in: plan.timezone))
                 }
             }
         }
@@ -329,13 +329,13 @@ struct HikingPlanDetailView: View {
     @ViewBuilder private func actions(_ plan: HikingPlan) -> some View {
         Section {
             if plan.allowedActions.contains("edit"), plan.allowedActions.contains("manage") {
-                NavigationLink(plan.lifecycle == "draft" ? "继续编辑草稿" : "修改行程") {
+                NavigationLink(plan.lifecycle == "draft" ? L10n.ui("继续编辑草稿") : L10n.ui("修改行程")) {
                     HikingPlanEditorView(api: api, editing: plan, initialRoute: plan.matchingPreview(routePreview))
                 }
             }
             if plan.allowedActions.contains("briefing"),
                plan.allowedActions.contains("manage") || plan.allowedActions.contains("reconfirm") {
-                NavigationLink(plan.allowedActions.contains("reconfirm") ? "核对变更后的行程" : "查看行前卡") {
+                NavigationLink(plan.allowedActions.contains("reconfirm") ? L10n.ui("核对变更后的行程") : L10n.ui("查看行前卡")) {
                     HikingPlanBriefingView(
                         api: api, planID: plan.id, title: plan.title, route: plan.matchingPreview(routePreview),
                         startAllowed: plan.canStartPersonalRecording,
@@ -344,7 +344,7 @@ struct HikingPlanDetailView: View {
                 }
             }
             if plan.allowedActions.contains("withdraw") {
-                Button(plan.applicationStatus == "pending" ? "撤回报名" : "退出行程", role: .destructive) {
+                Button(plan.applicationStatus == "pending" ? L10n.ui("撤回报名") : L10n.ui("退出行程"), role: .destructive) {
                     showingExit = true
                 }
                     .disabled(sending)
@@ -359,35 +359,35 @@ struct HikingPlanDetailView: View {
                     if api.accountID == nil { planning.signInForPlan(plan.id) }
                     else { showingApplication = true }
                 } label: {
-                    footerLabel(api.accountID == nil ? "登录后报名" : "申请加入", icon: "person.badge.plus")
+                    footerLabel(api.accountID == nil ? L10n.ui("登录后报名") : L10n.ui("申请加入"), icon: "person.badge.plus")
                 }
                 .accessibilityIdentifier("hiking.plan.apply")
             } else if plan.allowedActions.contains("refresh") {
                 Button { showingApplication = true } label: {
-                    footerLabel("按新安排更新报名", icon: "arrow.clockwise")
+                    footerLabel(L10n.ui("按新安排更新报名"), icon: "arrow.clockwise")
                 }
             } else if plan.allowedActions.contains("reconfirm") {
                 Button { showingReconfirm = true } label: {
-                    footerLabel("重新确认行程", icon: "checkmark.circle")
+                    footerLabel(L10n.ui("重新确认行程"), icon: "checkmark.circle")
                 }
                 .disabled(sending)
             } else if plan.allowedActions.contains("manage") {
                 NavigationLink {
                     HikingPlanOrganizerView(api: api, initial: plan)
-                } label: { footerLabel("管理报名与队伍", icon: "person.2") }
+                } label: { footerLabel(L10n.ui("管理报名与队伍"), icon: "person.2") }
             } else if plan.allowedActions.contains("briefing") {
                 NavigationLink {
                     HikingPlanBriefingView(api: api, planID: plan.id, title: plan.title, route: plan.matchingPreview(routePreview),
                                            startAllowed: plan.canStartPersonalRecording,
                                            expectedItineraryRevision: plan.itineraryRevision, onStart: onStart)
-                } label: { footerLabel("查看行前卡", icon: "map") }
+                } label: { footerLabel(L10n.ui("查看行前卡"), icon: "map") }
             } else if plan.allowedActions.contains("edit") {
                 NavigationLink {
                     HikingPlanEditorView(api: api, editing: plan, initialRoute: plan.matchingPreview(routePreview))
-                } label: { footerLabel(plan.lifecycle == "draft" ? "继续编辑草稿" : "修改行程", icon: "pencil") }
+                } label: { footerLabel(plan.lifecycle == "draft" ? L10n.ui("继续编辑草稿") : L10n.ui("修改行程"), icon: "pencil") }
             } else if let status = application?.status ?? plan.applicationStatus {
                 let pending = status == "pending"
-                Label(pending ? "已报名 · 等待发起人审核" : "我的报名 · " + HikingPlanMemberLabels.participation(status),
+                Label(pending ? L10n.ui("已报名 · 等待发起人审核") : L10n.ui("我的报名 · ") + HikingPlanMemberLabels.participation(status),
                       systemImage: pending ? "clock" : "person.crop.circle")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(HikingHomeColor.ink)
@@ -510,7 +510,7 @@ struct HikingPlanDetailView: View {
             try await api.blockPlanOrganizer(id, key: key)
             requestKeys.removeValue(forKey: operation)
             await load()
-            actionError = "已屏蔽该发起人。"
+            actionError = L10n.ui("已屏蔽该发起人。")
         } catch {
             actionError = HikingPlanMemberLabels.message(error)
         }
@@ -523,7 +523,7 @@ struct HikingPlanDetailView: View {
         let style = Decimal.FormatStyle.Currency(code: currency)
         let lower = (Decimal(low) / 100).formatted(style)
         let upper = (Decimal(high) / 100).formatted(style)
-        return low == high ? lower : "\(lower) 至 \(upper)"
+        return low == high ? lower : L10n.ui("{1} 至 {2}", "\(lower)", "\(upper)")
     }
 }
 
@@ -561,14 +561,14 @@ private struct HikingPlanRouteMap: View {
                 }
             }
             if points.isEmpty, let start = segments.first?.first {
-                Marker("起点", systemImage: "figure.hiking", coordinate: start).tint(HikingHomeColor.pine)
+                Marker(L10n.ui("起点"), systemImage: "figure.hiking", coordinate: start).tint(HikingHomeColor.pine)
             }
         }
         .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
         .frame(height: 165)
         .clipShape(.rect(cornerRadius: 14))
         .allowsHitTesting(false)
-        .accessibilityLabel(points.isEmpty ? "线路轨迹预览" : "线路轨迹和 \(points.count) 个航点")
+        .accessibilityLabel(points.isEmpty ? L10n.ui("线路轨迹预览") : L10n.ui("线路轨迹和 {1} 个航点", "\(points.count)"))
         .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in
             if needsRetry { retry += 1 }
         }

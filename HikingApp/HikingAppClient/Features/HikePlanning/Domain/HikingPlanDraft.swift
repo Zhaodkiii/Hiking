@@ -9,9 +9,9 @@ enum HikingPlanVisibility: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .privatePlan: "仅自己可见"
-        case .publicPlan: "公开招募"
-        case .invite: "仅邀请"
+        case .privatePlan: L10n.ui("仅自己可见")
+        case .publicPlan: L10n.ui("公开招募")
+        case .invite: L10n.ui("仅邀请")
         }
     }
 }
@@ -111,9 +111,20 @@ struct HikingPlanDraft: Codable, Equatable {
             endsEta = start.addingTimeInterval(6 * 3600)
         }
 
+        static func suggestedTitle(for destination: String, chinese: Bool = L10n.usesChinese) -> String {
+            let suffix = chinese ? "徒步计划" : " Hiking Trip"
+            return String(destination.prefix(60 - suffix.count)) + suffix
+        }
+
+        var hasSuggestedTitle: Bool {
+            let name = destinationName ?? ""
+            return title.isEmpty || title == Self.suggestedTitle(for: name, chinese: true)
+                || title == Self.suggestedTitle(for: name, chinese: false)
+        }
+
         mutating func fillTeamTitle() {
             if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let destinationName {
-                title = String(destinationName.prefix(56)) + "徒步计划"
+                title = Self.suggestedTitle(for: destinationName)
             }
         }
 
@@ -132,18 +143,18 @@ struct HikingPlanDraft: Codable, Equatable {
 
         var itineraryErrors: [String] {
             var errors: [String] = []
-            if destinationID == nil { errors.append("请选择徒步目的地。") }
+            if destinationID == nil { errors.append(L10n.ui("请选择徒步目的地。")) }
             if let startsAt, let meetAt, let endsEta {
-                if meetAt > startsAt { errors.append("集合时间应早于或等于出发时间。") }
-                if endsEta <= startsAt { errors.append("预计结束时间应晚于出发时间。") }
-                if visibility != .privatePlan, let signupEndsAt, signupEndsAt > meetAt { errors.append("报名截止时间应早于或等于集合时间。") }
+                if meetAt > startsAt { errors.append(L10n.ui("集合时间应早于或等于出发时间。")) }
+                if endsEta <= startsAt { errors.append(L10n.ui("预计结束时间应晚于出发时间。")) }
+                if visibility != .privatePlan, let signupEndsAt, signupEndsAt > meetAt { errors.append(L10n.ui("报名截止时间应早于或等于集合时间。")) }
             } else {
-                errors.append("请设置集合、出发和预计结束时间。")
+                errors.append(L10n.ui("请设置集合、出发和预计结束时间。"))
             }
-            if publicMeetArea.count > 160 { errors.append("公开集合区域最多 160 个字。") }
-            if let address = meeting.address, address.count > 200 { errors.append("成员集合地址最多 200 个字。") }
+            if publicMeetArea.count > 160 { errors.append(L10n.ui("公开集合区域最多 160 个字。")) }
+            if let address = meeting.address, address.count > 200 { errors.append(L10n.ui("成员集合地址最多 200 个字。")) }
             if [meeting.instructions, meeting.emergencyGuidance, transportNote].contains(where: { ($0?.count ?? 0) > 1_000 }) {
-                errors.append("集合指引、应急联络指引和交通说明各限 1,000 个字。")
+                errors.append(L10n.ui("集合指引、应急联络指引和交通说明各限 1,000 个字。"))
             }
             return errors
         }
@@ -151,22 +162,22 @@ struct HikingPlanDraft: Codable, Equatable {
         var recruitmentErrors: [String] {
             var errors: [String] = []
             if !(4...60).contains(title.trimmingCharacters(in: .whitespacesAndNewlines).count) {
-                errors.append("请输入 4–60 个字的计划标题。")
+                errors.append(L10n.ui("请输入 4–60 个字的计划标题。"))
             }
-            if intro.count > 1_000 { errors.append("简介最多 1,000 个字。") }
+            if intro.count > 1_000 { errors.append(L10n.ui("简介最多 1,000 个字。")) }
             if [requirements, equipment, cancellationNote].contains(where: { $0.count > 1_000 }) {
-                errors.append("报名要求、装备要求和取消安排各限 1,000 个字。")
+                errors.append(L10n.ui("报名要求、装备要求和取消安排各限 1,000 个字。"))
             }
-            if changeReason.count > 300 { errors.append("变更说明最多 300 个字。") }
+            if changeReason.count > 300 { errors.append(L10n.ui("变更说明最多 300 个字。")) }
             if visibility != .privatePlan && (minPeople < 1 || maxPeople < 2 || minPeople > maxPeople || maxPeople > 1000) {
-                errors.append("人数上限应在 2–1000 人内，最少人数应小于或等于最多人数。")
+                errors.append(L10n.ui("人数上限应在 2–1000 人内，最少人数应小于或等于最多人数。"))
             }
-            if visibility != .privatePlan && signupEndsAt == nil { errors.append("请设置报名截止时间。") }
+            if visibility != .privatePlan && signupEndsAt == nil { errors.append(L10n.ui("请设置报名截止时间。")) }
             if (!costLow.isEmpty && costLowMinor == nil) || (!costHigh.isEmpty && costHighMinor == nil) {
-                errors.append("费用须为非负金额，最多保留两位小数。")
+                errors.append(L10n.ui("费用须为非负金额，最多保留两位小数。"))
             }
             if let costLowMinor, let costHighMinor, costLowMinor > costHighMinor {
-                errors.append("最低费用应小于或等于最高费用。")
+                errors.append(L10n.ui("最低费用应小于或等于最高费用。"))
             }
             return errors
         }

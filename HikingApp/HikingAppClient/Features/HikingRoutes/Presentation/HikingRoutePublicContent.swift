@@ -12,7 +12,7 @@ struct HikingRoutePublicContent: View {
             TrailPhotoSection(api: api, route: route, album: album)
         }
         if !points.isEmpty {
-            DisclosureGroup("沿途标记（\(points.count)）", isExpanded: $expanded) {
+            DisclosureGroup(L10n.ui("沿途标记（{1}）", "\(points.count)"), isExpanded: $expanded) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(points) { point in
                         HStack(alignment: .top, spacing: 14) {
@@ -108,7 +108,7 @@ struct HikingRoutePhotoStrip: View {
             }
             .buttonStyle(.plain)
             .matchedTransitionSource(id: photo.id, in: photoTransition)
-            .accessibilityLabel("\(title)，第 \(index + 1) 张照片，共 \(photos.count) 张")
+            .accessibilityLabel(L10n.ui("{1}，第 {2} 张照片，共 {3} 张", "\(title)", "\(index + 1)", "\(photos.count)"))
         }
     }
 
@@ -199,13 +199,13 @@ struct HikingRoutePublicThumbnail: View {
         ZStack {
             if !route.blockedForImageRead(api), let image = visibleThumbnail {
                 Image(uiImage: image).resizable().scaledToFill()
-                    .accessibilityLabel("线路照片缩略图")
+                    .accessibilityLabel(L10n.ui("线路照片缩略图"))
             }
             if failed && showsLoadingStatus {
                 Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
             } else if image == nil && showsLoadingStatus {
                 Image(systemName: "photo").foregroundStyle(.tertiary)
-                    .accessibilityLabel("正在加载线路照片")
+                    .accessibilityLabel(L10n.ui("正在加载线路照片"))
             }
         }
         .frame(width: width, height: height)
@@ -265,7 +265,7 @@ struct HikingRoutePublicThumbnail: View {
 
 extension HikingRoutePhotoStrip {
     func wrapInAlbum() -> some View {
-        ScrollView { self }.navigationTitle("沿途风景").navigationBarTitleDisplayMode(.inline)
+        ScrollView { self }.navigationTitle(L10n.ui("沿途风景")).navigationBarTitleDisplayMode(.inline)
     }
 }
 

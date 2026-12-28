@@ -13,7 +13,7 @@ struct ChatArchive: View {
         NavigationStack {
             ArchivePage(room: room, anchor: anchor)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("关闭")) { dismiss() } }
                 }
         }
     }
@@ -72,7 +72,7 @@ private struct ArchivePage: View {
         ScrollViewReader { reader in
             List {
                 if anchor == nil { filters }
-                if runtime.offline { Text("仅搜索本机已保存且仍可查看的消息").font(.footnote).foregroundStyle(.secondary) }
+                if runtime.offline { Text(L10n.ui("仅搜索本机已保存且仍可查看的消息")).font(.footnote).foregroundStyle(.secondary) }
                 ForEach(groups, id: \.0) { group in
                     Section(group.0) {
                         ForEach(group.1) { message in
@@ -84,11 +84,11 @@ private struct ArchivePage: View {
                 if loading {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let failure {
-                    Button(failure + " · 重试") { Task { await load(more: next != nil) } }
+                    Button(failure + L10n.ui(" · 重试")) { Task { await load(more: next != nil) } }
                 } else if next != nil {
-                    Button("加载更多") { Task { await load(more: true) } }
+                    Button(L10n.ui("加载更多")) { Task { await load(more: true) } }
                 } else if records.isEmpty {
-                    Text(anchor == nil ? "暂无匹配记录" : "原消息已不可查看").foregroundStyle(.secondary)
+                    Text(anchor == nil ? L10n.ui("暂无匹配记录") : L10n.ui("原消息已不可查看")).foregroundStyle(.secondary)
                 }
             }
             .task(id: filter) {
@@ -97,7 +97,7 @@ private struct ArchivePage: View {
                 if !Task.isCancelled, let anchor { reader.scrollTo(anchor, anchor: .center) }
             }
         }
-        .navigationTitle(anchor == nil ? "查找聊天记录" : "原消息上下文")
+        .navigationTitle(anchor == nil ? L10n.ui("查找聊天记录") : L10n.ui("原消息上下文"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $profile) { ChatProfilePage(room: room, author: $0) }
         .navigationDestination(item: $selected) { ArchivePage(room: room, anchor: $0.anchor) }
@@ -106,30 +106,30 @@ private struct ArchivePage: View {
     @ViewBuilder private var filters: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索聊天记录", text: $keyword)
+            TextField(L10n.ui("搜索聊天记录"), text: $keyword)
             if !keyword.isEmpty {
-                Button("清除", systemImage: "xmark.circle.fill") { keyword = "" }.labelStyle(.iconOnly)
+                Button(L10n.ui("清除"), systemImage: "xmark.circle.fill") { keyword = "" }.labelStyle(.iconOnly)
             }
         }
-        Picker("内容类型", selection: $kind) {
-            Text("全部").tag("all")
-            Text("图片").tag("media")
-            Text("位置").tag("location")
+        Picker(L10n.ui("内容类型"), selection: $kind) {
+            Text(L10n.ui("全部")).tag("all")
+            Text(L10n.ui("图片")).tag("media")
+            Text(L10n.ui("位置")).tag("location")
         }.pickerStyle(.segmented)
-        DisclosureGroup("筛选记录") {
-            Picker("范围", selection: $scope) {
-                Text("全部").tag("all")
-                Text("我发送的").tag("mine")
-                Text("回复我的").tag("replies")
+        DisclosureGroup(L10n.ui("筛选记录")) {
+            Picker(L10n.ui("范围"), selection: $scope) {
+                Text(L10n.ui("全部")).tag("all")
+                Text(L10n.ui("我发送的")).tag("mine")
+                Text(L10n.ui("回复我的")).tag("replies")
             }
-            Toggle("按日期筛选", isOn: $selectDate)
+            Toggle(L10n.ui("按日期筛选"), isOn: $selectDate)
             if selectDate {
-                DatePicker("日期", selection: $day, displayedComponents: .date)
+                DatePicker(L10n.ui("日期"), selection: $day, displayedComponents: .date)
                     .environment(\.timeZone, timezone)
             }
             if let places = room.places, !places.isEmpty {
-                Picker("提到地点", selection: $place) {
-                    Text("全部").tag("")
+                Picker(L10n.ui("提到地点"), selection: $place) {
+                    Text(L10n.ui("全部")).tag("")
                     ForEach(places) { Text($0.name).tag($0.id) }
                 }
             }
@@ -141,7 +141,7 @@ private struct ArchivePage: View {
             if let author = message.author {
                 Button { profile = author } label: {
                     ChatPortrait(name: author.name, url: author.avatarUrl, size: 38).frame(width: 44, height: 44)
-                }.buttonStyle(.plain).accessibilityHint("查看个人主页")
+                }.buttonStyle(.plain).accessibilityHint(L10n.ui("查看个人主页"))
             }
             VStack(alignment: .leading, spacing: 6) {
                 if anchor == nil {
@@ -149,7 +149,7 @@ private struct ArchivePage: View {
                         summary(message)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("查看原消息上下文")
+                    .accessibilityHint(L10n.ui("查看原消息上下文"))
                 } else {
                     summary(message)
                         .accessibilityElement(children: .combine)
@@ -166,7 +166,7 @@ private struct ArchivePage: View {
     private func summary(_ message: ChatMessage) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(message.mine ? "我" : (message.author?.name ?? "用户"))
+                Text(message.mine ? L10n.ui("我") : (message.author?.name ?? L10n.ui("用户")))
                 Spacer()
                 Text(ChatDate.display(message.publishedAt))
             }.font(.caption).foregroundStyle(.secondary)
@@ -213,7 +213,7 @@ private struct ArchivePage: View {
             records = local(key)
             loaded = nil
         }
-        guard key.term.count <= 64 else { failure = "关键词最多 64 个字符"; return }
+        guard key.term.count <= 64 else { failure = L10n.ui("关键词最多 64 个字符"); return }
         do {
             if key.offline {
                 if let anchor {
@@ -267,7 +267,7 @@ private struct ArchivePage: View {
         } catch {
             if id == taskID && !Task.isCancelled {
                 if runtime.isRevocation(error) || anchor != nil || key.offline { records = [] }
-                failure = anchor == nil ? error.localizedDescription : "原消息已不可查看"
+                failure = anchor == nil ? error.localizedDescription : L10n.ui("原消息已不可查看")
             }
         }
     }

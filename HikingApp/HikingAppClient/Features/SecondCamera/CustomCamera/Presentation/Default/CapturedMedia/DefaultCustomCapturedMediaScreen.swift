@@ -223,7 +223,7 @@ private extension DefaultCustomCapturedMediaScreen {
 
     @ViewBuilder func createSaveButton() -> some View {
         if previewStore.chatSession != nil {
-            Button("使用照片 (\(previewStore.count))", action: acceptEditedOrOriginalMedia)
+            Button(L10n.ui("使用照片 ({1})", "\(previewStore.count)"), action: acceptEditedOrOriginalMedia)
                 .font(.subheadline.bold())
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
@@ -335,7 +335,7 @@ extension DefaultCustomCapturedMediaScreen {
                     presentingViewController: host ?? UIViewController()
                 )
             } catch {
-                editorErrorMessage = (error as? LocalizedError)?.errorDescription ?? "保存失败"
+                editorErrorMessage = (error as? LocalizedError)?.errorDescription ?? L10n.ui("保存失败")
             }
         }
     }
@@ -345,7 +345,7 @@ extension DefaultCustomCapturedMediaScreen {
             var images = [UIImage]()
             for item in previewStore.items {
                 guard let image = item.renderedPreviewImage, let source = item.media.getImage() else {
-                    editorErrorMessage = "有照片尚未完成处理，请重试"
+                    editorErrorMessage = L10n.ui("有照片尚未完成处理，请重试")
                     return
                 }
                 if case .systemLibrary = item.source {

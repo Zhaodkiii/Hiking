@@ -342,12 +342,12 @@ extension HK30NotificationTests {
             "meet_at": .string(meet.ISO8601Format()), "slots": .list(["local_2h"]), "route_ref": "r_opaque_action",
         ]
         XCTAssertEqual(NoticeSession.reminderDate(plan), meet.addingTimeInterval(-7200))
-        XCTAssertTrue(service.alarmDescription(plan).contains("权限"))
+        XCTAssertTrue(service.alarmDescription(plan).contains((L10n.usesChinese ? "权限" : "access")))
         service.permission = "authorized"
         service.scheduled = [rowID]
-        XCTAssertTrue(service.alarmDescription(plan).contains("仅此设备"))
+        XCTAssertTrue(service.alarmDescription(plan).contains((L10n.usesChinese ? "仅此设备" : "This device only")))
         service.prefs["quiet"] = ["enabled": .flag(true), "start": "10:00", "end": "11:00", "zone": "Asia/Shanghai"]
-        XCTAssertTrue(service.alarmDescription(plan).contains("免打扰"))
+        XCTAssertTrue(service.alarmDescription(plan).contains((L10n.usesChinese ? "免打扰" : "quiet hours")))
         plan["state"] = "cancelled"
         XCTAssertNil(NoticeSession.reminderDate(plan))
     }
@@ -381,7 +381,7 @@ extension HK30NotificationTests {
         XCTAssertNil(hub.banner)
         hub.recording = false
         await session.present(event: rowID, route: rowID, room: nil, claim: false, scene: "im.direct")
-        XCTAssertEqual(hub.banner?.title, "徒步有新消息")
+        XCTAssertEqual(hub.banner?.title, (L10n.usesChinese ? "徒步有新消息" : "New Hiking Message"))
         var pos = ChatUnreadPosition()
         pos.append(event)
         pos.append(rowID)
@@ -418,7 +418,7 @@ extension HK30NotificationTests {
         hub.link = nil
         await service.resolve(event)
         XCTAssertEqual(hub.link?.kind, "center")
-        XCTAssertEqual(hub.message, "通知已失效或没有访问权限")
+        XCTAssertEqual(hub.message, (L10n.usesChinese ? "通知已失效或没有访问权限" : "Notification expired or access denied"))
     }
 
     @MainActor func testDisabledBadgeAndOtherDeviceCounterRegression() async throws {
@@ -627,7 +627,7 @@ extension HK30NotificationTests {
         await service.flush()
         XCTAssertEqual(count, 1)
         XCTAssertEqual(service.failedAction?["route_ref"], .string(rowID))
-        XCTAssertTrue(service.failedAction?["message"].text.contains("过期") == true)
+        XCTAssertTrue(service.failedAction?["message"].text.contains((L10n.usesChinese ? "过期" : "expired")) == true)
         XCTAssertEqual(service.failedAction?["text"], .null)
         await service.clearFailedAction()
         XCTAssertNil(service.failedAction)

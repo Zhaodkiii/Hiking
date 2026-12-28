@@ -3,10 +3,10 @@ import SwiftUI
 private extension HikingCacheCategory {
     var label: String {
         switch self {
-        case .image: "图片"
-        case .resource: "线路浏览与解析"
-        case .tile: "在线地图"
-        case .api: "公开页面"
+        case .image: L10n.ui("图片")
+        case .resource: L10n.ui("线路浏览与解析")
+        case .tile: L10n.ui("在线地图")
+        case .api: L10n.ui("公开页面")
         }
     }
 }
@@ -58,9 +58,9 @@ final class HikingStorageManager {
                 completed += 1
                 await Task.yield()
             }
-            var result = completed < total ? "已停止，" : ""
-            result += "已移除 " + removed.formatted(.byteCount(style:.file)) + " 缓存数据"
-            if !failures.isEmpty { result += "。未清理：" + failures.joined(separator:"、") }
+            var result = completed < total ? L10n.ui("已停止，") : ""
+            result += L10n.ui("已移除 ") + removed.formatted(.byteCount(style:.file)) + L10n.ui(" 缓存数据")
+            if !failures.isEmpty { result += L10n.ui("。未清理：") + failures.joined(separator:"、") }
             status = result
             running = false
             task = nil
@@ -100,19 +100,19 @@ struct HikingStorageView: View {
                             layout {
                                 Text(category.label).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
                                 if !textSize.isAccessibilitySize { Spacer() }
-                                Text(model.sizes[category].map(size) ?? (model.scanning ? "计算中" : "暂不可用"))
+                                Text(model.sizes[category].map(size) ?? (model.scanning ? L10n.ui("计算中") : L10n.ui("暂不可用")))
                                     .foregroundStyle(Color.secondary).monospacedDigit()
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(minHeight:44).contentShape(Rectangle())
                     }
                     .disabled(model.running || model.scanning || model.sizes[category] == nil)
                     .accessibilityLabel(category.label)
-                    .accessibilityValue((model.sizes[category].map(size) ?? "暂不可用") +
-                        (selected.contains(category) ? "，已选择" : "，未选择"))
+                    .accessibilityValue((model.sizes[category].map(size) ?? L10n.ui("暂不可用")) +
+                        (selected.contains(category) ? L10n.ui("，已选择") : L10n.ui("，未选择")))
                 }
                 if model.running {
                     ProgressView(value:Double(model.completed),total:Double(model.total))
-                    Button("停止清理") { model.stop() }
+                    Button(L10n.ui("停止清理")) { model.stop() }
                 } else {
                     Button(role: .destructive) {
                         confirmed = true
@@ -121,7 +121,7 @@ struct HikingStorageView: View {
                             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                             : AnyLayout(HStackLayout())
                         layout {
-                            Text("清理所选缓存")
+                            Text(L10n.ui("清理所选缓存"))
                             Text(size(selectedBytes)).monospacedDigit().fixedSize(horizontal: true, vertical: false)
                         }.frame(minHeight: 44)
                     }
@@ -130,39 +130,39 @@ struct HikingStorageView: View {
                 }
                 if let status = model.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
             } header: {
-                Text("可清理缓存")
+                Text(L10n.ui("可清理缓存"))
             } footer: {
-                Text("只统计本应用管理的可再下载内容。清理后，再次浏览可能消耗流量。实际可用空间由系统计算。")
+                Text(L10n.ui("只统计本应用管理的可再下载内容。清理后，再次浏览可能消耗流量。实际可用空间由系统计算。"))
             }
             Section {
                 NavigationLink {
                     HikingSavedRoutesView(api:api)
                 } label: {
-                    LabeledContent("离线线路与底图",value:downloads.map(size) ?? "计算中")
+                    LabeledContent(L10n.ui("离线线路与底图"),value:downloads.map(size) ?? L10n.ui("计算中"))
                 }
-                LabeledContent("待同步任务",value:"\(pendingCount) 项")
+                LabeledContent(L10n.ui("待同步任务"),value:L10n.ui("{1} 项", "\(pendingCount)"))
             } header: {
-                Text("保留在本机")
+                Text(L10n.ui("保留在本机"))
             } footer: {
-                Text("清理缓存不会删除徒步记录、原始照片、导入文件、待传任务或离线下载。离线包和底图请单独管理。")
+                Text(L10n.ui("清理缓存不会删除徒步记录、原始照片、导入文件、待传任务或离线下载。离线包和底图请单独管理。"))
             }
             #if DEBUG
-            Section("本次运行 · 诊断") {
-                LabeledContent("缓存读取命中 / 未命中",value:"\(metrics.hits) / \(metrics.misses)")
-                LabeledContent("网络传输 / 条件命中",value:"\(metrics.network) / \(metrics.validated)")
-                LabeledContent("合并请求 / 修复请求",value:"\(metrics.coalesced) / \(metrics.repaired)")
-                LabeledContent("写入 / 拒绝写入",value:"\(metrics.writes) / \(metrics.rejected)")
+            Section(L10n.ui("本次运行 · 诊断")) {
+                LabeledContent(L10n.ui("缓存读取命中 / 未命中"),value:"\(metrics.hits) / \(metrics.misses)")
+                LabeledContent(L10n.ui("网络传输 / 条件命中"),value:"\(metrics.network) / \(metrics.validated)")
+                LabeledContent(L10n.ui("合并请求 / 修复请求"),value:"\(metrics.coalesced) / \(metrics.repaired)")
+                LabeledContent(L10n.ui("写入 / 拒绝写入"),value:"\(metrics.writes) / \(metrics.rejected)")
             }
             #endif
         }
-        .navigationTitle("存储空间")
+        .navigationTitle(L10n.ui("存储空间"))
         .task { await refresh() }
         .refreshable { await refresh() }
-        .confirmationDialog("清理所选缓存？",isPresented:$confirmed,titleVisibility:.visible) {
-            Button("清理 \(size(selectedBytes)) 缓存",role:.destructive) { model.clear(selected.intersection(model.sizes.keys)) }
-            Button("取消",role:.cancel) {}
+        .confirmationDialog(L10n.ui("清理所选缓存？"),isPresented:$confirmed,titleVisibility:.visible) {
+            Button(L10n.ui("清理 {1} 缓存", "\(size(selectedBytes))"),role:.destructive) { model.clear(selected.intersection(model.sizes.keys)) }
+            Button(L10n.ui("取消"),role:.cancel) {}
         } message: {
-            Text("将移除本机所选的公共缓存。已下载线路、离线底图、活动记录、原图和待上传内容都会保留。")
+            Text(L10n.ui("将移除本机所选的公共缓存。已下载线路、离线底图、活动记录、原图和待上传内容都会保留。"))
         }
     }
 

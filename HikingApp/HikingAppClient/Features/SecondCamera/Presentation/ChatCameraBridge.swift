@@ -279,13 +279,13 @@ struct ChatCameraEditor: View {
             }
         }
         .interactiveDismissDisabled()
-        .alert("图片编辑失败", isPresented: $failed) {
+        .alert(L10n.ui("图片编辑失败"), isPresented: $failed) {
             if model != nil {
-                Button("继续编辑", role: .cancel) {}
+                Button(L10n.ui("继续编辑"), role: .cancel) {}
             }
-            Button("放弃本次编辑", role: .destructive) { completion(nil) }
+            Button(L10n.ui("放弃本次编辑"), role: .destructive) { completion(nil) }
         } message: {
-            Text("未替换上次确认的照片。请重试或放弃本次编辑。")
+            Text(L10n.ui("未替换上次确认的照片。请重试或放弃本次编辑。"))
         }
     }
 }

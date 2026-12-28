@@ -50,7 +50,7 @@ nonisolated struct PlanLiveSnapshot: Decodable, Identifiable, Hashable, Sendable
     var id: String { planId }
     var routeVersion: Int { routeRevision }
     var route: TrailTeamRoute? {
-        routeVersionId.map { TrailTeamRoute(id: $0, title: routeTitle ?? "队伍线路") }
+        routeVersionId.map { TrailTeamRoute(id: $0, title: routeTitle ?? L10n.ui("队伍线路")) }
     }
     var isLeader: Bool { role == "leader" }
 }
@@ -89,11 +89,11 @@ nonisolated struct NearbyTeam: Decodable, Identifiable, Equatable, Sendable {
     let locationSource: String?
     var id: String { planId }
 
-    var sourceLabel: String { locationSource == "member" ? "队员大致位置" : "队长大致位置" }
+    var sourceLabel: String { locationSource == "member" ? L10n.ui("队员大致位置") : L10n.ui("队长大致位置") }
 
     func locationAge(at now: Date) -> String? {
         guard let sample = try? ChatWire.date(sampledAt), now.timeIntervalSince(sample) >= 120 else { return nil }
-        return "\(Int(now.timeIntervalSince(sample) / 60)) 分钟前更新"
+        return L10n.ui("{1} 分钟前更新", "\(Int(now.timeIntervalSince(sample) / 60))")
     }
 
     func valid(at now: Date) -> Bool {
@@ -111,8 +111,8 @@ nonisolated struct MapTeamJoinCommand: Encodable {
 
 extension PlanLiveSnapshot {
     var summaryLine: String {
-        let count = "\(members.count)/\(maxPeople) 人"
-        let badge = isLeader ? (requests.isEmpty ? "队长" : "\(requests.count) 条申请") : nil
+        let count = L10n.ui("{1}/{2} 人", "\(members.count)", "\(maxPeople)")
+        let badge = isLeader ? (requests.isEmpty ? L10n.ui("队长") : L10n.ui("{1} 条申请", "\(requests.count)")) : nil
         return [badge, destinationName, day, departure, count].compactMap { $0 }
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }

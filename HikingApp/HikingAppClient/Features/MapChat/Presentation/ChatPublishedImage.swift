@@ -159,12 +159,12 @@ struct ChatImage: View {
 
     var body: some View {
         if attachment.visibility == "folded" {
-            Button("查看陌生人图片", systemImage: "eye.slash") { revealedID = displayScope }
+            Button(L10n.ui("查看陌生人图片"), systemImage: "eye.slash") { revealedID = displayScope }
                 .fullScreenCover(isPresented: Binding(get: { revealedID == displayScope }, set: { if !$0 { revealedID = nil } })) {
                     ChatFoldedPreview(messageID: message?.id ?? archivedID, timeline: message != nil)
                 }
         } else if hiddenInitially && revealedID != displayScope {
-            Button("查看陌生人图片", systemImage: "eye.slash") { revealedID = displayScope }
+            Button(L10n.ui("查看陌生人图片"), systemImage: "eye.slash") { revealedID = displayScope }
         } else {
             Group {
                 if let tile { thumbnail.frame(width: tile, height: tile) }
@@ -298,7 +298,7 @@ struct ChatImage: View {
                 Image(systemName: "photo").foregroundStyle(.tertiary)
             } else if failed {
                 Button { attempt += 1 } label: {
-                    Text("图片加载失败，重试").font(.caption).multilineTextAlignment(.center)
+                    Text(L10n.ui("图片加载失败，重试")).font(.caption).multilineTextAlignment(.center)
                         .frame(minHeight: 44)
                 }.foregroundStyle(ChatConversationPalette.ink)
             } else {
@@ -372,8 +372,8 @@ struct ChatPhotoPreview: View {
             if !valid {
                 Color.black
             } else if unavailable {
-                ContentUnavailableView("图片已不可用", systemImage: "photo.badge.exclamationmark")
-                Button("完成") { dismiss() }
+                ContentUnavailableView(L10n.ui("图片已不可用"), systemImage: "photo.badge.exclamationmark")
+                Button(L10n.ui("完成")) { dismiss() }
             } else {
                 let images = message?.attachments ?? [selection.attachment]
                 let index = images.firstIndex(of: selection.attachment) ?? 0
@@ -400,11 +400,11 @@ private struct ChatFoldedPreview: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let image, visible { Image(uiImage: image).resizable().scaledToFit() }
-            else if failed { Text("图片不可用") }
+            else if failed { Text(L10n.ui("图片不可用")) }
             else { ProgressView() }
         }
         .preferredColorScheme(.dark)
-        .safeAreaInset(edge: .top, alignment: .leading) { Button("关闭") { dismiss() }.padding() }
+        .safeAreaInset(edge: .top, alignment: .leading) { Button(L10n.ui("关闭")) { dismiss() }.padding() }
         .onChange(of: visible) { if !visible { dismiss() } }
         .onChange(of: runtime.activeRoom?.id) { dismiss() }
         .onChange(of: runtime.archiveRevision) { dismiss() }

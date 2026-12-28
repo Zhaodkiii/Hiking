@@ -20,11 +20,11 @@ enum SupportFileTransferError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidDownloadURL:
-            return "附件直链无效，无法下载"
+            return L10n.ui("附件直链无效，无法下载")
         case .md5Mismatch:
-            return "下载文件校验失败"
+            return L10n.ui("下载文件校验失败")
         case .emptyObjectKey:
-            return "objectKey 为空，无法生成下载链接"
+            return L10n.ui("objectKey 为空，无法生成下载链接")
         }
     }
 }

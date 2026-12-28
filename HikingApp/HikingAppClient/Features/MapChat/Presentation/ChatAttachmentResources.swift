@@ -52,20 +52,20 @@ struct ChatAttachmentResources: View {
         List {
             if options.count > 1 {
                 Picker(name, selection: Binding(get: { source }, set: { choice = $0 })) {
-                    ForEach(options, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    ForEach(options, id: \.self) { item in Text(L10n.ui(item.rawValue)).tag(item) }
                 }.pickerStyle(.segmented).listRowSeparator(.hidden)
             }
             if loaded == key, let problem {
                 HStack {
                     Label(problem, systemImage: "exclamationmark.circle")
                     Spacer()
-                    Button("重试") { Task { await read(refresh: true) } }.disabled(loading)
+                    Button(L10n.ui("重试")) { Task { await read(refresh: true) } }.disabled(loading)
                 }.font(.subheadline).accessibilityIdentifier("attachment.retry")
             } else if page.cached && source != .recent {
-                Label("正在显示本地记录，分享时将重新核实", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+                Label(L10n.ui("正在显示本地记录，分享时将重新核实"), systemImage: "clock").font(.caption).foregroundStyle(.secondary)
             }
             if loaded != key || loading {
-                HStack { ProgressView(); Text("正在读取" + source.rawValue).foregroundStyle(.secondary) }
+                HStack { ProgressView(); Text(L10n.joining([L10n.ui("正在读取"), L10n.ui(source.rawValue)])).foregroundStyle(.secondary) }
                     .font(.subheadline).listRowSeparator(.hidden)
             } else if rows.isEmpty && problem == nil {
                 empty
@@ -74,12 +74,12 @@ struct ChatAttachmentResources: View {
                 resourceCard(row)
                     .swipeActions {
                         if let saved = row.saved {
-                            Button("取消收藏", role: .destructive) { remove(saved) }
+                            Button(L10n.ui("取消收藏"), role: .destructive) { remove(saved) }
                         }
                     }
             }
             if !loading && page.next != nil && loaded == key {
-                Button("加载更多") { Task { await read(more: true) } }
+                Button(L10n.ui("加载更多")) { Task { await read(more: true) } }
             }
         }
         .listStyle(.plain)
@@ -99,21 +99,21 @@ struct ChatAttachmentResources: View {
         VStack(spacing: 10) {
             Image(systemName: search.isEmpty ? "tray" : "magnifyingglass").font(.title2).foregroundStyle(.secondary)
             if !search.isEmpty {
-                Text("没有匹配的内容")
-                if page.next != nil { Text("可以继续加载更多结果").font(.caption) }
+                Text(L10n.ui("没有匹配的内容"))
+                if page.next != nil { Text(L10n.ui("可以继续加载更多结果")).font(.caption) }
             } else {
                 switch source {
                 case .places:
-                    Text("本群暂无可提到的地点")
-                    Button("分享公开地点") { choice = .destinations }
+                    Text(L10n.ui("本群暂无可提到的地点"))
+                    Button(L10n.ui("分享公开地点")) { choice = .destinations }
                 case .favorites:
-                    Text("暂无可分享的收藏路线")
-                    Button("浏览公开路线") { choice = .routes }
-                case .saved: Text("还没有收藏消息")
+                    Text(L10n.ui("暂无可分享的收藏路线"))
+                    Button(L10n.ui("浏览公开路线")) { choice = .routes }
+                case .saved: Text(L10n.ui("还没有收藏消息"))
                 case .organized, .joined:
-                    Text("暂无可分享的公开行程")
-                    Button("浏览公开行程") { choice = .plans }
-                default: Text("暂无可分享的" + name)
+                    Text(L10n.ui("暂无可分享的公开行程"))
+                    Button(L10n.ui("浏览公开行程")) { choice = .plans }
+                default: Text(L10n.ui("暂无可分享的") + L10n.ui(name))
                 }
             }
         }
@@ -144,7 +144,7 @@ struct ChatAttachmentResources: View {
             if isSelected {
                 if let actionFailure { Text(actionFailure).font(.callout).foregroundStyle(.secondary) }
                 if isText, let body = row.saved?.message?.body {
-                    Button("加入草稿") {
+                    Button(L10n.ui("加入草稿")) {
                         guard runtime.activeRoom?.id == room.id else { return }
                         draft.wrappedValue += body
                         finish()
@@ -152,16 +152,16 @@ struct ChatAttachmentResources: View {
                 } else if canShare {
                     HStack {
                         if let resource = row.resource {
-                            Button("查看详情") { detail = resource }.buttonStyle(.borderless)
+                            Button(L10n.ui("查看详情")) { detail = resource }.buttonStyle(.borderless)
                         }
-                        Text((row.topicID != nil ? "提到地点 · " : "分享到 ") + room.title)
+                        Text((row.topicID != nil ? L10n.ui("提到地点 · ") : L10n.ui("分享到 ")) + room.title)
                             .font(.subheadline).lineLimit(2).foregroundStyle(.secondary)
                         Spacer()
                         if sending { ProgressView() }
-                        Button("确认发送") { send(row) }.buttonStyle(.borderedProminent)
+                        Button(L10n.ui("确认发送")) { send(row) }.buttonStyle(.borderedProminent)
                     }
                 } else if row.saved?.message != nil {
-                    Text("此内容不支持直接分享").font(.footnote).foregroundStyle(.secondary)
+                    Text(L10n.ui("此内容不支持直接分享")).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }.padding(.vertical, 5)

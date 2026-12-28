@@ -91,14 +91,14 @@ struct HikingTeamsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text("队伍").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(L10n.ui("队伍")).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button("发起队伍", systemImage: "plus") { panel = .create }
+                    Button(L10n.ui("发起队伍"), systemImage: "plus") { panel = .create }
                         .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                         .controlSize(.large).accessibilityIdentifier("teams.create")
                 }
                 if failed {
-                    Button("队伍加载失败，轻点重试", systemImage: "arrow.clockwise") { refresh = UUID() }
+                    Button(L10n.ui("队伍加载失败，轻点重试"), systemImage: "arrow.clockwise") { refresh = UUID() }
                 } else if let plan = plans.first {
                     current(plan)
                     ForEach(plans.dropFirst()) { other in
@@ -107,7 +107,7 @@ struct HikingTeamsView: View {
                             reload()
                         } label: { row(other) }
                             .buttonStyle(.plain)
-                            .accessibilityHint("切换到这个队伍")
+                            .accessibilityHint(L10n.ui("切换到这个队伍"))
                     }
                 } else if loading && suggestions.isEmpty {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -121,7 +121,7 @@ struct HikingTeamsView: View {
                         HStack {
                             Image(systemName: "figure.hiking")
                             Text(last.endedAt, format: .dateTime.month().day())
-                            Text("· 查看徒步记录")
+                            Text(L10n.ui("· 查看徒步记录"))
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
                         }.frame(minHeight: 44)
@@ -170,7 +170,7 @@ struct HikingTeamsView: View {
                 TeamDecisionView(api: api, plan: plan, item: item)
             }
         }
-        .alert("无法打开地图", isPresented: $mapsFailed) { Button("好") {} }
+        .alert(L10n.ui("无法打开地图"), isPresented: $mapsFailed) { Button(L10n.ui("好")) {} }
     }
 
     private var sheetActions: HikingPlanningActions {
@@ -192,14 +192,14 @@ struct HikingTeamsView: View {
         VStack(spacing: 0) {
             NavigationLink {
                 HikingPlanDiscoveryView(api: api)
-            } label: { link("找同行", "magnifyingglass") }
+            } label: { link(L10n.ui("找同行"), "magnifyingglass") }
             if api.accountID != nil {
-                Button { panel = .join } label: { link("加入队伍", "qrcode.viewfinder") }
+                Button { panel = .join } label: { link(L10n.ui("加入队伍"), "qrcode.viewfinder") }
                 NavigationLink {
                     HikingMyPlansView(api: api, onStart: planning.start, onSignIn: planning.signIn)
-                } label: { link("我的计划", "calendar") }
+                } label: { link(L10n.ui("我的计划"), "calendar") }
             } else {
-                Button(action: planning.signIn) { link("登录查看我的队伍", "person.crop.circle") }
+                Button(action: planning.signIn) { link(L10n.ui("登录查看我的队伍"), "person.crop.circle") }
             }
         }.buttonStyle(.plain)
     }
@@ -218,12 +218,12 @@ struct HikingTeamsView: View {
     private var discover: some View {
         VStack(alignment: .leading, spacing: 16) {
             Menu {
-                Picker("出发时间", selection: $weekend) {
-                    Text("最近出发").tag(false)
-                    Text("本周末").tag(true)
+                Picker(L10n.ui("出发时间"), selection: $weekend) {
+                    Text(L10n.ui("最近出发")).tag(false)
+                    Text(L10n.ui("本周末")).tag(true)
                 }
             } label: {
-                HStack { Text(weekend ? "本周末" : "最近出发"); Image(systemName: "chevron.down").font(.caption.bold()) }
+                HStack { Text(weekend ? L10n.ui("本周末") : L10n.ui("最近出发")); Image(systemName: "chevron.down").font(.caption.bold()) }
                     .font(.headline).frame(minHeight: 44)
             }
             if let first = suggestions.first {
@@ -241,8 +241,8 @@ struct HikingTeamsView: View {
                 }
             } else {
                 TeamLandscape()
-                Text(weekend ? "本周末暂无招募" : "暂时没有招募中的队伍").font(.title2.bold())
-                Button(weekend ? "查看最近出发" : "发起队伍") {
+                Text(weekend ? L10n.ui("本周末暂无招募") : L10n.ui("暂时没有招募中的队伍")).font(.title2.bold())
+                Button(weekend ? L10n.ui("查看最近出发") : L10n.ui("发起队伍")) {
                     if weekend { weekend = false } else { panel = .create }
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             }
@@ -265,13 +265,13 @@ struct HikingTeamsView: View {
         HStack {
             if let date = plan.startsAt { Text(HikingPlanTimeZone.dateLabel(date, timeZone: plan.timeZone)) }
             Spacer()
-            if plan.applicationStatus == "pending" { Text("待审核") }
-            else if plan.applicationStatus == "reconfirm" { Text("待确认") }
-            else if plan.homeAttention == "route_unavailable" { Text("线路变更") }
-            else if plan.id == activeID { Text("徒步中") }
-            else if plan.applicationStatus == "accepted" { Text("已加入") }
-            else if plan.role == "organizer" { Text("我发起的") }
-            else if let seats = plan.seatsRemaining { Text("余 \(seats) 位") }
+            if plan.applicationStatus == "pending" { Text(L10n.ui("待审核")) }
+            else if plan.applicationStatus == "reconfirm" { Text(L10n.ui("待确认")) }
+            else if plan.homeAttention == "route_unavailable" { Text(L10n.ui("线路变更")) }
+            else if plan.id == activeID { Text(L10n.ui("徒步中")) }
+            else if plan.applicationStatus == "accepted" { Text(L10n.ui("已加入")) }
+            else if plan.role == "organizer" { Text(L10n.ui("我发起的")) }
+            else if let seats = plan.seatsRemaining { Text(L10n.ui("余 {1} 位", "\(seats)")) }
         }.font(.subheadline).foregroundStyle(.secondary)
     }
 
@@ -291,12 +291,12 @@ struct HikingTeamsView: View {
                             .foregroundStyle(.secondary)
                     }
                     if live || pending || changed {
-                        Text(live ? "徒步中" : pending ? "报名待审核" : "行程有变更").font(.largeTitle.bold())
+                        Text(live ? L10n.ui("徒步中") : pending ? L10n.ui("报名待审核") : L10n.ui("行程有变更")).font(.largeTitle.bold())
                     } else if let date {
                         HStack(alignment: .firstTextBaseline) {
                             Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(identifier: "en_GB"), timeZone: plan.timeZone)))
                                 .font(.system(size: 64, weight: .semibold, design: .rounded))
-                            Text(plan.meetAt == nil ? "出发" : "集合").font(.title2.bold())
+                            Text(plan.meetAt == nil ? L10n.ui("出发") : L10n.ui("集合")).font(.title2.bold())
                         }.minimumScaleFactor(0.65).lineLimit(1)
                     }
                     HStack {
@@ -304,8 +304,8 @@ struct HikingTeamsView: View {
                         Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
                     }
                     if !pending && !changed && !live {
-                        Text(plan.lifecycle == "confirmed" ? "已成行" :
-                             (plan.allowedActions.contains("confirm") ? "人数已达标，待确认成行" : "等待成行"))
+                        Text(plan.lifecycle == "confirmed" ? L10n.ui("已成行") :
+                             (plan.allowedActions.contains("confirm") ? L10n.ui("人数已达标，待确认成行") : L10n.ui("等待成行")))
                             .foregroundStyle(.secondary)
                     }
                     TeamLandscape(people: snapshot?.members.count ?? 0)
@@ -315,18 +315,18 @@ struct HikingTeamsView: View {
                 members(snapshot)
                 if let request, request.planId == plan.id {
                     Button { review = request } label: {
-                        link((request.user?.displayName ?? "新队友") + " 申请加入", "person.badge.plus")
+                        link((request.user?.displayName ?? L10n.ui("新队友")) + L10n.ui(" 申请加入"), "person.badge.plus")
                     }
                 }
             }
             if let confirmError { Text(confirmError).font(.footnote).foregroundStyle(.red) }
             Group {
                 if live {
-                    Button(action: openRecording) { primary("返回徒步地图", "map.fill") }
+                    Button(action: openRecording) { primary(L10n.ui("返回徒步地图"), "map.fill") }
                 } else if plan.role == "organizer", plan.lifecycle == "scheduled",
                           !changed, plan.allowedActions.contains("confirm") {
                     Button { Task { await confirmTeam(plan) } } label: {
-                        primary(confirming ? "正在确认…" : "确认成行", "checkmark.seal")
+                        primary(confirming ? L10n.ui("正在确认…") : L10n.ui("确认成行"), "checkmark.seal")
                     }
                     .disabled(confirming)
                     .accessibilityIdentifier("teams.confirm")
@@ -334,7 +334,7 @@ struct HikingTeamsView: View {
                           let start = plan.startsAt, start <= Date.now {
                     NavigationLink {
                         HikingChatConversation(roomID: snapshot.roomId, startOnMap: true)
-                    } label: { primary("查看队友", "map.fill") }
+                    } label: { primary(L10n.ui("查看队友"), "map.fill") }
                 } else if let coordinate = meeting?.coordinate, plan.lifecycle == "confirmed",
                           !changed, let date, date.timeIntervalSinceNow < 86400 {
                     Button {
@@ -343,10 +343,10 @@ struct HikingTeamsView: View {
                         mapsFailed = !item.openInMaps(launchOptions: [
                             MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault
                         ])
-                    } label: { primary("导航到集合点", "location.fill") }
+                    } label: { primary(L10n.ui("导航到集合点"), "location.fill") }
                 } else {
                     NavigationLink { detail(plan) } label: {
-                        primary(pending ? "查看申请" : changed ? "查看变更" : "查看计划", "calendar")
+                        primary(pending ? L10n.ui("查看申请") : changed ? L10n.ui("查看变更") : L10n.ui("查看计划"), "calendar")
                     }
                 }
             }.buttonStyle(.glassProminent).controlSize(.large)
@@ -387,17 +387,17 @@ struct HikingTeamsView: View {
                                 .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
                         }
                     }.accessibilityHidden(true)
-                    Text("\(info.members.count) 人同行").font(.headline)
+                    Text(L10n.ui("{1} 人同行", "\(info.members.count)")).font(.headline)
                 }
             }.buttonStyle(.plain)
             Spacer()
             if info.isLeader {
-                Button("邀请队友", systemImage: "person.badge.plus") { panel = .invite }
+                Button(L10n.ui("邀请队友"), systemImage: "person.badge.plus") { panel = .invite }
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
             }
             NavigationLink {
                 HikingChatConversation(roomID: info.roomId)
-            } label: { Label("队伍聊天", systemImage: "bubble.left").labelStyle(.iconOnly) }
+            } label: { Label(L10n.ui("队伍聊天"), systemImage: "bubble.left").labelStyle(.iconOnly) }
                 .buttonStyle(.glass).buttonBorderShape(.circle)
         }.padding(.bottom, 8)
     }
@@ -473,20 +473,20 @@ struct TeamDecisionView: View {
         ScrollView {
             VStack(spacing: 18) {
                 Image(systemName: "person.crop.circle.fill").font(.system(size: 64)).foregroundStyle(.secondary)
-                Text((item.user?.displayName ?? "新队友") + " 申请加入").font(.title2.bold())
+                Text((item.user?.displayName ?? L10n.ui("新队友")) + L10n.ui(" 申请加入")).font(.title2.bold())
                 Text(plan.displayTitle).font(.headline)
-                if let seats = item.seatsRemaining ?? plan.seatsRemaining { Text("还剩 \(seats) 个名额").foregroundStyle(.secondary) }
+                if let seats = item.seatsRemaining ?? plan.seatsRemaining { Text(L10n.ui("还剩 {1} 个名额", "\(seats)")).foregroundStyle(.secondary) }
                 if let note = item.note, !note.isEmpty { Text(note).frame(maxWidth: .infinity, alignment: .leading) }
                 if let problem { Text(problem).foregroundStyle(.red) }
                 if item.allowedActions?.contains("approve") == true {
                     Button { Task { await decide("approve") } } label: {
-                        Text("同意加入").frame(maxWidth: .infinity)
+                        Text(L10n.ui("同意加入")).frame(maxWidth: .infinity)
                     }.buttonStyle(.glassProminent).controlSize(.large)
                 } else {
-                    Text("当前无法通过，请在计划详情中核对报名和名额。").font(.footnote)
+                    Text(L10n.ui("当前无法通过，请在计划详情中核对报名和名额。")).font(.footnote)
                 }
                 if item.allowedActions?.contains("reject") == true {
-                    Button("拒绝", role: .destructive) { rejecting = true }
+                    Button(L10n.ui("拒绝"), role: .destructive) { rejecting = true }
                 }
                 if sending { ProgressView() }
             }.padding(28).disabled(sending)
@@ -494,8 +494,8 @@ struct TeamDecisionView: View {
         .tint(.hikingPine)
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         .interactiveDismissDisabled(sending)
-        .confirmationDialog("拒绝这次申请？", isPresented: $rejecting, titleVisibility: .visible) {
-            Button("确认拒绝", role: .destructive) { Task { await decide("reject") } }
+        .confirmationDialog(L10n.ui("拒绝这次申请？"), isPresented: $rejecting, titleVisibility: .visible) {
+            Button(L10n.ui("确认拒绝"), role: .destructive) { Task { await decide("reject") } }
         }
     }
 
@@ -509,7 +509,7 @@ struct TeamDecisionView: View {
                 key: (action == "approve" ? approveKey : rejectKey).uuidString)
             dismiss()
         } catch DestinationAPIError.http(409, _) {
-            problem = "报名信息有变，请关闭后重新查看。"
+            problem = L10n.ui("报名信息有变，请关闭后重新查看。")
         } catch { problem = HikingPlanMemberLabels.message(error) }
     }
 }

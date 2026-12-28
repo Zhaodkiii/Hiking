@@ -45,7 +45,7 @@ extension NoticeSession {
                 _ = try await permissions.request([.alert, .badge, .sound])
             } else if permission == "denied" {
                 if let link = URL(string: UIApplication.openNotificationSettingsURLString) {
-                    if !(await UIApplication.shared.open(link)) { queueMessage = "请前往 iOS 设置 → 通知 → 徒步" }
+                    if !(await UIApplication.shared.open(link)) { queueMessage = L10n.ui("请前往 iOS 设置 → 通知 → 徒步") }
                 }
                 return
             }
@@ -210,14 +210,14 @@ extension NoticeSession {
                 registeredDigest = ""
                 await inspectPermission()
             }
-        } catch { queueMessage = "无法获取设备诊断，请联网后重试" }
+        } catch { queueMessage = L10n.ui("无法获取设备诊断，请联网后重试") }
     }
     func unregister() async {
         guard !binding.isEmpty else { return }
         _ = try? await request(.init("endpoints/current/", "DELETE", revision: binding))
     }
     func fetchDevices() async {
-        do { devices = try await request(.init("devices/"))["items"].values } catch { queueMessage = "设备列表加载失败" }
+        do { devices = try await request(.init("devices/"))["items"].values } catch { queueMessage = L10n.ui("设备列表加载失败") }
     }
     func disableDevice(_ item: NoticeValue) async {
         let id = item["device_ref"].text
@@ -225,7 +225,7 @@ extension NoticeSession {
         do {
             _ = try await request(.init("devices/\(id)/", "DELETE", revision: item["revision"].text))
             await fetchDevices()
-        } catch { queueMessage = "未能停用该设备，请刷新设备状态" }
+        } catch { queueMessage = L10n.ui("未能停用该设备，请刷新设备状态") }
     }
     func refreshPreferences() async {
         guard !refreshingPreferences else { return }
@@ -314,7 +314,7 @@ extension NoticeSession {
     func alarm(_ id: String, enabled: Bool) async {
         if enabled { alarms.insert(id) } else { alarms.remove(id) }
         do { try await db.put("alarms", .list(alarms.map(NoticeValue.string))) } catch {
-            queueMessage = "本机提醒未保存"
+            queueMessage = L10n.ui("本机提醒未保存")
             return
         }
         await scheduleLocal()
@@ -331,16 +331,16 @@ extension NoticeSession {
     }
 
     func alarmDescription(_ plan: NoticeValue) -> String {
-        guard let at = Self.reminderDate(plan), at > .now else { return "已过提醒时间或安排有变，已跳过本机提醒。" }
-        guard canScheduleReminders else { return "本机提醒未开启，请检查系统权限、账号提醒和行程分类开关。" }
-        if quiet(at: at) { return "提醒时间在免打扰时段内，本机将跳过此次提醒。" }
+        guard let at = Self.reminderDate(plan), at > .now else { return L10n.ui("已过提醒时间或安排有变，已跳过本机提醒。") }
+        guard canScheduleReminders else { return L10n.ui("本机提醒未开启，请检查系统权限、账号提醒和行程分类开关。") }
+        if quiet(at: at) { return L10n.ui("提醒时间在免打扰时段内，本机将跳过此次提醒。") }
         if scheduled.contains(plan["plan_ref"].text) {
-            return "仅此设备 · " + at.formatted(date: .abbreviated, time: .shortened) + " 提醒"
+            return L10n.ui("仅此设备 · ") + at.formatted(date: .abbreviated, time: .shortened) + L10n.ui(" 提醒")
         }
         if !upcomingReminders().contains(where: { $0.1 == plan["plan_ref"].text }) {
-            return "本机优先安排最近 32 个提醒，空出名额后将自动补排。"
+            return L10n.ui("本机优先安排最近 32 个提醒，空出名额后将自动补排。")
         }
-        return "尚未排入本机提醒，请稍后重试。"
+        return L10n.ui("尚未排入本机提醒，请稍后重试。")
     }
     func upcomingReminders(now: Date = .now) -> [(String, String, Date, NoticeValue)] {
         let prefix = "hk30." + scope + "."
@@ -378,8 +378,8 @@ extension NoticeSession {
                 guard alive, !Task.isCancelled else { return }
                 if !existing.contains(key) {
                     let content = UNMutableNotificationContent()
-                    content.title = "行程提醒"
-                    content.body = "请打开徒步核对最新安排"
+                    content.title = L10n.ui("行程提醒")
+                    content.body = L10n.ui("请打开徒步核对最新安排")
                     content.categoryIdentifier = "HK_OPEN"
                     if prefs["sound"].bool(true) { content.sound = .default }
                     content.userInfo = [

@@ -43,7 +43,7 @@ extension HikingLocalPublication {
         }
         for photo in try store.album(for: record.id).photoIDs {
             let url = session.photoURL(photo, for: record)
-            images.append(.init(id: photo, waypointID: nil, title: "活动照片", localURL: url,
+            images.append(.init(id: photo, waypointID: nil, title: L10n.ui("活动照片"), localURL: url,
                                 segmentID: captures[photo]?.position?.segmentID ?? album[photo]?.segmentID,
                                 offsetMM: captures[photo]?.position?.offsetMM ?? album[photo]?.offsetMM))
         }
@@ -119,8 +119,8 @@ extension HikingLocalPublication {
             return .init(id: item.id, waypointId: item.waypointID)
         }
         let omitted = points.count - markers.count
-        var warnings = omitted == 0 && images.count == photos.count ? [] : ["已隐藏轨迹范围外的 \(omitted) 个标记点和 \(photos.count - images.count) 张照片。"]
-        if !unknown.isEmpty { warnings.append("已确认随线路公开 \(unknown.count) 张无定位照片。") }
+        var warnings = omitted == 0 && images.count == photos.count ? [] : [L10n.ui("已隐藏轨迹范围外的 {1} 个标记点和 {2} 张照片。", String(omitted), String(photos.count - images.count))]
+        if !unknown.isEmpty { warnings.append(L10n.ui("已确认随线路公开 {1} 张无定位照片。", "\(unknown.count)")) }
         return .init(previewId: UUID(), expiresAt: "", geometry: .preview(kept),
                      distanceM: path.length - Double(start + end), waypoints: markers,
                      photos: images, title: input.title, destinationId: dest, warnings: warnings,

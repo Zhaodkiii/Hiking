@@ -41,7 +41,7 @@ struct HikingHomePhotoCarousel: View {
                             }
                             if gallery.isEmpty {
                                 Button(action: showMap) { Color.clear.contentShape(.rect) }
-                                    .accessibilityLabel("在地图查看" + route.title)
+                                    .accessibilityLabel(L10n.ui("在地图查看") + route.title)
                             } else {
                                 carousel(gallery, size: frame.size)
                                 if hasTrack && !preview {
@@ -53,7 +53,7 @@ struct HikingHomePhotoCarousel: View {
                                             .contentShape(.rect)
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel("在地图查看" + route.title)
+                                    .accessibilityLabel(L10n.ui("在地图查看") + route.title)
                                     .padding(14)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                                 }
@@ -110,7 +110,7 @@ struct HikingHomePhotoCarousel: View {
                     }
                     .buttonStyle(.plain)
                     .matchedTransitionSource(id: photos[index].id, in: transition)
-                    .accessibilityLabel("\(route.title)，照片 \(index + 1)，共 \(photos.count) 张")
+                    .accessibilityLabel(L10n.ui("{1}，照片 {2}，共 {3} 张", "\(route.title)", "\(index + 1)", "\(photos.count)"))
                 }
             }.scrollTargetLayout()
         }
@@ -184,7 +184,7 @@ nonisolated final class HomePhotoPin: MKPointAnnotation {
         pin.layer.shadowRadius = 4
         pin.layer.shadowOffset = CGSize(width: 0, height: 2)
         pin.isAccessibilityElement = true
-        pin.accessibilityLabel = "预览线路照片"
+        pin.accessibilityLabel = L10n.ui("预览线路照片")
         pin.accessibilityTraits = .button
         return pin
     }

@@ -141,7 +141,7 @@ final class HikingOfflineRouteStore: ObservableObject {
 
     private func resumeOnWiFi(_ route: HikingPublishedRoute, api: DestinationAPI, job: Job) {
         waitingForWiFi[job] = (route, api)
-        issues[job.key] = "已暂停，连接 Wi-Fi 后继续。"
+        issues[job.key] = L10n.ui("已暂停，连接 Wi-Fi 后继续。")
         guard monitor == nil else { return }
         let watcher = NWPathMonitor()
         let token = UUID()

@@ -5,7 +5,7 @@ import SwiftUI
 struct LivePerson: Identifiable {
     let id: String // 本次共享会话 ID，非跨房间用户 ID
     let author: ChatAuthor
-    var name: String { isMine ? "我" : author.name }
+    var name: String { isMine ? L10n.ui("我") : author.name }
     let area: String
     let coordinate: CLLocationCoordinate2D
     let avatarRevision: String
@@ -67,7 +67,7 @@ final class LiveAvatarView: MKAnnotationView {
         isAccessibilityElement = true
         let delayed = now.timeIntervalSince(person.sampledAt) > 75
         alpha = delayed ? 0.62 : 1
-        accessibilityLabel = person.name + "，" + person.area + (delayed ? "，更新延迟" : "")
+        accessibilityLabel = person.name + "，" + person.area + (delayed ? L10n.ui("，更新延迟") : "")
         let changed = look != person.look
         look = person.look
         guard boundID != person.id || revision != person.avatarRevision else {
@@ -204,7 +204,7 @@ final class LiveAvatarLayer: ObservableObject {
         marker.glyphText = String(group.count)
         marker.titleVisibility = .hidden
         marker.subtitleVisibility = .hidden
-        marker.accessibilityLabel = "附近共 \(group.count) 人，查看名单"
+        marker.accessibilityLabel = L10n.ui("附近共 {1} 人，查看名单", "\(group.count)")
         return marker
     }
 
@@ -236,7 +236,7 @@ struct LivePeopleSheet: View {
                 HStack {
                     ChatPortrait(name: person.name, url: person.author.avatarUrl)
                     if person.isMine {
-                        Label("我 · 正在共享精确位置", systemImage: "location.fill").foregroundStyle(.green)
+                        Label(L10n.ui("我 · 正在共享精确位置"), systemImage: "location.fill").foregroundStyle(.green)
                     } else {
                         Button { openProfile(person) } label: {
                             VStack(alignment: .leading, spacing: 4) {
@@ -247,15 +247,15 @@ struct LivePeopleSheet: View {
                             }
                         }
                         Spacer()
-                        Button("群内回复") { reply(person) }
+                        Button(L10n.ui("群内回复")) { reply(person) }
                     }
                 }
                 .buttonStyle(.borderless)
             }
-            .navigationTitle(layer.selection.count == 1 ? "公开位置" : "附近 \(layer.selection.count) 人")
+            .navigationTitle(layer.selection.count == 1 ? L10n.ui("公开位置") : L10n.ui("附近 {1} 人", "\(layer.selection.count)"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("关闭")) { dismiss() } }
             }
         }
         .presentationDetents([.medium, .large])

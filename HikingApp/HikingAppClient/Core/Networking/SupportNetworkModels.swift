@@ -480,9 +480,9 @@ extension SupportNetworkError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .cancelled:
-            return "请求已取消。"
+            return L10n.ui("请求已取消。")
         case .transport(let urlError):
-            return "网络异常：\(urlError.localizedDescription)"
+            return L10n.ui("网络异常：{1}", "\(urlError.localizedDescription)")
         case .invalidResponse:
             return L10n.text("api_error.invalid_response", fallback: "服务器响应无效，请稍后重试。")
         case .http(let statusCode, let backend, _):

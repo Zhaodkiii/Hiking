@@ -7,7 +7,7 @@ enum JSONPayloadFormatting: Sendable {
     nonisolated static func prettyUTF8StringForLog(from data: Data) -> String {
         guard data.isEmpty == false else { return "<empty>" }
         guard let utf8 = String(data: data, encoding: .utf8) else {
-            return "<非 UTF-8 二进制，\(data.count) 字节>"
+            return L10n.ui("<非 UTF-8 二进制，{1} 字节>", "\(data.count)")
         }
         guard let obj = try? JSONSerialization.jsonObject(with: data, options: []),
               JSONSerialization.isValidJSONObject(obj) else {

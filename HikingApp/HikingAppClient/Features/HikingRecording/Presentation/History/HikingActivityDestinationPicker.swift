@@ -25,56 +25,56 @@ struct HikingActivityDestinationPicker: View {
         NavigationStack {
             List {
                 if !segments.isEmpty {
-                    Section("根据轨迹推荐") {
+                    Section(L10n.ui("根据轨迹推荐")) {
                         if api?.accountID != nil {
-                            Button("查找轨迹经过的地点") { confirmation = true }.disabled(loading)
+                            Button(L10n.ui("查找轨迹经过的地点")) { confirmation = true }.disabled(loading)
                         } else {
-                            Text("登录后可根据轨迹查找地点，也可以手动搜索。")
+                            Text(L10n.ui("登录后可根据轨迹查找地点，也可以手动搜索。"))
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(matches) { match in
                             pick(match.destination, subtitle: matchSubtitle(match))
                         }
                         if lookedUp && matches.isEmpty {
-                            Text("没有匹配的地点。你可以手动选择或提交新地点。")
+                            Text(L10n.ui("没有匹配的地点。你可以手动选择或提交新地点。"))
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
-                Section("已公开地点") {
+                Section(L10n.ui("已公开地点")) {
                     ForEach(results) { pick($0, subtitle: $0.regionCode) }
                     if let nextCursor {
-                        Button("加载更多") { Task { await search(cursor: nextCursor) } }.disabled(loading)
+                        Button(L10n.ui("加载更多")) { Task { await search(cursor: nextCursor) } }.disabled(loading)
                     }
                     if results.isEmpty && !loading && error == nil {
-                        Text("没有找到地点").foregroundStyle(.secondary)
+                        Text(L10n.ui("没有找到地点")).foregroundStyle(.secondary)
                     }
                 }
                 if loading { ProgressView() }
                 if let error {
                     Section {
                         Text(error).foregroundStyle(.secondary)
-                        Button("重新加载地点") { Task { await search() } }.disabled(loading)
+                        Button(L10n.ui("重新加载地点")) { Task { await search() } }.disabled(loading)
                     }
                 }
                 Section {
                     if api?.accountID != nil {
-                        Button("提交新地点") { proposal = true }
+                        Button(L10n.ui("提交新地点")) { proposal = true }
                     }
-                    if !forPublication { Button(current?.id == nil ? "跳过" : "取消归类") { commit(.skipped) } }
+                    if !forPublication { Button(current?.id == nil ? L10n.ui("跳过") : L10n.ui("取消归类")) { commit(.skipped) } }
                 }
             }
-            .searchable(text: $query, prompt: "搜索地点或别名")
-            .navigationTitle(forPublication ? "选择地点并继续发布" : "归类到地点")
+            .searchable(text: $query, prompt: L10n.ui("搜索地点或别名"))
+            .navigationTitle(forPublication ? L10n.ui("选择地点并继续发布") : L10n.ui("归类到地点"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("关闭")) { dismiss() } }
             }
-            .confirmationDialog("查找轨迹经过的地点？", isPresented: $confirmation, titleVisibility: .visible) {
-                Button("查找并预填") { lookupRequest = UUID() }
-                Button("取消", role: .cancel) {}
+            .confirmationDialog(L10n.ui("查找轨迹经过的地点？"), isPresented: $confirmation, titleVisibility: .visible) {
+                Button(L10n.ui("查找并预填")) { lookupRequest = UUID() }
+                Button(L10n.ui("取消"), role: .cancel) {}
             } message: {
-                Text("Hiking 服务将使用这次活动的轨迹坐标计算候选地点。")
+                Text(L10n.ui("Hiking 服务将使用这次活动的轨迹坐标计算候选地点。"))
             }
             .sheet(isPresented: $proposal) { HikingActivityDestinationProposal() }
             .task(id: lookupRequest) {
@@ -103,7 +103,7 @@ struct HikingActivityDestinationPicker: View {
     }
 
     private func matchSubtitle(_ match: HikingDestinationCandidates.Match) -> String {
-        let ratio = match.coverageRatio.map { " · 覆盖 \($0.formatted(.percent.precision(.fractionLength(0))))" } ?? ""
+        let ratio = match.coverageRatio.map { L10n.ui(" · 覆盖 {1}", "\($0.formatted(.percent.precision(.fractionLength(0))))") } ?? ""
         return match.destination.regionCode + ratio
     }
 
@@ -181,7 +181,7 @@ struct HikingActivityDestinationPicker: View {
     }
 
     private struct TrackWithTooManySegments: LocalizedError {
-        var errorDescription: String? { "轨迹分段较多，请手动搜索目的地。" }
+        var errorDescription: String? { L10n.ui("轨迹分段较多，请手动搜索目的地。") }
     }
 
     private func commit(_ assignment: HikingActivityDestination) {
@@ -205,18 +205,18 @@ private struct HikingActivityDestinationProposal: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("地点名称", text: $fields.name)
-                TextField("地区代码（如 360300）", text: $fields.regionCode)
+                TextField(L10n.ui("地点名称"), text: $fields.name)
+                TextField(L10n.ui("地区代码（如 360300）"), text: $fields.regionCode)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 if let error { Text(error).foregroundStyle(.secondary) }
-                if submitted { Label("已提交，待管理员确认", systemImage: "checkmark.circle") }
+                if submitted { Label(L10n.ui("已提交，待管理员确认"), systemImage: "checkmark.circle") }
             }
-            .navigationTitle("提交新地点")
+            .navigationTitle(L10n.ui("提交新地点"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("完成")) { dismiss() } }
                 if !submitted {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("提交") { Task { await submit() } }
+                        Button(L10n.ui("提交")) { Task { await submit() } }
                             .disabled(sending || fields.name.trimmingCharacters(in: .whitespaces).isEmpty
                                       || fields.regionCode.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

@@ -20,7 +20,7 @@ struct HikingDestinationMap: UIViewRepresentable {
         let latitude: Double
         let longitude: Double
     }
-    var centerTitle = "展示中心"
+    var centerTitle = L10n.ui("展示中心")
     var pins: [Pin] = []
     var onBaseMapRendered: ((Bool) -> Void)?
 
@@ -59,8 +59,8 @@ struct HikingDestinationMap: UIViewRepresentable {
                     let overlay = MKPolyline(coordinates: segment, count: segment.count)
                     map.addOverlay(overlay, level: .aboveRoads)
                 }
-                if let start = line.lines.first?.first { addPin(start, title: "起点", on: map) }
-                if let end = line.lines.last?.last { addPin(end, title: "终点", on: map) }
+                if let start = line.lines.first?.first { addPin(start, title: L10n.ui("起点"), on: map) }
+                if let end = line.lines.last?.last { addPin(end, title: L10n.ui("终点"), on: map) }
             }
             if let center { addPin(center, title: centerTitle, on: map) }
             for pin in pins {
@@ -185,7 +185,7 @@ struct HikingDestinationMap: UIViewRepresentable {
                 view.layer.cornerRadius = view.bounds.height / 2
                 view.displayPriority = .defaultHigh
                 view.isDraggable = true
-                view.accessibilityLabel = "顶点 \(vertex.index + 1)"
+                view.accessibilityLabel = L10n.ui("顶点 {1}", "\(vertex.index + 1)")
                 return view
             }
             let view = MKMarkerAnnotationView(annotation: vertex, reuseIdentifier: nil)
@@ -193,7 +193,7 @@ struct HikingDestinationMap: UIViewRepresentable {
             view.glyphText = String(vertex.index + 1)
             view.displayPriority = .required
             view.isDraggable = true
-            view.accessibilityLabel = "顶点 \(vertex.index + 1)"
+            view.accessibilityLabel = L10n.ui("顶点 {1}", "\(vertex.index + 1)")
             return view
         }
 

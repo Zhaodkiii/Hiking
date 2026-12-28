@@ -33,8 +33,8 @@ private struct RecordingRouteOption: Identifiable {
         self.unavailable = unavailable
         preview = lines.isEmpty ? nil : HikingGeometry.preview(lines)
         distance = fix.flatMap { HikingRouteProximity.meters(from: $0.coordinate, to: lines) }
-        proximity = distance.map { "距线路 " + RecordingRouteDistance.text($0) }
-            ?? startDistance.map { "距起点 " + RecordingRouteDistance.text($0) }
+        proximity = distance.map { L10n.ui("距线路 ") + RecordingRouteDistance.text($0) }
+            ?? startDistance.map { L10n.ui("距起点 ") + RecordingRouteDistance.text($0) }
         let ascent: Double?
         switch source {
         case .published(let route): ascent = route.ascentM
@@ -44,18 +44,18 @@ private struct RecordingRouteOption: Identifiable {
         }
         self.meters = meters
         self.climb = ascent
-        let climb = ascent.map { "爬升 " + RecordingRouteDistance.text($0) }
+        let climb = ascent.map { L10n.ui("爬升 ") + RecordingRouteDistance.text($0) }
         summary = [origin, RecordingRouteDistance.text(meters), climb].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func published(_ route: HikingPublishedRoute, from fix: CLLocation?, package: HikingDownloadedRoute? = nil) -> Self {
         var warning: String?
-        if route.demo == true { warning = "示意线路，不能用于跟线" }
-        else if HikingOfflineRouteKey(route: route) == nil { warning = "版本信息不完整" }
-        else if route.geometryObject == nil && route.geometry?.hasValidReferenceGeometry == false { warning = "无有效轨迹" }
+        if route.demo == true { warning = L10n.ui("示意线路，不能用于跟线") }
+        else if HikingOfflineRouteKey(route: route) == nil { warning = L10n.ui("版本信息不完整") }
+        else if route.geometryObject == nil && route.geometry?.hasValidReferenceGeometry == false { warning = L10n.ui("无有效轨迹") }
         return Self(id: route.versionId, title: route.title,
                     source: package.map(RecordingRouteSource.offline) ?? .published(route),
-                    meters: route.distanceM, origin: package != nil ? "已下载" : nil,
+                    meters: route.distanceM, origin: package != nil ? L10n.ui("已下载") : nil,
                     lines: warning == nil ? route.geometry?.lines ?? [] : [], from: fix,
                     startDistance: route.startDistanceM, unavailable: warning)
     }
@@ -127,14 +127,14 @@ struct RecordingRoutePicker: View {
 
     private var title: String {
         if managing { return session.recordingRouteName }
-        return selection?.title ?? (changing ? "更换线路" : "选择线路")
+        return selection?.title ?? (changing ? L10n.ui("更换线路") : L10n.ui("选择线路"))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 4) {
                 if selection != nil || changing {
-                    Button("返回", systemImage: "chevron.left") {
+                    Button(L10n.ui("返回"), systemImage: "chevron.left") {
                         if selection != nil { clearSelection() } else { changing = false }
                     }.labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
@@ -142,12 +142,12 @@ struct RecordingRoutePicker: View {
                     .foregroundStyle(HikingDiscoveryStyle.forest).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !managing && selection == nil {
-                    Button("搜索", systemImage: "magnifyingglass") {
+                    Button(L10n.ui("搜索"), systemImage: "magnifyingglass") {
                         expandedSearch.toggle()
                         if !expandedSearch { search = "" }
                     }.labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
-                Button("关闭", systemImage: "xmark") { onClose() }
+                Button(L10n.ui("关闭"), systemImage: "xmark") { onClose() }
                     .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle)
                     .accessibilityIdentifier("recording.route.close")
             }
@@ -157,9 +157,9 @@ struct RecordingRoutePicker: View {
                 if preview != nil {
                     previewPanel(selection)
                 } else if error == nil {
-                    ProgressView("正在校验线路…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProgressView(L10n.ui("正在校验线路…")).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    Button("重新加载") { error = nil; previewRequest = UUID() }
+                    Button(L10n.ui("重新加载")) { error = nil; previewRequest = UUID() }
                 }
             } else {
                 searchControls
@@ -167,7 +167,7 @@ struct RecordingRoutePicker: View {
                     HStack {
                         Text(notice).font(.footnote).foregroundStyle(.secondary)
                         Spacer()
-                        Button("重试") { retry += 1 }.font(.footnote.bold())
+                        Button(L10n.ui("重试")) { retry += 1 }.font(.footnote.bold())
                     }
                 }
                 candidates
@@ -200,33 +200,33 @@ struct RecordingRoutePicker: View {
             if let selection { await prepare(selection) }
         }
         .onDisappear { clearSelection() }
-        .alert("结束跟线？", isPresented: $stopping) {
-            Button("取消", role: .cancel) {}
-            Button("结束跟线", role: .destructive) {
+        .alert(L10n.ui("结束跟线？"), isPresented: $stopping) {
+            Button(L10n.ui("取消"), role: .cancel) {}
+            Button(L10n.ui("结束跟线"), role: .destructive) {
                 do { try session.applySavedReference(nil); onClose() }
                 catch { self.error = error.localizedDescription }
             }
         } message: {
-            Text(session.phase == .paused ? "仅移除参考线路，本次记录将保持暂停。" : "仅移除参考线路，徒步记录将继续。")
+            Text(session.phase == .paused ? L10n.ui("仅移除参考线路，本次记录将保持暂停。") : L10n.ui("仅移除参考线路，徒步记录将继续。"))
         }
-        .alert("尚未到达线路", isPresented: Binding(get: { departure != nil }, set: { if !$0 { departure = nil } }),
+        .alert(L10n.ui("尚未到达线路"), isPresented: Binding(get: { departure != nil }, set: { if !$0 { departure = nil } }),
                presenting: departure) { trip in
-            Button("前往起点") { openMaps(trip.start) }
-            Button("直接跟线") { apply(reversed: trip.reversed) }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("前往起点")) { openMaps(trip.start) }
+            Button(L10n.ui("直接跟线")) { apply(reversed: trip.reversed) }
+            Button(L10n.ui("取消"), role: .cancel) {}
         } message: { trip in Text(trip.message) }
-        .alert("无法打开地图", isPresented: Binding(get: { copyStart != nil }, set: { if !$0 { copyStart = nil } }),
+        .alert(L10n.ui("无法打开地图"), isPresented: Binding(get: { copyStart != nil }, set: { if !$0 { copyStart = nil } }),
                presenting: copyStart) { coordinates in
-            Button("复制起点坐标") { UIPasteboard.general.string = coordinates }
-            Button("取消", role: .cancel) {}
-        } message: { Text("起点坐标（WGS84）\n" + $0) }
-        .confirmationDialog("当前位置接近多个路段，请确认跟线方向", isPresented: $choosingDirection,
+            Button(L10n.ui("复制起点坐标")) { UIPasteboard.general.string = coordinates }
+            Button(L10n.ui("取消"), role: .cancel) {}
+        } message: { Text(L10n.ui("起点坐标（WGS84）\n") + $0) }
+        .confirmationDialog(L10n.ui("当前位置接近多个路段，请确认跟线方向"), isPresented: $choosingDirection,
                             titleVisibility: .visible) {
-            Button("按原方向") { checkDeparture(reversed: false) }
-            Button("反向跟线") { checkDeparture(reversed: true) }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("按原方向")) { checkDeparture(reversed: false) }
+            Button(L10n.ui("反向跟线")) { checkDeparture(reversed: true) }
+            Button(L10n.ui("取消"), role: .cancel) {}
         } message: {
-            Text("暂时无法确定所在路段，定位明确后再显示剩余距离。")
+            Text(L10n.ui("暂时无法确定所在路段，定位明确后再显示剩余距离。"))
         }
     }
 
@@ -242,30 +242,30 @@ struct RecordingRoutePicker: View {
         return ScrollView {
             VStack(spacing: 16) {
                 HStack {
-                    metric(RecordingRouteDistance.text(item.meters), "距离")
+                    metric(RecordingRouteDistance.text(item.meters), L10n.ui("距离"))
                     Divider()
-                    metric(item.climb.map(RecordingRouteDistance.text) ?? "—", "爬升")
+                    metric(item.climb.map(RecordingRouteDistance.text) ?? "—", L10n.ui("爬升"))
                     Divider()
-                    metric(HikingReferencePath.shapeLabel(previewLines), "类型")
+                    metric(L10n.ui(HikingReferencePath.shapeLabel(previewLines)), L10n.ui("类型"))
                 }.padding(.top, 6)
                 Divider()
                 HStack {
                     if let fix = session.reliableRecordingFix(at: .now), let start {
-                        Text("距起点 " + RecordingRouteDistance.text(fix.distance(from: CLLocation(latitude: start.latitude, longitude: start.longitude))))
+                        Text(L10n.ui("距起点 ") + RecordingRouteDistance.text(fix.distance(from: CLLocation(latitude: start.latitude, longitude: start.longitude))))
                     } else {
-                        Text("等待准确定位").foregroundStyle(.secondary)
+                        Text(L10n.ui("等待准确定位")).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button {
                         reversed.toggle()
                         onPreview?(HikingReferencePath.oriented(previewLines, reversed: reversed))
                     } label: {
-                        Label(reversed ? "恢复原方向" : "反向", systemImage: "arrow.left.arrow.right")
+                        Label(reversed ? L10n.ui("恢复原方向") : L10n.ui("反向"), systemImage: "arrow.left.arrow.right")
                             .frame(minHeight: 44)
                     }.accessibilityIdentifier("recording.route.preview.reverse")
                 }.font(.subheadline)
                 Button(action: confirm) {
-                    Text(changing ? "确认更换线路" : "开始跟线").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                    Text(changing ? L10n.ui("确认更换线路") : L10n.ui("开始跟线")).font(.headline).frame(maxWidth: .infinity, minHeight: 36)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("recording.route.confirm")
             }
@@ -277,28 +277,28 @@ struct RecordingRoutePicker: View {
             VStack(alignment: .leading, spacing: 8) {
                 if let progress = session.recordingRouteProgress(at: .now) {
                     HStack {
-                        Text((progress.segmented ? "本段进度 " : "线路进度 ") + RecordingRouteDistance.text(progress.along))
+                        Text((progress.segmented ? L10n.ui("本段进度 ") : L10n.ui("线路进度 ")) + RecordingRouteDistance.text(progress.along))
                         Spacer()
-                        Text("剩余 " + RecordingRouteDistance.text(progress.remaining))
+                        Text(L10n.ui("剩余 ") + RecordingRouteDistance.text(progress.remaining))
                     }.font(.subheadline).monospacedDigit()
                     ProgressView(value: progress.fraction).padding(.bottom, 8)
                 } else {
-                    Text(session.referenceReversed ? "反向跟线" : "按原方向跟线").foregroundStyle(.secondary)
+                    Text(session.referenceReversed ? L10n.ui("反向跟线") : L10n.ui("按原方向跟线")).foregroundStyle(.secondary)
                 }
                 if let onOverview {
-                    action("查看全线", symbol: "map", id: "overview") { onClose(); onOverview() }
+                    action(L10n.ui("查看全线"), symbol: "map", id: "overview") { onClose(); onOverview() }
                 }
                 Divider()
-                action(session.referenceReversed ? "恢复原方向" : "反向跟线", symbol: "arrow.triangle.2.circlepath", id: "reverse") {
+                action(session.referenceReversed ? L10n.ui("恢复原方向") : L10n.ui("反向跟线"), symbol: "arrow.triangle.2.circlepath", id: "reverse") {
                     do { try session.reverseReference(); onClose() } catch { self.error = error.localizedDescription }
                 }
                 Divider()
-                action("更换线路", symbol: "arrow.triangle.swap", id: "change") { changing = true }
+                action(L10n.ui("更换线路"), symbol: "arrow.triangle.swap", id: "change") { changing = true }
                 Divider()
-                Button("结束跟线", role: .destructive) { stopping = true }
+                Button(L10n.ui("结束跟线"), role: .destructive) { stopping = true }
                     .foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("recording.route.stop")
-                Text(session.phase == .paused ? "徒步记录将保持暂停" : "仅移除参考线路，保留徒步记录")
+                Text(session.phase == .paused ? L10n.ui("徒步记录将保持暂停") : L10n.ui("仅移除参考线路，保留徒步记录"))
                     .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
         }
@@ -322,19 +322,19 @@ struct RecordingRoutePicker: View {
             if expandedSearch {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索线路名称、地点", text: $search)
+                    TextField(L10n.ui("搜索线路名称、地点"), text: $search)
                         .focused($searching).submitLabel(.search)
                         .onAppear { searching = true }
                         .onSubmit { searching = false }
                     if !search.isEmpty {
-                        Button("清除", systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly)
+                        Button(L10n.ui("清除"), systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly)
                     }
                 }
                 .padding(.horizontal, 12).frame(minHeight: 44)
                 .background(.quaternary, in: .rect(cornerRadius: 12))
             }
-            Picker("线路来源", selection: $source) {
-                ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker(L10n.ui("线路来源"), selection: $source) {
+                ForEach(Source.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
         }
@@ -345,7 +345,7 @@ struct RecordingRoutePicker: View {
             LazyVStack(spacing: 5) {
                 if loading { ProgressView().controlSize(.small) }
                 if options.isEmpty && !loading && notice == nil {
-                    Text(query.isEmpty ? "暂无可用线路" : "没有匹配的线路")
+                    Text(query.isEmpty ? L10n.ui("暂无可用线路") : L10n.ui("没有匹配的线路"))
                         .font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
                 }
                 ForEach(options) { option in
@@ -416,12 +416,12 @@ struct RecordingRoutePicker: View {
             if let store = session.store {
                 let history = (try? store.records()) ?? []
                 for record in history {
-                    let title = record.activity + " · " + record.startedAt.formatted(.dateTime.month().day().hour().minute())
+                    let title = L10n.ui(record.activity) + " · " + record.startedAt.formatted(.dateTime.month().day().hour().minute())
                     guard matches(title) else { continue }
                     let lines = (try? store.segments(for: record.id)) ?? []
                     results.append(.init(id: record.id, title: title, source: .history(record), meters: record.distanceMeters,
-                                         origin: "记录", lines: lines, from: fix,
-                                         unavailable: HikingReferencePath.isUsable(lines) ? nil : "没有有效的连续轨迹"))
+                                         origin: L10n.ui("记录"), lines: lines, from: fix,
+                                         unavailable: HikingReferencePath.isUsable(lines) ? nil : L10n.ui("没有有效的连续轨迹")))
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                 }
@@ -434,9 +434,9 @@ struct RecordingRoutePicker: View {
                     results.append(.init(id: entry.id.uuidString, title: entry.name, source: .imported(entry),
                                          meters: entry.summary?.distance ?? 0, origin: entry.summary?.origin ?? "GPX",
                                          lines: lines, from: fix,
-                                         unavailable: entry.summary != nil && lines.isEmpty ? "文件没有连续轨迹" : nil))
+                                         unavailable: entry.summary != nil && lines.isEmpty ? L10n.ui("文件没有连续轨迹") : nil))
                 }
-            } catch { notice = "部分导入文件无法读取" }
+            } catch { notice = L10n.ui("部分导入文件无法读取") }
         }
 
         func availableRoute(_ route: HikingPublishedRoute) -> RecordingRouteOption {
@@ -456,7 +456,7 @@ struct RecordingRoutePicker: View {
         // Local choices remain immediately selectable while a slower request is in flight.
         options = sorted(results)
         guard let api else {
-            if source == .nearby { notice = "可从“我的”选择本地轨迹。" }
+            if source == .nearby { notice = L10n.ui("可从“我的”选择本地轨迹。") }
             return
         }
         if source == .mine, api.accountID != nil {
@@ -471,13 +471,13 @@ struct RecordingRoutePicker: View {
                 }
                 options = sorted(results)
             } catch {
-                if !Task.isCancelled { notice = "收藏暂不可用，可使用本地轨迹。" }
+                if !Task.isCancelled { notice = L10n.ui("收藏暂不可用，可使用本地轨迹。") }
             }
             return
         }
         guard source == .nearby else { return }
         guard !term.isEmpty || fix != nil else {
-            notice = "定位暂不可用，可搜索地点或切换到已下载、我的。"
+            notice = L10n.ui("定位暂不可用，可搜索地点或切换到已下载、我的。")
             return
         }
         do {
@@ -496,7 +496,7 @@ struct RecordingRoutePicker: View {
             }
             options = sorted(results)
         } catch {
-            if !Task.isCancelled { notice = "公开线路暂时无法加载，仍可使用本地线路。" }
+            if !Task.isCancelled { notice = L10n.ui("公开线路暂时无法加载，仍可使用本地线路。") }
         }
     }
 
@@ -506,7 +506,7 @@ struct RecordingRoutePicker: View {
             switch choice.source {
             case .history(let record):
                 guard let store = session.store, try !store.records(matching: record.id).isEmpty else {
-                    throw TrackStoreError(message: "记录已删除或当前账号无权使用。")
+                    throw TrackStoreError(message: L10n.ui("记录已删除或当前账号无权使用。"))
                 }
                 value = .history(record, try store.segments(for: record.id))
             case .imported(let entry):
@@ -518,23 +518,23 @@ struct RecordingRoutePicker: View {
                 let content = try await HikingOfflineRouteStore.shared.open(package)
                 value = .published(content.route)
             case .published(let item):
-                guard let api else { throw TrackStoreError(message: "无法访问公开线路。") }
+                guard let api else { throw TrackStoreError(message: L10n.ui("无法访问公开线路。")) }
                 var cachedAt: Date?
                 let full = try await api.routeVersion(item.versionId) { cachedAt = $0 }
-                guard cachedAt == nil else { throw TrackStoreError(message: "无法在线校验版本，请改选已下载的线路。") }
+                guard cachedAt == nil else { throw TrackStoreError(message: L10n.ui("无法在线校验版本，请改选已下载的线路。")) }
                 guard full.id == item.id, full.versionId == item.versionId, full.versionNo == item.versionNo else {
-                    throw TrackStoreError(message: "版本已变化，请重新选择。")
+                    throw TrackStoreError(message: L10n.ui("版本已变化，请重新选择。"))
                 }
                 value = .published(full)
             }
             try Task.checkCancellation()
             if case .published(let route) = value {
                 guard route.demo != true, route.geometry?.hasValidReferenceGeometry == true else {
-                    throw TrackStoreError(message: route.demo == true ? "示意线路，不能用于跟线。" : "没有有效的连续轨迹。")
+                    throw TrackStoreError(message: route.demo == true ? L10n.ui("示意线路，不能用于跟线。") : L10n.ui("没有有效的连续轨迹。"))
                 }
             }
             let lines = value.lines
-            guard HikingReferencePath.isUsable(lines) else { throw TrackStoreError(message: "没有有效的连续轨迹。") }
+            guard HikingReferencePath.isUsable(lines) else { throw TrackStoreError(message: L10n.ui("没有有效的连续轨迹。")) }
             guard selection?.id == choice.id else { return }
             previewLines = lines
             preview = value
@@ -558,7 +558,7 @@ struct RecordingRoutePicker: View {
     private func openMaps(_ start: CLLocationCoordinate2D) {
         let point = HikingCoordinates.mapPoint(start)
         let item = MKMapItem(location: CLLocation(latitude: point.latitude, longitude: point.longitude), address: nil)
-        item.name = "线路起点"
+        item.name = L10n.ui("线路起点")
         if !item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault]) {
             copyStart = String(format: "%.6f, %.6f", start.latitude, start.longitude)
         }
@@ -572,9 +572,9 @@ struct RecordingRoutePicker: View {
             let near = HikingReferenceDeviation(segments: lines).distance(to: fix.coordinate)
             if near.isFinite && near > HikingReferenceDeviation.arrivalRadius {
                 let distance = fix.distance(from: CLLocation(latitude: start.latitude, longitude: start.longitude))
-                let message = "距起点约 " + RecordingRouteDistance.text(distance)
-                    + "，距线路最近处约 " + RecordingRouteDistance.text(near)
-                    + "（直线距离）。直接跟线将在到达线路后开启偏航提醒。"
+                let message = L10n.ui("距起点约 ") + RecordingRouteDistance.text(distance)
+                    + L10n.ui("，距线路最近处约 ") + RecordingRouteDistance.text(near)
+                    + L10n.ui("（直线距离）。直接跟线将在到达线路后开启偏航提醒。")
                 departure = Departure(start: start, reversed: reversed, message: message)
                 return
             }
@@ -592,7 +592,7 @@ struct RecordingRoutePicker: View {
                 try session.selectGPXReference(route, reversed: reversed)
             case .published(let route):
                 guard session.selectPublishedReference(route, reversed: reversed) else {
-                    throw TrackStoreError(message: "无法设置线路，请检查版本、权限和本机空间。")
+                    throw TrackStoreError(message: L10n.ui("无法设置线路，请检查版本、权限和本机空间。"))
                 }
             }
             clearSelection()

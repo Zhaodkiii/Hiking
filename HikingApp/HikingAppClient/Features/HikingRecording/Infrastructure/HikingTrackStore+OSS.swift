@@ -58,12 +58,12 @@ extension HikingTrackStore {
             WHERE f.hike=? ORDER BY f.stamp
             """, [.text(recordID)]) { row in
             total += 1
-            guard total <= 500_000 else { throw HikingTrackCapacityError(limit: "50 万个定位点") }
+            guard total <= 500_000 else { throw HikingTrackCapacityError(limit: L10n.ui("50 万个定位点")) }
             if total % 512 == 0 { try Task.checkCancellation() }
             let id = Int(sqlite3_column_int(row, 0))
             if previous != id {
                 segmentCount += 1
-                guard segmentCount <= 4096 else { throw HikingTrackCapacityError(limit: "4,096 个轨迹段") }
+                guard segmentCount <= 4096 else { throw HikingTrackCapacityError(limit: L10n.ui("4,096 个轨迹段")) }
                 if previous != nil { try writer.append("]},") }
                 let fileID = sqlite3_column_type(row, 7) == SQLITE_NULL ? "segment-\(id)" : String(cString: sqlite3_column_text(row, 7))
                 guard !fileID.isEmpty, ids.insert(fileID).inserted else { throw HikingOSSFileError.corruptFile }
@@ -115,7 +115,7 @@ extension HikingTrackStore {
 
 nonisolated struct HikingTrackCapacityError: LocalizedError {
     let limit: String
-    var errorDescription: String? { "轨迹超过云端单文件上限（\(limit)），完整记录已保留在本机，可导出 GPX。" }
+    var errorDescription: String? { L10n.ui("轨迹超过云端单文件上限（{1}），完整记录已保留在本机，可导出 GPX。", "\(limit)") }
 }
 
 nonisolated private struct HikingExportPoint: Encodable {

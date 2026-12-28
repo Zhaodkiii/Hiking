@@ -47,11 +47,18 @@ struct HikingLibraryIndex {
         if !verified && owner != nil { unverified.formUnion(entries.map(\.id)) }
     }
 
-    func visibility(_ id: UUID) -> String {
-        if submitting.contains(id) { return "正在公开" }
-        if unverified.contains(id) || (needsConfirmation.contains(id) && owned[id] == nil) { return "待核实" }
-        return owned[id]?.status == "published" ? "公开" : "私密"
+    enum Visibility: String {
+        case submitting = "正在公开", unconfirmed = "待核实", published = "公开", privateOnly = "私密"
+        var label: String { L10n.ui(rawValue) }
     }
+
+    func visibilityState(_ id: UUID) -> Visibility {
+        if submitting.contains(id) { return .submitting }
+        if unverified.contains(id) || (needsConfirmation.contains(id) && owned[id] == nil) { return .unconfirmed }
+        return owned[id]?.status == "published" ? .published : .privateOnly
+    }
+
+    func visibility(_ id: UUID) -> String { visibilityState(id).label }
 }
 
 extension HikingLibraryIndex {

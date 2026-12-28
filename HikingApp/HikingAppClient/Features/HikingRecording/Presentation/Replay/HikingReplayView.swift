@@ -65,11 +65,11 @@ struct HikingReplayView: View {
                 VStack(alignment: .leading) {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Label("徒步已完成", systemImage: "checkmark.circle.fill").font(.title3.bold())
+                            Label(L10n.ui("徒步已完成"), systemImage: "checkmark.circle.fill").font(.title3.bold())
                             visibility
                         }
                         Spacer()
-                        Button("跳过") { ending = true }
+                        Button(L10n.ui("跳过")) { ending = true }
                             .font(.headline).padding(.horizontal, 18).frame(minHeight: 44)
                             .background(.black.opacity(0.55), in: Capsule())
                             .accessibilityIdentifier("completed.skipReplay")

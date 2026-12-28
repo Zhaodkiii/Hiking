@@ -39,12 +39,12 @@ public class SecondCameraEditorActionSheetController: UIViewController {
 }
 
 public enum SecondCameraEditorCommonStrings {
-    public static let cancelButton = "取消"
-    public static let continueButton = "继续"
-    public static let deleteButton = "删除"
-    public static let saveButton = "保存"
-    public static let setButton = "设置"
-    public static let doneButton = "完成"
+    public static let cancelButton = L10n.ui("取消")
+    public static let continueButton = L10n.ui("继续")
+    public static let deleteButton = L10n.ui("删除")
+    public static let saveButton = L10n.ui("保存")
+    public static let setButton = L10n.ui("设置")
+    public static let doneButton = L10n.ui("完成")
 }
 
 public enum SecondCameraEditorMessageStrings {}
@@ -206,11 +206,11 @@ public struct SecondCameraEditorMentionPickerStyle {}
 public class SecondCameraEditorTableViewController: UIViewController {}
 
 public extension SecondCameraEditorCommonStrings {
-    static let attachmentTypeVideo = "视频"
-    static let attachmentTypePhoto = "照片"
-    static let attachmentTypeAnimated = "动图"
-    static let backButton = "返回"
-    static let dismissButton = "关闭"
+    static let attachmentTypeVideo = L10n.ui("视频")
+    static let attachmentTypePhoto = L10n.ui("照片")
+    static let attachmentTypeAnimated = L10n.ui("动图")
+    static let backButton = L10n.ui("返回")
+    static let dismissButton = L10n.ui("关闭")
 }
 
 public extension SecondCameraEditorHydratedMessageBody {

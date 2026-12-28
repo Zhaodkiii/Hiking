@@ -174,7 +174,7 @@ struct HikingReplayMap: UIViewRepresentable {
             map.addAnnotations(stops)
             if let peak = path.peak, peak.distance > 30, path.length - peak.distance > 30 {
                 summit.coordinate = peak.coordinate
-                summit.title = "最高点 · \(Int(peak.altitude.rounded())) m"
+                summit.title = L10n.ui("最高点 · {1} m", "\(Int(peak.altitude.rounded()))")
                 map.addAnnotation(summit)
             }
         }
@@ -476,7 +476,7 @@ struct HikingReplayMap: UIViewRepresentable {
             if annotation === summit {
                 marker.glyphImage = UIImage(systemName: "mountain.2.fill")
                 marker.titleVisibility = .visible
-            } else { marker.glyphText = annotation === start ? "起" : "终" }
+            } else { marker.glyphText = annotation === start ? L10n.ui("起") : L10n.ui("终") }
             return marker
         }
     }

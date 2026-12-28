@@ -20,8 +20,8 @@ struct OutingCalendar: View {
     private var offset: Int { (OutingClock.calendar.component(.weekday, from: first) + 5) % 7 }
     private var heading: String {
         if !monthly && !OutingClock.calendar.isDate(first, equalTo: OutingClock.add(6, to: first), toGranularity: .month) {
-            return OutingClock.formatter("M月d日").string(from: first) + " – " +
-                OutingClock.formatter("M月d日").string(from: OutingClock.add(6, to: first))
+            return OutingClock.display("MMMd").string(from: first) + " – " +
+                OutingClock.display("MMMd").string(from: OutingClock.add(6, to: first))
         }
         return OutingClock.month.string(from: selected)
     }
@@ -29,21 +29,21 @@ struct OutingCalendar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text("同行日历").font(.title2.bold())
+                Text(L10n.ui("同行日历")).font(.title2.bold())
                 Spacer()
-                OutingSegments(first: "周历", second: "月历", selection: $monthly).frame(width: 130)
+                OutingSegments(first: L10n.ui("周历"), second: L10n.ui("月历"), selection: $monthly).frame(width: 130)
             }
             HStack {
                 arrow(-1)
                 Spacer()
                 Button { selected = OutingClock.today } label: {
                     Text(heading).font(.title3.bold()).foregroundStyle(.primary)
-                }.accessibilityHint("回到今天")
+                }.accessibilityHint(L10n.ui("回到今天"))
                 Spacer()
                 arrow(1)
             }.buttonStyle(.plain)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 6) {
-                ForEach(["一","二","三","四","五","六","日"], id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                ForEach(["一","二","三","四","五","六","日"], id: \.self) { Text(L10n.ui($0)).font(.caption).foregroundStyle(.secondary) }
                 ForEach(0..<(offset + length), id: \.self) { i in
                     if i < offset { Color.clear.frame(height: 1) }
                     else { cell(OutingClock.add(i-offset, to: first)) }
@@ -56,7 +56,7 @@ struct OutingCalendar: View {
                 }
             })
             if let error {
-                Button { refresh += 1 } label: { Label(error + " · 重试", systemImage: "arrow.clockwise").font(.footnote) }
+                Button { refresh += 1 } label: { Label(error + L10n.ui(" · 重试"), systemImage: "arrow.clockwise").font(.footnote) }
             }
         }
         .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 34)
@@ -107,7 +107,7 @@ struct OutingCalendar: View {
                 .background(.quaternary, in: Circle()).frame(width: 44, height: 44)
         }
         .disabled(n < 0 ? first <= OutingClock.today : OutingClock.add(length, to: first) > OutingClock.last)
-        .accessibilityLabel(n < 0 ? (monthly ? "上个月" : "上一周") : (monthly ? "下个月" : "下一周"))
+        .accessibilityLabel(n < 0 ? (monthly ? L10n.ui("上个月") : L10n.ui("上一周")) : (monthly ? L10n.ui("下个月") : L10n.ui("下一周")))
     }
 
     private func cell(_ date: Date) -> some View {
@@ -121,9 +121,9 @@ struct OutingCalendar: View {
             showingRoster = true
         } label: {
             VStack(spacing: 2) {
-                Text(date == OutingClock.today ? "今天" : String(OutingClock.calendar.component(.day, from: date)))
+                Text(date == OutingClock.today ? L10n.ui("今天") : String(OutingClock.calendar.component(.day, from: date)))
                     .font(.subheadline.bold())
-                Text(count > 0 && !past ? "\(count)人" : (!past && !loading ? "–" : " ")).font(.caption2)
+                Text(count > 0 && !past ? L10n.ui("{1}人", "\(count)") : (!past && !loading ? "–" : " ")).font(.caption2)
                     .foregroundStyle(active ? Color.white : HikingHomeColor.ink)
                 Circle().fill(active ? Color.white : Color.outingGreen).frame(width: 4, height: 4)
                     .opacity(value?.mine == true ? 1 : 0)
@@ -136,8 +136,8 @@ struct OutingCalendar: View {
             .opacity(past ? 0.3 : 1)
             .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(past)
-        .accessibilityLabel("\(OutingClock.label.string(from: date))，\(count)人预计前往")
-        .accessibilityHint("查看当天的计划和单人名单")
+        .accessibilityLabel(L10n.ui("{1}，{2}人预计前往", "\(OutingClock.label.string(from: date))", "\(count)"))
+        .accessibilityHint(L10n.ui("查看当天的计划和单人名单"))
         .accessibilityIdentifier("outing.day." + key)
     }
 }

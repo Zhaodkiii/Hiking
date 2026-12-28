@@ -24,29 +24,29 @@ struct HikingManagedRoutesView: View {
         var id: Self { self }
         var title: String {
             switch self {
-            case .assigned: "已归属"
-            case .matched: "范围命中"
-            case .review: "需复核"
+            case .assigned: L10n.ui("已归属")
+            case .matched: L10n.ui("范围命中")
+            case .review: L10n.ui("需复核")
             }
         }
     }
 
     var body: some View {
         List {
-            Picker("线路分组", selection: $group) {
+            Picker(L10n.ui("线路分组"), selection: $group) {
                 ForEach(Group.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented)
             if group == .assigned {
-                Picker("线路状态", selection: $status) {
-                    Text("公开").tag("")
-                    Text("草稿").tag("draft")
-                    Text("已撤下").tag("withdrawn")
+                Picker(L10n.ui("线路状态"), selection: $status) {
+                    Text(L10n.ui("公开")).tag("")
+                    Text(L10n.ui("草稿")).tag("draft")
+                    Text(L10n.ui("已撤下")).tag("withdrawn")
                 }
             }
             if let error {
                 Section {
                     Text(error).foregroundStyle(.secondary)
-                    Button("重试") { Task { await load() } }
+                    Button(L10n.ui("重试")) { Task { await load() } }
                 }
             }
             Section {
@@ -67,21 +67,21 @@ struct HikingManagedRoutesView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let nextCursor { Button("加载更多") { Task { await load(nextCursor) } }.disabled(loading) }
+                if let nextCursor { Button(L10n.ui("加载更多")) { Task { await load(nextCursor) } }.disabled(loading) }
                 if loading { ProgressView() }
                 if !loading && items.isEmpty && error == nil {
-                    ContentUnavailableView(group == .review ? "没有待复核线路" : "暂无线路",
+                    ContentUnavailableView(group == .review ? L10n.ui("没有待复核线路") : L10n.ui("暂无线路"),
                                            systemImage: group == .review ? "checkmark.circle" : "map")
                 }
             } header: {
                 Text(destination.name)
             } footer: {
                 if group == .review && !items.isEmpty {
-                    Text("点开线路可对照当前范围。范围变更后，线路仍保留原归属。")
+                    Text(L10n.ui("点开线路可对照当前范围。范围变更后，线路仍保留原归属。"))
                 }
             }
         }
-        .navigationTitle("关联线路")
+        .navigationTitle(L10n.ui("关联线路"))
         .task(id: [group.rawValue, status]) { await load() }
         .refreshable { await load() }
         .sheet(item: $selected) { route in
@@ -95,14 +95,14 @@ struct HikingManagedRoutesView: View {
     }
 
     private func reviewReason(_ evidence: HikingPublishedRoute.Evidence?) -> String {
-        guard let evidence else { return "缺少可比对的范围或轨迹" }
+        guard let evidence else { return L10n.ui("缺少可比对的范围或轨迹") }
         switch (evidence.startHit, evidence.endHit) {
-        case (false, false): return "起点和终点都在范围外"
-        case (false, true): return "起点在范围外"
-        case (true, false): return "终点在范围外"
+        case (false, false): return L10n.ui("起点和终点都在范围外")
+        case (false, true): return L10n.ui("起点在范围外")
+        case (true, false): return L10n.ui("终点在范围外")
         case (true, true):
             let outside = max(0, Int((evidence.validTrackM - evidence.insideM).rounded()))
-            return outside > 0 ? "约 \(outside) 米轨迹在范围外" : "部分轨迹超出范围"
+            return outside > 0 ? L10n.ui("约 {1} 米轨迹在范围外", "\(outside)") : L10n.ui("部分轨迹超出范围")
         }
     }
 
@@ -148,34 +148,34 @@ private struct HikingManagedRouteDetail: View {
                 if destination.geometry != nil || route.geometry != nil {
                     HikingDestinationMapPreview(geometry: destination.geometry, line: route.geometry)
                 }
-                LabeledContent("当前主目的地", value: route.destinationName ?? (route.destinationId == destination.id ? destination.name : "—"))
+                LabeledContent(L10n.ui("当前主目的地"), value: route.destinationName ?? (route.destinationId == destination.id ? destination.name : "—"))
                 if let evidence = route.evidence {
-                    LabeledContent("范围内线路长度", value: "\(Int(evidence.insideM.rounded())) 米")
+                    LabeledContent(L10n.ui("范围内线路长度"), value: L10n.ui("{1} 米", "\(Int(evidence.insideM.rounded()))"))
                     if let ratio = evidence.coverageRatio {
-                        LabeledContent("线路覆盖", value: ratio.formatted(.percent.precision(.fractionLength(0))))
+                        LabeledContent(L10n.ui("线路覆盖"), value: ratio.formatted(.percent.precision(.fractionLength(0))))
                     }
-                    LabeledContent("起点", value: evidence.startHit ? "范围内" : "范围外")
-                    LabeledContent("终点", value: evidence.endHit ? "范围内" : "范围外")
+                    LabeledContent(L10n.ui("起点"), value: evidence.startHit ? L10n.ui("范围内") : L10n.ui("范围外"))
+                    LabeledContent(L10n.ui("终点"), value: evidence.endHit ? L10n.ui("范围内") : L10n.ui("范围外"))
                     if let revision = destination.boundaryRevision {
-                        LabeledContent("当前范围版本", value: String(revision))
+                        LabeledContent(L10n.ui("当前范围版本"), value: String(revision))
                     }
                 }
             }
             if canReassign {
                 Section {
-                    DisclosureGroup("更改线路归属", isExpanded: $choosingDestination) {
+                    DisclosureGroup(L10n.ui("更改线路归属"), isExpanded: $choosingDestination) {
                         if route.destinationId != destination.id {
-                            Button("归入\(destination.name)") { target = destination }
+                            Button(L10n.ui("归入{1}", "\(destination.name)")) { target = destination }
                         }
-                        TextField("搜索其他公开目的地", text: $query)
+                        TextField(L10n.ui("搜索其他公开目的地"), text: $query)
                         ForEach(suggestions.filter { $0.id != route.destinationId }) { item in
                             Button(item.name + " · " + item.regionCode) { target = item }
                         }
                         if let target {
-                            LabeledContent("目标", value: target.name)
-                            TextField("填写归属变更原因", text: $reason, axis: .vertical)
-                            Text("确认后会发布一个线路新版本，现有历史引用继续使用原版本。").font(.footnote)
-                            Button("确认归属并发布新版") { Task { await reassign(target) } }
+                            LabeledContent(L10n.ui("目标"), value: target.name)
+                            TextField(L10n.ui("填写归属变更原因"), text: $reason, axis: .vertical)
+                            Text(L10n.ui("确认后会发布一个线路新版本，现有历史引用继续使用原版本。")).font(.footnote)
+                            Button(L10n.ui("确认归属并发布新版")) { Task { await reassign(target) } }
                                 .disabled(loading || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         if let error { Text(error).foregroundStyle(.red) }
@@ -184,7 +184,7 @@ private struct HikingManagedRouteDetail: View {
             }
         }
         .navigationTitle(route.title)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() }.disabled(loading) } }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("完成")) { dismiss() }.disabled(loading) } }
         .scrollDismissesKeyboard(.interactively)
         .task(id: query) {
             guard !query.isEmpty else { suggestions = []; return }
@@ -229,7 +229,7 @@ struct HikingBoundaryHistoryView: View {
                     selected = item
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("范围第 \(item.revision) 版").font(.headline)
+                        Text(L10n.ui("范围第 {1} 版", "\(item.revision)")).font(.headline)
                         if let reason = item.reason, !reason.isEmpty { Text(reason).foregroundStyle(.secondary) }
                         if let date = item.publishedAt {
                             Text(date.replacingOccurrences(of: "T", with: " ")).font(.footnote).foregroundStyle(.secondary)
@@ -237,28 +237,28 @@ struct HikingBoundaryHistoryView: View {
                     }.frame(minHeight: 44)
                 }
             }
-            if let cursor { Button("加载更多") { Task { await load(cursor) } }.disabled(loading) }
+            if let cursor { Button(L10n.ui("加载更多")) { Task { await load(cursor) } }.disabled(loading) }
             if loading { ProgressView() }
-            if !loading && items.isEmpty && error == nil { Text("暂无已发布范围。").foregroundStyle(.secondary) }
+            if !loading && items.isEmpty && error == nil { Text(L10n.ui("暂无已发布范围。")).foregroundStyle(.secondary) }
         }
-        .navigationTitle("范围历史")
+        .navigationTitle(L10n.ui("范围历史"))
         .task { await load() }
         .sheet(item: $selected) { version in
             NavigationStack {
                 Form {
                     if let geometry = version.geometry { HikingDestinationMapPreview(geometry: geometry) }
-                    if let source = version.sourceKind { LabeledContent("来源", value: source) }
-                    if let operatorName = version.operatorName { LabeledContent("操作人", value: operatorName) }
+                    if let source = version.sourceKind { LabeledContent(L10n.ui("来源"), value: source) }
+                    if let operatorName = version.operatorName { LabeledContent(L10n.ui("操作人"), value: operatorName) }
                     if let note = version.reason { Text(note) }
                     if canRestore {
-                        TextField("恢复原因", text: $reason, axis: .vertical)
-                        Button("复制到草稿") { Task { await restore(version) } }
+                        TextField(L10n.ui("恢复原因"), text: $reason, axis: .vertical)
+                        Button(L10n.ui("复制到草稿")) { Task { await restore(version) } }
                             .disabled(loading || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
-                .navigationTitle("范围第 \(version.revision) 版")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { selected = nil } } }
+                .navigationTitle(L10n.ui("范围第 {1} 版", "\(version.revision)"))
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("关闭")) { selected = nil } } }
             }
         }
     }

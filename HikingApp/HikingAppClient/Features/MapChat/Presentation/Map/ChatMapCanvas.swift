@@ -125,7 +125,7 @@ struct ChatMapCanvas: UIViewRepresentable {
         let controller = context.coordinator
         controller.frame(map, model: self)
         let occupied = Set(areas.map(\.name))
-        let entries = areas.map { ("\($0.name) · \($0.range) 人", $0.center, true) }
+        let entries = areas.map { (L10n.ui("{1} · {2} 人", "\($0.name)", "\($0.range)"), $0.center, true) }
             + places.filter { !occupied.contains($0.name) }.map { ($0.name, $0.point, false) }
         let data = entries.map { "\($0.2)|\($0.0)|\($0.1.lat)|\($0.1.lon)" }
         if data != controller.markerData {

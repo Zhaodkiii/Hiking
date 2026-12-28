@@ -17,13 +17,13 @@ nonisolated enum AuthTokenProviderError: Error, LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .missingTokens:
-            return "当前未登录或认证信息缺失，请先登录后再重试。"
+            return L10n.ui("当前未登录或认证信息缺失，请先登录后再重试。")
         case .refreshFailed:
-            return "登录状态已过期，令牌刷新失败，请重新登录。"
+            return L10n.ui("登录状态已过期，令牌刷新失败，请重新登录。")
         case .refreshTemporarilyUnavailable:
-            return "当前网络或服务暂不可用，稍后将自动重试令牌刷新。"
+            return L10n.ui("当前网络或服务暂不可用，稍后将自动重试令牌刷新。")
         case .invalidRefreshResponse:
-            return "服务端返回了无效的令牌刷新结果，请稍后重试。"
+            return L10n.ui("服务端返回了无效的令牌刷新结果，请稍后重试。")
         }
     }
 }

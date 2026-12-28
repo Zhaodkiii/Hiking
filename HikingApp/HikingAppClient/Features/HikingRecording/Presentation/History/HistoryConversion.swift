@@ -15,13 +15,13 @@ struct HistoryConversion: View {
         NavigationStack {
             List {
                 Section {
-                    Text("只选择自己实际走过的线路。补录会保留原线路，按轨迹日期计入徒步，开启自动同步后私密上传。")
+                    Text(L10n.ui("只选择自己实际走过的线路。补录会保留原线路，按轨迹日期计入徒步，开启自动同步后私密上传。"))
                     if let cloud, cloud.accountID != nil, !cloud.isEnabled {
-                        NavigationLink("自动同步已暂停，前往设置") { HikingCloudSyncSettings(cloud: cloud) }
+                        NavigationLink(L10n.ui("自动同步已暂停，前往设置")) { HikingCloudSyncSettings(cloud: cloud) }
                     }
-                    if pending.isEmpty { Text("没有待补录的线路") }
+                    if pending.isEmpty { Text(L10n.ui("没有待补录的线路")) }
                     else {
-                        Button(selected.count == pending.count ? "取消全选" : "全选") {
+                        Button(selected.count == pending.count ? L10n.ui("取消全选") : L10n.ui("全选")) {
                             selected = selected.count == pending.count ? [] : Set(pending.map(\.id))
                         }
                     }
@@ -39,16 +39,16 @@ struct HistoryConversion: View {
                 ForEach(issues.indices, id: \.self) { Text(issues[$0]).foregroundStyle(.secondary) }
             }
             .onAppear { issues = session.historyImportIssues; reload() }
-            .navigationTitle("补录徒步")
+            .navigationTitle(L10n.ui("补录徒步"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("关闭")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("补录 \(selected.count) 条") { busy = true }.disabled(selected.isEmpty)
+                    Button(L10n.ui("补录 {1} 条", "\(selected.count)")) { busy = true }.disabled(selected.isEmpty)
                 }
             }
             .disabled(busy)
             .interactiveDismissDisabled(busy)
-            .overlay { if busy { ProgressView("正在补录…").padding().background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
+            .overlay { if busy { ProgressView(L10n.ui("正在补录…")).padding().background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
             .task(id: busy) {
                 guard busy else { return }
                 issues = await session.addHistory(pending.filter { selected.contains($0.id) }, files: files)

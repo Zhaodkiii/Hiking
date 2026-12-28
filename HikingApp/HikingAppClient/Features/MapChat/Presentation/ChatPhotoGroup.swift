@@ -20,7 +20,7 @@ struct ChatAlbumBubble: View {
                             .allowsHitTesting(n == 0)
                     }
                     Button { expanded = true } label: {
-                        Label("\(images.count) 张", systemImage: "square.stack.fill")
+                        Label(L10n.ui("{1} 张", "\(images.count)"), systemImage: "square.stack.fill")
                             .font(.caption.bold()).padding(10).background(.black.opacity(0.6), in: Capsule())
                     }.foregroundStyle(.white).buttonStyle(.plain).padding(7)
                 }.padding(.top, 12).padding(.trailing, 12)
@@ -38,7 +38,7 @@ struct ChatAlbumBubble: View {
                         ChatImage(attachment: photo, hiddenInitially: false, message: message, tile: side)
                     }
                 }.frame(width: (side + 2) * CGFloat(columns) - 2)
-                if expanded { Button("收起图组") { expanded = false }.font(.caption) }
+                if expanded { Button(L10n.ui("收起图组")) { expanded = false }.font(.caption) }
             }
         }
     }

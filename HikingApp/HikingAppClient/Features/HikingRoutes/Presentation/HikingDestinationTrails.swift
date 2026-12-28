@@ -66,12 +66,12 @@ struct HikingDestinationRoutesSection: View {
         let km = String(format:"%.1f km",route.distanceM/1000)
         let duration = route.estimatedDurationS.map { seconds in
             let minutes = max(1,Int((Double(seconds)/60).rounded()))
-            if minutes < 60 { return "约 \(minutes) 分钟" }
+            if minutes < 60 { return L10n.ui("约 {1} 分钟", "\(minutes)") }
             if minutes % 30 == 0 {
                 let hours = minutes % 60 == 0 ? String(minutes/60) : "\(minutes/60).5"
-                return "约 \(hours) 小时"
+                return L10n.ui("约 {1} 小时", "\(hours)")
             }
-            return "约 \(minutes/60) 小时 \(minutes%60) 分钟"
+            return L10n.ui("约 {1} 小时 {2} 分钟", "\(minutes/60)", "\(minutes%60)")
         }
         return km + " · " + (duration ?? route.difficultyTitle)
     }
@@ -79,11 +79,11 @@ struct HikingDestinationRoutesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("徒步线路").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(L10n.ui("徒步线路")).font(.title.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { showAll(.init()) } label: {
                     HStack(spacing: 4) {
-                        Text("全部 \(max(routes.count,destination.publishedRouteCount)) 条")
+                        Text(L10n.ui("全部 {1} 条", "\(max(routes.count,destination.publishedRouteCount))"))
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     }
                     .font(.subheadline.weight(.semibold))
@@ -107,9 +107,9 @@ struct HikingDestinationRoutesSection: View {
                                                 Text(route.title).font(.title3.bold()).lineLimit(2)
                                                 Text(metrics(route)).font(.callout).foregroundStyle(.primary.opacity(0.78))
                                                 if route.demo == true && !sample {
-                                                    Text("示意线路 · 不可用于实地参考").font(.caption2).foregroundStyle(.secondary)
+                                                    Text(L10n.ui("示意线路 · 不可用于实地参考")).font(.caption2).foregroundStyle(.secondary)
                                                 } else if route.coverage != "complete" && !sample {
-                                                    Text("部分线路").font(.caption2).foregroundStyle(.secondary)
+                                                    Text(L10n.ui("部分线路")).font(.caption2).foregroundStyle(.secondary)
                                                 }
                                             }.frame(maxWidth:.infinity,alignment:.leading)
                                         }.contentShape(Rectangle())
@@ -156,18 +156,18 @@ struct HikingDestinationTrailRow: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text(metrics).font(.footnote).monospacedDigit()
                 if let meters = route.startDistanceM {
-                    Text("\(route.destinationName ?? "目的地") · 起点相距 \(meters / 1000, specifier: "%.1f") km")
+                    Text(L10n.ui("{1} · 起点相距 {2} km", "\(route.destinationName ?? L10n.ui("目的地"))", String(format: "%.1f", locale: .current, meters / 1000)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let match = route.placeMatch {
                     Text(match.summary).font(.footnote).foregroundStyle(.secondary)
                 }
                 if route.demo == true {
-                    Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")
+                    Label(L10n.ui("示意线路 · 不可用于实地参考"), systemImage: "info.circle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if route.coverage != "complete" {
-                    Text("部分线路").font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.ui("部分线路")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,9 +180,9 @@ struct HikingDestinationTrailRow: View {
 
     private var routeType: String? {
         switch route.routeType {
-        case "loop": "环线"
-        case "out_and_back": "往返"
-        case "point_to_point": "穿越"
+        case "loop": L10n.ui("环线")
+        case "out_and_back": L10n.ui("往返")
+        case "point_to_point": L10n.ui("穿越")
         default: nil
         }
     }

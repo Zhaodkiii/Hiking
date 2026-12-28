@@ -23,12 +23,12 @@ private final class CaptureController: NSObject, AVCapturePhotoCaptureDelegate {
         guard await AVCaptureDevice.requestAccess(for: .video),
               let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
-            status("请解锁并在徒步相机中授权相机")
+            status(String(localized: "请解锁并在徒步相机中授权相机"))
             return
         }
         session.sessionPreset = .photo
         session.addInput(input)
-        guard session.canAddOutput(output) else { status("无法启动相机"); return }
+        guard session.canAddOutput(output) else { status(String(localized: "无法启动相机")); return }
         session.addOutput(output)
         await runner.start(session)
     }
@@ -38,7 +38,7 @@ private final class CaptureController: NSObject, AVCapturePhotoCaptureDelegate {
     func snap() {
         guard session.isRunning, !busy else { return }
         busy = true
-        status("拍摄中")
+        status(String(localized: "拍摄中"))
         output.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
     }
 
@@ -46,13 +46,13 @@ private final class CaptureController: NSObject, AVCapturePhotoCaptureDelegate {
         let data = photo.fileDataRepresentation()
         Task { @MainActor in
             defer { busy = false }
-            guard let data else { status("拍摄失败，请重试"); return }
+            guard let data else { status(String(localized: "拍摄失败，请重试")); return }
             do {
                 try await PHPhotoLibrary.shared().performChanges {
                     PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
                 }
-                status("已保存到照片")
-            } catch { status("请解锁并允许添加照片") }
+                status(String(localized: "已保存到照片"))
+            } catch { status(String(localized: "请解锁并允许添加照片")) }
         }
     }
 }
@@ -90,7 +90,7 @@ private struct LockView: View {
                 Button { camera.snap() } label: {
                     Circle().fill(.white).padding(5).overlay(Circle().stroke(.white, lineWidth: 3))
                         .frame(width: 72, height: 72)
-                }.accessibilityLabel("拍照")
+                }.accessibilityLabel(String(localized: "拍照"))
             }.foregroundStyle(.white).padding(.bottom, 32)
         }
         .onCameraCaptureEvent { event in if event.phase == .ended { camera.snap() } }

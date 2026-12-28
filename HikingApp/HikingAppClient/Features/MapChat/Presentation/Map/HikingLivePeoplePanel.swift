@@ -65,7 +65,7 @@ struct HikingLivePeoplePanel: View {
             HStack(spacing: 8) {
                 if let person = selected {
                     if layer.selection.count > 1 {
-                        Button("名单", systemImage: "chevron.left") { personID = nil }
+                        Button(L10n.ui("名单"), systemImage: "chevron.left") { personID = nil }
                             .labelStyle(.iconOnly).frame(width: 32, height: 44)
                     }
                     Button {
@@ -74,16 +74,16 @@ struct HikingLivePeoplePanel: View {
                         identity(person)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("查看\(person.name)的个人资料")
+                    .accessibilityLabel(L10n.ui("查看{1}的个人资料", "\(person.name)"))
                     .accessibilityIdentifier("live.person.profile")
                     if let stats = layer.hike.result?.summary {
-                        Label(stats.status == "paused" ? "已暂停" : "徒步中",
+                        Label(stats.status == "paused" ? L10n.ui("已暂停") : L10n.ui("徒步中"),
                               systemImage: stats.status == "paused" ? "pause.fill" : "figure.hiking")
                             .font(.caption.bold()).foregroundStyle(Color.outingGreen)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 } else {
-                    Text("附近 · \(layer.selection.count) 人").font(.headline)
+                    Text(L10n.ui("附近 · {1} 人", "\(layer.selection.count)")).font(.headline)
                     Spacer()
                 }
                 Button { layer.dismiss() } label: {
@@ -91,7 +91,7 @@ struct HikingLivePeoplePanel: View {
                         .frame(width: 32, height: 32).background(.quaternary, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("关闭现场信息")
+                .buttonStyle(.plain).accessibilityLabel(L10n.ui("关闭现场信息"))
             }
             if let person = selected {
                 ViewThatFits(in: .vertical) {
@@ -143,7 +143,7 @@ struct HikingLivePeoplePanel: View {
                 HStack {
                     Label(marker.title, systemImage: "flag.fill").font(.subheadline.bold()).lineLimit(1)
                     Spacer()
-                    Button("返回数据") { layer.hike.selected = nil }.font(.subheadline)
+                    Button(L10n.ui("返回数据")) { layer.hike.selected = nil }.font(.subheadline)
                 }
                 if !marker.note.isEmpty { Text(marker.note).font(.subheadline).lineLimit(3) }
                 if !marker.photos.isEmpty {
@@ -160,7 +160,7 @@ struct HikingLivePeoplePanel: View {
                 LiveHikeSummary(hike: layer.hike, stats: stats)
             } else {
                 HStack {
-                    Label(layer.hike.failed ? "暂时无法获取徒步信息" : "仅共享位置", systemImage: "location.circle")
+                    Label(layer.hike.failed ? L10n.ui("暂时无法获取徒步信息") : L10n.ui("仅共享位置"), systemImage: "location.circle")
                     Spacer()
                     Text(person.sampledAt, style: .relative)
                 }.font(.footnote).foregroundStyle(.secondary)
@@ -170,7 +170,7 @@ struct HikingLivePeoplePanel: View {
                     if !outing.note.isEmpty { Text(outing.note).lineLimit(2) }
                     if outing.invites && !outing.mine && outing.visible {
                         Spacer()
-                        Button("聊一聊") { Task { await prepare(outing) } }.disabled(busy)
+                        Button(L10n.ui("聊一聊")) { Task { await prepare(outing) } }.disabled(busy)
                     }
                 }.font(.subheadline)
                 if let error { Text(error).foregroundStyle(.red).font(.footnote) }
@@ -199,11 +199,11 @@ private struct LiveHikeSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                metric("距离 km", String(format: "%.2f", stats.distance / 1000))
-                metric("时长", String(format: "%02d:%02d:%02d", stats.seconds / 3600,
+                metric(L10n.ui("距离 km"), String(format: "%.2f", stats.distance / 1000))
+                metric(L10n.ui("时长"), String(format: "%02d:%02d:%02d", stats.seconds / 3600,
                                        stats.seconds / 60 % 60, stats.seconds % 60))
-                metric("爬升 m", String(format: "%.0f", stats.ascent))
-                metric("海拔 m", stats.altitude.map { String(format: "%.0f", $0) } ?? "—")
+                metric(L10n.ui("爬升 m"), String(format: "%.0f", stats.ascent))
+                metric(L10n.ui("海拔 m"), stats.altitude.map { String(format: "%.0f", $0) } ?? "—")
             }
             if !stats.route.isEmpty {
                 Label(stats.route, systemImage: "point.bottomleft.forward.to.point.topright.scurvepath")
@@ -213,15 +213,15 @@ private struct LiveHikeSummary: View {
                 if let stamp = hike.result?.updated {
                     let age = Date().timeIntervalSince1970 - stamp
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("更新于 \(Date(timeIntervalSince1970: stamp), style: .time)")
+                        Text(L10n.ui("更新于 {1}", Date(timeIntervalSince1970: stamp).formatted(date: .omitted, time: .shortened)))
                         if hike.failed || age > 150 {
-                            Text(age > 300 ? "可能离线" : "更新延迟").foregroundStyle(.orange)
+                            Text(age > 300 ? L10n.ui("可能离线") : L10n.ui("更新延迟")).foregroundStyle(.orange)
                         }
                     }.font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if hike.result?.track != nil {
-                    Button(hike.following ? "停止跟随" : "跟随位置", systemImage: "location.fill") {
+                    Button(hike.following ? L10n.ui("停止跟随") : L10n.ui("跟随位置"), systemImage: "location.fill") {
                         hike.toggleFollow()
                     }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                 }
@@ -248,7 +248,7 @@ private struct LiveMarkerPhoto: View {
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFit() }
-            else if failed { Text("照片暂不可用").foregroundStyle(.white) }
+            else if failed { Text(L10n.ui("照片暂不可用")).foregroundStyle(.white) }
             else { ProgressView().tint(.white) }
         }
         .task(id: file) {

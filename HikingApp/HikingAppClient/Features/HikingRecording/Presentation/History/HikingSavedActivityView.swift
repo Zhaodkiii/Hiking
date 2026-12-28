@@ -106,7 +106,7 @@ struct HikingSavedActivityView: View {
                             activityData
                         }.padding(.vertical, 14)
                     } label: {
-                        Label("更多活动数据", systemImage: "chart.xyaxis.line").foregroundStyle(.primary).frame(minHeight: 44)
+                        Label(L10n.ui("更多活动数据"), systemImage: "chart.xyaxis.line").foregroundStyle(.primary).frame(minHeight: 44)
                     }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
@@ -122,40 +122,40 @@ struct HikingSavedActivityView: View {
             NavigationStack{
                 HikingRoutePublicationView(initialSource:.activity(record,session,assignedDestination),
                     existing:publication,onChange:{result in
-                        publicationNote=result.withdrawn ? "已下架，原始活动仍保留":"发布成功，原活动仍仅自己可见"
+                        publicationNote=result.withdrawn ? L10n.ui("已下架，原始活动仍保留"):L10n.ui("发布成功，原活动仍仅自己可见")
                     },presentedAsSheet:true)
             }.presentationDragIndicator(.visible)
         }
-        .navigationTitle("活动详情").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.ui("活动详情")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     if !localPreview, record.pointCount > 1 {
                         NavigationLink {
                             ActivityRouteBuilder(session: session, record: record, openRecording: onOpenRecording)
-                        } label: { Label("生成或查看线路", systemImage: "map") }
+                        } label: { Label(L10n.ui("生成或查看线路"), systemImage: "map") }
                     }
-                    Button("编辑活动相册", systemImage: "photo.on.rectangle") { editingPhotos = true }
+                    Button(L10n.ui("编辑活动相册"), systemImage: "photo.on.rectangle") { editingPhotos = true }
                         .accessibilityIdentifier("history.addPhotos").disabled(pending != nil)
-                    Button(review == nil ? "添加评价" : "编辑评价", systemImage: "star") { editing = true }
+                    Button(review == nil ? L10n.ui("添加评价") : L10n.ui("编辑评价"), systemImage: "star") { editing = true }
                         .disabled(pending != nil)
                     if record.pointCount > 0 || !waypoints.isEmpty {
                         NavigationLink { HikingActivityGPXExport(session: session, record: record) } label: {
-                            Label("导出 GPX", systemImage: "square.and.arrow.up")
+                            Label(L10n.ui("导出 GPX"), systemImage: "square.and.arrow.up")
                         }
                     }
                     if destinationAPI != nil && pending == nil && publication == nil {
-                        Button("更改所属地点", systemImage: "mappin") { showDestinationPicker = true }
+                        Button(L10n.ui("更改所属地点"), systemImage: "mappin") { showDestinationPicker = true }
                     }
                     if publication != nil || pending != nil {
-                        Button("管理公开线路", systemImage: "globe") { showPublisher = true }
+                        Button(L10n.ui("管理公开线路"), systemImage: "globe") { showPublisher = true }
                     }
                     if autoReplay {
-                        Button("回放角色署名", systemImage: "info.circle") { showReplayCredit = true }
+                        Button(L10n.ui("回放角色署名"), systemImage: "info.circle") { showReplayCredit = true }
                     }
                     Divider()
-                    Button("删除这次活动", systemImage: "trash", role: .destructive) { proposedDeletion = record }
-                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("活动操作")
+                    Button(L10n.ui("删除这次活动"), systemImage: "trash", role: .destructive) { proposedDeletion = record }
+                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel(L10n.ui("活动操作"))
             }
         }
         .modifier(HikingActivityDeletion(session: session, proposed: $proposedDeletion) {
@@ -164,18 +164,18 @@ struct HikingSavedActivityView: View {
         .sheet(isPresented: $privacy, onDismiss: applyPrivacy) {
             if let source { NavigationStack { PublicationPrivacy(path: source.path, input: $input) } }
         }
-        .alert("回放角色署名", isPresented: $showReplayCredit) {
-            Button("好") {}
+        .alert(L10n.ui("回放角色署名"), isPresented: $showReplayCredit) {
+            Button(L10n.ui("好")) {}
         } message: {
-            Text("Ellie · Sprite Fright © Blender Studio / Blender Foundation · CC BY 4.0\nhttps://studio.blender.org/characters/ellie/v1/\nhttps://creativecommons.org/licenses/by/4.0/\n基于 BadmintonRally 骨骼适配，隐藏球拍并加入徒步动作。")
+            Text(L10n.ui("Ellie · Sprite Fright © Blender Studio / Blender Foundation · CC BY 4.0\nhttps://studio.blender.org/characters/ellie/v1/\nhttps://creativecommons.org/licenses/by/4.0/\n基于 BadmintonRally 骨骼适配，隐藏球拍并加入徒步动作。"))
         }
-        .alert("线路名称", isPresented: $editingTitle) {
-            TextField("线路名称", text: $titleDraft)
-            Button("保存") {
+        .alert(L10n.ui("线路名称"), isPresented: $editingTitle) {
+            TextField(L10n.ui("线路名称"), text: $titleDraft)
+            Button(L10n.ui("保存")) {
                 input.title = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                 saveInput()
             }.disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleDraft.unicodeScalars.count > 120)
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .sheet(isPresented: $checkUnknown) { unknownSheet }
         .task(id: matchID) { await matchDestination() }
@@ -223,7 +223,7 @@ struct HikingSavedActivityView: View {
         }
         .overlay(alignment: .bottom) {
             if showSaveFeedback {
-                Label("评价已保存到本机", systemImage: "checkmark.circle.fill")
+                Label(L10n.ui("评价已保存到本机"), systemImage: "checkmark.circle.fill")
                     .font(.headline).padding(.vertical, 12).padding(.horizontal, 20)
                     .background(.regularMaterial, in: Capsule())
                     .padding(.bottom, 16).allowsHitTesting(false)
@@ -231,7 +231,7 @@ struct HikingSavedActivityView: View {
         }
         .task(id: showSaveFeedback) {
             guard showSaveFeedback else { return }
-            UIAccessibility.post(notification: .announcement, argument: "评价已保存到本机")
+            UIAccessibility.post(notification: .announcement, argument: L10n.ui("评价已保存到本机"))
             do {
                 try await Task.sleep(for: .seconds(2))
                 showSaveFeedback = false
@@ -266,14 +266,14 @@ struct HikingSavedActivityView: View {
                                            isImporting: $importing, onImport: persistAlbum)
                         .padding()
                 }
-                .navigationTitle("活动相册")
+                .navigationTitle(L10n.ui("活动相册"))
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { editingPhotos = false }.disabled(importing)
+                        Button(L10n.ui("完成")) { editingPhotos = false }.disabled(importing)
                     }
                 }
-                .alert("照片未能保存", isPresented: Binding(get: { albumError != nil }, set: { if !$0 { albumError = nil } })) {
-                    Button("好") {}
+                .alert(L10n.ui("照片未能保存"), isPresented: Binding(get: { albumError != nil }, set: { if !$0 { albumError = nil } })) {
+                    Button(L10n.ui("好")) {}
                 } message: { Text(albumError ?? "") }
             }
             .interactiveDismissDisabled(importing)
@@ -293,15 +293,15 @@ struct HikingSavedActivityView: View {
                                         hasAltitude: mapSamples.contains { $0.contains { $0.altitude != nil } })
                             .padding(12)
                     }
-                    .navigationTitle("活动轨迹").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { mapPreview = nil } } }
+                    .navigationTitle(L10n.ui("活动轨迹")).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("完成")) { mapPreview = nil } } }
             }
             .onAppear { mapPanel = true }
             .sheet(isPresented: $mapPanel) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if !localPreview, segments.contains(where: { $0.count >= 2 }) {
-                            Button(session.canResume ? "沿此路线走" : "再走一次") {
+                            Button(session.canResume ? L10n.ui("沿此路线走") : L10n.ui("再走一次")) {
                                 session.selectReference(record)
                                 guard session.referenceRecordID == record.id else {
                                     replayError = session.locationMessage
@@ -311,9 +311,9 @@ struct HikingSavedActivityView: View {
                             }.buttonStyle(.borderedProminent).tint(.green).foregroundStyle(.black)
                         }
                         if session.canResume {
-                            Button("返回当前活动", action: leaveMapForRecorder)
+                            Button(L10n.ui("返回当前活动"), action: leaveMapForRecorder)
                         }
-                        Button("关闭地图") { mapPreview = nil }
+                        Button(L10n.ui("关闭地图")) { mapPreview = nil }
                         metrics
                         HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
                         HikingElevationChart(profile: preview.elevation)
@@ -325,8 +325,8 @@ struct HikingSavedActivityView: View {
                 .interactiveDismissDisabled()
                 .sheet(item: $selectedMapWaypoint) { HikingWaypointDetail(waypoint: $0) }
                 .sheet(item: $selectedCluster) { HikingWaypointClusterDetail(group: $0) }
-                .alert("无法设置参考线路", isPresented: Binding(get: { replayError != nil }, set: { if !$0 { replayError = nil } })) {
-                    Button("好") {}
+                .alert(L10n.ui("无法设置参考线路"), isPresented: Binding(get: { replayError != nil }, set: { if !$0 { replayError = nil } })) {
+                    Button(L10n.ui("好")) {}
                 } message: { Text(replayError ?? "") }
             }
         }
@@ -338,7 +338,7 @@ struct HikingSavedActivityView: View {
                 return await HikingWaypointThumbnail.mapImage(at: url)
             }) { index, files in
                 guard let url = urls[index] else { throw CocoaError(.fileNoSuchFile) }
-                var caption = "活动照片 \(index + 1)"
+                var caption = L10n.ui("活动照片 {1}", "\(index + 1)")
                 if let marker = photos[index].waypointID {
                     if let point = waypoints.first(where: { $0.id == marker.uuidString }), !point.note.isEmpty {
                         caption = point.note
@@ -414,7 +414,7 @@ struct HikingSavedActivityView: View {
             .frame(height: expanded ? max(236, availableHeight) : 236)
             .overlay { if !expanded { openMapButton } }
         } else if expanded && !draftFailed && !trimmed {
-            ProgressView("正在准备轨迹").frame(maxWidth: .infinity, minHeight: max(236, availableHeight))
+            ProgressView(L10n.ui("正在准备轨迹")).frame(maxWidth: .infinity, minHeight: max(236, availableHeight))
         } else { hero }
     }
 
@@ -423,11 +423,11 @@ struct HikingSavedActivityView: View {
             PublicationMap(lines: source.path.cropped(start: input.trimStartM ?? 0, end: input.trimEndM ?? 0),
                            points: cropped?.waypoints ?? [])
                 .frame(height: 236).overlay { Button { privacy = true } label: { Color.clear.contentShape(Rectangle()) }
-                    .accessibilityLabel("查看隐私裁剪").disabled(pending != nil || live) }
+                    .accessibilityLabel(L10n.ui("查看隐私裁剪")).disabled(pending != nil || live) }
         } else if !segments.isEmpty || !waypoints.isEmpty {
             routeMap(interactive: false).frame(height: 236).overlay { openMapButton }
         } else {
-            ContentUnavailableView("尚无轨迹点", systemImage: "map")
+            ContentUnavailableView(L10n.ui("尚无轨迹点"), systemImage: "map")
                 .frame(maxWidth: .infinity).frame(height: 148).background(.quaternary.opacity(0.5))
         }
     }
@@ -443,7 +443,7 @@ struct HikingSavedActivityView: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .padding(8).background(.regularMaterial, in: Circle()).padding(7)
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("查看活动轨迹")
+        }.buttonStyle(.plain).accessibilityLabel(L10n.ui("查看活动轨迹"))
     }
 
     private func routeMap(interactive: Bool) -> some View {
@@ -473,7 +473,7 @@ struct HikingSavedActivityView: View {
     private var waypointList: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider().padding(.vertical, 4)
-            Text("沿途标记 · " + String(waypoints.count)).font(.title3.bold())
+            Text(L10n.ui("沿途标记 · ") + String(waypoints.count)).font(.title3.bold())
             ForEach(waypoints) { point in
                 Button { selectedWaypoint = point } label: {
                     HStack(spacing: 12) {
@@ -494,15 +494,15 @@ struct HikingSavedActivityView: View {
 
     @ViewBuilder private var reviewSummary: some View {
         if let readError {
-            Text("无法读取本地评价：\(readError)").foregroundStyle(.secondary)
-            Button("重新读取", action: loadReview)
+            Text(L10n.ui("无法读取本地评价：{1}", "\(readError)")).foregroundStyle(.secondary)
+            Button(L10n.ui("重新读取"), action: loadReview)
         } else {
             if let review {
                 HStack(spacing: 5) {
                     ForEach(1...5, id: \.self) { n in
                         Image(systemName: "star.fill").foregroundStyle(n <= review.rating ? Color.primary : Color.gray.opacity(0.22))
                     }
-                }.accessibilityElement(children: .ignore).accessibilityLabel("评分 \(review.rating) / 5")
+                }.accessibilityElement(children: .ignore).accessibilityLabel(L10n.ui("评分 {1} / 5", "\(review.rating)"))
                 if !review.reasons.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack { reasonChips(review) }
@@ -510,26 +510,26 @@ struct HikingSavedActivityView: View {
                     }
                 }
                 if !review.notes.isEmpty { Text(review.notes).textSelection(.enabled) }
-                summaryLine("难度", [review.difficulty].compactMap { $0 })
-                summaryLine("路况", review.conditions.sorted())
-                summaryLine("通行", review.access.sorted())
-                summaryLine("停车", [review.parkingCost, review.parkingSize].compactMap { $0 })
+                summaryLine(L10n.ui("难度"), [review.difficulty].compactMap { $0 })
+                summaryLine(L10n.ui("路况"), review.conditions.sorted())
+                summaryLine(L10n.ui("通行"), review.access.sorted())
+                summaryLine(L10n.ui("停车"), [review.parkingCost, review.parkingSize].compactMap { $0 })
             }
             Button { editing = true } label: {
-                Label(review == nil ? "添加评价" : "编辑评价", systemImage: "square.and.pencil")
+                Label(review == nil ? L10n.ui("添加评价") : L10n.ui("编辑评价"), systemImage: "square.and.pencil")
             }.disabled(pending != nil).accessibilityIdentifier("history.editReview")
         }
     }
 
     private func reasonChips(_ review: HikingReview) -> some View {
         ForEach(review.reasons.sorted(), id: \.self) { reason in
-            Text(reason).font(.caption).fixedSize().padding(.horizontal, 9).padding(.vertical, 6)
+            Text(L10n.ui(reason)).font(.caption).fixedSize().padding(.horizontal, 9).padding(.vertical, 6)
                 .overlay(Capsule().stroke(.quaternary))
         }
     }
 
     @ViewBuilder private func summaryLine(_ title: String, _ values: [String]) -> some View {
-        if !values.isEmpty { Text("\(title) · \(values.joined(separator: "、"))").font(.subheadline) }
+        if !values.isEmpty { Text(title + " · " + values.map { L10n.ui($0) }.joined(separator: L10n.usesChinese ? "、" : ", ")).font(.subheadline) }
     }
 
     private var metrics:some View {
@@ -538,23 +538,23 @@ struct HikingSavedActivityView: View {
     private var keyMetrics:some View {
         let duration=Duration.seconds(record.seconds).formatted(.time(pattern:.hourMinuteSecond))
         return LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:dynamicType.isAccessibilitySize ? 1:3),spacing:8){
-            metric(String(format:"%.2f km",record.distanceMeters/1000),"距离")
-            metric(record.ascentText,"累计爬升")
-            metric(duration,"有效用时")
+            metric(String(format:"%.2f km",record.distanceMeters/1000),L10n.ui("距离"))
+            metric(record.ascentText,L10n.ui("累计爬升"))
+            metric(duration,L10n.ui("有效用时"))
         }
     }
     @ViewBuilder private var activityData: some View {
         if let profile,!profile.samples.isEmpty {
             VStack(alignment:.leading,spacing:8){
-                Text("海拔变化").font(.headline)
+                Text(L10n.ui("海拔变化")).font(.headline)
                 HikingElevationChart(profile:profile).frame(height:100)
             }.padding().background(.background,in:.rect(cornerRadius:22))
         }
         if destinationAPI != nil || assignedDestination != nil {
             Button { showDestinationPicker = true } label: {
-                LabeledContent("主要地点", value: destination?.name ??
+                LabeledContent(L10n.ui("主要地点"), value: destination?.name ??
                     (assignedDestination == nil ? places.first(where: { $0.placeMatch.primary })?.name : nil)
-                    ?? "选择地点")
+                    ?? L10n.ui("选择地点"))
             }.buttonStyle(.plain).disabled(pending != nil || publication != nil)
             ForEach(places) { item in
                 let match = item.placeMatch
@@ -567,15 +567,15 @@ struct HikingSavedActivityView: View {
             }
         }
         if let publishedReference {
-            LabeledContent("参考线路", value: "\(publishedReference.title) · 第 \(publishedReference.versionNo) 版")
+            LabeledContent(L10n.ui("参考线路"), value: L10n.ui("{1} · 第 {2} 版", "\(publishedReference.title)", "\(publishedReference.versionNo)"))
         }
         reviewSummary
         Divider().padding(.vertical, 4)
         additionalMetrics
         Divider().padding(.vertical, 4)
-        LabeledContent("开始", value: record.startedAt.formatted())
-        LabeledContent("结束", value: record.endedAt.formatted())
-        LabeledContent("有效轨迹点", value: String(record.pointCount))
+        LabeledContent(L10n.ui("开始"), value: record.startedAt.formatted())
+        LabeledContent(L10n.ui("结束"), value: record.endedAt.formatted())
+        LabeledContent(L10n.ui("有效轨迹点"), value: String(record.pointCount))
         if !waypoints.isEmpty { waypointList }
         if pending == nil, let cloud {
             HikingPhotoSyncStatus(cloud: cloud, record: record)
@@ -591,12 +591,12 @@ struct HikingSavedActivityView: View {
             Duration.seconds(max(0, record.seconds - $0)).formatted(.time(pattern: .hourMinuteSecond))
         }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicType.isAccessibilitySize ? 1 : 3), spacing: 20) {
-            metric(record.formattedPace(record.seconds), "平均配速 / km")
-            metric(record.formattedPace(record.movingSeconds), "移动配速 / km")
-            metric(moving ?? "—", "估算移动用时")
-            metric(record.descentText, "累计下降")
-            metric(rest ?? "—", "估算休息")
-            metric(total, "总历时")
+            metric(record.formattedPace(record.seconds), L10n.ui("平均配速 / km"))
+            metric(record.formattedPace(record.movingSeconds), L10n.ui("移动配速 / km"))
+            metric(moving ?? "—", L10n.ui("估算移动用时"))
+            metric(record.descentText, L10n.ui("累计下降"))
+            metric(rest ?? "—", L10n.ui("估算休息"))
+            metric(total, L10n.ui("总历时"))
         }.padding(.vertical, 4)
     }
 
@@ -640,7 +640,7 @@ private extension HikingSavedActivityView {
     }
 
     var displayedTitle: String {
-        pending?.title ?? publication?.route.title ?? (input.title.isEmpty ? record.activity : input.title)
+        pending?.title ?? publication?.route.title ?? (input.title.isEmpty ? L10n.ui(record.activity) : input.title)
     }
 
     var headline: some View {
@@ -648,7 +648,7 @@ private extension HikingSavedActivityView {
             HStack {
                 Text(displayedTitle).font(.title.bold()).lineLimit(2)
                 if pending == nil && publication == nil && record.pointCount >= 2 {
-                    Button("修改线路名称", systemImage: "pencil") {
+                    Button(L10n.ui("修改线路名称"), systemImage: "pencil") {
                         titleDraft = displayedTitle
                         editingTitle = true
                     }.labelStyle(.iconOnly).foregroundStyle(.secondary).font(.title3).frame(minWidth: 44, minHeight: 44)
@@ -661,18 +661,18 @@ private extension HikingSavedActivityView {
 
     var visibilityText: String {
         if let pending {
-            if pending.makePrivate == true { return pending.issue == nil ? "正在设为私有" : "私有待确认，可能仍公开" }
-            if pending.phase == .publishedBeforeCancel { return "已公开" }
-            if pending.phase == .cancelling { return "取消待确认" }
-            if pending.needsReview { return "公开待处理" }
-            if cloud?.accountID == nil { return "等待联网" }
-            if pending.issue != nil { return "等待重试" }
-            if let cloud, cloud.photoProgress(for: record).waitingForNetwork { return cloud.wifiOnly ? "等待 Wi-Fi" : "等待网络" }
-            return "上传中"
+            if pending.makePrivate == true { return pending.issue == nil ? L10n.ui("正在设为私有") : L10n.ui("私有待确认，可能仍公开") }
+            if pending.phase == .publishedBeforeCancel { return L10n.ui("已公开") }
+            if pending.phase == .cancelling { return L10n.ui("取消待确认") }
+            if pending.needsReview { return L10n.ui("公开待处理") }
+            if cloud?.accountID == nil { return L10n.ui("等待联网") }
+            if pending.issue != nil { return L10n.ui("等待重试") }
+            if let cloud, cloud.photoProgress(for: record).waitingForNetwork { return cloud.wifiOnly ? L10n.ui("等待 Wi-Fi") : L10n.ui("等待网络") }
+            return L10n.ui("上传中")
         }
-        if checkingVisibility { return "正在确认可见性" }
-        if lookupError { return "公开状态待确认" }
-        return live ? "已公开" : "已保存 · 仅自己可见"
+        if checkingVisibility { return L10n.ui("正在确认可见性") }
+        if lookupError { return L10n.ui("公开状态待确认") }
+        return live ? L10n.ui("已公开") : L10n.ui("已保存 · 仅自己可见")
     }
 
     func visibilityMenu(compact: Bool) -> some View {
@@ -682,16 +682,16 @@ private extension HikingSavedActivityView {
                 .font(.footnote).foregroundStyle(compact ? Color.white : Color.secondary)
             if !compact { Spacer() }
             Menu {
-                Button("公开", systemImage: "globe") {
+                Button(L10n.ui("公开"), systemImage: "globe") {
                     if destinationAPI?.accountID == nil { planning.signIn() }
                     else { Task { await makePublic() } }
                 }.disabled(checkingVisibility || publicIntent || publication?.operatorLocked == true || record.pointCount < 2 || lookupError)
-                Button("仅自己可见", systemImage: "lock") { makePrivate() }
+                Button(L10n.ui("仅自己可见"), systemImage: "lock") { makePrivate() }
                     .disabled(!publicIntent)
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: publicIntent ? "globe" : "lock")
-                    Text(pending == nil && (lookupError || checkingVisibility) ? "可见性" : publicIntent ? "公开" : "仅自己可见")
+                    Text(pending == nil && (lookupError || checkingVisibility) ? L10n.ui("可见性") : publicIntent ? L10n.ui("公开") : L10n.ui("仅自己可见"))
                     Image(systemName: "chevron.down").font(.caption2)
                 }.font(.subheadline.bold()).padding(.horizontal, 9).frame(minHeight: 34)
                     .foregroundStyle(compact ? Color.white : Color.accentColor)
@@ -729,52 +729,52 @@ private extension HikingSavedActivityView {
                                 .clipShape(.rect(cornerRadius: 12))
                         }.buttonStyle(.plain)
                         .matchedTransitionSource(id: index, in: photoTransition)
-                        .accessibilityLabel("查看照片 \(index + 1)")
+                        .accessibilityLabel(L10n.ui("查看照片 {1}", "\(index + 1)"))
                     }
                 }
             }.scrollIndicators(.hidden)
         }
         HStack {
             let pointCount = cropped?.waypoints.count ?? waypoints.count
-            Text("\(pointCount) 个标记点 · \(visiblePhotos.count) 张照片").font(.subheadline)
+            Text(L10n.ui("{1} 个标记点 · {2} 张照片", "\(pointCount)", "\(visiblePhotos.count)")).font(.subheadline)
             Spacer()
             if pending == nil {
                 if publication == nil, let source, source.path.length > 0 {
-                    Button(trimmed ? "已裁剪 · 修改" : "隐私裁剪") { privacy = true }
+                    Button(trimmed ? L10n.ui("已裁剪 · 修改") : L10n.ui("隐私裁剪")) { privacy = true }
                         .disabled(submitting).accessibilityIdentifier("hiking.quick.privacy")
                 }
             }
         }.frame(minHeight: 32)
         if trimmed, let source {
             if let cropped {
-                Text("已隐藏 \(source.points.count - cropped.waypoints.count) 个标记点和 \(source.photos.count - cropped.photos.count) 张照片")
+                Text(L10n.ui("已隐藏 {1} 个标记点和 {2} 张照片", "\(source.points.count - cropped.waypoints.count)", "\(source.photos.count - cropped.photos.count)"))
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("请核对裁剪后的公开范围。").font(.footnote).foregroundStyle(.orange)
+                Text(L10n.ui("请核对裁剪后的公开范围。")).font(.footnote).foregroundStyle(.orange)
             }
         }
     }
 
     @ViewBuilder var publicationCard: some View {
         if let pending, pending.makePrivate == true {
-            Text(pending.issue ?? "正在确认私有设置，确认前其他人可能仍可查看。").font(.footnote)
+            Text(pending.issue ?? L10n.ui("正在确认私有设置，确认前其他人可能仍可查看。")).font(.footnote)
         } else if let pending, let cloud, let api = destinationAPI {
             HikingInlinePublication(cloud: cloud, session: session, record: record, api: api,
                                     intent: pending, open: { showPublisher = true })
         } else if live, let publication, let api = destinationAPI {
             NavigationLink {
                 ActivityOwnedRouteDetail(owner: api.accountID, route: publication, session: session, onOpenRecording: onOpenRecording)
-            } label: { Label("查看线路", systemImage: "map") }
+            } label: { Label(L10n.ui("查看线路"), systemImage: "map") }
         } else if record.pointCount < 2 || source?.path.length == 0 {
-            Label("已保留本次记录。轨迹不足，无法公开线路。", systemImage: "map")
+            Label(L10n.ui("已保留本次记录。轨迹不足，无法公开线路。"), systemImage: "map")
                 .foregroundStyle(.secondary).font(.footnote)
         } else {
             if publication?.operatorLocked == true {
-                Text("线路已被管理员下架。").font(.footnote)
+                Text(L10n.ui("线路已被管理员下架。")).font(.footnote)
             } else if lookupError {
-                Button("重新检查公开状态") { Task { await checkPublication() } }
+                Button(L10n.ui("重新检查公开状态")) { Task { await checkPublication() } }
             } else {
-                Text("公开后所有人都可查看和下载轨迹、标记和照片。原图仅自己可见。")
+                Text(L10n.ui("公开后所有人都可查看和下载轨迹、标记和照片。原图仅自己可见。"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -793,16 +793,16 @@ private extension HikingSavedActivityView {
                             ActivityPhoto(url: originalURL(item), fill: false).frame(height: 210)
                         }
                     } header: {
-                        Text("无法判断这 \(items.count) 张照片是否位于隐藏路段。请检查画面是否暴露位置。")
+                        Text(L10n.ui("无法判断这 {1} 张照片是否位于隐藏路段。请检查画面是否暴露位置。", "\(items.count)"))
                     }
-                    Button("确认随线路公开") {
+                    Button(L10n.ui("确认随线路公开")) {
                         input.confirmedUnlocatedPhotoIds = items.map { $0.id.uuidString.lowercased() }.sorted()
                         checkUnknown = false
                         updatePreview()
                         Task { await submitQuick() }
                     }
-                }.navigationTitle("核对无定位照片").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { checkUnknown = false } } }
+                }.navigationTitle(L10n.ui("核对无定位照片")).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { checkUnknown = false } } }
             }
         }
     }
@@ -838,7 +838,7 @@ private extension HikingSavedActivityView {
             matchID = UUID()
         } catch {
             draftFailed = true
-            quickError = "无法读取本机记录或隐私设置，请重新打开活动。"
+            quickError = L10n.ui("无法读取本机记录或隐私设置，请重新打开活动。")
         }
     }
 
@@ -857,7 +857,7 @@ private extension HikingSavedActivityView {
             guard draft.published == nil, draft.submission == nil else { return }
             draft.input = input
             try files.write(draft)
-        } catch { quickError = "本次设置未能保存，请检查可用空间。" }
+        } catch { quickError = L10n.ui("本次设置未能保存，请检查可用空间。") }
     }
 
     func applyPrivacy() {
@@ -917,7 +917,7 @@ private extension HikingSavedActivityView {
             if account == destinationAPI?.accountID { showDestinationPicker = true }
         } catch HikingQuickPublication.Failure.sourceChanged {
             prepareSource(reset: false)
-            quickError = "记录已更新，请核对最新轨迹和照片后再公开。"
+            quickError = L10n.ui("记录已更新，请核对最新轨迹和照片后再公开。")
         } catch HikingQuickPublication.Failure.unlocated {
             checkUnknown = true
         } catch { quickError = error.localizedDescription }

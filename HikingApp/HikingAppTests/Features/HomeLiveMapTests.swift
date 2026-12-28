@@ -192,7 +192,7 @@ extension HomeLiveMapTests {
         coordinator.update(map, model: model)
         let markers = map.annotations.compactMap { $0 as? HomeMarker }
         XCTAssertEqual(markers.map { $0.cluster.groups.count }.sorted(), [1, 2])
-        XCTAssertFalse(map.annotations.contains { $0.title == "起点" || $0.title == "终点" })
+        XCTAssertFalse(map.annotations.contains { $0.title == (L10n.usesChinese ? "起点" : "Start") || $0.title == (L10n.usesChinese ? "终点" : "Finish") })
         let lines = map.overlays.compactMap { $0 as? MKPolyline }
         XCTAssertEqual(lines.count, 2)
         let widths = try lines.map { line in
@@ -272,7 +272,7 @@ extension HomeLiveMapTests {
         for tracks in [true, false, true] {
             coordinator.update(map, model: model(tracks))
             XCTAssertEqual(map.overlays.contains { $0 is MKPolyline }, tracks)
-            XCTAssertEqual(map.annotations.contains { $0.title == "起点" }, tracks)
+            XCTAssertEqual(map.annotations.contains { $0.title == (L10n.usesChinese ? "起点" : "Start") }, tracks)
             XCTAssertTrue(map.annotations.contains { $0 is LivePersonPin })
             XCTAssertEqual(map.visibleMapRect.width, camera.width, accuracy: 1)
             XCTAssertEqual(map.visibleMapRect.midY, camera.midY, accuracy: 1)
@@ -309,13 +309,13 @@ extension HomeLiveMapTests {
         XCTAssertEqual(counts(), [2, 3, 3, 4, 4])
         XCTAssertEqual(map.visibleMapRect.width, before.width, accuracy: 1)
         XCTAssertEqual(map.visibleMapRect.midY, before.midY, accuracy: 1)
-        let end = try XCTUnwrap(map.annotations.first { $0.title == "终点" })
+        let end = try XCTUnwrap(map.annotations.first { $0.title == (L10n.usesChinese ? "终点" : "Finish") })
         XCTAssertEqual(end.coordinate.longitude, try XCTUnwrap(detail.lines.last?.last).longitude, accuracy: 0.000001)
         coordinator.update(map, model: model("b1"))
         XCTAssertEqual(counts(), [2, 2, 2])
         coordinator.update(map, model: model(nil))
         XCTAssertEqual(counts(), [2, 2, 2, 2])
-        XCTAssertFalse(map.annotations.contains { $0.title == "起点" })
+        XCTAssertFalse(map.annotations.contains { $0.title == (L10n.usesChinese ? "起点" : "Start") })
     }
 }
 
@@ -496,8 +496,8 @@ extension HomeLiveMapTests {
         XCTAssertEqual(selection, "b")
         coordinator.update(map, model: model())
         XCTAssertEqual(map.overlays.count, 4)
-        XCTAssertTrue(map.annotations.contains { $0.title == "起点" })
-        XCTAssertTrue(map.annotations.contains { $0.title == "终点" })
+        XCTAssertTrue(map.annotations.contains { $0.title == (L10n.usesChinese ? "起点" : "Start") })
+        XCTAssertTrue(map.annotations.contains { $0.title == (L10n.usesChinese ? "终点" : "Finish") })
         XCTAssertLessThan(map.visibleMapRect.width, overview.width)
         selection = "c"
         coordinator.update(map, model: model())

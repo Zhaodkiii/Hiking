@@ -3,11 +3,11 @@ import SwiftUI
 enum InboxStyle {
     static func categoryTitle(_ value: String) -> String {
         switch value {
-        case "unread": "未读"
-        case "destination": "地点"
-        case "team": "队伍"
-        case "direct": "私聊"
-        default: "全部"
+        case "unread": L10n.ui("未读")
+        case "destination": L10n.ui("地点")
+        case "team": L10n.ui("队伍")
+        case "direct": L10n.ui("私聊")
+        default: L10n.ui("全部")
         }
     }
 
@@ -17,11 +17,11 @@ enum InboxStyle {
         if calendar.isDateInToday(date) {
             return String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
         }
-        if calendar.isDateInYesterday(date) { return "昨天" }
+        if calendar.isDateInYesterday(date) { return L10n.ui("昨天") }
         let today = calendar.startOfDay(for: Date())
         if let age = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day,
            (2..<7).contains(age) {
-            return ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][calendar.component(.weekday, from: date) - 1]
+            return [L10n.ui("周日"), L10n.ui("周一"), L10n.ui("周二"), L10n.ui("周三"), L10n.ui("周四"), L10n.ui("周五"), L10n.ui("周六")][calendar.component(.weekday, from: date) - 1]
         }
         let monthDay = "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date))"
         if calendar.isDate(date, equalTo: today, toGranularity: .year) { return monthDay }

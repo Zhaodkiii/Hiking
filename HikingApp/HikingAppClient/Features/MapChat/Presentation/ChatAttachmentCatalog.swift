@@ -52,14 +52,14 @@ nonisolated struct AttachmentSummary: Identifiable, Sendable {
         guard item.unavailable != true, let title = item.title, !item.id.isEmpty else { return nil }
         let isPlan = item.planId != nil
         let detail = isPlan ? ChatDate.display(item.startsAt) : item.distanceM.map { String(format: "%.1f km", $0 / 1000) }
-        return Self(id: item.id, title: title, subtitle: detail ?? "最近分享", icon: isPlan ? "calendar" : "mountain.2", resource: item)
+        return Self(id: item.id, title: title, subtitle: detail ?? L10n.ui("最近分享"), icon: isPlan ? "calendar" : "mountain.2", resource: item)
     }
 
     @MainActor static func route(_ route: HikingPublishedRoute) -> Self? {
         guard route.demo != true, route.coverage == "complete" else { return nil }
         var tags = [String(format: "%.1f km", route.distanceM / 1000)]
-        if let ascent = route.ascentM { tags.append(String(format: "爬升 %.0f m", ascent)) }
-        if let seconds = route.estimatedDurationS { tags.append("约 \(max(1, seconds / 60)) 分钟") }
+        if let ascent = route.ascentM { tags.append(String(format: L10n.ui("爬升 %.0f m"), ascent)) }
+        if let seconds = route.estimatedDurationS { tags.append(L10n.ui("约 {1} 分钟", "\(max(1, seconds / 60))")) }
         let lines: [[CGPoint]] = (route.geometry?.lines ?? []).prefix(12).map { line in
             stride(from: 0, to: line.count, by: max(1, line.count / 60)).map { index in
                 CGPoint(x: line[index].longitude, y: -line[index].latitude)
@@ -87,7 +87,7 @@ nonisolated struct AttachmentSummary: Identifiable, Sendable {
         let time = HikingPlanTimeZone.dateLabel(start, timeZone: plan.timeZone)
         var details = [plan.organizer?.displayName, plan.statusLabel].compactMap { $0 }
         if let seats = plan.seatsRemaining, let total = plan.maxPeople {
-            details.append("\(max(0, total - seats))/\(total) 人")
+            details.append(L10n.ui("{1}/{2} 人", "\(max(0, total - seats))", "\(total)"))
         }
         return Self(id: plan.id, title: plan.displayTitle, subtitle: time, footnote: details.joined(separator: " · "),
                     icon: "calendar", resource: .init(type: "plan", planId: plan.id))
@@ -157,7 +157,7 @@ final class ChatAttachmentCatalog {
         case .destinations:
             let data = try await api.destinations(query: key.query, cursor: cursor, onCache: { cached = $0 != nil })
             let rows = data.items.filter { $0.status == "published" }.map { place in
-                AttachmentSummary(id: place.id, title: place.name, subtitle: "\(place.publishedRouteCount) 条公开路线",
+                AttachmentSummary(id: place.id, title: place.name, subtitle: L10n.ui("{1} 条公开路线", "\(place.publishedRouteCount)"),
                                   icon: "mappin.and.ellipse", resource: .init(type: "destination", destinationId: place.id))
             }
             return AttachmentPage(items: rows, next: data.nextCursor, cached: cached)
@@ -183,7 +183,7 @@ final class ChatAttachmentCatalog {
             guard runtime.generation == key.epoch, runtime.personalRevision == key.privateRevision else { throw ChatFailure.stale }
             try await store.indexSaved(page.items, after: checkpoint)
             return AttachmentPage(items: page.items.map { row in
-                AttachmentSummary(id: row.id, title: row.message?.shortText ?? "内容已不可用", subtitle: "我的收藏",
+                AttachmentSummary(id: row.id, title: row.message?.shortText ?? L10n.ui("内容已不可用"), subtitle: L10n.ui("我的收藏"),
                                   icon: row.message == nil ? "lock" : "star.fill", resource: row.message?.resource, saved: row)
             }, next: page.next)
         case .recent: return AttachmentPage(items: [])

@@ -58,7 +58,7 @@ struct HikingPlan: Codable, Identifiable {
     }
 
     var timeZone: TimeZone { timezone.flatMap(TimeZone.init(identifier:)) ?? HikingPlanTimeZone.defaultZone }
-    var displayTitle: String { title.isEmpty ? "未命名计划" : title }
+    var displayTitle: String { title.isEmpty ? L10n.ui("未命名计划") : title }
     var displayRouteTitle: String? { routeTitle?.isEmpty == false ? routeTitle : nil }
 
     /// Resolve only the exact public version pinned to this itinerary. A newer
@@ -74,29 +74,29 @@ struct HikingPlan: Codable, Identifiable {
 
     var statusLabel: String {
         switch lifecycle {
-        case "draft": "草稿"
-        case "cancelled": "已取消"
-        case "completed": "已结束"
-        case "expired": "未成行"
+        case "draft": L10n.ui("草稿")
+        case "cancelled": L10n.ui("已取消")
+        case "completed": L10n.ui("已结束")
+        case "expired": L10n.ui("未成行")
         case "scheduled" where routeUnavailable,
-             "confirmed" where routeUnavailable: "线路待更新"
+             "confirmed" where routeUnavailable: L10n.ui("线路待更新")
         case "confirmed", "scheduled":
             recruitmentLabel
-        default: "招募中"
+        default: L10n.ui("招募中")
         }
     }
 
     private var recruitmentLabel: String {
-        if visibility == "private" { return lifecycle == "confirmed" ? "已成行" : "私人计划" }
-        var parts: [String] = lifecycle == "confirmed" ? ["已成行"] : []
+        if visibility == "private" { return lifecycle == "confirmed" ? L10n.ui("已成行") : L10n.ui("私人计划") }
+        var parts: [String] = lifecycle == "confirmed" ? [L10n.ui("已成行")] : []
         let open = joinState == "open" && seatsRemaining != 0
         if visibility == "invite" {
-            parts.append("仅限邀请")
+            parts.append(L10n.ui("仅限邀请"))
         } else if visibility == "public" {
-            parts.append(open ? "公开招募中" : "公开招募")
+            parts.append(open ? L10n.ui("公开招募中") : L10n.ui("公开招募"))
         }
-        if joinState != "open" { parts.append("报名已关闭") }
-        else if seatsRemaining == 0 { parts.append("已满员") }
+        if joinState != "open" { parts.append(L10n.ui("报名已关闭")) }
+        else if seatsRemaining == 0 { parts.append(L10n.ui("已满员")) }
         return parts.joined(separator: " · ")
     }
 }
@@ -123,9 +123,9 @@ enum HikingPlanTimeZone {
 
     static func dateLabel(_ date: Date, timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = .autoupdatingCurrent
         formatter.timeZone = timeZone
-        formatter.dateFormat = "M月d日 EEE HH:mm"
+        formatter.setLocalizedDateFormatFromTemplate("MMMEdjm")
         return formatter.string(from: date)
     }
 }

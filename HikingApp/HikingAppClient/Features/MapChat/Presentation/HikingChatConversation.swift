@@ -122,14 +122,14 @@ struct ConversationPage: View {
             if let room = runtime.activeRoom, room.id == roomID, !loading {
                 conversation(room)
             } else if loading {
-                ProgressView("正在打开会话")
+                ProgressView(L10n.ui("正在打开会话"))
             } else {
                 ContentUnavailableView {
-                    Label("无法打开会话", systemImage: "bubble.left")
+                    Label(L10n.ui("无法打开会话"), systemImage: "bubble.left")
                 } description: {
-                    Text(failure ?? runtime.lastError ?? "会话权限已更新，请重新加载。")
+                    Text(failure ?? runtime.lastError ?? L10n.ui("会话权限已更新，请重新加载。"))
                 } actions: {
-                    Button("重新加载") { attempt = UUID() }
+                    Button(L10n.ui("重新加载")) { attempt = UUID() }
                 }
             }
         }
@@ -138,19 +138,19 @@ struct ConversationPage: View {
         .toolbar {
             if mustConfirmExit {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("返回", systemImage: "chevron.backward") { confirmDiscard = true }
+                    Button(L10n.ui("返回"), systemImage: "chevron.backward") { confirmDiscard = true }
                 }
             }
         }
-        .confirmationDialog("放弃未发送图片？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("放弃图片并继续", role: .destructive) {
+        .confirmationDialog(L10n.ui("放弃未发送图片？"), isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button(L10n.ui("放弃图片并继续"), role: .destructive) {
                 runtime.removeImage(in: roomID)
                 if let pendingSwitch {
                     self.pendingSwitch = nil
                     openDirect(pendingSwitch)
                 } else { dismiss() }
             }
-            Button("取消", role: .cancel) { pendingSwitch = nil; directTarget = nil }
+            Button(L10n.ui("取消"), role: .cancel) { pendingSwitch = nil; directTarget = nil }
         }
         .environment(\.chatImageSession, session)
         .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id, outing: directTarget) }
@@ -230,7 +230,7 @@ struct ConversationPage: View {
                     history = ChatArchiveTarget(anchor: firstUnread)
                 }
             }
-        } catch { failure = runtime.offline ? "联网后可继续查看" : error.localizedDescription }
+        } catch { failure = runtime.offline ? L10n.ui("联网后可继续查看") : error.localizedDescription }
         loading = false
     }
 
@@ -264,11 +264,11 @@ struct ConversationPage: View {
                     ChatPinnedCardBar(room: room)
                 }
                 if let peer = room.peer, let left = peer.remaining, left > 0, room.chatAllowsSend {
-                    Text("对方回复前还可发送 \(left) 条消息")
+                    Text(L10n.ui("对方回复前还可发送 {1} 条消息", "\(left)"))
                         .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                         .padding(.vertical, 8).background(Color.blue.opacity(0.06))
                 } else if room.peer?.chatMode == "reply_available" && room.chatAllowsSend {
-                    Text("回复后，双方可继续聊天").font(.footnote).foregroundStyle(.secondary).padding(8)
+                    Text(L10n.ui("回复后，双方可继续聊天")).font(.footnote).foregroundStyle(.secondary).padding(8)
                 }
                 if room.type == "direct" {
                     OutingChatHeader(model: pair, focus: invitationID)
@@ -281,9 +281,9 @@ struct ConversationPage: View {
                     VStack(spacing: 0) {
                         if room.type == "direct", room.chatAllowsSend, room.peer?.canInvite != false, let target = pair.invitable {
                             VStack(spacing: 5) {
-                                Text("发送即表示你同意两人同行").font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.ui("发送即表示你同意两人同行")).font(.caption).foregroundStyle(.secondary)
                                 Button { pair.act("invite", id: target.id, revision: target.revision, runtime: runtime) } label: {
-                                    Label("邀请同行", systemImage: "person.2")
+                                    Label(L10n.ui("邀请同行"), systemImage: "person.2")
                                 }.buttonStyle(OutingButton()).disabled(pair.busy)
                             }.padding(.horizontal).padding(.vertical, 6)
                         }
@@ -292,7 +292,7 @@ struct ConversationPage: View {
                         } else {
                             VStack {
                                 if let peer = room.peer, peer.chatMode == "waiting", !room.capabilities.contains("muted") {
-                                    Text("等待对方回复后可继续聊天")
+                                    Text(L10n.ui("等待对方回复后可继续聊天"))
                                 } else {
                                     Text(room.chatRestriction)
                                 }
@@ -341,17 +341,17 @@ struct ConversationPage: View {
                             }.lineLimit(1)
                         }.frame(minHeight: 44)
                     }.buttonStyle(.plain)
-                    .accessibilityHint(room.type == "direct" ? "查看个人主页" : "查看群详情")
+                    .accessibilityHint(room.type == "direct" ? L10n.ui("查看个人主页") : L10n.ui("查看群详情"))
                     .accessibilityIdentifier(room.type == "direct" ? "chat.profile" : "chat.details")
                 }
                 if room.type != "direct" && room.state == "open" {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("进入现场地图", systemImage: "map", action: switchPage)
+                        Button(L10n.ui("进入现场地图"), systemImage: "map", action: switchPage)
                             .accessibilityIdentifier("chat.toggleMap")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu("更多", systemImage: "ellipsis") { moreActions(room) }
+                    Menu(L10n.ui("更多"), systemImage: "ellipsis") { moreActions(room) }
                 }
             }
         }
@@ -370,33 +370,33 @@ struct ConversationPage: View {
     }
 
     private var connectionWarning: some View {
-        Label(runtime.offline ? "当前离线，仅显示本机已有消息" : "实时连接恢复中", systemImage: "wifi.exclamationmark")
+        Label(runtime.offline ? L10n.ui("当前离线，仅显示本机已有消息") : L10n.ui("实时连接恢复中"), systemImage: "wifi.exclamationmark")
             .font(.caption).foregroundStyle(ChatConversationPalette.muted)
             .padding(5).background(ChatConversationPalette.paper, in: .capsule)
     }
 
     @ViewBuilder private func moreActions(_ room: ChatRoom) -> some View {
-        Button("聊天记录", systemImage: "clock") { history = .init(anchor: nil) }
-        NavigationLink { NoticeRoomPolicy(room:room) } label: { Label("会话提醒",systemImage:"bell") }
+        Button(L10n.ui("聊天记录"), systemImage: "clock") { history = .init(anchor: nil) }
+        NavigationLink { NoticeRoomPolicy(room:room) } label: { Label(L10n.ui("会话提醒"),systemImage:"bell") }
         if let peer = room.peer {
-            Button("查看个人主页", systemImage: "person") { member = peer.author }
+            Button(L10n.ui("查看个人主页"), systemImage: "person") { member = peer.author }
         }
         if let team = room.team, room.teamEnded != true, !team.members.isEmpty {
-            Menu("队员") {
+            Menu(L10n.ui("队员")) {
                 ForEach(team.members) { person in Button(person.name) { member = person } }
             }
         }
         if room.type == "destination" {
             let following = runtime.threads.first { $0.id == roomID }?.followed == true
-            Button(following ? "取消关注" : "关注地点群") { follow(!following) }
+            Button(following ? L10n.ui("取消关注") : L10n.ui("关注地点群")) { follow(!following) }
         }
     }
 
     private func subtitle(_ room: ChatRoom) -> String {
-        if room.teamEnded == true { return "队伍已结束 · 只读" }
-        if let team = room.team { return "队伍群聊 · \(team.members.count) 人" }
-        if let peer = room.peer { return peer.isMutual ? "互相关注" : peer.hasDialogue ? "私聊" : "陌生人" }
-        return "地点群聊"
+        if room.teamEnded == true { return L10n.ui("队伍已结束 · 只读") }
+        if let team = room.team { return L10n.ui("队伍群聊 · {1} 人", "\(team.members.count)") }
+        if let peer = room.peer { return peer.isMutual ? L10n.ui("互相关注") : peer.hasDialogue ? L10n.ui("私聊") : L10n.ui("陌生人") }
+        return L10n.ui("地点群聊")
     }
 
     private func openDirect(_ target: ChatRoom) {
@@ -441,7 +441,7 @@ struct ConversationPage: View {
                 try await runtime.refreshThreads()
             } catch DestinationAPIError.http(409, _) {
                 try? await runtime.refreshThreads()
-                notice = "关注状态已更新，请确认后重试。"
+                notice = L10n.ui("关注状态已更新，请确认后重试。")
             } catch { notice = error.localizedDescription }
         }
     }
@@ -578,8 +578,8 @@ struct ChatTimelineView<Bottom: View>: View {
 
     private var earlierTitle: String? {
         guard runtime.hasEarlier else { return nil }
-        if runtime.offline && !runtime.hasLocalHistory { return "更早的消息需要联网加载" }
-        return loading ? "加载中…" : "加载更早消息"
+        if runtime.offline && !runtime.hasLocalHistory { return L10n.ui("更早的消息需要联网加载") }
+        return loading ? L10n.ui("加载中…") : L10n.ui("加载更早消息")
     }
 
     private func cell(_ message: ChatMessage?, previous: ChatMessage?) -> any UIContentConfiguration {
@@ -589,9 +589,9 @@ struct ChatTimelineView<Bottom: View>: View {
                     timelineRow(message, previous: previous)
                         .id(message.liveKey)
                 } else if runtime.offline && !runtime.hasLocalHistory {
-                    Text("更早的消息需要联网加载").font(.footnote).foregroundStyle(.secondary)
+                    Text(L10n.ui("更早的消息需要联网加载")).font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    Button(earlierTitle ?? "加载更早消息") { earlier() }
+                    Button(earlierTitle ?? L10n.ui("加载更早消息")) { earlier() }
                         .font(.footnote).disabled(loading).buttonStyle(.plain).foregroundStyle(.blue)
                 }
             }
@@ -659,7 +659,7 @@ struct ChatTimelineView<Bottom: View>: View {
                 switch position {
                 case .timeline(let message): session.focusMessage = message
                 case .archive: context(link.anchor)
-                case .missing: notice = runtime.offline ? "联网后可定位消息" : "暂时无法定位这条消息"
+                case .missing: notice = runtime.offline ? L10n.ui("联网后可定位消息") : L10n.ui("暂时无法定位这条消息")
                 }
             }
             .task(id: visible ? session.focusMessage?.id : nil) {
@@ -701,7 +701,7 @@ struct ChatTimelineView<Bottom: View>: View {
             if message.id == firstUnread {
                 HStack {
                     Rectangle().frame(height: 0.5)
-                    Text("以下是新消息").font(.caption).fixedSize()
+                    Text(L10n.ui("以下是新消息")).font(.caption).fixedSize()
                     Rectangle().frame(height: 0.5)
                 }.foregroundStyle(.blue).padding(.vertical, 10)
             }
@@ -721,8 +721,8 @@ struct ChatTimelineView<Bottom: View>: View {
             return nil
         }
         let prefix: String
-        if calendar.isDateInToday(date) { prefix = "今天" }
-        else if calendar.isDateInYesterday(date) { prefix = "昨天" }
+        if calendar.isDateInToday(date) { prefix = L10n.ui("今天") }
+        else if calendar.isDateInYesterday(date) { prefix = L10n.ui("昨天") }
         else { prefix = date.formatted(date: .abbreviated, time: .omitted) }
         return prefix + String(format: " %02d:%02d", calendar.component(.hour, from: date),
                                calendar.component(.minute, from: date))
@@ -792,18 +792,18 @@ struct ChatRoomDetails: View {
                 if let place = destination ?? initial, isPlace {
                     NavigationLink {
                         HikingDestinationDetailView(api: runtime.destinationAPI, initial: place, selectRoute: selectRoute)
-                    } label: { Label("地点主页", systemImage: "house") }
+                    } label: { Label(L10n.ui("地点主页"), systemImage: "house") }
                 }
                 if !isPlace && active {
-                    Button("队伍群聊", systemImage: "bubble.left.and.bubble.right") { dismiss() }
+                    Button(L10n.ui("队伍群聊"), systemImage: "bubble.left.and.bubble.right") { dismiss() }
                 }
                 if active {
-                    Button(isPlace ? "现场地图" : "队伍地图", systemImage: "map") { showMap(); dismiss() }
+                    Button(isPlace ? L10n.ui("现场地图") : L10n.ui("队伍地图"), systemImage: "map") { showMap(); dismiss() }
                 }
-                Button("查找聊天记录", systemImage: "magnifyingglass") { history = true }
+                Button(L10n.ui("查找聊天记录"), systemImage: "magnifyingglass") { history = true }
             }.foregroundStyle(.primary)
             if let failure {
-                Button(failure + " · 重新加载") { Task { await load() } }
+                Button(failure + L10n.ui(" · 重新加载")) { Task { await load() } }
             }
             if active, let info = room.team {
                 teamSection(info)
@@ -815,7 +815,7 @@ struct ChatRoomDetails: View {
                     }.map(\.author)
                     if !members.isEmpty {
                         VStack(alignment: .leading) {
-                            Text("现场徒友 \(members.count)").font(.headline)
+                            Text(L10n.ui("现场徒友 {1}", "\(members.count)")).font(.headline)
                             portraits(members)
                         }
                     }
@@ -823,15 +823,15 @@ struct ChatRoomDetails: View {
             }
             if let thread, active {
                 Section {
-                    NavigationLink("会话存储空间") { ChatStoragePanel(room: room.id) }
-                    Toggle("置顶聊天", isOn: Binding(get: { thread.pinned }, set: { update(.init(pinned: $0)) }))
+                    NavigationLink(L10n.ui("会话存储空间")) { ChatStoragePanel(room: room.id) }
+                    Toggle(L10n.ui("置顶聊天"), isOn: Binding(get: { thread.pinned }, set: { update(.init(pinned: $0)) }))
                     NavigationLink { NoticeRoomPolicy(room:room) } label: {
-                        LabeledContent("会话提醒",value:thread.muted ? "已限制" : "正常")
+                        LabeledContent(L10n.ui("会话提醒"),value:thread.muted ? L10n.ui("已限制") : L10n.ui("正常"))
                     }
                 }.disabled(busy)
             }
         }
-        .navigationTitle(isPlace ? "地点群详情" : "队伍详情")
+        .navigationTitle(isPlace ? L10n.ui("地点群详情") : L10n.ui("队伍详情"))
         .navigationBarTitleDisplayMode(.inline)
         .tint(HikingDiscoveryStyle.forest)
         .task { await load() }
@@ -874,7 +874,7 @@ struct ChatRoomDetails: View {
                     Spacer()
                     if active {
                         let followed = thread?.followed == true
-                        Button(followed ? "已关注" : "＋ 关注地点", action: { update(.init(followed: !followed)) })
+                        Button(followed ? L10n.ui("已关注") : L10n.ui("＋ 关注地点"), action: { update(.init(followed: !followed)) })
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(busy)
                     }
                 }.padding()
@@ -884,9 +884,9 @@ struct ChatRoomDetails: View {
                 cover.frame(width: 104, height: 104).clipShape(Circle())
                 Text(room.title).font(.title2.bold())
                 if active, let details = team.team {
-                    Text("\(details.members.count)/\(details.maxPeople) 人").foregroundStyle(.secondary)
+                    Text(L10n.ui("{1}/{2} 人", "\(details.members.count)", "\(details.maxPeople)")).foregroundStyle(.secondary)
                 }
-                if !active { Text(room.teamEnded == true ? "队伍已结束，仅可查看聊天记录" : "当前会话只读").foregroundStyle(.secondary) }
+                if !active { Text(room.teamEnded == true ? L10n.ui("队伍已结束，仅可查看聊天记录") : L10n.ui("当前会话只读")).foregroundStyle(.secondary) }
             }.frame(maxWidth: .infinity).padding()
         }
     }
@@ -906,27 +906,27 @@ struct ChatRoomDetails: View {
                 if let title = value.routeTitle, value.routeVersionId != nil {
                     Button(title, systemImage: "point.topleft.down.to.point.bottomright.curvepath") { panel = .route }
                 }
-                if let day = value.day { LabeledContent("出发日期", value: day) }
-                if let time = value.departure { LabeledContent("出发时间", value: String(time.prefix(5))) }
-                if let meeting = value.meeting, !meeting.isEmpty { LabeledContent("集合点", value: meeting) }
+                if let day = value.day { LabeledContent(L10n.ui("出发日期"), value: day) }
+                if let time = value.departure { LabeledContent(L10n.ui("出发时间"), value: String(time.prefix(5))) }
+                if let meeting = value.meeting, !meeting.isEmpty { LabeledContent(L10n.ui("集合点"), value: meeting) }
             }
         }
         if !info.members.isEmpty {
             Section {
                 NavigationLink {
                     ChatMemberDirectory(room: room, members: info.members, details: team.team, selectRoute: selectRoute)
-                } label: { Text("队伍成员 · \(info.members.count)") }
+                } label: { Text(L10n.ui("队伍成员 · {1}", "\(info.members.count)")) }
                 portraits(info.members)
             }
         }
         if let value = team.team {
             Section {
                 if value.isLeader {
-                    Button("邀请队友", systemImage: "person.badge.plus") { panel = .invite }
+                    Button(L10n.ui("邀请队友"), systemImage: "person.badge.plus") { panel = .invite }
                 }
-                Button(value.isLeader ? "队伍管理" : "队伍设置与退出", systemImage: "gearshape") { panel = .details }
+                Button(value.isLeader ? L10n.ui("队伍管理") : L10n.ui("队伍设置与退出"), systemImage: "gearshape") { panel = .details }
             } footer: {
-                Text("在记录页进入本队可开启队内位置共享，仅队员可见。")
+                Text(L10n.ui("在记录页进入本队可开启队内位置共享，仅队员可见。"))
             }
         }
     }
@@ -992,7 +992,7 @@ struct ChatRoomDetails: View {
             } catch DestinationAPIError.http(409, _) {
                 threadUpdate = nil
                 try? await runtime.refreshThreads()
-                notice = "会话设置已更新，请确认后重试。"
+                notice = L10n.ui("会话设置已更新，请确认后重试。")
             } catch { notice = error.localizedDescription }
         }
     }
@@ -1013,13 +1013,13 @@ private struct ChatMemberDirectory: View {
                     ChatPortrait(name: member.name, url: member.avatarUrl, size: 46)
                     Text(member.name)
                     if let info = details?.members.first(where: { $0.id == member.id }), info.role == "leader" {
-                        Text("队长").font(.caption).foregroundStyle(.green).padding(5).background(.green.opacity(0.12), in: Capsule())
+                        Text(L10n.ui("队长")).font(.caption).foregroundStyle(.green).padding(5).background(.green.opacity(0.12), in: Capsule())
                     }
-                    if details?.myId == member.id { Text("我").font(.caption).foregroundStyle(.secondary) }
+                    if details?.myId == member.id { Text(L10n.ui("我")).font(.caption).foregroundStyle(.secondary) }
                 }
             }
         }
-        .navigationTitle("队伍成员")
-        .searchable(text: $query, prompt: "搜索成员")
+        .navigationTitle(L10n.ui("队伍成员"))
+        .searchable(text: $query, prompt: L10n.ui("搜索成员"))
     }
 }

@@ -3,25 +3,25 @@ import MapKit
 
 extension ChatMessage {
     var shortText: String {
-        if kind == "withdrawn" || kind == "revoked" { return "消息已撤回" }
+        if kind == "withdrawn" || kind == "revoked" { return L10n.ui("消息已撤回") }
         if let body, !body.isEmpty { return body }
         if let sticker { return sticker.alt }
-        if let pin { return "[位置] " + pin.label }
-        if kind == "album" { return "[图片] \(attachments?.count ?? 0) 张" }
+        if let pin { return L10n.ui("[位置] ") + pin.label }
+        if kind == "album" { return L10n.ui("[图片] {1} 张", "\(attachments?.count ?? 0)") }
         if let card { return card.title }
-        if let resource { return resource.title ?? "分享的内容" }
-        if kind == "image" || kind == "image_text" { return "[图片]" }
-        if kind == "team_pin" { return "位置已不可见" }
-        return "此消息暂不可显示"
+        if let resource { return resource.title ?? L10n.ui("分享的内容") }
+        if kind == "image" || kind == "image_text" { return L10n.ui("[图片]") }
+        if kind == "team_pin" { return L10n.ui("位置已不可见") }
+        return L10n.ui("此消息暂不可显示")
     }
 
     var hasKnownIdentity: Bool { identity == "onsite" || identity == "offsite" }
 
     var statusLabel: String {
         switch identity {
-        case "onsite": "现场"
-        case "offsite": "场外"
-        default: "位置未知"
+        case "onsite": L10n.ui("现场")
+        case "offsite": L10n.ui("场外")
+        default: L10n.ui("位置未知")
         }
     }
 }
@@ -88,7 +88,7 @@ struct ChatBubble: View {
 
     @ViewBuilder var body: some View {
         if ["revoked", "withdrawn"].contains(message.kind) {
-            Text(message.mine ? "你撤回了一条消息" : "消息已撤回")
+            Text(message.mine ? L10n.ui("你撤回了一条消息") : L10n.ui("消息已撤回"))
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
         } else {
@@ -111,10 +111,10 @@ struct ChatBubble: View {
                 ChatPortrait(name: author.name, url: author.avatarUrl, size: 36, live: true)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("查看个人主页")
+            .accessibilityHint(L10n.ui("查看个人主页"))
             .contextMenu { mentionButton(author) }
         } else {
-            ChatPortrait(name: message.mine ? "我" : "徒步者", url: message.author?.avatarUrl, size: 36, live: true)
+            ChatPortrait(name: message.mine ? L10n.ui("我") : L10n.ui("徒步者"), url: message.author?.avatarUrl, size: 36, live: true)
         }
     }
 
@@ -140,7 +140,7 @@ struct ChatBubble: View {
                     .contentShape(Rectangle().inset(by: -5))
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("查看个人主页")
+                .accessibilityHint(L10n.ui("查看个人主页"))
             }
             content
                 .font(.system(size: textSize))
@@ -150,7 +150,7 @@ struct ChatBubble: View {
                 .background(fill, in: shape)
                 .contentShape(shape)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel(message.mine ? "我" : message.author?.name ?? "徒友")
+                .accessibilityLabel(message.mine ? L10n.ui("我") : message.author?.name ?? L10n.ui("徒友"))
                 .accessibilityValue(ChatDate.display(message.publishedAt))
                 .contextMenu { actions }
                 .offset(x: -offset)
@@ -178,9 +178,9 @@ struct ChatBubble: View {
                             .font(.caption).padding(5)
                             .background(.teal.opacity(item.mine ? 0.20 : 0.05), in: .capsule)
                             .accessibilityAddTraits(item.mine ? .isSelected : [])
-                            .accessibilityHint("查看回应成员")
+                            .accessibilityHint(L10n.ui("查看回应成员"))
                             .contextMenu {
-                                if canReact { Button(item.mine ? "取消回应" : "添加回应") { react(item.key) } }
+                                if canReact { Button(item.mine ? L10n.ui("取消回应") : L10n.ui("添加回应")) { react(item.key) } }
                             }
                     }
                 }
@@ -191,11 +191,11 @@ struct ChatBubble: View {
                     Text(ChatDate.display(message.submittedAt))
                     switch state {
                     case "failed":
-                        Button("发送失败，重试") { run { try await runtime.retry(message) } }.tint(.red)
-                    case "pending": Text("发送中")
-                    case "rejected": Text("图片发送失败")
-                    case "cancel_requested": Text("取消中")
-                    case "sending": Text("发送中")
+                        Button(L10n.ui("发送失败，重试")) { run { try await runtime.retry(message) } }.tint(.red)
+                    case "pending": Text(L10n.ui("发送中"))
+                    case "rejected": Text(L10n.ui("图片发送失败"))
+                    case "cancel_requested": Text(L10n.ui("取消中"))
+                    case "sending": Text(L10n.ui("发送中"))
                     default: EmptyView()
                     }
                 }.font(.caption2).foregroundStyle(.secondary)
@@ -209,7 +209,7 @@ struct ChatBubble: View {
                 Button { context(quote.id) } label: {
                     HStack {
                         Capsule().frame(width: 3)
-                        Text(quote.available ? (quote.excerpt ?? "查看原消息") : "原消息不可用").lineLimit(2)
+                        Text(quote.available ? (quote.excerpt ?? L10n.ui("查看原消息")) : L10n.ui("原消息不可用")).lineLimit(2)
                     }.fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(message.mine ? Color.white : Color.blue)
                 }.font(.caption).disabled(!quote.available)
@@ -239,34 +239,34 @@ struct ChatBubble: View {
                     Button {
                         guard runtime.messages.contains(where: { $0.id == message.id && $0.pin == pin }) else { return }
                         UIPasteboard.general.setItems([["public.utf8-plain-text":pin.label]], options: [.localOnly:true, .expirationDate:Date().addingTimeInterval(120)])
-                        notice = "已复制位置名称"
+                        notice = L10n.ui("已复制位置名称")
                     } label: { Label(pin.label, systemImage: "mappin.circle") }.buttonStyle(.plain)
-                    Text("静态位置 · " + ChatDate.display(pin.sampledAt)).font(.caption)
+                    Text(L10n.ui("静态位置 · ") + ChatDate.display(pin.sampledAt)).font(.caption)
                 }
             } else if let card = message.card {
                 Button { tool = ChatTool(card.name, card: card) } label: {
                     Label(card.title, systemImage: card.kind == "rally" ? "flag" : card.kind == "notice" ? "megaphone" : "checklist")
                 }.buttonStyle(.plain)
             } else if message.resource?.unavailable == true {
-                Label("内容已不可用", systemImage: "lock")
+                Label(L10n.ui("内容已不可用"), systemImage: "lock")
             } else if let resource = message.resource {
                 Button { tool = ChatTool("查看分享", resource: resource) } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(resource.title ?? "查看详情", systemImage: resource.type == "plan" ? "calendar" : "map")
+                        Label(resource.title ?? L10n.ui("查看详情"), systemImage: resource.type == "plan" ? "calendar" : "map")
                             .font(.headline)
                         if let distance = resource.distanceM {
                             HStack {
-                                Text(String(format: "%.1f 公里", distance / 1000))
-                                if let ascent = resource.ascentM { Text("爬升 \(Int(ascent)) 米") }
+                                Text(String(format: L10n.ui("%.1f 公里"), distance / 1000))
+                                if let ascent = resource.ascentM { Text(L10n.ui("爬升 {1} 米", "\(Int(ascent))")) }
                             }.font(.subheadline)
                         }
                         if let starts = resource.startsAt {
                             Text(ChatDate.display(starts)).font(.subheadline)
                         }
                         if let remaining = resource.seatsRemaining {
-                            Text(remaining == 0 ? "已满员" : "剩余 \(remaining) 个名额").font(.caption.bold())
+                            Text(remaining == 0 ? L10n.ui("已满员") : L10n.ui("剩余 {1} 个名额", "\(remaining)")).font(.caption.bold())
                         }
-                        Label("查看详情", systemImage: "chevron.right").font(.caption)
+                        Label(L10n.ui("查看详情"), systemImage: "chevron.right").font(.caption)
                     }
                 }.buttonStyle(.plain)
             } else if message.body != nil || (message.media == nil && runtime.imagePreview(for: message) == nil) {
@@ -284,58 +284,58 @@ struct ChatBubble: View {
 
     @ViewBuilder private func mentionButton(_ author: ChatAuthor) -> some View {
         if room.type != "direct" && room.chatAllowsSend {
-            Button("提到这位成员",systemImage:"at") { runtime.mentionTarget = author }
+            Button(L10n.ui("提到这位成员"),systemImage:"at") { runtime.mentionTarget = author }
         }
     }
     @ViewBuilder private var actions: some View {
         Text(ChatDate.display(message.publishedAt))
         if !message.mine, let author = message.author {
-            Button("查看个人主页", systemImage: "person") { inspect(author) }
+            Button(L10n.ui("查看个人主页"), systemImage: "person") { inspect(author) }
             mentionButton(author)
         }
         if let body = message.body {
-            Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
+            Button(L10n.ui("复制"), systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
         }
         if state != nil {
             if state == "failed", message.kind == "text", let body = message.body,
                runtime.draft(for: room.id).isEmpty {
-                Button("复制到草稿", systemImage: "square.and.pencil") {
+                Button(L10n.ui("复制到草稿"), systemImage: "square.and.pencil") {
                     guard runtime.draft(for: room.id).isEmpty else { return }
                     runtime.saveDraft(body, for: room.id)
                 }
             }
             if state == "preparing", let id = message.clientMessageId, let cancel = runtime.cancelPreparation[id] {
-                Button("取消发送", role: .destructive) { cancel() }
+                Button(L10n.ui("取消发送"), role: .destructive) { cancel() }
             }
             if state != "cancel_requested", let id = message.clientMessageId, runtime.pending[id] != nil {
-                Button("取消发送", role: .destructive) { run { try await runtime.cancel(message) } }
+                Button(L10n.ui("取消发送"), role: .destructive) { run { try await runtime.cancel(message) } }
             }
         } else {
             if room.chatAllowsSend {
-                Button("回复", systemImage: "arrowshape.turn.up.left") { reply(message) }
+                Button(L10n.ui("回复"), systemImage: "arrowshape.turn.up.left") { reply(message) }
             }
-            Button("收藏", systemImage: "star") { run { try await runtime.saveMessages([message], room: room) } }
-            Button("多选", systemImage: "checkmark.circle") { tool = ChatTool("多选", message: message) }
-            Button("转发", systemImage: "arrowshape.turn.up.right") { tool = ChatTool("转发", message: message) }
-            Button("仅对我隐藏", systemImage: "eye.slash", role: .destructive) { tool = ChatTool("隐藏", message: message) }
+            Button(L10n.ui("收藏"), systemImage: "star") { run { try await runtime.saveMessages([message], room: room) } }
+            Button(L10n.ui("多选"), systemImage: "checkmark.circle") { tool = ChatTool("多选", message: message) }
+            Button(L10n.ui("转发"), systemImage: "arrowshape.turn.up.right") { tool = ChatTool("转发", message: message) }
+            Button(L10n.ui("仅对我隐藏"), systemImage: "eye.slash", role: .destructive) { tool = ChatTool("隐藏", message: message) }
             if canReact {
-                Button("查看回应", systemImage: "person.2") { tool = ChatTool("查看回应", message: message) }
-                Menu("表态", systemImage: "face.smiling") {
+                Button(L10n.ui("查看回应"), systemImage: "person.2") { tool = ChatTool("查看回应", message: message) }
+                Menu(L10n.ui("表态"), systemImage: "face.smiling") {
                     ForEach(["like", "heart", "thanks", "laugh", "check"], id: \.self) { key in
-                        Button((message.reactions?.contains { $0.key == key && $0.mine } == true ? "取消 " : "")
+                        Button((message.reactions?.contains { $0.key == key && $0.mine } == true ? L10n.ui("取消 ") : "")
                                + (reactions[key] ?? key)) { react(key) }
                     }
                 }
             }
             if message.mine {
                 if message.location != nil || message.pin != nil || (message.identity != nil && message.identity != "unknown") {
-                    Button("移除位置", role: .destructive) {
+                    Button(L10n.ui("移除位置"), role: .destructive) {
                         run { let _: ChatAck = try await runtime.api.delete(path + "location/") }
                     }
                 }
-                if message.outing != true { Button("撤回", role: .destructive) { run { try await runtime.revoke(message) } } }
+                if message.outing != true { Button(L10n.ui("撤回"), role: .destructive) { run { try await runtime.revoke(message) } } }
             } else {
-                Button("举报", role: .destructive) { report(message) }
+                Button(L10n.ui("举报"), role: .destructive) { report(message) }
             }
         }
     }
@@ -366,7 +366,7 @@ private struct ChatDeliveryIndicator: View {
     @State private var visible = false
     var body: some View {
         ProgressView().controlSize(.small)
-            .accessibilityLabel("发送中")
+            .accessibilityLabel(L10n.ui("发送中"))
             .opacity(visible ? 1 : 0)
             .allowsHitTesting(false)
             .task {

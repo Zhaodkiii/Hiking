@@ -28,7 +28,7 @@ struct HikingHomeRoutePreview: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("关闭线路预览")
+        .accessibilityLabel(L10n.ui("关闭线路预览"))
         .accessibilityIdentifier("home.routePreview.close")
     }
 
@@ -116,7 +116,7 @@ struct HikingHomeRoutePreview: View {
                 Spacer(minLength: 0)
                 Button { open(route) } label: {
                     HStack(spacing: 4) {
-                        Text("查看详情")
+                        Text(L10n.ui("查看详情"))
                         Image(systemName: "chevron.right").imageScale(.small)
                     }
                     .font(.caption.bold())

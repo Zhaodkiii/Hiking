@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hiking · 桌面图标预览</title>
+<style>
+*{box-sizing:border-box}body{background:#ebefed;color:#1a3029;font:16px/1.6 system-ui;margin:5vh auto;padding:0 16px;max-width:880px}h1{font-size:26px;margin-bottom:0}p{font-size:14px}section{margin:14px 0;padding:24px;background:white;border-radius:24px}section+section{background:#161e25;color:white}article{display:flex;flex-wrap:wrap;justify-content:space-around;align-items:center;gap:18px}figure{display:grid;place-items:center;gap:12px;margin:0;font-size:13px;font-variant-numeric:tabular-nums}img{border-radius:22.5%;display:block}label{display:inline-flex;align-items:center;gap:6px;margin-right:16px}input{accent-color:#147760}body:has(#mono:checked) img{filter:grayscale(1)}body:has(#raw:checked) img{border-radius:0}
+</style>
+<h1>Hiking · 图标缩小测试</h1><p>先看 60 和 29 两档。能看清小熊猫的表情吗？能认出它在徒步吗？</p>
+<label><input type="checkbox" id="mono">灰度检查</label><label><input type="checkbox" id="raw">显示原始直角</label>
+<section>浅色背景<article></article></section><section>深色背景<article></article></section>
+<p>数字为 CSS 像素。页面用同一张原图模拟不同显示尺寸，圆角与灰度仅供对照，未模拟 iOS 系统材质。</p>
+<script>for(const row of document.querySelectorAll('article'))for(const size of [180,60,40,29,20])row.insertAdjacentHTML('beforeend','<figure><img src="Hiking-RedPanda-Square.png" alt="徒步小熊猫" width="'+size+'" height="'+size+'"><figcaption>'+size+' px</figcaption></figure>')</script></html>

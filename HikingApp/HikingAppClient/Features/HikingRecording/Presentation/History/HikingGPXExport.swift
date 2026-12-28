@@ -134,36 +134,36 @@ struct HikingGPXExport: View {
 
     var body: some View {
         Form {
-            Section("导出范围") {
+            Section(L10n.ui("导出范围")) {
                 if optimized != nil {
-                    Toggle("优化轨迹副本", isOn: $useOptimized)
+                    Toggle(L10n.ui("优化轨迹副本"), isOn: $useOptimized)
                         .onChange(of: useOptimized) { part = -1 }
-                    Text("过滤疑似静止漂移和跳点，在定位中断处断开。保留原始活动。")
+                    Text(L10n.ui("过滤疑似静止漂移和跳点，在定位中断处断开。保留原始活动。"))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if parts > 1 {
-                    Picker("导出范围", selection: $part) {
-                        Text("完整轨迹").tag(-1)
+                    Picker(L10n.ui("导出范围"), selection: $part) {
+                        Text(L10n.ui("完整轨迹")).tag(-1)
                         ForEach(0..<parts, id: \.self) { i in
-                            Text("第 \(range(for: i).lowerBound + 1) – \(range(for: i).upperBound) 点").tag(i)
+                            Text(L10n.ui("第 {1} – {2} 点", "\(range(for: i).lowerBound + 1)", "\(range(for: i).upperBound)")).tag(i)
                         }
                     }
-                    Text("公开发布支持 50 万个轨迹点，地图自动简化。可单独导出分段副本，航点需自行选择。")
+                    Text(L10n.ui("公开发布支持 50 万个轨迹点，地图自动简化。可单独导出分段副本，航点需自行选择。"))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                LabeledContent("导出轨迹段", value: "\(output.tracks.count)")
-                LabeledContent("导出定位点", value: "\(part < 0 ? count : range(for: part).count)")
-                Text("文件包含原始 WGS84 位置和可用的时间、海拔、速度和定位精度。仅所选航点的坐标、名称和说明会写入文件。")
+                LabeledContent(L10n.ui("导出轨迹段"), value: "\(output.tracks.count)")
+                LabeledContent(L10n.ui("导出定位点"), value: "\(part < 0 ? count : range(for: part).count)")
+                Text(L10n.ui("文件包含原始 WGS84 位置和可用的时间、海拔、速度和定位精度。仅所选航点的坐标、名称和说明会写入文件。"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if !document.markers.isEmpty {
-                Section("附带航点 · 已选 \(selected.count)") {
-                    Button(selected.count == document.markers.count ? "全不选" : "全选") {
+                Section(L10n.ui("附带航点 · 已选 {1}", "\(selected.count)")) {
+                    Button(selected.count == document.markers.count ? L10n.ui("全不选") : L10n.ui("全选")) {
                         selected = selected.count == document.markers.count ? [] : Set(document.markers.indices)
                     }
                     ForEach(document.markers.indices, id: \.self) { index in
                         let title = document.markers[index].name
-                        Toggle(title.isEmpty ? "航点 \(index + 1)" : title, isOn: Binding(
+                        Toggle(title.isEmpty ? L10n.ui("航点 {1}", "\(index + 1)") : title, isOn: Binding(
                             get: { selected.contains(index) },
                             set: { if $0 { selected.insert(index) } else { selected.remove(index) } }
                         ))
@@ -171,10 +171,10 @@ struct HikingGPXExport: View {
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
-            Button("保存到文件或分享", systemImage: "square.and.arrow.up") { exporting = true }
+            Button(L10n.ui("保存到文件或分享"), systemImage: "square.and.arrow.up") { exporting = true }
                 .disabled(exporting || (document.tracks.isEmpty && selected.isEmpty))
         }
-        .navigationTitle("导出 GPX")
+        .navigationTitle(L10n.ui("导出 GPX"))
         .task(id: exporting) {
             guard exporting else { return }
             defer { exporting = false }
@@ -217,7 +217,7 @@ struct HikingActivityGPXExport: View {
         Group {
             if let error { ContentUnavailableView(error, systemImage: "exclamationmark.triangle") }
             else if let document { HikingGPXExport(name: "\(record.activity)-\(record.startedAt.ISO8601Format())", document: document, optimized: optimized) }
-            else { ProgressView("读取活动…") }
+            else { ProgressView(L10n.ui("读取活动…")) }
         }
         .task(id: record.id) {
             do {

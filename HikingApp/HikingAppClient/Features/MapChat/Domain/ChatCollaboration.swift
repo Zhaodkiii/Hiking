@@ -53,7 +53,7 @@ nonisolated struct ChatTeamCard: Codable, Hashable, Sendable, Identifiable {
     var myState: Personal?
     var id: String { cardId }
     var name: String { kind == "rally" ? "集合点" : kind == "checklist" ? "装备清单" : "重要通知" }
-    var title: String { summary ?? payload?.title ?? payload?.pin?.label ?? name }
+    var title: String { summary ?? payload?.title ?? payload?.pin?.label ?? L10n.ui(name) }
 }
 
 nonisolated struct ChatScheduled: Codable, Hashable, Sendable, Identifiable {

@@ -56,7 +56,7 @@ struct HikingPlanInviteView: View {
 
     var body: some View {
         List {
-            if loading { ProgressView("读取同行邀请…") }
+            if loading { ProgressView(L10n.ui("读取同行邀请…")) }
             if let preview {
                 Section {
                     Text(preview.title).font(.title3.bold())
@@ -68,16 +68,16 @@ struct HikingPlanInviteView: View {
                     }
                     if !preview.publicMeetArea.isEmpty { Label(preview.publicMeetArea, systemImage: "mappin") }
                 } footer: {
-                    Text("获得发起人批准后，可在行前卡查看准确集合点。")
+                    Text(L10n.ui("获得发起人批准后，可在行前卡查看准确集合点。"))
                 }
                 if actions.api?.accountID == nil {
-                    Button("登录查看计划", systemImage: "person.crop.circle", action: actions.signIn)
+                    Button(L10n.ui("登录查看计划"), systemImage: "person.crop.circle", action: actions.signIn)
                 } else if let planID, let api = actions.api {
-                    NavigationLink("打开同行计划") {
+                    NavigationLink(L10n.ui("打开同行计划")) {
                         HikingPlanDetailView(api: api, planID: planID, onStart: actions.start, onSignIn: actions.signIn)
                     }
                 } else {
-                    Button("接受邀请并查看计划", systemImage: "person.2") {
+                    Button(L10n.ui("接受邀请并查看计划"), systemImage: "person.2") {
                         Task { await redeem() }
                     }
                     .disabled(redeeming)
@@ -85,10 +85,10 @@ struct HikingPlanInviteView: View {
             }
             if let error {
                 Text(error).foregroundStyle(.secondary)
-                if preview == nil { Button("重新加载") { Task { await load() } } }
+                if preview == nil { Button(L10n.ui("重新加载")) { Task { await load() } } }
             }
         }
-        .navigationTitle("同行邀请")
+        .navigationTitle(L10n.ui("同行邀请"))
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: token) { await load() }
         .onChange(of: actions.api?.accountID) { _, _ in planID = nil }
@@ -102,7 +102,7 @@ struct HikingPlanInviteView: View {
         do {
             preview = try await api.send("invites/preview/", method: "POST", body: Request(token: token))
         } catch DestinationAPIError.http(410, _) {
-            error = "邀请已过期或撤销，请向发起人索取新链接。"
+            error = L10n.ui("邀请已过期或撤销，请向发起人索取新链接。")
         } catch {
             guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
@@ -121,7 +121,7 @@ struct HikingPlanInviteView: View {
             planID = receipt.planId
         } catch DestinationAPIError.http(410, _) {
             preview = nil
-            error = "邀请已过期或撤销，请向发起人索取新链接。"
+            error = L10n.ui("邀请已过期或撤销，请向发起人索取新链接。")
         } catch {
             guard !Task.isCancelled else { return }
             self.error = error.localizedDescription

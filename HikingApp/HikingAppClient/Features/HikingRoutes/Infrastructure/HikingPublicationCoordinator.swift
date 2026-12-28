@@ -185,14 +185,14 @@ final class HikingPublicationCoordinator: ObservableObject {
                  session: HikingRecordingSession, activity: UUID? = nil) async {
         guard let account = api.accountID, cloud.publicationOwner == account else { return }
         do { try bind(account) }
-        catch { storageError = "无法读取本机发布队列。"; return }
+        catch { storageError = L10n.ui("无法读取本机发布队列。"); return }
         wake(api: api, cloud: cloud, session: session)
     }
 
     func wake(api: DestinationAPI, cloud: HikingActivityCloudSync, session: HikingRecordingSession) {
         guard let account = api.accountID, cloud.accountID == account else { return }
         do { try bind(account) }
-        catch { storageError = "无法读取本机发布队列，请检查存储空间。"; return }
+        catch { storageError = L10n.ui("无法读取本机发布队列，请检查存储空间。"); return }
         guard worker == nil, hasWork else { return }
         let run = generation
         worker = Task { [weak self] in
@@ -209,7 +209,7 @@ final class HikingPublicationCoordinator: ObservableObject {
     func resumeAfterTransfer(api: DestinationAPI, cloud: HikingActivityCloudSync, session: HikingRecordingSession) async {
         guard let account = api.accountID, cloud.accountID == account else { return }
         do { try bind(account) }
-        catch { storageError = "无法读取本机发布队列。"; return }
+        catch { storageError = L10n.ui("无法读取本机发布队列。"); return }
         for value in intents.values where value.phase == .waitingSync { due.removeValue(forKey: value.activityID) }
         await process(api: api, cloud: cloud, session: session, run: generation)
     }
@@ -238,24 +238,24 @@ final class HikingPublicationCoordinator: ObservableObject {
                 if case DestinationAPIError.http(let status, let code) = error,
                    [400, 403, 404, 409, 410, 422].contains(status), current.phase != .cancelling {
                     if code == "PUBLICATION_CANCELLED" {
-                        do { try remove(id) } catch { storageError = "无法更新发布状态。" }
+                        do { try remove(id) } catch { storageError = L10n.ui("无法更新发布状态。") }
                         continue
                     }
                     current.phase = .review
                     current.issue = code == "ROUTE_PHOTO_POSITION_REQUIRED" || code == "ROUTE_PHOTO_CONFIRMATION_MISMATCH"
-                        ? "照片没有位置信息，请核对起终点隐藏范围。"
-                        : "记录、地点或公开权限已变化，请重新预览。"
+                        ? L10n.ui("照片没有位置信息，请核对起终点隐藏范围。")
+                        : L10n.ui("记录、地点或公开权限已变化，请重新预览。")
                 } else if Self.requiresLocalRepair(error) {
                     current.phase = .review
-                    current.issue = "原始照片或轨迹不可用，请在本机恢复后重新预览。"
+                    current.issue = L10n.ui("原始照片或轨迹不可用，请在本机恢复后重新预览。")
                 } else if current.phase == .cancelling {
-                    current.issue = "取消待确认，线路可能已发布。"
+                    current.issue = L10n.ui("取消待确认，线路可能已发布。")
                 } else if case DestinationAPIError.signIn = error {
-                    current.issue = "请登录原账号继续。"
+                    current.issue = L10n.ui("请登录原账号继续。")
                 } else {
-                    current.issue = "暂时无法连接，已保存进度，将自动重试。"
+                    current.issue = L10n.ui("暂时无法连接，已保存进度，将自动重试。")
                 }
-                do { try persist(current) } catch { storageError = "无法保存发布进度。" }
+                do { try persist(current) } catch { storageError = L10n.ui("无法保存发布进度。") }
             }
         }
     }
@@ -292,25 +292,25 @@ final class HikingPublicationCoordinator: ObservableObject {
             }
             guard let record = session.records.first(where: { UUID(uuidString: $0.id) == id }),
                   let state = cloud.activityState(for: record), !state.deleted else {
-                try review("找不到原始记录，请确认活动是否仍在本机。")
+                try review(L10n.ui("找不到原始记录，请确认活动是否仍在本机。"))
                 return
             }
             guard !state.hasConflict, state.localRevision == revision else {
-                try review("记录已更新，请重新核对标记和照片。")
+                try review(L10n.ui("记录已更新，请重新核对标记和照片。"))
                 return
             }
             if state.isPending {
                 if state.exceedsCapacity {
-                    try review("轨迹超过可同步容量，请检查徒步记录。")
+                    try review(L10n.ui("轨迹超过可同步容量，请检查徒步记录。"))
                 } else if (value.issue == nil) != (state.failureDescription == nil) {
-                    value.issue = state.failureDescription == nil ? nil : "活动同步未完成，请检查照片与网络。"
+                    value.issue = state.failureDescription == nil ? nil : L10n.ui("活动同步未完成，请检查照片与网络。")
                     try persist(value)
                 }
                 return
             }
             guard state.ownerID == value.account, value.sourceRevision == state.serverRevision,
                   let store = session.store else {
-                try review("轨迹或活动版本已变化，请重新预览。")
+                try review(L10n.ui("轨迹或活动版本已变化，请重新预览。"))
                 return
             }
             var samples: [[HikingGPXPoint]] = []
@@ -327,7 +327,7 @@ final class HikingPublicationCoordinator: ObservableObject {
                 lines = try store.segments(for: record.id)
             }
             guard value.trackHash == HikingLocalPublication.digest(lines) else {
-                try review("轨迹或活动版本已变化，请重新预览。")
+                try review(L10n.ui("轨迹或活动版本已变化，请重新预览。"))
                 return
             }
             if value.phase == .waitingSync, let input = value.input, input.destinationId == nil {
@@ -341,7 +341,7 @@ final class HikingPublicationCoordinator: ObservableObject {
                     value.issue = nil
                 } else {
                     value.needsDestination = true
-                    try review("未找到明确匹配的地点，请选择所属地点后发布。")
+                    try review(L10n.ui("未找到明确匹配的地点，请选择所属地点后发布。"))
                     return
                 }
                 let files = HikingRoutePublicationFiles(accountID: value.account, activityID: id)
@@ -360,7 +360,7 @@ final class HikingPublicationCoordinator: ObservableObject {
             let local = try HikingLocalPublication(record: record, session: session, lines: lines, state: state)
             let preview = try local.preview(fields)
             guard value.scope == HikingPublicationScope(preview) else {
-                try review("公开范围已变化，请重新核对照片和标记。")
+                try review(L10n.ui("公开范围已变化，请重新核对照片和标记。"))
                 return
             }
             if value.phase == .waitingSync {
@@ -380,7 +380,7 @@ final class HikingPublicationCoordinator: ObservableObject {
             guard active() else { return }
             guard let latest = cloud.activityState(for: record), latest.localRevision == revision,
                   latest.serverRevision == state.serverRevision, !latest.deleted, !latest.hasConflict else {
-                try review("待发布记录已变化，请重新核对。")
+                try review(L10n.ui("待发布记录已变化，请重新核对。"))
                 return
             }
             value.hasAttemptedSubmission = true

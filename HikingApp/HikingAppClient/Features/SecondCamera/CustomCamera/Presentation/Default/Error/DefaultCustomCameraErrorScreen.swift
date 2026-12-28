@@ -74,8 +74,8 @@ private extension DefaultCustomCameraErrorScreen {
         default: ""
     }}
     var description: String { switch error {
-        case .microphonePermissionsNotGranted: Bundle.main.infoDictionary?["NSMicrophoneUsageDescription"] as? String ?? ""
-        case .cameraPermissionsNotGranted: Bundle.main.infoDictionary?["NSCameraUsageDescription"] as? String ?? ""
+        case .microphonePermissionsNotGranted: Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String ?? ""
+        case .cameraPermissionsNotGranted: Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String ?? ""
         default: ""
     }}
     var openSettingsButton: String { NSLocalizedString("Open Settings", comment: "") }

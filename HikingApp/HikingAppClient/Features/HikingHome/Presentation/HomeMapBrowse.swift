@@ -70,7 +70,7 @@ final class HomeMarkerView: MKAnnotationView {
         annotation = marker
         let groups = marker.cluster.groups
         let many = groups.count > 1
-        let label = many ? "\(groups.count) 处" : groups[0].label
+        let label = many ? L10n.ui("{1} 处", "\(groups.count)") : groups[0].label
         var config = UIButton.Configuration.filled()
         config.baseBackgroundColor = .systemBackground
         config.baseForegroundColor = .label

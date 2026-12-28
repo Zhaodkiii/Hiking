@@ -55,8 +55,8 @@ final class RecordingLiveSession {
     var hasUpdate: Bool { team.team?.route != nil && routeNotice }
     var locationLabel: String? {
         guard team.sharing else { return nil }
-        if sharing.request != nil { return "两处共享 · 停止队内共享" }
-        return activeTeam ? nil : "停止队内共享"
+        if sharing.request != nil { return L10n.ui("两处共享 · 停止队内共享") }
+        return activeTeam ? nil : L10n.ui("停止队内共享")
     }
 
     func present(_ sheet: RecordingSheet) {
@@ -104,11 +104,11 @@ final class RecordingLiveSession {
               team.team?.routeRevision == current.routeRevision, team.team?.routeVersionId == id,
               current.routeId == nil || current.routeId?.lowercased() == route.id.lowercased(),
               recording.selectPublishedReference(route) else {
-            throw TrackStoreError(message: "线路已变更或数据不完整，原跟线已保留。")
+            throw TrackStoreError(message: L10n.ui("线路已变更或数据不完整，原跟线已保留。"))
         }
         routeNotice = false
         do { try await team.act("adopt", routeVersionId: id) }
-        catch { notice = "已跟线，本次选择暂未同步到队伍。" }
+        catch { notice = L10n.ui("已跟线，本次选择暂未同步到队伍。") }
     }
 
     func focus(_ id: String) {
@@ -176,7 +176,7 @@ final class RecordingLiveSession {
 
     func select(_ channel: Channel, runtime: ChatRuntime) {
         guard !entering else { return }
-        guard runtime.destinationAPI.accountID != nil else { notice = "请先登录再加入互动。记录和跟线可继续使用。"; return }
+        guard runtime.destinationAPI.accountID != nil else { notice = L10n.ui("请先登录再加入互动。记录和跟线可继续使用。"); return }
         if hasUnsentPhoto { pendingChannel = channel; return }
         if case .team = channel, teamOnMap {
             present(.team(.details))

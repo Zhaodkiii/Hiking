@@ -57,11 +57,11 @@ struct HikingChatMap: View {
     }
 
     private var countLabel: String {
-        if !canShare { return "公开位置未开放" }
-        if !showPeople { return visiblePeople.isEmpty ? "已隐藏其他头像" : "仅显示我的位置" }
-        if loading && visiblePeople.isEmpty { return "正在加载公开位置…" }
-        if refreshFailed && visiblePeople.isEmpty { return "位置刷新失败，正在重试" }
-        return "\(visiblePeople.count) 人公开位置" + (refreshFailed ? " · 更新中" : "")
+        if !canShare { return L10n.ui("公开位置未开放") }
+        if !showPeople { return visiblePeople.isEmpty ? L10n.ui("已隐藏其他头像") : L10n.ui("仅显示我的位置") }
+        if loading && visiblePeople.isEmpty { return L10n.ui("正在加载公开位置…") }
+        if refreshFailed && visiblePeople.isEmpty { return L10n.ui("位置刷新失败，正在重试") }
+        return L10n.ui("{1} 人公开位置", "\(visiblePeople.count)") + (refreshFailed ? L10n.ui(" · 更新中") : "")
     }
 
     var body: some View {
@@ -96,16 +96,16 @@ struct HikingChatMap: View {
                     locate: { focus = $0; teamList = false },
                     profile: { pendingProfile = $0; teamList = false })
             }
-            .confirmationDialog("仅向当前队员共享精确位置", isPresented: $confirm, titleVisibility: .visible) {
-                Button("共享 15 分钟") { duration = 15 }
-                Button("共享 1 小时") { duration = 60 }
-                Button("共享 4 小时") { duration = 240 }
-                Button("取消", role: .cancel) {}
+            .confirmationDialog(L10n.ui("仅向当前队员共享精确位置"), isPresented: $confirm, titleVisibility: .visible) {
+                Button(L10n.ui("共享 15 分钟")) { duration = 15 }
+                Button(L10n.ui("共享 1 小时")) { duration = 60 }
+                Button(L10n.ui("共享 4 小时")) { duration = 240 }
+                Button(L10n.ui("取消"), role: .cancel) {}
             } message: {
-                Text("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。")
+                Text(L10n.ui("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。"))
             }
-            .alert("地图共享", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-                Button("知道了") { notice = nil }
+            .alert(L10n.ui("地图共享"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+                Button(L10n.ui("知道了")) { notice = nil }
             } message: { Text(notice ?? "") }
             .onChange(of: phase) { _, value in if value == .background { clear() } }
             .onChange(of: recordingHere) { _, active in
@@ -176,10 +176,10 @@ struct HikingChatMap: View {
     @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             VStack(spacing: 1) {
-                Text(team ? room.title + " · 队伍" : room.title).font(.headline)
+                Text(team ? room.title + L10n.ui(" · 队伍") : room.title).font(.headline)
                 if !team {
                     if destination?.quality == "approximate" {
-                        Text(destination?.sourceKind == "osm" ? "近似范围 · © OpenStreetMap" : "近似范围 · 未核验")
+                        Text(destination?.sourceKind == "osm" ? L10n.ui("近似范围 · © OpenStreetMap") : L10n.ui("近似范围 · 未核验"))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text(countLabel)
@@ -194,23 +194,23 @@ struct HikingChatMap: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 if room.capabilities.contains("team_live") || room.capabilities.contains("avatar") {
-                    Toggle(team ? "查看队员位置" : "显示现场头像", isOn: $showPeople)
+                    Toggle(team ? L10n.ui("查看队员位置") : L10n.ui("显示现场头像"), isOn: $showPeople)
                 }
                 if !team && recordingHere && room.capabilities.contains("presence") {
-                    Toggle("参与匿名人数统计（仅上传片区）", isOn: $anonymous)
+                    Toggle(L10n.ui("参与匿名人数统计（仅上传片区）"), isOn: $anonymous)
                 }
                 if !team, let range = distribution?.range {
-                    Text("匿名统计 · 近 2 分钟 " + range + " 人")
+                    Text(L10n.ui("匿名统计 · 近 2 分钟 ") + range + L10n.ui(" 人"))
                 }
 
                 if destination?.sourceKind == "osm",
                    let copyright = URL(string: "https://www.openstreetmap.org/copyright") {
-                    Link("边界数据 © OpenStreetMap contributors · ODbL", destination: copyright)
+                    Link(L10n.ui("边界数据 © OpenStreetMap contributors · ODbL"), destination: copyright)
                 }
                 Divider()
                 more
             } label: {
-                Label("位置共享与更多操作", systemImage: duration > 0 || sharing.request != nil || anonymous ? "location.fill" : "ellipsis")
+                Label(L10n.ui("位置共享与更多操作"), systemImage: duration > 0 || sharing.request != nil || anonymous ? "location.fill" : "ellipsis")
             }
         }
     }
@@ -224,7 +224,7 @@ struct HikingChatMap: View {
                 HStack {
                     Text(room.title).font(.headline).lineLimit(1)
                     Spacer()
-                    Text(showPeople ? "\(people.count) 人共享位置" : "\(room.team?.members.count ?? 0) 人同行")
+                    Text(showPeople ? L10n.ui("{1} 人共享位置", "\(people.count)") : L10n.ui("{1} 人同行", "\(room.team?.members.count ?? 0)"))
                         .font(.subheadline).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                 }.contentShape(Rectangle())
@@ -235,8 +235,8 @@ struct HikingChatMap: View {
                     if enabled { confirm = true }
                     else { duration = 0; sharing.stop() }
                 })) {
-                    Text("共享我的位置")
-                    if !recordingHere { Text("开始本队徒步记录后可开启").font(.caption) }
+                    Text(L10n.ui("共享我的位置"))
+                    if !recordingHere { Text(L10n.ui("开始本队徒步记录后可开启")).font(.caption) }
                 }
                 .disabled(!recordingHere && duration == 0 && sharing.request == nil)
                 .tint(.hikingPine)
@@ -254,13 +254,13 @@ struct HikingChatMap: View {
                     retry = UUID()
                     runtime.reconnectIfNeeded()
                 } label: {
-                    Label("现场更新延迟 · 重试", systemImage: "wifi.exclamationmark")
+                    Label(L10n.ui("现场更新延迟 · 重试"), systemImage: "wifi.exclamationmark")
                         .font(.caption.bold()).padding(10)
                 }.buttonStyle(.glass)
             }
             if duration > 0, let expires {
                 Button(role: .destructive) { duration = 0 } label: {
-                    HStack { Text("立即停止"); Text(expires, style: .timer).monospacedDigit() }
+                    HStack { Text(L10n.ui("立即停止")); Text(expires, style: .timer).monospacedDigit() }
                         .font(.caption.bold()).fixedSize().padding(9).background(.regularMaterial, in: Capsule())
                 }
             }
@@ -352,12 +352,12 @@ struct HikingChatMap: View {
             offset = time.timeIntervalSinceNow
             do {
                 people = try page.items.map { row in
-                    var parts = [row.stationary == true ? "已停留" : "队员"]
-                    if let progress = row.progress { parts.append("线路 \(Int(progress * 100))%") }
-                    if let heading = row.headingDeg { parts.append("朝向 \(Int(heading))°") }
+                    var parts = [row.stationary == true ? L10n.ui("已停留") : L10n.ui("队员")]
+                    if let progress = row.progress { parts.append(L10n.ui("线路 {1}%", "\(Int(progress * 100))")) }
+                    if let heading = row.headingDeg { parts.append(L10n.ui("朝向 {1}°", "\(Int(heading))")) }
                     if let fix = recording.location, abs(fix.timestamp.timeIntervalSinceNow) < 30 {
                         let distance = fix.distance(from: CLLocation(latitude: row.point.lat, longitude: row.point.lon))
-                        parts.append("距你 \(Int(distance)) 米")
+                        parts.append(L10n.ui("距你 {1} 米", "\(Int(distance))"))
                     }
                     return LivePerson(id: row.id, author: row.author, area: parts.joined(separator: " · "),
                         coordinate: .init(latitude: row.point.lat, longitude: row.point.lon),
@@ -484,20 +484,20 @@ private struct ChatTeamRoster: View {
                                 Text(point.area).font(.subheadline)
                                 Text(point.sampledAt, style: .relative).font(.caption)
                             } else {
-                                Text(showing ? "暂无可见位置" : "位置图层已隐藏").font(.subheadline)
+                                Text(showing ? L10n.ui("暂无可见位置") : L10n.ui("位置图层已隐藏")).font(.subheadline)
                             }
                         }
                         .foregroundStyle(.primary)
                     }
                     Spacer()
                     if let point {
-                        Button("看地图") { locate(point.id) }
+                        Button(L10n.ui("看地图")) { locate(point.id) }
                     }
                 }.buttonStyle(.borderless)
             }
-            .navigationTitle("队员 · \(members.count) 人")
+            .navigationTitle(L10n.ui("队员 · {1} 人", "\(members.count)"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("完成")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

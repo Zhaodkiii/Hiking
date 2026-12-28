@@ -239,7 +239,7 @@ extension CustomCameraManagerPhotoOutput: @preconcurrency AVCapturePhotoCaptureD
         }
         guard let parent, parent.photoOutput === self, parent.attributes.sessionState != .idle else { return }
         guard var media = CustomCameraMedia(data: preview) else {
-            parent.tools.message = error?.localizedDescription ?? "拍摄失败，请重试"
+            parent.tools.message = error?.localizedDescription ?? L10n.ui("拍摄失败，请重试")
             if parent.tools.burstCount > 0 { parent.setCapturedMedia(parent.attributes.multiCaptureStore.selectedItem?.media) }
             return
         }

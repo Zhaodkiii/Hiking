@@ -48,7 +48,7 @@ private final class ChatTextView: UITextView {
     var send: (() -> Void)?
     override var keyCommands: [UIKeyCommand]? {
         let command = UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendCommand))
-        command.discoverabilityTitle = "发送"
+        command.discoverabilityTitle = L10n.ui("发送")
         command.wantsPriorityOverSystemBehavior = true
         return [command]
     }
@@ -98,8 +98,8 @@ final class ChatInputBar: UIView, UITextViewDelegate {
         editor.scrollsToTop = false
         editor.showsVerticalScrollIndicator = false
         editor.accessibilityIdentifier = "chat.composer"
-        editor.accessibilityLabel = "发消息"
-        editor.accessibilityHint = "回车换行，点发送或按 Command 加回车发送"
+        editor.accessibilityLabel = L10n.ui("发消息")
+        editor.accessibilityHint = L10n.ui("回车换行，点发送或按 Command 加回车发送")
         editor.send = { [weak self] in self?.sendTapped() }
         prompt.font = editor.font
         prompt.adjustsFontForContentSizeCategory = true
@@ -108,7 +108,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
         mode.tintColor = .label
         mode.addTarget(self, action: #selector(toggleInput), for: .touchUpInside)
         updateMode()
-        send.accessibilityLabel = "发送"
+        send.accessibilityLabel = L10n.ui("发送")
         send.accessibilityIdentifier = "chat.send"
         send.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
         let config = UIImage.SymbolConfiguration(pointSize: 30, weight: .regular)
@@ -117,7 +117,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
         hold.cancelsTouchesInView = true
         send.addGestureRecognizer(hold)
         microphone.accessibilityIdentifier = "chat.speech"
-        microphone.accessibilityLabel = "语音转文字"
+        microphone.accessibilityLabel = L10n.ui("语音转文字")
         microphone.setImage(UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 21)), for: .normal)
         microphone.tintColor = .label
         microphone.addAction(UIAction { [weak self] _ in
@@ -126,17 +126,17 @@ final class ChatInputBar: UIView, UITextViewDelegate {
             presentTool("语音转文字")
         }, for: .touchUpInside)
         expand.accessibilityIdentifier = "chat.expand"
-        expand.accessibilityLabel = "展开编辑"
+        expand.accessibilityLabel = L10n.ui("展开编辑")
         expand.setImage(UIImage(systemName: "arrow.up.right.and.arrow.down.left"), for: .normal)
         expand.tintColor = .secondaryLabel
         expand.addAction(UIAction { [weak self] _ in self?.presentTool("展开编辑") }, for: .touchUpInside)
-        search.placeholder = "搜索表情"
+        search.placeholder = L10n.ui("搜索表情")
         search.returnKeyType = .search
         search.inputAccessoryView = matches
         search.accessibilityIdentifier = "chat.emoji.search"
         search.addTarget(self, action: #selector(searchChanged), for: .editingChanged)
         search.addTarget(self, action: #selector(searchEnded), for: .editingDidEnd)
-        finishSearch.setTitle("取消", for: .normal)
+        finishSearch.setTitle(L10n.ui("取消"), for: .normal)
         finishSearch.addAction(UIAction { [weak self] _ in self?.endSearch(nil) }, for: .touchUpInside)
         matches.onPick = { [weak self] symbol in self?.endSearch(symbol) }
         for child in [editor, prompt, mode, send, microphone, expand, search, finishSearch] { addSubview(child) }
@@ -196,7 +196,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
         mode.isHidden = searching
         prompt.isHidden = editor.hasText || searching
         send.accessibilityCustomActions = canSchedule ? [
-            UIAccessibilityCustomAction(name: "定时发送") { [weak self] _ in
+            UIAccessibilityCustomAction(name: L10n.ui("定时发送")) { [weak self] _ in
                 self?.presentTool("定时发送")
                 return true
             }
@@ -208,7 +208,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
 
     private func presentTool(_ name: String) {
         guard editor.markedTextRange == nil else {
-            UIAccessibility.post(notification: .announcement, argument: "请先完成选词")
+            UIAccessibility.post(notification: .announcement, argument: L10n.ui("请先完成选词"))
             return
         }
         selection?.range = editor.selectedRange
@@ -219,7 +219,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
         guard gesture.state == .began, send.isEnabled else { return }
         send.cancelTracking(with: nil)
         guard canSchedule else {
-            UIAccessibility.post(notification: .announcement, argument: "当前消息不支持定时发送")
+            UIAccessibility.post(notification: .announcement, argument: L10n.ui("当前消息不支持定时发送"))
             return
         }
         UISelectionFeedbackGenerator().selectionChanged()
@@ -272,7 +272,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
 
     private func updateMode() {
         let emoji = editor.inputView != nil
-        mode.accessibilityLabel = emoji ? "键盘" : "表情"
+        mode.accessibilityLabel = emoji ? L10n.ui("键盘") : L10n.ui("表情")
         mode.accessibilityIdentifier = emoji ? "chat.keyboard" : "chat.emoji"
         mode.setImage(UIImage(systemName: emoji ? "keyboard" : "face.smiling",
                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 20)), for: .normal)
@@ -281,7 +281,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
     @objc private func sendTapped() {
         guard send.isEnabled else { return }
         guard editor.markedTextRange == nil else {
-            UIAccessibility.post(notification: .announcement, argument: "请先完成选词")
+            UIAccessibility.post(notification: .announcement, argument: L10n.ui("请先完成选词"))
             return
         }
         if onSubmit?() == true {
@@ -387,7 +387,7 @@ enum ChatEmojiIndex {
     static func filter(_ query: String) -> [String] {
         let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return (outdoor + faces).filter {
-            keyword.isEmpty || $0.0 == keyword || $0.1.localizedCaseInsensitiveContains(keyword)
+            keyword.isEmpty || $0.0 == keyword || $0.1.localizedCaseInsensitiveContains(keyword) || L10n.ui($0.1).localizedCaseInsensitiveContains(keyword)
         }.map { $0.0 }
     }
 }
@@ -400,7 +400,7 @@ private final class ChatEmojiMatches: UIInputView {
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 54), inputViewStyle: .keyboard)
         autoresizingMask = .flexibleWidth
-        empty.text = "未找到表情"
+        empty.text = L10n.ui("未找到表情")
         empty.textAlignment = .center
         empty.textColor = .secondaryLabel
         scroll.scrollsToTop = false
@@ -469,7 +469,7 @@ final class ChatEmojiKeyboard: UIInputView {
         scroll.scrollsToTop = false
         addSubview(scroll)
         searchButton.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
-        searchButton.setTitle(" 搜索表情", for: .normal)
+        searchButton.setTitle(L10n.ui(" 搜索表情"), for: .normal)
         searchButton.contentHorizontalAlignment = .leading
         searchButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
         searchButton.tintColor = .secondaryLabel
@@ -483,10 +483,10 @@ final class ChatEmojiKeyboard: UIInputView {
         if let storageKey { recent = UserDefaults.standard.stringArray(forKey: storageKey) ?? [] }
         showSection()
         abc.setImage(UIImage(systemName: "keyboard"), for: .normal)
-        abc.accessibilityLabel = "切换到键盘"
+        abc.accessibilityLabel = L10n.ui("切换到键盘")
         abc.addAction(UIAction { [weak self] _ in self?.keyboard?() }, for: .touchUpInside)
         erase.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        erase.accessibilityLabel = "删除"
+        erase.accessibilityLabel = L10n.ui("删除")
         erase.addAction(UIAction { [weak self] _ in self?.delete?() }, for: .touchUpInside)
         for key in [abc, erase] {
             key.tintColor = .label

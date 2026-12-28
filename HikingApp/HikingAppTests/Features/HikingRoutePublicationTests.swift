@@ -57,14 +57,14 @@ extension HikingRoutePublicationTests {
         let other = HikingGPXFiles.Entry(id: UUID(), name: "同名", digest: "b", bytes: 10, date: .now, system: .wgs84)
         let index = HikingLibraryIndex(local: [linked, other], remote: [owned, owned], owner: 42, verified: true)
         XCTAssertEqual(index.entries.count, 2)
-        XCTAssertEqual(index.visibility(linked.id), "公开")
-        XCTAssertEqual(index.visibility(other.id), "私密")
+        XCTAssertEqual(index.visibility(linked.id), (L10n.usesChinese ? "公开" : "Public"))
+        XCTAssertEqual(index.visibility(other.id), (L10n.usesChinese ? "私密" : "Private"))
         let remote = HikingLibraryIndex(local: [other], remote: [owned], owner: 42, verified: true)
         XCTAssertEqual(remote.entries.count, 2)
         XCTAssertEqual(remote.entries.last?.date.timeIntervalSince1970, 100)
         XCTAssertFalse(remote.localIDs.contains(route))
         let offline = HikingLibraryIndex(local: [linked], remote: [], owner: 42, verified: false)
-        XCTAssertEqual(offline.visibility(linked.id), "待核实")
+        XCTAssertEqual(offline.visibility(linked.id), (L10n.usesChinese ? "待核实" : "Unconfirmed"))
     }
 
     @MainActor func testPrivateOwnerMetadataAndDraftIsolation() throws {
@@ -194,7 +194,7 @@ extension HikingRoutePublicationTests {
         XCTAssertEqual(Set(trimmed.photos.map(\.id)), Set([attachments[2].id] + attachments[4...].map(\.id)))
         XCTAssertEqual(trimmed.photos.compactMap(\.waypointId), [ids[1]])
         XCTAssertEqual(HikingPublicationScope(all).changes(to: HikingPublicationScope(trimmed)),
-                       "标记点新增 0 个，移除 1 个。照片新增 0 张，移除 3 张。")
+                       (L10n.usesChinese ? "标记点新增 0 个，移除 1 个。照片新增 0 张，移除 3 张。" : "Markers added: 0, removed: 1. Photos added: 0, removed: 3."))
         let unknown = HikingPublicationPhotoChoice(id: UUID(), waypointID: nil, title: "", localURL: nil)
         XCTAssertThrowsError(try source(attachments + [unknown]).preview(input)) { error in
             guard case DestinationAPIError.http(422, "ROUTE_PHOTO_POSITION_REQUIRED") = error else {

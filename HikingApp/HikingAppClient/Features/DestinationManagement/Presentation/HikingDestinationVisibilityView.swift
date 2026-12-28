@@ -18,32 +18,32 @@ struct HikingDestinationVisibilityView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("操作", selection: $merging) {
-                    Text("隐藏").tag(false)
-                    Text("合并").tag(true)
+                Picker(L10n.ui("操作"), selection: $merging) {
+                    Text(L10n.ui("隐藏")).tag(false)
+                    Text(L10n.ui("合并")).tag(true)
                 }.pickerStyle(.segmented)
-                Section("公开展示的影响") {
-                    Text("\(record.name) 将退出公开发现。")
-                    Text("当前有 \(record.publishedRouteCount) 条公开归属线路。历史引用保留，需公开展示的线路应另行确认归属。")
+                Section(L10n.ui("公开展示的影响")) {
+                    Text(L10n.ui("{1} 将退出公开发现。", "\(record.name)"))
+                    Text(L10n.ui("当前有 {1} 条公开归属线路。历史引用保留，需公开展示的线路应另行确认归属。", "\(record.publishedRouteCount)"))
                 }
                 if merging {
-                    Section("合并到") {
-                        TextField("搜索已公开目的地", text: $query)
-                        if let target { LabeledContent("已选", value: target.name) }
+                    Section(L10n.ui("合并到")) {
+                        TextField(L10n.ui("搜索已公开目的地"), text: $query)
+                        if let target { LabeledContent(L10n.ui("已选"), value: target.name) }
                         ForEach(options.filter { $0.id != record.id }) { option in
                             Button(option.name + " · " + option.regionCode) { target = option }
                         }
                     }
                 }
-                TextField("填写变更原因", text: $reason, axis: .vertical)
+                TextField(L10n.ui("填写变更原因"), text: $reason, axis: .vertical)
                 if let error { Text(error).foregroundStyle(.red) }
-                Button(merging ? "确认合并" : "确认隐藏", role: .destructive) { confirm = true }
+                Button(merging ? L10n.ui("确认合并") : L10n.ui("确认隐藏"), role: .destructive) { confirm = true }
                     .disabled(submitting || (merging && target == nil) || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .navigationTitle("维护公开状态")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() }.disabled(submitting) } }
-            .confirmationDialog(merging ? "合并目的地？" : "隐藏目的地？", isPresented: $confirm, titleVisibility: .visible) {
-                Button(merging ? "合并" : "隐藏", role: .destructive) { Task { await submit() } }
+            .navigationTitle(L10n.ui("维护公开状态"))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("返回")) { dismiss() }.disabled(submitting) } }
+            .confirmationDialog(merging ? L10n.ui("合并目的地？") : L10n.ui("隐藏目的地？"), isPresented: $confirm, titleVisibility: .visible) {
+                Button(merging ? L10n.ui("合并") : L10n.ui("隐藏"), role: .destructive) { Task { await submit() } }
             }
             .interactiveDismissDisabled(submitting)
         }

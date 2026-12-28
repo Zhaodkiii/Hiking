@@ -33,8 +33,8 @@ struct HikingPlanDiscoveryView: View {
                             .font(.title2)
                             .foregroundStyle(HikingHomeColor.ink)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("徒步目的地").font(.caption).foregroundStyle(.secondary)
-                            Text(destination?.name ?? route?.destinationName ?? (filters.region == nil ? nil : initialRegionName) ?? "全部目的地")
+                            Text(L10n.ui("徒步目的地")).font(.caption).foregroundStyle(.secondary)
+                            Text(destination?.name ?? route?.destinationName ?? (filters.region == nil ? nil : initialRegionName) ?? L10n.ui("全部目的地"))
                                 .font(.title2.bold())
                         }
                         Spacer()
@@ -46,10 +46,10 @@ struct HikingPlanDiscoveryView: View {
                 .buttonStyle(.plain)
                 filterStrip
                 HStack {
-                    Text("公开行程").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(L10n.ui("公开行程")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if filters != HikingPlanFilters() {
-                        Button("清空筛选") {
+                        Button(L10n.ui("清空筛选")) {
                             destination = nil
                             route = nil
                             filters = HikingPlanFilters()
@@ -58,7 +58,7 @@ struct HikingPlanDiscoveryView: View {
                     }
                 }
                 if let lastUpdated {
-                    Label("本地缓存 · 更新于 " + lastUpdated.formatted(date: .abbreviated, time: .shortened),
+                    Label(L10n.ui("本地缓存 · 更新于 ") + lastUpdated.formatted(date: .abbreviated, time: .shortened),
                           systemImage: "clock.arrow.circlepath")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -81,23 +81,23 @@ struct HikingPlanDiscoveryView: View {
                     }
                 }
                 if loading && plans.isEmpty {
-                    ProgressView("正在查找同行…").frame(maxWidth: .infinity).padding(.vertical, 36)
+                    ProgressView(L10n.ui("正在查找同行…")).frame(maxWidth: .infinity).padding(.vertical, 36)
                 } else if let error, !plans.isEmpty {
-                    Button(error + " · 重试") { Task { await load(cursor: cursor) } }
+                    Button(error + L10n.ui(" · 重试")) { Task { await load(cursor: cursor) } }
                         .font(.footnote)
                 } else if let error {
                     ContentUnavailableView {
-                        Label("行程加载失败", systemImage: "wifi.exclamationmark")
+                        Label(L10n.ui("行程加载失败"), systemImage: "wifi.exclamationmark")
                     } description: {
                         Text(error)
                     } actions: {
-                        Button("重试") { Task { await load(cursor: plans.isEmpty ? nil : cursor) } }.buttonStyle(.bordered)
+                        Button(L10n.ui("重试")) { Task { await load(cursor: plans.isEmpty ? nil : cursor) } }.buttonStyle(.bordered)
                     }
                 } else if plans.isEmpty {
                     ContentUnavailableView {
-                        Label("暂无公开行程", systemImage: "figure.2.arms.open")
+                        Label(L10n.ui("暂无公开行程"), systemImage: "figure.2.arms.open")
                     } description: {
-                        Text(filters == HikingPlanFilters() ? "可以发起行程，邀请伙伴一起出发。" : "可以更换目的地或放宽筛选条件。")
+                        Text(filters == HikingPlanFilters() ? L10n.ui("可以发起行程，邀请伙伴一起出发。") : L10n.ui("可以更换目的地或放宽筛选条件。"))
                     } actions: {
                         createPlanLink.buttonStyle(.borderedProminent)
                             .tint(HikingHomeColor.pine)
@@ -105,7 +105,7 @@ struct HikingPlanDiscoveryView: View {
                     }
                     .frame(maxWidth: .infinity)
                 } else if !loading, let cursor {
-                    Button("加载更多") { Task { await load(cursor: cursor) } }
+                    Button(L10n.ui("加载更多")) { Task { await load(cursor: cursor) } }
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
@@ -115,7 +115,7 @@ struct HikingPlanDiscoveryView: View {
         }
         .background(HikingHomeColor.paper)
         .tint(HikingHomeColor.ink)
-        .navigationTitle("找同行")
+        .navigationTitle(L10n.ui("找同行"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .toolbar { ToolbarItem(placement: .primaryAction) { createPlanLink } }
@@ -171,9 +171,9 @@ struct HikingPlanDiscoveryView: View {
             } ?? "~"
             groups[key, default: []].append(plan)
             if titles[key] == nil {
-                let label = Date.FormatStyle(date: .omitted, time: .omitted, locale: Locale(identifier: "zh_CN"), timeZone: zone)
+                let label = Date.FormatStyle(date: .omitted, time: .omitted, locale: .current, timeZone: zone)
                     .year().month().day().weekday(.wide)
-                titles[key] = plan.startsAt?.formatted(label) ?? "日期待定"
+                titles[key] = plan.startsAt?.formatted(label) ?? L10n.ui("日期待定")
             }
         }
         return groups.keys.sorted().map { ($0, titles[$0] ?? "", groups[$0] ?? []) }
@@ -183,24 +183,24 @@ struct HikingPlanDiscoveryView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 Button { choosingDates = true } label: {
-                    chip(filters.from == nil ? "出发日期" : dateRangeLabel, icon: "calendar", active: filters.from != nil)
+                    chip(filters.from == nil ? L10n.ui("出发日期") : dateRangeLabel, icon: "calendar", active: filters.from != nil)
                 }
                 Button { choosingRoute = true } label: {
-                    chip(route?.title ?? "线路", icon: "point.topleft.down.to.point.bottomright.curvepath",
+                    chip(route?.title ?? L10n.ui("线路"), icon: "point.topleft.down.to.point.bottomright.curvepath",
                          active: route != nil)
                 }
                 .disabled(filters.destinationId == nil)
                 Menu {
-                    Picker("难度", selection: $filters.difficulty) {
-                        Text("全部难度").tag("")
+                    Picker(L10n.ui("难度"), selection: $filters.difficulty) {
+                        Text(L10n.ui("全部难度")).tag("")
                         ForEach(HikingRouteDifficulty.allCases) { item in Text(item.title).tag(item.rawValue) }
                     }
                 } label: {
-                    chip(HikingRouteDifficulty(rawValue: filters.difficulty)?.title ?? "难度",
+                    chip(HikingRouteDifficulty(rawValue: filters.difficulty)?.title ?? L10n.ui("难度"),
                          icon: "mountain.2", active: !filters.difficulty.isEmpty)
                 }
                 Button { filters.seatsAvailable.toggle() } label: {
-                    chip("有空位", icon: filters.seatsAvailable ? "checkmark.circle.fill" : "person.2",
+                    chip(L10n.ui("有空位"), icon: filters.seatsAvailable ? "checkmark.circle.fill" : "person.2",
                          active: filters.seatsAvailable)
                 }
                 .accessibilityAddTraits(filters.seatsAvailable ? .isSelected : [])
@@ -225,13 +225,13 @@ struct HikingPlanDiscoveryView: View {
         NavigationLink {
             HikingPlanEditorView(api: api, initialRoute: route, initialDestination: destination)
         } label: {
-            Label("发起队伍", systemImage: "plus")
+            Label(L10n.ui("发起队伍"), systemImage: "plus")
         }
         .accessibilityIdentifier("hiking.plans.create")
     }
 
     private var dateRangeLabel: String {
-        guard let from = filters.from, let until = filters.until else { return "不限" }
+        guard let from = filters.from, let until = filters.until else { return L10n.ui("不限") }
         let last = Calendar.current.date(byAdding: .day, value: -1, to: until) ?? until
         return "\(from.formatted(date: .abbreviated, time: .omitted)) – \(last.formatted(date: .abbreviated, time: .omitted))"
     }
@@ -335,19 +335,19 @@ struct HikingPlanDiscoveryCard: View {
 
     @ViewBuilder private var status: some View {
         if isCached {
-            Text("余位待联网确认").font(.caption).foregroundStyle(.secondary)
+            Text(L10n.ui("余位待联网确认")).font(.caption).foregroundStyle(.secondary)
         } else {
             if let remaining = plan.seatsRemaining {
                 let accepts = plan.joinState == "open" && remaining > 0
-                let label = accepts ? "余 \(remaining) 席" : (remaining == 0 ? "已满员" : plan.statusLabel)
+                let label = accepts ? L10n.ui("余 {1} 席", "\(remaining)") : (remaining == 0 ? L10n.ui("已满员") : plan.statusLabel)
                 Text(label)
                     .font(.caption.bold())
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .foregroundStyle(accepts ? HikingHomeColor.ink : HikingHomeColor.muted)
                     .background(accepts ? HikingHomeColor.moss : HikingHomeColor.border, in: Capsule())
-                    .accessibilityValue(plan.maxPeople.map { "队伍上限 \($0) 人" } ?? "")
-                if plan.lifecycle == "confirmed", label != "已成行" {
-                    Text("已成行").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityValue(plan.maxPeople.map { L10n.ui("队伍上限 {1} 人", "\($0)") } ?? "")
+                if plan.lifecycle == "confirmed", (accepts || remaining == 0 || plan.visibility != "private") {
+                    Text(L10n.ui("已成行")).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 Text(plan.statusLabel).font(.caption.weight(.semibold)).foregroundStyle(HikingHomeColor.ink)
@@ -434,9 +434,9 @@ private struct HikingPlanDateFilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                DatePicker("从", selection: $from, displayedComponents: .date)
-                DatePicker("至", selection: $through, in: from..., displayedComponents: .date)
-                Button("不限日期") {
+                DatePicker(L10n.ui("从"), selection: $from, displayedComponents: .date)
+                DatePicker(L10n.ui("至"), selection: $through, in: from..., displayedComponents: .date)
+                Button(L10n.ui("不限日期")) {
                     onApply(nil, nil)
                     dismiss()
                 }
@@ -447,12 +447,12 @@ private struct HikingPlanDateFilterSheet: View {
             .scrollContentBackground(.hidden)
             .background(HikingHomeColor.paper)
             .tint(HikingHomeColor.ink)
-            .navigationTitle("出发日期")
+            .navigationTitle(L10n.ui("出发日期"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
+                    Button(L10n.ui("应用")) {
                         let calendar = Calendar.current
                         let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: through))
                         onApply(calendar.startOfDay(for: from), end)

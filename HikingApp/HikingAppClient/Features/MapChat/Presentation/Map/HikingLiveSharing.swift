@@ -13,10 +13,10 @@ struct HikingLiveSharing: View {
         })) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Text(active ? "共享中" : "共享位置").font(.subheadline.weight(.semibold))
+                    Text(active ? L10n.ui("共享中") : L10n.ui("共享位置")).font(.subheadline.weight(.semibold))
                     if requested && !active { ProgressView().controlSize(.mini) }
                 }
-                Text("精确位置\n含场外成员可见")
+                Text(L10n.ui("精确位置\n含场外成员可见"))
                     .font(.caption2).foregroundStyle(.primary.opacity(0.78))
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .minimumScaleFactor(0.82)
@@ -29,7 +29,7 @@ struct HikingLiveSharing: View {
         .frame(minHeight: 50)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .accessibilityIdentifier("live.share")
-        .accessibilityLabel(active ? "共享中" : "共享位置")
-        .accessibilityHint("现场和场外成员可见精确位置。")
+        .accessibilityLabel(active ? L10n.ui("共享中") : L10n.ui("共享位置"))
+        .accessibilityHint(L10n.ui("现场和场外成员可见精确位置。"))
     }
 }

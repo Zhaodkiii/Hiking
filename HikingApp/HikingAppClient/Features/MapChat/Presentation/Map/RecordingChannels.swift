@@ -21,7 +21,7 @@ struct RecordingChannelNotice: View {
                 RecordingRouteGuidance(session: session, onOverview: overview)
             }
             if live.joined && (live.activeTeam ? live.team.offline : live.connectionDelayed) {
-                Label("位置更新延迟，记录继续", systemImage: "wifi.exclamationmark")
+                Label(L10n.ui("位置更新延迟，记录继续"), systemImage: "wifi.exclamationmark")
                     .font(.footnote).padding(8).background(.regularMaterial, in: Capsule())
             }
         }
@@ -67,15 +67,15 @@ struct RecordingTeamHost: ViewModifier {
                 }
             }
             .modifier(NearbyTeamHost(live: live))
-            .confirmationDialog("取消发图并切换？", isPresented: Binding(
+            .confirmationDialog(L10n.ui("取消发图并切换？"), isPresented: Binding(
                 get: { live.pendingChannel != nil },
                 set: { if !$0 { live.pendingChannel = nil } }
             ), titleVisibility: .visible, presenting: live.pendingChannel) { channel in
-                Button("取消发图并切换", role: .destructive) {
+                Button(L10n.ui("取消发图并切换"), role: .destructive) {
                     live.discardPhoto()
                     live.select(channel, runtime: runtime)
                 }
-                Button("留在这里", role: .cancel) { live.previewInvite = nil }
+                Button(L10n.ui("留在这里"), role: .cancel) { live.previewInvite = nil }
             }
     }
 }
@@ -94,7 +94,7 @@ struct RecordingNavigationButton: View {
         Button(action: open) {
             HStack(spacing: 7) {
                 Image(systemName: "location.fill").foregroundStyle(scheme == .dark ? Color.green : .outingGreen)
-                Text(session.mapReferenceID == nil ? "导航" : "跟线中")
+                Text(session.mapReferenceID == nil ? L10n.ui("导航") : L10n.ui("跟线中"))
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
             }
@@ -106,7 +106,7 @@ struct RecordingNavigationButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("recording.routes")
-        .accessibilityHint(session.mapReferenceID == nil ? "选择参考线路" : "管理当前导航")
+        .accessibilityHint(session.mapReferenceID == nil ? L10n.ui("选择参考线路") : L10n.ui("管理当前导航"))
     }
 }
 
@@ -131,10 +131,10 @@ struct RecordingChatButton: View {
             .buttonStyle(.plain)
             .background { RecordingChatZoomSource.Anchor(source: live.chatZoomSource, slot: \.button) }
             .accessibilityIdentifier("recording.chat")
-            .accessibilityLabel("发到" + room.title)
+            .accessibilityLabel(L10n.ui("发到") + room.title)
             .contextMenu {
-                Button("完整群聊", systemImage: "bubble.left.and.bubble.right") { live.openMapChat() }
-                Toggle("显示弹幕", isOn: $live.commentsEnabled)
+                Button(L10n.ui("完整群聊"), systemImage: "bubble.left.and.bubble.right") { live.openMapChat() }
+                Toggle(L10n.ui("显示弹幕"), isOn: $live.commentsEnabled)
             }
         }
     }
@@ -150,16 +150,16 @@ struct RecordingChannelButtons: View {
                 icon(live.inPlace ? "mappin.circle.fill" : "mappin.circle",
                      room: live.lastPlace?.id, sharing: live.sharing.request != nil)
             }
-            .accessibilityLabel("地点")
-            .accessibilityValue(live.inPlace ? live.title : "附近地点")
+            .accessibilityLabel(L10n.ui("地点"))
+            .accessibilityValue(live.inPlace ? live.title : L10n.ui("附近地点"))
             .accessibilityIdentifier("recording.channel.placeMenu")
             Button { live.select(.team, runtime: runtime) } label: {
                 icon(live.teamOnMap ? "person.2.fill" : "person.2", room: live.team.team?.roomId,
                      sharing: live.team.sharing, updates: !live.explicitlyOff &&
                         (live.team.team?.requests.isEmpty == false || live.hasUpdate))
             }
-            .accessibilityLabel("队伍")
-            .accessibilityValue(live.team.team?.title ?? "未选择队伍")
+            .accessibilityLabel(L10n.ui("队伍"))
+            .accessibilityValue(live.team.team?.title ?? L10n.ui("未选择队伍"))
             .accessibilityIdentifier("recording.channel.teamMenu")
         }
         .buttonStyle(.plain)
@@ -180,7 +180,7 @@ struct RecordingChannelButtons: View {
                 if sharing {
                     Image(systemName: "location.fill").font(.caption2).foregroundStyle(.white)
                         .padding(3).background(Color.outingGreen, in: Circle())
-                        .accessibilityLabel("位置共享已开")
+                        .accessibilityLabel(L10n.ui("位置共享已开"))
                 }
             }
     }

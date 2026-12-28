@@ -19,18 +19,18 @@ struct HikingPublisherRow: View {
                             HStack {
                                 if author.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue) }
                                 Text(author.nickname).font(.headline).lineLimit(1)
-                                Text("发布者").font(.caption).foregroundStyle(.teal)
+                                Text(L10n.ui("发布者")).font(.caption).foregroundStyle(.teal)
                             }
-                            Text("\(publisher?.updated ?? "") 更新 · \(author.routeCount) 条公开线路")
+                            Text(L10n.ui("{1} 更新 · {2} 条公开线路", "\(publisher?.updated ?? "")", "\(author.routeCount)"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 FollowButton(api: api, author: author) { publisher?.profile = $0 }
             } else if failed {
-                Button("重新加载发布者") { Task { await load() } }.font(.footnote)
+                Button(L10n.ui("重新加载发布者")) { Task { await load() } }.font(.footnote)
             } else if let publisher {
-                Label("发布者未公开 · \(publisher.updated) 更新", systemImage: "person.crop.circle")
+                Label(L10n.ui("发布者未公开 · {1} 更新", "\(publisher.updated)"), systemImage: "person.crop.circle")
                     .foregroundStyle(.secondary).font(.footnote)
             } else { ProgressView() }
         }.frame(minHeight: 46).task(id: versionID) { await load() }
@@ -62,7 +62,7 @@ private struct FollowButton: View {
 
     var body: some View {
         if !author.isSelf && author.publicId != "demo" {
-            Button(author.isMutual == true ? "互相关注" : author.following ? "已关注" : author.followsMe == true ? "回关" : "＋ 关注") {
+            Button(author.isMutual == true ? L10n.ui("互相关注") : author.following ? L10n.ui("已关注") : author.followsMe == true ? L10n.ui("回关") : L10n.ui("＋ 关注")) {
                 guard planning.api?.accountID != nil, api.accountID != nil else { planning.signIn(); return }
                 busy = true
                 Task {
@@ -81,7 +81,7 @@ private struct FollowButton: View {
                 }
             }
             .fixedSize().buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.bold())
-            .disabled(busy).alert("关注状态更新失败，请稍后重试", isPresented: $failed) { Button("好") {} }
+            .disabled(busy).alert(L10n.ui("关注状态更新失败，请稍后重试"), isPresented: $failed) { Button(L10n.ui("好")) {} }
         }
     }
 }
@@ -114,10 +114,10 @@ struct HikingUserPage: View {
                             relationChanged?()
                         }
                         if let startChat, !author.isSelf {
-                            Button("私聊", systemImage: "message.fill", action: startChat)
+                            Button(L10n.ui("私聊"), systemImage: "message.fill", action: startChat)
                                 .buttonStyle(.borderedProminent).tint(.blue)
                         } else if let runtime, author.isMutual == true, let contact = author.contactId {
-                            Button("私聊", systemImage: "message.fill") {
+                            Button(L10n.ui("私聊"), systemImage: "message.fill") {
                                 opening = true
                                 Task {
                                     defer { opening = false }
@@ -128,15 +128,15 @@ struct HikingUserPage: View {
                             }.buttonStyle(.borderedProminent).tint(.blue).disabled(opening)
                         }
                     }
-                    Picker("公开内容", selection: $photos) {
-                        Text("线路 \(author.routeCount)").tag(false)
-                        Text("照片 \(page?.photoCount ?? 0)").tag(true)
+                    Picker(L10n.ui("公开内容"), selection: $photos) {
+                        Text(L10n.ui("线路 {1}", "\(author.routeCount)")).tag(false)
+                        Text(L10n.ui("照片 {1}", "\(page?.photoCount ?? 0)")).tag(true)
                     }.pickerStyle(.segmented).padding(.horizontal, 18)
                     if photos {
                         PublicPhotoGrid(api: api, routes: page?.items ?? []) { selected = .route($0) }
                     } else {
                         if author.routeCount == 0 {
-                            ContentUnavailableView("暂无公开线路", systemImage: "map")
+                            ContentUnavailableView(L10n.ui("暂无公开线路"), systemImage: "map")
                         }
                         ForEach(page?.items ?? []) { route in
                             HikingHomeRouteCard(api: api, detailTransition: transition, navigate: { selected = $0 },
@@ -144,11 +144,11 @@ struct HikingUserPage: View {
                         }
                     }
                 } else if preview?.isPublic == false {
-                    ContentUnavailableView("主页未公开", systemImage: "lock",
-                        description: Text("访客无法查看你的资料。可在编辑资料中开启公开主页。")).padding(.top, 160)
+                    ContentUnavailableView(L10n.ui("主页未公开"), systemImage: "lock",
+                        description: Text(L10n.ui("访客无法查看你的资料。可在编辑资料中开启公开主页。"))).padding(.top, 160)
                 }
                 if failed || page?.nextCursor != nil {
-                    Button(failed ? "暂时无法查看，轻点重试" : "加载更多") {
+                    Button(failed ? L10n.ui("暂时无法查看，轻点重试") : L10n.ui("加载更多")) {
                         Task { await load(cursor: page?.nextCursor) }
                     }.disabled(busy).padding(.top, page == nil ? 170 : 0)
                 }
@@ -157,7 +157,7 @@ struct HikingUserPage: View {
         }
         .ignoresSafeArea(edges: .top).background(Color(uiColor: .systemGroupedBackground))
         .scrollEdgeEffectHidden(true, for: .top)
-        .navigationTitle(preview == nil ? "个人主页" : "主页预览")
+        .navigationTitle(preview == nil ? L10n.ui("个人主页") : L10n.ui("主页预览"))
         .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.visible, for: .navigationBar)
         .toolbar {
             if let author = page?.profile, !author.isSelf, id != "demo" {
@@ -231,7 +231,7 @@ private struct PublicPhotoGrid: View {
     var body: some View {
         let photos = album
         if photos.isEmpty {
-            ContentUnavailableView("当前线路暂无公开照片", systemImage: "photo")
+            ContentUnavailableView(L10n.ui("当前线路暂无公开照片"), systemImage: "photo")
         } else {
             LazyVGrid(columns: [.init(.adaptive(minimum: 104, maximum: 174), spacing: 4)], spacing: 4) {
                 ForEach(photos) { photo in
@@ -242,7 +242,7 @@ private struct PublicPhotoGrid: View {
                                     width: proxy.size.width, height: proxy.size.height)
                             }
                         }.clipShape(.rect(cornerRadius: 8))
-                    }.buttonStyle(.plain).accessibilityLabel("查看「\(photo.route.title)」线路照片")
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.ui("查看「{1}」线路照片", "\(photo.route.title)"))
                 }
             }.padding(.horizontal, 12)
         }

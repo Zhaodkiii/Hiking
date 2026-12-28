@@ -35,10 +35,10 @@ struct ChatDraftEditor: View {
                         HStack {
                             Button { writing.view?.insertText("• ") } label: {
                                 Image(systemName: "list.bullet").frame(width: 44, height: 44)
-                            }.accessibilityLabel("插入项目符号")
+                            }.accessibilityLabel(L10n.ui("插入项目符号"))
                             Spacer()
                             let lines = draft.components(separatedBy: .newlines).count
-                            Text("\(lines)/8 行　\(draft.count)/500")
+                            Text(L10n.ui("{1}/8 行　{2}/500", "\(lines)", "\(draft.count)"))
                                 .font(.footnote.monospacedDigit())
                                 .foregroundStyle(lines > 8 || draft.count > 500 ? Color.red : Color.secondary)
                         }
@@ -46,11 +46,11 @@ struct ChatDraftEditor: View {
                     }
                 }
             }
-            .navigationTitle(voice ? "语音转文字" : "编辑消息")
+            .navigationTitle(voice ? L10n.ui("语音转文字") : L10n.ui("编辑消息"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(voice ? "取消" : "收起") {
+                    Button(voice ? L10n.ui("取消") : L10n.ui("收起")) {
                         if let view = writing.view {
                             view.unmarkText()
                             draft = view.text
@@ -64,10 +64,10 @@ struct ChatDraftEditor: View {
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button { writing.view?.undoManager?.undo() } label: {
                             Image(systemName: "arrow.uturn.backward")
-                        }.disabled(!writing.undoable).accessibilityLabel("撤销")
+                        }.disabled(!writing.undoable).accessibilityLabel(L10n.ui("撤销"))
                         Button { writing.view?.undoManager?.redo() } label: {
                             Image(systemName: "arrow.uturn.forward")
-                        }.disabled(!writing.redoable).accessibilityLabel("重做")
+                        }.disabled(!writing.redoable).accessibilityLabel(L10n.ui("重做"))
                     }
                 }
             }
@@ -90,17 +90,17 @@ struct ChatDraftEditor: View {
     private var speechPanel: some View {
         VStack(spacing: 18) {
             if speech.hasResult {
-                Label("识别结果", systemImage: "waveform")
+                Label(L10n.ui("识别结果"), systemImage: "waveform")
                     .font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $speech.transcript)
                     .font(.title3)
                     .frame(minHeight: 74)
-                    .accessibilityLabel("校对文字")
+                    .accessibilityLabel(L10n.ui("校对文字"))
                 HStack {
-                    Button("重新录音") { speech.cancel() }
+                    Button(L10n.ui("重新录音")) { speech.cancel() }
                         .buttonStyle(.bordered)
                     Spacer()
-                    Button("转入输入框") {
+                    Button(L10n.ui("转入输入框")) {
                         let result = Self.replacingSelection(in: draft, range: selection, with: speech.transcript)
                         draft = result.0
                         onSelection(result.1)
@@ -120,11 +120,11 @@ struct ChatDraftEditor: View {
                     }
                     .frame(height: 52).accessibilityHidden(true)
                 } else {
-                    Text(speech.errorMessage ?? "使用麦克风在本机识别普通话，最多 60 秒。音频不上传，校对后可转入输入框。")
+                    Text(speech.errorMessage ?? L10n.ui("使用麦克风在本机识别普通话，最多 60 秒。音频不上传，校对后可转入输入框。"))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                     if speech.needsSettings {
-                        Button("前往设置") {
+                        Button(L10n.ui("前往设置")) {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
@@ -132,17 +132,17 @@ struct ChatDraftEditor: View {
                     }
                 }
                 if speech.finalizing || speech.authorizing {
-                    ProgressView(speech.finalizing ? "正在识别" : "检查权限")
+                    ProgressView(speech.finalizing ? L10n.ui("正在识别") : L10n.ui("检查权限"))
                 } else if !speech.ready {
-                    Button(speech.errorMessage == nil ? "允许语音输入" : "重试") {
+                    Button(speech.errorMessage == nil ? L10n.ui("允许语音输入") : L10n.ui("重试")) {
                         Task { await speech.authorize() }
                     }.buttonStyle(.borderedProminent)
                 } else {
-                    Text(voiceOver ? "轻点开始，再次轻点结束" : (cancelRecording ? "松开取消" : "向上滑动取消"))
+                    Text(voiceOver ? L10n.ui("轻点开始，再次轻点结束") : (cancelRecording ? L10n.ui("松开取消") : L10n.ui("向上滑动取消")))
                         .font(.footnote).foregroundStyle(.secondary)
                     VStack(spacing: 8) {
                         Image(systemName: "mic.fill").font(.title)
-                        Text(speech.recording ? "松开转文字" : "按住说话").font(.footnote)
+                        Text(speech.recording ? L10n.ui("松开转文字") : L10n.ui("按住说话")).font(.footnote)
                     }
                     .foregroundStyle(.white)
                     .frame(width: 114, height: 114)
@@ -158,10 +158,10 @@ struct ChatDraftEditor: View {
                         cancelRecording = false
                     })
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(speech.recording ? "结束录音" : "开始录音")
+                    .accessibilityLabel(speech.recording ? L10n.ui("结束录音") : L10n.ui("开始录音"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { if speech.recording { speech.stop() } else { speech.start() } }
-                    .accessibilityAction(named: "取消录音") { speech.cancel() }
+                    .accessibilityAction(named: L10n.ui("取消录音")) { speech.cancel() }
                 }
                 Spacer(minLength: 0)
             }
@@ -257,7 +257,7 @@ private final class ChatSpeechDraft: ObservableObject {
         if ready { needsSettings = false; errorMessage = nil }
     }
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: L10n.usesChinese ? "zh-CN" : "en-US"))
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
@@ -277,11 +277,11 @@ private final class ChatSpeechDraft: ObservableObject {
         guard token == generation else { return }
         guard granted else {
             needsSettings = true
-            errorMessage = "未获麦克风或语音识别权限，可以继续使用文字输入。"
+            errorMessage = L10n.ui("未获麦克风或语音识别权限，可以继续使用文字输入。")
             return
         }
         guard recognizer?.supportsOnDeviceRecognition == true else {
-            errorMessage = "此设备暂无本机普通话识别能力，请改用文字输入。"
+            errorMessage = L10n.ui("此设备暂无本机普通话识别能力，请改用文字输入。")
             return
         }
         errorMessage = nil
@@ -300,7 +300,7 @@ private final class ChatSpeechDraft: ObservableObject {
               SFSpeechRecognizer.authorizationStatus() == .authorized,
               AVAudioApplication.shared.recordPermission == .granted else {
             ready = false
-            errorMessage = "本机语音识别暂不可用，请检查权限或改用文字输入。"
+            errorMessage = L10n.ui("本机语音识别暂不可用，请检查权限或改用文字输入。")
             return
         }
         cancel()
@@ -314,7 +314,7 @@ private final class ChatSpeechDraft: ObservableObject {
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
-                fail("麦克风不可用，请检查音频设备。")
+                fail(L10n.ui("麦克风不可用，请检查音频设备。"))
                 return
             }
             let request = SFSpeechAudioBufferRecognitionRequest()
@@ -335,7 +335,7 @@ private final class ChatSpeechDraft: ObservableObject {
                         self.transcript = text
                         self.hasResult = true
                     } else if failed || text != nil {
-                        self.fail("未能识别，请重录或改用文字输入。")
+                        self.fail(L10n.ui("未能识别，请重录或改用文字输入。"))
                     }
                 }
             }
@@ -364,7 +364,7 @@ private final class ChatSpeechDraft: ObservableObject {
                 self?.stop()
             }
         } catch {
-            fail("麦克风启动失败，请重试。")
+            fail(L10n.ui("麦克风启动失败，请重试。"))
         }
     }
 
@@ -378,7 +378,7 @@ private final class ChatSpeechDraft: ObservableObject {
         deadline = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
             guard self?.generation == token else { return }
-            self?.fail("识别超时，请重录或改用文字输入。")
+            self?.fail(L10n.ui("识别超时，请重录或改用文字输入。"))
         }
     }
 

@@ -57,7 +57,7 @@ final class DiscoveryResults<Item: Decodable> {
             if more, case DestinationAPIError.http(let code, _) = error, [400,409,422].contains(code) {
                 cursor = nil
                 guard HikingDiscoveryReader.intent != .localOnly else {
-                    self.error = "列表已更新，联网后请刷新。"
+                    self.error = L10n.ui("列表已更新，联网后请刷新。")
                     return
                 }
                 await HikingDiscoveryReader.$intent.withValue(.refresh) {
@@ -103,7 +103,7 @@ struct HikingDestinationDiscoveryView: View {
                 ProgressView().frame(maxWidth: .infinity)
             } else {
                 if !term.isEmpty, !trails.items.isEmpty || trails.error != nil {
-                    Section("线路") {
+                    Section(L10n.ui("线路")) {
                         ForEach(trails.items) { route in
                             NavigationLink {
                                 HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)
@@ -114,11 +114,11 @@ struct HikingDestinationDiscoveryView: View {
                     }
                             .accessibilityIdentifier("hikingDiscovery.route.\(route.id)")
                         }
-                        pageFooter(trails, moreTitle: "更多线路") { await loadTrails(more: $0) }
+                        pageFooter(trails, moreTitle: L10n.ui("更多线路")) { await loadTrails(more: $0) }
                     }.listRowBackground(HikingDiscoveryStyle.card)
                 }
                 if !places.items.isEmpty || places.error != nil {
-                    Section(term.isEmpty ? "浏览目的地" : "目的地") {
+                    Section(term.isEmpty ? L10n.ui("浏览目的地") : L10n.ui("目的地")) {
                         ForEach(places.items) { destination in
                             NavigationLink {
                                 HikingDestinationDetailView(api: api, initial: destination, selectRoute: selectRoute)
@@ -130,7 +130,7 @@ struct HikingDestinationDiscoveryView: View {
                             }
                             .accessibilityIdentifier("hikingDiscovery.destination.\(destination.id)")
                         }
-                        pageFooter(places, moreTitle: "更多目的地") { await loadPlaces(more: $0) }
+                        pageFooter(places, moreTitle: L10n.ui("更多目的地")) { await loadPlaces(more: $0) }
                     }.listRowBackground(HikingDiscoveryStyle.card)
                 }
                 if places.loading || (!term.isEmpty && trails.loading) {
@@ -138,9 +138,9 @@ struct HikingDestinationDiscoveryView: View {
                 } else if places.items.isEmpty && places.error == nil &&
                             (term.isEmpty || (trails.items.isEmpty && trails.error == nil)) {
                     ContentUnavailableView(
-                        term.isEmpty ? "这个地区暂无目的地" : "没有找到相关线路或目的地",
+                        term.isEmpty ? L10n.ui("这个地区暂无目的地") : L10n.ui("没有找到相关线路或目的地"),
                         systemImage: "magnifyingglass",
-                        description: Text("试试其他名称，或切换到全部地区。")
+                        description: Text(L10n.ui("试试其他名称，或切换到全部地区。"))
                     ).listRowBackground(Color.clear)
                 }
             }
@@ -149,26 +149,26 @@ struct HikingDestinationDiscoveryView: View {
         .scrollContentBackground(.hidden)
         .background(HikingDiscoveryStyle.paper)
         .tint(HikingDiscoveryStyle.forest)
-        .navigationTitle("找徒步线路")
-        .searchable(text: $query, isPresented: $showsSearch, prompt: "搜索地点或线路")
+        .navigationTitle(L10n.ui("找徒步线路"))
+        .searchable(text: $query, isPresented: $showsSearch, prompt: L10n.ui("搜索地点或线路"))
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NavigationLink {
                     HikingDestinationDetailSavedList(api: api, selectRoute: selectRoute)
                 } label: {
-                    Label("本机收藏的地点", systemImage: "bookmark")
+                    Label(L10n.ui("本机收藏的地点"), systemImage: "bookmark")
                 }
                 Menu {
-                    Picker("地区", selection: $region) {
-                        Text("全部地区").tag("")
+                    Picker(L10n.ui("地区"), selection: $region) {
+                        Text(L10n.ui("全部地区")).tag("")
                         ForEach(regions) { Text($0.name).tag($0.regionCode) }
                     }
-                    if regionsError { Button("重新加载地区") { Task { await loadRegions() } } }
+                    if regionsError { Button(L10n.ui("重新加载地区")) { Task { await loadRegions() } } }
                 } label: {
-                    Label(regions.first { $0.regionCode == region }?.name ?? "全部地区", systemImage: "map")
+                    Label(regions.first { $0.regionCode == region }?.name ?? L10n.ui("全部地区"), systemImage: "map")
                         .labelStyle(.titleAndIcon)
                 }
-                .accessibilityLabel("选择地区")
+                .accessibilityLabel(L10n.ui("选择地区"))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notice in
@@ -192,7 +192,7 @@ struct HikingDestinationDiscoveryView: View {
         if let error = page.error {
             VStack(alignment: .leading, spacing: 8) {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
-                Button("重试") { Task { await reload(page.cursor != nil) } }
+                Button(L10n.ui("重试")) { Task { await reload(page.cursor != nil) } }
             }
         } else if page.cursor != nil {
             Button(moreTitle) { Task { await reload(true) } }.disabled(page.loading)
@@ -271,7 +271,7 @@ struct HikingDestinationDetailView: View {
     var body: some View {
         Group {
             if unavailable {
-                ContentUnavailableView("目的地已不可访问", systemImage: "mountain.2")
+                ContentUnavailableView(L10n.ui("目的地已不可访问"), systemImage: "mountain.2")
             } else {
                 HikingDestinationDetailContent(
                     api: api, destination: current, relation: $relation, refreshID: refreshID, region: regionName,
@@ -377,9 +377,9 @@ struct HikingDestinationRouteList: View {
     var body: some View {
         List {
             if destination.center != nil {
-                Picker("线路范围", selection: $nearby) {
-                    Text("这里的线路").tag(false)
-                    Text("附近起点").tag(true)
+                Picker(L10n.ui("线路范围"), selection: $nearby) {
+                    Text(L10n.ui("这里的线路")).tag(false)
+                    Text(L10n.ui("附近起点")).tag(true)
                 }.pickerStyle(.segmented).listRowSeparator(.hidden)
             }
             if !nearby {
@@ -388,7 +388,7 @@ struct HikingDestinationRouteList: View {
             if filters.count > 0 {
                 Text(filters.summary).font(.caption).foregroundStyle(.secondary)
             }
-            Section(nearby ? "20 km 内的线路起点" : "徒步线路") {
+            Section(nearby ? L10n.ui("20 km 内的线路起点") : L10n.ui("徒步线路")) {
                 if let date = routes.cachedAt { HikingBrowseCacheNotice(date: date) }
                 ForEach(routes.items) { route in
                     NavigationLink {
@@ -400,13 +400,13 @@ struct HikingDestinationRouteList: View {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let error = routes.error {
                     Text(error).foregroundStyle(.secondary)
-                    Button("重新加载线路") { Task { await load(more: routes.cursor != nil) } }
+                    Button(L10n.ui("重新加载线路")) { Task { await load(more: routes.cursor != nil) } }
                 } else if routes.cursor != nil {
-                    Button("加载更多") { Task { await load(more: true) } }
+                    Button(L10n.ui("加载更多")) { Task { await load(more: true) } }
                 } else if routes.items.isEmpty {
-                    Text("当前条件下没有线路。").foregroundStyle(.secondary)
+                    Text(L10n.ui("当前条件下没有线路。")).foregroundStyle(.secondary)
                     if filters.count > 0 {
-                        Button("清除筛选") { filters = HikingDiscoveryRouteFilters() }
+                        Button(L10n.ui("清除筛选")) { filters = HikingDiscoveryRouteFilters() }
                     }
                 }
             }
@@ -417,15 +417,15 @@ struct HikingDestinationRouteList: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showsFilters = true } label: {
-                    Label(filters.count == 0 ? "筛选" : "筛选（\(filters.count)）",
+                    Label(filters.count == 0 ? L10n.ui("筛选") : L10n.ui("筛选（{1}）", "\(filters.count)"),
                           systemImage: filters.count == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
                 .accessibilityIdentifier("hikingDiscovery.filters")
                 if routes.items.contains(where: { $0.geometry?.lines.contains { $0.count >= 2 } == true }) {
                     NavigationLink {
-                        HikingRouteBrowseMap(api: api, routes: routes.items, title: "线路地图", selectRoute: selectRoute,
+                        HikingRouteBrowseMap(api: api, routes: routes.items, title: L10n.ui("线路地图"), selectRoute: selectRoute,
                                              routeCursor: routes.cursor, routeSource: destination, filters: filters, nearby: nearby)
-                    } label: { Label("地图查看", systemImage: "map") }
+                    } label: { Label(L10n.ui("地图查看"), systemImage: "map") }
                     .accessibilityIdentifier("hikingDiscovery.routeMap")
                 }
             }
@@ -463,23 +463,23 @@ struct HikingPublicRouteRow: View {
             HikingTrailThumbnail(geometry: route.geometry)
             VStack(alignment: .leading, spacing: 5) {
                 Text(route.title).font(.headline)
-                Text([route.difficultyTitle, distance, route.ascentM.map { "爬升 \(Int($0.rounded())) m" }]
+                Text([route.difficultyTitle, distance, route.ascentM.map { L10n.ui("爬升 {1} m", "\(Int($0.rounded()))") }]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let meters = route.startDistanceM {
-                    Text("\(route.destinationName ?? "目的地") · 起点相距 \(meters / 1000, specifier: "%.1f") km")
+                    Text(L10n.ui("{1} · 起点相距 {2} km", "\(route.destinationName ?? L10n.ui("目的地"))", String(format: "%.1f", locale: .current, meters / 1000)))
                         .font(.caption).foregroundStyle(.secondary)
                 } else if let name = route.destinationName {
                     Text(name).font(.caption).foregroundStyle(.secondary)
                 }
                 if let match = route.placeMatch { Text(match.summary).font(.footnote).foregroundStyle(.secondary) }
-                if showsVersion { Text("第 \(route.versionNo) 版").font(.caption).foregroundStyle(.secondary) }
+                if showsVersion { Text(L10n.ui("第 {1} 版", "\(route.versionNo)")).font(.caption).foregroundStyle(.secondary) }
                 if route.demo == true {
-                    Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")
+                    Label(L10n.ui("示意线路 · 不可用于实地参考"), systemImage: "info.circle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if route.coverage != "complete" {
-                    Text("部分线路").font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.ui("部分线路")).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -492,7 +492,7 @@ struct HikingBrowseCacheNotice: View {
     let date: Date
 
     var body: some View {
-        Label("上次更新于 " + date.formatted(date: .abbreviated, time: .shortened), systemImage: "clock.arrow.circlepath")
+        Label(L10n.ui("上次更新于 ") + date.formatted(date: .abbreviated, time: .shortened), systemImage: "clock.arrow.circlepath")
             .font(.footnote).foregroundStyle(.secondary)
     }
 }

@@ -241,7 +241,7 @@ final class ChatRuntime {
             await flushAvatarStops()
             finishReleaseTime()
             if pendingAvatarStops[endpoint] != nil {
-                owner?.warning = "已停止上传。网络恢复后将重试撤销，旧标记可能短暂可见。"
+                owner?.warning = L10n.ui("已停止上传。网络恢复后将重试撤销，旧标记可能短暂可见。")
             }
         }
     }
@@ -863,7 +863,7 @@ final class ChatRuntime {
                 }
             }
             await restoreImage(in: current)
-            if expiredImages.remove(current.id) != nil { lastError = "图片已过期，请重新选图。" }
+            if expiredImages.remove(current.id) != nil { lastError = L10n.ui("图片已过期，请重新选图。") }
         } catch {
             if roomGeneration == token {
                 if isRevocation(error) { await invalidate(roomID) }

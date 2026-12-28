@@ -63,7 +63,7 @@ struct ChatComposer: View {
     private func openEditor(_ name: String) {
         guard !busy, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
         if name == "定时发送" && (!maySchedule || trimmed.isEmpty) {
-            notice = "仅支持将符合条件的纯文字消息定时发送"
+            notice = L10n.ui("仅支持将符合条件的纯文字消息定时发送")
             return
         }
         if mapControls != nil {
@@ -99,7 +99,7 @@ struct ChatComposer: View {
         case .uploading: return .uploading(attachment.progress)
         case .confirming: return .uploading(nil)
         case .ready, .sending: return .uploaded
-        case .failed: return .failed(attachment.error ?? "请检查网络后重试")
+        case .failed: return .failed(attachment.error ?? L10n.ui("请检查网络后重试"))
         }
     }
 
@@ -158,7 +158,7 @@ struct ChatComposer: View {
     }
 
     private var placeholder: String {
-        mapControls != nil || room.type == "team" ? "发到" + room.title + "…" : "说点什么…"
+        mapControls != nil || room.type == "team" ? L10n.joining([L10n.ui("发到"), room.title]) + "…" : L10n.ui("说点什么…")
     }
 
     private var editingMap: Bool {
@@ -173,13 +173,13 @@ struct ChatComposer: View {
             HStack(alignment: .bottom, spacing: isMap ? 10 : 7) {
                 if !isMap {
                     Button(action: presentAlbum) {
-                        Label("添加图片或位置", systemImage: "plus")
+                        Label(L10n.ui("添加图片或位置"), systemImage: "plus")
                     }
                     .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
                     .contextMenu { tools }
                 } else if allowImage && (editingMap || hasImage) {
                     Button(action: presentAlbum) {
-                        Label("选照片或拍照", systemImage: "plus")
+                        Label(L10n.ui("选照片或拍照"), systemImage: "plus")
                     }
                     .buttonStyle(.glass).accessibilityIdentifier("chat.attach")
                 }
@@ -191,19 +191,19 @@ struct ChatComposer: View {
                             .lineLimit(1...3)
                             .focused($mapFocused)
                             .accessibilityIdentifier("chat.composer")
-                            .accessibilityLabel("发消息")
-                            .accessibilityHint("回车换行，点发送或按 Command 加回车发送")
+                            .accessibilityLabel(L10n.ui("发消息"))
+                            .accessibilityHint(L10n.ui("回车换行，点发送或按 Command 加回车发送"))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                             .onTapGesture { focused = true }
                         if !editingMap && !hasImage && allowImage {
-                            Button("添加图片", systemImage: "photo", action: presentAlbum)
+                            Button(L10n.ui("添加图片"), systemImage: "photo", action: presentAlbum)
                                 .buttonStyle(.plain)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                                 .accessibilityIdentifier("chat.album")
                         } else if editingMap {
-                            Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { focused = false }
+                            Button(L10n.ui("收起键盘"), systemImage: "keyboard.chevron.compact.down") { focused = false }
                                 .buttonStyle(.plain)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
@@ -228,7 +228,7 @@ struct ChatComposer: View {
                 if hasImage && !canSendImage {
                     EmptyView()
                 } else if hasImage {
-                    Button("发送") { submit() }
+                    Button(L10n.ui("发送")) { submit() }
                         .labelStyle(.titleOnly)
                         .foregroundStyle(canSendImage ? Color.white : Color.secondary)
                         .font(.body.weight(.semibold))
@@ -244,12 +244,12 @@ struct ChatComposer: View {
                 } else if isMap {
                     Button { submit() } label: {
                         if busy { ProgressView() }
-                        else { Label("发送", systemImage: "arrow.up").foregroundStyle(.white) }
+                        else { Label(L10n.ui("发送"), systemImage: "arrow.up").foregroundStyle(.white) }
                     }
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(trimmed.isEmpty)
-                    .accessibilityLabel("发送").accessibilityIdentifier("chat.send")
+                    .accessibilityLabel(L10n.ui("发送")).accessibilityIdentifier("chat.send")
                 }
             }
             .labelStyle(.iconOnly)
@@ -264,7 +264,7 @@ struct ChatComposer: View {
                 HStack {
                     Text(failure).font(.footnote)
                     Spacer()
-                    Button("继续编辑") { presentAlbum() }.frame(minHeight: 44)
+                    Button(L10n.ui("继续编辑")) { presentAlbum() }.frame(minHeight: 44)
                 }
             }
         }
@@ -280,7 +280,7 @@ struct ChatComposer: View {
             }
             if let mapControls, mapControls.recording {
                 HStack(spacing: 8) {
-                    Text("发到" + room.title).lineLimit(1).font(.footnote.bold())
+                    Text(L10n.joining([L10n.ui("发到"), room.title])).lineLimit(1).font(.footnote.bold())
                     Spacer(minLength: 0)
                     mapControls
                 }
@@ -342,9 +342,9 @@ struct ChatComposer: View {
         .onChange(of: runtime.mentionTarget) { _, author in
             guard visible,room.type != "direct",let author,runtime.activeRoom?.id == room.id else { return }
             runtime.mentionTarget = nil
-            guard tagged.count < 10 else { notice = "最多提及 10 位成员"; return }
+            guard tagged.count < 10 else { notice = L10n.ui("最多提及 10 位成员"); return }
             let label = "@\(author.name)"
-            guard !tagged.values.contains(label) else { notice = "该昵称已在提及列表中"; return }
+            guard !tagged.values.contains(label) else { notice = L10n.ui("该昵称已在提及列表中"); return }
             tagged[author.id] = label
             text += label+" "
             focused = true
@@ -483,7 +483,7 @@ struct ChatComposer: View {
                     guard valid() else { return }
                     presence = identity
                     preview = location
-                    if text.isEmpty { text = "分享大致位置" }
+                    if text.isEmpty { text = L10n.ui("分享大致位置") }
                     finish()
                 }, finish: finish, mention: { target in
                     guard valid() else { return }
@@ -554,36 +554,36 @@ struct ChatComposer: View {
                 if let image = draft.preview {
                     Image(uiImage: image).resizable().scaledToFit()
                 } else if draft.phase != .failed {
-                    ProgressView("正在准备图片")
+                    ProgressView(L10n.ui("正在准备图片"))
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 12) {
                     if let message = draft.error { Text(message).font(.footnote) }
-                    if let reply { Text("回复 " + reply.shortText).font(.caption).lineLimit(1) }
+                    if let reply { Text(L10n.ui("回复 ") + reply.shortText).font(.caption).lineLimit(1) }
                     if let preview { Label(preview.label, systemImage: "location") }
                     if let place { Label(place.name, systemImage: "mappin") }
                     if !text.isEmpty && draft.caption.isEmpty {
-                        Button("复制当前草稿作为配文") { draft.caption = text }.font(.footnote)
+                        Button(L10n.ui("复制当前草稿作为配文")) { draft.caption = text }.font(.footnote)
                     }
                     HStack(alignment: .bottom) {
-                        TextField("添加配文…", text: Binding(get: { draft.caption }, set: { draft.caption = $0 }), axis: .vertical)
+                        TextField(L10n.ui("添加配文…"), text: Binding(get: { draft.caption }, set: { draft.caption = $0 }), axis: .vertical)
                             .lineLimit(1...5).padding(12).background(.thinMaterial, in: .rect(cornerRadius: 20))
-                        Button("发送") { submit() }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        Button(L10n.ui("发送")) { submit() }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                             .disabled(!canSendImage || attachment?.id != draft.id)
                             .accessibilityIdentifier("chat.photo.confirm")
                     }
                 }.padding().background(.bar)
             }
-            .navigationTitle("发送到 " + room.title).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.ui("发送到 ") + room.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { discardPhoto = true }.disabled(busy)
+                    Button(L10n.ui("取消")) { discardPhoto = true }.disabled(busy)
                 }
             }
-            .confirmationDialog("放弃这张照片和配文？", isPresented: $discardPhoto, titleVisibility: .visible) {
-                Button("放弃", role: .destructive) { removeAttachment() }
-                Button("继续编辑", role: .cancel) {}
+            .confirmationDialog(L10n.ui("放弃这张照片和配文？"), isPresented: $discardPhoto, titleVisibility: .visible) {
+                Button(L10n.ui("放弃"), role: .destructive) { removeAttachment() }
+                Button(L10n.ui("继续编辑"), role: .cancel) {}
             }
             .chatNotice($notice)
         }.preferredColorScheme(.dark).interactiveDismissDisabled()
@@ -591,7 +591,7 @@ struct ChatComposer: View {
 
     @ViewBuilder private var attachments: some View {
         if let reply {
-            chip("回复 " + (reply.author?.name ?? "") + " · " + reply.shortText, symbol: "arrowshape.turn.up.left") {
+            chip(L10n.ui("回复 ") + (reply.author?.name ?? "") + " · " + reply.shortText, symbol: "arrowshape.turn.up.left") {
                 self.reply = nil
             }
         }
@@ -607,13 +607,13 @@ struct ChatComposer: View {
                 if let mapControls, !editingMap && !mapControls.recording { mapControls }
             }
         }
-        if let place { chip("提到 " + place.name, symbol: "mappin") { self.place = nil } }
+        if let place { chip(L10n.ui("提到 ") + place.name, symbol: "mappin") { self.place = nil } }
         if let presence {
-            let status = ["onsite": "现场", "offsite": "场外"][presence.identity] ?? "位置未知"
-            chip("本条身份 · " + status, symbol: "location") { self.presence = nil; preview = nil }
+            let status = ["onsite": L10n.ui("现场"), "offsite": L10n.ui("场外")][presence.identity] ?? L10n.ui("位置未知")
+            chip(L10n.ui("本条身份 · ") + status, symbol: "location") { self.presence = nil; preview = nil }
         }
         if let preview {
-            chip("将附带大致位置 · " + preview.label, symbol: "location.circle") { self.preview = nil }
+            chip(L10n.ui("将附带大致位置 · ") + preview.label, symbol: "location.circle") { self.preview = nil }
         }
     }
 
@@ -621,35 +621,35 @@ struct ChatComposer: View {
         HStack {
             Label(title, systemImage: symbol).font(.footnote).lineLimit(2)
             Spacer()
-            Button("移除", systemImage: "xmark.circle.fill", action: remove).labelStyle(.iconOnly)
+            Button(L10n.ui("移除"), systemImage: "xmark.circle.fill", action: remove).labelStyle(.iconOnly)
         }.padding(.horizontal, 6)
     }
 
     @ViewBuilder private var tools: some View {
-        Button("照片与拍摄", systemImage: "photo", action: presentAlbum)
-        Button("收藏", systemImage: "star") {
+        Button(L10n.ui("照片与拍摄"), systemImage: "photo", action: presentAlbum)
+        Button(L10n.ui("收藏"), systemImage: "star") {
             if categories.contains("收藏") { presentAlbum(); initialCategory = "收藏" }
             else { tool = ChatTool("收藏") }
         }
-        Button("语音转文字", systemImage: "waveform") { openEditor("语音转文字") }
-        Button("展开编辑", systemImage: "arrow.up.left.and.arrow.down.right") { openEditor("展开编辑") }
+        Button(L10n.ui("语音转文字"), systemImage: "waveform") { openEditor("语音转文字") }
+        Button(L10n.ui("展开编辑"), systemImage: "arrow.up.left.and.arrow.down.right") { openEditor("展开编辑") }
         if maySchedule && !trimmed.isEmpty {
-            Button("定时发送", systemImage: "clock.badge.checkmark") { openEditor("定时发送") }
+            Button(L10n.ui("定时发送"), systemImage: "clock.badge.checkmark") { openEditor("定时发送") }
         }
         if room.canScheduleText {
-            Button("定时消息", systemImage: "clock") { tool = ChatTool("定时消息") }
+            Button(L10n.ui("定时消息"), systemImage: "clock") { tool = ChatTool("定时消息") }
         }
         if room.type == "destination" {
             if let places = room.places, !places.isEmpty {
-                Menu("提到地点", systemImage: "mappin.and.ellipse") {
+                Menu(L10n.ui("提到地点"), systemImage: "mappin.and.ellipse") {
                     ForEach(places) { item in Button(item.name) { place = item } }
                 }
             }
-            Button("标记本条现场或场外身份", systemImage: "location") { locate(false) }
-            Button("预览本条大致位置", systemImage: "location.circle") { presentAlbum(); initialCategory = "大致位置" }
+            Button(L10n.ui("标记本条现场或场外身份"), systemImage: "location") { locate(false) }
+            Button(L10n.ui("预览本条大致位置"), systemImage: "location.circle") { presentAlbum(); initialCategory = "大致位置" }
         }
         if room.chatHasPinTool {
-            Button("发送静态位置卡", systemImage: "mappin.circle") { showPin = true }
+            Button(L10n.ui("发送静态位置卡"), systemImage: "mappin.circle") { showPin = true }
                 .disabled(hasImage || !trimmed.isEmpty)
         }
     }
@@ -668,7 +668,7 @@ struct ChatComposer: View {
                 presence = try await probe.prepare(room: room, runtime: runtime)
                 if attach {
                     preview = try await probe.preview(room: room, runtime: runtime)
-                    if text.isEmpty { text = "分享大致位置" }
+                    if text.isEmpty { text = L10n.ui("分享大致位置") }
                 }
             } catch { notice = ChatAttachmentError.message(error) }
         }
@@ -677,7 +677,7 @@ struct ChatComposer: View {
     private func submit(pin: ChatPin? = nil) {
         guard !busy, albumPreparation.task == nil, room.id == runtime.activeRoom?.id, room.chatAllowsSend else { return }
         guard !ChatCompositionProbe.active else {
-            UIAccessibility.post(notification: .announcement, argument: "请先完成选词")
+            UIAccessibility.post(notification: .announcement, argument: L10n.ui("请先完成选词"))
             return
         }
         let draftID = attachment?.id
@@ -687,15 +687,15 @@ struct ChatComposer: View {
         guard trimmed.count <= 500, trimmed.utf8.count <= 8192,
               trimmed.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count <= 8,
               !trimmed.contains("\0") else {
-            notice = "每条消息最多 500 个字符、8 行和 8192 字节，请精简后重试。"
+            notice = L10n.ui("每条消息最多 500 个字符、8 行和 8192 字节，请精简后重试。")
             return
         }
         if let sampled = ChatDate.parse(presence?.sampledAt), -sampled.timeIntervalSinceNow > 60 {
-            notice = "现场身份已过期，请重新获取或移除。"
+            notice = L10n.ui("现场身份已过期，请重新获取或移除。")
             return
         }
         if let preview, (ChatDate.parse(preview.expiresAt) ?? .distantPast) <= Date() {
-            notice = "位置预览已过期，请重新预览或移除位置。"
+            notice = L10n.ui("位置预览已过期，请重新预览或移除位置。")
             return
         }
         let kind = pin != nil ? "team_pin" : !hasImage ? "text" : trimmed.isEmpty ? "image" : "image_text"
@@ -768,7 +768,7 @@ struct ChatComposer: View {
 
 struct ChatPinPicker: View {
     let route: String
-    var confirm = "发送"
+    var confirm = L10n.ui("发送")
     let send: (ChatPin) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var selected: CLLocationCoordinate2D?
@@ -778,22 +778,22 @@ struct ChatPinPicker: View {
         NavigationStack {
             MapReader { reader in
                 Map(initialPosition: .userLocation(fallback: .automatic)) {
-                    if let selected { Marker(label.isEmpty ? "集合点" : label, coordinate: selected) }
+                    if let selected { Marker(label.isEmpty ? L10n.ui("集合点") : label, coordinate: selected) }
                 }
                 .onTapGesture { point in selected = reader.convert(point, from: .local) }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading) {
-                    Text("轻点地图选点。发送后，队员可以在历史消息中查看该精确坐标。").font(.footnote)
-                    TextField("位置名称", text: $label).textFieldStyle(.roundedBorder)
+                    Text(L10n.ui("轻点地图选点。发送后，队员可以在历史消息中查看该精确坐标。")).font(.footnote)
+                    TextField(L10n.ui("位置名称"), text: $label).textFieldStyle(.roundedBorder)
                     if label.unicodeScalars.count > 128 {
-                        Text("位置名称过长").font(.caption).foregroundStyle(.red)
+                        Text(L10n.ui("位置名称过长")).font(.caption).foregroundStyle(.red)
                     }
                 }.padding().background(.regularMaterial)
             }
-            .navigationTitle("静态位置卡").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.ui("静态位置卡")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirm) {
                         guard let selected else { return }

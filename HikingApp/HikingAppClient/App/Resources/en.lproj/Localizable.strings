@@ -316,3 +316,12 @@
 "auth.notification.phone_login_failed" = "The verification code is incorrect or has expired. Please try again.";
 "settings.account.device_not_linked" = "Not Signed In";
 "settings.account.device_not_linked.accessibility_hint" = "Open sign-in to link Apple or phone";
+"common.done" = "Done";
+"account_management.sign_in.email" = "Email Code";
+"account_management.sign_in.google" = "Sign in with Google";
+"account_management.sign_in.device" = "Guest";
+"打开徒步相机" = "Open Hiking Camera";
+"Enable Camera Access" = "Enable Camera Access";
+"Enable Microphone Access" = "Enable Microphone Access";
+"account_management.deactivation.retention_day" = "%d day";
+"Open Settings" = "Open Settings";

@@ -525,7 +525,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertEqual(live.roomID, fixture.room)
         XCTAssertTrue(live.activeTeam)
         XCTAssertNil(record.reliableRecordingFix(at: .now))
-        XCTAssertTrue(live.team.nearbyStatus.contains("地图中心"))
+        XCTAssertTrue(live.team.nearbyStatus.contains((L10n.usesChinese ? "地图中心" : "Map Center")))
         XCTAssertFalse(live.team.sharing)
         let publicTeam = try XCTUnwrap(live.team.nearby.first { $0.id == fixture.nearby_plan })
         let marker = try XCTUnwrap(nearbyMap.annotations.compactMap { $0 as? NearbyTeamPin }.first)

@@ -46,7 +46,7 @@ private struct WaypointCameraError: CustomCameraErrorScreen {
     let closeCustomCameraAction: () -> Void
 
     var body: some View {
-        Label("相机暂不可用，可从相册添加照片", systemImage: "camera")
+        Label(L10n.ui("相机暂不可用，可从相册添加照片"), systemImage: "camera")
             .padding()
     }
 }
@@ -67,9 +67,9 @@ private struct WaypointCameraScreen: CustomCameraScreen {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
             if cameraManager.attributes.sessionState == .failed {
-                Text("相机暂不可用，可从相册添加照片")
+                Text(L10n.ui("相机暂不可用，可从相册添加照片"))
             } else if !isCameraControlsEnabled {
-                ProgressView().tint(.white).accessibilityLabel("相机启动中")
+                ProgressView().tint(.white).accessibilityLabel(L10n.ui("相机启动中"))
             } else if !busy {
                 controls
                     .onCameraCaptureEvent(isEnabled: !switching && !busy) { event in
@@ -91,14 +91,14 @@ private struct WaypointCameraScreen: CustomCameraScreen {
                             .foregroundStyle(flashMode == .off ? Color.white : .yellow)
                             .frame(width: 44, height: 44).background(.black.opacity(0.45), in: Circle())
                     }
-                    .accessibilityLabel(flashMode == .off ? "开启闪光灯" : "关闭闪光灯")
+                    .accessibilityLabel(flashMode == .off ? L10n.ui("开启闪光灯") : L10n.ui("关闭闪光灯"))
                     .frame(maxWidth: .infinity)
                 }
                 if cameraManager.frontCameraInput != nil && cameraManager.backCameraInput != nil {
                     Button(action: flip) {
                         Image(systemName: "camera.rotate").frame(width: 44, height: 44)
                             .background(.black.opacity(0.45), in: Circle())
-                    }.accessibilityLabel("切换前后摄像头")
+                    }.accessibilityLabel(L10n.ui("切换前后摄像头"))
                 }
             }
             Spacer()
@@ -112,7 +112,7 @@ private struct WaypointCameraScreen: CustomCameraScreen {
                 Circle().fill(.white).padding(5).overlay(Circle().stroke(.white, lineWidth: 3))
                     .frame(width: 72, height: 72)
             }
-            .accessibilityLabel("拍摄沿途照片").accessibilityIdentifier("waypoint.shutter")
+            .accessibilityLabel(L10n.ui("拍摄沿途照片")).accessibilityIdentifier("waypoint.shutter")
         }.padding(20).disabled(switching)
     }
 
@@ -124,7 +124,7 @@ private struct WaypointCameraScreen: CustomCameraScreen {
                 let active = selected?.id == preset.id
                 Button {
                     do { try setZoomPreset(preset) }
-                    catch { onFailure("无法调整相机变焦，请重试。") }
+                    catch { onFailure(L10n.ui("无法调整相机变焦，请重试。")) }
                 } label: {
                     Text(CameraZoomPreset.zoomLabel(displayZoomFactor: preset.displayZoomFactor,
                                                     currentDisplayZoomFactor: current, isSelected: active))
@@ -143,7 +143,7 @@ private struct WaypointCameraScreen: CustomCameraScreen {
             defer { switching = false }
             setFlashMode(.off)
             do { try await setCameraPosition(cameraPosition == .front ? .back : .front) }
-            catch { onFailure("切换摄像头失败，请重试。") }
+            catch { onFailure(L10n.ui("切换摄像头失败，请重试。")) }
         }
     }
 }

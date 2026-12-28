@@ -16,7 +16,7 @@ struct ChatAttachmentMap: View {
         } else if room.type == "destination" {
             ChatAreaAttachment(room: room, attach: attach, mention: mention)
         } else {
-            ContentUnavailableView("当前会话不支持位置共享", systemImage: "location.slash")
+            ContentUnavailableView(L10n.ui("当前会话不支持位置共享"), systemImage: "location.slash")
         }
     }
 }
@@ -60,17 +60,17 @@ enum ChatAttachmentLocation {
     static func problem(_ error: Error) -> String {
         switch error {
         case let error as ChatMapError: return error.localizedDescription
-        case DestinationAPIError.http(_, "OUTSIDE_BOUNDARY"): return "当前位置不在地点范围内，可以改选公开地点。"
+        case DestinationAPIError.http(_, "OUTSIDE_BOUNDARY"): return L10n.ui("当前位置不在地点范围内，可以改选公开地点。")
         case DestinationAPIError.http(_, "STALE_SAMPLE"), DestinationAPIError.http(_, "LOW_ACCURACY"):
-            return "定位已过期或不够准确，请重新定位。"
-        case DestinationAPIError.http(_, "BOUNDARY_CHANGED"): return "地点范围已更新，请重新进入会话。"
-        case DestinationAPIError.http(429, _): return "操作太频繁，请稍后再试。"
+            return L10n.ui("定位已过期或不够准确，请重新定位。")
+        case DestinationAPIError.http(_, "BOUNDARY_CHANGED"): return L10n.ui("地点范围已更新，请重新进入会话。")
+        case DestinationAPIError.http(429, _): return L10n.ui("操作太频繁，请稍后再试。")
         case DestinationAPIError.http(let status, _) where [401,403,404,409,410].contains(status):
-            return "位置共享权限或会话状态已变化，请重新进入会话。"
+            return L10n.ui("位置共享权限或会话状态已变化，请重新进入会话。")
         case let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost:
-            return "当前网络不可用，请连接网络后重试。"
-        case let error as URLError where error.code == .timedOut: return "网络响应较慢，请稍后重试。"
-        default: return "暂时无法获取位置服务，请稍后重试。"
+            return L10n.ui("当前网络不可用，请连接网络后重试。")
+        case let error as URLError where error.code == .timedOut: return L10n.ui("网络响应较慢，请稍后重试。")
+        default: return L10n.ui("暂时无法获取位置服务，请稍后重试。")
         }
     }
 }
@@ -145,18 +145,18 @@ private struct ChatAreaAttachment: View {
                 if geometry != nil {
                     Button { fit = UUID() } label: {
                         Image(systemName: "scope").frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
-                    }.accessibilityLabel("查看完整地点范围").padding(10)
+                    }.accessibilityLabel(L10n.ui("查看完整地点范围")).padding(10)
                 }
             }
             .overlay(alignment: .topLeading) {
                 if tiles.retryable && geometry != nil {
                     Button { tiles = ChatBaseMapLoad() } label: {
-                        Label("底图未加载完整 · 重试", systemImage: "arrow.clockwise")
+                        Label(L10n.ui("底图未加载完整 · 重试"), systemImage: "arrow.clockwise")
                             .font(.caption).padding(.horizontal, 12).frame(minHeight: 44)
                             .background(.regularMaterial, in: Capsule())
                     }.padding(8).accessibilityIdentifier("chat.attachment.area.reloadMap")
                 } else if runtime.transportOffline {
-                    Label("当前离线", systemImage: "wifi.slash").font(.caption).padding(8)
+                    Label(L10n.ui("当前离线"), systemImage: "wifi.slash").font(.caption).padding(8)
                         .background(.regularMaterial, in: Capsule()).padding(10)
                 }
             }
@@ -174,7 +174,7 @@ private struct ChatAreaAttachment: View {
                                 }
                             }
                         } label: {
-                            Label("提到公开地点", systemImage: "mappin.and.ellipse")
+                            Label(L10n.ui("提到公开地点"), systemImage: "mappin.and.ellipse")
                                 .font(.body.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 20).frame(minHeight: 44)
                         }
@@ -197,37 +197,37 @@ private struct ChatAreaAttachment: View {
 
     @ViewBuilder private var controls: some View {
         if !available {
-            Label("此地点尚未开放大致位置共享", systemImage: "location.slash")
+            Label(L10n.ui("此地点尚未开放大致位置共享"), systemImage: "location.slash")
                 .font(.subheadline).foregroundStyle(.secondary).padding()
         } else if loading || locating {
             HStack {
                 ProgressView()
-                Text(loading ? "正在读取地点范围…" : "正在确认所在范围…").font(.subheadline)
+                Text(loading ? L10n.ui("正在读取地点范围…") : L10n.ui("正在确认所在范围…")).font(.subheadline)
                 Spacer()
-                if locating { Button("取消") { clear() } }
+                if locating { Button(L10n.ui("取消")) { clear() } }
             }.padding()
         } else if denied {
-            ChatLocationAction(icon: "location.slash.fill", color: .orange, title: "打开定位权限",
-                                 subtitle: "请允许使用期间定位，或改用公开地点。") {
+            ChatLocationAction(icon: "location.slash.fill", color: .orange, title: L10n.ui("打开定位权限"),
+                                 subtitle: L10n.ui("请允许使用期间定位，或改用公开地点。")) {
                 if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
             }
         } else if let problem {
-            ChatLocationAction(icon: "arrow.clockwise", color: .blue, title: "重新尝试", subtitle: problem) {
+            ChatLocationAction(icon: "arrow.clockwise", color: .blue, title: L10n.ui("重新尝试"), subtitle: problem) {
                 if geometry == nil { retry += 1 } else { locating = true }
             }
         } else if let (presence, preview) = result, let expiry = ChatDate.parse(preview.expiresAt) {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
                 let valid = tick.date < expiry
                 ChatLocationAction(icon: "location.fill", color: .blue,
-                    title: valid ? "将「" + preview.label + "」加入草稿" : "位置已过期，重新定位",
-                    subtitle: "群成员只会看到区域名称，确认发消息后才分享。") {
+                    title: valid ? L10n.ui("将「") + preview.label + L10n.ui("」加入草稿") : L10n.ui("位置已过期，重新定位"),
+                    subtitle: L10n.ui("群成员只会看到区域名称，确认发消息后才分享。")) {
                     guard available, phase == .active else { return }
                     if Date() < expiry { attach(presence, preview) } else { locating = true }
                 }
             }
         } else {
-            ChatLocationAction(icon: "location.fill", color: .blue, title: "预览我的大致位置",
-                subtitle: "仅提交所在网格，不发送精确坐标。地图标注为公开地点。") { locating = true }
+            ChatLocationAction(icon: "location.fill", color: .blue, title: L10n.ui("预览我的大致位置"),
+                subtitle: L10n.ui("仅提交所在网格，不发送精确坐标。地图标注为公开地点。")) { locating = true }
                 .accessibilityIdentifier("chat.attachment.area.preview")
         }
     }

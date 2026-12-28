@@ -283,7 +283,7 @@ private nonisolated final class TrackMarker: MKPointAnnotation {
         self.role = role
         super.init()
         coordinate = point
-        title = role.rawValue
+        title = L10n.ui(role.rawValue)
         let stamps = times.compactMap { $0 }.map {
             Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .standard)
         }
@@ -300,9 +300,9 @@ private nonisolated final class TrackMarker: MKPointAnnotation {
         marker.canShowCallout = true
         marker.clusteringIdentifier = nil
         switch role {
-        case .start: marker.glyphText = "起"; marker.markerTintColor = .systemGreen
+        case .start: marker.glyphText = L10n.ui("起"); marker.markerTintColor = .systemGreen
         case .end: marker.glyphImage = UIImage(systemName: "flag.checkered"); marker.markerTintColor = .systemRed
-        case .both: marker.glyphText = "起终"; marker.markerTintColor = .systemIndigo
+        case .both: marker.glyphText = L10n.ui("起终"); marker.markerTintColor = .systemIndigo
         case .resumed, .reopened, .signal:
             marker.glyphImage = UIImage(systemName: role == .signal ? "location.fill" : "play.fill")
             marker.markerTintColor = .systemOrange

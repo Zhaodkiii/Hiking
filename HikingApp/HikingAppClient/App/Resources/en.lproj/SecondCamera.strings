@@ -46,3 +46,9 @@
 "second_camera.multi.discard_all_title" = "Discard all photos?";
 "second_camera.multi.discard_all_message" = "Captured photos will not be saved.";
 "second_camera.multi.discard_action" = "Discard";
+"second_camera.public_preview.close" = "Close";
+"second_camera.public_preview.image_load_failed" = "Can’t load image";
+"second_camera.public_preview.empty" = "No images to preview";
+"second_camera.public_preview.file_missing" = "File no longer available";
+"second_camera.multi.thumbnail_fallback" = "Preview thumbnail";
+"second_camera.public_preview.thumbnail_a11y" = "Photo %d of %d";

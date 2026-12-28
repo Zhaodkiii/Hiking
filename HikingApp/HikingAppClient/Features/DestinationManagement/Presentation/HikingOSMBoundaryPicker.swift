@@ -57,33 +57,33 @@ struct HikingOSMBoundaryPicker: View {
             List {
                 Section {
                     HStack {
-                        TextField("地名，例如大蜀山", text: $text)
+                        TextField(L10n.ui("地名，例如大蜀山"), text: $text)
                             .submitLabel(.search).onSubmit { Task { await search(false) } }
                             .onChange(of: text) { _, _ in
                                 if !busy { results = []; searched = false; error = nil }
                             }
-                        Button("搜索") { Task { await search(false) } }
+                        Button(L10n.ui("搜索")) { Task { await search(false) } }
                             .buttonStyle(.borderedProminent).disabled(query.count < 2)
                     }
                 } footer: {
-                    Text("输入至少两个字，优先查询服务器已导入的地图数据。")
+                    Text(L10n.ui("输入至少两个字，优先查询服务器已导入的地图数据。"))
                 }.disabled(busy)
                 if busy {
-                    ProgressView(online ? "正在在线查找范围…" : "正在匹配本地范围…")
+                    ProgressView(online ? L10n.ui("正在在线查找范围…") : L10n.ui("正在匹配本地范围…"))
                 } else if let error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                 } else if searched && results.isEmpty {
-                    ContentUnavailableView("没有找到可用边界", systemImage: "map",
-                        description: Text("试试公园全名或去掉城市名。只有定位点的地点需要手绘范围。"))
+                    ContentUnavailableView(L10n.ui("没有找到可用边界"), systemImage: "map",
+                        description: Text(L10n.ui("试试公园全名或去掉城市名。只有定位点的地点需要手绘范围。")))
                 } else if !results.isEmpty {
-                    Section(online ? "在线结果 · 选择预览" : "本地结果 · 选择预览") {
+                    Section(online ? L10n.ui("在线结果 · 选择预览") : L10n.ui("本地结果 · 选择预览")) {
                         ForEach(results) { area in
                             NavigationLink {
                                 OSMPreview(area: area, original: original, apply: apply)
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(area.name).font(.headline)
-                                    Text("\(area.kind) · 约 \(area.areaKm2.formatted()) km² · \(area.address)")
+                                    Text(L10n.ui("{1} · 约 {2} km² · {3}", "\(area.kind)", "\(area.areaKm2.formatted())", "\(area.address)"))
                                         .font(.subheadline).foregroundStyle(.secondary)
                                 }.padding(.vertical, 4)
                             }
@@ -91,18 +91,18 @@ struct HikingOSMBoundaryPicker: View {
                     }
                 }
                 Section {
-                    Button("在线查找范围", systemImage: "globe.asia.australia") {
+                    Button(L10n.ui("在线查找范围"), systemImage: "globe.asia.australia") {
                         Task { await search(true) }
                     }.disabled(busy || query.count < 2)
                 } footer: {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("点击后，服务器会将输入的地名发送到 Nominatim 搜索中国境内的范围。不会发送设备位置。")
+                        Text(L10n.ui("点击后，服务器会将输入的地名发送到 Nominatim 搜索中国境内的范围。不会发送设备位置。"))
                         OSMCredit()
                     }
                 }
             }
-            .navigationTitle("获取地点范围")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .navigationTitle(L10n.ui("获取地点范围"))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } } }
             .task {
                 guard !started else { return }
                 started = true
@@ -141,29 +141,29 @@ private struct OSMPreview: View {
                              center: proposal.center, fitRequest: fit)
             .navigationTitle(area.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button("查看全范围", systemImage: "viewfinder") { fit = UUID() }
+                Button(L10n.ui("查看全范围"), systemImage: "viewfinder") { fit = UUID() }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("\(area.kind) · 约 \(area.areaKm2.formatted()) km² · \(area.points) 个坐标").font(.headline)
+                    Text(L10n.ui("{1} · 约 {2} km² · {3} 个坐标", "\(area.kind)", "\(area.areaKm2.formatted())", "\(area.points)")).font(.headline)
                     Text(area.address).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     if original.geometry != nil {
-                        Toggle("对比当前范围（橙色）", isOn: $compare)
+                        Toggle(L10n.ui("对比当前范围（橙色）"), isOn: $compare)
                             .onChange(of: compare) { _, _ in fit = UUID() }
                     }
-                    if original.center != nil { Toggle("保留原展示中心", isOn: $retain) }
-                    Text("青色为候选范围。采用后仅更新编辑内容，核实前按估算处理。")
+                    if original.center != nil { Toggle(L10n.ui("保留原展示中心"), isOn: $retain) }
+                    Text(L10n.ui("青色为候选范围。采用后仅更新编辑内容，核实前按估算处理。"))
                         .font(.footnote).foregroundStyle(.secondary)
                     HStack {
                         OSMCredit()
                         Spacer()
                         if let url = URL(string: area.sourceRef) {
-                            Link(area.date.isEmpty ? "查看来源" : area.date, destination: url).font(.caption)
+                            Link(area.date.isEmpty ? L10n.ui("查看来源") : area.date, destination: url).font(.caption)
                         }
                     }
                     HStack {
-                        Button("手动微调") { edit = true }.buttonStyle(.bordered)
-                        Button { apply(proposal) } label: { Text("采用范围").frame(maxWidth: .infinity) }
+                        Button(L10n.ui("手动微调")) { edit = true }.buttonStyle(.bordered)
+                        Button { apply(proposal) } label: { Text(L10n.ui("采用范围")).frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent)
                     }.controlSize(.large)
                 }.padding().background(.regularMaterial)

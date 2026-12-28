@@ -33,7 +33,7 @@ struct SecondCameraPublicMediaPreview: View {
                 Image(systemName: "xmark").font(.headline).foregroundStyle(.white)
                     .frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle())
             }
-            .accessibilityLabel("关闭")
+            .accessibilityLabel(L10n.ui("关闭"))
             .padding(12)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -181,7 +181,7 @@ private struct CameraPreviewThumbnail: View {
     var body: some View {
         SecondCameraPreviewRailCellView(
             thumbnail: image, isSelected: selected,
-            accessibilityLabelText: "第 \(page + 1) 张，共 \(count) 张", onSelect: select
+            accessibilityLabelText: L10n.ui("第 {1} 张，共 {2} 张", "\(page + 1)", "\(count)"), onSelect: select
         )
         .onChange(of: nearby) {
             if nearby, let image { publish(image) }

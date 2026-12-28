@@ -29,7 +29,7 @@ struct HikingReviewEditorView: View {
                         if review.rating > 0 { reasonSection }
                         notesSection
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("照片").font(.headline)
+                            Text(L10n.ui("照片")).font(.headline)
                             HikingReviewPhotosView(session: session, record: record, review: $review,
                                                   isImporting: $isImporting,
                                                   onImport: persistDraft)
@@ -45,9 +45,9 @@ struct HikingReviewEditorView: View {
                 saveButton
             } else {
                 ContentUnavailableView {
-                    Label("评价尚未载入", systemImage: "doc.text")
+                    Label(L10n.ui("评价尚未载入"), systemImage: "doc.text")
                 } actions: {
-                    Button("重新载入", action: load)
+                    Button(L10n.ui("重新载入"), action: load)
                 }
             }
         }
@@ -64,24 +64,24 @@ struct HikingReviewEditorView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { persistDraft() }
         }
-        .confirmationDialog("如何处理本次修改？", isPresented: $showExitOptions, titleVisibility: .visible) {
-            Button("保留草稿并退出") { if persistDraft() { close() } }
-            Button("放弃修改", role: .destructive) {
+        .confirmationDialog(L10n.ui("如何处理本次修改？"), isPresented: $showExitOptions, titleVisibility: .visible) {
+            Button(L10n.ui("保留草稿并退出")) { if persistDraft() { close() } }
+            Button(L10n.ui("放弃修改"), role: .destructive) {
                 do { try session.discardDraft(for: record); close() }
                 catch { errorMessage = error.localizedDescription }
             }
-            Button("继续编辑", role: .cancel) {}
+            Button(L10n.ui("继续编辑"), role: .cancel) {}
         }
-        .alert("未能完成操作", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button("好", role: .cancel) {}
+        .alert(L10n.ui("未能完成操作"), isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button(L10n.ui("好"), role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
     }
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("评价这次徒步").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                Text("记录路线体验与沿途见闻").font(.subheadline).foregroundStyle(.secondary)
+                Text(L10n.ui("评价这次徒步")).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(L10n.ui("记录路线体验与沿途见闻")).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Button {
@@ -91,14 +91,14 @@ struct HikingReviewEditorView: View {
                 Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44)
                     .background(Color(uiColor: .secondarySystemBackground), in: Circle())
             }
-            .accessibilityLabel("关闭评价").accessibilityIdentifier("review.close")
+            .accessibilityLabel(L10n.ui("关闭评价")).accessibilityIdentifier("review.close")
             .disabled(isImporting)
         }.padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
     }
 
     private var ratingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("总体评分").font(.headline)
+            Text(L10n.ui("总体评分")).font(.headline)
             HStack(spacing: 0) {
                 ForEach(1...5, id: \.self) { score in
                     Button {
@@ -109,7 +109,7 @@ struct HikingReviewEditorView: View {
                             .font(.title).foregroundStyle(score <= review.rating ? ink : .gray)
                             .frame(minWidth: 44, minHeight: 44)
                     }
-                    .accessibilityLabel("\(score) 星").accessibilityAddTraits(score == review.rating ? .isSelected : [])
+                    .accessibilityLabel(L10n.ui("{1} 星", "\(score)")).accessibilityAddTraits(score == review.rating ? .isSelected : [])
                     .accessibilityIdentifier("review.rating.\(score)")
                 }
             }
@@ -118,8 +118,8 @@ struct HikingReviewEditorView: View {
 
     private var reasonSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(["", "哪些地方不尽人意？", "有哪些地方可以改善？", "这次体验怎么样？",
-                  "你喜欢这条路线的哪些地方？", "你喜欢这条路线的哪些地方？"][min(max(review.rating, 0), 5)]).font(.headline)
+            Text(["", L10n.ui("哪些地方不尽人意？"), L10n.ui("有哪些地方可以改善？"), L10n.ui("这次体验怎么样？"),
+                  L10n.ui("你喜欢这条路线的哪些地方？"), L10n.ui("你喜欢这条路线的哪些地方？")][min(max(review.rating, 0), 5)]).font(.headline)
             ReviewTagLayout {
                 ForEach(HikingReviewOptions.reasons(for: review.rating), id: \.self) { value in
                     option(value, selected: review.reasons.contains(value)) { toggle(value, in: &review.reasons) }
@@ -130,11 +130,11 @@ struct HikingReviewEditorView: View {
 
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("徒步心得").font(.headline)
+            Text(L10n.ui("徒步心得")).font(.headline)
             ZStack(alignment: .topLeading) {
                 HikingReviewNotesField(text: $review.notes, composing: $composingNotes)
                 if review.notes.isEmpty && !composingNotes {
-                    Text("写下路线特色、沿途设施，或出发前值得留意的事。")
+                    Text(L10n.ui("写下路线特色、沿途设施，或出发前值得留意的事。"))
                         .foregroundStyle(.tertiary).padding(12).allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -146,7 +146,7 @@ struct HikingReviewEditorView: View {
 
     private var difficultySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("难度").font(.headline)
+            Text(L10n.ui("难度")).font(.headline)
             ReviewTagLayout {
                 ForEach(HikingReviewOptions.difficulties, id: \.0) { value, symbol, color in
                     option(value, symbol: symbol, color: color, selected: review.difficulty == value) {
@@ -159,7 +159,7 @@ struct HikingReviewEditorView: View {
 
     private var conditionsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("步道路况").font(.headline)
+            Text(L10n.ui("步道路况")).font(.headline)
             ReviewTagLayout {
                 ForEach(HikingReviewOptions.conditions, id: \.0) { value, symbol in
                     option(value, symbol: symbol, selected: review.conditions.contains(value)) {
@@ -174,20 +174,20 @@ struct HikingReviewEditorView: View {
 
     private var accessSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("通行与停车").font(.headline)
-            Text("入场要求").font(.subheadline)
+            Text(L10n.ui("通行与停车")).font(.headline)
+            Text(L10n.ui("入场要求")).font(.subheadline)
             ReviewTagLayout {
                 ForEach(["需许可证", "收入场费"], id: \.self) { value in
                     option(value, selected: review.access.contains(value)) { toggle(value, in: &review.access) }
                 }
             }
-            Text("停车费").font(.subheadline)
+            Text(L10n.ui("停车费")).font(.subheadline)
             ReviewTagLayout {
                 ForEach(["免费", "收费"], id: \.self) { value in
                     option(value, selected: review.parkingCost == value) { review.parkingCost = review.parkingCost == value ? nil : value }
                 }
             }
-            Text("停车场规模").font(.subheadline)
+            Text(L10n.ui("停车场规模")).font(.subheadline)
             HStack(spacing: 0) {
                 ForEach(Array(["小型", "中型", "大型"].enumerated()), id: \.offset) { index, value in
                     Button {
@@ -197,11 +197,11 @@ struct HikingReviewEditorView: View {
                             ForEach(0...index, id: \.self) { _ in Image(systemName: "car") }
                         }.frame(maxWidth: .infinity, minHeight: 44)
                             .overlay { RoundedRectangle(cornerRadius: 7).stroke(review.parkingSize == value ? ink : .gray.opacity(0.28), lineWidth: review.parkingSize == value ? 2 : 1) }
-                    }.accessibilityLabel("\(value)停车场").accessibilityAddTraits(review.parkingSize == value ? .isSelected : [])
+                    }.accessibilityLabel(L10n.ui("{1}停车场", L10n.ui(value))).accessibilityAddTraits(review.parkingSize == value ? .isSelected : [])
                 }
             }
             if let size = review.parkingSize {
-                Text(size == "中型" ? "中型 · 10–30 个车位" : size == "小型" ? "小型 · 少于 10 个车位" : "大型 · 超过 30 个车位")
+                Text(size == "中型" ? L10n.ui("中型 · 10–30 个车位") : size == "小型" ? L10n.ui("小型 · 少于 10 个车位") : L10n.ui("大型 · 超过 30 个车位"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -212,7 +212,7 @@ struct HikingReviewEditorView: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let symbol { Image(systemName: symbol).foregroundStyle(color ?? ink) }
-                Text(title)
+                Text(L10n.ui(title))
             }
             .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
             .overlay { RoundedRectangle(cornerRadius: 9).stroke(selected ? ink : .gray.opacity(0.3), lineWidth: selected ? 2 : 1) }
@@ -229,7 +229,7 @@ struct HikingReviewEditorView: View {
                 onSaved()
             } catch { errorMessage = error.localizedDescription }
         } label: {
-            Text("保存评价").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+            Text(L10n.ui("保存评价")).font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(review.rating > 0 ? Color.white : Color.secondary)
                 .background(review.rating > 0 ? ink : Color(uiColor: .secondarySystemBackground), in: Capsule())
         }.buttonStyle(.plain).disabled(review.rating == 0 || isImporting || composingNotes || isClosing)

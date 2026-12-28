@@ -18,22 +18,22 @@ struct PlazaVisit: Identifiable {
     var trail: String? { team?.routeTitle ?? person?.route }
     var label: String {
         if let team { return "\(name) · \(team.size)/\(team.capacity)" }
-        return name + (person?.mine == true ? " · 我" : " · 单人")
+        return name + (person?.mine == true ? L10n.ui(" · 我") : L10n.ui(" · 单人"))
     }
     var time: String {
         let day = OutingClock.label.string(from: date)
-        guard let clock = team?.departure ?? person?.departure, !clock.isEmpty else { return day + " 待定" }
+        guard let clock = team?.departure ?? person?.departure, !clock.isEmpty else { return day + L10n.ui(" 待定") }
         return day + " " + clock.prefix(5)
     }
     var action: String {
         if let team {
-            if team.member { return "我的队伍" }
-            if team.pending { return "已申请 · 查看" }
-            if team.size >= team.capacity || team.visibility == "invite" { return "查看计划" }
-            return "申请加入"
+            if team.member { return L10n.ui("我的队伍") }
+            if team.pending { return L10n.ui("已申请 · 查看") }
+            if team.size >= team.capacity || team.visibility == "invite" { return L10n.ui("查看计划") }
+            return L10n.ui("申请加入")
         }
-        if person?.mine == true { return "编辑出行" }
-        return person?.invites == true ? "聊聊并邀同行" : "聊一聊"
+        if person?.mine == true { return L10n.ui("编辑出行") }
+        return person?.invites == true ? L10n.ui("聊聊并邀同行") : L10n.ui("聊一聊")
     }
     static func entries(_ data: OutingData, start: Date, mine: TrailLook?, preferLocal: Bool = true) -> [Self] {
         let teams = data.teams.map { item in
@@ -109,16 +109,16 @@ struct PlazaWindow: View {
         VStack(spacing: 10) {
             if !header {
                 HStack {
-                    Text(timeline ? "找同行" : (place.name.contains("湖") ? "湖畔小广场" : "徒步小广场")).font(.title.bold())
+                    Text(timeline ? L10n.ui("找同行") : (place.name.contains("湖") ? L10n.ui("湖畔小广场") : L10n.ui("徒步小广场"))).font(.title.bold())
                     Spacer()
                     Button { if sample != nil { demoNotice = true } else { roster = true } } label: {
-                        Label("约伴",systemImage:"plus").font(.headline)
+                        Label(L10n.ui("约伴"),systemImage:"plus").font(.headline)
                             .padding(.horizontal,16).frame(height:34)
                             .foregroundStyle(Color.outingGreen)
                             .background(Color.green.opacity(0.16),in:Capsule()).frame(minHeight:44)
                     }.buttonStyle(.plain).accessibilityIdentifier("place.create")
-                        .alert("本地演示",isPresented:$demoNotice) { Button("知道了") {} }
-                            message:{ Text("在正式地点页可以登记单人出行或发起队伍。") }
+                        .alert(L10n.ui("本地演示"),isPresented:$demoNotice) { Button(L10n.ui("知道了")) {} }
+                            message:{ Text(L10n.ui("在正式地点页可以登记单人出行或发起队伍。")) }
                 }
                 .padding(.horizontal,11)
             }
@@ -145,7 +145,7 @@ struct PlazaWindow: View {
                     OutingRoster(api:api,place:place,day:day) { self.day = $0 }.id(day)
                 } else {
                     ScrollView { OutingCalendar(api:api,place:place) }
-                        .navigationTitle("选择约伴日期").navigationBarTitleDisplayMode(.inline)
+                        .navigationTitle(L10n.ui("选择约伴日期")).navigationBarTitleDisplayMode(.inline)
                 }
             }
         }
@@ -172,15 +172,15 @@ struct PlazaWindow: View {
                     Button { focus = nil; full = true } label: {
                         Image(systemName:"arrow.up.left.and.arrow.down.right").bold()
                             .frame(width:36,height:36).background(.regularMaterial,in:Circle()).frame(width:44,height:44)
-                    }.accessibilityLabel("全屏广场").accessibilityIdentifier("plaza.expand")
+                    }.accessibilityLabel(L10n.ui("全屏广场")).accessibilityIdentifier("plaza.expand")
                 }
                 if !header { Spacer() }
                 if loading { ProgressView().padding().background(.regularMaterial,in:Circle()) }
                 else if let error {
-                    Button(error + " · 重试") { refresh += 1 }.font(.footnote)
+                    Button(error + L10n.ui(" · 重试")) { refresh += 1 }.font(.footnote)
                         .padding(10).background(.regularMaterial,in:Capsule())
                 } else if visits.isEmpty {
-                    Text(api.accountID == nil ? "暂无公开队伍 · 登录查看单人" : "还没有公开约伴")
+                    Text(api.accountID == nil ? L10n.ui("暂无公开队伍 · 登录查看单人") : L10n.ui("还没有公开约伴"))
                         .font(.subheadline).padding(10).background(.regularMaterial,in:Capsule())
                 }
             }.padding(10).padding(.bottom, header ? 20 : 0)
@@ -192,16 +192,16 @@ struct PlazaWindow: View {
 
     private var dateButton: some View {
         Menu {
-            Button("未来 7 天") { day = nil }
-            Button("今天") { day = OutingClock.today }
-            Button("指定日期…") {
+            Button(L10n.ui("未来 7 天")) { day = nil }
+            Button(L10n.ui("今天")) { day = OutingClock.today }
+            Button(L10n.ui("指定日期…")) {
                 pickerDate = day ?? OutingClock.today
                 calendar = true
             }
         } label: {
             HStack(spacing:6) {
                 Image(systemName:"calendar")
-                Text(day.map(OutingClock.label.string(from:)) ?? "未来7天")
+                Text(day.map(OutingClock.label.string(from:)) ?? L10n.ui("未来7天"))
                 Image(systemName:"chevron.down").font(.caption.bold())
             }
                 .font(.subheadline.bold()).padding(.horizontal,12).frame(height:35)
@@ -211,9 +211,9 @@ struct PlazaWindow: View {
 
     private var datePicker: some View {
         NavigationStack {
-            DatePicker("日期",selection:$pickerDate,in:OutingClock.today...OutingClock.last,displayedComponents:.date)
+            DatePicker(L10n.ui("日期"),selection:$pickerDate,in:OutingClock.today...OutingClock.last,displayedComponents:.date)
                 .datePickerStyle(.graphical).padding().environment(\.timeZone,OutingClock.calendar.timeZone)
-                .toolbar { Button("完成") { day = OutingClock.calendar.startOfDay(for:pickerDate);calendar = false } }
+                .toolbar { Button(L10n.ui("完成")) { day = OutingClock.calendar.startOfDay(for:pickerDate);calendar = false } }
         }.presentationDetents([.medium,.large])
     }
 
@@ -241,7 +241,7 @@ struct PlazaWindow: View {
             if Task.isCancelled { return }
             focus = nil
             visits = []
-            self.error = "约伴加载失败"
+            self.error = L10n.ui("约伴加载失败")
         }
         loading = false
     }

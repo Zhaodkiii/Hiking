@@ -57,17 +57,17 @@ private struct AvatarControls: View {
                     if let progress = model.progress {
                         portrait
                         ProgressView(value: progress).frame(maxWidth: 180)
-                        Text(progress < 1 ? "正在上传 \(Int(progress * 100))%" : "正在确认上传…")
+                        Text(progress < 1 ? L10n.ui("正在上传 {1}%", "\(Int(progress * 100))") : L10n.ui("正在确认上传…"))
                             .font(.caption).monospacedDigit()
-                        Button("取消上传", role: .cancel) { Task { await model.remove(cancelOnly: true) } }
+                        Button(L10n.ui("取消上传"), role: .cancel) { Task { await model.remove(cancelOnly: true) } }
                     } else if preparing {
-                        ProgressView("正在读取照片…")
+                        ProgressView(L10n.ui("正在读取照片…"))
                     } else {
                         Menu {
                             if model.state?.canUpload == true {
-                                Button("从相册选择", systemImage: "photo") { library = true }
+                                Button(L10n.ui("从相册选择"), systemImage: "photo") { library = true }
                                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                    Button("拍照", systemImage: "camera") {
+                                    Button(L10n.ui("拍照"), systemImage: "camera") {
                                         Task {
                                             if await AVCaptureDevice.requestAccess(for: .video) { camera = true }
                                             else { denied = true }
@@ -76,29 +76,29 @@ private struct AvatarControls: View {
                                 }
                             }
                             if model.state?.current?.largeUrl != nil {
-                                Button("查看当前头像", systemImage: "person.crop.square") { preview = true }
+                                Button(L10n.ui("查看当前头像"), systemImage: "person.crop.square") { preview = true }
                             }
-                            Button("刷新头像", systemImage: "arrow.clockwise") {
+                            Button(L10n.ui("刷新头像"), systemImage: "arrow.clockwise") {
                                 Task { model.warning = nil; await model.refresh() }
                             }
                             if model.state?.current != nil {
-                                Button("移除头像", systemImage: "trash", role: .destructive) { remove = true }
+                                Button(L10n.ui("移除头像"), systemImage: "trash", role: .destructive) { remove = true }
                             }
                         } label: {
                             VStack(spacing: 5) {
                                 portrait.matchedTransitionSource(id: 0, in: photoTransition)
-                                Text(model.state?.current == nil ? "设置头像" : "更换头像").font(.subheadline)
+                                Text(model.state?.current == nil ? L10n.ui("设置头像") : L10n.ui("更换头像")).font(.subheadline)
                             }
                         }
-                        if model.state?.canUpload == false { Text("当前账号暂不可上传头像").font(.caption) }
-                        if model.retry { Button("继续上传") { model.resume() } }
+                        if model.state?.canUpload == false { Text(L10n.ui("当前账号暂不可上传头像")).font(.caption) }
+                        if model.retry { Button(L10n.ui("继续上传")) { model.resume() } }
                         if model.state?.pending != nil {
-                            Text("等待上传").font(.caption)
-                            Button("取消本次更换", role: .destructive) { Task { await model.remove(cancelOnly: true) } }
+                            Text(L10n.ui("等待上传")).font(.caption)
+                            Button(L10n.ui("取消本次更换"), role: .destructive) { Task { await model.remove(cancelOnly: true) } }
                         } else if model.state?.lastResult?.state == "rejected" {
-                            Text("图片校验失败，请重新选择。").font(.caption)
+                            Text(L10n.ui("图片校验失败，请重新选择。")).font(.caption)
                         } else if model.state?.lastResult?.state == "expired" {
-                            Text("上次上传已过期，请重新选择。").font(.caption)
+                            Text(L10n.ui("上次上传已过期，请重新选择。")).font(.caption)
                         }
                     }
                     if let warning = model.warning { Text(warning).font(.caption).foregroundStyle(.secondary) }
@@ -106,20 +106,20 @@ private struct AvatarControls: View {
                 .imagePreviewPresentation(isPresented: $preview, in: photoTransition) {
                     NavigationStack {
                         AvatarPhoto(url: model.state?.current?.largeUrl, owner: model.scope).aspectRatio(1, contentMode: .fit)
-                            .clipped().padding().navigationTitle("当前头像").navigationBarTitleDisplayMode(.inline)
-                            .toolbar { Button("完成") { preview = false } }
+                            .clipped().padding().navigationTitle(L10n.ui("当前头像")).navigationBarTitleDisplayMode(.inline)
+                            .toolbar { Button(L10n.ui("完成")) { preview = false } }
                     }.presentationDetents([.medium, .large])
                 }
-                .alert("无法使用相机", isPresented: $denied) {
-                    Button("打开设置") {
+                .alert(L10n.ui("无法使用相机"), isPresented: $denied) {
+                    Button(L10n.ui("打开设置")) {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
-                    Button("从相册选择") { library = true }
-                    Button("取消", role: .cancel) {}
-                } message: { Text("请在系统设置中允许相机访问，或改从相册选择。") }
+                    Button(L10n.ui("从相册选择")) { library = true }
+                    Button(L10n.ui("取消"), role: .cancel) {}
+                } message: { Text(L10n.ui("请在系统设置中允许相机访问，或改从相册选择。")) }
                 .onChange(of: model.state?.avatarRevision) { old, new in
                     if old != nil, old != new, model.state?.current != nil {
-                        UIAccessibility.post(notification: .announcement, argument: "头像已更新")
+                        UIAccessibility.post(notification: .announcement, argument: L10n.ui("头像已更新"))
                     }
                 }
                 .photosPicker(isPresented: $library, selection: $choice, matching: .images)
@@ -129,7 +129,7 @@ private struct AvatarControls: View {
                     defer { preparing = false; self.choice = nil }
                     guard let data = try? await choice.loadTransferable(type: Data.self),
                           let image = await CropInput.decode(data), !Task.isCancelled else {
-                        model.warning = "无法读取照片，请选择清晰的静态照片或检查 iCloud 网络。"
+                        model.warning = L10n.ui("无法读取照片，请选择清晰的静态照片或检查 iCloud 网络。")
                         return
                     }
                     crop = CropInput(image: image)
@@ -147,8 +147,8 @@ private struct AvatarControls: View {
                         model.upload(data, side: side)
                     }
                 }
-                .confirmationDialog("移除头像并取消正在进行的更换？", isPresented: $remove, titleVisibility: .visible) {
-                    Button("移除头像", role: .destructive) { Task { await model.remove(cancelOnly: false) } }
+                .confirmationDialog(L10n.ui("移除头像并取消正在进行的更换？"), isPresented: $remove, titleVisibility: .visible) {
+                    Button(L10n.ui("移除头像"), role: .destructive) { Task { await model.remove(cancelOnly: false) } }
                 }
             }
         }
@@ -235,19 +235,19 @@ struct AvatarCrop: View {
                         .simultaneousGesture(MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
                             .onEnded { zoom = min(4,max(1,zoom * $0.magnification)) })
                     }.aspectRatio(1, contentMode: .fit)
-                    Slider(value: $zoom, in: 1...4).accessibilityLabel("缩放头像")
-                    Button("重置") { zoom = 1; offset = .zero }
-                    Text("拖动或双指缩放来调整头像").font(.subheadline)
-                    Text("头像会显示在个人资料、聊天和已授权的位置共享中。更换头像不会开启位置共享。")
+                    Slider(value: $zoom, in: 1...4).accessibilityLabel(L10n.ui("缩放头像"))
+                    Button(L10n.ui("重置")) { zoom = 1; offset = .zero }
+                    Text(L10n.ui("拖动或双指缩放来调整头像")).font(.subheadline)
+                    Text(L10n.ui("头像会显示在个人资料、聊天和已授权的位置共享中。更换头像不会开启位置共享。"))
                         .font(.footnote).foregroundStyle(.secondary)
-                    if failed { Text("图片处理失败，请尝试其他照片。") }
+                    if failed { Text(L10n.ui("图片处理失败，请尝试其他照片。")) }
                 }.padding()
             }
-            .navigationTitle("调整头像").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.ui("调整头像")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button(L10n.ui("保存")) {
                         let side = min(1024, Int(min(image.size.width, image.size.height) * image.scale))
                         guard let data = Self.jpeg(image, rect: frame(CGFloat(side)), side: side) else { failed = true; return }
                         save(data, side)

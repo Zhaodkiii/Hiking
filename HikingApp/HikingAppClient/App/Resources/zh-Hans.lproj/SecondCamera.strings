@@ -46,3 +46,9 @@
 "second_camera.multi.discard_all_title" = "放弃所有照片？";
 "second_camera.multi.discard_all_message" = "已拍摄的照片不会保存。";
 "second_camera.multi.discard_action" = "放弃";
+"second_camera.public_preview.close" = "关闭";
+"second_camera.public_preview.image_load_failed" = "图片无法加载";
+"second_camera.public_preview.empty" = "没有可预览的图片";
+"second_camera.public_preview.file_missing" = "文件已失效";
+"second_camera.multi.thumbnail_fallback" = "预览缩略图";
+"second_camera.public_preview.thumbnail_a11y" = "第 %d 张，共 %d 张";

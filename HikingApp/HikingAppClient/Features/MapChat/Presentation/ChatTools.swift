@@ -90,8 +90,8 @@ struct ChatToolView: View {
             } else {
                 NavigationStack {
                     content
-                        .navigationTitle(tool.name).navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+                        .navigationTitle(L10n.ui(tool.name)).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("关闭")) { dismiss() } } }
                         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
                         .disabled(busy)
                         .navigationDestination(item: $share) { ChatResourceDetail(resource: $0) }
@@ -113,15 +113,15 @@ struct ChatToolView: View {
                 try await load()
             } catch { if !Task.isCancelled { self.error = ChatAttachmentError.message(error) } }
         }
-        .confirmationDialog("确认分享给“\(room.title)”", isPresented: Binding(
+        .confirmationDialog(L10n.ui("确认分享给“{1}”", "\(room.title)"), isPresented: Binding(
             get: { pendingResource != nil || pendingPlace != nil },
             set: { if !$0 { pendingResource = nil; pendingPlace = nil } }
         ), titleVisibility: .visible) {
             if let item = pendingResource {
-                Button("发送“" + (item.title ?? tool.name) + "”") { sendResource(item) }
+                Button(L10n.ui("发送“") + (item.title ?? L10n.ui(tool.name)) + "”") { sendResource(item) }
             }
             if let place = pendingPlace {
-                Button("提到“" + place.name + "”") {
+                Button(L10n.ui("提到“") + place.name + "”") {
                     perform {
                         try await runtime.send(ChatSend(clientMessageId: UUID().uuidString, kind: "text",
                             body: "提到 " + place.name, topicPlaceId: place.id))
@@ -129,7 +129,7 @@ struct ChatToolView: View {
                     }
                 }
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
     }
 
@@ -144,26 +144,26 @@ struct ChatToolView: View {
             if let resource = tool.resource { ChatResourceDetail(resource: resource) }
         case "收藏":
             List {
-                Picker("收藏类型", selection: $savedType) {
-                    Text("全部").tag("")
-                    Text("文字").tag("text")
-                    Text("图片").tag("image")
-                    Text("图文").tag("image_text")
-                    Text("图组").tag("album")
-                    Text("分享卡片").tag("resource")
+                Picker(L10n.ui("收藏类型"), selection: $savedType) {
+                    Text(L10n.ui("全部")).tag("")
+                    Text(L10n.ui("文字")).tag("text")
+                    Text(L10n.ui("图片")).tag("image")
+                    Text(L10n.ui("图文")).tag("image_text")
+                    Text(L10n.ui("图组")).tag("album")
+                    Text(L10n.ui("分享卡片")).tag("resource")
                 }
-                if saved.isEmpty && !loading { Label("暂无此类收藏", systemImage: "star") }
+                if saved.isEmpty && !loading { Label(L10n.ui("暂无此类收藏"), systemImage: "star") }
                 ForEach(saved) { row in
                     VStack(alignment: .leading) {
                         if let item = row.message {
                             Text(item.shortText).textSelection(.enabled)
-                            if let resource = item.resource { Button("查看详情") { share = resource } }
+                            if let resource = item.resource { Button(L10n.ui("查看详情")) { share = resource } }
                             if let body = item.body, item.kind == "text" {
-                                Button("加入草稿") { draft.wrappedValue += body; dismiss() }.buttonStyle(.borderless)
+                                Button(L10n.ui("加入草稿")) { draft.wrappedValue += body; dismiss() }.buttonStyle(.borderless)
                             }
-                        } else { Label("内容已不可用", systemImage: "lock") }
+                        } else { Label(L10n.ui("内容已不可用"), systemImage: "lock") }
                     }.swipeActions {
-                        Button("取消收藏", role: .destructive) {
+                        Button(L10n.ui("取消收藏"), role: .destructive) {
                             perform {
                                 let _: ChatWriteResult = try await runtime.api.delete("me/saved/\(row.id)/")
                                 refreshID = UUID()
@@ -175,15 +175,15 @@ struct ChatToolView: View {
             }.refreshable { refreshID = UUID() }
         case "查看回应":
             List {
-                Picker("回应", selection: $reactionFilter) {
-                    Text("全部").tag("")
+                Picker(L10n.ui("回应"), selection: $reactionFilter) {
+                    Text(L10n.ui("全部")).tag("")
                     ForEach((message?.reactions ?? []), id: \.key) { reaction in
                         Text((icons[reaction.key] ?? reaction.key) + " \(reaction.count)").tag(reaction.key)
                     }
                 }
                 .pickerStyle(.segmented)
                 ForEach((message?.reactions ?? []).filter { $0.mine }, id: \.key) { reaction in
-                    Button("取消我的回应 " + (icons[reaction.key] ?? reaction.key)) {
+                    Button(L10n.ui("取消我的回应 ") + (icons[reaction.key] ?? reaction.key)) {
                         guard let message else { return }
                         perform {
                             let _: ChatAck = try await runtime.api.delete("rooms/\(room.id)/messages/\(message.id)/reactions/\(reaction.key)/")
@@ -192,7 +192,7 @@ struct ChatToolView: View {
                         }
                     }
                 }
-                if !loading && members.isEmpty { Text("暂无可见回应").foregroundStyle(.secondary) }
+                if !loading && members.isEmpty { Text(L10n.ui("暂无可见回应")).foregroundStyle(.secondary) }
                 ForEach(members, id: \.rowID) { author in
                     HStack {
                         ChatPortrait(name: author.name, url: author.avatarUrl, size: 38)
@@ -210,39 +210,39 @@ struct ChatToolView: View {
         default:
             List {
                 if tool.name == "路线" {
-                    Picker("路线来源", selection: $favoritesOnly) {
-                        Text("我的收藏").tag(true)
-                        Text("公开路线").tag(false)
+                    Picker(L10n.ui("路线来源"), selection: $favoritesOnly) {
+                        Text(L10n.ui("我的收藏")).tag(true)
+                        Text(L10n.ui("公开路线")).tag(false)
                     }.pickerStyle(.segmented)
                 }
-                if resources.isEmpty && !loading { Text("暂无可分享的内容").foregroundStyle(.secondary) }
+                if resources.isEmpty && !loading { Text(L10n.ui("暂无可分享的内容")).foregroundStyle(.secondary) }
                 ForEach(resources.filter { query.isEmpty || ($0.title ?? "").localizedStandardContains(query) }) { item in
                     HStack {
                         Button { share = item } label: {
-                            Label(item.title ?? "查看详情", systemImage: item.type == "plan" ? "calendar" : item.type == "route" ? "point.topleft.down.to.point.bottomright.curvepath" : "mappin")
+                            Label(item.title ?? L10n.ui("查看详情"), systemImage: item.type == "plan" ? "calendar" : item.type == "route" ? "point.topleft.down.to.point.bottomright.curvepath" : "mappin")
                                 .multilineTextAlignment(.leading)
                         }.buttonStyle(.borderless)
                         Spacer()
-                        Button("分享") { pendingResource = item }.buttonStyle(.bordered)
+                        Button(L10n.ui("分享")) { pendingResource = item }.buttonStyle(.bordered)
                     }
-                    .swipeActions { Button("分享") { pendingResource = item }.tint(.blue) }
+                    .swipeActions { Button(L10n.ui("分享")) { pendingResource = item }.tint(.blue) }
                 }
                 more
             }
-            .searchable(text: $query, prompt: "查找" + tool.name)
-            .safeAreaInset(edge: .bottom) { Text("点按查看详情，分享前将确认发送到" + room.title).font(.footnote).padding() }
+            .searchable(text: $query, prompt: L10n.joining([L10n.ui("查找"), L10n.ui(tool.name)]))
+            .safeAreaInset(edge: .bottom) { Text(L10n.ui("点按查看详情，分享前将确认发送到") + room.title).font(.footnote).padding() }
         }
     }
 
     @ViewBuilder private var more: some View {
         if loading { ProgressView() }
-        else if let next { Button("加载更多") { perform { try await load(cursor: next) } } }
+        else if let next { Button(L10n.ui("加载更多")) { perform { try await load(cursor: next) } } }
     }
 
     private var selection: some View {
         List {
             if tool.name == "多选" && action != "转发" {
-                Section("已选 \(picked.count) 条") {
+                Section(L10n.ui("已选 {1} 条", "\(picked.count)")) {
                     ForEach(runtime.messages.filter { $0.publishSeq != "0" && !["revoked","withdrawn"].contains($0.kind) }.reversed()) { item in
                         Button {
                             if picked.contains(item.id) { picked.remove(item.id) }
@@ -254,31 +254,31 @@ struct ChatToolView: View {
                     }
                 }
                 Section {
-                    Button("收藏") { perform { try await runtime.saveMessages(selected, room: room); dismiss() } }
-                    Button("转发") { action = "转发" }.disabled(!canForward)
-                    if !canForward && !picked.isEmpty { Text("最多转发 10 条本人的普通文字、无位置图片或公开分享卡片").font(.footnote) }
-                    Button("仅对我隐藏", role: .destructive) { confirmHide = true }
+                    Button(L10n.ui("收藏")) { perform { try await runtime.saveMessages(selected, room: room); dismiss() } }
+                    Button(L10n.ui("转发")) { action = "转发" }.disabled(!canForward)
+                    if !canForward && !picked.isEmpty { Text(L10n.ui("最多转发 10 条本人的普通文字、无位置图片或公开分享卡片")).font(.footnote) }
+                    Button(L10n.ui("仅对我隐藏"), role: .destructive) { confirmHide = true }
                 }.disabled(selected.isEmpty)
             } else if tool.name == "隐藏" {
                 Text(tool.message?.shortText ?? "").lineLimit(4)
-                Button("仅对我隐藏", role: .destructive) { confirmHide = true }
+                Button(L10n.ui("仅对我隐藏"), role: .destructive) { confirmHide = true }
             } else {
-                TextField("搜索目标会话", text: $query)
-                Section("将 \(selected.count) 条消息转发至") {
-                    if !canForward { Text("选中的消息包含不可转发内容").foregroundStyle(.secondary) }
+                TextField(L10n.ui("搜索目标会话"), text: $query)
+                Section(L10n.ui("将 {1} 条消息转发至", "\(selected.count)")) {
+                    if !canForward { Text(L10n.ui("选中的消息包含不可转发内容")).foregroundStyle(.secondary) }
                     ForEach(destinations.filter { query.isEmpty || $0.title.localizedStandardContains(query) }) { row in
                         Button { target = row } label: {
                             HStack { Text(row.title); Spacer(); if target?.id == row.id { Image(systemName: "checkmark") } }
                         }
                     }
                 }
-                Section("转发内容") {
+                Section(L10n.ui("转发内容")) {
                     ForEach(selected) { item in Text(item.shortText).lineLimit(3) }
-                    TextField("附言（可选）", text: $note, axis: .vertical)
-                    if note.count > 200 { Text("附言最多 200 字").foregroundStyle(.red) }
+                    TextField(L10n.ui("附言（可选）"), text: $note, axis: .vertical)
+                    if note.count > 200 { Text(L10n.ui("附言最多 200 字")).foregroundStyle(.red) }
                 }
                 if let target {
-                    Button("确认转发到" + target.title) {
+                    Button(L10n.joining([L10n.ui("确认转发到"), target.title])) {
                         let ids = selected.map(\.id)
                         perform {
                             let value = note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -300,8 +300,8 @@ struct ChatToolView: View {
                     }.disabled(note.count > 200 || !canForward || !destinations.contains(where: { $0.id == target.id }))
                 }
             }
-        }.confirmationDialog("隐藏后仅自己不可见，此操作不能撤销", isPresented: $confirmHide, titleVisibility: .visible) {
-            Button("确认隐藏", role: .destructive) {
+        }.confirmationDialog(L10n.ui("隐藏后仅自己不可见，此操作不能撤销"), isPresented: $confirmHide, titleVisibility: .visible) {
+            Button(L10n.ui("确认隐藏"), role: .destructive) {
                 perform { try await runtime.hideMessages(selected.map(\.id), room: room); dismiss() }
             }
         }

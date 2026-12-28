@@ -16,7 +16,7 @@ struct HikingHomeMapButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button("地图", systemImage: "map.fill", action: action)
+        Button(L10n.ui("地图"), systemImage: "map.fill", action: action)
             .buttonStyle(.glassProminent).controlSize(.large).tint(.green)
             .padding(.bottom, 6)
     }

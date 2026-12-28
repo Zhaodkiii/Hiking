@@ -17,7 +17,7 @@ struct HikingPlanMeetingPicker: View {
             MapReader { proxy in
                 Map(position: $position) {
                     if let selection {
-                        Marker("成员集合点", coordinate: HikingCoordinates.mapPoint(selection))
+                        Marker(L10n.ui("成员集合点"), coordinate: HikingCoordinates.mapPoint(selection))
                             .tint(HikingHomeColor.pine)
                     }
                     if let route {
@@ -40,13 +40,13 @@ struct HikingPlanMeetingPicker: View {
                     if let selection {
                         Text("\(selection.latitude, format: .number.precision(.fractionLength(5))), \(selection.longitude, format: .number.precision(.fractionLength(5)))")
                             .font(.footnote.monospacedDigit())
-                            .accessibilityLabel("已选坐标")
+                            .accessibilityLabel(L10n.ui("已选坐标"))
                             .accessibilityValue("\(selection.latitude)，\(selection.longitude)")
                     } else {
-                        Text("轻点地图或使用当前地图中心。")
+                        Text(L10n.ui("轻点地图或使用当前地图中心。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button("使用地图中心") {
+                    Button(L10n.ui("使用地图中心")) {
                         if let center { selection = center }
                     }
                     .disabled(center == nil)
@@ -56,12 +56,12 @@ struct HikingPlanMeetingPicker: View {
                 .frame(maxWidth: .infinity)
                 .background(HikingHomeColor.surface)
             }
-            .navigationTitle("设置成员集合点")
+            .navigationTitle(L10n.ui("设置成员集合点"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
+                    Button(L10n.ui("应用")) {
                         onApply(selection)
                         dismiss()
                     }

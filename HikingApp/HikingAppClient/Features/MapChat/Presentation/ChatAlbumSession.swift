@@ -6,11 +6,11 @@ enum ChatAlbumFailure: LocalizedError {
     case unavailable, animated, cloud, permission, full
     nonisolated var errorDescription: String? {
         switch self {
-        case .unavailable: "照片不可用，请重新选择"
-        case .animated: "动图仅发送当前静态画面，是否继续？"
-        case .cloud: "照片下载中断，请检查网络后重试"
-        case .permission: "照片已被删除或访问权限已改变，请移除后再试"
-        case .full: "已达到本次选择上限"
+        case .unavailable: L10n.ui("照片不可用，请重新选择")
+        case .animated: L10n.ui("动图仅发送当前静态画面，是否继续？")
+        case .cloud: L10n.ui("照片下载中断，请检查网络后重试")
+        case .permission: L10n.ui("照片已被删除或访问权限已改变，请移除后再试")
+        case .full: L10n.ui("已达到本次选择上限")
         }
     }
 }
@@ -191,7 +191,7 @@ final class ChatAlbumSource: NSObject, PHPhotoLibraryChangeObserver {
 
     @concurrent static func folders() async -> [Folder] {
         let all = await fetch(nil)
-        var list = [Folder(id: "", title: "最近", collection: nil, count: all.count, cover: all.firstObject)]
+        var list = [Folder(id: "", title: L10n.ui("最近"), collection: nil, count: all.count, cover: all.firstObject)]
         for type in [PHAssetCollectionType.album, .smartAlbum] {
             let groups = PHAssetCollection.fetchAssetCollections(with: type, subtype: .any, options: nil)
             for i in 0..<groups.count {
@@ -200,7 +200,7 @@ final class ChatAlbumSource: NSObject, PHPhotoLibraryChangeObserver {
                 if [.smartAlbumUserLibrary, .smartAlbumAllHidden].contains(group.assetCollectionSubtype) { continue }
                 let result = await fetch(group)
                 guard result.count > 0 else { continue }
-                list.append(Folder(id: group.localIdentifier, title: group.localizedTitle ?? "相簿", collection: group, count: result.count, cover: result.firstObject))
+                list.append(Folder(id: group.localIdentifier, title: group.localizedTitle ?? L10n.ui("相簿"), collection: group, count: result.count, cover: result.firstObject))
             }
         }
         return list

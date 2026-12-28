@@ -8,24 +8,24 @@ struct RecentHikes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("最近徒步").font(.title2.bold())
+                Text(L10n.ui("最近徒步")).font(.title2.bold())
                 Spacer()
                 NavigationLink {
                     HikingHistoryView(session: session, onOpenRecording: openRecording)
                 } label: {
                     HStack(spacing: 4) {
-                        Text("全部记录")
+                        Text(L10n.ui("全部记录"))
                         Image(systemName: "chevron.right").font(.caption.bold())
                     }.font(.subheadline).frame(minHeight: 44)
                 }
             }
             if session.records.isEmpty {
                 ContentUnavailableView {
-                    Label("还没有徒步记录", systemImage: "figure.hiking")
+                    Label(L10n.ui("还没有徒步记录"), systemImage: "figure.hiking")
                 } description: {
-                    Text("完成第一次徒步后，轨迹和照片会显示在这里。")
+                    Text(L10n.ui("完成第一次徒步后，轨迹和照片会显示在这里。"))
                 } actions: {
-                    Button("去记录", action: openRecording).buttonStyle(.borderedProminent)
+                    Button(L10n.ui("去记录"), action: openRecording).buttonStyle(.borderedProminent)
                 }
             } else {
                 ForEach(session.records.sorted { $0.startedAt > $1.startedAt }.prefix(3)) { record in
@@ -54,7 +54,7 @@ private struct RecentHikeCard: View {
         ZStack {
             Color.hikingPine.opacity(0.08)
             if lines.isEmpty {
-                Label("无轨迹", systemImage: "figure.hiking").foregroundStyle(.secondary)
+                Label(L10n.ui("无轨迹"), systemImage: "figure.hiking").foregroundStyle(.secondary)
             } else {
                 HikingSavedRouteMap(segments: lines, waypoints: [], interactive: false,
                                     onSelect: { _ in }, onCluster: { _ in }, markerClearance: 47)
@@ -103,18 +103,18 @@ private struct RecentHikeCard: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 Menu {
-                    NavigationLink { destination } label: { Label("活动详情", systemImage: "figure.hiking") }
+                    NavigationLink { destination } label: { Label(L10n.ui("活动详情"), systemImage: "figure.hiking") }
                     if record.pointCount > 1 {
                         NavigationLink {
                             ActivityRouteBuilder(session: session, record: record, openRecording: openRecording)
-                        } label: { Label("生成线路", systemImage: "map") }
+                        } label: { Label(L10n.ui("生成线路"), systemImage: "map") }
                     }
                     if cloud != nil {
-                        Button("私密同步", systemImage: "icloud") { sync = true }
+                        Button(L10n.ui("私密同步"), systemImage: "icloud") { sync = true }
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44)
-                }.accessibilityLabel("活动操作")
+                }.accessibilityLabel(L10n.ui("活动操作"))
             }
         }.buttonStyle(.plain).padding(.bottom, 10)
         .sheet(isPresented: $sync) {
@@ -123,7 +123,7 @@ private struct RecentHikeCard: View {
         }
         .task(id: record.id) {
             let fallback = record.activity == "徒步"
-                ? record.startedAt.formatted(.dateTime.month().day()) + "徒步" : record.activity
+                ? L10n.joining([record.startedAt.formatted(.dateTime.month().day()), L10n.ui("徒步")]) : L10n.ui(record.activity)
             title = (try? session.store?.destination(for: record.id))?.name ?? fallback
             lines = session.segments(for: record).map { line in
                 guard line.count > 600 else { return line }
@@ -157,12 +157,12 @@ private struct ActivitySyncBadge: View {
     let record: HikingSavedRecord
 
     private var label: String {
-        guard let state = cloud.activityState(for: record), state.ownerID == cloud.accountID else { return "仅本机" }
-        if state.hasConflict { return "待核对" }
-        if let id = UUID(uuidString: record.id), cloud.uploading.contains(id) { return "同步中" }
-        if state.lastError != nil { return "同步失败" }
-        if state.isPending { return cloud.isEnabled ? "待同步" : "同步暂停" }
-        return state.serverRevision > 0 ? "已同步" : "仅本机"
+        guard let state = cloud.activityState(for: record), state.ownerID == cloud.accountID else { return L10n.ui("仅本机") }
+        if state.hasConflict { return L10n.ui("待核对") }
+        if let id = UUID(uuidString: record.id), cloud.uploading.contains(id) { return L10n.ui("同步中") }
+        if state.lastError != nil { return L10n.ui("同步失败") }
+        if state.isPending { return cloud.isEnabled ? L10n.ui("待同步") : L10n.ui("同步暂停") }
+        return state.serverRevision > 0 ? L10n.ui("已同步") : L10n.ui("仅本机")
     }
 
     var body: some View {

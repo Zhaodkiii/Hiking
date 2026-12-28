@@ -8,15 +8,15 @@ extension EnvironmentValues {
 enum ChatAttachmentError {
     static func message(_ error: Error) -> String {
         switch error {
-        case let e as URLError where [.notConnectedToInternet, .networkConnectionLost].contains(e.code): "网络不可用或当前仅使用本地数据，请检查后重试"
-        case let e as URLError where e.code == .timedOut: "连接超时，请重试"
-        case DestinationAPIError.signIn, DestinationAPIError.http(401, _): "登录已失效，请重新登录"
-        case DestinationAPIError.http(403, _): "当前没有访问权限"
-        case DestinationAPIError.http(404, _), DestinationAPIError.http(410, _): "内容已失效或不再公开"
-        case DestinationAPIError.http(429, _): "操作频繁，请稍后重试"
-        case is DestinationAPIError, is URLError: "暂时无法连接服务，请稍后重试"
+        case let e as URLError where [.notConnectedToInternet, .networkConnectionLost].contains(e.code): L10n.ui("网络不可用或当前仅使用本地数据，请检查后重试")
+        case let e as URLError where e.code == .timedOut: L10n.ui("连接超时，请重试")
+        case DestinationAPIError.signIn, DestinationAPIError.http(401, _): L10n.ui("登录已失效，请重新登录")
+        case DestinationAPIError.http(403, _): L10n.ui("当前没有访问权限")
+        case DestinationAPIError.http(404, _), DestinationAPIError.http(410, _): L10n.ui("内容已失效或不再公开")
+        case DestinationAPIError.http(429, _): L10n.ui("操作频繁，请稍后重试")
+        case is DestinationAPIError, is URLError: L10n.ui("暂时无法连接服务，请稍后重试")
         case is ChatFailure, is ChatAlbumFailure: error.localizedDescription
-        default: "暂时无法完成操作，请重试"
+        default: L10n.ui("暂时无法完成操作，请重试")
         }
     }
 }
@@ -222,11 +222,11 @@ extension ChatAlbumController {
         tabs.label.text = tabs.current
         tabs.label.isHidden = tabs.onAlbum || tabs.searching
         tabs.search.isHidden = !tabs.searching
-        tabs.search.placeholder = "搜索" + (tabs.current == "提到地点" ? "地点" : tabs.current)
+        tabs.search.placeholder = L10n.joining([L10n.ui("搜索"), L10n.ui(tabs.current == "提到地点" ? "地点" : tabs.current)])
         tabs.searchButton.isHidden = !tabs.canSearch
         tabs.searchButton.configuration?.image = UIImage(systemName: tabs.searching ? "xmark" : "magnifyingglass")
-        tabs.searchButton.accessibilityLabel = tabs.searching ? "取消搜索" : "搜索"
-        grip.accessibilityLabel = "调整附件面板高度"
+        tabs.searchButton.accessibilityLabel = tabs.searching ? L10n.ui("取消搜索") : L10n.ui("搜索")
+        grip.accessibilityLabel = L10n.ui("调整附件面板高度")
     }
 
     func chooseCategory(_ name: String) {

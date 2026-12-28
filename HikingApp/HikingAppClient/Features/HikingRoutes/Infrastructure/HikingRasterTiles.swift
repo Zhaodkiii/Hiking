@@ -18,8 +18,8 @@ nonisolated struct HikingRasterTiles: Equatable, Sendable {
         case invalid, insufficientSpace
         var errorDescription: String? {
             switch self {
-            case .invalid: "请选择有效的 TMS 或 XYZ 栅格 MBTiles 文件（PNG、JPEG）。"
-            case .insufficientSpace: "本机空间不足，无法保存这份离线底图。"
+            case .invalid: L10n.ui("请选择有效的 TMS 或 XYZ 栅格 MBTiles 文件（PNG、JPEG）。")
+            case .insufficientSpace: L10n.ui("本机空间不足，无法保存这份离线底图。")
             }
         }
     }

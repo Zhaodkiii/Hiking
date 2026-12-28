@@ -60,7 +60,7 @@ struct TrailWardrobe: View {
                     .gesture(DragGesture().updating($drag) { value,state,_ in
                         state = value.translation.width
                     }.onEnded { value in angle += Float(value.translation.width/92) })
-                    .accessibilityLabel("形象预览，左右拖动旋转")
+                    .accessibilityLabel(L10n.ui("形象预览，左右拖动旋转"))
             }
             .frame(maxHeight: 350)
             ScrollView {
@@ -68,28 +68,28 @@ struct TrailWardrobe: View {
                     #if DEBUG
                     if PlazaScene.charactersAvailable {
                         HStack {
-                            Text("飞屋环游记").font(.subheadline.bold())
+                            Text(L10n.ui("飞屋环游记")).font(.subheadline.bold())
                             Spacer()
                             Image(systemName: "balloon.2.fill").foregroundStyle(Color.outingGreen)
                         }
-                        Picker("人物", selection: Binding(
+                        Picker(L10n.ui("人物"), selection: Binding(
                             get: { look.characterIndex ?? -1 },
                             set: { index in
                                 look.character = TrailLook.characters.indices.contains(index) ? TrailLook.characters[index] : nil
                                 angle = 0
                             }
                         )) {
-                            Text("自定义").tag(-1)
+                            Text(L10n.ui("自定义")).tag(-1)
                             ForEach(TrailLook.characterNames.indices, id: \.self) { i in
-                                Text(TrailLook.characterNames[i]).tag(i)
+                                Text(L10n.ui(TrailLook.characterNames[i])).tag(i)
                             }
                         }.pickerStyle(.segmented).accessibilityIdentifier("wardrobe.character")
                     }
                     #endif
                     if customizable {
-                        choices("搭配", ["远足","摄影","向导","漫游"]) { i in look = TrailLook.presets[i] }
+                        choices(L10n.ui("搭配"), [L10n.ui("远足"),L10n.ui("摄影"),L10n.ui("向导"),L10n.ui("漫游")]) { i in look = TrailLook.presets[i] }
                         HStack(spacing: 11) {
-                            Text("外套").font(.subheadline.bold())
+                            Text(L10n.ui("外套")).font(.subheadline.bold())
                             ForEach(0..<TrailLook.palette.count,id: \.self) { i in
                                 Button {
                                     look.coat = i
@@ -97,23 +97,23 @@ struct TrailWardrobe: View {
                                     Circle().fill(Color(uiColor: TrailLook(coat: i).tint)).frame(width: 32,height: 32)
                                         .overlay { if look.coat == i { Image(systemName:"checkmark").bold().foregroundStyle(.white) } }
                                         .frame(maxWidth: .infinity,minHeight:44)
-                                }.accessibilityLabel(["橙","蓝","杏","绿","紫","红"][i])
+                                }.accessibilityLabel([L10n.ui("橙"),L10n.ui("蓝"),L10n.ui("杏"),L10n.ui("绿"),L10n.ui("紫"),L10n.ui("红")][i])
                             }
                         }
-                        picker("头发", ["卷发","双辫","短发"], $look.hair)
-                        picker("帽子", ["不戴","棒球帽","渔夫帽"], $look.hat)
-                        picker("装备", ["轻装","相机","登山杖","地图"], $look.gear)
+                        picker(L10n.ui("头发"), [L10n.ui("卷发"),L10n.ui("双辫"),L10n.ui("短发")], $look.hair)
+                        picker(L10n.ui("帽子"), [L10n.ui("不戴"),L10n.ui("棒球帽"),L10n.ui("渔夫帽")], $look.hat)
+                        picker(L10n.ui("装备"), [L10n.ui("轻装"),L10n.ui("相机"),L10n.ui("登山杖"),L10n.ui("地图")], $look.gear)
                     }
-                    picker("特长", TrailLook.skills, $look.skill)
-                    Text(sync ? "公开主页开启时，其他人可在公开单人出行和队伍中看到你的形象与特长。" : "当前形象保存在本机。")
+                    picker(L10n.ui("特长"), TrailLook.skills, $look.skill)
+                    Text(sync ? L10n.ui("公开主页开启时，其他人可在公开单人出行和队伍中看到你的形象与特长。") : L10n.ui("当前形象保存在本机。"))
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(18)
             }.frame(minHeight: 295)
         }
-        .navigationTitle("徒步形象").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.ui("徒步形象")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存") { Task { await save() } }.disabled(working)
+                Button(L10n.ui("保存")) { Task { await save() } }.disabled(working)
             }
         }
         .task {
@@ -136,12 +136,12 @@ struct TrailWardrobe: View {
                         #endif
                         try cache()
                     }
-                } catch { message = "未能读取云端形象，暂时使用本机搭配。" }
+                } catch { message = L10n.ui("未能读取云端形象，暂时使用本机搭配。") }
             }
         }
         .disabled(working)
-        .alert("徒步形象", isPresented: Binding(get:{ message != nil },set:{ if !$0 { message = nil } })) {
-            Button("知道了") {}
+        .alert(L10n.ui("徒步形象"), isPresented: Binding(get:{ message != nil },set:{ if !$0 { message = nil } })) {
+            Button(L10n.ui("知道了")) {}
         } message: { Text(message ?? "") }
     }
 
@@ -158,7 +158,7 @@ struct TrailWardrobe: View {
         HStack {
             Text(label).font(.subheadline.bold())
             Picker(label, selection: binding) {
-                ForEach(values.indices,id:\.self) { i in Text(values[i]).tag(i) }
+                ForEach(values.indices,id:\.self) { i in Text(L10n.ui(values[i])).tag(i) }
             }.pickerStyle(.segmented)
         }
     }
@@ -187,6 +187,6 @@ struct TrailWardrobe: View {
                 NotificationCenter.default.post(name: .trailLookSaved, object: TrailLook.key(api))
             }
             dismiss()
-        } catch { message = "已保存在本机，未能同步。请检查网络后重新保存。" }
+        } catch { message = L10n.ui("已保存在本机，未能同步。请检查网络后重新保存。") }
     }
 }

@@ -24,13 +24,13 @@ struct HikingDestinationSights: View {
         let photos = destination.galleryPhotos
         VStack(alignment: .leading, spacing: 16) {
             if let first = sights.first {
-                Text("必看景观").font(.title2.bold())
+                Text(L10n.ui("必看景观")).font(.title2.bold())
                 if let url = first.photoUrl.flatMap(URL.init(string:)), let index = photos.firstIndex(of: url) {
                     Button { showPhoto(index, featured: true) } label: {
                         photo(first).aspectRatio(1.94, contentMode: .fit)
                     }.buttonStyle(.plain)
                     .matchedTransitionSource(id: PhotoSource.featured, in: photoTransition)
-                    .accessibilityLabel("查看\(first.name)照片")
+                    .accessibilityLabel(L10n.ui("查看{1}照片", "\(first.name)"))
                 }
                 NavigationLink { detail(first) } label: {
                     VStack(alignment: .leading, spacing: 6) {
@@ -55,9 +55,9 @@ struct HikingDestinationSights: View {
             }
             if !photos.isEmpty {
                 HStack {
-                    Text("地点相册").font(.title2.bold())
+                    Text(L10n.ui("地点相册")).font(.title2.bold())
                     Spacer()
-                    Button("查看全部") { showPhoto(0) }.font(.subheadline.weight(.semibold))
+                    Button(L10n.ui("查看全部")) { showPhoto(0) }.font(.subheadline.weight(.semibold))
                 }
                 HStack(spacing: 8) {
                     ForEach(Array(photos.prefix(3).enumerated()), id: \.offset) { index, url in
@@ -67,13 +67,13 @@ struct HikingDestinationSights: View {
                                 .clipShape(.rect(cornerRadius: 12))
                         }.buttonStyle(.plain)
                         .matchedTransitionSource(id: PhotoSource.gallery(index), in: photoTransition)
-                        .accessibilityLabel("查看第 \(index + 1) 张照片")
+                        .accessibilityLabel(L10n.ui("查看第 {1} 张照片", "\(index + 1)"))
                     }
                 }
             }
             if sights.isEmpty && photos.isEmpty {
-                ContentUnavailableView("暂无景观资料", systemImage: "mountain.2",
-                                       description: Text("这个地点还没有公开的景点或照片。"))
+                ContentUnavailableView(L10n.ui("暂无景观资料"), systemImage: "mountain.2",
+                                       description: Text(L10n.ui("这个地点还没有公开的景点或照片。")))
             }
         }
         .guideSection()
@@ -119,7 +119,7 @@ struct HikingDestinationSights: View {
                     HikingPointLocation(point: point)
                 }
                 if !point.routeIds.isEmpty {
-                    Text("经过这里的线路").font(.title2.bold())
+                    Text(L10n.ui("经过这里的线路")).font(.title2.bold())
                     ForEach(Array(point.routeIds.enumerated()), id: \.element) { index, id in
                         HikingSightRoute(api: api, destinationID: destination.id, routeID: id,
                                          index: index, selectRoute: selectRoute)
@@ -150,7 +150,7 @@ private struct HikingSightRoute: View {
                     HikingDestinationTrailRow(route: route, color: HikingTrailPalette.color(at: index))
                 }.buttonStyle(.plain)
             } else if failed {
-                Button("线路暂不可用，点击重试") { attempt += 1 }
+                Button(L10n.ui("线路暂不可用，点击重试")) { attempt += 1 }
             } else { ProgressView() }
         }.task(id: attempt) {
             guard route == nil else { return }
@@ -172,7 +172,7 @@ private struct HikingPointLocation: View {
                                      address: nil)
                 item.name = point.name
                 item.openInMaps()
-            } label: { Label("在地图中打开", systemImage: "map") }
+            } label: { Label(L10n.ui("在地图中打开"), systemImage: "map") }
         }
     }
 }
@@ -184,9 +184,9 @@ struct HikingDestinationUpdates: View {
         let entries = destination.guide?.updates ?? []
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("地点动态").font(.title2.bold())
+                Text(L10n.ui("地点动态")).font(.title2.bold())
                 Spacer()
-                if entries.count > 2 { Button(expanded ? "收起" : "查看全部") { expanded.toggle() } }
+                if entries.count > 2 { Button(expanded ? L10n.ui("收起") : L10n.ui("查看全部")) { expanded.toggle() } }
             }
             ForEach(entries.indices.prefix(expanded ? entries.count : 2), id: \.self) { i in
                 if i != 0 { Divider() }

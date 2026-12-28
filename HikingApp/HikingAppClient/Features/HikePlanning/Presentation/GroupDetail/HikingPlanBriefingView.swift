@@ -30,14 +30,14 @@ struct HikingPlanBriefingView: View {
             if let entry {
                 briefing(entry)
             } else if loading {
-                ProgressView("加载行前卡")
+                ProgressView(L10n.ui("加载行前卡"))
             } else {
                 ContentUnavailableView {
-                    Label("行前卡暂时不可读", systemImage: "lock")
+                    Label(L10n.ui("行前卡暂时不可读"), systemImage: "lock")
                 } description: {
-                    Text(error ?? "行前卡开放给发起人和符合条件的成员。")
+                    Text(error ?? L10n.ui("行前卡开放给发起人和符合条件的成员。"))
                 } actions: {
-                    Button("重新加载") { Task { await load() } }
+                    Button(L10n.ui("重新加载")) { Task { await load() } }
                 }
             }
         }
@@ -46,7 +46,7 @@ struct HikingPlanBriefingView: View {
                 Button {
                     Task { await begin(entry) }
                 } label: {
-                    Label(starting ? "正在准备线路…" : "开始个人徒步记录", systemImage: "figure.hiking")
+                    Label(starting ? L10n.ui("正在准备线路…") : L10n.ui("开始个人徒步记录"), systemImage: "figure.hiking")
                         .frame(maxWidth: 460, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
@@ -64,72 +64,72 @@ struct HikingPlanBriefingView: View {
         .scrollContentBackground(.hidden)
         .background(HikingHomeColor.paper)
         .tint(HikingHomeColor.ink)
-        .navigationTitle("行前卡")
+        .navigationTitle(L10n.ui("行前卡"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: RefreshContext(accountID: api.accountID, active: scene == .active)) {
             if scene == .active { await load() }
         }
         .refreshable { await load() }
-        .confirmationDialog("暂时无法读取参考线路", isPresented: $showsStartWithoutMap, titleVisibility: .visible) {
+        .confirmationDialog(L10n.ui("暂时无法读取参考线路"), isPresented: $showsStartWithoutMap, titleVisibility: .visible) {
             if let entry {
-                Button("开始记录自己的轨迹") { onStart(planID, entry.briefing.routeVersionId, nil) }
+                Button(L10n.ui("开始记录自己的轨迹")) { onStart(planID, entry.briefing.routeVersionId, nil) }
             }
-            Button("稍后", role: .cancel) {}
+            Button(L10n.ui("稍后"), role: .cancel) {}
         } message: {
-            Text("仍可录制自己的轨迹，开始后不会显示参考线路。")
+            Text(L10n.ui("仍可录制自己的轨迹，开始后不会显示参考线路。"))
         }
     }
 
     @ViewBuilder private func briefing(_ record: HikingPlanBriefingCache.Entry) -> some View {
         let snapshot = record.briefing
         Section {
-            HikingPlanTripHeading(icon: "map", eyebrow: snapshot.destinationName ?? "行前卡",
-                                  title: record.title, detail: "第 \(snapshot.itineraryRevision) 版")
+            HikingPlanTripHeading(icon: "map", eyebrow: snapshot.destinationName ?? L10n.ui("行前卡"),
+                                  title: record.title, detail: L10n.ui("第 {1} 版", "\(snapshot.itineraryRevision)"))
         }
-        Section("集合与出发") {
+        Section(L10n.ui("集合与出发")) {
             if fromCache {
-                Label("离线行前卡", systemImage: "wifi.slash").font(.headline)
-                Text("更新于 " + record.savedAt.formatted(date: .abbreviated, time: .shortened))
+                Label(L10n.ui("离线行前卡"), systemImage: "wifi.slash").font(.headline)
+                Text(L10n.ui("更新于 ") + record.savedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.subheadline)
-                Text("联网后可刷新确认安排。").foregroundStyle(.secondary)
+                Text(L10n.ui("联网后可刷新确认安排。")).foregroundStyle(.secondary)
             }
             if let change = snapshot.changeReason, !change.isEmpty {
                 Label(change, systemImage: "arrow.triangle.2.circlepath")
             }
-            LabeledContent("集合时间", value: format(snapshot.meetAt, zone: snapshot.timezone))
-            LabeledContent("出发时间", value: format(snapshot.startsAt, zone: snapshot.timezone))
-            if let zone = snapshot.timezone { LabeledContent("行程时区", value: zone) }
+            LabeledContent(L10n.ui("集合时间"), value: format(snapshot.meetAt, zone: snapshot.timezone))
+            LabeledContent(L10n.ui("出发时间"), value: format(snapshot.startsAt, zone: snapshot.timezone))
+            if let zone = snapshot.timezone { LabeledContent(L10n.ui("行程时区"), value: zone) }
         }
         comparisons(snapshot)
         meeting(snapshot.meeting)
         if snapshot.routeAvailable {
-            Section("固定线路") {
+            Section(L10n.ui("固定线路")) {
                 if let thumbnail = HikingPlanRouteThumbnail(lines: snapshot.routePreviewLines ?? []) {
                     thumbnail.frame(height: 135)
                         .background(HikingHomeColor.moss, in: .rect(cornerRadius: 14))
-                        .accessibilityLabel("线路轨迹预览")
+                        .accessibilityLabel(L10n.ui("线路轨迹预览"))
                 }
                 if let package = package(for: snapshot) {
                     NavigationLink {
                         HikingOfflineRouteView(api: api, package: package, selectRoute: nil)
                     } label: {
-                        Label("离线线路 · 第 \(package.route.versionNo) 版", systemImage: "checkmark.circle")
+                        Label(L10n.ui("离线线路 · 第 {1} 版", "\(package.route.versionNo)"), systemImage: "checkmark.circle")
                     }
                 } else if !fromCache, let route = loadedRoute ?? route, sameVersion(route, snapshot.routeVersionId) {
                     NavigationLink {
                         HikingPublishedRouteView(api: api, initial: route, selectRoute: nil)
                     } label: {
-                        Label("查看线路和下载", systemImage: "map")
+                        Label(L10n.ui("查看线路和下载"), systemImage: "map")
                     }
                 } else {
-                    Label("这个线路版本尚未下载", systemImage: "arrow.down.circle")
+                    Label(L10n.ui("这个线路版本尚未下载"), systemImage: "arrow.down.circle")
                 }
                 if let routeTitle = snapshot.routeTitle { Text(routeTitle).foregroundStyle(.secondary) }
             }
         }
         if let notes = snapshot.announcements, !notes.isEmpty {
-            Section("队内公告") {
+            Section(L10n.ui("队内公告")) {
                 ForEach(notes) { item in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.body)
@@ -140,12 +140,12 @@ struct HikingPlanBriefingView: View {
             }
         }
         let preparation = [
-            ("装备", snapshot.equipment),
-            ("要求", snapshot.requirements),
-            ("交通安排", snapshot.transportNote),
+            (L10n.ui("装备"), snapshot.equipment),
+            (L10n.ui("要求"), snapshot.requirements),
+            (L10n.ui("交通安排"), snapshot.transportNote),
         ].compactMap { title, text in text.flatMap { $0.isEmpty ? nil : (title, $0) } }
         if !preparation.isEmpty {
-            Section("行前准备") {
+            Section(L10n.ui("行前准备")) {
                 ForEach(preparation, id: \.0) { label, text in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(label).font(.headline)
@@ -161,29 +161,29 @@ struct HikingPlanBriefingView: View {
 
     @ViewBuilder private func comparisons(_ snapshot: HikingPlanMemberBriefing) -> some View {
         let changes: [(String, HikingPlanMemberBriefing.Change<String>?)] = [
-            ("集合时间", snapshot.publicDiff?.meetAt),
-            ("出发时间", snapshot.publicDiff?.startsAt),
-            ("预计结束", snapshot.publicDiff?.endsEta),
+            (L10n.ui("集合时间"), snapshot.publicDiff?.meetAt),
+            (L10n.ui("出发时间"), snapshot.publicDiff?.startsAt),
+            (L10n.ui("预计结束"), snapshot.publicDiff?.endsEta),
         ]
         let dateChanges = changes.compactMap { label, change in change.map { (label, $0) } }
         if !dateChanges.isEmpty || snapshot.restrictedDiff?.meeting != nil || snapshot.publicDiff?.routeVersionId != nil {
-            Section("行程变更") {
+            Section(L10n.ui("行程变更")) {
                 ForEach(dateChanges, id: \.0) { label, change in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(label).font(.headline)
-                        Text("原安排 " + format(change.from, zone: snapshot.timezone)).foregroundStyle(.secondary)
-                        Text("新安排 " + format(change.to, zone: snapshot.timezone))
+                        Text(L10n.ui("原安排 ") + format(change.from, zone: snapshot.timezone)).foregroundStyle(.secondary)
+                        Text(L10n.ui("新安排 ") + format(change.to, zone: snapshot.timezone))
                     }
                 }
                 if let change = snapshot.restrictedDiff?.meeting {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("集合点已变更").font(.headline)
-                        Text("原地址 " + (change.from?.address ?? "未填写")).foregroundStyle(.secondary)
-                        Text("新地址 " + (change.to?.address ?? "查阅下方地图"))
+                        Text(L10n.ui("集合点已变更")).font(.headline)
+                        Text(L10n.ui("原地址 ") + (change.from?.address ?? L10n.ui("未填写"))).foregroundStyle(.secondary)
+                        Text(L10n.ui("新地址 ") + (change.to?.address ?? L10n.ui("查阅下方地图")))
                     }
                 }
                 if snapshot.publicDiff?.routeVersionId != nil {
-                    Text("线路已更换，可查看下方固定版本。")
+                    Text(L10n.ui("线路已更换，可查看下方固定版本。"))
                 }
             }
         }
@@ -202,7 +202,7 @@ struct HikingPlanBriefingView: View {
     }
 
     private func meeting(_ meeting: HikingPlanMeeting?) -> some View {
-        Section("成员集合点") {
+        Section(L10n.ui("成员集合点")) {
             if let meeting {
                 if let address = meeting.address, !address.isEmpty {
                     Label(address, systemImage: "mappin.and.ellipse").font(.headline)
@@ -214,20 +214,20 @@ struct HikingPlanBriefingView: View {
                 if let lon = meeting.lon, let lat = meeting.lat, let coordinate = HikingGeometry.coordinate([lon, lat]) {
                     Map(initialPosition: .region(.init(center: HikingCoordinates.mapPoint(coordinate), latitudinalMeters: 1000, longitudinalMeters: 1000)),
                         interactionModes: [.pan, .zoom]) {
-                        Marker("集合点", coordinate: HikingCoordinates.mapPoint(coordinate))
+                        Marker(L10n.ui("集合点"), coordinate: HikingCoordinates.mapPoint(coordinate))
                     }
                     .mapStyle(.standard(elevation: .realistic))
                     .frame(height: 200)
                     .clipShape(.rect(cornerRadius: 12))
-                    .accessibilityLabel("集合点地图")
-                    Button("在地图中查看集合点", systemImage: "arrow.triangle.turn.up.right.diamond") {
+                    .accessibilityLabel(L10n.ui("集合点地图"))
+                    Button(L10n.ui("在地图中查看集合点"), systemImage: "arrow.triangle.turn.up.right.diamond") {
                         let place = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
-                        place.name = meeting.address ?? "集合点"
+                        place.name = meeting.address ?? L10n.ui("集合点")
                         place.openInMaps()
                     }
                 }
             } else {
-                Text("发起人尚未设置精确集合点。").foregroundStyle(.secondary)
+                Text(L10n.ui("发起人尚未设置精确集合点。")).foregroundStyle(.secondary)
             }
         }
     }
@@ -241,7 +241,7 @@ struct HikingPlanBriefingView: View {
         actionError = nil
         defer { loading = false }
         guard let cache else {
-            error = "登录后可查看本人有权限的行前卡。"
+            error = L10n.ui("登录后可查看本人有权限的行前卡。")
             return
         }
         do {
@@ -253,7 +253,7 @@ struct HikingPlanBriefingView: View {
             do {
                 try cache.save(snapshot, title: title, startAllowed: start, now: fresh.savedAt)
             } catch {
-                actionError = "无法将行前卡保存到此设备。"
+                actionError = L10n.ui("无法将行前卡保存到此设备。")
             }
             entry = fresh
             if snapshot.routeAvailable, let versionID = snapshot.routeVersionId,
@@ -289,7 +289,7 @@ struct HikingPlanBriefingView: View {
             return
         }
         guard snapshot.routeAvailable, let versionID = snapshot.routeVersionId, let routeID = snapshot.routeId else {
-            actionError = "参考线路已无法访问。请检查最新的行前安排。"
+            actionError = L10n.ui("参考线路已无法访问。请检查最新的行前安排。")
             return
         }
         do {
@@ -298,7 +298,7 @@ struct HikingPlanBriefingView: View {
             guard entry?.briefing.itineraryRevision == snapshot.itineraryRevision,
                   entry?.briefing.routeVersionId == versionID,
                   routeID.lowercased() == resolved.id.lowercased() else {
-                actionError = "行程线路已变更，请重新确认。"
+                actionError = L10n.ui("行程线路已变更，请重新确认。")
                 return
             }
             onStart(planID, versionID, resolved)
@@ -306,7 +306,7 @@ struct HikingPlanBriefingView: View {
             return
         } catch DestinationAPIError.http(let status, _) where [401, 403, 404, 410].contains(status) {
             await load()
-            actionError = "参考线路已无法访问。请检查最新的行前安排。"
+            actionError = L10n.ui("参考线路已无法访问。请检查最新的行前安排。")
         } catch {
             guard !Task.isCancelled else { return }
             showsStartWithoutMap = true

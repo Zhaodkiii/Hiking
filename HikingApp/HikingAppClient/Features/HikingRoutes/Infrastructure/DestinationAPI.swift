@@ -442,13 +442,13 @@ enum DestinationAPIError: LocalizedError {
     case signIn, response, http(Int, String?), geometry(String, [Int])
     var errorDescription: String? {
         switch self {
-        case .signIn: "请登录后重试。"
-        case .response: "无法读取服务器返回的数据。"
+        case .signIn: L10n.ui("请登录后重试。")
+        case .response: L10n.ui("无法读取服务器返回的数据。")
         case .geometry(let message, _): message
-        case .http(401, _), .http(403, _): "当前账户没有此操作权限，请重新核对账户。"
+        case .http(401, _), .http(403, _): L10n.ui("当前账户没有此操作权限，请重新核对账户。")
         case .http(409, let text):
-            text.map { "资料或线路已更新。\($0)" } ?? "资料已更新，请重新读取后再操作。"
-        case .http(let status, let text): text ?? "暂时无法完成操作（\(status)）。"
+            text.map { L10n.ui("资料或线路已更新。{1}", "\($0)") } ?? L10n.ui("资料已更新，请重新读取后再操作。")
+        case .http(let status, let text): text ?? L10n.ui("暂时无法完成操作（{1}）。", "\(status)")
         }
     }
 }

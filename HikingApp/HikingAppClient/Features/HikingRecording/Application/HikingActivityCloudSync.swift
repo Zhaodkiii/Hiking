@@ -70,7 +70,7 @@ final class HikingActivityCloudSync: ObservableObject {
         // or try to commit an unfinished activity on each photo.
         recording.livePhotoDidSave = { [weak self] in self?.photoUploader?.drain() }
         guard let store = recording.store else {
-            if context != nil { message = "无法打开本机徒步记录。" }
+            if context != nil { message = L10n.ui("无法打开本机徒步记录。") }
             return
         }
         recording.bindActivityOwner(context?.accountID ?? offlineOwner)
@@ -187,11 +187,11 @@ final class HikingActivityCloudSync: ObservableObject {
 
     func photoSummary(for record: HikingSavedRecord) -> String {
         let progress = photoProgress(for: record)
-        if !isEnabled && !hasPublicationConsent(record) { return "照片同步已暂停" }
-        if progress.failed > 0 { return "有 \(progress.failed) 张照片需要处理" }
-        if progress.waitingForNetwork { return wifiOnly ? "等待 Wi-Fi" : "等待联网" }
-        if photoItems(for: record).contains(where: { $0.remoteID == nil && $0.attempts > 0 }) { return "正在自动重试" }
-        return "照片上传中"
+        if !isEnabled && !hasPublicationConsent(record) { return L10n.ui("照片同步已暂停") }
+        if progress.failed > 0 { return L10n.ui("有 {1} 张照片需要处理", "\(progress.failed)") }
+        if progress.waitingForNetwork { return wifiOnly ? L10n.ui("等待 Wi-Fi") : L10n.ui("等待联网") }
+        if photoItems(for: record).contains(where: { $0.remoteID == nil && $0.attempts > 0 }) { return L10n.ui("正在自动重试") }
+        return L10n.ui("照片上传中")
     }
 
     func photoProgress(for record: HikingSavedRecord) -> HikingPhotoProgress {
@@ -283,7 +283,7 @@ final class HikingActivityCloudSync: ObservableObject {
                     recording?.reloadVisibleRecords()
                     if restored.pendingAcknowledgments > 0 { needsAnotherPass = true }
                     let conflicts = (try? recording?.store?.cloudRestoreConflicts(owner: host).count) ?? 0
-                    message = conflicts > 0 ? "有 \(conflicts) 条活动需要核对。本机改动已保留。" : nil
+                    message = conflicts > 0 ? L10n.ui("有 {1} 条活动需要核对。本机改动已保留。", "\(conflicts)") : nil
                 } catch {
                     guard !Task.isCancelled, run == generation else { return }
                     scheduleRestoreRetry(error)

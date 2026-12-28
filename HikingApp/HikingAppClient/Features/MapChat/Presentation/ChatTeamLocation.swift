@@ -48,22 +48,22 @@ struct ChatTeamLocationView: View {
                             .foregroundStyle(.secondary).font(.footnote).padding(.horizontal)
                     }
                     if denied, let settings = URL(string: UIApplication.openSettingsURLString) {
-                        Link("打开定位设置", destination: settings).padding(.horizontal)
+                        Link(L10n.ui("打开定位设置"), destination: settings).padding(.horizontal)
                     }
                     actions
                 }.padding(.vertical, 8)
             }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: picking || problem != nil ? 170 : 144)
         }
-        .confirmationDialog("与当前队员共享精确位置，最晚到行程结束", isPresented: $confirm, titleVisibility: .visible) {
-            Button("15 分钟") { duration = 15 }
-            Button("1 小时") { duration = 60 }
-            Button("4 小时") { duration = 240 }
+        .confirmationDialog(L10n.ui("与当前队员共享精确位置，最晚到行程结束"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(L10n.ui("15 分钟")) { duration = 15 }
+            Button(L10n.ui("1 小时")) { duration = 60 }
+            Button(L10n.ui("4 小时")) { duration = 240 }
         }
-        .confirmationDialog("另一台设备正在共享，是否在此设备接管？", isPresented: Binding(
+        .confirmationDialog(L10n.ui("另一台设备正在共享，是否在此设备接管？"), isPresented: Binding(
             get: { takeoverMinutes > 0 }, set: { if !$0 { takeoverMinutes = 0 } }
         ), titleVisibility: .visible, presenting: takeoverMinutes > 0 ? takeoverMinutes : nil) { minutes in
-            Button("接管位置共享") { takeover = true; duration = minutes }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("接管位置共享")) { takeover = true; duration = minutes }
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .onChange(of: phase) { _, value in
             if value == .background { stopAndClear() }
@@ -110,7 +110,7 @@ struct ChatTeamLocationView: View {
             MapReader { reader in
                 Map(initialPosition: .userLocation(fallback: .automatic)) {
                     if !denied { UserAnnotation() }
-                    if let pin { Marker(label.isEmpty ? "选中位置" : label, coordinate: pin) }
+                    if let pin { Marker(label.isEmpty ? L10n.ui("选中位置") : label, coordinate: pin) }
                     if authorized {
                         ForEach(points) { member in
                             if !stoppedSessions.contains(member.id), (ChatDate.parse(member.expiresAt) ?? .distantPast) > clock.date {
@@ -127,10 +127,10 @@ struct ChatTeamLocationView: View {
                 .overlay(alignment: .topLeading) {
                     if staleMap || runtime.transportOffline {
                         Button { retry += 1 } label: {
-                            Label(lastUpdate.map { "上次更新 " + $0.formatted(date: .omitted, time: .standard) + " · 重试" } ?? "刷新队员位置", systemImage: "arrow.clockwise")
+                            Label(lastUpdate.map { L10n.ui("上次更新 ") + $0.formatted(date: .omitted, time: .standard) + L10n.ui(" · 重试") } ?? L10n.ui("刷新队员位置"), systemImage: "arrow.clockwise")
                         }.font(.caption).padding(10).background(.regularMaterial, in: Capsule()).padding(8)
                     } else if let lastUpdate {
-                        Text("更新于 " + lastUpdate.formatted(date: .omitted, time: .standard))
+                        Text(L10n.ui("更新于 ") + lastUpdate.formatted(date: .omitted, time: .standard))
                             .font(.caption).padding(8).background(.regularMaterial, in: Capsule()).padding(8)
                     }
                 }
@@ -140,43 +140,43 @@ struct ChatTeamLocationView: View {
 
     @ViewBuilder private var actions: some View {
         if !authorized {
-            Text("队伍状态已改变，请重新进入会话。").padding()
+            Text(L10n.ui("队伍状态已改变，请重新进入会话。")).padding()
         } else if picking {
             VStack(alignment: .leading, spacing: 8) {
-                Text(pin == nil ? "轻点地图选点" : "发送后，队员可在聊天记录中查看精确坐标。").font(.footnote)
-                TextField("位置名称（选填）", text: $label).textFieldStyle(.roundedBorder)
-                if label.unicodeScalars.count > 128 { Text("位置名称过长").font(.caption).foregroundStyle(.red) }
+                Text(pin == nil ? L10n.ui("轻点地图选点") : L10n.ui("发送后，队员可在聊天记录中查看精确坐标。")).font(.footnote)
+                TextField(L10n.ui("位置名称（选填）"), text: $label).textFieldStyle(.roundedBorder)
+                if label.unicodeScalars.count > 128 { Text(L10n.ui("位置名称过长")).font(.caption).foregroundStyle(.red) }
                 HStack {
-                    Button("取消") { picking = false; pin = nil; label = ""; problem = nil }.disabled(sending)
+                    Button(L10n.ui("取消")) { picking = false; pin = nil; label = ""; problem = nil }.disabled(sending)
                     Spacer()
-                    Button("发送给队员") { submitPin() }.buttonStyle(.borderedProminent)
+                    Button(L10n.ui("发送给队员")) { submitPin() }.buttonStyle(.borderedProminent)
                         .disabled(pin == nil || label.unicodeScalars.count > 128 || sending)
                 }
             }.padding(.horizontal)
         } else if duration > 0 {
-            ChatLocationAction(icon: "stop.fill", color: .red, title: "停止共享",
-                subtitle: ends.map { "仅队员可见 · 共享至 " + $0.formatted(date: .omitted, time: .shortened) } ?? "正在准备共享…") {
+            ChatLocationAction(icon: "stop.fill", color: .red, title: L10n.ui("停止共享"),
+                subtitle: ends.map { L10n.ui("仅队员可见 · 共享至 ") + $0.formatted(date: .omitted, time: .shortened) } ?? L10n.ui("正在准备共享…")) {
                 stopSharing()
             }
         } else {
             if stopped {
-                Text(runtime.stoppingLocation(stoppingEndpoint) ? "已停止上报，正在同步停止状态" : "已停止在本机共享")
+                Text(runtime.stoppingLocation(stoppingEndpoint) ? L10n.ui("已停止上报，正在同步停止状态") : L10n.ui("已停止在本机共享"))
                     .foregroundStyle(.secondary).font(.footnote).padding(.horizontal)
             }
             if runtime.activeRoom?.chatHasPinTool == true {
-                ChatLocationAction(icon: "mappin", color: .blue, title: "选择静态位置发送",
-                    subtitle: "在地图上选点，暂停定位也能使用。") {
+                ChatLocationAction(icon: "mappin", color: .blue, title: L10n.ui("选择静态位置发送"),
+                    subtitle: L10n.ui("在地图上选点，暂停定位也能使用。")) {
                     picking = true; problem = nil
                 }
             }
             if runtime.activeRoom?.capabilities.contains("team_live") == true {
-                ChatLocationAction(icon: "location.fill", color: .green, title: "实时共享位置",
-                    subtitle: "约每分钟更新，仅队员可见。离开本页或进入后台即停止。") {
+                ChatLocationAction(icon: "location.fill", color: .green, title: L10n.ui("实时共享位置"),
+                    subtitle: L10n.ui("约每分钟更新，仅队员可见。离开本页或进入后台即停止。")) {
                     confirm = true; problem = nil
                 }
             }
             if runtime.activeRoom?.chatHasPinTool != true && runtime.activeRoom?.capabilities.contains("team_live") != true {
-                Text("当前队伍暂未开放位置共享。").font(.subheadline).foregroundStyle(.secondary).padding()
+                Text(L10n.ui("当前队伍暂未开放位置共享。")).font(.subheadline).foregroundStyle(.secondary).padding()
             }
         }
     }

@@ -107,12 +107,12 @@ final class AppLifecycleCoordinator: ObservableObject {
 
     static func reauthenticationMessage(code: Int?, message: String) -> String {
         if code == 40105 || message == "device_session_replaced" {
-            return "此账号已在其他设备登录。如果不是你本人操作，请检查账号安全。"
+            return L10n.ui("此账号已在其他设备登录。如果不是你本人操作，请检查账号安全。")
         }
         if code == 40103 || message == "user_inactive" {
-            return "此账号暂不可用，请联系支持人员。"
+            return L10n.ui("此账号暂不可用，请联系支持人员。")
         }
-        return "登录已失效，请重新登录原账号后继续同步。"
+        return L10n.ui("登录已失效，请重新登录原账号后继续同步。")
     }
 
     private func transition(to state: AppSessionState) {

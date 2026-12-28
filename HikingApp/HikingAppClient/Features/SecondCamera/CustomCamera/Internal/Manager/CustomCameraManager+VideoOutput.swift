@@ -57,7 +57,7 @@ extension CustomCameraManagerVideoOutput {
 private extension CustomCameraManagerVideoOutput {
     func startRecording() {
         guard let url = prepareUrlForVideoRecording() else {
-            parent.tools.message = "无法创建视频文件，请检查存储空间"
+            parent.tools.message = L10n.ui("无法创建视频文件，请检查存储空间")
             return
         }
 

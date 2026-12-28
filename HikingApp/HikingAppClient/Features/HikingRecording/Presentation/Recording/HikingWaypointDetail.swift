@@ -16,7 +16,7 @@ struct HikingWaypointThumbnail: View {
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 } else {
                     if fit && displayed == url {
-                        Label("照片暂不可用", systemImage: "photo.badge.exclamationmark")
+                        Label(L10n.ui("照片暂不可用"), systemImage: "photo.badge.exclamationmark")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Image(systemName: "photo").foregroundStyle(.secondary)
@@ -60,29 +60,29 @@ struct HikingWaypointDetail: View {
                                     }
                             }.buttonStyle(.plain)
                             .matchedTransitionSource(id: 0, in: photoTransition)
-                            .accessibilityLabel("查看沿途照片原图")
+                            .accessibilityLabel(L10n.ui("查看沿途照片原图"))
                         } else {
-                            ContentUnavailableView("本机未找到照片文件", systemImage: "photo")
+                            ContentUnavailableView(L10n.ui("本机未找到照片文件"), systemImage: "photo")
                         }
                     }
                     Label(waypoint.title, systemImage: waypoint.symbol).font(.title2.bold())
-                    LabeledContent("距起点", value: waypoint.distanceMeters.map(RecordingRouteDistance.text) ?? "—")
-                    LabeledContent("标记海拔", value: waypoint.altitudeMeters.map { "\(Int($0.rounded())) m" } ?? "—")
-                    LabeledContent("记录时间", value: waypoint.createdAt.formatted(date: .abbreviated, time: .standard))
-                    LabeledContent("纬度", value: String(format: "%.6f°", waypoint.coordinate.latitude)).textSelection(.enabled)
-                    LabeledContent("经度", value: String(format: "%.6f°", waypoint.coordinate.longitude)).textSelection(.enabled)
+                    LabeledContent(L10n.ui("距起点"), value: waypoint.distanceMeters.map(RecordingRouteDistance.text) ?? "—")
+                    LabeledContent(L10n.ui("标记海拔"), value: waypoint.altitudeMeters.map { "\(Int($0.rounded())) m" } ?? "—")
+                    LabeledContent(L10n.ui("记录时间"), value: waypoint.createdAt.formatted(date: .abbreviated, time: .standard))
+                    LabeledContent(L10n.ui("纬度"), value: String(format: "%.6f°", waypoint.coordinate.latitude)).textSelection(.enabled)
+                    LabeledContent(L10n.ui("经度"), value: String(format: "%.6f°", waypoint.coordinate.longitude)).textSelection(.enabled)
                     if !waypoint.note.isEmpty {
                         Divider()
                         Text(waypoint.note).textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
             }
-            .navigationTitle("沿途标记").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .navigationTitle(L10n.ui("沿途标记")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("完成")) { dismiss() } } }
             .imagePreviewPresentation(isPresented: $showPhoto, in: photoTransition) {
                 if !waypoint.photoURLs.isEmpty {
                     UnifiedFilePreview(count: waypoint.photoURLs.count) { index, files in
-                        try await files.image(at: waypoint.photoURLs[index], title: "沿途照片")
+                        try await files.image(at: waypoint.photoURLs[index], title: L10n.ui("沿途照片"))
                     }
                 }
             }

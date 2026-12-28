@@ -124,7 +124,7 @@ nonisolated final class HikingRecordingWriter: @unchecked Sendable {
             var connection: OpaquePointer?
             guard sqlite3_open_v2(path, &connection, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
                 sqlite3_close_v2(connection)
-                throw TrackStoreError(message: "无法写入轨迹数据库")
+                throw TrackStoreError(message: L10n.ui("无法写入轨迹数据库"))
             }
             sqlite3_busy_timeout(connection, 250)
             db = connection
@@ -141,7 +141,7 @@ nonisolated final class HikingRecordingWriter: @unchecked Sendable {
                 """, [.number(update.meters), .number(update.ascent), .number(update.descent),
                       .number(update.seconds), update.moving.map(TrackSQL.Value.number) ?? .null,
                       .number(Double(update.segment)), .number(update.checkpoint), .text(update.samples.id)])
-            guard sqlite3_changes(db) == 1 else { throw TrackStoreError(message: "活动已结束") }
+            guard sqlite3_changes(db) == 1 else { throw TrackStoreError(message: L10n.ui("活动已结束")) }
             try update.samples.insert(into: db)
             try execute("COMMIT")
         } catch {

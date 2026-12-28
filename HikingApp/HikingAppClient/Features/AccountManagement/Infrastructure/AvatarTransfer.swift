@@ -103,7 +103,7 @@ final class AvatarTransfer {
                 } else { retry = true }
             }
         } catch {
-            if !Task.isCancelled && state == nil { warning = "暂时无法获取头像，请重试。" }
+            if !Task.isCancelled && state == nil { warning = L10n.ui("暂时无法获取头像，请重试。") }
         }
     }
 
@@ -220,13 +220,13 @@ final class AvatarTransfer {
                 switch error {
                 case DestinationAPIError.http(409, _), DestinationAPIError.http(412, _):
                     discard()
-                    warning = "其他设备已更改头像，请查看最新状态后重新选择。"
+                    warning = L10n.ui("其他设备已更改头像，请查看最新状态后重新选择。")
                 case DestinationAPIError.http(422, _), DestinationAPIError.http(410, _):
                     discard()
-                    warning = "图片无效或上传已过期，请重新选择。"
+                    warning = L10n.ui("图片无效或上传已过期，请重新选择。")
                 default:
                     retry = true
-                    warning = "上传未完成，请检查网络后重试。"
+                    warning = L10n.ui("上传未完成，请检查网络后重试。")
                 }
             }
             guard stamp == generation else { return }
@@ -251,7 +251,7 @@ final class AvatarTransfer {
                 state = try await api.send("", method: "DELETE", body: nil as String?, avatar: true,
                                            ifMatch: "\"\(revision)\"")
             }
-        } catch { warning = "操作未完成，请刷新并确认当前状态。" }
+        } catch { warning = L10n.ui("操作未完成，请刷新并确认当前状态。") }
         await refresh()
     }
 }

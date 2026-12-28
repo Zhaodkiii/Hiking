@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Hiking Camera";
+"NSCameraUsageDescription" = "Take photos with Hiking Camera from the Lock Screen.";
+"NSPhotoLibraryAddUsageDescription" = "Save captured photos to your photo library.";

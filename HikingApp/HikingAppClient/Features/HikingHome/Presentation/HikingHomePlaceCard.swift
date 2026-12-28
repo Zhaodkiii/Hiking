@@ -30,10 +30,10 @@ struct HikingHomePlaceCard: View {
                             item.name = place.name
                             item.openInMaps()
                         } label: {
-                            Label("导航前往", systemImage: "location.fill").frame(maxWidth: .infinity)
+                            Label(L10n.ui("导航前往"), systemImage: "location.fill").frame(maxWidth: .infinity)
                         }.buttonStyle(.borderedProminent)
                         Button { navigate(.nearby(place)) } label: {
-                            Label("附近线路", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            Label(L10n.ui("附近线路"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                                 .frame(maxWidth: .infinity)
                         }.buttonStyle(.bordered)
                     }.buttonBorderShape(.capsule).controlSize(.large)
@@ -56,7 +56,7 @@ struct HikingHomePlaceCard: View {
                     }
                 }
                 if preview && routes.count > 3 {
-                    Button("查看全部 \(routes.count) 条线路") { navigate(.place(place)) }
+                    Button(L10n.ui("查看全部 {1} 条线路", "\(routes.count)")) { navigate(.place(place)) }
                 }
             }
         }
@@ -77,7 +77,7 @@ struct HikingHomePlaceCard: View {
             if !preview && !routes.isEmpty {
                 Button { withAnimation(.snappy) { expanded.toggle() } } label: {
                     HStack(spacing: 4) {
-                        Text("\(routes.count) 条线路")
+                        Text(L10n.ui("{1} 条线路", "\(routes.count)"))
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                     }.font(.subheadline.bold()).frame(minHeight: 44)
                 }
@@ -95,7 +95,7 @@ struct HikingHomePlaceCard: View {
                     if photos.isEmpty {
                         Button { focus("place-" + place.id) } label: {
                             fallback(frame.size.height).contentShape(.rect)
-                        }.buttonStyle(.plain).accessibilityLabel("地图查看" + place.name)
+                        }.buttonStyle(.plain).accessibilityLabel(L10n.ui("地图查看") + place.name)
                     } else {
                         TabView {
                             ForEach(photos, id: \.self) { url in
@@ -115,7 +115,7 @@ struct HikingHomePlaceCard: View {
             .overlay(alignment: .topLeading) {
                 if !preview {
                     Button { focus("place-" + place.id) } label: {
-                        Label("地点", systemImage: "mountain.2.fill").font(.caption.bold())
+                        Label(L10n.ui("地点"), systemImage: "mountain.2.fill").font(.caption.bold())
                             .padding(8).foregroundStyle(.white).background(.black.opacity(0.7), in: Capsule())
                     }.padding(10)
                 }

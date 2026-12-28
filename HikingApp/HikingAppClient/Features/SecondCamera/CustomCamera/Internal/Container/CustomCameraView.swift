@@ -103,9 +103,9 @@ internal struct CustomCameraView: View {
     internal var body: some View { if config.isCameraConfigured {
         ZStack(content: createContent)
             .disabled(manager.tools.saving)
-            .overlay { if manager.tools.saving { ProgressView("正在保存").padding().background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
-            .alert("保存失败", isPresented: Binding(get: { manager.tools.saveError != nil }, set: { if !$0 { manager.tools.saveError = nil } })) {
-                Button("好", role: .cancel) {}
+            .overlay { if manager.tools.saving { ProgressView(L10n.ui("正在保存")).padding().background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
+            .alert(L10n.ui("保存失败"), isPresented: Binding(get: { manager.tools.saveError != nil }, set: { if !$0 { manager.tools.saveError = nil } })) {
+                Button(L10n.ui("好"), role: .cancel) {}
             } message: { Text(manager.tools.saveError ?? "") }
             .onDisappear(perform: onDisappear)
             .onChange(of: manager.attributes.capturedMedia, perform: onCapturedMediaChange)
@@ -332,7 +332,7 @@ private extension CustomCameraView {
                 notifyUserOfCapturedMediaBatch(renderedMedia)
                 manager.clearCapturedMediaSession()
             } catch {
-                manager.tools.saveError = "请检查相册权限和剩余空间后重试。\n" + error.localizedDescription
+                manager.tools.saveError = L10n.ui("请检查相册权限和剩余空间后重试。\n") + error.localizedDescription
             }
         }
     }

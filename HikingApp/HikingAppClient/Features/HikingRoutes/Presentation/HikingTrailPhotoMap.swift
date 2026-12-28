@@ -8,7 +8,7 @@ struct TrailPhotoStop: Identifiable {
     let point: Point?
     let altitude: Double?
     var id: UUID { photo.fileId }
-    var name: String { point?.name ?? "沿途照片" }
+    var name: String { point?.name ?? L10n.ui("沿途照片") }
     var coordinate: CLLocationCoordinate2D? { point?.location.map(HikingCoordinates.mapPoint) }
 
     static func album(_ route: HikingPublishedRoute) -> [Self] {
@@ -50,9 +50,9 @@ struct TrailPhotoSection: View {
             HikingTrailPhotoMap(api: api, route: route, album: album, start: 0)
         } label: {
             HStack {
-                Text("沿途").font(.title2.bold()).foregroundStyle(.primary)
+                Text(L10n.ui("沿途")).font(.title2.bold()).foregroundStyle(.primary)
                 Spacer()
-                Text("全部 \(album.count) 张")
+                Text(L10n.ui("全部 {1} 张", "\(album.count)"))
                 Image(systemName: "chevron.right").font(.caption)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("hikingRoute.scenery")
@@ -140,7 +140,7 @@ struct HikingTrailPhotoMap: View {
     var body: some View {
         Group {
             if route.blockedForImageRead(api) {
-                ContentUnavailableView("线路已不可访问", systemImage: "lock")
+                ContentUnavailableView(L10n.ui("线路已不可访问"), systemImage: "lock")
             } else if bounds == nil {
                 ScrollView { gridView }
             } else {
@@ -150,20 +150,20 @@ struct HikingTrailPhotoMap: View {
                 }
             }
         }
-        .navigationTitle("沿途实景").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.ui("沿途实景")).navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if bounds != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { grid = true } label: { Image(systemName: "square.grid.2x2") }
-                        .accessibilityLabel("全部照片").accessibilityIdentifier("scenery.grid")
+                        .accessibilityLabel(L10n.ui("全部照片")).accessibilityIdentifier("scenery.grid")
                 }
             }
         }
         .sheet(isPresented: $grid) {
             NavigationStack {
-                ScrollView { gridView }.navigationTitle("全部照片").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("完成") { grid = false } }
+                ScrollView { gridView }.navigationTitle(L10n.ui("全部照片")).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button(L10n.ui("完成")) { grid = false } }
             }
         }
         .modifier(RoutePhotoPreview(api: api, route: route, photos: album.map(\.photo),
@@ -199,7 +199,7 @@ struct HikingTrailPhotoMap: View {
                 }
             }
             if let start = lines.first?.first {
-                Annotation("起点", coordinate: start) {
+                Annotation(L10n.ui("起点"), coordinate: start) {
                     Circle().fill(HikingDiscoveryStyle.forest).stroke(.white, lineWidth: 2).frame(width: 15, height: 15)
                 }
             }
@@ -252,7 +252,7 @@ struct HikingTrailPhotoMap: View {
                                 width: proxy.size.width, height: proxy.size.height)
                         }
                     }.clipped()
-                }.accessibilityLabel("\(stop.name) 第\(i+1)张")
+                }.accessibilityLabel(L10n.ui("{1} 第{2}张", "\(stop.name)", "\(i+1)"))
             }
         }.padding(6)
     }
@@ -261,7 +261,7 @@ struct HikingTrailPhotoMap: View {
         VStack(alignment: .trailing, spacing: 8) {
             Button(action: overview) {
                 Image(systemName: "viewfinder").bold().frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
-            }.accessibilityLabel("查看全线").padding(.trailing, 16)
+            }.accessibilityLabel(L10n.ui("查看全线")).padding(.trailing, 16)
             TabView(selection: $index) {
                 ForEach(Array(album.enumerated()), id: \.element.id) { i, stop in
                     Button { selection = stop.photo } label: {
@@ -292,9 +292,9 @@ struct HikingTrailPhotoMap: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(stop.name).font(.headline).lineLimit(1)
-                    let info = [stop.point?.mileage, stop.altitude.map { String(format: "海拔 %.0f m", $0) }]
+                    let info = [stop.point?.mileage, stop.altitude.map { String(format: L10n.ui("海拔 %.0f m"), $0) }]
                         .compactMap { $0 }.joined(separator: " · ")
-                    Text(stop.coordinate == nil ? "照片无定位" : info).font(.subheadline).foregroundStyle(.secondary)
+                    Text(stop.coordinate == nil ? L10n.ui("照片无定位") : info).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "arrow.up.left.and.arrow.down.right")

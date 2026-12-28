@@ -83,13 +83,13 @@ struct PlazaDemo: View {
                         .navigationDestination(isPresented:$allRoutes) {
                             List(routes) { route in
                                 Text(route.title)
-                            }.navigationTitle("示意线路")
+                            }.navigationTitle(L10n.ui("示意线路"))
                         }
                 }
             } else {
                 PlazaExploration(api:api,place:place,routes:routes,selectRoute:nil,visits:visits,page:$page,
                     focus:$focus,sample:true,dateControl:{
-                        Text("未来 7 天 ⌄").font(.headline).padding(.horizontal,20).frame(height:44)
+                        Text(L10n.ui("未来 7 天 ⌄")).font(.headline).padding(.horizontal,20).frame(height:44)
                             .background(.regularMaterial,in:Capsule())
                     },reload:{})
             }

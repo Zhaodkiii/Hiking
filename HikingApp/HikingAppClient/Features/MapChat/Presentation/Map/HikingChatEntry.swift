@@ -31,14 +31,14 @@ struct HikingChatEntry: View {
     var body: some View {
         if let home, home.placeID == destinationID, let map {
             Button { home.focus(map.destination == nil ? map.routes.first : nil) } label: {
-                DestinationChatCard(action: "返回现场", message: "查看线路与现场消息", map: map)
+                DestinationChatCard(action: L10n.ui("返回现场"), message: L10n.ui("查看线路与现场消息"), map: map)
             }.buttonStyle(.plain)
         } else if let account = planning.api?.accountID {
             if let planID {
                 NavigationLink {
                     HikingTeamChatLink(planID: planID)
                 } label: {
-                    Label("队伍地图与群聊", systemImage: "person.3.fill")
+                    Label(L10n.ui("队伍地图与群聊"), systemImage: "person.3.fill")
                 }
             } else if let destinationID {
                 DestinationChatLink(id: destinationID, map: map).id("\(account)-\(destinationID)")
@@ -47,16 +47,16 @@ struct HikingChatEntry: View {
             NavigationLink {
                 map.browseMap()
             } label: {
-                DestinationChatCard(action: "查看地图", message: "登录后查看现场消息，与徒步者交流", map: map)
+                DestinationChatCard(action: L10n.ui("查看地图"), message: L10n.ui("登录后查看现场消息，与徒步者交流"), map: map)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("destination.map")
         } else if planning.api != nil {
             Button(action: planning.signIn) {
                 if destinationID != nil {
-                    DestinationChatCard(action: "登录进入", message: "登录后查看现场消息，与徒步者交流")
+                    DestinationChatCard(action: L10n.ui("登录进入"), message: L10n.ui("登录后查看现场消息，与徒步者交流"))
                 } else {
-                    Label("登录后进入聊天室", systemImage: "bubble.left.and.bubble.right")
+                    Label(L10n.ui("登录后进入聊天室"), systemImage: "bubble.left.and.bubble.right")
                 }
             }
             .buttonStyle(.plain)
@@ -78,10 +78,10 @@ struct HikingTeamChatLink: View {
                 HikingChatConversation(roomID: room.roomId, startOnMap: true)
             } else if let error {
                 ContentUnavailableView {
-                    Label("暂时无法进入队伍", systemImage: "person.2.slash")
-                } description: { Text(error) } actions: { Button("重试") { attempt += 1 } }
+                    Label(L10n.ui("暂时无法进入队伍"), systemImage: "person.2.slash")
+                } description: { Text(error) } actions: { Button(L10n.ui("重试")) { attempt += 1 } }
             } else {
-                ProgressView("正在检查队伍成员资格")
+                ProgressView(L10n.ui("正在检查队伍成员资格"))
             }
         }
         .task(id: attempt) {
@@ -111,12 +111,12 @@ private struct DestinationChatLink: View {
                 NavigationLink {
                     map.browseMap()
                 } label: {
-                    DestinationChatCard(action: "查看地图", message: failed ? "现场消息加载失败" : "现场聊天暂未开放",
+                    DestinationChatCard(action: L10n.ui("查看地图"), message: failed ? L10n.ui("现场消息加载失败") : L10n.ui("现场聊天暂未开放"),
                                         map: map)
                 }
                 .accessibilityIdentifier("destination.map")
                 if failed || runtime.disabled {
-                    Button("重新连接现场") {
+                    Button(L10n.ui("重新连接现场")) {
                         if runtime.disabled { Task { await runtime.retryService() } } else { retry += 1 }
                     }
                     .font(.subheadline)
@@ -125,7 +125,7 @@ private struct DestinationChatLink: View {
                 }
             } else if runtime.disabled {
                 Button { Task { await runtime.retryService() } } label: {
-                    DestinationChatCard(action: "重试", message: "现场群聊暂未开放")
+                    DestinationChatCard(action: L10n.ui("重试"), message: L10n.ui("现场群聊暂未开放"))
                 }
             } else if let room {
                 NavigationLink {
@@ -136,9 +136,9 @@ private struct DestinationChatLink: View {
                     TimelineView(.periodic(from: .now, by: 5)) { context in
                         let now = context.date.addingTimeInterval(serverOffset)
                         DestinationChatCard(
-                            action: "进入现场",
+                            action: L10n.ui("进入现场"),
                             message: room.preview?.latestVisibleMessage ?? (room.state == "read_only"
-                                ? "当前仅可查看历史消息" : "还没有消息，聊聊沿途见闻吧"),
+                                ? L10n.ui("当前仅可查看历史消息") : L10n.ui("还没有消息，聊聊沿途见闻吧")),
                             unread: room.preview?.unread ?? 0,
                             metadata: presence(for: room, now: now),
                             messageTime: messageTime(for: room, now: now), map: map
@@ -148,12 +148,12 @@ private struct DestinationChatLink: View {
                 .accessibilityIdentifier("destination.chat")
             } else if failed {
                 Button { retry += 1 } label: {
-                    DestinationChatCard(action: "重试", message: "暂时无法获取现场消息")
+                    DestinationChatCard(action: L10n.ui("重试"), message: L10n.ui("暂时无法获取现场消息"))
                 }
             } else if !loaded {
-                DestinationChatCard(action: "进入现场", message: "正在获取现场消息", map: map)
+                DestinationChatCard(action: L10n.ui("进入现场"), message: L10n.ui("正在获取现场消息"), map: map)
                     .redacted(reason: .placeholder)
-                    .accessibilityLabel("正在获取现场消息")
+                    .accessibilityLabel(L10n.ui("正在获取现场消息"))
             }
         }
         .buttonStyle(.plain)
@@ -213,9 +213,9 @@ private struct DestinationChatLink: View {
         guard let stamp = room.preview?.publishedAt, let sent = try? ChatWire.date(stamp) else { return nil }
         let seconds = max(0, Int(now.timeIntervalSince(sent)))
         switch seconds {
-        case ..<60: return "刚刚"
-        case ..<3600: return "\(seconds / 60) 分钟前"
-        case ..<86400: return "\(seconds / 3600) 小时前"
+        case ..<60: return L10n.ui("刚刚")
+        case ..<3600: return L10n.ui("{1} 分钟前", "\(seconds / 60)")
+        case ..<86400: return L10n.ui("{1} 小时前", "\(seconds / 3600)")
         default: return sent.formatted(.dateTime.month().day())
         }
     }
@@ -224,7 +224,7 @@ private struct DestinationChatLink: View {
         let expiry = distribution?.validUntil ?? room.preview?.validUntil
         let range = distribution == nil ? room.preview?.presenceRange : distribution?.range
         guard let range, !range.isEmpty, let expiry, let date = try? ChatWire.date(expiry), date > now else { return nil }
-        return "近 2 分钟有 \(range) 人共享"
+        return L10n.ui("近 2 分钟有 {1} 人共享", "\(range)")
     }
 }
 
@@ -247,9 +247,9 @@ private struct DestinationChatCard: View {
                 .background(Color(uiColor:.secondarySystemBackground))
                 .contentShape(Rectangle())
                 .accessibilityElement(children:.ignore)
-                .accessibilityLabel("查看\(destination.name)现场地图")
+                .accessibilityLabel(L10n.ui("查看{1}现场地图", "\(destination.name)"))
         } else if let map, map.destination == nil {
-            Label("在现场地图中查看", systemImage: "map")
+            Label(L10n.ui("在现场地图中查看"), systemImage: "map")
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(.white)
@@ -262,13 +262,13 @@ private struct DestinationChatCard: View {
     private var overview: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("现场地图").font(.headline)
+                Text(L10n.ui("现场地图")).font(.headline)
                 if unread > 0 {
                     Text(unread > 99 ? "99+" : String(unread))
                         .font(.caption2.bold()).foregroundStyle(.white)
                         .padding(.horizontal, 6).frame(minHeight: 19)
                         .background(.red, in: Capsule())
-                        .accessibilityLabel("\(unread) 条未读")
+                        .accessibilityLabel(L10n.ui("{1} 条未读", "\(unread)"))
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 5) {
@@ -279,7 +279,7 @@ private struct DestinationChatCard: View {
             if let map, let destination = map.destination {
                 DestinationTrailPreview(destination: destination, routes: map.routes, boundaryAPI: runtime.destinationAPI)
                 let count = map.relation == .all ? max(map.routes.count, destination.publishedRouteCount) : map.routes.count
-                Text(["\(count) 条线路", metadata].compactMap { $0 }.joined(separator: " · "))
+                Text([L10n.ui("{1} 条线路", String(count)), metadata].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(.secondary)
             } else if let metadata {
                 Text(metadata).font(.footnote).foregroundStyle(.secondary)

@@ -12,7 +12,7 @@ final class TrailTeamSession {
         didSet {
             mapPeople = positions.compactMap { point -> LivePerson? in
                 guard let date = ChatDate.parse(point.sampledAt), let expiry = ChatDate.parse(point.expiresAt) else { return nil }
-                return LivePerson(id: point.id, author: point.author, area: "队内 · 精度约 \(Int(point.accuracyM)) 米",
+                return LivePerson(id: point.id, author: point.author, area: L10n.ui("队内 · 精度约 {1} 米", "\(Int(point.accuracyM))"),
                                   coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
                                   avatarRevision: point.author.avatarRevision ?? point.author.avatarUrl ?? "",
                                   sampledAt: date, expiresAt: expiry, look: point.look)
@@ -77,7 +77,7 @@ final class TrailTeamSession {
         let token = binding
         let value: PlanLiveSnapshot = try await request { try await api.get("plan-live/\(planID)/") }
         guard token == binding else { throw CancellationError() }
-        guard value.id == planID, value.lifecycle == "active" else { throw TeamError("本次组队已结束。") }
+        guard value.id == planID, value.lifecycle == "active" else { throw TeamError(L10n.ui("本次组队已结束。")) }
         return value
     }
 
@@ -213,11 +213,11 @@ final class TrailTeamSession {
     }
 
     private(set) var nearby: [NearbyTeam] = []
-    private var discoveryMessage: String? = "正在查找附近队伍"
-    private var searchScope = "附近"
+    private var discoveryMessage: String? = L10n.ui("正在查找附近队伍")
+    private var searchScope = L10n.ui("附近")
     var nearbyStatus: String {
         if let discoveryMessage { return discoveryMessage }
-        return nearby.isEmpty ? "\(searchScope)暂无可加入的队伍" : "\(searchScope) · \(nearby.count) 支队伍"
+        return nearby.isEmpty ? L10n.ui("{1}暂无可加入的队伍", "\(searchScope)") : L10n.ui("{1} · {2} 支队伍", "\(searchScope)", "\(nearby.count)")
     }
     @ObservationIgnored private var lastSearch: CLLocation?
     @ObservationIgnored private var nextNearby = Date.distantPast
@@ -227,7 +227,7 @@ final class TrailTeamSession {
         discoveryKey = UUID()
         nextNearby = .distantPast
         lastSearch = nil
-        discoveryMessage = "正在查找附近队伍"
+        discoveryMessage = L10n.ui("正在查找附近队伍")
         if !nearby.isEmpty { nearby = [] }
     }
 
@@ -238,13 +238,13 @@ final class TrailTeamSession {
         if let location, CLLocationCoordinate2DIsValid(location.coordinate),
            (0...100).contains(location.horizontalAccuracy), (-2...30).contains(now.timeIntervalSince(location.timestamp)) {
             point = location.coordinate
-            source = "附近"
+            source = L10n.ui("附近")
         } else if let mapCenter, CLLocationCoordinate2DIsValid(mapCenter) {
             point = mapCenter
-            source = "地图中心附近"
+            source = L10n.ui("地图中心附近")
         } else {
             clearNearby()
-            discoveryMessage = "等待定位或放大地图"
+            discoveryMessage = L10n.ui("等待定位或放大地图")
             return
         }
         guard recording else { clearNearby(); return }
@@ -268,7 +268,7 @@ final class TrailTeamSession {
             if nearby != fresh { nearby = fresh }
         } catch {
             if key == discoveryKey && !Task.isCancelled {
-                discoveryMessage = "附近队伍加载失败，正在重试"
+                discoveryMessage = L10n.ui("附近队伍加载失败，正在重试")
                 nearby = []
             }
         }
@@ -276,8 +276,8 @@ final class TrailTeamSession {
 
     func setMapVisible(_ visible: Bool) async throws {
         guard let current = team, current.isLeader else { throw ChatFailure.stale }
-        guard !visible || sharing else { throw TeamError("请先开启队内位置共享。") }
-        guard !visible || mapLocationReady else { throw TeamError("队内共享已开启，正在等待位置上传。") }
+        guard !visible || sharing else { throw TeamError(L10n.ui("请先开启队内位置共享。")) }
+        guard !visible || mapLocationReady else { throw TeamError(L10n.ui("队内共享已开启，正在等待位置上传。")) }
         try await change(current, action: "map_visibility",
                          command: TrailTeamAction(action: "map_visibility", mapVisible: visible))
     }
@@ -322,17 +322,17 @@ final class TrailTeamSession {
                                           destinationID: String?) async throws {
         guard let version = UUID(uuidString: versionID), version == UUID(uuidString: route.versionId),
               UUID(uuidString: route.id) != nil else {
-            throw TrackStoreError(message: "线路版本已变更，请重新选择。")
+            throw TrackStoreError(message: L10n.ui("线路版本已变更，请重新选择。"))
         }
         if let destinationID, destinationID.lowercased() != route.destinationId?.lowercased() {
-            throw TrackStoreError(message: "请选择队伍目的地的线路。")
+            throw TrackStoreError(message: L10n.ui("请选择队伍目的地的线路。"))
         }
         guard route.demo != true, ["complete", "partial"].contains(route.coverage) else {
-            throw TrackStoreError(message: "请选择有轨迹覆盖信息的公开线路。")
+            throw TrackStoreError(message: L10n.ui("请选择有轨迹覆盖信息的公开线路。"))
         }
         guard route.distanceM.isFinite, route.distanceM > 0, route.geometryObject == nil,
               route.geometry?.hasValidReferenceGeometry == true else {
-            throw TrackStoreError(message: "未能确认完整轨迹，请重试或选择其他线路。")
+            throw TrackStoreError(message: L10n.ui("未能确认完整轨迹，请重试或选择其他线路。"))
         }
     }
 
@@ -345,12 +345,12 @@ final class TrailTeamSession {
             guard binding == token, team?.id == current.id, team?.isLeader == true,
                   team?.memberRevision == current.memberRevision, team?.itineraryRevision == current.itineraryRevision,
                   team?.routeRevision == current.routeRevision else {
-                throw TeamError("队伍或线路已更新，请重新确认。")
+                throw TeamError(L10n.ui("队伍或线路已更新，请重新确认。"))
             }
         }
         if action == "adopt" {
             guard let routeVersionId, routeVersionId == current.routeVersionId else {
-                throw TeamError("队伍线路已更新，请查看最新版。")
+                throw TeamError(L10n.ui("队伍线路已更新，请查看最新版。"))
             }
         }
         let command = TrailTeamAction(action: action, targetId: targetId,
@@ -383,7 +383,7 @@ final class TrailTeamSession {
             positions = []
             expiredMemberIDs = []
             if sharing, let added = info.members.first(where: { m in !old.members.contains { $0.id == m.id } }) {
-                notice = "\(added.name) 已加入，可见队内共享。"
+                notice = L10n.ui("{1} 已加入，可见队内共享。", "\(added.name)")
             }
         }
         let members = Set(info.members.map(\.id))
@@ -409,13 +409,13 @@ final class TrailTeamSession {
         if let end = try? ChatWire.date(current.expiresAt) {
             if end <= now {
                 close(onlyCurrent: true)
-                notice = "本次组队已结束，记录和跟线继续。"
+                notice = L10n.ui("本次组队已结束，记录和跟线继续。")
                 return
             }
             if visible, current.isLeader, remindedExpiry != current.expiresAt,
                end.timeIntervalSince(now) <= 1800 {
                 remindedExpiry = current.expiresAt
-                notice = "本次组队将在 30 分钟内结束，可在队伍详情延长。"
+                notice = L10n.ui("本次组队将在 30 分钟内结束，可在队伍详情延长。")
             }
         }
         if let uploadedUntil, uploadedUntil <= now { self.uploadedUntil = nil }
@@ -430,7 +430,7 @@ final class TrailTeamSession {
         }
         if let lease, let end = try? ChatWire.date(lease.leaseUntil), end <= now {
             stopSharing()
-            notice = "队内共享已到期。"
+            notice = L10n.ui("队内共享已到期。")
         }
         sendLocation()
         guard snapshotTask == nil, Date() >= nextPoll else { return }
@@ -481,11 +481,11 @@ final class TrailTeamSession {
 
     private func invalidate() {
         close(onlyCurrent: true)
-        notice = "队伍已结束或权限已变更。个人记录和跟线继续。"
+        notice = L10n.ui("队伍已结束或权限已变更。个人记录和跟线继续。")
     }
 
     func startSharing(takeover: Bool = false) async throws {
-        guard recording else { throw TeamError("请在徒步记录中开启队内共享。") }
+        guard recording else { throw TeamError(L10n.ui("请在徒步记录中开启队内共享。")) }
         guard !starting, !sharing, let current = team else { return }
         let client = try api
         let id = UUID()
@@ -493,7 +493,7 @@ final class TrailTeamSession {
         starting = true
         defer { if id == shareID { starting = false } }
         // Never create a second lease while a stop for this account is still outstanding.
-        guard withdrawals.isEmpty else { throw TeamError("正在停止上次共享，请稍后再试。") }
+        guard withdrawals.isEmpty else { throw TeamError(L10n.ui("正在停止上次共享，请稍后再试。")) }
         let body = ChatTeamStartBody(clientSessionId: id.uuidString.lowercased(), takeover: takeover,
             policyVersion: 1, memberRevision: current.memberRevision, itineraryRevision: current.itineraryRevision)
         let lease: ChatSession = try await request {
@@ -537,7 +537,7 @@ final class TrailTeamSession {
                 } catch DestinationAPIError.http(404, _) { return }
                 catch {
                     if self?.runtime?.api.availability === client.availability, self?.notice == nil {
-                        self?.notice = "本机已停止共享，队友端旧位置最多保留 2 分钟。"
+                        self?.notice = L10n.ui("本机已停止共享，队友端旧位置最多保留 2 分钟。")
                     }
                 }
                 try? await Task.sleep(for: .seconds(5))
@@ -583,10 +583,10 @@ final class TrailTeamSession {
                     upload = nil
                     do { try await startSharing() }
                     catch is CancellationError {}
-                    catch { notice = "队内共享未恢复。请检查网络后重新开启。" }
+                    catch { notice = L10n.ui("队内共享未恢复。请检查网络后重新开启。") }
                 case DestinationAPIError.http(400..<500, _), ChatFailure.disabled:
                     stopSharing()
-                    notice = "共享已停止，请重新检查队伍和位置权限。"
+                    notice = L10n.ui("共享已停止，请重新检查队伍和位置权限。")
                     nextPoll = .distantPast
                 default: offline = true
                 }
@@ -599,29 +599,29 @@ final class TrailTeamSession {
         catch DestinationAPIError.http(let status, let code) {
             switch code {
             case "INVALID_ARGUMENT" where action == "map_visibility":
-                throw TeamError("当前服务无法处理地图展示设置，请确认服务端已更新。")
+                throw TeamError(L10n.ui("当前服务无法处理地图展示设置，请确认服务端已更新。"))
             case "SHARING_DISABLED" where action == "map_visibility":
                 uploadedUntil = nil
-                throw TeamError("队内共享的位置暂未同步，请等下一次定位更新后再试。")
-            case "INVALID_ARGUMENT": throw TeamError("提交的信息无效，请检查后重试。")
-            case "POLICY_CHANGED": throw TeamError("位置共享规则已更新，请更新应用。")
+                throw TeamError(L10n.ui("队内共享的位置暂未同步，请等下一次定位更新后再试。"))
+            case "INVALID_ARGUMENT": throw TeamError(L10n.ui("提交的信息无效，请检查后重试。"))
+            case "POLICY_CHANGED": throw TeamError(L10n.ui("位置共享规则已更新，请更新应用。"))
             case "SESSION_CONFLICT": throw DestinationAPIError.http(status, code)
-            case "CODE_EXPIRED": throw TeamError("队伍码已失效，请向队长索取新码。")
-            case "TEAM_FULL": throw TeamError("队伍已满，请联系队长。")
-            case "TEAM_ENDED", "TEAM_NOT_FOUND", "TEAM_ACCESS_REVOKED": throw TeamError("队伍已结束或无法加入。")
-            case "CONTACT_UNAVAILABLE": throw TeamError("当前无法加入此队伍。")
-            case "REQUEST_EXPIRED": throw TeamError("申请已失效，请重新申请。")
-            case "TRANSFER_REQUIRED": throw TeamError("请先转让队长或结束组队。")
-            case "TRANSFER_EXPIRED": throw TeamError("转让已失效。")
-            case "TEAM_MEMBER_NOT_FOUND": throw TeamError("对方已离开队伍。")
-            case "LEADER_REQUIRED": throw TeamError("仅队长可以操作。")
+            case "CODE_EXPIRED": throw TeamError(L10n.ui("队伍码已失效，请向队长索取新码。"))
+            case "TEAM_FULL": throw TeamError(L10n.ui("队伍已满，请联系队长。"))
+            case "TEAM_ENDED", "TEAM_NOT_FOUND", "TEAM_ACCESS_REVOKED": throw TeamError(L10n.ui("队伍已结束或无法加入。"))
+            case "CONTACT_UNAVAILABLE": throw TeamError(L10n.ui("当前无法加入此队伍。"))
+            case "REQUEST_EXPIRED": throw TeamError(L10n.ui("申请已失效，请重新申请。"))
+            case "TRANSFER_REQUIRED": throw TeamError(L10n.ui("请先转让队长或结束组队。"))
+            case "TRANSFER_EXPIRED": throw TeamError(L10n.ui("转让已失效。"))
+            case "TEAM_MEMBER_NOT_FOUND": throw TeamError(L10n.ui("对方已离开队伍。"))
+            case "LEADER_REQUIRED": throw TeamError(L10n.ui("仅队长可以操作。"))
             case "ROUTE_CHANGED", "MEMBERSHIP_CHANGED":
                 nextPoll = .distantPast
-                throw TeamError("队伍信息已更新，请刷新后重试。")
-            case "ROUTE_UNAVAILABLE": throw TeamError("线路未公开、已更新或缺少有效轨迹，请重新选择已发布的线路。")
-            case "OUTSIDE_WINDOW": throw TeamError("当前不在队伍共享时间内。")
-            case "SHARING_DISABLED": throw TeamError("请先开启队内共享，等定位更新后再试。")
-            case "RATE_LIMITED": throw TeamError("操作频繁，请稍后再试。")
+                throw TeamError(L10n.ui("队伍信息已更新，请刷新后重试。"))
+            case "ROUTE_UNAVAILABLE": throw TeamError(L10n.ui("线路未公开、已更新或缺少有效轨迹，请重新选择已发布的线路。"))
+            case "OUTSIDE_WINDOW": throw TeamError(L10n.ui("当前不在队伍共享时间内。"))
+            case "SHARING_DISABLED": throw TeamError(L10n.ui("请先开启队内共享，等定位更新后再试。"))
+            case "RATE_LIMITED": throw TeamError(L10n.ui("操作频繁，请稍后再试。"))
             default: throw DestinationAPIError.http(status, code)
             }
         }

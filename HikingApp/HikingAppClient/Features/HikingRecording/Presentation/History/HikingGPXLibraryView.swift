@@ -103,7 +103,7 @@ struct HikingGPXLibraryView: View {
     private var importToast: some View {
         HStack {
             Label(importedNotice ?? "", systemImage: "checkmark.circle.fill")
-            if !undoBatch.isEmpty { Button("撤销") { finishImport(undo: true) }.fontWeight(.semibold) }
+            if !undoBatch.isEmpty { Button(L10n.ui("撤销")) { finishImport(undo: true) }.fontWeight(.semibold) }
         }
         .padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
         .task(id: noticeID) {
@@ -121,21 +121,21 @@ struct HikingGPXLibraryView: View {
             ForEach(workouts.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
                 .sorted { ($0.summary?.workoutStart ?? $0.date) > ($1.summary?.workoutStart ?? $1.date) }) { item in
                 NavigationLink { detail(item) } label: {
-                    ImportLibraryRow(entry: item, visibility: index.visibility(item.id))
+                    ImportLibraryRow(entry: item, visibility: index.visibilityState(item.id))
                 }
             }
-            ForEach(records.filter { search.isEmpty || $0.activity.localizedCaseInsensitiveContains(search) }) { record in
+            ForEach(records.filter { search.isEmpty || $0.activity.localizedCaseInsensitiveContains(search) || L10n.ui($0.activity).localizedCaseInsensitiveContains(search) }) { record in
                 NavigationLink {
                     HikingSavedActivityView(session: session, record: record, onOpenRecording: onOpenRecording)
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(record.activity).font(.headline)
+                        Text(L10n.ui(record.activity)).font(.headline)
                         Text(record.startedAt.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
                     }
                 }
             }
         }.overlay {
-            if records.isEmpty && workouts.isEmpty { ContentUnavailableView("还没有活动", systemImage: "figure.hiking") }
+            if records.isEmpty && workouts.isEmpty { ContentUnavailableView(L10n.ui("还没有活动"), systemImage: "figure.hiking") }
         }
     }
 
@@ -149,11 +149,11 @@ struct HikingGPXLibraryView: View {
         List {
             if input != nil {
                 HStack {
-                    ProgressView("解析轨迹…")
-                    Button("取消") { input = nil; openEntry = nil }
+                    ProgressView(L10n.ui("解析轨迹…"))
+                    Button(L10n.ui("取消")) { input = nil; openEntry = nil }
                 }
             }
-            Section(search.isEmpty ? (api?.accountID == nil ? "访客线路 · 当前设备可见" : "已导入 · 仅本机可见") : "搜索结果") {
+            Section(search.isEmpty ? (api?.accountID == nil ? L10n.ui("访客线路 · 当前设备可见") : L10n.ui("已导入 · 仅本机可见")) : L10n.ui("搜索结果")) {
                 ForEach(items.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { item in
                     Button {
                         load(item)
@@ -161,12 +161,12 @@ struct HikingGPXLibraryView: View {
                         ImportLibraryRow(entry: item)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).swipeActions {
-                        Button("删除", role: .destructive) { removing = item }
-                        Button("重命名") { name = item.name; rename = item }.tint(.blue)
+                        Button(L10n.ui("删除"), role: .destructive) { removing = item }
+                        Button(L10n.ui("重命名")) { name = item.name; rename = item }.tint(.blue)
                     }
                 }
                 if items.isEmpty {
-                    ContentUnavailableView("暂无线路", systemImage: "map", description: Text("可在「我的」导入或从最近徒步生成。"))
+                    ContentUnavailableView(L10n.ui("暂无线路"), systemImage: "map", description: Text(L10n.ui("可在「我的」导入或从最近徒步生成。")))
                 } else if !items.contains(where: { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) {
                     ContentUnavailableView.search(text: search)
                 }
@@ -203,15 +203,15 @@ struct HikingGPXLibraryView: View {
                 embeddedList(search: embeddedSearch)
             } else {
                 VStack(spacing: 0) {
-                    Picker("内容", selection: $activities) {
-                        Text("路线").tag(false)
-                        Text("活动").tag(true)
+                    Picker(L10n.ui("内容"), selection: $activities) {
+                        Text(L10n.ui("路线")).tag(false)
+                        Text(L10n.ui("活动")).tag(true)
                     }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
                     if activities { activityList } else { gallery }
                 }
-                .navigationTitle("我的")
+                .navigationTitle(L10n.ui("我的"))
                 .navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $search, prompt: activities ? "搜索活动" : "搜索路线")
+                .searchable(text: $search, prompt: activities ? L10n.ui("搜索活动") : L10n.ui("搜索路线"))
                 .overlay(alignment: .bottom) {
                     if importedNotice != nil && !importing { importToast }
                 }
@@ -220,18 +220,18 @@ struct HikingGPXLibraryView: View {
         .toolbar {
             if !embedded {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("导入", systemImage: "plus") { importing = true }
+                    Button(L10n.ui("导入"), systemImage: "plus") { importing = true }
                 }
                 if items.contains(where: { $0.sourceActivityID == nil && $0.workoutID == nil }) {
                     ToolbarItem(placement: .secondaryAction) {
-                        Button("补记徒步") { converting = true }
+                        Button(L10n.ui("补记徒步")) { converting = true }
                     }
                 }
             }
             if !embedded, let api, pending || queue.intents.values.contains(where: { $0.account == api.accountID }) {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink { HikingPublicationLibrary(api: api, session: session) } label: {
-                        Label("待处理", systemImage: "clock.badge.exclamationmark")
+                        Label(L10n.ui("待处理"), systemImage: "clock.badge.exclamationmark")
                     }
                 }
             }
@@ -242,9 +242,9 @@ struct HikingGPXLibraryView: View {
         .sheet(item: $editingRoute, onDismiss: { Task { await refreshRoutes() } }) { route in
             NavigationStack { OwnedRouteEditor(route: route, session: session) }
         }
-        .confirmationDialog("将线路设为私密？", isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
+        .confirmationDialog(L10n.ui("将线路设为私密？"), isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
                             titleVisibility: .visible, presenting: withdrawing) { value in
-            Button("设为私密") {
+            Button(L10n.ui("设为私密")) {
                 Task {
                     do {
                         guard let api, api.accountID != nil else { throw DestinationAPIError.signIn }
@@ -253,7 +253,7 @@ struct HikingGPXLibraryView: View {
                     } catch { self.error = error.localizedDescription }
                 }
             }
-        } message: { _ in Text("停止公开展示和新的下载。已下载的副本、原活动和私密原件仍保留。") }
+        } message: { _ in Text(L10n.ui("停止公开展示和新的下载。已下载的副本、原活动和私密原件仍保留。")) }
         .sheet(isPresented: $importing, onDismiss: {
             openedInitial = true
             reload()
@@ -277,7 +277,7 @@ struct HikingGPXLibraryView: View {
                     noticeID = UUID()
                     undoFolder = files.folder
                     undoBatch.append(contentsOf: saved.filter { $0.workoutID != nil })
-                    importedNotice = "已导入 \(saved.count) 项"
+                    importedNotice = L10n.ui("已导入 {1} 项", "\(saved.count)")
                 }
                 search = ""
                 query = HikingLibraryQuery()
@@ -354,18 +354,18 @@ struct HikingGPXLibraryView: View {
                 }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
-        .alert("重命名", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
-            TextField("名称", text: $name)
-            Button("确定") { perform { try files.rename(item, to: name) } }
-            Button("取消", role: .cancel) {}
+        .alert(L10n.ui("重命名"), isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
+            TextField(L10n.ui("名称"), text: $name)
+            Button(L10n.ui("确定")) { perform { try files.rename(item, to: name) } }
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
-        .confirmationDialog("删除本机原件？不会撤回公开版本或删除原活动。", isPresented: Binding(
+        .confirmationDialog(L10n.ui("删除本机原件？不会撤回公开版本或删除原活动。"), isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { item in
-            Button("删除文件", role: .destructive) { perform { try files.remove(item) } }
+            Button(L10n.ui("删除文件"), role: .destructive) { perform { try files.remove(item) } }
         }
-        .alert("线路处理失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
+        .alert(L10n.ui("线路处理失败"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button(L10n.ui("好")) {}
         } message: { Text(error ?? "") }
     }
 
@@ -407,7 +407,7 @@ struct HikingGPXLibraryView: View {
         } catch {
             guard !Task.isCancelled, token == request, account == self.api?.accountID else { return }
             verified = false
-            message = "暂时无法核实公开状态，下拉重试。"
+            message = L10n.ui("暂时无法核实公开状态，下拉重试。")
             reload()
         }
     }
@@ -455,9 +455,9 @@ private struct HikingLibraryRouteDetail: View {
             if let source {
                 HikingGPXPreview(session: session, source: source, files: files, existing: item, onOpenRecording: onOpenRecording, owned: owned, remoteVersion: resolved)
             } else if let error {
-                ContentUnavailableView("无法读取线路", systemImage: "map", description: Text(error))
+                ContentUnavailableView(L10n.ui("无法读取线路"), systemImage: "map", description: Text(error))
             } else {
-                ProgressView("解析轨迹…")
+                ProgressView(L10n.ui("解析轨迹…"))
             }
         }.task(id: item.id) {
             guard source == nil else { return }
@@ -544,7 +544,7 @@ struct HikingGPXPreview: View {
                         .id(key).frame(height: 285).listRowInsets(EdgeInsets())
                         .overlay {
                             Button { fullMap = true } label: { Color.clear.contentShape(Rectangle()) }
-                                .buttonStyle(.plain).accessibilityLabel("展开地图")
+                                .buttonStyle(.plain).accessibilityLabel(L10n.ui("展开地图"))
                         }
                     VStack(alignment: .leading, spacing: 12) {
                         Text(source.entry.name).font(.title2.bold())
@@ -553,15 +553,15 @@ struct HikingGPXPreview: View {
                         }
                         Divider()
                         HStack {
-                            metric(summary.km, "距离")
+                            metric(summary.km, L10n.ui("距离"))
                             Divider()
-                            metric(summary.ascent == nil ? "—" : summary.climb, "累计爬升")
+                            metric(summary.ascent == nil ? "—" : summary.climb, L10n.ui("累计爬升"))
                             Divider()
-                            metric("\(lines.count)", "分段")
+                            metric("\(lines.count)", L10n.ui("分段"))
                         }
                         HikingTrackQualityNotice(gaps: summary.gapCount ?? 0, health: source.entry.workoutID != nil)
                         if let duration = summary.workoutDuration, duration.isFinite, duration > 0 {
-                            LabeledContent("训练时间", value: Duration.seconds(duration).formatted(.time(pattern: .hourMinuteSecond)))
+                            LabeledContent(L10n.ui("训练时间"), value: Duration.seconds(duration).formatted(.time(pattern: .hourMinuteSecond)))
                                 .font(.subheadline)
                         }
                     }.padding(.vertical, 6)
@@ -572,27 +572,27 @@ struct HikingGPXPreview: View {
             }
             if remoteVersion == nil && (current == nil || sourceSegments.count > 1 || (!source.document.routes.isEmpty && !source.document.tracks.isEmpty)) {
             Section {
-                Picker("原始坐标系", selection: $system) {
+                Picker(L10n.ui("原始坐标系"), selection: $system) {
                     Text("WGS84").tag(CoordinateSystem.wgs84)
                     Text("GCJ-02").tag(CoordinateSystem.gcj02)
                 }.disabled(current != nil)
                 if !source.document.routes.isEmpty && !source.document.tracks.isEmpty {
-                    Picker("文件内容", selection: $routesOnly) {
-                        Text("轨迹").tag(false)
-                        Text("路线").tag(true)
+                    Picker(L10n.ui("文件内容"), selection: $routesOnly) {
+                        Text(L10n.ui("轨迹")).tag(false)
+                        Text(L10n.ui("路线")).tag(true)
                     }
                 }
                 if sourceSegments.count > 1 {
-                    Picker("使用分段", selection: $chosenSegment) {
-                        Text("全部分段").tag(nil as Int?)
+                    Picker(L10n.ui("使用分段"), selection: $chosenSegment) {
+                        Text(L10n.ui("全部分段")).tag(nil as Int?)
                         ForEach(sourceSegments.indices, id: \.self) { index in
                             let item = sourceSegments[index]
-                            Text("\(index + 1) · \(item.name) · \(item.points.count) 点").tag(Optional(index))
+                            Text(L10n.ui("{1} · {2} · {3} 点", "\(index + 1)", "\(item.name)", "\(item.points.count)")).tag(Optional(index))
                         }
                     }
                 }
                 if current == nil {
-                    Button("保存原件到本机") {
+                    Button(L10n.ui("保存原件到本机")) {
                         do { saved = try files.save(source, system: system) }
                         catch { self.error = error.localizedDescription }
                     }
@@ -600,30 +600,30 @@ struct HikingGPXPreview: View {
             }
             }
             if let normalized {
-                Section("轨迹信息") {
-                    LabeledContent("定位点", value: String(lines.reduce(0) { $0 + $1.count }))
-                    if let start = normalized.tracks.first?.points.first?.date { LabeledContent("首点时间", value: start.formatted()) }
-                    if let end = normalized.tracks.last?.points.last?.date { LabeledContent("末点时间", value: end.formatted()) }
-                    if normalized.warnings > 0 { Text("已忽略 \(normalized.warnings) 个无效时间、速度、海拔或精度值。") }
+                Section(L10n.ui("轨迹信息")) {
+                    LabeledContent(L10n.ui("定位点"), value: String(lines.reduce(0) { $0 + $1.count }))
+                    if let start = normalized.tracks.first?.points.first?.date { LabeledContent(L10n.ui("首点时间"), value: start.formatted()) }
+                    if let end = normalized.tracks.last?.points.last?.date { LabeledContent(L10n.ui("末点时间"), value: end.formatted()) }
+                    if normalized.warnings > 0 { Text(L10n.ui("已忽略 {1} 个无效时间、速度、海拔或精度值。", "\(normalized.warnings)")) }
                 }
                 Section {
-                    NavigationLink("导出标准 GPX") { HikingGPXExport(name: source.entry.name, document: normalized) }
+                    NavigationLink(L10n.ui("导出标准 GPX")) { HikingGPXExport(name: source.entry.name, document: normalized) }
                     if lines.contains(where: { $0.count > 1 }) {
-                        Button("从这条轨迹继续记录") { confirm = true }.disabled(session.canResume)
+                        Button(L10n.ui("从这条轨迹继续记录")) { confirm = true }.disabled(session.canResume)
                     }
                 }
                 HikingGPXMarkerList(markers: markers)
-            } else if error == nil { ProgressView("正在准备轨迹…") }
+            } else if error == nil { ProgressView(L10n.ui("正在准备轨迹…")) }
         }
-        .navigationTitle("线路详情").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.ui("线路详情")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let current, remoteVersion == nil {
                 if current.workoutID == nil && current.sourceActivityID == nil {
                     ToolbarItem(placement: .secondaryAction) {
-                        Button("补记徒步", systemImage: "figure.hiking") { supplement = true }
+                        Button(L10n.ui("补记徒步"), systemImage: "figure.hiking") { supplement = true }
                     }
                 }
-                ToolbarItem { ShareLink(item: files.original(current)) { Label("分享 GPX 原件", systemImage: "square.and.arrow.up") } }
+                ToolbarItem { ShareLink(item: files.original(current)) { Label(L10n.ui("分享 GPX 原件"), systemImage: "square.and.arrow.up") } }
             }
         }
         .sheet(isPresented: $supplement) {
@@ -633,10 +633,10 @@ struct HikingGPXPreview: View {
             if normalized != nil {
                 HStack {
                     Button(action: follow) {
-                        Label(source.entry.workoutID == nil ? "沿此路线走" : "再走一次", systemImage: "location.north.fill").frame(maxWidth: .infinity)
+                        Label(source.entry.workoutID == nil ? L10n.ui("沿此路线走") : L10n.ui("再走一次"), systemImage: "location.north.fill").frame(maxWidth: .infinity)
                     }.buttonStyle(.glassProminent).tint(Color(red: 0, green: 0.4, blue: 0.27))
                         .disabled(!lines.contains { $0.count > 1 })
-                    Button("地图", systemImage: "map") { fullMap = true }.buttonStyle(.glass)
+                    Button(L10n.ui("地图"), systemImage: "map") { fullMap = true }.buttonStyle(.glass)
                 }.controlSize(.large).padding(.horizontal).padding(.vertical, 8)
             }
         }
@@ -685,8 +685,8 @@ struct HikingGPXPreview: View {
                 normalized = data
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
-        .confirmationDialog("创建续录副本？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("创建并进入录制") {
+        .confirmationDialog(L10n.ui("创建续录副本？"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(L10n.ui("创建并进入录制")) {
                 do {
                     guard let store = session.store, let normalized, !session.canResume else {
                         throw HikingGPXDocument.SourceError.unavailable
@@ -697,10 +697,10 @@ struct HikingGPXPreview: View {
                 } catch { self.error = error.localizedDescription }
             }
         } message: {
-            Text("保留历史路径和航点，从新段开始计时与计算里程。开启自动同步时，保存活动后也会同步这些历史数据。")
+            Text(L10n.ui("保留历史路径和航点，从新段开始计时与计算里程。开启自动同步时，保存活动后也会同步这些历史数据。"))
         }
-        .alert("无法处理轨迹", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
+        .alert(L10n.ui("无法处理轨迹"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button(L10n.ui("好")) {}
         } message: { Text(error ?? "") }
     }
 }
@@ -709,7 +709,7 @@ struct HikingGPXMarkerList: View {
     let markers: [HikingWaypoint]
     var body: some View {
         if !markers.isEmpty {
-            DisclosureGroup("原始航点 · \(markers.count)") {
+            DisclosureGroup(L10n.ui("原始航点 · {1}", "\(markers.count)")) {
                 ForEach(markers) { marker in HikingGPXMarkerDetail(point: marker) }
             }
         }
@@ -746,23 +746,23 @@ struct ActivityRouteBuilder: View {
                 HikingLibraryRouteDetail(item: entry, files: files, session: session, onOpenRecording: openRecording)
             } else {
                 Form {
-                    Section("线路名称") { TextField("输入线路名称", text: $name) }
+                    Section(L10n.ui("线路名称")) { TextField(L10n.ui("输入线路名称"), text: $name) }
                     Section {
-                        LabeledContent("原活动", value: record.activity)
-                        LabeledContent("日期", value: record.startedAt.formatted(date: .abbreviated, time: .shortened))
-                        LabeledContent("距离", value: String(format: "%.2f km", record.distanceMeters / 1000))
+                        LabeledContent(L10n.ui("原活动"), value: L10n.ui(record.activity))
+                        LabeledContent(L10n.ui("日期"), value: record.startedAt.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent(L10n.ui("距离"), value: String(format: "%.2f km", record.distanceMeters / 1000))
                     } footer: {
-                        Text("只保存轨迹和海拔到本机，不含时间、速度、照片、标记或笔记。删除原活动不会删除这条线路。")
+                        Text(L10n.ui("只保存轨迹和海拔到本机，不含时间、速度、照片、标记或笔记。删除原活动不会删除这条线路。"))
                     }
                     if let error { Text(error).foregroundStyle(.red) }
-                    Button(saving ? "正在生成…" : "保存到我的线路") { saving = true }
+                    Button(saving ? L10n.ui("正在生成…") : L10n.ui("保存到我的线路")) { saving = true }
                         .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }.navigationTitle("生成线路").navigationBarTitleDisplayMode(.inline)
+                }.navigationTitle(L10n.ui("生成线路")).navigationBarTitleDisplayMode(.inline)
             }
         }
         .task(id: files.folder) {
             entry = nil
-            name = record.activity + " " + record.startedAt.formatted(date: .numeric, time: .omitted)
+            name = L10n.ui(record.activity) + " " + record.startedAt.formatted(date: .numeric, time: .omitted)
             do { entry = try files.list().first { $0.sourceActivityID == record.id } }
             catch { self.error = error.localizedDescription }
         }
@@ -796,9 +796,9 @@ struct ActivityOwnedRouteDetail: View {
                                          onOpenRecording: onOpenRecording, owned: route,
                                          local: index.localIDs.contains(entry.id))
             } else if index == nil {
-                ProgressView("正在读取线路…")
+                ProgressView(L10n.ui("正在读取线路…"))
             } else {
-                ContentUnavailableView("暂时无法读取线路", systemImage: "map")
+                ContentUnavailableView(L10n.ui("暂时无法读取线路"), systemImage: "map")
             }
         }.task(id: route.id) {
             let entries = (try? await HikingGPXFiles.library(owner: owner).refreshedEntries()) ?? []

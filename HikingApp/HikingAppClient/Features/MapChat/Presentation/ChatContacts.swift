@@ -11,17 +11,17 @@ struct ChatContacts: View {
     var body: some View {
         List {
             NavigationLink { ChatMessageRequests() } label: {
-                Label("陌生人消息", systemImage: "tray").badge(runtime.requestUnread)
+                Label(L10n.ui("陌生人消息"), systemImage: "tray").badge(runtime.requestUnread)
             }
             NavigationLink { ChatPrivacySettings() } label: {
-                Label("隐私与举报", systemImage: "hand.raised")
+                Label(L10n.ui("隐私与举报"), systemImage: "hand.raised")
             }
             NavigationLink { ChatStoragePanel() } label: {
-                Label("存储空间", systemImage: "internaldrive")
+                Label(L10n.ui("存储空间"), systemImage: "internaldrive")
             }
             Section {
                 if friends.items.isEmpty && !friends.loading && friends.errorMessage == nil {
-                    Text("互相关注后会自动成为好友").foregroundStyle(.secondary)
+                    Text(L10n.ui("互相关注后会自动成为好友")).foregroundStyle(.secondary)
                 }
                 ForEach(friends.items.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { person in
                     HStack {
@@ -29,7 +29,7 @@ struct ChatContacts: View {
                             ChatPortrait(name: person.name, url: person.avatarUrl)
                             Text(person.name)
                         }
-                        Button("私聊", systemImage: "message") {
+                        Button(L10n.ui("私聊"), systemImage: "message") {
                             opening = true
                             Task {
                                 defer { opening = false }
@@ -40,12 +40,12 @@ struct ChatContacts: View {
                     }
                 }
                 ChatPageFooter(pages: friends) { await friends.load(runtime.api, "friends/", more: $0) }
-            } header: { Text("好友") } footer: { Text("取消关注后不再是好友，已经互相聊过仍可继续私聊。") }
+            } header: { Text(L10n.ui("好友")) } footer: { Text(L10n.ui("取消关注后不再是好友，已经互相聊过仍可继续私聊。")) }
         }
-        .navigationTitle("联系人")
+        .navigationTitle(L10n.ui("联系人"))
         .navigationDestination(item: $selected) { HikingChatConversation(roomID: $0.id) }
         .chatNotice($notice)
-        .searchable(text: $query, prompt: "搜索好友")
+        .searchable(text: $query, prompt: L10n.ui("搜索好友"))
         .task { await friends.load(runtime.api, "friends/") }
         .refreshable { await friends.load(runtime.api, "friends/") }
     }
@@ -63,33 +63,33 @@ struct ChatStoragePanel: View {
         Form {
             Section {
                 if let usage {
-                    category("缩略图", usage.thumbnails, "thumb")
-                    category("大图", usage.pictures, "display")
-                    LabeledContent("待发送文件", value: size(usage.pending))
-                    Button("清理全部缓存 · " + size(usage.total), role: .destructive) { selection = "all" }
+                    category(L10n.ui("缩略图"), usage.thumbnails, "thumb")
+                    category(L10n.ui("大图"), usage.pictures, "display")
+                    LabeledContent(L10n.ui("待发送文件"), value: size(usage.pending))
+                    Button(L10n.ui("清理全部缓存 · ") + size(usage.total), role: .destructive) { selection = "all" }
                         .disabled(usage.total == 0)
                 }
                 if working { ProgressView() }
                 if let failure {
-                    Button(failure + " · 重试") { Task { await update() } }
+                    Button(failure + L10n.ui(" · 重试")) { Task { await update() } }
                 }
             } footer: {
-                Text("不会删除聊天记录、草稿或待发送的文件。已清理的图片需要联网重新加载。")
+                Text(L10n.ui("不会删除聊天记录、草稿或待发送的文件。已清理的图片需要联网重新加载。"))
             }.disabled(working)
             if room == nil {
-                Section("按会话管理") {
+                Section(L10n.ui("按会话管理")) {
                     ForEach(runtime.threads) { thread in
                         NavigationLink(thread.title) { ChatStoragePanel(room: thread.id) }
                     }
                 }
             }
         }
-        .navigationTitle(room == nil ? "存储空间" : "会话存储空间")
+        .navigationTitle(room == nil ? L10n.ui("存储空间") : L10n.ui("会话存储空间"))
         .task { await update() }
-        .confirmationDialog("确认清理所选图片缓存？", isPresented: Binding(
+        .confirmationDialog(L10n.ui("确认清理所选图片缓存？"), isPresented: Binding(
             get: { selection != nil }, set: { if !$0 { selection = nil } }
         ), titleVisibility: .visible, presenting: selection) { key in
-            Button("确认清理", role: .destructive) { Task { await update(clear: key) } }
+            Button(L10n.ui("确认清理"), role: .destructive) { Task { await update(clear: key) } }
         }
     }
     private func size(_ value: Int64) -> String {
@@ -98,7 +98,7 @@ struct ChatStoragePanel: View {
     private func category(_ title: String, _ bytes: Int64, _ key: String) -> some View {
         Button { selection = key } label: {
             LabeledContent(title, value: size(bytes))
-        }.disabled(bytes == 0).accessibilityHint("清理" + title)
+        }.disabled(bytes == 0).accessibilityHint(L10n.ui("清理") + title)
     }
     private func update(clear: String? = nil) async {
         guard !working else { return }
@@ -135,53 +135,53 @@ struct ChatProfilePage: View {
                 ScrollView {
                     HikerHeader(profile: selfProfile.profile, counts: selfProfile) { EmptyView() }
                     if selfProfile.profile.isPublic {
-                        NavigationLink("查看公开主页") {
+                        NavigationLink(L10n.ui("查看公开主页")) {
                             HikingUserPage(api: runtime.destinationAPI, id: selfProfile.profile.publicId,
                                            selectRoute: selectRoute, preview: selfProfile.profile)
                         }
                     }
-                }.ignoresSafeArea(edges: .top).navigationTitle("我的主页")
+                }.ignoresSafeArea(edges: .top).navigationTitle(L10n.ui("我的主页"))
             } else if let target, target.profileState == "public", let id = target.publicId {
                 HikingUserPage(api: runtime.destinationAPI, id: id, selectRoute: selectRoute,
                                startChat: target.actions.contains("direct") ? { startChat() } : nil,
                                relationChanged: { Task { try? await runtime.refreshThreads() } })
             } else if let error {
                 ContentUnavailableView {
-                    Label("暂时无法查看主页", systemImage: "person.crop.circle.badge.exclamationmark")
+                    Label(L10n.ui("暂时无法查看主页"), systemImage: "person.crop.circle.badge.exclamationmark")
                 } description: { Text(error) } actions: {
-                    Button("重新加载") { Task { await resolve() } }
+                    Button(L10n.ui("重新加载")) { Task { await resolve() } }
                 }
             } else if let target {
                 ContentUnavailableView {
-                    Label("主页暂不可见", systemImage: "lock")
+                    Label(L10n.ui("主页暂不可见"), systemImage: "lock")
                 } actions: {
-                    if target.actions.contains("direct") { Button("私聊") { startChat() } }
+                    if target.actions.contains("direct") { Button(L10n.ui("私聊")) { startChat() } }
                 }
-            } else { ProgressView("正在打开主页") }
+            } else { ProgressView(L10n.ui("正在打开主页")) }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .toolbar {
             if let target, target.actions.contains("deny") || target.actions.contains("block") {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu("更多", systemImage: "ellipsis") {
+                    Menu(L10n.ui("更多"), systemImage: "ellipsis") {
                         if target.actions.contains("block"), room != nil {
-                            Button("屏蔽此人的消息", role: .destructive) { confirm = "block" }
+                            Button(L10n.ui("屏蔽此人的消息"), role: .destructive) { confirm = "block" }
                         }
                         if target.actions.contains("deny") {
-                            Button("拉黑此人", role: .destructive) { confirm = "deny" }
+                            Button(L10n.ui("拉黑此人"), role: .destructive) { confirm = "deny" }
                         }
                     }
                 }
             }
         }
         .disabled(busy)
-        .confirmationDialog(confirm == "direct" ? "放弃未发送的图片并进入私聊？" : "可在联系人隐私设置中解除",
+        .confirmationDialog(confirm == "direct" ? L10n.ui("放弃未发送的图片并进入私聊？") : L10n.ui("可在联系人隐私设置中解除"),
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible, presenting: confirm) { action in
-            Button(action == "direct" ? "放弃图片并继续" : action == "block" ? "确认屏蔽" : "确认拉黑",
+            Button(action == "direct" ? L10n.ui("放弃图片并继续") : action == "block" ? L10n.ui("确认屏蔽") : L10n.ui("确认拉黑"),
                    role: .destructive) { perform(action) }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id) }
         .task { await resolve() }
@@ -262,14 +262,14 @@ struct ChatReportView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("举报原因", selection: $category) {
-                    Text("广告或垃圾消息").tag("spam")
-                    Text("辱骂或骚扰").tag("abuse")
-                    Text("侵犯隐私").tag("privacy")
-                    Text("其他").tag("other")
+                Picker(L10n.ui("举报原因"), selection: $category) {
+                    Text(L10n.ui("广告或垃圾消息")).tag("spam")
+                    Text(L10n.ui("辱骂或骚扰")).tag("abuse")
+                    Text(L10n.ui("侵犯隐私")).tag("privacy")
+                    Text(L10n.ui("其他")).tag("other")
                 }
-                TextField("补充说明（选填）", text: $detail, axis: .vertical).lineLimit(3...8)
-                Button("提交举报") {
+                TextField(L10n.ui("补充说明（选填）"), text: $detail, axis: .vertical).lineLimit(3...8)
+                Button(L10n.ui("提交举报")) {
                     busy = true
                     Task {
                         defer { busy = false }
@@ -281,10 +281,10 @@ struct ChatReportView: View {
                         } catch { notice = error.localizedDescription }
                     }
                 }.disabled(busy)
-                Text("提交后可在联系人 → 隐私与举报中查看处理进展。").font(.footnote)
+                Text(L10n.ui("提交后可在联系人 → 隐私与举报中查看处理进展。")).font(.footnote)
             }
-            .navigationTitle("举报消息").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("取消") { dismiss() } }
+            .navigationTitle(L10n.ui("举报消息")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(L10n.ui("取消")) { dismiss() } }
             .chatNotice($notice)
         }
     }

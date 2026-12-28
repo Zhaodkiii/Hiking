@@ -92,8 +92,8 @@ extension UserSession {
         let number = label.filter(\.isNumber)
         if signInMethod == .phone, number.count >= 7,
            label.allSatisfy({ $0.isNumber || "+ -()".contains($0) }) {
-            return "尾号 " + number.suffix(4)
+            return L10n.ui("尾号 ") + number.suffix(4)
         }
-        return label.isEmpty || label.contains("@") ? "徒步用户" : label
+        return label.isEmpty || label.contains("@") ? L10n.ui("徒步用户") : label
     }
 }

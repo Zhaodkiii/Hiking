@@ -14,9 +14,9 @@ struct HikingPlanNoticesView: View {
 
     var body: some View {
         List {
-            if items.isEmpty && loading { ProgressView("正在读取通知") }
+            if items.isEmpty && loading { ProgressView(L10n.ui("正在读取通知")) }
             if items.isEmpty && !loading && error == nil {
-                ContentUnavailableView("还没有行程通知", systemImage: "bell")
+                ContentUnavailableView(L10n.ui("还没有行程通知"), systemImage: "bell")
             }
             ForEach(items) { item in
                 if let planID = item.planId, UUID(uuidString: planID) != nil {
@@ -27,23 +27,23 @@ struct HikingPlanNoticesView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         row(item)
-                        if isUnread(item) { Button("标记为已读") { Task { await markRead(item) } } }
+                        if isUnread(item) { Button(L10n.ui("标记为已读")) { Task { await markRead(item) } } }
                     }
                 }
             }
             .listRowBackground(HikingHomeColor.surface)
             if cursor != nil {
-                Button("加载更多通知") { Task { await load(more: true) } }.disabled(loading)
+                Button(L10n.ui("加载更多通知")) { Task { await load(more: true) } }.disabled(loading)
             }
             if let error {
                 Text(error).foregroundStyle(.secondary)
-                Button("重新加载") { Task { await load() } }.disabled(loading)
+                Button(L10n.ui("重新加载")) { Task { await load() } }.disabled(loading)
             }
         }
         .scrollContentBackground(.hidden)
         .background(HikingHomeColor.paper)
         .tint(HikingHomeColor.ink)
-        .navigationTitle("行程通知")
+        .navigationTitle(L10n.ui("行程通知"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: api.accountID) {
@@ -74,7 +74,7 @@ struct HikingPlanNoticesView: View {
         }
         .padding(.vertical, 7)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isUnread(item) ? "未读" : "已读")
+        .accessibilityValue(isUnread(item) ? L10n.ui("未读") : L10n.ui("已读"))
     }
 
     private func isUnread(_ item: HikingPlanNotice) -> Bool {

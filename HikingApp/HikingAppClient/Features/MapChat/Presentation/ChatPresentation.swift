@@ -2,11 +2,11 @@ import SwiftUI
 
 extension View {
     func chatNotice(_ notice: Binding<String?>) -> some View {
-        alert("消息提示", isPresented: Binding(
+        alert(L10n.ui("消息提示"), isPresented: Binding(
             get: { notice.wrappedValue != nil },
             set: { if !$0 { notice.wrappedValue = nil } }
         )) {
-            Button("好", role: .cancel) { notice.wrappedValue = nil }
+            Button(L10n.ui("好"), role: .cancel) { notice.wrappedValue = nil }
         } message: { Text(notice.wrappedValue ?? "") }
     }
 }
@@ -110,10 +110,10 @@ struct ChatPageFooter<Row: Identifiable & Decodable>: View {
             ProgressView().frame(maxWidth: .infinity)
         } else if let message = pages.errorMessage {
             Button { Task { await reload(false) } } label: {
-                Label(message + " · 重试", systemImage: "arrow.clockwise")
+                Label(message + L10n.ui(" · 重试"), systemImage: "arrow.clockwise")
             }
         } else if pages.cursor != nil {
-            Button("加载更多") { Task { await reload(true) } }
+            Button(L10n.ui("加载更多")) { Task { await reload(true) } }
         }
     }
 }
@@ -133,13 +133,13 @@ extension ChatRoom {
     }
 
     var chatRestriction: String {
-        if teamEnded == true { return "队伍已结束，仅可查看聊天记录" }
-        if state == "archived" { return "会话已归档，仅可查看聊天记录" }
-        if state == "read_only" || state == "closed" { return "当前会话只读" }
+        if teamEnded == true { return L10n.ui("队伍已结束，仅可查看聊天记录") }
+        if state == "archived" { return L10n.ui("会话已归档，仅可查看聊天记录") }
+        if state == "read_only" || state == "closed" { return L10n.ui("当前会话只读") }
         switch peer?.reason {
-        case "CONTACT_UNAVAILABLE": return "暂时无法向对方发送私聊"
-        case "MUTED": return "你已被禁言，暂时无法发送消息"
-        default: return capabilities.contains("muted") ? "你已被禁言，暂时无法发送消息" : "当前会话暂不可发送"
+        case "CONTACT_UNAVAILABLE": return L10n.ui("暂时无法向对方发送私聊")
+        case "MUTED": return L10n.ui("你已被禁言，暂时无法发送消息")
+        default: return capabilities.contains("muted") ? L10n.ui("你已被禁言，暂时无法发送消息") : L10n.ui("当前会话暂不可发送")
         }
     }
 

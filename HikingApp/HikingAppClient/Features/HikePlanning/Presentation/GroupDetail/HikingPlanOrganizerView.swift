@@ -20,7 +20,7 @@ struct HikingPlanOrganizerView: View {
         List {
             Section {
                 HikingPlanTripHeading(icon: "person.2", eyebrow: plan.statusLabel, title: plan.displayTitle,
-                                      detail: plan.seatsRemaining.map { "剩余 \($0) 个席位" })
+                                      detail: plan.seatsRemaining.map { L10n.ui("剩余 {1} 个席位", "\($0)") })
             }
             if plan.allowedActions.contains("manage") {
                 applicationsByStatus
@@ -31,16 +31,16 @@ struct HikingPlanOrganizerView: View {
         .scrollContentBackground(.hidden)
         .background(HikingHomeColor.paper)
         .tint(HikingHomeColor.ink)
-        .navigationTitle("管理队伍")
+        .navigationTitle(L10n.ui("管理队伍"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: api.accountID) { await refresh() }
         .refreshable { await refresh() }
-        .confirmationDialog("确认通过这份报名？", isPresented: Binding(get:{ approving != nil },set:{ if !$0 { approving = nil } }), titleVisibility:.visible,presenting:approving) { application in
-            Button("确认通过") { Task { await run(.approve(application.id)) } }
-            Button("取消",role:.cancel) {}
+        .confirmationDialog(L10n.ui("确认通过这份报名？"), isPresented: Binding(get:{ approving != nil },set:{ if !$0 { approving = nil } }), titleVisibility:.visible,presenting:approving) { application in
+            Button(L10n.ui("确认通过")) { Task { await run(.approve(application.id)) } }
+            Button(L10n.ui("取消"),role:.cancel) {}
         } message: { application in
-            Text("通过后，\(application.user?.displayName ?? "该申请人") 将加入当前行程。")
+            Text(L10n.ui("通过后，{1} 将加入当前行程。", "\(application.user?.displayName ?? L10n.ui("该申请人"))"))
         }
         .sheet(item: $editNote) { action in
             HikingPlanOrganizerNoteForm(title: action.title, requiresText: action.requiresText,
@@ -52,9 +52,9 @@ struct HikingPlanOrganizerView: View {
 
     @ViewBuilder private var applicationsByStatus: some View {
         if applications.isEmpty {
-            Section("报名") {
-                if loading { ProgressView("查询报名") }
-                else { Text("暂无报名。").foregroundStyle(.secondary) }
+            Section(L10n.ui("报名")) {
+                if loading { ProgressView(L10n.ui("查询报名")) }
+                else { Text(L10n.ui("暂无报名。")).foregroundStyle(.secondary) }
             }
         }
         ForEach(["pending", "accepted", "reconfirm", "rejected", "withdrawn", "removed", "expired"], id: \.self) { status in
@@ -67,7 +67,7 @@ struct HikingPlanOrganizerView: View {
         }
         if cursor != nil {
             Section {
-                Button("加载更多报名") { Task { await loadMore() } }.disabled(loading || sending)
+                Button(L10n.ui("加载更多报名")) { Task { await loadMore() } }.disabled(loading || sending)
             }
         }
     }
@@ -81,11 +81,11 @@ struct HikingPlanOrganizerView: View {
                     .frame(width: 34, height: 34)
                     .background(HikingHomeColor.moss, in: Circle())
                     .accessibilityHidden(true)
-                Text(application.user?.displayName ?? "参与者").font(.headline)
+                Text(application.user?.displayName ?? L10n.ui("参与者")).font(.headline)
             }
             if let note = application.note, !note.isEmpty { Text(note).foregroundStyle(.secondary) }
             if let due = HikingPlanMemberLabels.date(application.reconfirmDueAt) {
-                Text("确认截止 " + HikingPlanMemberLabels.schedule(due, in: plan.timezone))
+                Text(L10n.ui("确认截止 ") + HikingPlanMemberLabels.schedule(due, in: plan.timezone))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if canManageMembers {
@@ -100,7 +100,7 @@ struct HikingPlanOrganizerView: View {
         if application.status == "pending" {
             HStack {
                 if allowed.contains("approve") {
-                    Button("通过") { approving = application }
+                    Button(L10n.ui("通过")) { approving = application }
                         .buttonStyle(.borderedProminent)
                         .tint(HikingHomeColor.pine)
                         .foregroundStyle(HikingHomeColor.cream)
@@ -108,16 +108,16 @@ struct HikingPlanOrganizerView: View {
                         .disabled(sending)
                 }
                 if allowed.contains("reject") {
-                    Button("拒绝", role: .destructive) { editNote = .reject(application.id) }
+                    Button(L10n.ui("拒绝"), role: .destructive) { editNote = .reject(application.id) }
                         .buttonStyle(.bordered)
                         .disabled(sending)
                 }
             }
             if application.itineraryRevision != plan.itineraryRevision {
-                Text("等待申请人确认最新安排").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.ui("等待申请人确认最新安排")).font(.caption).foregroundStyle(.secondary)
             }
         } else if allowed.contains("remove") {
-            Button("移出成员", role: .destructive) { editNote = .remove(application.id) }
+            Button(L10n.ui("移出成员"), role: .destructive) { editNote = .remove(application.id) }
                 .buttonStyle(.bordered)
                 .disabled(sending)
         }
@@ -128,25 +128,25 @@ struct HikingPlanOrganizerView: View {
     }
 
     @ViewBuilder private var organizerActions: some View {
-        Section("管理操作") {
+        Section(L10n.ui("管理操作")) {
             if plan.allowedActions.contains("confirm") {
-                Button("确认成行", systemImage: "checkmark.seal") { Task { await run(.confirm) } }
+                Button(L10n.ui("确认成行"), systemImage: "checkmark.seal") { Task { await run(.confirm) } }
                     .accessibilityIdentifier("hiking.plan.confirm")
                     .disabled(sending)
             }
             if plan.allowedActions.contains("close_signup") {
-                Button("停止新报名", systemImage: "person.crop.circle.badge.minus") { Task { await run(.close) } }
+                Button(L10n.ui("停止新报名"), systemImage: "person.crop.circle.badge.minus") { Task { await run(.close) } }
                     .disabled(sending)
             }
             if canManageMembers {
-                Button("发布队内公告", systemImage: "megaphone") { editNote = .announce }
+                Button(L10n.ui("发布队内公告"), systemImage: "megaphone") { editNote = .announce }
                     .disabled(sending)
                 if plan.visibility == "invite" {
-                    NavigationLink("管理邀请链接") { HikingPlanInviteManagerView(api: api, plan: plan) }
+                    NavigationLink(L10n.ui("管理邀请链接")) { HikingPlanInviteManagerView(api: api, plan: plan) }
                 }
             }
             if plan.allowedActions.contains("cancel") {
-                Button("取消出发计划", role: .destructive) { editNote = .cancel }
+                Button(L10n.ui("取消出发计划"), role: .destructive) { editNote = .cancel }
                     .disabled(sending)
             }
         }
@@ -191,7 +191,7 @@ struct HikingPlanOrganizerView: View {
         do {
             try await perform(action, note: "")
         } catch DestinationAPIError.http(409, _) {
-            self.error = "报名或行程已更新，可能已由其他设备处理，请核对最新状态。"
+            self.error = L10n.ui("报名或行程已更新，可能已由其他设备处理，请核对最新状态。")
         } catch {
             self.error = HikingPlanMemberLabels.message(error)
         }
@@ -252,13 +252,13 @@ struct HikingPlanOrganizerView: View {
 
         var title: String {
             switch self {
-            case .approve: "通过报名"
-            case .reject: "拒绝报名"
-            case .remove: "移出成员"
-            case .confirm: "确认成行"
-            case .close: "停止新报名"
-            case .cancel: "取消出发计划"
-            case .announce: "发布队内公告"
+            case .approve: L10n.ui("通过报名")
+            case .reject: L10n.ui("拒绝报名")
+            case .remove: L10n.ui("移出成员")
+            case .confirm: L10n.ui("确认成行")
+            case .close: L10n.ui("停止新报名")
+            case .cancel: L10n.ui("取消出发计划")
+            case .announce: L10n.ui("发布队内公告")
             }
         }
 
@@ -285,8 +285,8 @@ private struct HikingPlanOrganizerNoteForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(destructive ? "变更原因" : "公告内容") {
-                    TextField(requiresText ? "请填写" : "选填", text: $reason, axis: .vertical)
+                Section(destructive ? L10n.ui("变更原因") : L10n.ui("公告内容")) {
+                    TextField(requiresText ? L10n.ui("请填写") : L10n.ui("选填"), text: $reason, axis: .vertical)
                         .lineLimit(3...7)
                 }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -298,10 +298,10 @@ private struct HikingPlanOrganizerNoteForm: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { dismiss() }.disabled(sending)
+                    Button(L10n.ui("返回")) { dismiss() }.disabled(sending)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(sending ? "提交中…" : "确认", role: destructive ? .destructive : nil) {
+                    Button(sending ? L10n.ui("提交中…") : L10n.ui("确认"), role: destructive ? .destructive : nil) {
                         Task { await confirm() }
                     }
                     .disabled(sending || (requiresText && trimmed.isEmpty) || trimmed.count > (destructive ? 300 : 1000))

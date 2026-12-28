@@ -21,16 +21,16 @@ struct HikingInlineProgress {
             label = intent.status
             symbol = "photo.stack"
         } else if photos.failed > 0 && completed < total {
-            label = "有 \(photos.failed) 张照片需要处理"
+            label = L10n.ui("有 {1} 张照片需要处理", "\(photos.failed)")
             symbol = "exclamationmark.triangle"
         } else if photos.waitingForNetwork {
-            label = wifiOnly ? "等待 Wi-Fi" : "等待联网"
+            label = wifiOnly ? L10n.ui("等待 Wi-Fi") : L10n.ui("等待联网")
             symbol = "wifi.slash"
         } else if completed < total {
-            label = retrying ? "自动补传中" : photos.total > 0 ? "正在上传" : "等待原设备上传"
+            label = retrying ? L10n.ui("自动补传中") : photos.total > 0 ? L10n.ui("正在上传") : L10n.ui("等待原设备上传")
             symbol = "icloud.and.arrow.up"
         } else {
-            label = intent.phase == .waitingSync ? "正在同步轨迹" : intent.status
+            label = intent.phase == .waitingSync ? L10n.ui("正在同步轨迹") : intent.status
             symbol = "clock"
         }
     }
@@ -73,33 +73,33 @@ struct HikingInlinePublication: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("hiking.publication.progress")
                 Spacer()
                 if intent.phase != .cancelling && intent.phase != .publishedBeforeCancel {
-                    Button("取消发布") { cancel = true }.frame(minHeight: 44)
+                    Button(L10n.ui("取消发布")) { cancel = true }.frame(minHeight: 44)
                 }
             }
             if state.needsAction {
                 if let issue = intent.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
                 if intent.needsDestination == true {
-                    Button("选择所属地点") { choosePlace = true }.buttonStyle(.borderedProminent)
+                    Button(L10n.ui("选择所属地点")) { choosePlace = true }.buttonStyle(.borderedProminent)
                 } else {
-                    Button(intent.phase == .publishedBeforeCancel ? "查看公开结果" : "查看并处理", action: open)
+                    Button(intent.phase == .publishedBeforeCancel ? L10n.ui("查看公开结果") : L10n.ui("查看并处理"), action: open)
                         .buttonStyle(.borderedProminent)
                 }
             } else if intent.phase == .cancelling {
-                Text("请保持联网，正在确认取消结果。").font(.footnote)
+                Text(L10n.ui("请保持联网，正在确认取消结果。")).font(.footnote)
             } else {
                 if state.total > 0 && state.completed < state.total {
                     ProgressView(value: Double(state.completed), total: Double(state.total))
-                    Text("\(state.preparing ? "已准备" : "已上传") \(state.completed)/\(state.total) 张").monospacedDigit()
+                    Text(L10n.ui("{1} {2}/{3} 张", "\(state.preparing ? L10n.ui("已准备") : L10n.ui("已上传"))", "\(state.completed)", "\(state.total)")).monospacedDigit()
                 }
                 if let item = items.first(where: { $0.blocked }), !state.preparing && state.completed < state.total {
                     Button {
                         if item.sha256 != nil { replacement = item; picking = true }
                         else { transfers = true }
                     } label: {
-                        Text(item.sha256 == nil ? "查看异常照片" : "重新关联原图").frame(maxWidth: .infinity)
+                        Text(item.sha256 == nil ? L10n.ui("查看异常照片") : L10n.ui("重新关联原图")).frame(maxWidth: .infinity)
                     }.buttonStyle(.glassProminent).controlSize(.large)
                 } else {
-                    Text(intent.previous == nil ? "可以离开，全部就绪后自动公开。" : "可以离开，新版完成前原版仍可查看。")
+                    Text(intent.previous == nil ? L10n.ui("可以离开，全部就绪后自动公开。") : L10n.ui("可以离开，新版完成前原版仍可查看。"))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -112,13 +112,13 @@ struct HikingInlinePublication: View {
             }
         }
         .sheet(isPresented: $transfers) { HikingPhotoTransferSheet(cloud: cloud, record: record) }
-        .confirmationDialog("取消这次发布？", isPresented: $cancel, titleVisibility: .visible) {
-            Button("取消发布", role: .destructive) {
+        .confirmationDialog(L10n.ui("取消这次发布？"), isPresented: $cancel, titleVisibility: .visible) {
+            Button(L10n.ui("取消发布"), role: .destructive) {
                 do { try HikingPublicationCoordinator.shared.cancel(intent, api: api, cloud: cloud, session: session) }
-                catch { self.error = "无法保存取消请求，请重试。" }
+                catch { self.error = L10n.ui("无法保存取消请求，请重试。") }
             }
-            Button("继续发布", role: .cancel) {}
-        } message: { Text("保留徒步记录和照片，已授权的私密同步继续。") }
+            Button(L10n.ui("继续发布"), role: .cancel) {}
+        } message: { Text(L10n.ui("保留徒步记录和照片，已授权的私密同步继续。")) }
         .photosPicker(isPresented: $picking, selection: $selection, matching: .images, preferredItemEncoding: .current)
         .task(id: selection) {
             guard let selection, let replacement else { return }
@@ -128,7 +128,7 @@ struct HikingInlinePublication: View {
                       cloud.accountID == intent.account else { throw HikingReviewError.unreadablePhoto }
                 try await cloud.restoreOriginal(replacement, data: data)
                 error = nil
-            } catch { self.error = "请重新选择与原件完全相同的照片。" }
+            } catch { self.error = L10n.ui("请重新选择与原件完全相同的照片。") }
         }
     }
 }

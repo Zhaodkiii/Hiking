@@ -79,7 +79,7 @@ struct OutingChatHeader: View {
     var body: some View {
         VStack(spacing: 4) {
             if let error = model.error {
-                Button(error + " · 刷新") { Task { await model.retry(runtime) } }.font(.footnote)
+                Button(error + L10n.ui(" · 刷新")) { Task { await model.retry(runtime) } }.font(.footnote)
             }
             if let target = model.data?.target, !active.contains(where: { $0.destinationId == target.destinationId && $0.day == target.day }) {
                 Label(target.destination + " · " + target.day, systemImage: "mountain.2")
@@ -92,7 +92,7 @@ struct OutingChatHeader: View {
                             Button {
                                 if card.state == "accepted" { leaving = card } else { selected = card }
                             } label: {
-                                Label(card.summary + (card.state == "accepted" ? " · 两人同行 ›" : " · 同行邀请 ›"),
+                                Label(card.summary + (card.state == "accepted" ? L10n.ui(" · 两人同行 ›") : L10n.ui(" · 同行邀请 ›")),
                                       systemImage: "person.2.fill")
                                     .font(.subheadline.bold()).padding(10)
                                     .background(Color.outingGreen.opacity(0.1), in: Capsule())
@@ -102,9 +102,9 @@ struct OutingChatHeader: View {
                 }
             }
         }
-        .confirmationDialog("取消同行后，恢复原来的出行登记。", isPresented: .init(
+        .confirmationDialog(L10n.ui("取消同行后，恢复原来的出行登记。"), isPresented: .init(
             get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible, presenting: leaving) { card in
-            Button("取消同行", role: .destructive) { model.act("leave", id: card.id, runtime: runtime) }
+            Button(L10n.ui("取消同行"), role: .destructive) { model.act("leave", id: card.id, runtime: runtime) }
         }
         .sheet(item: $selected) { card in
             if let current = model.data?.cards.first(where: { $0.id == card.id }) {
@@ -122,29 +122,29 @@ struct OutingMessageCard: View {
     @Environment(ChatRuntime.self) private var runtime
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label("同行邀请", systemImage: "person.2").font(.headline)
+            Label(L10n.ui("同行邀请"), systemImage: "person.2").font(.headline)
             Text(card.summary)
-            Text(card.departure.map { String($0.prefix(5)) + " 出发" } ?? "出发时间待定")
+            Text(card.departure.map { String($0.prefix(5)) + L10n.ui(" 出发") } ?? L10n.ui("出发时间待定"))
                 .font(.subheadline).foregroundStyle(.secondary)
             Divider()
             switch card.state {
             case "pending":
                 if card.incoming {
                     HStack {
-                        Button("婉拒") { model.act("decline", id: card.id, runtime: runtime) }.buttonStyle(.bordered)
-                        Button("同意同行") { model.act("accept", id: card.id, runtime: runtime) }.buttonStyle(.borderedProminent)
+                        Button(L10n.ui("婉拒")) { model.act("decline", id: card.id, runtime: runtime) }.buttonStyle(.bordered)
+                        Button(L10n.ui("同意同行")) { model.act("accept", id: card.id, runtime: runtime) }.buttonStyle(.borderedProminent)
                     }
                 } else {
-                    Text("等待对方同意")
-                    Button("撤回邀请") { model.act("revoke", id: card.id, runtime: runtime) }.buttonStyle(.bordered)
+                    Text(L10n.ui("等待对方同意"))
+                    Button(L10n.ui("撤回邀请")) { model.act("revoke", id: card.id, runtime: runtime) }.buttonStyle(.bordered)
                 }
             case "accepted":
-                Label("已同意同行", systemImage: "checkmark.circle.fill").foregroundStyle(Color.outingGreen)
-                Text("你和\(card.name)已确认同行").font(.footnote)
-            case "declined": Text("已婉拒")
-            case "revoked": Text("已撤回")
-            case "left": Text("已取消同行")
-            default: Text("已失效")
+                Label(L10n.ui("已同意同行"), systemImage: "checkmark.circle.fill").foregroundStyle(Color.outingGreen)
+                Text(L10n.ui("你和{1}已确认同行", "\(card.name)")).font(.footnote)
+            case "declined": Text(L10n.ui("已婉拒"))
+            case "revoked": Text(L10n.ui("已撤回"))
+            case "left": Text(L10n.ui("已取消同行"))
+            default: Text(L10n.ui("已失效"))
             }
         }.frame(maxWidth: 265, alignment: .leading).tint(Color.outingGreen).disabled(model.busy)
     }

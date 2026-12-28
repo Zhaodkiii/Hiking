@@ -112,7 +112,7 @@ final class ChatPhotoView: UIImageView {
         tap.isEnabled = action != nil
         isUserInteractionEnabled = action != nil
         accessibilityIdentifier = action != nil ? "chat.thumbnail" : "chat.senderPreview"
-        accessibilityLabel = action != nil ? "查看图片" : "图片"
+        accessibilityLabel = action != nil ? L10n.ui("查看图片") : L10n.ui("图片")
         accessibilityTraits = action != nil ? [.button, .image] : .image
         if image !== frame { UIView.performWithoutAnimation { self.image = frame } }
     }

@@ -73,19 +73,19 @@ struct HikingBoundaryEditor: View {
     }
 
     private func ringTitle(_ p: Int, _ r: Int) -> String {
-        "片区 \(p + 1) · " + (r == 0 ? "外边界" : "内孔 \(r)")
+        L10n.ui("片区 {1} · ", "\(p + 1)") + (r == 0 ? L10n.ui("外边界") : L10n.ui("内孔 {1}", "\(r)"))
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {
-                    TextField("搜索地图地名", text: $searchText)
+                    TextField(L10n.ui("搜索地图地名"), text: $searchText)
                         .textFieldStyle(.roundedBorder)
                         .focused($searchFocused)
                         .submitLabel(.search)
                         .onSubmit(search)
-                    Button("搜索", action: search).disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button(L10n.ui("搜索"), action: search).disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }.padding(.horizontal).padding(.vertical, 6)
                 if !results.isEmpty {
                     ScrollView {
@@ -99,7 +99,7 @@ struct HikingBoundaryEditor: View {
                                     fit = UUID()
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(place.name ?? "地图结果")
+                                        Text(place.name ?? L10n.ui("地图结果"))
                                         if let address = place.address?.shortAddress {
                                             Text(address).font(.caption).foregroundStyle(.secondary)
                                         }
@@ -107,7 +107,7 @@ struct HikingBoundaryEditor: View {
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
-                                .accessibilityLabel(place.name ?? "地图结果")
+                                .accessibilityLabel(place.name ?? L10n.ui("地图结果"))
                                 .accessibilityValue(place.address?.shortAddress ?? "")
                             }
                         }.padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
@@ -124,12 +124,12 @@ struct HikingBoundaryEditor: View {
             .onAppear {
                 if fields.center == nil && vertices.isEmpty && !searchText.isEmpty { search() }
             }
-            .navigationTitle("地图范围")
+            .navigationTitle(L10n.ui("地图范围"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
+                    Button(L10n.ui("应用")) {
                         fields.geometry = geometry
                         onSave(fields)
                         dismiss()
@@ -140,19 +140,19 @@ struct HikingBoundaryEditor: View {
                 NavigationStack {
                     Form {
                         Slider(value: $radius, in: 100...20_000, step: 100)
-                        Text("半径 \(Int(radius)) 米")
+                        Text(L10n.ui("半径 {1} 米", "\(Int(radius))"))
                     }
-                    .navigationTitle("估算范围")
+                    .navigationTitle(L10n.ui("估算范围"))
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("应用") { applyRadius(); showRadius = false }
+                            Button(L10n.ui("应用")) { applyRadius(); showRadius = false }
                         }
                     }
                 }.presentationDetents([.medium])
             }
-            .confirmationDialog("清除当前草稿范围？", isPresented: $confirmClear) {
-                Button("清除范围", role: .destructive) { change([]) }
-                Button("取消", role: .cancel) {}
+            .confirmationDialog(L10n.ui("清除当前草稿范围？"), isPresented: $confirmClear) {
+                Button(L10n.ui("清除范围"), role: .destructive) { change([]) }
+                Button(L10n.ui("取消"), role: .cancel) {}
             }
         }
     }
@@ -161,20 +161,20 @@ struct HikingBoundaryEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Menu {
-                    Picker("地图操作", selection: $mode) {
-                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(L10n.ui("地图操作"), selection: $mode) {
+                        ForEach(Mode.allCases) { Text(L10n.ui($0.rawValue)).tag($0) }
                     }
-                } label: { Label(mode.rawValue, systemImage: "pencil.and.outline").frame(minHeight: 44) }
+                } label: { Label(L10n.ui(mode.rawValue), systemImage: "pencil.and.outline").frame(minHeight: 44) }
                 Spacer()
                 Button { fit = UUID() } label: { Image(systemName: "viewfinder").frame(width: 44, height: 44) }
-                    .accessibilityLabel("查看全范围")
+                    .accessibilityLabel(L10n.ui("查看全范围"))
             }.font(.headline)
             if mode == .adjust {
-                Text("放大后长按拖动圆点，或选中顶点后用准星定位。").foregroundStyle(.secondary)
+                Text(L10n.ui("放大后长按拖动圆点，或选中顶点后用准星定位。")).foregroundStyle(.secondary)
             } else if mode == .outline {
-                Text(vertices.count < 3 ? "依次轻点地图上的边界，至少标出 3 个点。" : "长按并拖动顶点微调边界，完成后点右上角“应用”。")
+                Text(vertices.count < 3 ? L10n.ui("依次轻点地图上的边界，至少标出 3 个点。") : L10n.ui("长按并拖动顶点微调边界，完成后点右上角“应用”。"))
                     .foregroundStyle(.secondary)
-            } else if mode == .insert { Text("轻点现有边线附近即可插入顶点。").foregroundStyle(.secondary) }
+            } else if mode == .insert { Text(L10n.ui("轻点现有边线附近即可插入顶点。")).foregroundStyle(.secondary) }
             if complex {
                 let parts = original.geometry?.polygons ?? []
                 Menu(ringTitle(part, ring)) {
@@ -187,19 +187,19 @@ struct HikingBoundaryEditor: View {
             }
             Group {
                 HStack {
-                    Text("\(vertices.count) 个顶点")
+                    Text(L10n.ui("{1} 个顶点", "\(vertices.count)"))
                     if vertices.count >= 3 {
-                        Text("当前环约 \(areaSquareMeters / 1_000_000, specifier: "%.2f") km²")
-                    } else if !vertices.isEmpty { Text("至少添加三个顶点") }
+                        Text(L10n.ui("当前环约 {1} km²", String(format: "%.2f", locale: .current, areaSquareMeters / 1_000_000)))
+                    } else if !vertices.isEmpty { Text(L10n.ui("至少添加三个顶点")) }
                     Spacer()
                 }
                 HStack {
-                    Button("撤销") { if let value = snapshot.popLast() { redo.append(vertices); vertices = value; selected = nil } }
+                    Button(L10n.ui("撤销")) { if let value = snapshot.popLast() { redo.append(vertices); vertices = value; selected = nil } }
                         .disabled(snapshot.isEmpty)
-                    Button("重做") { if let value = redo.popLast() { snapshot.append(vertices); vertices = value; selected = nil } }
+                    Button(L10n.ui("重做")) { if let value = redo.popLast() { snapshot.append(vertices); vertices = value; selected = nil } }
                         .disabled(redo.isEmpty)
                     if selected != nil && (!complex || vertices.count > 3) {
-                        Button("移除顶点", role: .destructive) {
+                        Button(L10n.ui("移除顶点"), role: .destructive) {
                             guard let selected, vertices.indices.contains(selected) else { return }
                             var next = vertices
                             next.remove(at: selected)
@@ -207,13 +207,13 @@ struct HikingBoundaryEditor: View {
                         }
                     }
                     Spacer()
-                    if !complex { Menu("范围工具") {
-                        Button("按半径估算") { showRadius = true }.disabled(fields.center == nil && cameraCenter == nil)
-                        Button("清除范围", role: .destructive) { confirmClear = true }.disabled(vertices.isEmpty)
+                    if !complex { Menu(L10n.ui("范围工具")) {
+                        Button(L10n.ui("按半径估算")) { showRadius = true }.disabled(fields.center == nil && cameraCenter == nil)
+                        Button(L10n.ui("清除范围"), role: .destructive) { confirmClear = true }.disabled(vertices.isEmpty)
                     } }
                 }
                 if (mode == .adjust && selected != nil) || mode == .outline || mode == .insert {
-                    Button(selected == nil ? "使用十字准星位置" : "将顶点移到十字准星") {
+                    Button(selected == nil ? L10n.ui("使用十字准星位置") : L10n.ui("将顶点移到十字准星")) {
                         guard let cameraCenter else { return }
                         if let selected { move(selected, cameraCenter) }
                         else { handleTap(cameraCenter, nil) }
@@ -221,7 +221,7 @@ struct HikingBoundaryEditor: View {
                 }
             }
             if mode == .center {
-                Button("将十字准星设为展示中心") { if let cameraCenter { handleTap(cameraCenter, nil) } }
+                Button(L10n.ui("将十字准星设为展示中心")) { if let cameraCenter { handleTap(cameraCenter, nil) } }
                     .disabled(cameraCenter == nil)
             }
             if fields.sourceKind == "osm" { OSMCredit() }
@@ -324,8 +324,8 @@ struct HikingBoundaryEditor: View {
                 let response = try await MKLocalSearch(request: request).start()
                 guard query == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                 results = Array(response.mapItems.prefix(6))
-                if results.isEmpty { warning = "没有找到该地名，可在地图手动设置中心。" }
-            } catch { warning = "地图搜索暂不可用，可在地图手动设置中心。" }
+                if results.isEmpty { warning = L10n.ui("没有找到该地名，可在地图手动设置中心。") }
+            } catch { warning = L10n.ui("地图搜索暂不可用，可在地图手动设置中心。") }
         }
     }
 }

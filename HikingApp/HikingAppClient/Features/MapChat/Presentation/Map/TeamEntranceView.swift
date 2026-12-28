@@ -39,20 +39,20 @@ struct TeamEntranceView: View {
         VStack(spacing: 10) {
             if let live {
                 HStack(spacing: 2) {
-                    Text(live.teamOnMap ? "切换队伍" : "加入队伍").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(live.teamOnMap ? L10n.ui("切换队伍") : L10n.ui("加入队伍")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if !live.explicitlyOff {
                         Menu {
-                            Button("关闭全部互动", systemImage: "power", role: .destructive) { closing = true }
+                            Button(L10n.ui("关闭全部互动"), systemImage: "power", role: .destructive) { closing = true }
                         } label: { TeamPanelIcon(symbol: "ellipsis") }
-                        .accessibilityLabel("更多互动操作")
+                        .accessibilityLabel(L10n.ui("更多互动操作"))
                     }
                     Button { dismiss() } label: { TeamPanelIcon(symbol: "xmark") }
-                        .accessibilityLabel(live.teamOnMap ? "返回队伍" : "关闭").accessibilityIdentifier("team.panel.close")
+                        .accessibilityLabel(live.teamOnMap ? L10n.ui("返回队伍") : L10n.ui("关闭")).accessibilityIdentifier("team.panel.close")
                 }.padding(.top, 22).confirmInteractionOff(live, isPresented: $closing)
-                Picker("队伍来源", selection: $nearby) {
-                    Text("我的计划").tag(false)
-                    Text("附近队伍").tag(true)
+                Picker(L10n.ui("队伍来源"), selection: $nearby) {
+                    Text(L10n.ui("我的计划")).tag(false)
+                    Text(L10n.ui("附近队伍")).tag(true)
                 }.pickerStyle(.segmented)
             }
             ScrollView {
@@ -66,35 +66,35 @@ struct TeamEntranceView: View {
                             ForEach(session.nearby) { item in
                                 Divider()
                                 Button { inspecting = item } label: {
-                                    entry(item.title, "\(item.leaderName) · \(item.count)/\(item.maxPeople) 人", item.pending ? "已申请" : "查看")
+                                    entry(item.title, L10n.ui("{1} · {2}/{3} 人", "\(item.leaderName)", "\(item.count)", "\(item.maxPeople)"), item.pending ? L10n.ui("已申请") : L10n.ui("查看"))
                                 }.buttonStyle(.plain)
                             }
                         }
                     } else {
                         ForEach(plans) { item in
                             Button { open(item.id) } label: {
-                                entry(item.title, [item.departureLabel, "\(item.members.count)/\(item.maxPeople) 人",
-                                    item.requests.isEmpty ? "" : "\(item.requests.count) 条申请"]
+                                entry(item.title, [item.departureLabel, L10n.ui("{1}/{2} 人", String(item.members.count), String(item.maxPeople)),
+                                    item.requests.isEmpty ? "" : L10n.ui("{1} 条申请", String(item.requests.count))]
                                     .filter { !$0.isEmpty }.joined(separator: "　·　"),
-                                      live?.teamOnMap == true && session.team?.id == item.id ? "当前" : "进入")
+                                      live?.teamOnMap == true && session.team?.id == item.id ? L10n.ui("当前") : L10n.ui("进入"))
                             }.buttonStyle(.plain).accessibilityIdentifier("team.enter.\(item.id)")
                             if item.id != plans.last?.id { Divider().padding(.leading, 58) }
                         }
                         if let directoryError {
                             Text(directoryError).font(.footnote).foregroundStyle(.secondary)
-                            Button("重新加载") { Task { await load() } }.frame(minHeight: 44)
+                            Button(L10n.ui("重新加载")) { Task { await load() } }.frame(minHeight: 44)
                         } else if plans.isEmpty {
-                            ContentUnavailableView("暂无进行中的计划", systemImage: "person.2", description: Text("扫码加入，或发起自己的队伍。"))
+                            ContentUnavailableView(L10n.ui("暂无进行中的计划"), systemImage: "person.2", description: Text(L10n.ui("扫码加入，或发起自己的队伍。")))
                         }
                     }
                 }
             }.scrollBounceBehavior(.basedOnSize)
             HStack(spacing: 0) {
-                quick("扫码", "qrcode.viewfinder", action: scan).accessibilityIdentifier("team.scan")
+                quick(L10n.ui("扫码"), "qrcode.viewfinder", action: scan).accessibilityIdentifier("team.scan")
                 Divider().frame(height: 19)
-                quick("队伍码", "number") { code = ""; codeInput = true }.accessibilityIdentifier("team.code")
+                quick(L10n.ui("队伍码"), "number") { code = ""; codeInput = true }.accessibilityIdentifier("team.code")
                 Divider().frame(height: 19)
-                quick("发起队伍", "plus") { perform(switchTeam: true) { create() } }
+                quick(L10n.ui("发起队伍"), "plus") { perform(switchTeam: true) { create() } }
                     .accessibilityIdentifier("team.create")
             }
             .background(Color.outingGreen.opacity(0.055), in: .rect(cornerRadius: 16))
@@ -104,13 +104,13 @@ struct TeamEntranceView: View {
         .disabled(busy)
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
         .interactiveDismissDisabled(busy)
-        .navigationTitle("加入队伍")
+        .navigationTitle(L10n.ui("加入队伍"))
         .toolbar(live == nil ? .visible : .hidden, for: .navigationBar)
         .navigationDestination(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
             if let inspecting, let live {
                 ScrollView {
                     NearbyTeamCard(completed: { self.inspecting = nil; completed() }, team: inspecting, live: live).padding()
-                }.navigationTitle("附近队伍").toolbar(.visible, for: .navigationBar)
+                }.navigationTitle(L10n.ui("附近队伍")).toolbar(.visible, for: .navigationBar)
             }
         }
         .navigationDestination(isPresented: $codeInput) {
@@ -118,35 +118,35 @@ struct TeamEntranceView: View {
                 .id(code)
                 .toolbar(.visible, for: .navigationBar)
                 .teamProblem($failure)
-                .alert("切换队伍？", isPresented: $switching, actions: switchButtons, message: switchMessage)
+                .alert(L10n.ui("切换队伍？"), isPresented: $switching, actions: switchButtons, message: switchMessage)
         }
         .fullScreenCover(isPresented: $scanner) {
             NavigationStack {
                 TeamScanner { result in
                     scanner = false
                     if let result { code = result; codeInput = true }
-                    else { failure = "无法读取队伍码，请直接输入六位数字。" }
+                    else { failure = L10n.ui("无法读取队伍码，请直接输入六位数字。") }
                 }
-                .navigationTitle("扫描队伍二维码")
+                .navigationTitle(L10n.ui("扫描队伍二维码"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("取消", role: .cancel) { scanner = false }
+                        Button(L10n.ui("取消"), role: .cancel) { scanner = false }
                     }
                 }
             }
         }
-        .alert("相机不可用", isPresented: $cameraProblem) {
-            Button("输入队伍码") { code = ""; codeInput = true }
+        .alert(L10n.ui("相机不可用"), isPresented: $cameraProblem) {
+            Button(L10n.ui("输入队伍码")) { code = ""; codeInput = true }
             if AVCaptureDevice.authorizationStatus(for: .video) == .denied {
-                Button("打开设置") {
+                Button(L10n.ui("打开设置")) {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             }
-            Button("取消", role: .cancel) {}
-        } message: { Text("可以请队长分享六位队伍码，无需相机权限。") }
+            Button(L10n.ui("取消"), role: .cancel) {}
+        } message: { Text(L10n.ui("可以请队长分享六位队伍码，无需相机权限。")) }
         .teamProblem($failure)
-        .alert("切换队伍？", isPresented: $switching, actions: switchButtons, message: switchMessage)
+        .alert(L10n.ui("切换队伍？"), isPresented: $switching, actions: switchButtons, message: switchMessage)
         .task(id: prefilledCode) {
             session.bind(runtime, recording: recordingMode)
             if let prefilledCode, let digits = TeamInviteLink.extract(prefilledCode), digits != openedCode {
@@ -161,12 +161,12 @@ struct TeamEntranceView: View {
     }
 
     @ViewBuilder private func switchButtons() -> some View {
-        Button("切换队伍") { pendingAction?(); pendingAction = nil }
-        Button("取消", role: .cancel) { pendingAction = nil }
+        Button(L10n.ui("切换队伍")) { pendingAction?(); pendingAction = nil }
+        Button(L10n.ui("取消"), role: .cancel) { pendingAction = nil }
     }
 
     private func switchMessage() -> some View {
-        Text(live?.inPlace == true ? "进入队伍后将切换聊天并停止地点位置共享，记录和跟线保留。" : "进入新队后将停止原队共享。已有跟线、记录和原队成员关系保留。")
+        Text(live?.inPlace == true ? L10n.ui("进入队伍后将切换聊天并停止地点位置共享，记录和跟线保留。") : L10n.ui("进入新队后将停止原队共享。已有跟线、记录和原队成员关系保留。"))
     }
 
     private func quick(_ text: String, _ icon: String, action: @escaping () -> Void) -> some View {
@@ -245,7 +245,7 @@ private struct TeamCodeEntry: View {
     var body: some View {
         Form {
             Section {
-                TextField("六位队伍码或粘贴邀请链接", text: $code)
+                TextField(L10n.ui("六位队伍码或粘贴邀请链接"), text: $code)
                     .font(.title2.monospacedDigit()).keyboardType(.numberPad)
                     .focused($focused)
                     .disabled(preview?.status == "pending" || working)
@@ -256,7 +256,7 @@ private struct TeamCodeEntry: View {
                             if value == digits && !working && !busy { request("preview") }
                         } else if value.count > 6 || !value.allSatisfy({ $0.isASCII && $0.isNumber }) {
                             code = ""
-                            errorText = "请粘贴完整的徒步邀请链接，或输入六位数字。"
+                            errorText = L10n.ui("请粘贴完整的徒步邀请链接，或输入六位数字。")
                             preview = nil
                             return
                         }
@@ -265,24 +265,24 @@ private struct TeamCodeEntry: View {
                     }
                     .accessibilityIdentifier("team.code.field")
                 if preview == nil {
-                    Button("查看队伍") { request("preview") }.disabled(code.count != 6)
+                    Button(L10n.ui("查看队伍")) { request("preview") }.disabled(code.count != 6)
                         .accessibilityIdentifier("team.code.preview")
                 }
             }
             if let preview {
                 Section(preview.title) {
-                    LabeledContent("队长", value: preview.leaderName)
-                    LabeledContent("成员", value: "\(preview.count) 人")
-                    if let route = preview.routeTitle { LabeledContent("队伍线路", value: route) }
+                    LabeledContent(L10n.ui("队长"), value: preview.leaderName)
+                    LabeledContent(L10n.ui("成员"), value: L10n.ui("{1} 人", "\(preview.count)"))
+                    if let route = preview.routeTitle { LabeledContent(L10n.ui("队伍线路"), value: route) }
                     if preview.status == "member", let id = preview.planId {
-                        Button("已加入 · 进入") { open(id) }.accessibilityIdentifier("team.code.enter")
+                        Button(L10n.ui("已加入 · 进入")) { open(id) }.accessibilityIdentifier("team.code.enter")
                     } else if preview.status == "pending" {
-                        Label("等待队长同意，可先关闭此页", systemImage: "clock")
-                        Button("撤回申请", role: .destructive) { request("withdraw") }
+                        Label(L10n.ui("等待队长同意，可先关闭此页"), systemImage: "clock")
+                        Button(L10n.ui("撤回申请"), role: .destructive) { request("withdraw") }
                     } else if preview.status == "rejected" {
-                        Text("队长已拒绝本次申请").foregroundStyle(.secondary)
+                        Text(L10n.ui("队长已拒绝本次申请")).foregroundStyle(.secondary)
                     } else {
-                        Button("申请加入") { request("apply") }.accessibilityIdentifier("team.code.apply")
+                        Button(L10n.ui("申请加入")) { request("apply") }.accessibilityIdentifier("team.code.apply")
                     }
                 }
             }
@@ -290,13 +290,13 @@ private struct TeamCodeEntry: View {
                 Section {
                     Text(explanation).foregroundStyle(.secondary)
                     if preview?.status == "pending" {
-                        Button("重试") { request("status") }
-                        Button("输入其他队伍码") { preview = nil; code = ""; errorText = nil; focused = true }
+                        Button(L10n.ui("重试")) { request("status") }
+                        Button(L10n.ui("输入其他队伍码")) { preview = nil; code = ""; errorText = nil; focused = true }
                     }
                 }
             }
         }
-        .navigationTitle("输入队伍码")
+        .navigationTitle(L10n.ui("输入队伍码"))
         .disabled(working || busy)
         .overlay { if working || busy { ProgressView() } }
         .onAppear {

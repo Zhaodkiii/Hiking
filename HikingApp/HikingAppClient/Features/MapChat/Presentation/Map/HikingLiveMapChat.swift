@@ -16,14 +16,14 @@ struct LiveMapChatControls: View {
         let unread = runtime.liveUnread(in: roomID)
         HStack(spacing: 10) {
             Button { showDanmaku.toggle() } label: {
-                Text("弹").font(.title3.weight(.bold))
+                Text(L10n.ui("弹")).font(.title3.weight(.bold))
                     .foregroundStyle(showDanmaku ? accent : Color.secondary)
                     .frame(width: 46, height: 46)
                     .background(showDanmaku ? accent.opacity(0.15) : Color.clear, in: Circle())
                     .glassEffect(.regular.interactive(), in: Circle())
             }
-            .accessibilityLabel(showDanmaku ? "隐藏弹幕" : "显示弹幕")
-            .accessibilityValue(showDanmaku ? "已开启" : "已关闭")
+            .accessibilityLabel(showDanmaku ? L10n.ui("隐藏弹幕") : L10n.ui("显示弹幕"))
+            .accessibilityValue(showDanmaku ? L10n.ui("已开启") : L10n.ui("已关闭"))
             .accessibilityIdentifier("chat.toggleComments")
             .sensoryFeedback(.selection, trigger: showDanmaku)
             Button(action: open) {
@@ -33,8 +33,8 @@ struct LiveMapChatControls: View {
                     .background(.regularMaterial, in: Circle())
                     .overlay(Circle().stroke(.primary.opacity(0.09), lineWidth: 0.7))
             }
-            .accessibilityLabel("打开群聊")
-            .accessibilityValue(unread > 0 ? "\(unread) 条未读消息" : "无未读消息")
+            .accessibilityLabel(L10n.ui("打开群聊"))
+            .accessibilityValue(unread > 0 ? L10n.ui("{1} 条未读消息", "\(unread)") : L10n.ui("无未读消息"))
             .accessibilityIdentifier("chat.toggleMap")
         }
         .buttonStyle(.plain)
@@ -272,7 +272,7 @@ struct LiveMapComments: View {
             .accessibilityIdentifier("chat.liveComments")
             if feed.reviewing && feed.newCount > 0 {
                 Button(action: latest) {
-                    Label("\(feed.newCount > 99 ? "99+" : String(feed.newCount)) 条新消息", systemImage: "arrow.down")
+                    Label(L10n.ui("{1} 条新消息", "\(feed.newCount > 99 ? "99+" : String(feed.newCount))"), systemImage: "arrow.down")
                         .font(.footnote.bold())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -311,7 +311,7 @@ struct LiveCommentRow: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var name: String { message.mine ? "我" : (message.author?.name ?? "徒步者") }
+    private var name: String { message.mine ? L10n.ui("我") : (message.author?.name ?? L10n.ui("徒步者")) }
     private var state: String? { message.clientMessageId.flatMap { runtime.pending[$0] } }
     private var caption: String {
         let hasImage = message.kind == "image" || message.kind == "image_text"
@@ -320,12 +320,12 @@ struct LiveCommentRow: View {
     }
     private var progress: String? {
         switch state {
-        case "failed": "发送失败，重试"
-        case "rejected": "图片发送失败"
-        case "pending": "发送中"
-        case "cancel_requested": "取消中"
+        case "failed": L10n.ui("发送失败，重试")
+        case "rejected": L10n.ui("图片发送失败")
+        case "pending": L10n.ui("发送中")
+        case "cancel_requested": L10n.ui("取消中")
         case nil: nil
-        default: "发送中"
+        default: L10n.ui("发送中")
         }
     }
 
@@ -339,10 +339,10 @@ struct LiveCommentRow: View {
                     .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.7))
                     .contentShape(Circle().inset(by: scrollable ? 0 : -12))
             }
-            .accessibilityLabel(message.mine ? "我的消息" : "查看\(name)的资料")
+            .accessibilityLabel(message.mine ? L10n.ui("我的消息") : L10n.ui("查看{1}的资料", "\(name)"))
             Button(action: show) {
                 VStack(alignment: .leading, spacing: 2) {
-                    let identity = message.identity == "offsite" ? " · 场外" : ""
+                    let identity = message.identity == "offsite" ? L10n.ui(" · 场外") : ""
                     let sender = Text(name + identity).foregroundStyle(Color(red: 0.58, green: 0.98, blue: 0.74)).fontWeight(.semibold)
                     Text("\(sender)\(caption)").lineLimit(typeSize.isAccessibilitySize ? 1 : 2).multilineTextAlignment(.leading)
                     if let progress, message.media == nil || state == "rejected" || state == "cancel_requested" { Text(progress).font(.caption.bold()).foregroundStyle(.yellow) }
@@ -350,7 +350,7 @@ struct LiveCommentRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle().inset(by: scrollable ? 0 : -8))
             }
-            .accessibilityHint("在群聊中定位此消息")
+            .accessibilityHint(L10n.ui("在群聊中定位此消息"))
             if let media = message.media, state == nil || message.publishSeq == "0" {
                 ChatImage(attachment: media, hiddenInitially: false, message: message, compact: true)
                     .id(message.liveKey).layoutPriority(1)
@@ -358,7 +358,7 @@ struct LiveCommentRow: View {
                 Button(action: show) {
                     Image(uiImage: preview).resizable().scaledToFill().frame(width: 76, height: 56)
                         .clipShape(.rect(cornerRadius: 9))
-                }.accessibilityLabel("图片").layoutPriority(1)
+                }.accessibilityLabel(L10n.ui("图片")).layoutPriority(1)
             }
         }
         .buttonStyle(.plain)

@@ -44,9 +44,9 @@ private struct HikingWaypointPhotoGrid: View {
                 }
                 .padding(12)
             }
-            .navigationTitle("\(waypoints.count) 张沿途照片")
+            .navigationTitle(L10n.ui("{1} 张沿途照片", "\(waypoints.count)"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.ui("完成")) { dismiss() } } }
             .sheet(item: $selection) { HikingWaypointDetail(waypoint: $0) }
         }
     }
@@ -54,7 +54,7 @@ private struct HikingWaypointPhotoGrid: View {
 
 struct HikingWaypointClusterList: View {
     let waypoints: [HikingWaypoint]
-    var title = "此处的标记"
+    var title = L10n.ui("此处的标记")
     @Environment(\.dismiss) private var dismiss
     @State private var selection: HikingWaypoint?
 
@@ -83,7 +83,7 @@ struct HikingWaypointClusterList: View {
                 .accessibilityIdentifier("waypoint.row")
             }
             .navigationTitle(title)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.ui("完成")) { dismiss() } } }
             .sheet(item: $selection) { HikingWaypointDetail(waypoint: $0) }
         }
     }

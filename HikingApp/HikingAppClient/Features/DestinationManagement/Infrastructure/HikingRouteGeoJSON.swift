@@ -52,10 +52,10 @@ struct HikingRouteGeoJSON {
         case size, noLine, pointCount, coordinate
         var errorDescription: String? {
             switch self {
-            case .size: "线路文件需小于 2 MB。"
-            case .noLine: "文件里没有有效的分段轨迹。请选择含 LineString 或 MultiLineString 的 GeoJSON。"
-            case .coordinate: "GeoJSON 含无效坐标，请检查经纬度。"
-            case .pointCount: "线路超过 12,000 个坐标，请先简化各段轨迹。"
+            case .size: L10n.ui("线路文件需小于 2 MB。")
+            case .noLine: L10n.ui("文件里没有有效的分段轨迹。请选择含 LineString 或 MultiLineString 的 GeoJSON。")
+            case .coordinate: L10n.ui("GeoJSON 含无效坐标，请检查经纬度。")
+            case .pointCount: L10n.ui("线路超过 12,000 个坐标，请先简化各段轨迹。")
             }
         }
     }

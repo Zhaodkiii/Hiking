@@ -17,7 +17,7 @@ struct HikingPlanEditorView: View {
     var body: some View {
         let current = actions.api ?? api
         if editing != nil, current.accountID != api.accountID {
-            ContentUnavailableView("请重新打开计划", systemImage: "person.crop.circle")
+            ContentUnavailableView(L10n.ui("请重新打开计划"), systemImage: "person.crop.circle")
         } else {
             HikingPlanEditor(api: current, editing: editing, initialRoute: initialRoute,
                              initialDestination: initialDestination,
@@ -46,8 +46,8 @@ private struct HikingPlanEditor: View {
 
         var title: String {
             switch self {
-            case .itinerary: "行程安排"
-            case .preview: "发布预览"
+            case .itinerary: L10n.ui("行程安排")
+            case .preview: L10n.ui("发布预览")
             }
         }
     }
@@ -86,7 +86,7 @@ private struct HikingPlanEditor: View {
     var body: some View {
         Group {
             if !loaded {
-                ProgressView("正在读取计划草稿…")
+                ProgressView(L10n.ui("正在读取计划草稿…"))
             } else if let result {
                 finished(result)
             } else {
@@ -94,14 +94,14 @@ private struct HikingPlanEditor: View {
             }
         }
         .tint(HikingHomeColor.ink)
-        .navigationTitle(quickCreate ? "发起队伍" : (editing == nil ? "发起计划" : "编辑计划"))
+        .navigationTitle(quickCreate ? L10n.ui("发起队伍") : (editing == nil ? L10n.ui("发起计划") : L10n.ui("编辑计划")))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .interactiveDismissDisabled(busy)
         .toolbar {
             if presentedAsSheet {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark") { dismiss() }.disabled(busy)
+                    Button(L10n.ui("关闭"), systemImage: "xmark") { dismiss() }.disabled(busy)
                 }
             }
         }
@@ -110,14 +110,14 @@ private struct HikingPlanEditor: View {
             if loaded && result == nil { persist() }
         }
         .sheet(item: $showingSheet, content: sheet)
-        .confirmationDialog("更换目的地并清除所选线路？", isPresented: $confirmReplaceDestination, titleVisibility: .visible) {
-            Button("更换目的地") {
+        .confirmationDialog(L10n.ui("更换目的地并清除所选线路？"), isPresented: $confirmReplaceDestination, titleVisibility: .visible) {
+            Button(L10n.ui("更换目的地")) {
                 if let nextDestination { use(nextDestination) }
                 nextDestination = nil
             }
-            Button("取消", role: .cancel) { nextDestination = nil }
+            Button(L10n.ui("取消"), role: .cancel) { nextDestination = nil }
         } message: {
-            Text("请重新选择该目的地下的线路，并核对成员集合点。")
+            Text(L10n.ui("请重新选择该目的地下的线路，并核对成员集合点。"))
         }
     }
 
@@ -156,11 +156,11 @@ private struct HikingPlanEditor: View {
                                 Text("\(step.rawValue + 1) / 2")
                                     .font(.subheadline.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(HikingHomeColor.ink)
-                                    .accessibilityLabel("第 \(step.rawValue + 1) 步，共 2 步")
+                                    .accessibilityLabel(L10n.ui("第 {1} 步，共 2 步", "\(step.rawValue + 1)"))
                             }
                         }
                         if restored {
-                            Label("已恢复本机草稿", systemImage: "clock.arrow.circlepath")
+                            Label(L10n.ui("已恢复本机草稿"), systemImage: "clock.arrow.circlepath")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
@@ -173,8 +173,8 @@ private struct HikingPlanEditor: View {
             }
             if draft.pending != nil {
                 Section {
-                    Label("提交结果待核对", systemImage: "clock.arrow.circlepath")
-                    Text("恢复网络后可重试同一次提交。")
+                    Label(L10n.ui("提交结果待核对"), systemImage: "clock.arrow.circlepath")
+                    Text(L10n.ui("恢复网络后可重试同一次提交。"))
                         .foregroundStyle(.secondary)
                 }
             } else {
@@ -184,28 +184,28 @@ private struct HikingPlanEditor: View {
                 }
             }
             if !issues.isEmpty || problem != nil || saveProblem != nil {
-                Section("待处理") {
+                Section(L10n.ui("待处理")) {
                     ForEach(issues, id: \.self) { Text($0).foregroundStyle(.red) }
                     if let problem { Text(problem).foregroundStyle(.red) }
                     if let saveProblem { Text(saveProblem).foregroundStyle(.red) }
                     if conflict {
-                        Button("获取最新版本并保留本机编辑") { Task { await fetchLatest() } }
+                        Button(L10n.ui("获取最新版本并保留本机编辑")) { Task { await fetchLatest() } }
                     }
                 }
                 .id("issues")
             }
             if draft.pending == nil && (!quickCreate || moreSettings) {
                 Section {
-                    Button("保存到本机") {
+                    Button(L10n.ui("保存到本机")) {
                         if persist() { dismiss() }
                     }
                     if api.accountID == nil {
-                        Button("登录后继续") { signInToContinue() }
+                        Button(L10n.ui("登录后继续")) { signInToContinue() }
                     } else if isDraft {
-                        Button("保存到我的草稿") { Task { await submit(publish: false) } }
+                        Button(L10n.ui("保存到我的草稿")) { Task { await submit(publish: false) } }
                     }
                 } footer: {
-                    Text("本机草稿可离线编辑。登录并联网后可保存到「我的计划」。")
+                    Text(L10n.ui("本机草稿可离线编辑。登录并联网后可保存到「我的计划」。"))
                 }
                 .disabled(busy)
             }
@@ -228,7 +228,7 @@ private struct HikingPlanEditor: View {
                     destinationButton
                     Button { choosingDay = true } label: {
                         HStack {
-                            Label("出发日期", systemImage: "calendar")
+                            Label(L10n.ui("出发日期"), systemImage: "calendar")
                             Spacer()
                             Text(departureDate.wrappedValue, format: .dateTime.year().month().day())
                                 .padding(.horizontal, 12).padding(.vertical, 7)
@@ -236,7 +236,7 @@ private struct HikingPlanEditor: View {
                         }.contentShape(Rectangle())
                     }
                     .popover(isPresented: $choosingDay) {
-                        DatePicker("出发日期", selection: Binding(get: { departureDate.wrappedValue }, set: { day in
+                        DatePicker(L10n.ui("出发日期"), selection: Binding(get: { departureDate.wrappedValue }, set: { day in
                             departureDate.wrappedValue = day
                             choosingDay = false
                         }), in: OutingClock.today..., displayedComponents: .date)
@@ -247,105 +247,105 @@ private struct HikingPlanEditor: View {
                     }
                 } footer: {
                     if let start = draft.fields.startsAt, let meet = draft.fields.meetAt {
-                        Text("\(meet, style: .time) 集合 · \(start, style: .time) 出发 · 最多 \(draft.fields.maxPeople) 人")
+                        Text(L10n.ui("{1} 集合 · {2} 出发 · 最多 {3} 人", meet.formatted(date: .omitted, time: .shortened), start.formatted(date: .omitted, time: .shortened), "\(draft.fields.maxPeople)"))
                     }
                 }
             } else {
-                Section("基本信息") {
-                    TextField("计划名称", text: $draft.fields.title)
+                Section(L10n.ui("基本信息")) {
+                    TextField(L10n.ui("计划名称"), text: $draft.fields.title)
                         .accessibilityIdentifier("hiking.plan.title")
                     destinationButton
                 }
                 Section {
                     if !isDraft && basePlan?.visibility == "private" {
-                        LabeledContent("计划范围", value: "仅自己可见")
+                        LabeledContent(L10n.ui("计划范围"), value: L10n.ui("仅自己可见"))
                     } else {
-                        Picker("计划范围", selection: $draft.fields.visibility) {
+                        Picker(L10n.ui("计划范围"), selection: $draft.fields.visibility) {
                             if isDraft && draft.fields.visibility == .privatePlan {
-                                Text("仅自己可见").tag(HikingPlanVisibility.privatePlan)
+                                Text(L10n.ui("仅自己可见")).tag(HikingPlanVisibility.privatePlan)
                             }
-                            Text("公开招募").tag(HikingPlanVisibility.publicPlan)
-                            Text("仅邀请").tag(HikingPlanVisibility.invite)
+                            Text(L10n.ui("公开招募")).tag(HikingPlanVisibility.publicPlan)
+                            Text(L10n.ui("仅邀请")).tag(HikingPlanVisibility.invite)
                         }
                         .pickerStyle(.segmented)
                     }
                 } header: {
-                    Text("谁可以参加")
+                    Text(L10n.ui("谁可以参加"))
                 } footer: {
                     if draft.fields.visibility == .invite {
-                        Text("地点页仅你可见，队友可通过邀请加入。")
+                        Text(L10n.ui("地点页仅你可见，队友可通过邀请加入。"))
                     } else if draft.fields.visibility == .publicPlan {
-                        Text("招募期间，其他人可在地点页找到队伍并申请加入。")
+                        Text(L10n.ui("招募期间，其他人可在地点页找到队伍并申请加入。"))
                     }
                     if !isDraft, let basePlan, basePlan.visibility != draft.fields.visibility.rawValue {
-                        Text("保存后原邀请码和邀请链接将失效，已加入的队员不受影响。")
+                        Text(L10n.ui("保存后原邀请码和邀请链接将失效，已加入的队员不受影响。"))
                     }
                 }
-                Section("出发时间") {
-                    DatePicker("出发日期", selection: departureDate, in: OutingClock.today..., displayedComponents: .date)
+                Section(L10n.ui("出发时间")) {
+                    DatePicker(L10n.ui("出发日期"), selection: departureDate, in: OutingClock.today..., displayedComponents: .date)
                         .disabled(!isDraft && pastStart)
                     if let start = draft.fields.startsAt {
-                        Text("\(start, style: .time) 出发 · 含发起人最多 \(draft.fields.seatMaximum) 人")
+                        Text(L10n.ui("{1} 出发 · 含发起人最多 {2} 人", start.formatted(date: .omitted, time: .shortened), "\(draft.fields.seatMaximum)"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
             Section {
-                DisclosureGroup(quickCreate ? "补充信息（选填）" : "更多设置", isExpanded: $moreSettings) {
+                DisclosureGroup(quickCreate ? L10n.ui("补充信息（选填）") : L10n.ui("更多设置"), isExpanded: $moreSettings) {
                     if quickCreate {
-                        TextField("队伍名称（自动生成）", text: $draft.fields.title)
+                        TextField(L10n.ui("队伍名称（自动生成）"), text: $draft.fields.title)
                             .accessibilityIdentifier("hiking.plan.title")
                     }
                     if let startsAt = draft.fields.startsAt {
-                        datePicker("集合", field: $draft.fields.meetAt, fallback: startsAt)
-                        datePicker("出发", field: $draft.fields.startsAt, fallback: startsAt)
-                        datePicker("预计结束", field: $draft.fields.endsEta, fallback: startsAt)
+                        datePicker(L10n.ui("集合"), field: $draft.fields.meetAt, fallback: startsAt)
+                        datePicker(L10n.ui("出发"), field: $draft.fields.startsAt, fallback: startsAt)
+                        datePicker(L10n.ui("预计结束"), field: $draft.fields.endsEta, fallback: startsAt)
                         if draft.fields.visibility != .privatePlan {
-                            datePicker("报名截止", field: $draft.fields.signupEndsAt, fallback: startsAt)
+                            datePicker(L10n.ui("报名截止"), field: $draft.fields.signupEndsAt, fallback: startsAt)
                         }
                     }
                     NavigationLink {
                         HikingPlanTimeZonePicker(selection: $draft.fields.timezone)
                     } label: {
-                        LabeledContent("当地时区", value: draft.fields.timezone)
+                        LabeledContent(L10n.ui("当地时区"), value: draft.fields.timezone)
                     }
                     .disabled(!isDraft && pastStart)
                 }
             }
             if moreSettings {
-                Section("徒步线路（选填）") {
+                Section(L10n.ui("徒步线路（选填）")) {
                     Button { showingSheet = .routes } label: {
-                        let version = draft.fields.routeVersionNo.map { " · 第 \($0) 版" } ?? ""
-                        selectionRow("徒步线路", value: draft.fields.routeTitle.map { $0 + version }
-                                     ?? (draft.fields.destinationID == nil ? "先选择目的地" : "选择线路"),
+                        let version = draft.fields.routeVersionNo.map { L10n.ui(" · 第 {1} 版", "\($0)") } ?? ""
+                        selectionRow(L10n.ui("徒步线路"), value: draft.fields.routeTitle.map { $0 + version }
+                                     ?? (draft.fields.destinationID == nil ? L10n.ui("先选择目的地") : L10n.ui("选择线路")),
                                      symbol: "point.topleft.down.to.point.bottomright.curvepath")
                     }
                     .disabled(draft.fields.destinationID == nil)
                     if let route = chosenRoute, let geometry = route.geometry {
                         HikingDestinationMapPreview(geometry: nil, line: geometry)
-                            .accessibilityLabel("所选线路的起点与终点")
+                            .accessibilityLabel(L10n.ui("所选线路的起点与终点"))
                     }
                 }
                 Section {
-                    TextField("公开集合区域", text: $draft.fields.publicMeetArea, axis: .vertical)
+                    TextField(L10n.ui("公开集合区域"), text: $draft.fields.publicMeetArea, axis: .vertical)
                         .accessibilityIdentifier("hiking.plan.publicMeetArea")
                     Button { showingSheet = .meeting } label: {
-                        LabeledContent("在地图设置集合点", value: draft.fields.meeting.coordinate == nil ? "待设置" : "已设置")
+                        LabeledContent(L10n.ui("在地图设置集合点"), value: draft.fields.meeting.coordinate == nil ? L10n.ui("待设置") : L10n.ui("已设置"))
                     }
                     if draft.fields.meeting.coordinate != nil {
-                        Button("清除集合点", role: .destructive) {
+                        Button(L10n.ui("清除集合点"), role: .destructive) {
                             draft.fields.meeting.lon = nil
                             draft.fields.meeting.lat = nil
                         }
                     }
-                    TextField("成员集合地址", text: meetingField(\.address), axis: .vertical)
-                    TextField("如何到达集合点", text: meetingField(\.instructions), axis: .vertical)
-                    TextField("应急联络指引", text: meetingField(\.emergencyGuidance), axis: .vertical)
-                    TextField(draft.fields.routeType == "point_to_point" ? "终点接驳与交通" : "往返交通", text: $draft.fields.transportNote, axis: .vertical)
+                    TextField(L10n.ui("成员集合地址"), text: meetingField(\.address), axis: .vertical)
+                    TextField(L10n.ui("如何到达集合点"), text: meetingField(\.instructions), axis: .vertical)
+                    TextField(L10n.ui("应急联络指引"), text: meetingField(\.emergencyGuidance), axis: .vertical)
+                    TextField(draft.fields.routeType == "point_to_point" ? L10n.ui("终点接驳与交通") : L10n.ui("往返交通"), text: $draft.fields.transportNote, axis: .vertical)
                 } header: {
-                    Text("集合与交通")
+                    Text(L10n.ui("集合与交通"))
                 } footer: {
-                    Text("公开集合区域可出现在招募页。精确坐标、成员地址和集合指引通过报名审核后可见。")
+                    Text(L10n.ui("公开集合区域可出现在招募页。精确坐标、成员地址和集合指引通过报名审核后可见。"))
                 }
                 recruitment
             }
@@ -401,33 +401,33 @@ private struct HikingPlanEditor: View {
 
     private var recruitment: some View {
         Group {
-            Section("计划说明") {
-                TextField("行程简介", text: $draft.fields.intro, axis: .vertical).lineLimit(3...6)
-                TextField("报名要求与体能条件", text: $draft.fields.requirements, axis: .vertical)
-                TextField("装备与补给", text: $draft.fields.equipment, axis: .vertical)
-                TextField("取消、撤退或折返安排", text: $draft.fields.cancellationNote, axis: .vertical)
+            Section(L10n.ui("计划说明")) {
+                TextField(L10n.ui("行程简介"), text: $draft.fields.intro, axis: .vertical).lineLimit(3...6)
+                TextField(L10n.ui("报名要求与体能条件"), text: $draft.fields.requirements, axis: .vertical)
+                TextField(L10n.ui("装备与补给"), text: $draft.fields.equipment, axis: .vertical)
+                TextField(L10n.ui("取消、撤退或折返安排"), text: $draft.fields.cancellationNote, axis: .vertical)
             }
             if draft.fields.visibility != .privatePlan {
                 Section {
-                    Stepper("最少 \(draft.fields.minPeople) 人", value: $draft.fields.minPeople, in: 1...1000)
-                    Stepper("最多 \(draft.fields.maxPeople) 人", value: $draft.fields.maxPeople, in: 2...1000)
+                    Stepper(L10n.ui("最少 {1} 人", "\(draft.fields.minPeople)"), value: $draft.fields.minPeople, in: 1...1000)
+                    Stepper(L10n.ui("最多 {1} 人", "\(draft.fields.maxPeople)"), value: $draft.fields.maxPeople, in: 2...1000)
                 } header: {
-                    Text("同行人数")
+                    Text(L10n.ui("同行人数"))
                 } footer: {
-                    Text("人数包含发起人。收到报名后由发起人审批。")
+                    Text(L10n.ui("人数包含发起人。收到报名后由发起人审批。"))
                 }
             }
             Section {
-                TextField("最低预估（选填）", text: $draft.fields.costLow).keyboardType(.decimalPad)
-                TextField("最高预估（选填）", text: $draft.fields.costHigh).keyboardType(.decimalPad)
+                TextField(L10n.ui("最低预估（选填）"), text: $draft.fields.costLow).keyboardType(.decimalPad)
+                TextField(L10n.ui("最高预估（选填）"), text: $draft.fields.costHigh).keyboardType(.decimalPad)
             } header: {
-                Text("人均费用 · 人民币")
+                Text(L10n.ui("人均费用 · 人民币"))
             } footer: {
-                Text("留空表示未提供预算。费用只用于行前参考。")
+                Text(L10n.ui("留空表示未提供预算。费用只用于行前参考。"))
             }
             if !isDraft {
-                Section("变更说明") {
-                    TextField("告诉成员变更原因", text: $draft.fields.changeReason, axis: .vertical)
+                Section(L10n.ui("变更说明")) {
+                    TextField(L10n.ui("告诉成员变更原因"), text: $draft.fields.changeReason, axis: .vertical)
                 }
             }
         }
@@ -446,7 +446,7 @@ private struct HikingPlanEditor: View {
             Section(draft.fields.visibility.title) {
                 VStack(alignment: .leading, spacing: 9) {
                     Text(draft.fields.title).font(.title2.bold())
-                    Label(draft.fields.destinationName ?? "目的地待选", systemImage: "mappin")
+                    Label(draft.fields.destinationName ?? L10n.ui("目的地待选"), systemImage: "mappin")
                         .font(.subheadline).foregroundStyle(HikingHomeColor.muted)
                     if let routeTitle = draft.fields.routeTitle {
                         Label(routeTitle, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
@@ -454,47 +454,47 @@ private struct HikingPlanEditor: View {
                     }
                 }
                 .padding(.vertical, 6)
-                LabeledContent("当地时区", value: draft.fields.timezone)
+                LabeledContent(L10n.ui("当地时区"), value: draft.fields.timezone)
                 if let startsAt = draft.fields.startsAt {
-                    LabeledContent("出发", value: HikingPlanTimeZone.dateLabel(startsAt, timeZone: draft.fields.timeZone))
+                    LabeledContent(L10n.ui("出发"), value: HikingPlanTimeZone.dateLabel(startsAt, timeZone: draft.fields.timeZone))
                 }
                 if let meetAt = draft.fields.meetAt {
-                    LabeledContent("集合", value: HikingPlanTimeZone.dateLabel(meetAt, timeZone: draft.fields.timeZone))
+                    LabeledContent(L10n.ui("集合"), value: HikingPlanTimeZone.dateLabel(meetAt, timeZone: draft.fields.timeZone))
                 }
                 if let endsEta = draft.fields.endsEta {
-                    LabeledContent("预计结束", value: HikingPlanTimeZone.dateLabel(endsEta, timeZone: draft.fields.timeZone))
+                    LabeledContent(L10n.ui("预计结束"), value: HikingPlanTimeZone.dateLabel(endsEta, timeZone: draft.fields.timeZone))
                 }
                 if draft.fields.visibility != .privatePlan {
-                    if !draft.fields.publicMeetArea.isEmpty { LabeledContent("集合区域", value: draft.fields.publicMeetArea) }
-                    LabeledContent("人数", value: "\(draft.fields.minPeople)–\(draft.fields.maxPeople) 人")
+                    if !draft.fields.publicMeetArea.isEmpty { LabeledContent(L10n.ui("集合区域"), value: draft.fields.publicMeetArea) }
+                    LabeledContent(L10n.ui("人数"), value: L10n.ui("{1}–{2} 人", "\(draft.fields.minPeople)", "\(draft.fields.maxPeople)"))
                     if let closes = draft.fields.signupEndsAt {
-                        LabeledContent("报名截止", value: HikingPlanTimeZone.dateLabel(closes, timeZone: draft.fields.timeZone))
+                        LabeledContent(L10n.ui("报名截止"), value: HikingPlanTimeZone.dateLabel(closes, timeZone: draft.fields.timeZone))
                     }
                 }
                 if draft.fields.hasCost {
-                    LabeledContent("人均预估", value: costLabel)
+                    LabeledContent(L10n.ui("人均预估"), value: costLabel)
                 }
                 if !draft.fields.intro.isEmpty { Text(draft.fields.intro) }
-                if !draft.fields.requirements.isEmpty { LabeledContent("报名要求", value: draft.fields.requirements) }
-                if !draft.fields.equipment.isEmpty { LabeledContent("装备与补给", value: draft.fields.equipment) }
+                if !draft.fields.requirements.isEmpty { LabeledContent(L10n.ui("报名要求"), value: draft.fields.requirements) }
+                if !draft.fields.equipment.isEmpty { LabeledContent(L10n.ui("装备与补给"), value: draft.fields.equipment) }
             }
             if membershipPreview || draft.fields.visibility == .privatePlan {
-                Section("集合点") {
+                Section(L10n.ui("集合点")) {
                     if let coordinate = draft.fields.meeting.coordinate {
                         Text("\(coordinate.latitude, format: .number.precision(.fractionLength(5))), \(coordinate.longitude, format: .number.precision(.fractionLength(5)))")
-                    } else { Text("待设置").foregroundStyle(.secondary) }
+                    } else { Text(L10n.ui("待设置")).foregroundStyle(.secondary) }
                     if let address = draft.fields.meeting.address { Text(address) }
                     if let guide = draft.fields.meeting.instructions { Text(guide) }
                     if let emergency = draft.fields.meeting.emergencyGuidance { Text(emergency) }
                 }
             }
             if !isDraft, let basePlan, basePlan.startsAt != draft.fields.startsAt || basePlan.routeVersionId != draft.fields.routeVersionID {
-                Section("关键安排变更") {
+                Section(L10n.ui("关键安排变更")) {
                     if let old = basePlan.startsAt {
-                        LabeledContent("原出发时间", value: HikingPlanTimeZone.dateLabel(old, timeZone: basePlan.timeZone))
+                        LabeledContent(L10n.ui("原出发时间"), value: HikingPlanTimeZone.dateLabel(old, timeZone: basePlan.timeZone))
                     }
-                    if let route = basePlan.displayRouteTitle { LabeledContent("原线路", value: route) }
-                    Text("成员将在「我的计划」收到重新确认安排的提示。")
+                    if let route = basePlan.displayRouteTitle { LabeledContent(L10n.ui("原线路"), value: route) }
+                    Text(L10n.ui("成员将在「我的计划」收到重新确认安排的提示。"))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -503,9 +503,9 @@ private struct HikingPlanEditor: View {
     }
 
     private var audiencePicker: some View {
-        Picker("预览范围", selection: $membershipPreview) {
-            Text("访客").tag(false)
-            Text("通过后成员").tag(true)
+        Picker(L10n.ui("预览范围"), selection: $membershipPreview) {
+            Text(L10n.ui("访客")).tag(false)
+            Text(L10n.ui("通过后成员")).tag(true)
         }
     }
 
@@ -513,9 +513,9 @@ private struct HikingPlanEditor: View {
         switch (draft.fields.costLowMinor, draft.fields.costHighMinor) {
         case (.some(let low), .some(let high)):
             return "¥\((Double(low) / 100).formatted(.number))–¥\((Double(high) / 100).formatted(.number))"
-        case (.some(let low), nil): return "¥\((Double(low) / 100).formatted(.number)) 起"
-        case (nil, .some(let high)): return "最多 ¥\((Double(high) / 100).formatted(.number))"
-        default: return "未提供"
+        case (.some(let low), nil): return L10n.ui("¥{1} 起", "\((Double(low) / 100).formatted(.number))")
+        case (nil, .some(let high)): return L10n.ui("最多 ¥{1}", "\((Double(high) / 100).formatted(.number))")
+        default: return L10n.ui("未提供")
         }
     }
 
@@ -525,14 +525,14 @@ private struct HikingPlanEditor: View {
             : AnyLayout(HStackLayout(spacing: 10))
         return layout {
             if draft.pending == nil, let previous = Step(rawValue: step.rawValue - 1) {
-                Button("上一步") { step = previous; issues = [] }
+                Button(L10n.ui("上一步")) { step = previous; issues = [] }
                     .buttonStyle(.bordered)
                     .frame(minHeight: 44)
             }
             if quickCreate && draft.pending == nil {
-                Picker("可见范围", selection: $draft.fields.visibility) {
-                    Text("公开招募").tag(HikingPlanVisibility.publicPlan)
-                    Text("仅邀请").tag(HikingPlanVisibility.invite)
+                Picker(L10n.ui("可见范围"), selection: $draft.fields.visibility) {
+                    Text(L10n.ui("公开招募")).tag(HikingPlanVisibility.publicPlan)
+                    Text(L10n.ui("仅邀请")).tag(HikingPlanVisibility.invite)
                 }
                 .pickerStyle(.menu)
                 .fixedSize()
@@ -558,17 +558,17 @@ private struct HikingPlanEditor: View {
     }
 
     private var primaryTitle: String {
-        if draft.pending != nil { return "核对提交结果" }
-        if quickCreate { return api.accountID == nil ? "登录后继续" : "发布队伍" }
+        if draft.pending != nil { return L10n.ui("核对提交结果") }
+        if quickCreate { return api.accountID == nil ? L10n.ui("登录后继续") : L10n.ui("发布队伍") }
         switch step {
-        case .itinerary: return "预览计划"
+        case .itinerary: return L10n.ui("预览计划")
         case .preview:
-            if api.accountID == nil { return "登录后继续" }
-            if !isDraft { return "确认保存变更" }
+            if api.accountID == nil { return L10n.ui("登录后继续") }
+            if !isDraft { return L10n.ui("确认保存变更") }
             switch draft.fields.visibility {
-            case .privatePlan: return "保存私人计划"
-            case .publicPlan: return "确认发布招募"
-            case .invite: return "创建邀请计划"
+            case .privatePlan: return L10n.ui("保存私人计划")
+            case .publicPlan: return L10n.ui("确认发布招募")
+            case .invite: return L10n.ui("创建邀请计划")
             }
         }
     }
@@ -613,11 +613,11 @@ private struct HikingPlanEditor: View {
     private func finished(_ plan: HikingPlan) -> some View {
         let heading: String
         if plan.lifecycle == "draft" {
-            heading = "草稿已保存"
+            heading = L10n.ui("草稿已保存")
         } else if editing?.lifecycle == "scheduled" || editing?.lifecycle == "confirmed" {
-            heading = "计划变更已保存"
+            heading = L10n.ui("计划变更已保存")
         } else {
-            heading = plan.visibility == "private" ? "私人计划已保存" : "招募已发布"
+            heading = plan.visibility == "private" ? L10n.ui("私人计划已保存") : L10n.ui("招募已发布")
         }
         return ContentUnavailableView {
             Label(heading, systemImage: "checkmark.circle")
@@ -627,19 +627,19 @@ private struct HikingPlanEditor: View {
                 if plan.lifecycle != "draft", plan.visibility != "private" { Text(plan.statusLabel) }
                 if let saveProblem { Text(saveProblem) }
                 if let count = plan.affectedCount, count > 0, let deadline = plan.reconfirmDueAt {
-                    Text("\(count) 位成员需在 \(HikingPlanTimeZone.dateLabel(deadline, timeZone: plan.timeZone)) 前重新确认。")
+                    Text(L10n.ui("{1} 位成员需在 {2} 前重新确认。", "\(count)", "\(HikingPlanTimeZone.dateLabel(deadline, timeZone: plan.timeZone))"))
                 }
             }
         } actions: {
             NavigationLink {
                 HikingPlanDetailView(api: api, planID: plan.id, onStart: actions.start, onSignIn: actions.signIn)
-            } label: { Text("查看计划") }.buttonStyle(.borderedProminent)
+            } label: { Text(L10n.ui("查看计划")) }.buttonStyle(.borderedProminent)
             if plan.lifecycle != "draft", plan.visibility == "public",
                let url = URL(string: "hiking://plan/\(plan.id)") {
-                ShareLink(item: url) { Label("分享计划链接", systemImage: "square.and.arrow.up") }
+                ShareLink(item: url) { Label(L10n.ui("分享计划链接"), systemImage: "square.and.arrow.up") }
                     .buttonStyle(.bordered)
             }
-            Button("返回", action: { dismiss() }).buttonStyle(.bordered)
+            Button(L10n.ui("返回"), action: { dismiss() }).buttonStyle(.bordered)
         }
     }
 
@@ -673,8 +673,8 @@ private struct HikingPlanEditor: View {
 
     private func use(_ destination: HikingDestination) {
         if draft.fields.destinationID != destination.id {
-            if draft.fields.title.isEmpty || draft.fields.title == String((draft.fields.destinationName ?? "").prefix(56)) + "徒步计划" {
-                draft.fields.title = String(destination.name.prefix(56)) + "徒步计划"
+            if draft.fields.hasSuggestedTitle {
+                draft.fields.title = HikingPlanDraft.Fields.suggestedTitle(for: destination.name)
             }
             chosenRoute = nil
             draft.fields.meeting = HikingPlanMeeting()
@@ -700,7 +700,7 @@ private struct HikingPlanEditor: View {
                 }
                 if quickCreate && draft.fields.repairTeamSchedule() {
                     customSchedule = false
-                    status = "原时间已失效，已按新日期重新安排。"
+                    status = L10n.ui("原时间已失效，已按新日期重新安排。")
                 }
             }
         })
@@ -760,7 +760,7 @@ private struct HikingPlanEditor: View {
                         saved = local
                         try? guest.remove()
                     } else {
-                        status = "已打开此账号的草稿。游客草稿仍保存在本机，退出登录后可继续编辑。"
+                        status = L10n.ui("已打开此账号的草稿。游客草稿仍保存在本机，退出登录后可继续编辑。")
                     }
                 }
             }
@@ -771,7 +771,7 @@ private struct HikingPlanEditor: View {
                 restored = true
             }
         } catch {
-            saveProblem = "本机草稿读取失败。\(error.localizedDescription)"
+            saveProblem = L10n.ui("本机草稿读取失败。{1}", "\(error.localizedDescription)")
         }
         if draft.pending == nil {
             if draft.fields.startsAt == nil { draft.fields.setSchedule(day: initialDay) }
@@ -780,7 +780,7 @@ private struct HikingPlanEditor: View {
             customSchedule = editing != nil || restored
             if quickCreate && draft.fields.repairTeamSchedule() {
                 customSchedule = false
-                status = "草稿时间已失效，已重新安排，请核对出发日期。"
+                status = L10n.ui("草稿时间已失效，已重新安排，请核对出发日期。")
             }
         }
         loaded = true
@@ -802,7 +802,7 @@ private struct HikingPlanEditor: View {
             saveProblem = nil
             return true
         } catch {
-            saveProblem = "本机草稿保存失败。\(error.localizedDescription)"
+            saveProblem = L10n.ui("本机草稿保存失败。{1}", "\(error.localizedDescription)")
             return false
         }
     }
@@ -818,7 +818,7 @@ private struct HikingPlanEditor: View {
             conflict = false
             problem = nil
             step = .itinerary
-            status = "已读取最新安排并保留本机字段，请核对变更再提交。"
+            status = L10n.ui("已读取最新安排并保留本机字段，请核对变更再提交。")
             persist()
         } catch {
             problem = error.localizedDescription
@@ -832,10 +832,10 @@ private struct HikingPlanEditor: View {
             if isDraft {
                 let now = Date.now
                 if let meeting = draft.fields.meetAt, meeting <= now {
-                    issues.append("请选择未来的集合时间。")
+                    issues.append(L10n.ui("请选择未来的集合时间。"))
                 }
                 if draft.fields.visibility != .privatePlan, let cutoff = draft.fields.signupEndsAt, cutoff <= now {
-                    issues.append("报名截止须晚于当前时间。")
+                    issues.append(L10n.ui("报名截止须晚于当前时间。"))
                 }
             }
             guard issues.isEmpty else { return }
@@ -859,7 +859,7 @@ private struct HikingPlanEditor: View {
             }
             result = response
             do { try store.remove() }
-            catch { saveProblem = "计划已保存，本机草稿清理失败。下次打开可核对提交结果。" }
+            catch { saveProblem = L10n.ui("计划已保存，本机草稿清理失败。下次打开可核对提交结果。") }
             if response.lifecycle != "draft", (response.maxPeople ?? 1) > 1 { onPublished?(response) }
         } catch {
             if case DestinationAPIError.http(let code, let reason) = error,
@@ -906,8 +906,8 @@ private struct HikingPlanEditor: View {
 
         var errorDescription: String? {
             switch self {
-            case .persistence: "无法记录本次提交。请先恢复本机存储再重试。"
-            case .missingPlan: "计划草稿未完成，重新打开后再试。"
+            case .persistence: L10n.ui("无法记录本次提交。请先恢复本机存储再重试。")
+            case .missingPlan: L10n.ui("计划草稿未完成，重新打开后再试。")
             }
         }
     }
@@ -937,7 +937,7 @@ private struct HikingPlanTimeZonePicker: View {
                 .accessibilityAddTraits(id == selection ? .isSelected : [])
             }
         }
-        .searchable(text: $query, prompt: "搜索时区名称")
-        .navigationTitle("选择时区")
+        .searchable(text: $query, prompt: L10n.ui("搜索时区名称"))
+        .navigationTitle(L10n.ui("选择时区"))
     }
 }

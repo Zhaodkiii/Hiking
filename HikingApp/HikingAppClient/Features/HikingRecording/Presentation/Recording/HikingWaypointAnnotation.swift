@@ -51,7 +51,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
         view.clusteringIdentifier = clusterIdentifier
         view.accessibilityLabel = waypoint.title
         let details = UIButton(type: .detailDisclosure)
-        details.accessibilityLabel = "查看\(waypoint.title)详情"
+        details.accessibilityLabel = L10n.ui("查看{1}详情", "\(waypoint.title)")
         view.rightCalloutAccessoryView = details
         return view
     }
@@ -74,7 +74,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
         marker.markerTintColor = members.map { tint(for: $0.symbol) }
             .max { colors[$0, default: []].count < colors[$1, default: []].count }
         let isPhotoGroup = members[0].photoURL != nil
-        cluster.title = isPhotoGroup ? "\(members.count) 张沿途照片" : "\(members.count) 个沿途标记"
+        cluster.title = isPhotoGroup ? L10n.ui("{1} 张沿途照片", "\(members.count)") : L10n.ui("{1} 个沿途标记", "\(members.count)")
         if isPhotoGroup { marker.markerTintColor = .systemBlue }
         marker.accessibilityLabel = cluster.title
         marker.displayPriority = .required
@@ -160,7 +160,7 @@ nonisolated private final class NearbyWaypointPin: MKPointAnnotation {
         self.members = members
         super.init()
         coordinate = members[0].coordinate
-        title = members.count == 1 ? members[0].title : "附近 \(members.count) 个沿途标记"
+        title = members.count == 1 ? members[0].title : L10n.ui("附近 {1} 个沿途标记", "\(members.count)")
     }
 }
 

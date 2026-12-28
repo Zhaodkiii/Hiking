@@ -15,7 +15,7 @@ nonisolated final class HikingHomeItineraryTests: XCTestCase {
         let cards = HikingHomeItinerary.plans(in: summary, draft: nil, now: try XCTUnwrap(summary.serverTime), isCached: false)
 
         XCTAssertEqual(cards.map(\.id), ["变更", "取消", "集合", "报名", "草稿"])
-        XCTAssertEqual(cards.map(\.status), ["行程待重新确认", "行程已取消", "即将集合", "报名待审核", "计划草稿"])
+        XCTAssertEqual(cards.map(\.status), L10n.usesChinese ? ["行程待重新确认", "行程已取消", "即将集合", "报名待审核", "计划草稿"] : ["Reconfirm Trip", "Trip Canceled", "Meetup Soon", "Application Pending", "Trip Draft"])
         XCTAssertEqual(cards.map(\.action), [.detail, .detail, .briefing, .detail, .edit])
     }
 
@@ -29,7 +29,7 @@ nonisolated final class HikingHomeItineraryTests: XCTestCase {
         let now = try XCTUnwrap(summary.serverTime).addingTimeInterval(7_200)
         let cards = HikingHomeItinerary.plans(in: summary, draft: nil, now: now, isCached: true)
 
-        XCTAssertEqual(cards.map(\.status), ["我的行程", "成行状态待更新", "报名状态待更新"])
+        XCTAssertEqual(cards.map(\.status), L10n.usesChinese ? ["我的行程", "成行状态待更新", "报名状态待更新"] : ["My Trips", "Confirmation Pending", "Application Update Pending"])
         XCTAssertFalse(cards.contains(where: \.isUrgent))
     }
 

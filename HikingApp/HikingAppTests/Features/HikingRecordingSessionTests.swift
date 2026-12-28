@@ -487,7 +487,7 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 6, accuracy: 3), at: now))
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: -2, accuracy: 3), at: now))
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: 100.1), at: now)) { error in
-            XCTAssertTrue(error.localizedDescription.contains("100 米"))
+            XCTAssertTrue(error.localizedDescription.contains((L10n.usesChinese ? "100 米" : "100 m")))
         }
         XCTAssertThrowsError(try HikingWaypointFix.validated(fix(age: 0, accuracy: -1), at: now))
     }

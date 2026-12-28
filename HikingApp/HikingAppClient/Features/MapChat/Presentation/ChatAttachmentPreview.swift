@@ -39,23 +39,23 @@ struct ChatAttachmentPreview: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).offset(x: 12, y: -12)
-                .accessibilityLabel("移除图片").accessibilityIdentifier("chat.image.remove")
+                .accessibilityLabel(L10n.ui("移除图片")).accessibilityIdentifier("chat.image.remove")
             }
             VStack(alignment: .leading, spacing: 6) {
                 status.font(.subheadline.weight(.semibold))
                 switch stage {
                 case .failed(let reason):
                     Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                    Button("重试", action: retry)
+                    Button(L10n.ui("重试"), action: retry)
                         .buttonStyle(.bordered).buttonBorderShape(.capsule)
                         .accessibilityIdentifier("chat.image.retry")
                 case .uploading(let progress):
                     if let progress, progress < 1 {
                         ProgressView(value: max(0, progress)).accessibilityHidden(true)
                     }
-                    if !compact { Text("请核对接收方和图片").font(.caption).foregroundStyle(.secondary) }
+                    if !compact { Text(L10n.ui("请核对接收方和图片")).font(.caption).foregroundStyle(.secondary) }
                 case .uploaded, .preparing, .offline:
-                    if !compact { Text("请核对接收方和图片").font(.caption).foregroundStyle(.secondary) }
+                    if !compact { Text(L10n.ui("请核对接收方和图片")).font(.caption).foregroundStyle(.secondary) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,26 +68,26 @@ struct ChatAttachmentPreview: View {
     @ViewBuilder private var status: some View {
         switch stage {
         case .offline:
-            Label("等待网络", systemImage: "wifi.slash").foregroundStyle(.secondary)
+            Label(L10n.ui("等待网络"), systemImage: "wifi.slash").foregroundStyle(.secondary)
         case .preparing:
-            HStack { ProgressView().controlSize(.small); Text("正在准备") }
+            HStack { ProgressView().controlSize(.small); Text(L10n.ui("正在准备")) }
         case .uploading(let progress):
             HStack {
                 if let progress, progress < 1 {
-                    Label("上传中", systemImage: "icloud.and.arrow.up")
+                    Label(L10n.ui("上传中"), systemImage: "icloud.and.arrow.up")
                     Text("\(Int(max(0, progress) * 100))%")
                         .monospacedDigit()
                 } else {
                     ProgressView().controlSize(.small)
-                    Text("上传中")
+                    Text(L10n.ui("上传中"))
                 }
             }
             .accessibilityIdentifier("chat.image.uploading")
         case .uploaded:
-            Label("图片已就绪", systemImage: "checkmark.circle.fill")
+            Label(L10n.ui("图片已就绪"), systemImage: "checkmark.circle.fill")
                 .foregroundStyle(Color.outingGreen).accessibilityIdentifier("chat.image.ready")
         case .failed:
-            Label("上传失败", systemImage: "exclamationmark.circle").foregroundStyle(.red)
+            Label(L10n.ui("上传失败"), systemImage: "exclamationmark.circle").foregroundStyle(.red)
         }
     }
 }

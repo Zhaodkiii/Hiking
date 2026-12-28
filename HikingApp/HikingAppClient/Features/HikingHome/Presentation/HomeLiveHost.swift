@@ -37,9 +37,9 @@ struct HomeLiveHost: ViewModifier {
                 HikingChatConversation(roomID: target.id, outing: directTarget)
                     .toolbar(.visible, for: .navigationBar)
             }
-            .confirmationDialog("放弃未发送的图片并退出现场？", isPresented: $live.confirmingExit, titleVisibility: .visible) {
-                Button("放弃图片并退出", role: .destructive) { live.discardPhoto(); exit() }
-                Button("取消", role: .cancel) {}
+            .confirmationDialog(L10n.ui("放弃未发送的图片并退出现场？"), isPresented: $live.confirmingExit, titleVisibility: .visible) {
+                Button(L10n.ui("放弃图片并退出"), role: .destructive) { live.discardPhoto(); exit() }
+                Button(L10n.ui("取消"), role: .cancel) {}
             }
             .chatNotice($live.notice)
             .onChange(of: live.sharing.warning) { _, value in
@@ -74,12 +74,12 @@ struct HomeLiveHost: ViewModifier {
                     guard let room = page.items.first(where: {
                         $0.destinationId.caseInsensitiveCompare(place.id) == .orderedSame
                     }) else {
-                        connection = "现场聊天暂未开放 · 重试"
+                        connection = L10n.ui("现场聊天暂未开放 · 重试")
                         return
                     }
                     try await live.enter(room, runtime: runtime)
                 } catch {
-                    if !Task.isCancelled { connection = "现场连接失败 · 重试" }
+                    if !Task.isCancelled { connection = L10n.ui("现场连接失败 · 重试") }
                 }
             }
             .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? 0)-\(showPeople)-\(phase == .background)") {

@@ -105,6 +105,24 @@ final class RecordingDrawerGeometry {
     }
 }
 
+extension View {
+    // Keep both value-based and view-based navigation destinations mounted while recording.
+    func recordingTab<Page: View>(active: Bool, @ViewBuilder page: () -> Page) -> some View {
+        ZStack {
+            self
+                .opacity(active ? 0 : 1)
+                .allowsHitTesting(!active)
+                .accessibilityHidden(active)
+            if active {
+                page()
+                    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+    }
+}
+
 struct HikingRecordingView: View {
     @ObservedObject var session: HikingRecordingSession
     let onClose: () -> Void
@@ -150,11 +168,11 @@ struct HikingRecordingView: View {
     @Environment(\.hikingActivityCloudSync) private var photoCloud
     private var savedMessage: String {
         let album = savedMarkerID == session.unlocatedPhotoID?.uuidString
-        guard album || session.waypoints.last?.photoURL != nil else { return "已保存到活动地图" }
+        guard album || session.waypoints.last?.photoURL != nil else { return L10n.ui("已保存到活动地图") }
         if let photoCloud, photoCloud.isEnabled, photoCloud.waitingForPhotoNetwork {
-            return photoCloud.wifiOnly ? "照片已保存，等待 Wi-Fi" : "照片已保存，等待联网"
+            return photoCloud.wifiOnly ? L10n.ui("照片已保存，等待 Wi-Fi") : L10n.ui("照片已保存，等待联网")
         }
-        return album ? "已保存到活动相册" : "照片已保存"
+        return album ? L10n.ui("已保存到活动相册") : L10n.ui("照片已保存")
     }
     private var savedFeedback: some View {
         let url = savedMarkerID == session.unlocatedPhotoID?.uuidString
@@ -356,16 +374,16 @@ struct HikingRecordingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label("参考线路 · 第 \(reference.versionNo) 版", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    Label(L10n.ui("参考线路 · 第 {1} 版", "\(reference.versionNo)"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                         .font(.caption).foregroundStyle(.secondary)
                     Text(reference.title).font(.headline).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Button { session.selectReference(nil) } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
-                }.accessibilityLabel("取消参考线路")
+                }.accessibilityLabel(L10n.ui("取消参考线路"))
             }
-            pill("开始记录", color: lime, labelColor: ink, id: "recording.start", action: start)
+            pill(L10n.ui("开始记录"), color: lime, labelColor: ink, id: "recording.start", action: start)
         }.padding(.horizontal, 20)
     }
 
@@ -430,9 +448,9 @@ struct HikingRecordingView: View {
                 catch { testHikeFailure = error.localizedDescription }
             }
         }
-        .alert("测试行程导入失败", isPresented: Binding(get: { active && testHikeFailure != nil },
+        .alert(L10n.ui("测试行程导入失败"), isPresented: Binding(get: { active && testHikeFailure != nil },
                                              set: { if !$0 { testHikeFailure = nil } })) {
-            Button("知道了") { testHikeFailure = nil }
+            Button(L10n.ui("知道了")) { testHikeFailure = nil }
         } message: { Text(testHikeFailure ?? "") }
         #endif
         .sheet(item: sheetBinding(for: host), onDismiss: { sheetDismissed(from: host) }) { item in
@@ -440,20 +458,20 @@ struct HikingRecordingView: View {
                 .presentationCornerRadius(item.usesRecordingAppearance ? 26 : nil)
                 .preferredColorScheme(item.usesRecordingAppearance ? .light : nil)
         }
-        .confirmationDialog("放弃未发送图片并收起记录页面？",
+        .confirmationDialog(L10n.ui("放弃未发送图片并收起记录页面？"),
                             isPresented: active ? $confirmClosePhoto : .constant(false), titleVisibility: .visible) {
-            Button("放弃并收起", role: .destructive) {
+            Button(L10n.ui("放弃并收起"), role: .destructive) {
                 live.discardPhoto()
                 finishClose()
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
-        .confirmationDialog("放弃本次记录及其沿途标记和照片？",
+        .confirmationDialog(L10n.ui("放弃本次记录及其沿途标记和照片？"),
                             isPresented: active ? $confirmDiscard : .constant(false), titleVisibility: .visible) {
-            Button("放弃记录", role: .destructive) {
+            Button(L10n.ui("放弃记录"), role: .destructive) {
                 if session.discardUntrackedActivity() { detent = Self.middle }
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .background {
             FullScreenZoomPresenter(item: chatBinding(for: host), sourceView: { [source = live.chatZoomSource] _ in
@@ -538,7 +556,7 @@ struct HikingRecordingView: View {
                              showingOtherPage: $live.showingChat, recording: session)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("返回", systemImage: "chevron.backward") { live.showingChat = false }
+                        Button(L10n.ui("返回"), systemImage: "chevron.backward") { live.showingChat = false }
                     }
                 }
         }
@@ -583,8 +601,7 @@ struct HikingRecordingView: View {
         guard !closing else { return }
         closing = true
         live.closeMapInteraction()
-        // Dismiss the cover with its drawer still attached. Only wait for a
-        // sheet transition that was already in progress when close was tapped.
+        // Wait only for a drawer transition already in progress.
         if !drawerDismissing { onClose() }
     }
 
@@ -618,21 +635,21 @@ struct HikingRecordingView: View {
                 HStack(alignment: .bottom, spacing: 4) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         let seconds = session.seconds
-                        compactMetric(seconds < 600 ? "0" + duration(seconds) : duration(seconds), label: "耗时")
+                        compactMetric(seconds < 600 ? "0" + duration(seconds) : duration(seconds), label: L10n.ui("耗时"))
                     }
                     let meters = session.distanceMeters
                     compactMetric(meters < 1000 ? String(Int(meters.rounded())) : distance,
-                                  unit: meters < 1000 ? "米" : "公里", label: "里程")
-                    compactMetric(climb, unit: climb == "—" ? "" : "米", label: "爬升")
+                                  unit: meters < 1000 ? L10n.ui("米") : L10n.ui("公里"), label: L10n.ui("里程"))
+                    compactMetric(climb, unit: climb == "—" ? "" : L10n.ui("米"), label: L10n.ui("爬升"))
                 }
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("展开记录面板")
+            .accessibilityHint(L10n.ui("展开记录面板"))
             .accessibilityIdentifier("recording.drawer")
             if session.phase == .ready {
-                pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
+                pill(L10n.ui("开始"), color: lime, labelColor: ink, id: "recording.start", action: start)
                     .frame(width: 82)
             }
         }
@@ -656,7 +673,7 @@ struct HikingRecordingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(record.startedAt.formatted(date: .abbreviated, time: .omitted)) · \(record.activity)")
+                    Text("\(record.startedAt.formatted(date: .abbreviated, time: .omitted)) · \(L10n.ui(record.activity))")
                         .font(.headline).lineLimit(1)
                     Text("\(String(format: "%.2f", record.distanceMeters / 1000)) km   ↗ \(record.ascentText)   ↘ \(record.descentText)   ◷ \(duration(record.seconds))")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -667,11 +684,11 @@ struct HikingRecordingView: View {
                     detent = Self.middle
                 } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
-                }.accessibilityLabel("取消参考线路")
+                }.accessibilityLabel(L10n.ui("取消参考线路"))
             }
             HStack {
-                pill("本地线路详情", color: lime, labelColor: ink, id: "recording.referenceDetail") { live.present(.referenceDetail(record)) }
-                pill("开始", color: Color(white: 0.93), labelColor: ink, id: "recording.start", action: start)
+                pill(L10n.ui("本地线路详情"), color: lime, labelColor: ink, id: "recording.referenceDetail") { live.present(.referenceDetail(record)) }
+                pill(L10n.ui("开始"), color: Color(white: 0.93), labelColor: ink, id: "recording.start", action: start)
             }
         }.padding(.horizontal, 18)
     }
@@ -681,25 +698,25 @@ struct HikingRecordingView: View {
         return VStack(spacing: expanded ? 16 : 8) {
             if session.canResume {
                 if paused && (expanded || session.pauseReason != .user) {
-                    Text(session.pauseReason?.title ?? "徒步已暂停")
+                    Text(session.pauseReason?.title ?? L10n.ui("徒步已暂停"))
                         .font(.headline)
                         .multilineTextAlignment(.center)
                 }
                 if expanded {
                     clock.font(.title2.weight(.semibold))
                     HStack {
-                        stat(distance, "距离 · km", size: 44)
-                        stat(climb, "爬升 · m", size: 44)
+                        stat(distance, L10n.ui("距离 · km"), size: 44)
+                        stat(climb, L10n.ui("爬升 · m"), size: 44)
                     }
                 } else {
                     HStack(alignment: .bottom, spacing: 8) {
                         VStack(spacing: 4) {
                             clock.font(.title2.bold())
                                 .lineLimit(1).minimumScaleFactor(0.75)
-                            Text("耗时").font(.caption).foregroundStyle(.secondary)
+                            Text(L10n.ui("耗时")).font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
-                        stat(distance, "里程 · km", size: 26)
-                        stat(climb, "爬升 · m", size: 26)
+                        stat(distance, L10n.ui("里程 · km"), size: 26)
+                        stat(climb, L10n.ui("爬升 · m"), size: 26)
                     }
                 }
                 if (paused || expanded), !session.usingTestTrack,
@@ -712,7 +729,7 @@ struct HikingRecordingView: View {
                     if session.restoredOnLaunch, let checkpoint = session.recoveredCheckpoint {
                         Toggle(isOn: $endAtCheckpoint) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("按上次记录时间结束").font(.footnote)
+                                Text(L10n.ui("按上次记录时间结束")).font(.footnote)
                                 Text(checkpoint.formatted(date: .abbreviated, time: .shortened))
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
@@ -720,20 +737,20 @@ struct HikingRecordingView: View {
                         .frame(minHeight: 44)
                     }
                     if session.pauseReason == .storageError {
-                        Text("请检查本机剩余空间，再长按红色停止按钮重试。")
+                        Text(L10n.ui("请检查本机剩余空间，再长按红色停止按钮重试。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if expanded && session.restoredOnLaunch {
-                        Text("继续将开启新轨迹段，暂停期间不计入运动时间。")
+                        Text(L10n.ui("继续将开启新轨迹段，暂停期间不计入运动时间。"))
                             .font(.footnote).foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
-                        Button("查看轨迹") { updateDrawerDetent(Self.low) }
+                        Button(L10n.ui("查看轨迹")) { updateDrawerDetent(Self.low) }
                             .buttonStyle(.bordered)
                     }
                 }
                 if expanded || !paused || session.pauseReason == .user {
                     if paused && session.elevationProfile.samples.isEmpty {
-                        Text("暂无海拔数据").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.ui("暂无海拔数据")).font(.caption).foregroundStyle(.secondary)
                     } else {
                         HikingElevationChart(profile: session.elevationProfile, compact: !expanded)
                     }
@@ -745,7 +762,7 @@ struct HikingRecordingView: View {
                     Text(notice).font(.footnote).foregroundStyle(.orange)
                 }
                 if session.recordsDiagnostics && (expanded || !paused) {
-                    Button("停止并清除本次定位诊断") { session.clearDiagnostics() }
+                    Button(L10n.ui("停止并清除本次定位诊断")) { session.clearDiagnostics() }
                 }
                 if expanded {
                     let speed = session.speedMetersPerSecond
@@ -753,12 +770,12 @@ struct HikingRecordingView: View {
                     let sunset = session.location.flatMap { HikingDaylight.sunset(near: $0.coordinate, on: Date()) }
                     Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                         GridRow {
-                            metricTile(pace ?? "—", "配速 · /km")
-                            metricTile(speed.map { String(format: "%.1f", $0 * 3.6) } ?? "—", "速度 · km/h")
+                            metricTile(pace ?? "—", L10n.ui("配速 · /km"))
+                            metricTile(speed.map { String(format: "%.1f", $0 * 3.6) } ?? "—", L10n.ui("速度 · km/h"))
                         }
                         GridRow {
-                            metricTile(session.elevationProfile.samples.isEmpty ? "—" : "\(Int(session.descentMeters.rounded())) m", "累计下降")
-                            metricTile(sunset?.formatted(date: .omitted, time: .shortened) ?? "—", "预计日落")
+                            metricTile(session.elevationProfile.samples.isEmpty ? "—" : "\(Int(session.descentMeters.rounded())) m", L10n.ui("累计下降"))
+                            metricTile(sunset?.formatted(date: .omitted, time: .shortened) ?? "—", L10n.ui("预计日落"))
                         }
                     }
                 }
@@ -766,28 +783,28 @@ struct HikingRecordingView: View {
                 HStack {
                     VStack(spacing: 4) {
                         clock.font(.title2)
-                        Text("耗时").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.ui("耗时")).font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity)
-                    stat(distance, "距离 · km")
-                    stat(climb, "爬升 · m", size: 26)
+                    stat(distance, L10n.ui("距离 · km"))
+                    stat(climb, L10n.ui("爬升 · m"), size: 26)
                 }
                 VStack(spacing: 2) {
-                    row("figure.hiking", "活动类型", session.activity) { live.present(.activity) }
-                    row("map", "参考线路", session.publishedReference?.title ?? previewRecord?.activity ?? "选择") { live.present(.routes) }
+                    row("figure.hiking", L10n.ui("活动类型"), L10n.ui(session.activity)) { live.present(.activity) }
+                    row("map", L10n.ui("参考线路"), session.publishedReference?.title ?? previewRecord.map { L10n.ui($0.activity) } ?? L10n.ui("选择")) { live.present(.routes) }
                     if expanded {
-                        row("clock.arrow.circlepath", "本地徒步记录", "\(session.records.count)") { live.present(.history) }
-                        Toggle("记录时保持亮屏", isOn: $screenOn).padding(.vertical, 6)
-                        Toggle("本次定位诊断", isOn: $session.recordsDiagnostics)
+                        row("clock.arrow.circlepath", L10n.ui("本地徒步记录"), "\(session.records.count)") { live.present(.history) }
+                        Toggle(L10n.ui("记录时保持亮屏"), isOn: $screenOn).padding(.vertical, 6)
+                        Toggle(L10n.ui("本次定位诊断"), isOn: $session.recordsDiagnostics)
                         if session.recordsDiagnostics {
-                            Text("仅本机保留原始定位、过滤结果及可用的步数和相对高度，最长 24 小时、最多 20 MiB，可随时清除。")
+                            Text(L10n.ui("仅本机保留原始定位、过滤结果及可用的步数和相对高度，最长 24 小时、最多 20 MiB，可随时清除。"))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
-                        row("chevron.down", "收起记录页面", "", action: close)
+                        row("chevron.down", L10n.ui("收起记录页面"), "", action: close)
                     }
                 }
             }
             if session.needsLocationSettings, let url = URL(string: UIApplication.openSettingsURLString) {
-                Button("打开定位设置") { openURL(url) }
+                Button(L10n.ui("打开定位设置")) { openURL(url) }
             }
             if let message = session.locationMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -798,27 +815,27 @@ struct HikingRecordingView: View {
     private var routeControls: some View {
         VStack(spacing: 10) {
             HStack {
-                Label("海拔 · m", systemImage: "mountain.2")
-                Text(session.elevationProfile.samples.last.map { String(format: "%.0f", $0.altitude) } ?? "数据不足")
+                Label(L10n.ui("海拔 · m"), systemImage: "mountain.2")
+                Text(session.elevationProfile.samples.last.map { String(format: "%.0f", $0.altitude) } ?? L10n.ui("数据不足"))
                     .monospacedDigit().bold()
                 Spacer()
-                Text("近期坡度 · %")
-                Text(session.elevationProfile.recentGrade.map { String(format: "%+.1f", $0) } ?? "数据不足")
+                Text(L10n.ui("近期坡度 · %"))
+                Text(session.elevationProfile.recentGrade.map { String(format: "%+.1f", $0) } ?? L10n.ui("数据不足"))
                     .monospacedDigit().bold()
             }.font(.footnote)
             Divider()
             row("point.topleft.down.to.point.bottomright.curvepath",
-                session.mapReferenceID == nil ? "选择参考线路" : "管理跟线",
-                session.mapReferenceID == nil ? "选线路" : session.recordingRouteName) {
+                session.mapReferenceID == nil ? L10n.ui("选择参考线路") : L10n.ui("管理跟线"),
+                session.mapReferenceID == nil ? L10n.ui("选线路") : session.recordingRouteName) {
                     live.present(.routes)
                 }
                 .accessibilityIdentifier("recording.drawer.route")
             if session.mapReferenceID != nil {
                 HStack {
-                    Text(session.referenceReversed ? "反向跟线" : "按原方向跟线")
+                    Text(session.referenceReversed ? L10n.ui("反向跟线") : L10n.ui("按原方向跟线"))
                         .font(.footnote).foregroundStyle(.secondary)
                     Spacer()
-                    Button("查看全线") {
+                    Button(L10n.ui("查看全线")) {
                         updateDrawerDetent(Self.low)
                         overviewID += 1
                     }.buttonStyle(.bordered)
@@ -856,49 +873,49 @@ struct HikingRecordingView: View {
 
     @ViewBuilder private var footer: some View {
         if !session.canResume {
-            pill("开始", color: lime, labelColor: ink, id: "recording.start", action: start)
+            pill(L10n.ui("开始"), color: lime, labelColor: ink, id: "recording.start", action: start)
                 .padding(.horizontal, 18).padding(.vertical, 6)
         } else {
             HStack(spacing: 8) {
                 Menu {
                     if session.phase == .recording && !session.usingTestTrack {
-                        Button("选择同行计划", systemImage: "person.2") {
+                        Button(L10n.ui("选择同行计划"), systemImage: "person.2") {
                             live.present(.team(live.activeTeam ? .details : .join))
                         }
                     }
                     if !session.usingTestTrack {
-                        Button("拍摄沿途照片", systemImage: "camera") { presentWaypoint(.camera) }
-                        Button("标记地点与路况", systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
+                        Button(L10n.ui("拍摄沿途照片"), systemImage: "camera") { presentWaypoint(.camera) }
+                        Button(L10n.ui("标记地点与路况"), systemImage: "mappin.and.ellipse") { presentWaypoint(.conditions) }
                     }
                     if !session.waypoints.isEmpty {
-                        Button("沿途标记（\(session.waypoints.count)）", systemImage: "list.bullet") { live.present(.allWaypoints) }
+                        Button(L10n.ui("沿途标记（{1}）", "\(session.waypoints.count)"), systemImage: "list.bullet") { live.present(.allWaypoints) }
                     }
-                    Button("更改活动类型", systemImage: "figure.hiking") { live.present(.activity) }
-                    Button(session.mapReferenceID == nil ? "选择参考线路" : "管理跟线", systemImage: "map") { live.present(.routes) }
-                    Button("GPS 详情", systemImage: "location") { live.present(.gps) }
-                    Button("本地徒步记录", systemImage: "clock.arrow.circlepath") { live.present(.history) }
-                    Toggle("记录时保持亮屏", isOn: $screenOn)
-                    Button("收起记录页面", systemImage: "chevron.down", action: close)
+                    Button(L10n.ui("更改活动类型"), systemImage: "figure.hiking") { live.present(.activity) }
+                    Button(session.mapReferenceID == nil ? L10n.ui("选择参考线路") : L10n.ui("管理跟线"), systemImage: "map") { live.present(.routes) }
+                    Button(L10n.ui("GPS 详情"), systemImage: "location") { live.present(.gps) }
+                    Button(L10n.ui("本地徒步记录"), systemImage: "clock.arrow.circlepath") { live.present(.history) }
+                    Toggle(L10n.ui("记录时保持亮屏"), isOn: $screenOn)
+                    Button(L10n.ui("收起记录页面"), systemImage: "chevron.down", action: close)
                     if session.canDiscardUntrackedActivity {
-                        Button("放弃本次记录", systemImage: "trash", role: .destructive) { confirmDiscard = true }
+                        Button(L10n.ui("放弃本次记录"), systemImage: "trash", role: .destructive) { confirmDiscard = true }
                     }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                         .background(Color(white: 0.91), in: Circle())
-                }.accessibilityLabel("更多操作")
+                }.accessibilityLabel(L10n.ui("更多操作"))
                 HStack(spacing: 32) {
                     if session.phase == .paused {
                         Button(action: session.resume) {
                             RecordingCircle(symbol: "play.fill", color: Color(red: 0, green: 0.58, blue: 0.20))
                         }
-                        .accessibilityLabel("继续记录")
+                        .accessibilityLabel(L10n.ui("继续记录"))
                         .accessibilityIdentifier("recording.resume")
                         finishButton()
                     } else {
                         Button(action: session.pause) {
                             RecordingCircle(symbol: "pause.fill", color: .orange)
                         }
-                        .accessibilityLabel("暂停记录")
+                        .accessibilityLabel(L10n.ui("暂停记录"))
                         .accessibilityIdentifier("recording.pause")
                     }
                 }
@@ -941,20 +958,20 @@ struct HikingRecordingView: View {
                     start: first.id, highlighted: $highlightedWaypointID)
             }
         case .allWaypoints:
-            HikingWaypointClusterList(waypoints: session.waypoints, title: "沿途标记").presentationDetents([.medium, .large])
+            HikingWaypointClusterList(waypoints: session.waypoints, title: L10n.ui("沿途标记")).presentationDetents([.medium, .large])
         case .activity:
             TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
         case .gps:
             VStack(spacing: 18) {
                 Image(systemName: "location.circle").font(.largeTitle)
-                Text("GPS 详情").font(.title2.bold())
+                Text(L10n.ui("GPS 详情")).font(.title2.bold())
                 if let location = session.location {
                     Text(String(format: "%.5f°, %.5f°", location.coordinate.latitude, location.coordinate.longitude))
                         .font(.body.monospacedDigit())
-                    Text("定位于 " + location.timestamp.formatted(date: .abbreviated, time: .standard)).font(.footnote)
-                    Text("水平精度 ±\(Int(location.horizontalAccuracy.rounded())) 米").font(.subheadline)
-                } else { Text(session.locationMessage ?? "尚未收到有效的定位点。").font(.subheadline) }
-                pill("返回地图", id: "recording.gps.close", action: live.dismissSheet)
+                    Text(L10n.ui("定位于 ") + location.timestamp.formatted(date: .abbreviated, time: .standard)).font(.footnote)
+                    Text(L10n.ui("水平精度 ±{1} 米", "\(Int(location.horizontalAccuracy.rounded()))")).font(.subheadline)
+                } else { Text(session.locationMessage ?? L10n.ui("尚未收到有效的定位点。")).font(.subheadline) }
+                pill(L10n.ui("返回地图"), id: "recording.gps.close", action: live.dismissSheet)
             }.padding(24).presentationDetents([.height(280), .large])
         case .conditions:
             HikingWaypointComposer(session: session, mode: .conditions) { fix in
@@ -968,12 +985,12 @@ struct HikingRecordingView: View {
                     drawerDetentAfterSheet = Self.middle
                     live.dismissSheet()
                 })
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成", action: live.dismissSheet) } }
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.ui("完成"), action: live.dismissSheet) } }
             }.presentationDetents([.large])
         case .history:
             NavigationStack {
                 HikingHistoryView(session: session, onOpenRecording: live.dismissSheet)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成", action: live.dismissSheet) } }
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.ui("完成"), action: live.dismissSheet) } }
             }.presentationDetents([.large])
         case .routes:
             RecordingRoutePicker(session: session, api: destinationAPI, onClose: live.dismissSheet, onOverview: {
@@ -1013,7 +1030,7 @@ struct HikingRecordingView: View {
                     try HikingQuickPublication.publish(record: record, session: session, cloud: cloud, api: api,
                                                        destination: place, automatic: true)
                 } catch {
-                    finishIssue = "已保存，未能自动公开。\(error.localizedDescription)"
+                    finishIssue = L10n.ui("已保存，未能自动公开。{1}", "\(error.localizedDescription)")
                 }
             }
             live.present(.completion(record))
@@ -1047,17 +1064,17 @@ private struct TrailActivityPicker: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack {
-                Text("选择活动类型").font(.title2.bold())
+                Text(L10n.ui("选择活动类型")).font(.title2.bold())
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").frame(width: 40, height: 40).background(.quaternary, in: Circle())
-                }.accessibilityLabel("关闭")
+                }.accessibilityLabel(L10n.ui("关闭"))
             }
             ForEach(["徒步", "步行"], id: \.self) { kind in
                 Button { draft = kind } label: {
                     HStack {
                         Image(systemName: kind == "徒步" ? "figure.hiking" : "figure.walk").frame(width: 32)
-                        Text(kind)
+                        Text(L10n.ui(kind))
                         Spacer()
                         Image(systemName: draft == kind ? "checkmark.circle.fill" : "circle")
                     }.frame(height: 48).contentShape(Rectangle())
@@ -1068,7 +1085,7 @@ private struct TrailActivityPicker: View {
                 selection = draft
                 dismiss()
             } label: {
-                Text("保存").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
+                Text(L10n.ui("保存")).font(.headline).frame(maxWidth: .infinity).frame(height: 48)
                     .background(draft == selection ? Color(white: 0.94) : Color(red: 0.57, green: 1, blue: 0.43), in: Capsule())
             }.disabled(draft == selection)
         }.buttonStyle(.plain).padding(24).preferredColorScheme(.light)
@@ -1114,13 +1131,13 @@ private struct RecordingFinishControl: View {
             }
             .gesture(hold)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("结束并保存记录")
+            .accessibilityLabel(L10n.ui("结束并保存记录"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { confirming = true }
             .accessibilityIdentifier("recording.finish")
             .overlay(alignment: .top) {
                 if hint {
-                    Text("长按结束记录").font(.caption.bold()).fixedSize()
+                    Text(L10n.ui("长按结束记录")).font(.caption.bold()).fixedSize()
                         .padding(8).background(.regularMaterial, in: Capsule())
                         .offset(y: -36).allowsHitTesting(false)
                 }
@@ -1145,10 +1162,10 @@ private struct RecordingFinishControl: View {
             .onChange(of: scene) {
                 if scene != .active { cancelled = touching; holding = false; hint = false }
             }
-            .alert("结束本次记录？", isPresented: $confirming) {
-                Button("保持暂停", role: .cancel) {}
-                Button("结束并保存", action: finish)
-            } message: { Text("保存后将无法继续本次记录。") }
+            .alert(L10n.ui("结束本次记录？"), isPresented: $confirming) {
+                Button(L10n.ui("保持暂停"), role: .cancel) {}
+                Button(L10n.ui("结束并保存"), action: finish)
+            } message: { Text(L10n.ui("保存后将无法继续本次记录。")) }
     }
 
     private var hold: some Gesture {

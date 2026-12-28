@@ -7,9 +7,9 @@ nonisolated struct HikingActivitySyncAPIError: LocalizedError {
 
     var errorDescription: String? {
         switch businessCode {
-        case "REVISION_CONFLICT": "这次活动已在另一台设备更新。本机改动已保留。"
-        case "FILE_NOT_READY": "活动文件尚未上传完成，请稍后重试。"
-        default: status == 401 ? "请登录原账号继续同步。" : "暂时无法同步徒步活动，本机记录已保留。"
+        case "REVISION_CONFLICT": L10n.ui("这次活动已在另一台设备更新。本机改动已保留。")
+        case "FILE_NOT_READY": L10n.ui("活动文件尚未上传完成，请稍后重试。")
+        default: status == 401 ? L10n.ui("请登录原账号继续同步。") : L10n.ui("暂时无法同步徒步活动，本机记录已保留。")
         }
     }
 }

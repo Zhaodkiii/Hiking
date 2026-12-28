@@ -271,7 +271,7 @@ final class LiveHikeInspector {
         if avatarID == nil, let last {
             let end = LiveHikePin()
             end.coordinate = last
-            end.title = "最新位置"
+            end.title = L10n.ui("最新位置")
             pins.append(end)
         }
         map.addAnnotations(pins)

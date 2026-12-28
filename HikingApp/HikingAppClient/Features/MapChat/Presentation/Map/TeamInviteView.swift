@@ -48,49 +48,49 @@ struct TeamInviteView: View {
                                 Text(code).font(.largeTitle.monospacedDigit().bold()).tracking(4)
                                     .textSelection(.enabled).accessibilityLabel(code.map(String.init).joined(separator: " "))
                                     .accessibilityIdentifier("team.invite.code")
-                                Text("队长同意后加入 · \(expires.formatted(date: .omitted, time: .shortened)) 前有效")
+                                Text(L10n.ui("队长同意后加入 · {1} 前有效", "\(expires.formatted(date: .omitted, time: .shortened))"))
                                     .font(.subheadline).foregroundStyle(.secondary)
-                                ShareLink(item: "邀请你加入「\(value.title)」\n\(TeamInviteLink.string(code))\n队伍码 \(code) · \(expires.formatted(date: .abbreviated, time: .shortened)) 前有效") {
-                                    Label("分享邀请", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                                ShareLink(item: L10n.ui("邀请你加入「{1}」\n{2}\n队伍码 {3} · {4} 前有效", "\(value.title)", "\(TeamInviteLink.string(code))", "\(code)", "\(expires.formatted(date: .abbreviated, time: .shortened))")) {
+                                    Label(L10n.ui("分享邀请"), systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                                 HStack(spacing: 30) {
-                                    Button("换一个码") { replacing = true }
-                                    Button("撤销邀请", role: .destructive) { revoking = true }
+                                    Button(L10n.ui("换一个码")) { replacing = true }
+                                    Button(L10n.ui("撤销邀请"), role: .destructive) { revoking = true }
                                 }.frame(minHeight: 44)
                             }
                         } else {
-                            Text(value.code == nil ? "当前没有生效的队伍码" : "队伍码已过期").foregroundStyle(.secondary)
-                            Button("获取队伍码") { act("refresh_code") }.buttonStyle(.borderedProminent)
+                            Text(value.code == nil ? L10n.ui("当前没有生效的队伍码") : L10n.ui("队伍码已过期")).foregroundStyle(.secondary)
+                            Button(L10n.ui("获取队伍码")) { act("refresh_code") }.buttonStyle(.borderedProminent)
                         }
                     }
                     if !value.requests.isEmpty {
                         Divider()
-                        Text("申请加入 · \(value.requests.count)").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L10n.ui("申请加入 · {1}", "\(value.requests.count)")).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                         ForEach(value.requests) { request in
                             HStack {
                                 Text(request.name)
                                 Spacer()
-                                Button("拒绝") { act("reject", id: request.id) }.buttonStyle(.bordered)
-                                Button("同意") { act("approve", id: request.id) }.buttonStyle(.borderedProminent)
+                                Button(L10n.ui("拒绝")) { act("reject", id: request.id) }.buttonStyle(.bordered)
+                                Button(L10n.ui("同意")) { act("approve", id: request.id) }.buttonStyle(.borderedProminent)
                                     .accessibilityIdentifier("team.approve.\(request.id)")
                             }
                         }
                     }
                 } else {
-                    Text("仅队长可发出邀请。").foregroundStyle(.secondary)
+                    Text(L10n.ui("仅队长可发出邀请。")).foregroundStyle(.secondary)
                 }
             }.padding(24)
         }
         .disabled(busy)
-        .navigationTitle("邀请队友")
+        .navigationTitle(L10n.ui("邀请队友"))
         .overlay { if busy { ProgressView() } }
-        .alert("更换后旧码将失效", isPresented: $replacing) {
-            Button("更换") { act("refresh_code") }
-            Button("取消", role: .cancel) {}
+        .alert(L10n.ui("更换后旧码将失效"), isPresented: $replacing) {
+            Button(L10n.ui("更换")) { act("refresh_code") }
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
-        .alert("撤销后此码将失效", isPresented: $revoking) {
-            Button("撤销邀请", role: .destructive) { act("revoke_code") }
-            Button("取消", role: .cancel) {}
+        .alert(L10n.ui("撤销后此码将失效"), isPresented: $revoking) {
+            Button(L10n.ui("撤销邀请"), role: .destructive) { act("revoke_code") }
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .teamProblem($problem)
     }

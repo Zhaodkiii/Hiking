@@ -42,7 +42,7 @@ struct HikingDestinationDetailBookmark: View {
     var body: some View {
         let saved = bookmarks.entries.contains { $0.id == destination.id }
         Button { bookmarks.toggle(.init(id: destination.id, name: destination.name)) } label: {
-            Label(saved ? "取消本机收藏" : "收藏到本机", systemImage: saved ? "heart.fill" : "heart")
+            Label(saved ? L10n.ui("取消本机收藏") : L10n.ui("收藏到本机"), systemImage: saved ? "heart.fill" : "heart")
         }
         .sensoryFeedback(.selection, trigger: saved)
     }
@@ -64,16 +64,16 @@ struct HikingDestinationDetailSavedList: View {
             ForEach(bookmarks.entries) { record in
                 SavedDestinationRow(api: api, record: record, selectRoute: selectRoute)
                     .swipeActions {
-                        Button("取消收藏", role: .destructive) { bookmarks.toggle(record) }
+                        Button(L10n.ui("取消收藏"), role: .destructive) { bookmarks.toggle(record) }
                     }
             }
         }
         .listStyle(.plain)
-        .navigationTitle("本机收藏的地点")
+        .navigationTitle(L10n.ui("本机收藏的地点"))
         .overlay {
             if bookmarks.entries.isEmpty {
-                ContentUnavailableView("暂无收藏地点", systemImage: "bookmark",
-                                       description: Text("在地点详情页轻点收藏按钮，即可保存到本机。"))
+                ContentUnavailableView(L10n.ui("暂无收藏地点"), systemImage: "bookmark",
+                                       description: Text(L10n.ui("在地点详情页轻点收藏按钮，即可保存到本机。")))
             }
         }
     }
@@ -100,7 +100,7 @@ private struct SavedDestinationRow: View {
                     Text(record.name)
                     Spacer()
                     if failed {
-                        Button("加载失败，重试") { attempt += 1 }.font(.footnote)
+                        Button(L10n.ui("加载失败，重试")) { attempt += 1 }.font(.footnote)
                     } else {
                         ProgressView()
                     }

@@ -35,7 +35,7 @@ nonisolated final class ChatPresentationTests: XCTestCase {
         destination.capabilities.append("muted")
         XCTAssertFalse(destination.chatAllowsSend)
         XCTAssertFalse(destination.chatAllowsReaction)
-        XCTAssertTrue(destination.chatRestriction.contains("禁言"))
+        XCTAssertTrue(destination.chatRestriction.contains((L10n.usesChinese ? "禁言" : "muted")))
     }
 
     @MainActor func testTeamPinNeedsCurrentRouteAndWriteAccess() {
@@ -65,15 +65,15 @@ nonisolated final class ChatPresentationTests: XCTestCase {
     @MainActor func testUnknownIdentityAndNewMessageKindsHaveSafeFallbacks() {
         var message = ChatMessage(id: "m", roomId: "r", version: 1, publishSeq: "1", mine: false,
                                   kind: "future", schemaVersion: 3, submittedAt: "", publishedAt: "", expiresAt: "")
-        XCTAssertEqual(message.shortText, "此消息暂不可显示")
-        XCTAssertEqual(message.statusLabel, "位置未知")
+        XCTAssertEqual(message.shortText, (L10n.usesChinese ? "此消息暂不可显示" : "Message unavailable"))
+        XCTAssertEqual(message.statusLabel, (L10n.usesChinese ? "位置未知" : "Unknown Location"))
         message.identity = "onsite"
-        XCTAssertEqual(message.statusLabel, "现场")
+        XCTAssertEqual(message.statusLabel, (L10n.usesChinese ? "现场" : "On Site"))
         message.identity = "offsite"
-        XCTAssertEqual(message.statusLabel, "场外")
+        XCTAssertEqual(message.statusLabel, (L10n.usesChinese ? "场外" : "Off Site"))
         message.kind = "image"
-        XCTAssertEqual(message.shortText, "[图片]")
+        XCTAssertEqual(message.shortText, (L10n.usesChinese ? "[图片]" : "[Photo]"))
         message.kind = "revoked"
-        XCTAssertEqual(message.shortText, "消息已撤回")
+        XCTAssertEqual(message.shortText, (L10n.usesChinese ? "消息已撤回" : "Message unsent"))
     }
 }

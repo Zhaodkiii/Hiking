@@ -6,12 +6,12 @@ nonisolated enum HikingImportError: LocalizedError {
     case kml, archive, empty, limit, health, full
     var errorDescription: String? {
         switch self {
-        case .kml: "KML 格式或坐标无效。"
-        case .archive: "KMZ 损坏、加密或没有可读取的 KML。"
-        case .empty: "没有包含至少两个有效坐标的线路。"
-        case .limit: "一次最多选 20 条线路，共 50 万个点。请分批导入。"
-        case .health: "设备不支持健康数据或无法读取训练路线。请检查健康权限。"
-        case .full: "轨迹点数超过 50 万，请拆分文件。"
+        case .kml: L10n.ui("KML 格式或坐标无效。")
+        case .archive: L10n.ui("KMZ 损坏、加密或没有可读取的 KML。")
+        case .empty: L10n.ui("没有包含至少两个有效坐标的线路。")
+        case .limit: L10n.ui("一次最多选 20 条线路，共 50 万个点。请分批导入。")
+        case .health: L10n.ui("设备不支持健康数据或无法读取训练路线。请检查健康权限。")
+        case .full: L10n.ui("轨迹点数超过 50 万，请拆分文件。")
         }
     }
 }

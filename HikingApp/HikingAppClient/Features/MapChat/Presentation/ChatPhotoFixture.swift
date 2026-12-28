@@ -68,8 +68,11 @@ struct ChatPhotoTestScreen: View {
                     NavigationStack {
                         HikingGuestLiveMap(destination: nil, routes: [], selectRoute: nil)
                     }
-                    .recordingCover(isPresented: $showsRecording, onDismiss: recording.liveInteraction.resetSheetPresentation) {
-                        HikingRecordingView(session: recording, onClose: { showsRecording = false })
+                    .recordingTab(active: showsRecording) {
+                        HikingRecordingView(session: recording) {
+                            showsRecording = false
+                            recording.liveInteraction.resetSheetPresentation()
+                        }
                     }
                     .environment(\.placeOpenRecording, { showsRecording = true })
                     .environmentObject(recording)
@@ -84,12 +87,12 @@ struct ChatPhotoTestScreen: View {
                 ChatTimelineView(room: room, firstUnread: nil, focus: nil, session: session, visible: true,
                                  jump: 0, canMarkRead: false, inspect: { _ in }, reply: { _ in },
                                  report: { _ in }, context: { _ in }) {
-                    Text("滚动测试").frame(height: 48)
+                    Text(L10n.ui("滚动测试")).frame(height: 48)
                 }
                 .environment(runtime)
                 .environment(pair)
             } else if failure {
-                Text("无法准备测试图片")
+                Text(L10n.ui("无法准备测试图片"))
             } else {
                 ProgressView()
             }

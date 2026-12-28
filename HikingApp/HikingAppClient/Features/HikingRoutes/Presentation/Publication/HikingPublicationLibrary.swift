@@ -3,7 +3,7 @@ import SwiftUI
 struct HikingPublicationLibrary: View {
     let api: DestinationAPI
     var session:HikingRecordingSession?
-    var title = "待处理"
+    var title = L10n.ui("待处理")
     @Environment(\.hikingActivityCloudSync) private var cloud
     @ObservedObject private var queue = HikingPublicationCoordinator.shared
     @State private var selectedIntent: HikingPublicationIntent?
@@ -23,14 +23,14 @@ struct HikingPublicationLibrary: View {
         List {
             if let notice { Text(notice) }
             if let transaction {
-                Section("待确认") {
-                    Text("上次提交仍在等待服务端回执。")
-                    Button("重新确认发布结果") { Task { await submit(transaction) } }.disabled(sending)
+                Section(L10n.ui("待确认")) {
+                    Text(L10n.ui("上次提交仍在等待服务端回执。"))
+                    Button(L10n.ui("重新确认发布结果")) { Task { await submit(transaction) } }.disabled(sending)
                 }
             }
             let jobs = activeJobs
             if !jobs.isEmpty {
-                Section("发布进度") {
+                Section(L10n.ui("发布进度")) {
                     ForEach(jobs) { item in
                         Button { selectedIntent = item } label: {
                             VStack(alignment: .leading, spacing: 4) {
@@ -41,8 +41,8 @@ struct HikingPublicationLibrary: View {
                     }
                 }
             }
-            Section("未发布的预览") {
-                if loaded && previews.isEmpty { Text("没有待确认的预览。").foregroundStyle(.secondary) }
+            Section(L10n.ui("未发布的预览")) {
+                if loaded && previews.isEmpty { Text(L10n.ui("没有待确认的预览。")).foregroundStyle(.secondary) }
                 ForEach(previews) { item in
                     Button { Task { await review(item.id) } } label: {
                         VStack(alignment: .leading, spacing: 3) {
@@ -163,7 +163,7 @@ struct HikingPublicationLibrary: View {
                 try candidate.write(candidate.libraryID == nil ? .init() : local)
                 break
             }
-            notice="线路已公开"
+            notice=L10n.ui("线路已公开")
             try files.write(HikingRoutePublicationDraft())
             transaction = nil
             activePreview = nil
@@ -177,7 +177,7 @@ struct HikingPublicationLibrary: View {
                 reviewing = false
                 await refresh()
             }
-            self.error = "无法确认发布，请稍后重试。"
+            self.error = L10n.ui("无法确认发布，请稍后重试。")
         }
     }
 

@@ -67,7 +67,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         } catch { return false }
     }
     var lastActivity: String? {
-        records.first.map { "\($0.activity) · \($0.seconds / 60) 分 \($0.seconds % 60) 秒" }
+        records.first.map { L10n.ui("{1} · {2} 分 {3} 秒", "\($0.activity)", "\($0.seconds / 60)", "\($0.seconds % 60)") }
     }
     var seconds: Int { Int(elapsed) }
     var speedMetersPerSecond: Double? {
@@ -103,7 +103,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         let profile = try imported.elevationProfile(for: record.id)
         finishPendingWrite()
         guard debugTargetID == target, canShowActiveActivity, failedBatch == nil, let store else {
-            throw TrackStoreError(message: "当前记录已改变，请重新选择文件。")
+            throw TrackStoreError(message: L10n.ui("当前记录已改变，请重新选择文件。"))
         }
         // Only retire this exact open draft once the isolated replacement is fully readable.
         if let current = header {
@@ -279,11 +279,11 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func request(_ action: Request) {
-        guard store != nil || action == .map else { locationMessage = "本地轨迹库无法打开，请检查可用空间并重新打开应用。"; return }
+        guard store != nil || action == .map else { locationMessage = L10n.ui("本地轨迹库无法打开，请检查可用空间并重新打开应用。"); return }
         pending = action
         switch manager.authorizationStatus {
         case .notDetermined:
-            locationMessage = "请允许定位，以显示位置和记录轨迹。"
+            locationMessage = L10n.ui("请允许定位，以显示位置和记录轨迹。")
             manager.requestWhenInUseAuthorization()
         case .authorizedAlways, .authorizedWhenInUse: activateRequest()
         default: permissionDenied()
@@ -307,14 +307,14 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         if phase == .recording { pause(reason: .permissionDenied) }
         location = nil
         updateLocationMonitoring()
-        locationMessage = "定位权限不可用。请在系统设置中为 Hiking 开启使用期间定位。"
+        locationMessage = L10n.ui("定位权限不可用。请在系统设置中为 Hiking 开启使用期间定位。")
     }
 
     private func activateRequest() {
         guard let action = pending else { return }
         pending = nil
         locationMessage = manager.accuracyAuthorization == .reducedAccuracy
-            ? "当前只允许大致位置。请在系统设置中开启精确位置以记录步道。" : "等待定位信号…"
+            ? L10n.ui("当前只允许大致位置。请在系统设置中开启精确位置以记录步道。") : L10n.ui("等待定位信号…")
         if action == .map {
             if mapVisible { updateLocationMonitoring() }
             else { manager.requestLocation() }
@@ -504,7 +504,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             publishedReference = nil
         }
         referenceSegments = []
-        locationMessage = phase == .recording ? "参考内容已不可用，正在继续记录。" : "参考内容已不可用。"
+        locationMessage = phase == .recording ? L10n.ui("参考内容已不可用，正在继续记录。") : L10n.ui("参考内容已不可用。")
     }
 
     func selectReference(_ record: HikingSavedRecord?) {
@@ -514,13 +514,13 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func applySavedReference(_ record: HikingSavedRecord?, reversed: Bool = false) throws {
         finishPendingWrite()
-        guard let store, canShowActiveActivity else { throw TrackStoreError(message: "当前活动不可用。") }
+        guard let store, canShowActiveActivity else { throw TrackStoreError(message: L10n.ui("当前活动不可用。")) }
         if let record, try store.records(matching: record.id).isEmpty {
-            throw TrackStoreError(message: "记录已删除或当前账号无权使用。")
+            throw TrackStoreError(message: L10n.ui("记录已删除或当前账号无权使用。"))
         }
         let path = try record.map { try store.segments(for: $0.id) } ?? []
         guard record == nil || HikingReferencePath.isUsable(path) else {
-            throw TrackStoreError(message: "这次活动没有可连成路线的轨迹段。")
+            throw TrackStoreError(message: L10n.ui("这次活动没有可连成路线的轨迹段。"))
         }
         let markers = try record.map { try store.waypoints(for: $0.id) } ?? []
         try saveReference(recordID: record?.id, published: nil, reversed: record != nil && reversed)
@@ -529,7 +529,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func saveReference(recordID: String?, published: HikingPublishedReference?, reversed: Bool) throws {
-        guard let store, canShowActiveActivity else { throw TrackStoreError(message: "当前活动不可用。") }
+        guard let store, canShowActiveActivity else { throw TrackStoreError(message: L10n.ui("当前活动不可用。")) }
         if var h = header {
             h.referenceID = recordID
             h.publishedReference = published
@@ -546,7 +546,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func reverseReference() throws {
         finishPendingWrite()
-        guard mapReferenceID != nil else { throw TrackStoreError(message: "请先选择线路。") }
+        guard mapReferenceID != nil else { throw TrackStoreError(message: L10n.ui("请先选择线路。")) }
         try saveReference(recordID: referenceRecordID, published: publishedReference, reversed: !referenceReversed)
         changingDirection = true
         defer { changingDirection = false }
@@ -575,7 +575,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         if blockedReference(reference) != nil {
             throw HikingOfflineRouteError.unavailable
         }
-        guard reference.geometry.hasValidReferenceGeometry else { throw TrackStoreError(message: "无法设置这条参考线路。") }
+        guard reference.geometry.hasValidReferenceGeometry else { throw TrackStoreError(message: L10n.ui("无法设置这条参考线路。")) }
         try saveReference(recordID: nil, published: reference, reversed: reversed)
         referenceMarkers = reference.markers ?? []
         referenceSegments = HikingReferencePath.oriented(reference.geometry.lines, reversed: reversed)
@@ -583,7 +583,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     var recordingRouteName: String {
         if let publishedReference { return publishedReference.title }
-        guard let record = records.first(where: { $0.id == referenceRecordID }) else { return "参考线路" }
+        guard let record = records.first(where: { $0.id == referenceRecordID }) else { return L10n.ui("参考线路") }
         return record.activity + " · " + record.startedAt.formatted(.dateTime.month().day())
     }
 
@@ -638,7 +638,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
 
     func continueFromGPX(_ imported: HikingTrackHeader) throws {
         guard phase == .ready, let store, let open = try store.unfinished(), open.id == imported.id else {
-            throw TrackStoreError(message: "请先结束当前活动。")
+            throw TrackStoreError(message: L10n.ui("请先结束当前活动。"))
         }
         let path = try store.segments(for: open.id)
         let profile = try store.elevationProfile(for: open.id)
@@ -653,7 +653,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         waypoints = markers
         updateMetrics(open)
         phase = .paused
-        locationMessage = "已保留导入的线路，继续记录将开启新轨迹段。"
+        locationMessage = L10n.ui("已保留导入的线路，继续记录将开启新轨迹段。")
     }
 
     func prepareForPlan(_ plan: HikingPlanRecordingContext, route: HikingPublishedRoute?) -> Bool {
@@ -856,7 +856,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
             if phase == .recording { liveInteraction.team.updateLocation(latest) }
             referenceProgress = referencePath.progress(at: latest)
             scheduleReferenceExpiry()
-            locationMessage = latest.horizontalAccuracy > 50 ? "定位精度较低，暂不写入轨迹。" : nil
+            locationMessage = latest.horizontalAccuracy > 50 ? L10n.ui("定位精度较低，暂不写入轨迹。") : nil
         }
         guard phase == .recording, var h = header, let store else { return }
         if referenceDeviation.hasReference {
@@ -931,7 +931,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         }
         pointCount += batch.fixes.count
         if pointCount >= 140_000 || segments.count >= 3_600 {
-            capacityNotice = "轨迹接近单文件同步上限，请适时结束保存并分次记录。"
+            capacityNotice = L10n.ui("轨迹接近单文件同步上限，请适时结束保存并分次记录。")
         }
         header = h
         filter = candidate
@@ -971,7 +971,7 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         if let cause = error as? CLError, cause.code == .denied { permissionDenied(); return }
         referenceExpiry?.cancel()
         lostFix = true
-        locationMessage = "定位信号暂不可用，正在等待下一次定位。"
+        locationMessage = L10n.ui("定位信号暂不可用，正在等待下一次定位。")
     }
 
     private func updateMetrics(_ h: HikingTrackHeader) {
@@ -981,6 +981,6 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     private func storageError(_ error: Error) {
-        locationMessage = "本地轨迹存储失败：\(error.localizedDescription)"
+        locationMessage = L10n.ui("本地轨迹存储失败：{1}", "\(error.localizedDescription)")
     }
 }

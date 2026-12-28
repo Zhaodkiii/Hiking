@@ -26,12 +26,12 @@ struct ChatScheduleView: View {
     var body: some View {
         Form {
             if creating || editing != nil {
-                Section("发送到" + room.title) {
+                Section(L10n.ui("发送到") + room.title) {
                     TextEditor(text: $bodyText).frame(minHeight: 96)
-                    DatePicker("发送时间", selection: $sendAt, in: Date()...Date().addingTimeInterval(2_592_000))
-                    Text(TimeZone.current.identifier + " · 1 分钟后至 30 天内").font(.caption).foregroundStyle(.secondary)
+                    DatePicker(L10n.ui("发送时间"), selection: $sendAt, in: Date()...Date().addingTimeInterval(2_592_000))
+                    Text(TimeZone.current.identifier + L10n.ui(" · 1 分钟后至 30 天内")).font(.caption).foregroundStyle(.secondary)
                 }
-                Button(editing == nil ? "确认定时发送" : "保存修改") {
+                Button(editing == nil ? L10n.ui("确认定时发送") : L10n.ui("保存修改")) {
                     run {
                         let command = ScheduleWrite(body: trimmed, sendAt: sendAt.ISO8601Format(),
                             timeZone: editing == nil ? TimeZone.current.identifier : nil, expectedVersion: editing?.version)
@@ -45,24 +45,24 @@ struct ChatScheduleView: View {
                         if create { dismiss() } else { try await reload() }
                     }
                 }.disabled(!valid)
-                Button("返回列表") { creating = false; editing = nil; run { try await reload() } }
+                Button(L10n.ui("返回列表")) { creating = false; editing = nil; run { try await reload() } }
             } else {
-                Button("新建定时消息", systemImage: "plus") { start() }.disabled(!room.canScheduleText)
-                if cached { Label("本地记录 · 联网后确认发送状态", systemImage: "clock") }
+                Button(L10n.ui("新建定时消息"), systemImage: "plus") { start() }.disabled(!room.canScheduleText)
+                if cached { Label(L10n.ui("本地记录 · 联网后确认发送状态"), systemImage: "clock") }
                 ForEach(jobs) { job in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(job.body)
                         Text(ChatDate.display(job.sendAt) + " · " + status(job.state)).font(.caption).foregroundStyle(.secondary)
                         if !cached && ["waiting", "scheduled", "pending"].contains(job.state) {
-                            Menu("管理") {
-                                Button("修改") { start(job) }
-                                Button("立即发送") { change(job, cancel: false) }
-                                Button("取消定时", role: .destructive) { change(job, cancel: true) }
+                            Menu(L10n.ui("管理")) {
+                                Button(L10n.ui("修改")) { start(job) }
+                                Button(L10n.ui("立即发送")) { change(job, cancel: false) }
+                                Button(L10n.ui("取消定时"), role: .destructive) { change(job, cancel: true) }
                             }
                         }
                     }
                 }
-                if let next { Button("加载更多") { run { try await reload(cursor: next) } } }
+                if let next { Button(L10n.ui("加载更多")) { run { try await reload(cursor: next) } } }
             }
         }.disabled(working)
         .task {
@@ -116,8 +116,8 @@ struct ChatScheduleView: View {
     }
 
     private func status(_ state: String) -> String {
-        ["waiting":"等待发送","scheduled":"等待发送","pending":"等待发送","sending":"发送中","published":"已发送",
-         "sent":"已发送","cancelled":"已取消","failed":"发送失败","expired":"已过期"][state] ?? "状态已更新"
+        ["waiting":L10n.ui("等待发送"),"scheduled":L10n.ui("等待发送"),"pending":L10n.ui("等待发送"),"sending":L10n.ui("发送中"),"published":L10n.ui("已发送"),
+         "sent":L10n.ui("已发送"),"cancelled":L10n.ui("已取消"),"failed":L10n.ui("发送失败"),"expired":L10n.ui("已过期")][state] ?? L10n.ui("状态已更新")
     }
 
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {

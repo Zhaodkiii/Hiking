@@ -23,13 +23,13 @@ enum EmailAddressValidationError: String, Equatable, Sendable {
     var fallback: String {
         switch self {
         case .localRequired:
-            return "请输入邮箱用户名"
+            return L10n.ui("请输入邮箱用户名")
         case .domainRequired:
-            return "请选择或输入邮箱后缀"
+            return L10n.ui("请选择或输入邮箱后缀")
         case .domainInvalid:
-            return "邮箱后缀格式不正确"
+            return L10n.ui("邮箱后缀格式不正确")
         case .invalidFormat, .tooLong:
-            return "邮箱格式不正确"
+            return L10n.ui("邮箱格式不正确")
         }
     }
 }

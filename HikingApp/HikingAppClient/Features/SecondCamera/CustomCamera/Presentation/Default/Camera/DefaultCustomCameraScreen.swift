@@ -33,7 +33,7 @@ struct DefaultCustomCameraScreen: CustomCameraScreen {
             createTopBar()
             createBottomBar()
             if cameraManager.tools.finishing {
-                ProgressView("正在处理视频").tint(.white).foregroundStyle(.white)
+                ProgressView(L10n.ui("正在处理视频")).tint(.white).foregroundStyle(.white)
             } else if cameraManager.standalone && !isRecording {
                 CameraModeBar(manager: cameraManager)
                     .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 203)
@@ -76,7 +76,7 @@ struct DefaultCustomCameraScreen: CustomCameraScreen {
             )
         }
         .alert(
-            "相册选择失败",
+            L10n.ui("相册选择失败"),
             isPresented: Binding(
                 get: { photoLibraryErrorMessage != nil },
                 set: { isPresented in
@@ -84,7 +84,7 @@ struct DefaultCustomCameraScreen: CustomCameraScreen {
                 }
             )
         ) {
-            Button("确定", role: .cancel) {
+            Button(L10n.ui("确定"), role: .cancel) {
                 photoLibraryErrorMessage = nil
             }
         } message: {

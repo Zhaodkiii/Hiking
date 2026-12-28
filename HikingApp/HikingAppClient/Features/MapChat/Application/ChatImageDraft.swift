@@ -127,7 +127,7 @@ extension ChatRuntime {
             do { try await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow))) } catch { return }
             guard let self, let draft, imageDrafts[draft.room] === draft, draft.phase != .sending else { return }
             removeImage(in: draft.room)
-            lastError = "图片已过期，请重新选图。"
+            lastError = L10n.ui("图片已过期，请重新选图。")
         }
     }
 
@@ -168,7 +168,7 @@ extension ChatRuntime {
                 guard !Task.isCancelled, imageDrafts[draft.room] === draft else { return }
                 if case DestinationAPIError.http(410, _) = error {
                     removeImage(in: draft.room)
-                    lastError = "图片已过期，请重新选图。"
+                    lastError = L10n.ui("图片已过期，请重新选图。")
                 } else {
                     draft.phase = .failed
                     draft.error = imageOffline ? "等待网络" : error.localizedDescription

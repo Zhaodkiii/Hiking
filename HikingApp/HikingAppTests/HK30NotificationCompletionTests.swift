@@ -59,7 +59,7 @@ nonisolated final class HK30NotificationCompletionTests: XCTestCase {
         await reader.suspend()
         if expired {
             XCTAssertTrue(saved.isEmpty)
-            XCTAssertEqual(hub.message, "通知已过期，请查看最新消息")
+            XCTAssertEqual(hub.message, (L10n.usesChinese ? "通知已过期，请查看最新消息" : "Notification expired. Check recent messages"))
         } else if identifier == UNNotificationDismissActionIdentifier {
             XCTAssertTrue(saved.isEmpty)
             XCTAssertNil(hub.message)

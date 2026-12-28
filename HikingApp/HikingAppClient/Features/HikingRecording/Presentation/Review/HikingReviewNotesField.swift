@@ -16,7 +16,7 @@ struct HikingReviewNotesField: UIViewRepresentable {
         field.textContainer.lineFragmentPadding = 0
         field.text = text
         field.delegate = context.coordinator
-        field.accessibilityLabel = "徒步心得"
+        field.accessibilityLabel = L10n.ui("徒步心得")
         field.accessibilityIdentifier = "review.notes"
         return field
     }

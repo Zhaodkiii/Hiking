@@ -140,9 +140,9 @@ struct HikingHomeView: View {
                     if !searching && liveGroup == nil && !isReady && detent == .map {
                         Group {
                             if case .failed = routes.content(for: routeKey) {
-                                Button("加载失败，重试") { Task { await loadRoutes(region) } }
+                                Button(L10n.ui("加载失败，重试")) { Task { await loadRoutes(region) } }
                             } else {
-                                ProgressView().controlSize(.small).accessibilityLabel("加载地点与线路")
+                                ProgressView().controlSize(.small).accessibilityLabel(L10n.ui("加载地点与线路"))
                             }
                         }.padding(12).background(.regularMaterial, in: Capsule()).padding(.top, 12)
                     }
@@ -153,11 +153,11 @@ struct HikingHomeView: View {
             } else {
                 HikingHomeSearchHeader(
                     detent: $detent,
-                    searchTitle: area == nil ? "搜索地点或线路" : "当前地图范围",
+                    searchTitle: area == nil ? L10n.ui("搜索地点或线路") : L10n.ui("当前地图范围"),
                     search: beginSearch,
                     regionTitle: regionTitle,
                     distance: distance,
-                    recordingTitle: hasActiveRecording ? (recording.phase == .paused ? "徒步已暂停" : "返回录制地图") : nil,
+                    recordingTitle: hasActiveRecording ? (recording.phase == .paused ? L10n.ui("徒步已暂停") : L10n.ui("返回录制地图")) : nil,
                     startRecording: startRecording,
                     selectRegion: { showsRegions = true },
                     selectDistance: { draftDistance = distance; showsDistance = true },
@@ -227,7 +227,7 @@ struct HikingHomeView: View {
                 .overlay(alignment: .topTrailing) {
                     Button { selection = nil } label: {
                         Image(systemName: "xmark.circle.fill").font(.title2).frame(width: 44, height: 44)
-                    }.offset(y: -31).accessibilityLabel("关闭地点预览")
+                    }.offset(y: -31).accessibilityLabel(L10n.ui("关闭地点预览"))
                 }
         } else {
             let carousel = selected.parentID != nil ? group.routes : groups.filter { $0.routes.count == 1 }.flatMap(\.routes).filter { $0.homeStart != nil || $0.id == selection }
@@ -248,7 +248,7 @@ struct HikingHomeView: View {
         routeLibrary
         if let downloadedRoute { offlineSummary(downloadedRoute) }
         if let record = recording.records.first { recentActivity(record) }
-        Button("刷新首页", systemImage: "arrow.clockwise") { Task { await HikingDiscoveryReader.$intent.withValue(.refresh) { await refresh() } } }
+        Button(L10n.ui("刷新首页"), systemImage: "arrow.clockwise") { Task { await HikingDiscoveryReader.$intent.withValue(.refresh) { await refresh() } } }
             .frame(maxWidth: .infinity, minHeight: 44)
             .disabled(requestID != nil)
     }
@@ -257,23 +257,23 @@ struct HikingHomeView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("线路距离", selection: $draftDistance) {
-                        ForEach(HomeDistance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker(L10n.ui("线路距离"), selection: $draftDistance) {
+                        ForEach(HomeDistance.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
                     }.pickerStyle(.inline).labelsHidden()
                 } footer: {
-                    Text("当前范围已加载 \(exploreGroups(.all).flatMap(\.routes).count) 条线路")
+                    Text(L10n.ui("当前范围已加载 {1} 条线路", "\(exploreGroups(.all).flatMap(\.routes).count)"))
                 }
             }
-            .navigationTitle("线路距离")
+            .navigationTitle(L10n.ui("线路距离"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showsDistance = false }
+                    Button(L10n.ui("取消")) { showsDistance = false }
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 let count = exploreGroups(draftDistance).flatMap(\.routes).count
-                Button("显示 \(count) 条线路") {
+                Button(L10n.ui("显示 {1} 条线路", "\(count)")) {
                     distance = draftDistance
                     detent = .list
                     showsDistance = false
@@ -286,7 +286,7 @@ struct HikingHomeView: View {
 
     private var currentActivity: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(recording.phase == .paused ? recording.pauseReason?.title ?? "徒步已暂停" : "正在记录徒步",
+            Label(recording.phase == .paused ? recording.pauseReason?.title ?? L10n.ui("徒步已暂停") : L10n.ui("正在记录徒步"),
                   systemImage: recording.phase == .paused ? "pause.circle.fill" : "record.circle")
                 .font(.title2.bold())
             TimelineView(.periodic(from: .now, by: 15)) { _ in
@@ -295,13 +295,13 @@ struct HikingHomeView: View {
             }
             HStack(spacing: 18) {
                 if recording.phase == .paused {
-                    Button("继续记录") {
+                    Button(L10n.ui("继续记录")) {
                         recording.resume()
                         startRecording()
                     }.accessibilityIdentifier("hiking.home.resume")
                 }
                 Button(action: startRecording) {
-                    Label(recording.phase == .paused ? "查看活动" : "返回录制地图", systemImage: "arrow.right")
+                    Label(recording.phase == .paused ? L10n.ui("查看活动") : L10n.ui("返回录制地图"), systemImage: "arrow.right")
                 }.accessibilityIdentifier("hiking.home.continue")
             }.font(.subheadline.bold()).buttonStyle(.bordered)
         }
@@ -316,7 +316,7 @@ struct HikingHomeView: View {
         return layout {
             if !hasActiveRecording {
                 Button(action: startRecording) {
-                    actionRow("记录徒步", symbol: "figure.hiking")
+                    actionRow(L10n.ui("记录徒步"), symbol: "figure.hiking")
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("hiking.home.record")
@@ -324,7 +324,7 @@ struct HikingHomeView: View {
             NavigationLink {
                 history
             } label: {
-                actionRow("活动历史", symbol: "clock.arrow.circlepath")
+                actionRow(L10n.ui("活动历史"), symbol: "clock.arrow.circlepath")
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("hiking.home.history")
@@ -356,7 +356,7 @@ struct HikingHomeView: View {
                 HikingSavedRoutesView(api: destinationAPI, selectRoute: useRoute)
                     .toolbarVisibility(.visible, for: .navigationBar)
             } label: {
-                actionRow("收藏与离线线路", symbol: "arrow.down.to.line")
+                actionRow(L10n.ui("收藏与离线线路"), symbol: "arrow.down.to.line")
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("hiking.home.savedRoutes")
@@ -368,43 +368,43 @@ struct HikingHomeView: View {
     @ViewBuilder private func routeSection(_ visible: [HomeExploreGroup]) -> some View {
         switch routes.content(for: routeKey) {
         case .loading:
-            loadingRow("正在加载地点与线路")
+            loadingRow(L10n.ui("正在加载地点与线路"))
         case .failed:
-            statusRow("暂时无法加载线路", symbol: "wifi.exclamationmark") {
-                Button("重试") { Task { await loadRoutes(region) } }
+            statusRow(L10n.ui("暂时无法加载线路"), symbol: "wifi.exclamationmark") {
+                Button(L10n.ui("重试")) { Task { await loadRoutes(region) } }
             }
         case .ready(_, let cacheDate):
             if let cacheDate { cacheLabel(cacheDate) }
             if recommendationFailed {
-                statusRow("线路暂时无法更新", symbol: "wifi.exclamationmark") {
-                    Button("重试") { Task { await loadRoutes(region) } }
+                statusRow(L10n.ui("线路暂时无法更新"), symbol: "wifi.exclamationmark") {
+                    Button(L10n.ui("重试")) { Task { await loadRoutes(region) } }
                 }
             }
             HStack {
                 let count = visible.reduce(0) { $0 + $1.routes.count }
                 let placeCount = visible.compactMap(\.place).count
-                let prefix = nextCursor == nil ? "" : "已加载 "
-                let summary = count == 0 && placeCount > 0 ? "\(placeCount) 个地点"
-                    : (placeCount > 0 ? "\(placeCount) 个地点 · " : "") + "\(count) 条线路"
+                let prefix = nextCursor == nil ? "" : L10n.ui("已加载 ")
+                let summary = count == 0 && placeCount > 0 ? L10n.ui("{1} 个地点", "\(placeCount)")
+                    : (placeCount > 0 ? L10n.ui("{1} 个地点 · ", "\(placeCount)") : "") + L10n.ui("{1} 条线路", "\(count)")
                 Text(prefix + summary).monospacedDigit()
                 Spacer()
-                Picker("排序", selection: $order) {
-                    ForEach(HomeRouteOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker(L10n.ui("排序"), selection: $order) {
+                    ForEach(HomeRouteOrder.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
                 }.pickerStyle(.menu)
             }.font(.subheadline.weight(.semibold))
             if area != nil || layer != .mixed {
                 HStack {
-                    if area != nil { Button("清除地图范围", systemImage: "map") { area = nil } }
-                    if layer != .mixed { Button(layer.rawValue, systemImage: "xmark.circle") { layer = .mixed } }
+                    if area != nil { Button(L10n.ui("清除地图范围"), systemImage: "map") { area = nil } }
+                    if layer != .mixed { Button(L10n.ui(layer.rawValue), systemImage: "xmark.circle") { layer = .mixed } }
                 }.font(.subheadline)
             }
             if visible.isEmpty && nextCursor == nil && !recommendationFailed {
                 ContentUnavailableView {
-                    Label("当前范围暂无结果", systemImage: "map")
+                    Label(L10n.ui("当前范围暂无结果"), systemImage: "map")
                 } description: {
-                    Text("试试放大搜索范围或调整筛选")
+                    Text(L10n.ui("试试放大搜索范围或调整筛选"))
                 } actions: {
-                    Button("清除筛选") { distance = .all; area = nil; region = ""; layer = .mixed }
+                    Button(L10n.ui("清除筛选")) { distance = .all; area = nil; region = ""; layer = .mixed }
                 }
             }
             ForEach(visible) { group in
@@ -420,9 +420,9 @@ struct HikingHomeView: View {
             }
             if let nextCursor {
                 if moreFailed {
-                    Button("加载失败，点此重试") { Task { await loadRoutes(region, cursor: nextCursor) } }
+                    Button(L10n.ui("加载失败，点此重试")) { Task { await loadRoutes(region, cursor: nextCursor) } }
                 } else {
-                    ProgressView("正在加载更多地点与线路")
+                    ProgressView(L10n.ui("正在加载更多地点与线路"))
                 }
             }
         }
@@ -430,8 +430,8 @@ struct HikingHomeView: View {
 
     private func recentActivity(_ record: HikingSavedRecord) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeading("最近活动") {
-                NavigationLink("查看历史") { history }
+            sectionHeading(L10n.ui("最近活动")) {
+                NavigationLink(L10n.ui("查看历史")) { history }
             }
             NavigationLink {
                 HikingSavedActivityView(session: recording, record: record, onOpenRecording: startRecording)
@@ -443,7 +443,7 @@ struct HikingHomeView: View {
                         .frame(width: 47, height: 47)
                         .background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(record.activity).font(.headline)
+                        Text(L10n.ui(record.activity)).font(.headline)
                         Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption)
                             .foregroundStyle(HikingHomeColor.muted)
@@ -499,15 +499,15 @@ struct HikingHomeView: View {
     }
 
     private func cacheLabel(_ date: Date) -> some View {
-        Label("上次更新 \(date.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock.arrow.circlepath")
+        Label(L10n.ui("上次更新 {1}", "\(date.formatted(date: .abbreviated, time: .shortened))"), systemImage: "clock.arrow.circlepath")
             .font(.footnote)
             .foregroundStyle(HikingHomeColor.muted)
     }
 
     private var regionTitle: String {
         if !region.isEmpty { return regionName(region) }
-        guard area == nil, let city = launch.city else { return "全部地区" }
-        return launch.usedIP ? "约在\(city)" : "📍\(city)"
+        guard area == nil, let city = launch.city else { return L10n.ui("全部地区") }
+        return launch.usedIP ? L10n.ui("约在{1}", "\(city)") : "📍\(city)"
     }
 
     private func restartMap() {
@@ -534,31 +534,31 @@ struct HikingHomeView: View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("用 IP 估算城市", isOn: Binding(get: { allowIP }, set: { enabled in
+                    Toggle(L10n.ui("用 IP 估算城市"), isOn: Binding(get: { allowIP }, set: { enabled in
                         if enabled { confirmIP = true } else { setIP(false) }
                     }))
                 } footer: {
-                    Text("仅在尚未选择系统定位权限时用于首页地图，不改变地区筛选。拒绝定位后不查询。城市数据来自 IP Trust Check 和 DB-IP。")
+                    Text(L10n.ui("仅在尚未选择系统定位权限时用于首页地图，不改变地区筛选。拒绝定位后不查询。城市数据来自 IP Trust Check 和 DB-IP。"))
                 }
-                regionOption(code: "", name: "全部地区")
+                regionOption(code: "", name: L10n.ui("全部地区"))
                 ForEach(regions) { item in
                     regionOption(code: item.regionCode, name: item.name)
                 }
                 if regionsError {
-                    Button("重新加载地区") { Task { await loadRegions() } }
+                    Button(L10n.ui("重新加载地区")) { Task { await loadRegions() } }
                 }
             }
-            .alert("允许用 IP 估算城市？", isPresented: $confirmIP) {
-                Button("允许") { setIP(true) }
-                Button("取消", role: .cancel) {}
+            .alert(L10n.ui("允许用 IP 估算城市？"), isPresented: $confirmIP) {
+                Button(L10n.ui("允许")) { setIP(true) }
+                Button(L10n.ui("取消"), role: .cancel) {}
             } message: {
-                Text("App 将直连第三方 IP Trust Check，对方会收到你的公网 IP。仅使用城市名称和大致坐标来展示附近地图，不发送 GPS 坐标或账号。结果可能受 VPN 影响，可随时在这里关闭。")
+                Text(L10n.ui("App 将直连第三方 IP Trust Check，对方会收到你的公网 IP。仅使用城市名称和大致坐标来展示附近地图，不发送 GPS 坐标或账号。结果可能受 VPN 影响，可随时在这里关闭。"))
             }
-            .navigationTitle("选择地区")
+            .navigationTitle(L10n.ui("选择地区"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showsRegions = false }
+                    Button(L10n.ui("关闭")) { showsRegions = false }
                 }
             }
         }
@@ -592,9 +592,9 @@ struct HikingHomeView: View {
     }
 
     private func duration(_ seconds: Int) -> String {
-        if seconds < 60 { return "\(max(0, seconds)) 秒" }
+        if seconds < 60 { return L10n.ui("{1} 秒", "\(max(0, seconds))") }
         let minutes = seconds / 60
-        return minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时 \(minutes % 60) 分钟"
+        return minutes < 60 ? L10n.ui("{1} 分钟", "\(minutes)") : L10n.ui("{1} 小时 {2} 分钟", "\(minutes / 60)", "\(minutes % 60)")
     }
 
     private func refresh() async {
@@ -733,7 +733,7 @@ private extension HikingHomeView {
             )
             if hasActiveRecording || !items.isEmpty || planning.api?.accountID != nil {
                 VStack(alignment: .leading, spacing: 9) {
-                    sectionHeading("我的行程") {
+                    sectionHeading(L10n.ui("我的行程")) {
                         if let api = planning.api, api.accountID != nil {
                             myPlansLink(api)
                         }
@@ -741,8 +741,8 @@ private extension HikingHomeView {
                     if stale {
                         if let personal { cacheLabel(personal.savedAt) }
                         if planning.api?.accountID != nil {
-                            statusRow("行程状态暂未更新", symbol: "wifi.exclamationmark") {
-                                Button("重试") { personalRetry += 1 }
+                            statusRow(L10n.ui("行程状态暂未更新"), symbol: "wifi.exclamationmark") {
+                                Button(L10n.ui("重试")) { personalRetry += 1 }
                                     .accessibilityIdentifier("hiking.home.retryMyPlans")
                             }
                         }
@@ -771,7 +771,7 @@ private extension HikingHomeView {
             HikingMyPlansView(api: api, onStart: planning.start, onSignIn: planning.signIn)
                 .toolbarVisibility(.visible, for: .navigationBar)
         } label: {
-            Label("我的计划", systemImage: "calendar")
+            Label(L10n.ui("我的计划"), systemImage: "calendar")
                 .frame(minHeight: 44)
         }
         .accessibilityIdentifier("hiking.home.myPlans")
@@ -820,21 +820,21 @@ private extension HikingHomeView {
         let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             Button(action: beginSearch) {
-                HikingHomePlanShortcut(title: "找线路", symbol: "map")
+                HikingHomePlanShortcut(title: L10n.ui("找线路"), symbol: "map")
             }
             .accessibilityIdentifier("hiking.home.findRoutes")
             if let api = planning.api {
                 NavigationLink {
                     findCompanions(api)
                 } label: {
-                    HikingHomePlanShortcut(title: "找同行", symbol: "person.2")
+                    HikingHomePlanShortcut(title: L10n.ui("找同行"), symbol: "person.2")
                 }
                 .accessibilityIdentifier("hiking.home.findCompanions")
                 NavigationLink {
                     HikingPlanEditorView(api: api)
                         .toolbarVisibility(.visible, for: .navigationBar)
                 } label: {
-                    HikingHomePlanShortcut(title: "发起计划", symbol: "calendar.badge.plus")
+                    HikingHomePlanShortcut(title: L10n.ui("发起计划"), symbol: "calendar.badge.plus")
                 }
                 .accessibilityIdentifier("hiking.home.createPlan")
             }
@@ -850,17 +850,17 @@ private extension HikingHomeView {
     @ViewBuilder var companionSection: some View {
         if let api = planning.api {
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeading("同行计划") {
-                    NavigationLink("全部同行计划") { findCompanions(api) }
+                sectionHeading(L10n.ui("同行计划")) {
+                    NavigationLink(L10n.ui("全部同行计划")) { findCompanions(api) }
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("hiking.home.allPlans")
                 }
                 switch publicPlans.content(for: region) {
                 case .loading:
-                    loadingRow("正在查找同行")
+                    loadingRow(L10n.ui("正在查找同行"))
                 case .failed:
-                    statusRow("暂时无法加载同行计划", symbol: "wifi.exclamationmark") {
-                        Button("重试") { Task { await loadPublicPlans(region) } }
+                    statusRow(L10n.ui("暂时无法加载同行计划"), symbol: "wifi.exclamationmark") {
+                        Button(L10n.ui("重试")) { Task { await loadPublicPlans(region) } }
                             .accessibilityIdentifier("hiking.home.retryPlans")
                     }
                 case .ready(let items, let cacheDate):
@@ -868,15 +868,15 @@ private extension HikingHomeView {
                         HStack {
                             cacheLabel(cacheDate)
                             Spacer()
-                            Button("重试") { Task { await loadPublicPlans(region) } }
+                            Button(L10n.ui("重试")) { Task { await loadPublicPlans(region) } }
                                 .font(.footnote.weight(.semibold))
                                 .frame(minHeight: 44)
                                 .accessibilityIdentifier("hiking.home.retryPlans")
                         }
                     }
                     if items.isEmpty {
-                        statusRow("这个地区暂无可报名的同行计划", symbol: "person.2") {
-                            Button("更换地区") { showsRegions = true }
+                        statusRow(L10n.ui("这个地区暂无可报名的同行计划"), symbol: "person.2") {
+                            Button(L10n.ui("更换地区")) { showsRegions = true }
                                 .frame(minHeight: 44)
                         }
                     } else {
@@ -903,7 +903,7 @@ private extension HikingHomeView {
 
     func offlineSummary(_ package: HikingDownloadedRoute) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeading("已下载线路") { EmptyView() }
+            sectionHeading(L10n.ui("已下载线路")) { EmptyView() }
             NavigationLink {
                 HikingOfflineRouteView(api: destinationAPI, package: package, selectRoute: useRoute)
                     .toolbarVisibility(.visible, for: .navigationBar)
@@ -911,8 +911,8 @@ private extension HikingHomeView {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(package.route.title, systemImage: "arrow.down.circle.fill")
                         .font(.headline)
-                    Text("版本 \(package.id.versionNo) · 已下载于 \(package.downloadedAt.formatted(date: .abbreviated, time: .shortened))")
-                    Text("轨迹可离线查看，地图底图需联网")
+                    Text(L10n.ui("版本 {1} · 已下载于 {2}", "\(package.id.versionNo)", "\(package.downloadedAt.formatted(date: .abbreviated, time: .shortened))"))
+                    Text(L10n.ui("轨迹可离线查看，地图底图需联网"))
                 }
                 .font(.footnote)
                 .foregroundStyle(HikingHomeColor.ink)

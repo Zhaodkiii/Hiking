@@ -14,7 +14,7 @@ struct NoticeCenterView: View {
     @State private var hiding: ServiceNotice?
     @State private var busy = false
     @State private var restore: NoticeValue?
-    private let groups = ["all": "全部类型", "trip": "队伍与行程", "system": "系统与安全", "social": "互动", "operation": "订阅"]
+    private let groups = ["all": L10n.ui("全部类型"), "trip": L10n.ui("队伍与行程"), "system": L10n.ui("系统与安全"), "social": L10n.ui("互动"), "operation": L10n.ui("订阅")]
     private var service: NoticeSession? { NoticeHub.shared.current }
 
     var body: some View {
@@ -22,20 +22,20 @@ struct NoticeCenterView: View {
             if let service {
                 list(service)
             } else {
-                ContentUnavailableView("登录后查看通知", systemImage: "lock")
+                ContentUnavailableView(L10n.ui("登录后查看通知"), systemImage: "lock")
             }
         }
-        .navigationTitle("通知中心")
+        .navigationTitle(L10n.ui("通知中心"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu("通知选项", systemImage: "ellipsis.circle") {
-                    Picker("通知类型", selection: $group) {
+                Menu(L10n.ui("通知选项"), systemImage: "ellipsis.circle") {
+                    Picker(L10n.ui("通知类型"), selection: $group) {
                         ForEach(["all", "trip", "system", "social", "operation"], id: \.self) { key in
                             Text(groups[key] ?? key).tag(key)
                         }
                     }
-                    Button(group == "all" ? "全部标为已读" : "将本组标为已读", systemImage: "checkmark.circle") {
+                    Button(group == "all" ? L10n.ui("全部标为已读") : L10n.ui("将本组标为已读"), systemImage: "checkmark.circle") {
                         guard let service else { return }
                         Task {
                             selection = filtered(service).filter { !$0.read }.map(\.id)
@@ -48,7 +48,7 @@ struct NoticeCenterView: View {
                             snapshot = response?["snapshot"] ?? .null
                             count = snapshot == .null ? selection.count : Int(response?["scoped_unread"].text ?? "")
                             if count == 0 {
-                                service.hub.message = "当前筛选下没有未读通知"
+                                service.hub.message = L10n.ui("当前筛选下没有未读通知")
                                 return
                             }
                             confirm = true
@@ -57,16 +57,16 @@ struct NoticeCenterView: View {
                     NavigationLink {
                         NoticeSettingsView()
                     } label: {
-                        Label("消息通知设置", systemImage: "gear")
+                        Label(L10n.ui("消息通知设置"), systemImage: "gear")
                     }
                 }
             }
         }
         .confirmationDialog(
-            "将\(groups[group] ?? "当前分组")的\(count.map { " \($0) 条" } ?? "")通知标为已读？", isPresented: $confirm,
+            L10n.ui("将{1}的{2}通知标为已读？", "\(groups[group] ?? L10n.ui("当前分组"))", "\(count.map { L10n.ui(" {1} 条", "\($0)") } ?? "")"), isPresented: $confirm,
             titleVisibility: .visible
         ) {
-            Button("标为已读") {
+            Button(L10n.ui("标为已读")) {
                 guard let service else { return }
                 Task {
                     if snapshot != .null {
@@ -81,13 +81,13 @@ struct NoticeCenterView: View {
                 }
             }
         } message: {
-            Text(snapshot == .null ? "当前仅标记已加载的通知。不影响聊天、邀请和审核事项。" : "不影响聊天记录、邀请和待审核事项。")
+            Text(snapshot == .null ? L10n.ui("当前仅标记已加载的通知。不影响聊天、邀请和审核事项。") : L10n.ui("不影响聊天记录、邀请和待审核事项。"))
         }
     }
 
     private func sectionTitle(_ date: Date) -> String {
-        if Calendar.current.isDateInToday(date) { return "今天" }
-        if Calendar.current.isDateInYesterday(date) { return "昨天" }
+        if Calendar.current.isDateInToday(date) { return L10n.ui("今天") }
+        if Calendar.current.isDateInYesterday(date) { return L10n.ui("昨天") }
         return date.formatted(.dateTime.year().month().day())
     }
 
@@ -101,38 +101,38 @@ struct NoticeCenterView: View {
         let items = filtered(service)
         let days = Dictionary(grouping: items) { Calendar.current.startOfDay(for: $0.date) }
         return List {
-            Picker("状态", selection: $unread) {
-                Text("全部").tag(false)
-                Text("未读").tag(true)
+            Picker(L10n.ui("状态"), selection: $unread) {
+                Text(L10n.ui("全部")).tag(false)
+                Text(L10n.ui("未读")).tag(true)
             }.pickerStyle(.segmented).listRowSeparator(.hidden)
             if group != "all" {
-                Button("清除筛选 · \(groups[group] ?? "")", systemImage: "xmark.circle") { group = "all" }
+                Button(L10n.ui("清除筛选 · {1}", "\(groups[group] ?? "")"), systemImage: "xmark.circle") { group = "all" }
             }
             NoticeStatus(service: service)
             if items.isEmpty {
                 Group {
                     if service.syncing && service.entries.isEmpty {
-                        ProgressView("正在同步通知").frame(maxWidth: .infinity, minHeight: 160)
+                        ProgressView(L10n.ui("正在同步通知")).frame(maxWidth: .infinity, minHeight: 160)
                     } else if (service.failed || !service.online) && service.entries.isEmpty {
                         ContentUnavailableView {
-                            Label("暂时无法同步", systemImage: "wifi.slash")
+                            Label(L10n.ui("暂时无法同步"), systemImage: "wifi.slash")
                         } description: {
-                            Text("请检查网络后重试")
+                            Text(L10n.ui("请检查网络后重试"))
                         } actions: {
-                            Button("重新加载") { Task { await service.refresh(force: true) } }
+                            Button(L10n.ui("重新加载")) { Task { await service.refresh(force: true) } }
                         }
                     } else {
                         ContentUnavailableView {
                             Label(
-                                service.hasOlder ? "当前页面没有匹配的通知" : unread ? "已全部读完" : "暂无通知",
+                                service.hasOlder ? L10n.ui("当前页面没有匹配的通知") : unread ? L10n.ui("已全部读完") : L10n.ui("暂无通知"),
                                 systemImage: unread ? "checkmark.circle" : "bell")
                         } description: {
-                            if service.hasOlder { Text("可以继续加载更早的通知。") } else if !unread { Text("行程和互动提醒会显示在这里。") }
+                            if service.hasOlder { Text(L10n.ui("可以继续加载更早的通知。")) } else if !unread { Text(L10n.ui("行程和互动提醒会显示在这里。")) }
                         } actions: {
                             if unread {
-                                Button("查看全部") { unread = false }
+                                Button(L10n.ui("查看全部")) { unread = false }
                             } else if !service.hasOlder {
-                                NavigationLink("通知设置") { NoticeSettingsView() }
+                                NavigationLink(L10n.ui("通知设置")) { NoticeSettingsView() }
                             }
                         }
                     }
@@ -149,9 +149,9 @@ struct NoticeCenterView: View {
                             NoticeCell(item: item, pending: service.pendingIDs.contains(item.id))
                         }
                         .swipeActions(allowsFullSwipe: false) {
-                            Button("移出", role: .destructive) { visibility(service, item: item, hidden: true) }
+                            Button(L10n.ui("移出"), role: .destructive) { visibility(service, item: item, hidden: true) }
                             if !item.read {
-                                Button("标为已读") { Task { await mark(service, item.id) } }.tint(.blue)
+                                Button(L10n.ui("标为已读")) { Task { await mark(service, item.id) } }.tint(.blue)
                             }
                         }
                         .onAppear {
@@ -163,7 +163,7 @@ struct NoticeCenterView: View {
                 }
             }
             if service.hasOlder {
-                Button("加载更早通知") { Task { await service.refresh(older: true) } }
+                Button(L10n.ui("加载更早通知")) { Task { await service.refresh(older: true) } }
                     .disabled(service.syncing)
             }
         }
@@ -173,9 +173,9 @@ struct NoticeCenterView: View {
         .safeAreaInset(edge: .bottom) {
             if let hiding, let restore {
                 HStack {
-                    Text("已从我的通知中移出")
+                    Text(L10n.ui("已从我的通知中移出"))
                     Spacer()
-                    Button("撤销") { visibility(service, item: hiding, hidden: false) }
+                    Button(L10n.ui("撤销")) { visibility(service, item: hiding, hidden: false) }
                 }
                 .padding().background(.regularMaterial, in: .rect(cornerRadius: 18)).padding()
                 .task(id: restore["undo_ref"].text) {
@@ -209,7 +209,7 @@ struct NoticeCenterView: View {
                 restore = hidden ? result : nil
                 await service.refresh(force: true)
             } catch {
-                service.queueMessage = hidden ? "移出失败，联网后重试" : "无法撤销，请刷新通知"
+                service.queueMessage = hidden ? L10n.ui("移出失败，联网后重试") : L10n.ui("无法撤销，请刷新通知")
             }
         }
     }
@@ -240,14 +240,14 @@ private struct NoticeCell: View {
                     if !size.isAccessibilitySize { Spacer() }
                     HStack(spacing: 6) {
                         if !item.read && !pending {
-                            Circle().fill(.red).frame(width: 9, height: 9).accessibilityLabel("未读")
+                            Circle().fill(.red).frame(width: 9, height: 9).accessibilityLabel(L10n.ui("未读"))
                         }
                         Text(item.date, style: .time).font(.caption).foregroundStyle(.secondary)
                     }.fixedSize()
                 }
                 Text(item.summary).font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(size.isAccessibilitySize ? nil : 2)
-                if pending { Text("已读待同步").font(.caption).foregroundStyle(.secondary) }
+                if pending { Text(L10n.ui("已读待同步")).font(.caption).foregroundStyle(.secondary) }
             }
         }
         .frame(minHeight: 54).accessibilityElement(children: .combine)
@@ -258,16 +258,16 @@ struct NoticeStatus: View {
     let service: NoticeSession
     var body: some View {
         if !service.online {
-            Label("当前离线 · \(service.verified?.formatted() ?? "等待首次同步")", systemImage: "wifi.slash")
+            Label(L10n.ui("当前离线 · {1}", "\(service.verified?.formatted() ?? L10n.ui("等待首次同步"))"), systemImage: "wifi.slash")
                 .font(.footnote).foregroundStyle(.secondary)
         } else if service.failed && !service.entries.isEmpty {
-            Button("部分通知暂不可用 · 重试") { Task { await service.refresh(force: true) } }
+            Button(L10n.ui("部分通知暂不可用 · 重试")) { Task { await service.refresh(force: true) } }
         }
         if let failure = service.failedAction {
             NoticeActionProblem(service: service, failure: failure)
         }
         if let text = service.queueMessage {
-            Button(text + " · 重新检查") {
+            Button(text + L10n.ui(" · 重新检查")) {
                 service.queueMessage = nil
                 Task {
                     await service.flush()
@@ -275,7 +275,7 @@ struct NoticeStatus: View {
                 }
             }.font(.footnote)
         } else if service.pendingCount > 0 {
-            Label("有 \(service.pendingCount) 项操作待同步", systemImage: "clock").font(.footnote)
+            Label(L10n.ui("有 {1} 项操作待同步", "\(service.pendingCount)"), systemImage: "clock").font(.footnote)
         }
     }
 }
@@ -286,10 +286,10 @@ struct ServiceNoticeDetail: View {
     @Environment(\.scenePhase) private var phase
     static func source(_ group: String) -> String {
         switch group {
-        case "trip": "队伍与行程"
-        case "social": "社交互动"
-        case "operation": "订阅推荐"
-        default: "徒步 · 系统与安全"
+        case "trip": L10n.ui("队伍与行程")
+        case "social": L10n.ui("社交互动")
+        case "operation": L10n.ui("订阅推荐")
+        default: L10n.ui("徒步 · 系统与安全")
         }
     }
     @State private var detail: NoticeValue?
@@ -307,15 +307,15 @@ struct ServiceNoticeDetail: View {
                             Text(date, format: .dateTime.year().month().day().hour().minute()).font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        LabeledContent("来源", value: Self.source(item["group"].text))
+                        LabeledContent(L10n.ui("来源"), value: Self.source(item["group"].text))
                         Text(item["summary"].text)
                         if detail["current_state"].text == "revoked" {
-                            Label("通知已撤销", systemImage: "bell.slash")
+                            Label(L10n.ui("通知已撤销"), systemImage: "bell.slash")
                         }
                         if detail["current_state"].text != "revoked",
                             NoticeCard.valid(ref) && detail["allowed_actions"].values.contains("open")
                         {
-                            Button("查看最新详情", systemImage: "arrow.right.circle") { Task { await service.resolve(ref) } }
+                            Button(L10n.ui("查看最新详情"), systemImage: "arrow.right.circle") { Task { await service.resolve(ref) } }
                                 .buttonStyle(.borderedProminent)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding()
@@ -327,17 +327,17 @@ struct ServiceNoticeDetail: View {
                 }
             } else if failed {
                 ContentUnavailableView {
-                    Label("暂时无法查看通知", systemImage: "bell.slash")
+                    Label(L10n.ui("暂时无法查看通知"), systemImage: "bell.slash")
                 } description: {
-                    Text("请检查网络，或确认通知仍在有效期内。")
+                    Text(L10n.ui("请检查网络，或确认通知仍在有效期内。"))
                 } actions: {
-                    Button("重试") { attempt += 1 }
+                    Button(L10n.ui("重试")) { attempt += 1 }
                 }
             } else {
-                ProgressView("正在核验通知")
+                ProgressView(L10n.ui("正在核验通知"))
             }
         }
-        .navigationTitle("通知详情")
+        .navigationTitle(L10n.ui("通知详情"))
         .task(id: "\(attempt)-\(phase)") {
             guard phase == .active else {
                 detail = nil
@@ -364,10 +364,10 @@ struct NoticeActionProblem: View {
                 .font(.subheadline).foregroundStyle(.primary)
             HStack {
                 if NoticeCard.valid(failure["route_ref"].text) {
-                    Button("查看会话") { Task { await service.resolve(failure["route_ref"].text) } }
+                    Button(L10n.ui("查看会话")) { Task { await service.resolve(failure["route_ref"].text) } }
                 }
                 Spacer()
-                Button("关闭") { Task { await service.clearFailedAction() } }
+                Button(L10n.ui("关闭")) { Task { await service.clearFailedAction() } }
             }.frame(minHeight: 44).buttonStyle(.borderless)
         }.padding(.horizontal).padding(.top, 10)
             .background(.orange.opacity(0.1), in: .rect(cornerRadius: 16))

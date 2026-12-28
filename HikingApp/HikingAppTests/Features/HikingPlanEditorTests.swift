@@ -12,7 +12,7 @@ nonisolated final class HikingPlanEditorTests: XCTestCase {
             fields.destinationName = "雨崩"
             fields.setSchedule(day: now.addingTimeInterval(86400), now: now)
             fields.fillTeamTitle()
-            XCTAssertEqual(fields.title, "雨崩徒步计划")
+            XCTAssertEqual(fields.title, (L10n.usesChinese ? "雨崩徒步计划" : "雨崩 Hiking Trip"))
             XCTAssertTrue(fields.itineraryErrors.isEmpty)
             XCTAssertTrue(fields.recruitmentErrors.isEmpty)
             XCTAssertFalse(fields.repairTeamSchedule(now: now))
@@ -115,7 +115,7 @@ nonisolated final class HikingPlanEditorTests: XCTestCase {
         fields.signupEndsAt = meeting.addingTimeInterval(900)
         XCTAssertTrue(fields.itineraryErrors.isEmpty)
         fields.visibility = .publicPlan
-        XCTAssertTrue(fields.itineraryErrors.contains("报名截止时间应早于或等于集合时间。"))
+        XCTAssertTrue(fields.itineraryErrors.contains((L10n.usesChinese ? "报名截止时间应早于或等于集合时间。" : "Applications must close by meetup time.")))
     }
 
     @MainActor private func payload(_ request: HikingPlanEditRequest) throws -> [String: Any] {

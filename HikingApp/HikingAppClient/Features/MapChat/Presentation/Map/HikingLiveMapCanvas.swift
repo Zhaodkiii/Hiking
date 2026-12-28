@@ -109,7 +109,7 @@ struct HikingLiveMapCanvas: View {
                     HikingLiveSharing(sharing: sharing).frame(maxWidth: 212)
                 }
                 if let id = focus?.versionId, failedVersion == id {
-                    Button("当前为简图，重试") { retry += 1 }
+                    Button(L10n.ui("当前为简图，重试")) { retry += 1 }
                         .font(.caption.bold()).buttonStyle(.glass)
                         .accessibilityIdentifier("live.retryTrack")
                 }
@@ -118,7 +118,7 @@ struct HikingLiveMapCanvas: View {
             Spacer(minLength: 4)
             VStack(spacing: 12) {
                 VStack(spacing: 0) {
-                    control("地图图层", icon: "square.3.layers.3d", id: "layers") { showLayers = true }
+                    control(L10n.ui("地图图层"), icon: "square.3.layers.3d", id: "layers") { showLayers = true }
                     Divider().frame(width: 30)
                     Button { locating = true } label: {
                         Group {
@@ -126,10 +126,10 @@ struct HikingLiveMapCanvas: View {
                             else { Image(systemName: "location").font(.title3) }
                         }.frame(width: 46, height: 46).contentShape(Rectangle())
                     }
-                    .disabled(locating).accessibilityLabel("定位到我").accessibilityIdentifier("live.locate")
+                    .disabled(locating).accessibilityLabel(L10n.ui("定位到我")).accessibilityIdentifier("live.locate")
                 }.glassEffect(.regular, in: .capsule)
                 if live || home?.live == true {
-                    control(showRoutes ? "隐藏线路" : "显示线路",
+                    control(showRoutes ? L10n.ui("隐藏线路") : L10n.ui("显示线路"),
                             icon: showRoutes ? "eye.slash" : "point.bottomleft.forward.to.point.topright.scurvepath",
                             id: "toggleRoutes") {
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showRoutes.toggle() }
@@ -140,7 +140,7 @@ struct HikingLiveMapCanvas: View {
                     .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
                 }
                 if location != nil {
-                    control(showRoutes ? "回到线路" : "回到地点", icon: "scope", id: "recenter") {
+                    control(showRoutes ? L10n.ui("回到线路") : L10n.ui("回到地点"), icon: "scope", id: "recenter") {
                         location = nil
                         recenter += 1
                     }.glassEffect(.regular.interactive(), in: .circle)
@@ -170,7 +170,7 @@ struct HikingLiveMapCanvas: View {
                             Button { mode = item } label: {
                                 VStack(spacing: 6) {
                                     HikingMapLayerTile(center: destination?.center, mapType: item.type,
-                                                       label: item.rawValue, symbol: item.icon)
+                                                       label: L10n.ui(item.rawValue), symbol: item.icon)
                                         .overlay {
                                             if mode == item {
                                                 RoundedRectangle(cornerRadius: 10).stroke(Color.outingGreen, lineWidth: 2.5)
@@ -181,25 +181,25 @@ struct HikingLiveMapCanvas: View {
                                 }.frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(item.rawValue)
+                            .accessibilityLabel(L10n.ui(item.rawValue))
                             .accessibilityAddTraits(mode == item ? .isSelected : [])
                             .accessibilityIdentifier("live.layer.\(item.rawValue)")
                         }
                     }
                     if live {
                         VStack(spacing: 10) {
-                            Toggle("现场头像", systemImage: "person.2", isOn: $showPeople)
+                            Toggle(L10n.ui("现场头像"), systemImage: "person.2", isOn: $showPeople)
                             Divider()
-                            Toggle("显示弹幕", systemImage: "text.bubble", isOn: $showDanmaku)
+                            Toggle(L10n.ui("显示弹幕"), systemImage: "text.bubble", isOn: $showDanmaku)
                         }.padding().background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 18))
                     }
-                    Button("完成") { showLayers = false }.buttonStyle(OutingButton())
+                    Button(L10n.ui("完成")) { showLayers = false }.buttonStyle(OutingButton())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .navigationTitle("地图图层").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.ui("地图图层")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark", role: .close) { showLayers = false }
+                    Button(L10n.ui("关闭"), systemImage: "xmark", role: .close) { showLayers = false }
                 }
             }
         }
@@ -211,16 +211,16 @@ struct HikingLiveMapCanvas: View {
     private var locationSheet: some View {
         let denied = [.denied, .restricted].contains(CLLocationManager().authorizationStatus)
         return VStack(spacing: 12) {
-            Label(denied ? "定位未开启" : "暂时无法定位", systemImage: "location.slash")
+            Label(denied ? L10n.ui("定位未开启") : L10n.ui("暂时无法定位"), systemImage: "location.slash")
                 .font(.title2.bold())
-            Text("仍可浏览线路和聊天").foregroundStyle(.secondary)
-            Button(denied ? "打开设置" : "重新定位") {
+            Text(L10n.ui("仍可浏览线路和聊天")).foregroundStyle(.secondary)
+            Button(denied ? L10n.ui("打开设置") : L10n.ui("重新定位")) {
                 locationError = false
                 if denied, let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 } else { locating = true }
             }.buttonStyle(OutingButton())
-            Button("继续浏览") { locationError = false }.buttonStyle(OutingButton(secondary: true))
+            Button(L10n.ui("继续浏览")) { locationError = false }.buttonStyle(OutingButton(secondary: true))
         }.padding().presentationDetents([.height(254), .large]).presentationDragIndicator(.visible)
     }
 }

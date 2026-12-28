@@ -16,9 +16,17 @@ struct HikingReferenceMarker: Codable {
 }
 
 struct HikingReferencePath {
+    enum Shape: String {
+        case segmented = "分段", loop = "环线", open = "非环线"
+    }
+
+    static func shape(_ lines: [[CLLocationCoordinate2D]]) -> Shape {
+        guard lines.count == 1, let first = lines.first?.first, let last = lines.first?.last else { return .segmented }
+        return MKMapPoint(first).distance(to: MKMapPoint(last)) <= HikingReferenceDeviation.arrivalRadius ? .loop : .open
+    }
+
     static func shapeLabel(_ lines: [[CLLocationCoordinate2D]]) -> String {
-        guard lines.count == 1, let first = lines.first?.first, let last = lines.first?.last else { return "分段" }
-        return MKMapPoint(first).distance(to: MKMapPoint(last)) <= HikingReferenceDeviation.arrivalRadius ? "环线" : "非环线"
+        shape(lines).rawValue
     }
 
     struct Progress {

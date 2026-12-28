@@ -120,10 +120,10 @@ struct HikingHomeSearchView: View {
             closingAfterKeyboard = false
             location.cancel()
         }
-        .alert("暂时无法打开", isPresented: Binding(
+        .alert(L10n.ui("暂时无法打开"), isPresented: Binding(
             get: { message != nil }, set: { if !$0 { message = nil } }
         )) {
-            Button("好", role: .cancel) { message = nil }
+            Button(L10n.ui("好"), role: .cancel) { message = nil }
         } message: {
             Text(message ?? "")
         }
@@ -133,7 +133,7 @@ struct HikingHomeSearchView: View {
         VStack(spacing: 0) {
             Capsule().fill(.tertiary).frame(width: 36, height: 5)
                 .frame(maxWidth: .infinity, minHeight: 26)
-                .accessibilityLabel("搜索面板")
+                .accessibilityLabel(L10n.ui("搜索面板"))
                 .accessibilityAdjustableAction { direction in
                     session.focused = false
                     if direction == .increment { session.stop = session.stop == .map ? .preview : .list }
@@ -142,13 +142,13 @@ struct HikingHomeSearchView: View {
             HStack(spacing: 4) {
                 DrawerSearchBar(query: $session.query, focused: $session.focused, submit: session.submit)
                     .frame(height: 48)
-                Button("取消", action: cancelSearch).frame(minHeight: 44).fixedSize()
+                Button(L10n.ui("取消"), action: cancelSearch).frame(minHeight: 44).fixedSize()
             }
             .padding(.leading, 8)
             .padding(.trailing, 16)
             if !term.isEmpty {
-                Picker("搜索范围", selection: $session.scope) {
-                    ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker(L10n.ui("搜索范围"), selection: $session.scope) {
+                    ForEach(SearchScope.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
@@ -165,13 +165,13 @@ struct HikingHomeSearchView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(group.place?.name ?? group.routes.first?.title ?? "").font(.headline).lineLimit(1)
-                    Text(group.routes.first?.homeMetrics ?? "\(group.place?.publishedRouteCount ?? 0) 条线路")
+                    Text(group.routes.first?.homeMetrics ?? L10n.ui("{1} 条线路", "\(group.place?.publishedRouteCount ?? 0)"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("查看详情").font(.subheadline).foregroundStyle(.tint)
+                Text(L10n.ui("查看详情")).font(.subheadline).foregroundStyle(.tint)
             }
-            Button("返回结果", systemImage: "xmark.circle.fill") {
+            Button(L10n.ui("返回结果"), systemImage: "xmark.circle.fill") {
                 session.dismissPreview()
             }.labelStyle(.iconOnly).frame(width: 44, height: 44)
         }.padding(.horizontal).padding(.vertical, 10)
@@ -198,14 +198,14 @@ struct HikingHomeSearchView: View {
                     }
                 }
             } label: {
-                SearchRow(title: "当前位置", subtitle: "在地图上查看", symbol: "location",
+                SearchRow(title: L10n.ui("当前位置"), subtitle: L10n.ui("在地图上查看"), symbol: "location",
                           loading: location.isLoading)
             }
             .disabled(location.isLoading || pendingRecent != nil)
         }
         Section {
             if history.isEmpty {
-                Text("暂无最近搜索").foregroundStyle(.secondary)
+                Text(L10n.ui("暂无最近搜索")).foregroundStyle(.secondary)
             } else {
                 ForEach(history) { entry in
                     Button { pendingRecent = entry } label: {
@@ -214,19 +214,19 @@ struct HikingHomeSearchView: View {
                     }
                     .disabled(pendingRecent != nil || location.isLoading)
                     .swipeActions {
-                        Button("删除", role: .destructive) { history.removeAll { $0.id == entry.id } }
+                        Button(L10n.ui("删除"), role: .destructive) { history.removeAll { $0.id == entry.id } }
                     }
                 }
             }
         } header: {
             HStack {
-                Text("最近搜索")
+                Text(L10n.ui("最近搜索"))
                 Spacer()
                 if !history.isEmpty {
-                    Button("清空") { confirmClear = true }
+                    Button(L10n.ui("清空")) { confirmClear = true }
                         .disabled(pendingRecent != nil)
-                        .confirmationDialog("清空最近搜索？", isPresented: $confirmClear, titleVisibility: .visible) {
-                            Button("清空最近搜索", role: .destructive) { history = [] }
+                        .confirmationDialog(L10n.ui("清空最近搜索？"), isPresented: $confirmClear, titleVisibility: .visible) {
+                            Button(L10n.ui("清空最近搜索"), role: .destructive) { history = [] }
                         }
                 }
             }
@@ -269,7 +269,7 @@ private struct DrawerSearchBar: UIViewRepresentable {
     func makeUIView(context: Context) -> UISearchBar {
         let bar = UISearchBar()
         bar.searchBarStyle = .minimal
-        bar.placeholder = "搜索地点或线路"
+        bar.placeholder = L10n.ui("搜索地点或线路")
         bar.autocorrectionType = .no
         bar.autocapitalizationType = .none
         bar.searchTextField.accessibilityIdentifier = "hiking.home.search.field"
@@ -329,13 +329,13 @@ private struct HikingHomeSearchResults: View {
         List {
             if !showPlaces && !showRoutes {
                 if (scope != .routes && places.loading) || (scope != .places && routes.loading) {
-                    ProgressView("正在搜索…")
+                    ProgressView(L10n.ui("正在搜索…"))
                 } else {
                     ContentUnavailableView.search(text: term)
                 }
             }
             if showPlaces {
-                Section("地点") {
+                Section(L10n.ui("地点")) {
                     ForEach(session.visiblePlaces) { place in
                         HStack(spacing: 4) {
                             Button { open(.place(place)) } label: {
@@ -349,7 +349,7 @@ private struct HikingHomeSearchResults: View {
                                         }
                                     }
                                 } details: {
-                                    Text("\(place.publishedRouteCount) 条线路")
+                                    Text(L10n.ui("{1} 条线路", "\(place.publishedRouteCount)"))
                                     if let summary = place.summary, !summary.isEmpty {
                                         Text(summary).lineLimit(1)
                                     }
@@ -362,7 +362,7 @@ private struct HikingHomeSearchResults: View {
                 }
             }
             if showRoutes {
-                Section("线路") {
+                Section(L10n.ui("线路")) {
                     ForEach(session.visibleRoutes) { route in
                         HStack(spacing: 4) {
                             Button { open(.route(route)) } label: {
@@ -403,7 +403,7 @@ private struct HikingHomeSearchResults: View {
 
     @ViewBuilder private func mapButton(_ group: HomeExploreGroup) -> some View {
         if group.coordinate != nil {
-            Button("在地图上查看", systemImage: "map") { session.select(group) }
+            Button(L10n.ui("在地图上查看"), systemImage: "map") { session.select(group) }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.tint)
                 .frame(width: 44, height: 44)
@@ -416,11 +416,11 @@ private struct HikingHomeSearchResults: View {
         if let date = page.cachedAt { HikingBrowseCacheNotice(date: date) }
         if let error = page.error {
             Text(error).font(.footnote).foregroundStyle(.secondary)
-            Button("重试") { Task { await load(page.cursor != nil) } }
+            Button(L10n.ui("重试")) { Task { await load(page.cursor != nil) } }
         } else if page.loading {
             ProgressView()
         } else if page.cursor != nil {
-            Button("加载更多") { Task { await load(true) } }.disabled(page.loading)
+            Button(L10n.ui("加载更多")) { Task { await load(true) } }.disabled(page.loading)
         }
     }
 
@@ -551,7 +551,7 @@ private struct SearchRow: View {
 private struct RecentSearch: Codable, Identifiable, Hashable {
     enum Kind: String, Codable {
         case place, route
-        var title: String { self == .place ? "地点" : "线路" }
+        var title: String { self == .place ? L10n.ui("地点") : L10n.ui("线路") }
         var symbol: String { self == .place ? "mappin" : "figure.hiking" }
     }
 
@@ -567,7 +567,7 @@ private struct RecentSearch: Codable, Identifiable, Hashable {
             kind = .place
             targetID = place.id
             title = place.name
-            summary = "地点 · \(place.publishedRouteCount) 条线路"
+            summary = L10n.ui("地点 · {1} 条线路", "\(place.publishedRouteCount)")
         case .route(let route):
             kind = .route
             targetID = route.id
@@ -585,8 +585,8 @@ private final class SearchLocation: NSObject, @preconcurrency CLLocationManagerD
 
         var errorDescription: String? {
             switch self {
-            case .permission: "请在系统设置中允许 Hiking 使用定位。"
-            case .unavailable: "暂时无法获取当前位置，请稍后重试。"
+            case .permission: L10n.ui("请在系统设置中允许 Hiking 使用定位。")
+            case .unavailable: L10n.ui("暂时无法获取当前位置，请稍后重试。")
             }
         }
     }

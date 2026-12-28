@@ -82,9 +82,9 @@ extension HikingTransferAppDelegate: UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let reply = UNTextInputNotificationAction(
-            identifier: "HK_REPLY", title: "回复",
-            options: [.authenticationRequired], textInputButtonTitle: "发送", textInputPlaceholder: "输入消息")
-        let read = UNNotificationAction(identifier: "HK_MARK", title: "标为已读", options: [.authenticationRequired])
+            identifier: "HK_REPLY", title: L10n.ui("回复"),
+            options: [.authenticationRequired], textInputButtonTitle: L10n.ui("发送"), textInputPlaceholder: L10n.ui("输入消息"))
+        let read = UNNotificationAction(identifier: "HK_MARK", title: L10n.ui("标为已读"), options: [.authenticationRequired])
         let categories = [("HK_OPEN", [UNNotificationAction]()), ("HK_CHAT", [reply, read]), ("HK_READ", [read])]
         center.setNotificationCategories(
             Set(
@@ -137,7 +137,7 @@ extension HikingTransferAppDelegate: UNUserNotificationCenterDelegate {
         Task { @MainActor in
             defer { completion() }
             guard let card else {
-                NoticeHub.shared.message = "通知已过期，请查看最新消息"
+                NoticeHub.shared.message = L10n.ui("通知已过期，请查看最新消息")
                 return
             }
             await NoticeHub.shared.respond(card, identifier: identifier, input: input)
@@ -337,7 +337,7 @@ final class NoticeHub {
             return
         }
         guard let op = card.command(action: identifier, input: input) else {
-            message = "操作已失效或回复内容不符合要求，请打开会话重试"
+            message = L10n.ui("操作已失效或回复内容不符合要求，请打开会话重试")
             return
         }
         if op.path == "inbox/" {
@@ -359,7 +359,7 @@ final class NoticeHub {
             if op.path == "actions/", current == nil { await restoreBackgroundAction() }
             await drainMail()
             if op.path == "actions/" { await current?.flush() }
-        } catch { message = "操作未保存，请解锁后重试" }
+        } catch { message = L10n.ui("操作未保存，请解锁后重试") }
     }
     /// An authenticated text action can launch the process before a scene
     /// becomes active. Restrict this path to a revalidated account and epoch.
@@ -401,7 +401,7 @@ final class NoticeHub {
             guard service.alive, let data = op.body else { return }
             if op.expires < Date() {
                 try? await mailbox.remove(op.id)
-                message = "通知操作已过期"
+                message = L10n.ui("通知操作已过期")
                 continue
             }
             let expected = data["local"].bool() ? service.scope : service.binding
@@ -438,7 +438,7 @@ final class NoticeHub {
                 try await mailbox.remove(op.id)
                 service.track(action ? "action_started" : "opened", data["event"].text)
                 if action { await service.flush() } else { Task { await service.flush() } }
-            } catch { message = "操作未完成，稍后重试" }
+            } catch { message = L10n.ui("操作未完成，稍后重试") }
         }
     }
 }

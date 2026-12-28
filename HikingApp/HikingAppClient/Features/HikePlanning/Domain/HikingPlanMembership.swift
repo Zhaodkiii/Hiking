@@ -89,21 +89,21 @@ struct HikingPlanInvite: Decodable {
 enum HikingPlanMemberLabels {
     static func participation(_ code: String) -> String {
         switch code {
-        case "pending": "待审核"
-        case "accepted": "已加入"
-        case "reconfirm": "待重新确认"
-        case "rejected": "未通过"
-        case "withdrawn": "已退出"
-        case "removed": "已移出"
-        case "expired": "已失效"
-        default: "报名状态已更新"
+        case "pending": L10n.ui("待审核")
+        case "accepted": L10n.ui("已加入")
+        case "reconfirm": L10n.ui("待重新确认")
+        case "rejected": L10n.ui("未通过")
+        case "withdrawn": L10n.ui("已退出")
+        case "removed": L10n.ui("已移出")
+        case "expired": L10n.ui("已失效")
+        default: L10n.ui("报名状态已更新")
         }
     }
 
     static func date(_ value: String?) -> Date? { value.flatMap(HikingPlanDate.parse) }
 
     static func schedule(_ date: Date?, in zone: String?) -> String {
-        guard let date else { return "待定" }
+        guard let date else { return L10n.ui("待定") }
         var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
         if let zone, let timeZone = TimeZone(identifier: zone) {
             style.timeZone = timeZone
@@ -114,17 +114,17 @@ enum HikingPlanMemberLabels {
     static func message(_ error: Error) -> String {
         guard case let DestinationAPIError.http(_, code) = error else { return error.localizedDescription }
         switch code {
-        case "SOLD_OUT", "PLAN_FULL": return "名额已满，返回详情可查看最新状态。"
-        case "SIGNUP_CLOSED", "SIGNUP_NOT_OPEN": return "报名已停止，请查看最新安排。"
-        case "ITINERARY_CHANGED", "REVISION_CONFLICT": return "行程已更新，请核对新安排后重试。"
-        case "NOT_ENOUGH_PARTICIPANTS": return "已确认人数还未达到成行要求。"
-        case "MEETING_POINT_REQUIRED": return "请先在编辑计划中设置精确集合点。"
-        case "ROUTE_VERSION_UNAVAILABLE": return "当前线路版本已不可用，请联系发起人更新行程。"
-        case "INVITE_EXPIRED": return "邀请已失效，请发起人重新生成。"
-        case "FORMAL_ACCOUNT_REQUIRED": return "请使用正式账号登录后再操作。"
-        case "RECONFIRM_NOT_AVAILABLE": return "重新确认已截止，请查看最新报名状态。"
-        case "APPLICATION_ALREADY_EXISTS": return "已有报名，请从计划详情查看状态。"
-        case "PLAN_BRIEFING_UNAVAILABLE": return "当前账号已无法查看这份行前卡。"
+        case "SOLD_OUT", "PLAN_FULL": return L10n.ui("名额已满，返回详情可查看最新状态。")
+        case "SIGNUP_CLOSED", "SIGNUP_NOT_OPEN": return L10n.ui("报名已停止，请查看最新安排。")
+        case "ITINERARY_CHANGED", "REVISION_CONFLICT": return L10n.ui("行程已更新，请核对新安排后重试。")
+        case "NOT_ENOUGH_PARTICIPANTS": return L10n.ui("已确认人数还未达到成行要求。")
+        case "MEETING_POINT_REQUIRED": return L10n.ui("请先在编辑计划中设置精确集合点。")
+        case "ROUTE_VERSION_UNAVAILABLE": return L10n.ui("当前线路版本已不可用，请联系发起人更新行程。")
+        case "INVITE_EXPIRED": return L10n.ui("邀请已失效，请发起人重新生成。")
+        case "FORMAL_ACCOUNT_REQUIRED": return L10n.ui("请使用正式账号登录后再操作。")
+        case "RECONFIRM_NOT_AVAILABLE": return L10n.ui("重新确认已截止，请查看最新报名状态。")
+        case "APPLICATION_ALREADY_EXISTS": return L10n.ui("已有报名，请从计划详情查看状态。")
+        case "PLAN_BRIEFING_UNAVAILABLE": return L10n.ui("当前账号已无法查看这份行前卡。")
         default: return error.localizedDescription
         }
     }

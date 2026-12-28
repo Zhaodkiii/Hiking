@@ -59,7 +59,7 @@ struct HikingDestinationDetailContent: View {
         .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                ShareLink(item: shareText) { Label("分享地点", systemImage: "square.and.arrow.up") }
+                ShareLink(item: shareText) { Label(L10n.ui("分享地点"), systemImage: "square.and.arrow.up") }
                 HikingDestinationDetailBookmark(api: api, destination: destination)
                     .id("\(api.baseURL)-\(String(describing: api.accountID))-\(destination.id)")
             }
@@ -100,15 +100,15 @@ struct HikingDestinationDetailContent: View {
 
         if let cachedRoutes { HikingBrowseCacheNotice(date: cachedRoutes).padding(.horizontal, 20) }
         if loading {
-            ProgressView("正在加载线路").padding(24).frame(maxWidth: .infinity)
+            ProgressView(L10n.ui("正在加载线路")).padding(24).frame(maxWidth: .infinity)
         } else if let routeError {
             failure(routeError, retry: retryRoutes)
         } else if routes.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("徒步线路").font(.title.bold())
-                Text(relation == .all ? "这里暂时没有公开线路。" : "没有符合此条件的公开线路。").foregroundStyle(.secondary)
+                Text(L10n.ui("徒步线路")).font(.title.bold())
+                Text(relation == .all ? L10n.ui("这里暂时没有公开线路。") : L10n.ui("没有符合此条件的公开线路。")).foregroundStyle(.secondary)
                 if destination.center != nil {
-                    Button("查看附近起点") { showAll(.init(), true) }
+                    Button(L10n.ui("查看附近起点")) { showAll(.init(), true) }
                 }
             }.padding(20)
         } else {
@@ -120,7 +120,7 @@ struct HikingDestinationDetailContent: View {
     private func failure(_ message: String, retry: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(message).font(.subheadline).foregroundStyle(.secondary)
-            Button("重试", action: retry).frame(minHeight: 44)
+            Button(L10n.ui("重试"), action: retry).frame(minHeight: 44)
         }.padding(20)
     }
 }
@@ -148,7 +148,7 @@ private struct DestinationPlazaHeader: View {
                         DestinationPhoto(url:url).frame(width:85,height:70)
                             .clipShape(.rect(cornerRadius:15))
                             .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(.white,lineWidth:2))
-                    }.buttonStyle(.plain).accessibilityLabel("地点相册")
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.ui("地点相册"))
                         .matchedTransitionSource(id:0,in:transition)
                         .padding(.trailing,14).padding(.bottom,32)
                 }
@@ -157,9 +157,9 @@ private struct DestinationPlazaHeader: View {
                 VStack(alignment:.leading,spacing:4) {
                     Button(action:showInfo) {
                         Text(destination.name).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    }.buttonStyle(.plain).accessibilityHint("地点介绍与周边")
+                    }.buttonStyle(.plain).accessibilityHint(L10n.ui("地点介绍与周边"))
                         .accessibilityIdentifier("place.info")
-                    Text([region,destination.guide?.highestElevationM.map { "最高海拔 \($0) m" }]
+                    Text([region,destination.guide?.highestElevationM.map { L10n.ui("最高海拔 {1} m", "\($0)") }]
                             .compactMap { $0 }.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -169,7 +169,7 @@ private struct DestinationPlazaHeader: View {
                         item.name = destination.name
                         item.openInMaps(launchOptions:[MKLaunchOptionsDirectionsModeKey:MKLaunchOptionsDirectionsModeWalking])
                     } label: {
-                        Label("到这去",systemImage:"location.fill").font(.subheadline.bold())
+                        Label(L10n.ui("到这去"),systemImage:"location.fill").font(.subheadline.bold())
                     }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                 }
             }

@@ -36,19 +36,19 @@ struct HikingReviewPhotosView: View {
             if isImporting {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("正在导入照片，剩余 \(remaining) 张").font(.footnote)
-                    Button("取消导入") { importTask?.cancel() }.font(.footnote)
+                    Text(L10n.ui("正在导入照片，剩余 {1} 张", "\(remaining)")).font(.footnote)
+                    Button(L10n.ui("取消导入")) { importTask?.cancel() }.font(.footnote)
                 }
             }
             ForEach(failures) { failure in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("照片导入失败：\(failure.reason)").font(.footnote).foregroundStyle(.secondary)
+                    Text(L10n.ui("照片导入失败：{1}", "\(failure.reason)")).font(.footnote).foregroundStyle(.secondary)
                     HStack {
-                        Button("重试") {
+                        Button(L10n.ui("重试")) {
                             failures.removeAll { $0.id == failure.id }
                             beginImport([failure.item])
                         }.disabled(isImporting)
-                        Button("移除") { failures.removeAll { $0.id == failure.id } }
+                        Button(L10n.ui("移除")) { failures.removeAll { $0.id == failure.id } }
                     }.font(.subheadline).buttonStyle(.bordered)
                 }
             }
@@ -66,7 +66,7 @@ struct HikingReviewPhotosView: View {
                 .frame(minWidth: expanded ? nil : 64, maxWidth: expanded ? .infinity : nil)
                 .frame(height: expanded ? 44 : 82)
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: expanded ? 22 : 9))
-        }.disabled(isImporting).accessibilityLabel("添加照片").accessibilityIdentifier("review.photoPicker")
+        }.disabled(isImporting).accessibilityLabel(L10n.ui("添加照片")).accessibilityIdentifier("review.photoPicker")
     }
 
     private func thumbnail(_ id: UUID) -> some View {
@@ -88,13 +88,13 @@ struct HikingReviewPhotosView: View {
                     Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 25, height: 25)
                         .background(.white.opacity(0.94), in: Circle())
                         .frame(width: 44, height: 44, alignment: .topTrailing).padding(3)
-                }.accessibilityLabel("移除照片").accessibilityIdentifier("review.remove.\(id)")
+                }.accessibilityLabel(L10n.ui("移除照片")).accessibilityIdentifier("review.remove.\(id)")
             }
             Button {
                 review.coverID = id
                 _ = onImport()
             } label: {
-                Text(isCover ? "封面" : "设为封面").font(.caption.weight(.medium))
+                Text(isCover ? L10n.ui("封面") : L10n.ui("设为封面")).font(.caption.weight(.medium))
                     .padding(.horizontal, 9).padding(.vertical, 3)
                     .foregroundStyle(isCover ? Color.white : Color.primary)
                     .background(isCover ? Color.black : Color.clear, in: Capsule())

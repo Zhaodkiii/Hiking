@@ -17,12 +17,12 @@ struct NoticeOverlay: View {
     var body: some View {
         VStack {
             if hub.current?.resolving == true {
-                ProgressView("正在核验通知").padding().background(.regularMaterial, in: .rect(cornerRadius: 18))
+                ProgressView(L10n.ui("正在核验通知")).padding().background(.regularMaterial, in: .rect(cornerRadius: 18))
             } else if let message = hub.message {
                 HStack {
                     Text(message)
                     Spacer()
-                    Button("关闭") { hub.message = nil }
+                    Button(L10n.ui("关闭")) { hub.message = nil }
                 }.padding().background(.regularMaterial, in: .rect(cornerRadius: 18))
                     .task(id: message) {
                         do { try await Task.sleep(for: .seconds(6)) } catch { return }
@@ -44,7 +44,7 @@ struct NoticeOverlay: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.plain)
-                    Button("关闭", systemImage: "xmark.circle.fill") { hub.dismissBanner(banner.id) }
+                    Button(L10n.ui("关闭"), systemImage: "xmark.circle.fill") { hub.dismissBanner(banner.id) }
                         .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 44, height: 44)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -104,9 +104,9 @@ struct NoticeDestinationView: View {
                     if let route {
                         HikingPublishedRouteView(api: api, initial: route, selectRoute: chooseRoute)
                     } else if unavailable {
-                        ContentUnavailableView("线路暂时不可用", systemImage: "map")
+                        ContentUnavailableView(L10n.ui("线路暂时不可用"), systemImage: "map")
                     } else {
-                        ProgressView("正在核验线路")
+                        ProgressView(L10n.ui("正在核验线路"))
                     }
                 }
                 .task {
@@ -141,15 +141,15 @@ struct NoticeTrailTeamView: View {
                 TeamDetailsView(
                     session: session, value: team, recordingMode: false, push: { panel = $0 }, focus: { _ in })
             } else if loading {
-                ProgressView("正在核验队伍信息")
+                ProgressView(L10n.ui("正在核验队伍信息"))
             } else {
                 ContentUnavailableView {
-                    Label("当前队伍不可用", systemImage: "person.2.slash")
+                    Label(L10n.ui("当前队伍不可用"), systemImage: "person.2.slash")
                 } description: {
-                    Text("请检查网络或确认你仍在队伍中。")
+                    Text(L10n.ui("请检查网络或确认你仍在队伍中。"))
                 } actions: {
-                    Button("重试") { attempt += 1 }
-                    Button("返回消息") { dismiss() }
+                    Button(L10n.ui("重试")) { attempt += 1 }
+                    Button(L10n.ui("返回消息")) { dismiss() }
                 }
             }
         }
@@ -187,14 +187,14 @@ struct NoticeApprovalView: View {
                 HikingPlanOrganizerView(api: api, initial: plan)
             } else if unavailable {
                 ContentUnavailableView {
-                    Label("暂时无法管理报名", systemImage: "person.2.slash")
+                    Label(L10n.ui("暂时无法管理报名"), systemImage: "person.2.slash")
                 } description: {
-                    Text("请检查网络或确认你仍有管理权限。")
+                    Text(L10n.ui("请检查网络或确认你仍有管理权限。"))
                 } actions: {
-                    Button("重新检查") { attempt += 1 }
+                    Button(L10n.ui("重新检查")) { attempt += 1 }
                 }
             } else {
-                ProgressView("正在核验管理权限")
+                ProgressView(L10n.ui("正在核验管理权限"))
             }
         }
         .task(id: attempt) {

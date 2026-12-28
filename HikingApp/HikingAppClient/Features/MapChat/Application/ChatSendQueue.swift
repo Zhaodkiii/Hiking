@@ -334,7 +334,7 @@ extension ChatRuntime {
                     try await store.settle(receipt, room: job.room)
                 }
                 guard epoch == generation else { return }
-                if receipt.state == "rejected" { lastError = job.parts.isEmpty ? receipt.reasonCode ?? ChatFailure.rejected.localizedDescription : "图片未通过校验，请重新选择" }
+                if receipt.state == "rejected" { lastError = job.parts.isEmpty ? receipt.reasonCode ?? ChatFailure.rejected.localizedDescription : L10n.ui("图片未通过校验，请重新选择") }
                 if let room = activeRoom, room.id == job.room { try await publish(room) }
                 if !job.parts.isEmpty { ChatPhotoTiming.mark("settled", job.id) }
                 // Release the sending lane immediately. One inbox update suffices for a burst.

@@ -15,7 +15,7 @@ private struct HikingCameraControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "cn.zhaodk.DreamHua.camera") {
             ControlWidgetButton(action: HikingCameraIntent()) {
-                Label("徒步相机", systemImage: "camera.fill")
+                Label(String(localized: "徒步相机"), systemImage: "camera.fill")
             }
         }.displayName("徒步相机")
     }
@@ -95,7 +95,7 @@ private struct ActivityIcon: View {
             .foregroundStyle(Palette.status(running))
             .frame(width: 24, height: 24)
             .overlay(Circle().strokeBorder(Palette.status(running).opacity(0.48)))
-            .accessibilityLabel(running ? "徒步记录中" : "徒步已暂停")
+            .accessibilityLabel(running ? String(localized: "徒步记录中") : String(localized: "徒步已暂停"))
     }
 }
 
@@ -107,7 +107,7 @@ private struct StatusLabel: View {
             ActivityIcon(running: running)
                 .accessibilityHidden(true)
             Circle().fill(Palette.status(running)).frame(width: 5, height: 5)
-            Text(running ? "记录中…" : "已暂停")
+            Text(running ? String(localized: "记录中…") : String(localized: "已暂停"))
                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
         }
         .accessibilityElement(children: .combine)
@@ -133,15 +133,15 @@ private struct HikeMetrics: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            metric("耗时") { ElapsedTime(state: state) }
-            metric("距离") {
+            metric(String(localized: "耗时")) { ElapsedTime(state: state) }
+            metric(String(localized: "距离")) {
                 if distance < 1000 {
                     value(distance, unit: "m", digits: 0)
                 } else {
                     value(distance / 1000, unit: "km", digits: 2)
                 }
             }
-            metric("爬升") {
+            metric(String(localized: "爬升")) {
                 value(state.ascentMeters.isFinite ? max(0, state.ascentMeters) : 0, unit: "m", digits: 0)
             }
         }

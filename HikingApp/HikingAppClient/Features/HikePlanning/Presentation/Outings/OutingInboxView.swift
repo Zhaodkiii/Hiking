@@ -9,7 +9,7 @@ struct OutingInvitationLink: View {
             NavigationLink {
                 OutingInboxView(api: api)
             } label: {
-                Label("同行邀请", systemImage: "person.2.badge.plus")
+                Label(L10n.ui("同行邀请"), systemImage: "person.2.badge.plus")
             }
             .badge(pending)
             .task(id: "\(api.accountID ?? 0)-\(phase)") {
@@ -30,22 +30,22 @@ struct OutingNoticeRow: View {
     let item: OutingInbox.Invitation
     static func stateLabel(_ item:OutingInbox.Invitation) -> String {
         switch item.state {
-        case "pending": item.incoming ? "待你处理" : "等待对方确认"
-        case "accepted": "已同意同行"
-        case "declined": "已婉拒"
-        case "revoked": "邀请已撤回"
-        case "left": "已取消同行"
-        default: "邀请已失效"
+        case "pending": item.incoming ? L10n.ui("待你处理") : L10n.ui("等待对方确认")
+        case "accepted": L10n.ui("已同意同行")
+        case "declined": L10n.ui("已婉拒")
+        case "revoked": L10n.ui("邀请已撤回")
+        case "left": L10n.ui("已取消同行")
+        default: L10n.ui("邀请已失效")
         }
     }
     var body: some View {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(item.incoming ? "\(item.name) 邀请你同行" : "已邀请 \(item.name)").font(.headline)
+                    Text(item.incoming ? L10n.ui("{1} 邀请你同行", "\(item.name)") : L10n.ui("已邀请 {1}", "\(item.name)")).font(.headline)
                     Text(Self.stateLabel(item)).font(.subheadline).foregroundStyle(.secondary)
                     Text(item.destination + " · " + item.title)
-                    Label(item.day + "  " + (item.departure.map { String($0.prefix(5)) } ?? "时间待定"), systemImage: "calendar")
+                    Label(item.day + "  " + (item.departure.map { String($0.prefix(5)) } ?? L10n.ui("时间待定")), systemImage: "calendar")
                     if let room = item.roomId {
-                        NavigationLink(item.state == "accepted" ? "两人同行 · 继续聊天" : "在私聊中查看邀请") {
+                        NavigationLink(item.state == "accepted" ? L10n.ui("两人同行 · 继续聊天") : L10n.ui("在私聊中查看邀请")) {
                             HikingChatConversation(roomID: room, invitationID: item.id)
                         }
                     }
@@ -64,15 +64,15 @@ struct OutingInboxView: View {
             if loading { ProgressView() }
             if let error {
                 Text(error).foregroundStyle(.secondary)
-                Button("重新加载") { Task { await reload() } }
+                Button(L10n.ui("重新加载")) { Task { await reload() } }
             } else if items.isEmpty && !loading {
-                ContentUnavailableView("暂无同行邀请", systemImage: "person.2", description: Text("在地点详情的同行日历中挑选日期，邀请伙伴。"))
+                ContentUnavailableView(L10n.ui("暂无同行邀请"), systemImage: "person.2", description: Text(L10n.ui("在地点详情的同行日历中挑选日期，邀请伙伴。")))
             }
             ForEach(items) { item in
                 OutingNoticeRow(item:item)
             }
         }
-        .navigationTitle("同行邀请")
+        .navigationTitle(L10n.ui("同行邀请"))
         .task { await reload() }
         .refreshable { await reload() }
     }
@@ -107,7 +107,7 @@ struct OutingMyTrips: View {
                     NavigationLink {
                         HikingChatConversation(roomID: room, invitationID: pair.id)
                     } label: {
-                        Label(pair.destination + " · " + pair.day + " · 与" + pair.name + "同行", systemImage: "person.2.fill")
+                        Label(pair.destination + " · " + pair.day + L10n.ui(" · 与") + pair.name + L10n.ui("同行"), systemImage: "person.2.fill")
                     }
                 }
             }
@@ -116,8 +116,8 @@ struct OutingMyTrips: View {
                     HStack {
                         Image(systemName: "person.crop.circle").font(.title2)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.destination + " · 单人前往").font(.headline)
-                            Text(OutingClock.label.string(from: item.date) + "  " + (item.departure.map { String($0.prefix(5)) } ?? "时间待定"))
+                            Text(item.destination + L10n.ui(" · 单人前往")).font(.headline)
+                            Text(OutingClock.label.string(from: item.date) + "  " + (item.departure.map { String($0.prefix(5)) } ?? L10n.ui("时间待定")))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -125,7 +125,7 @@ struct OutingMyTrips: View {
                     }.padding(14).background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 16))
                 }.buttonStyle(.plain)
             }
-            if let error, !firstOnly { Button(error + " · 重试") { refresh += 1 } }
+            if let error, !firstOnly { Button(error + L10n.ui(" · 重试")) { refresh += 1 } }
         }
         .task(id: "\(api.accountID ?? 0)-\(refresh)") {
             do {

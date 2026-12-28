@@ -36,7 +36,7 @@ struct HikingImportFlow: View {
                 if busy {
                     VStack(spacing: 24) {
                         ProgressView(progress)
-                        if !saving { Button("停止读取") { job?.cancel() } }
+                        if !saving { Button(L10n.ui("停止读取")) { job?.cancel() } }
                     }
                 } else if choosing {
                     choices
@@ -51,11 +51,11 @@ struct HikingImportFlow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(choosing ? "导入" : "路线预览")
+            .navigationTitle(choosing ? L10n.ui("导入") : L10n.ui("路线预览"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark") {
+                    Button(L10n.ui("关闭"), systemImage: "xmark") {
                         dismiss()
                     }.disabled(busy)
                 }
@@ -71,8 +71,8 @@ struct HikingImportFlow: View {
         .presentationDetents(choosing && !health ? [.medium, .large] : [.large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(busy)
-        .alert("暂时无法跟走", isPresented: Binding(get: { referenceError != nil }, set: { if !$0 { referenceError = nil } })) {
-            Button("好") {}
+        .alert(L10n.ui("暂时无法跟走"), isPresented: Binding(get: { referenceError != nil }, set: { if !$0 { referenceError = nil } })) {
+            Button(L10n.ui("好")) {}
         } message: { Text(referenceError ?? "") }
         .fileImporter(isPresented: $picking, allowedContentTypes: ["gpx","kml","kmz"].compactMap {
             UTType(filenameExtension: $0)
@@ -101,8 +101,8 @@ struct HikingImportFlow: View {
     private var choices: some View {
         ScrollView {
             VStack(spacing: 16) {
-            choice("Apple 健康", "导入活动，只有徒步计入徒步统计", "heart.fill", .pink) { health = true }
-            choice("路线文件", "GPX、KML、KMZ · 最多 20 项", "folder.fill", green) { picking = true }
+            choice(L10n.ui("Apple 健康"), L10n.ui("导入活动，只有徒步计入徒步统计"), "heart.fill", .pink) { health = true }
+            choice(L10n.ui("路线文件"), L10n.ui("GPX、KML、KMZ · 最多 20 项"), "folder.fill", green) { picking = true }
             privacy
             }.padding()
         }.scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(.center, for: .alignment)
@@ -131,26 +131,26 @@ struct HikingImportFlow: View {
     }
 
     private var privacy: some View {
-        Label(files.folder.lastPathComponent == "guest" ? "仅保存在本机访客空间" : "仅自己可见，徒步记录遵循自动同步设置", systemImage: "lock")
+        Label(files.folder.lastPathComponent == "guest" ? L10n.ui("仅保存在本机访客空间") : L10n.ui("仅自己可见，徒步记录遵循自动同步设置"), systemImage: "lock")
             .font(.footnote).foregroundStyle(.secondary)
     }
 
     private var issues: some View {
         List {
-            if !saved.isEmpty { Text("已保存 \(saved.count) 项") }
+            if !saved.isEmpty { Text(L10n.ui("已保存 {1} 项", "\(saved.count)")) }
             messages
             ForEach(saveErrors.indices, id: \.self) { Text(saveErrors[$0]) }
             if !sources.isEmpty {
-                Button("重试保存 \(sources.count) 项", action: save)
+                Button(L10n.ui("重试保存 {1} 项", "\(sources.count)"), action: save)
             } else {
-                Button("完成") { dismiss() }
+                Button(L10n.ui("完成")) { dismiss() }
             }
         }
     }
 
     private func follow(_ source: HikingGPXFiles.Source) {
         guard !busy else { return }
-        progress = "正在载入路线"
+        progress = L10n.ui("正在载入路线")
         busy = true
         job = Task {
             defer { busy = false }
@@ -193,7 +193,7 @@ struct HikingImportFlow: View {
                 let known = try files.list()
                 for (i, input) in inputs.enumerated() {
                     if Task.isCancelled { return }
-                    progress = "正在读取 \(i + 1) / \(inputs.count)"
+                    progress = L10n.ui("正在读取 {1} / {2}", "\(i + 1)", "\(inputs.count)")
                     do {
                         let source: HikingGPXFiles.Source
                         switch input {
@@ -202,7 +202,7 @@ struct HikingImportFlow: View {
                         }
                         try Task.checkCancellation()
                         guard try HikingGPXFiles.validateImport(source, pending: sources, known: known) else {
-                            warnings.append("\(input.title) 已存在，已跳过。")
+                            warnings.append(L10n.ui("{1} 已存在，已跳过。", "\(input.title)"))
                             continue
                         }
                         var candidate = source
@@ -224,7 +224,7 @@ struct HikingImportFlow: View {
 
     private func save() {
         guard !busy else { return }
-        progress = "正在保存"
+        progress = L10n.ui("正在保存")
         busy = true
         saving = true
         job = Task {

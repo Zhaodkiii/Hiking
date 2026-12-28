@@ -100,11 +100,11 @@ struct HikingLiveRouteCards: View {
                 .frame(width: 80, height: 84)
                 .background(Color(red: 0.86, green: 0.94, blue: 0.85), in: .rect(cornerRadius: 16))
             VStack(alignment: .leading, spacing: 6) {
-                Text(routes.isEmpty ? "暂无公开线路" : "全部线路").font(.title3.bold())
-                Text(routes.isEmpty ? "仍可浏览地图" : "\(routes.count) 条线路")
+                Text(routes.isEmpty ? L10n.ui("暂无公开线路") : L10n.ui("全部线路")).font(.title3.bold())
+                Text(routes.isEmpty ? L10n.ui("仍可浏览地图") : L10n.ui("{1} 条线路", "\(routes.count)"))
                     .font(.subheadline).foregroundStyle(.secondary)
                 if !routes.isEmpty {
-                    Label("横滑选择线路", systemImage: "hand.draw").font(.caption.weight(.medium))
+                    Label(L10n.ui("横滑选择线路"), systemImage: "hand.draw").font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
             }.lineLimit(1).minimumScaleFactor(0.75)
@@ -133,9 +133,9 @@ struct HikingLiveRouteCards: View {
                         .font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 3)
                         .foregroundStyle(.white).background(Color.outingGreen, in: .capsule)
                     if route.demo == true {
-                        Text("示意线路").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.ui("示意线路")).font(.caption).foregroundStyle(.secondary)
                     } else if route.coverage != "complete" {
-                        Text("部分线路").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.ui("部分线路")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                     Text("\(index + 1) / \(routes.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -144,7 +144,7 @@ struct HikingLiveRouteCards: View {
         }
         .liveCardSurface()
         .accessibilityElement(children: .combine)
-        .accessibilityHint("打开线路详情")
+        .accessibilityHint(L10n.ui("打开线路详情"))
     }
 
     @ViewBuilder private func cover(_ route: HikingPublishedRoute, index: Int) -> some View {

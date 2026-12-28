@@ -26,9 +26,9 @@ struct HikingSavedRoutesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("线路列表", selection: $section) {
+            Picker(L10n.ui("线路列表"), selection: $section) {
                 ForEach(Section.allCases, id: \.self) { value in
-                    Text(value.rawValue).tag(value)
+                    Text(L10n.ui(value.rawValue)).tag(value)
                 }
             }
             .pickerStyle(.segmented)
@@ -41,7 +41,7 @@ struct HikingSavedRoutesView: View {
             case .places: HikingDestinationDetailSavedList(api: api, selectRoute: selectRoute)
             }
         }
-        .navigationTitle(section == .downloads ? "离线下载" : section.rawValue)
+        .navigationTitle(section == .downloads ? L10n.ui("离线下载") : L10n.ui(section.rawValue))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: section) {
             if section == .favorites, api.accountID != nil { await loadFavorites() }
@@ -77,18 +77,18 @@ struct HikingSavedRoutesView: View {
         let partials = offline.partials(server: api.baseURL)
         return Group {
             if packages.isEmpty && partials.isEmpty {
-                ContentUnavailableView("还没有下载线路", systemImage: "arrow.down.circle",
-                                       description: Text("在线路详情下载指定版本，断网后可从这里打开。"))
+                ContentUnavailableView(L10n.ui("还没有下载线路"), systemImage: "arrow.down.circle",
+                                       description: Text(L10n.ui("在线路详情下载指定版本，断网后可从这里打开。")))
             } else {
                 List {
                     if !partials.isEmpty {
-                        SwiftUI.Section("下载与修复任务") {
+                        SwiftUI.Section(L10n.ui("下载与修复任务")) {
                             ForEach(partials, id: \.versionId) { route in
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text("\(route.title) · 第 \(route.versionNo) 版").font(.headline)
+                                    Text(L10n.ui("{1} · 第 {2} 版", "\(route.title)", "\(route.versionNo)")).font(.headline)
                                     HikingRouteSaveActions(route: route, api: api, repair: true, resuming: true)
                                     if offline.progress(for: route, server: api.baseURL) == nil {
-                                        Button("取消并移除未完成的下载", role: .destructive) { cancelling = route }
+                                        Button(L10n.ui("取消并移除未完成的下载"), role: .destructive) { cancelling = route }
                                             .buttonStyle(.borderless)
                                     }
                                     if let removalFailure { Text(removalFailure).font(.footnote) }
@@ -97,8 +97,8 @@ struct HikingSavedRoutesView: View {
                         }
                     }
                     if !packages.isEmpty {
-                        Picker("排序", selection: $order) {
-                            ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        Picker(L10n.ui("排序"), selection: $order) {
+                            ForEach(Order.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
                         }
                         ForEach(packages) { package in
                             NavigationLink {
@@ -106,14 +106,14 @@ struct HikingSavedRoutesView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HikingPublicRouteRow(route: package.route)
-                                    Text("第 \(package.id.versionNo) 版 · " + package.downloadedAt.formatted(date: .abbreviated, time: .shortened))
+                                    Text(L10n.ui("第 {1} 版 · ", "\(package.id.versionNo)") + package.downloadedAt.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption).foregroundStyle(.secondary)
                                     if let size = sizes[package.id] {
-                                        Text("本机占用 \(size.formatted(.byteCount(style: .file)))")
+                                        Text(L10n.ui("本机占用 {1}", "\(size.formatted(.byteCount(style: .file)))"))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                     if offline.damaged.contains(package.id) {
-                                        Label("需修复", systemImage: "exclamationmark.triangle")
+                                        Label(L10n.ui("需修复"), systemImage: "exclamationmark.triangle")
                                     }
                                 }
                             }
@@ -128,16 +128,16 @@ struct HikingSavedRoutesView: View {
                         sizes[package.id] = size
                     }
                 }
-                .confirmationDialog("取消此下载？", isPresented: Binding(
+                .confirmationDialog(L10n.ui("取消此下载？"), isPresented: Binding(
                     get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }
                 ), presenting: cancelling) { route in
-                    Button("移除未完成的下载", role: .destructive) {
+                    Button(L10n.ui("移除未完成的下载"), role: .destructive) {
                         do {
                             try offline.cancelPartial(route, server: api.baseURL)
                             removalFailure = nil
                         } catch { removalFailure = error.localizedDescription }
                     }
-                } message: { _ in Text("只移除暂存分块，已下载版本和活动记录会保留。") }
+                } message: { _ in Text(L10n.ui("只移除暂存分块，已下载版本和活动记录会保留。")) }
             }
         }
     }
@@ -145,8 +145,8 @@ struct HikingSavedRoutesView: View {
     private var favoritesList: some View {
         Group {
             if api.accountID == nil {
-                ContentUnavailableView("登录后查看收藏", systemImage: "bookmark",
-                                       description: Text("已下载的公开线路可以在本机离线查看。"))
+                ContentUnavailableView(L10n.ui("登录后查看收藏"), systemImage: "bookmark",
+                                       description: Text(L10n.ui("已下载的公开线路可以在本机离线查看。")))
             } else {
                 List {
                     ForEach(favorites) { item in
@@ -157,29 +157,29 @@ struct HikingSavedRoutesView: View {
                                 HikingPublicRouteRow(route: route)
                             }
                         } else {
-                            Label("该收藏线路已不可用", systemImage: "slash.circle")
+                            Label(L10n.ui("该收藏线路已不可用"), systemImage: "slash.circle")
                                 .swipeActions {
-                                    Button("取消收藏", role: .destructive) {
+                                    Button(L10n.ui("取消收藏"), role: .destructive) {
                                         Task { await removeFavorite(item) }
                                     }
                                 }
-                                .accessibilityAction(named: Text("取消收藏")) {
+                                .accessibilityAction(named: Text(L10n.ui("取消收藏"))) {
                                     Task { await removeFavorite(item) }
                                 }
                         }
                     }
                     if let cursor {
-                        Button("加载更多") { Task { await loadFavorites(after: cursor) } }
+                        Button(L10n.ui("加载更多")) { Task { await loadFavorites(after: cursor) } }
                             .disabled(loading)
                     }
                     if let error {
                         Text(error).foregroundStyle(.secondary)
-                        Button("重新加载") { Task { await loadFavorites() } }
+                        Button(L10n.ui("重新加载")) { Task { await loadFavorites() } }
                     } else if loading {
                         ProgressView().frame(maxWidth: .infinity)
                     } else if didLoadFavorites && favorites.isEmpty {
-                        ContentUnavailableView("还没有收藏", systemImage: "bookmark",
-                                               description: Text("在线路详情收藏，方便下次查找。"))
+                        ContentUnavailableView(L10n.ui("还没有收藏"), systemImage: "bookmark",
+                                               description: Text(L10n.ui("在线路详情收藏，方便下次查找。")))
                             .listRowBackground(Color.clear)
                     }
                 }
@@ -235,8 +235,8 @@ struct HikingRouteSaveActions: View {
                 HStack(spacing: 12) {
                     Label {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("线路数据")
-                            Text("轨迹、点位和照片缩略图")
+                            Text(L10n.ui("线路数据"))
+                            Text(L10n.ui("轨迹、点位和照片缩略图"))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -248,7 +248,7 @@ struct HikingRouteSaveActions: View {
                 }
             } else {
                 packageAction.buttonStyle(.bordered)
-                Text("线路包保存轨迹、点位和附带的缩略图。下载后可单独导入本机栅格底图。")
+                Text(L10n.ui("线路包保存轨迹、点位和附带的缩略图。下载后可单独导入本机栅格底图。"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -258,19 +258,19 @@ struct HikingRouteSaveActions: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .confirmationDialog("下载第 \(route.versionNo) 版", isPresented: $showsConfirmation, titleVisibility: .visible) {
+        .confirmationDialog(L10n.ui("下载第 {1} 版", "\(route.versionNo)"), isPresented: $showsConfirmation, titleVisibility: .visible) {
             if let prepared {
-                Button("仅 Wi-Fi 下载") {
+                Button(L10n.ui("仅 Wi-Fi 下载")) {
                     Task { await download(prepared, allowCellular: false) }
                 }
-                Button("本次允许使用蜂窝网络") {
+                Button(L10n.ui("本次允许使用蜂窝网络")) {
                     Task { await download(prepared, allowCellular: true) }
                 }
             }
-            Button("取消", role: .cancel) { prepared = nil }
+            Button(L10n.ui("取消"), role: .cancel) { prepared = nil }
         } message: {
             if let prepared {
-                Text("线路包 \(prepared.downloadBytes.formatted(.byteCount(style: .file)))，还需下载 \(prepared.missingCount) 个文件，预计 \(prepared.bytesToTransfer.formatted(.byteCount(style: .file)))。需预留约 \(prepared.peak.formatted(.byteCount(style: .file))) 工作空间。底图需单独导入。")
+                Text(L10n.ui("线路包 {1}，还需下载 {2} 个文件，预计 {3}。需预留约 {4} 工作空间。底图需单独导入。", "\(prepared.downloadBytes.formatted(.byteCount(style: .file)))", "\(prepared.missingCount)", "\(prepared.bytesToTransfer.formatted(.byteCount(style: .file)))", "\(prepared.peak.formatted(.byteCount(style: .file)))"))
             }
         }
     }
@@ -279,35 +279,35 @@ struct HikingRouteSaveActions: View {
     private var packageAction: some View {
         if let progress = offline.progress(for: route, server: api.baseURL) {
             ProgressView(value: progress.fraction) {
-                Text(inline ? "正在下载" : "正在下载第 \(route.versionNo) 版")
+                Text(inline ? L10n.ui("正在下载") : L10n.ui("正在下载第 {1} 版", "\(route.versionNo)"))
             } currentValueLabel: {
                 Text(progress.fraction, format: .percent.precision(.fractionLength(0)))
             }
             .font(.footnote)
             .frame(maxWidth: inline ? 120 : .infinity)
-            Button("暂停") { offline.pause(route, server: api.baseURL) }
-                .accessibilityLabel("暂停线路下载")
+            Button(L10n.ui("暂停")) { offline.pause(route, server: api.baseURL) }
+                .accessibilityLabel(L10n.ui("暂停线路下载"))
         } else if offline.isWaiting(route, server: api.baseURL) {
-            Button("停止自动继续") { offline.pause(route, server: api.baseURL) }
+            Button(L10n.ui("停止自动继续")) { offline.pause(route, server: api.baseURL) }
         } else if !repair, let package = offline.downloaded(route, server: api.baseURL) {
             NavigationLink {
                 HikingOfflineRouteView(api: api, package: package, selectRoute: selectRoute)
             } label: {
-                packageLabel("打开已下载线路", shortTitle: "打开", symbol: "checkmark.circle")
+                packageLabel(L10n.ui("打开已下载线路"), shortTitle: L10n.ui("打开"), symbol: "checkmark.circle")
             }
             .accessibilityIdentifier("hikingRoute.openDownloaded")
         } else if preparing {
             if inline {
-                ProgressView().accessibilityLabel("正在读取线路包")
+                ProgressView().accessibilityLabel(L10n.ui("正在读取线路包"))
             } else {
-                ProgressView("正在读取线路包…")
+                ProgressView(L10n.ui("正在读取线路包…"))
             }
         } else {
             Button {
                 Task { await prepare() }
             } label: {
-                packageLabel(resuming ? "继续下载" : repair ? "检查并修复线路包" : "下载第 \(route.versionNo) 版",
-                             shortTitle: "下载", symbol: "arrow.down.circle")
+                packageLabel(resuming ? L10n.ui("继续下载") : repair ? L10n.ui("检查并修复线路包") : L10n.ui("下载第 {1} 版", "\(route.versionNo)"),
+                             shortTitle: L10n.ui("下载"), symbol: "arrow.down.circle")
             }
             .accessibilityIdentifier("hikingRoute.download")
         }

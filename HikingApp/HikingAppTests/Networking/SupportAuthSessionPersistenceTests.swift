@@ -517,7 +517,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
         await lifecycle.handleServerAuthInvalidationIfNeeded(generation: generation, code: 40105, message: "")
         XCTAssertEqual(lifecycle.sessionState, .signedOut)
         XCTAssertEqual(lifecycle.authorization, .requiresLogin)
-        XCTAssertTrue(lifecycle.invalidationMessage?.contains("其他设备") == true)
+        XCTAssertTrue(lifecycle.invalidationMessage?.contains((L10n.usesChinese ? "其他设备" : "another device")) == true)
         lifecycle.dismissInvalidationMessage()
         await lifecycle.handleServerAuthInvalidationIfNeeded(generation: generation, code: 40105, message: "")
         XCTAssertNil(lifecycle.invalidationMessage)
@@ -541,8 +541,8 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
 
     @MainActor
     func testInvalidationMessagesAreSpecificAndDoNotDisplayRawBackendText() {
-        XCTAssertTrue(AppLifecycleCoordinator.reauthenticationMessage(code: 40105, message: "").contains("其他设备"))
-        XCTAssertTrue(AppLifecycleCoordinator.reauthenticationMessage(code: 40103, message: "").contains("不可用"))
+        XCTAssertTrue(AppLifecycleCoordinator.reauthenticationMessage(code: 40105, message: "").contains((L10n.usesChinese ? "其他设备" : "another device")))
+        XCTAssertTrue(AppLifecycleCoordinator.reauthenticationMessage(code: 40103, message: "").contains((L10n.usesChinese ? "不可用" : "unavailable")))
         XCTAssertFalse(AppLifecycleCoordinator.reauthenticationMessage(code: nil, message: "raw").contains("raw"))
     }
 

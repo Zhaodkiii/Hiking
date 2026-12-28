@@ -6,9 +6,9 @@ struct CommunityMedal: Decodable {
     let threshold: Double
     let enabled: Bool
     static let defaults = [
-        Self(slot: 0, title: "初上山野", threshold: 1, enabled: true),
-        Self(slot: 1, title: "百里足迹", threshold: 100, enabled: true),
-        Self(slot: 2, title: "云端行者", threshold: 10000, enabled: true)
+        Self(slot: 0, title: L10n.ui("初上山野"), threshold: 1, enabled: true),
+        Self(slot: 1, title: L10n.ui("百里足迹"), threshold: 100, enabled: true),
+        Self(slot: 2, title: L10n.ui("云端行者"), threshold: 10000, enabled: true)
     ]
 }
 
@@ -21,7 +21,7 @@ struct RecommendedHikers: View {
     var body: some View {
         VStack(alignment: .leading) {
             if !items.isEmpty {
-                Text("推荐创作者").font(.headline).padding(.horizontal, 20)
+                Text(L10n.ui("推荐创作者")).font(.headline).padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 18) {
                         ForEach(items, id: \.publicId) { author in
@@ -31,7 +31,7 @@ struct RecommendedHikers: View {
                                 VStack {
                                     HikerAvatar(url: author.avatarUrl, size: 54)
                                     Text(author.nickname).lineLimit(1).font(.footnote.bold())
-                                    Text("\(author.routeCount) 条线路").font(.caption).foregroundStyle(.secondary)
+                                    Text(L10n.ui("{1} 条线路", "\(author.routeCount)")).font(.caption).foregroundStyle(.secondary)
                                 }.frame(width: 94)
                             }.buttonStyle(.plain)
                         }
@@ -67,26 +67,26 @@ struct CommunityReportButton: View {
             kind = photos == nil ? "profile" : "route"
             open = true
         } label: {
-            Label(photos == nil ? "举报用户" : "举报线路或照片", systemImage: "flag")
+            Label(photos == nil ? L10n.ui("举报用户") : L10n.ui("举报线路或照片"), systemImage: "flag")
         }
         .sheet(isPresented: $open) {
             NavigationStack {
                 Form {
-                    Picker("举报对象", selection: $kind) {
+                    Picker(L10n.ui("举报对象"), selection: $kind) {
                         if let photos {
-                            Text("线路").tag("route")
+                            Text(L10n.ui("线路")).tag("route")
                             ForEach(photos.indices, id: \.self) { i in
-                                Text("第 \(i+1) 张照片").tag(photos[i].uuidString.lowercased())
+                                Text(L10n.ui("第 {1} 张照片", "\(i+1)")).tag(photos[i].uuidString.lowercased())
                             }
                         } else {
-                            Text("主页").tag("profile")
-                            Text("昵称").tag("nickname")
-                            Text("头像").tag("avatar")
-                            Text("简介").tag("bio")
+                            Text(L10n.ui("主页")).tag("profile")
+                            Text(L10n.ui("昵称")).tag("nickname")
+                            Text(L10n.ui("头像")).tag("avatar")
+                            Text(L10n.ui("简介")).tag("bio")
                         }
                     }
-                    TextField("请说明原因，最多 500 字", text: $reason, axis: .vertical).lineLimit(3...8)
-                    Button("提交举报") {
+                    TextField(L10n.ui("请说明原因，最多 500 字"), text: $reason, axis: .vertical).lineLimit(3...8)
+                    Button(L10n.ui("提交举报")) {
                         busy = true
                         Task {
                             defer { busy = false }
@@ -95,15 +95,15 @@ struct CommunityReportButton: View {
                             do {
                                 let _: Receipt = try await api.send("reports/", method: "POST", body: body, authenticated: true)
                                 reason = ""
-                                notice = "举报已提交"
-                            } catch { notice = "提交失败，请确认举报对象仍公开且不属于自己。" }
+                                notice = L10n.ui("举报已提交")
+                            } catch { notice = L10n.ui("提交失败，请确认举报对象仍公开且不属于自己。") }
                         }
                     }.disabled(busy || reason.count > 500 || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .navigationTitle("举报").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("取消") { open = false }.disabled(busy) }
+                .navigationTitle(L10n.ui("举报")).navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button(L10n.ui("取消")) { open = false }.disabled(busy) }
                 .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-                    Button("好") { if reason.isEmpty { open = false } }
+                    Button(L10n.ui("好")) { if reason.isEmpty { open = false } }
                 }
             }.interactiveDismissDisabled(busy)
         }

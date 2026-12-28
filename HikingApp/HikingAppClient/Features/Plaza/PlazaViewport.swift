@@ -67,7 +67,7 @@ struct PlazaViewport: View {
                         .frame(maxWidth: min(340,w*0.85))
                         Spacer()
                         if let selectedMember, visit.looks.indices.contains(selectedMember) {
-                            Text(visit.team?.member == true && selectedMember == 0 ? "我 · " + visit.looks[0].specialty : visit.specialties?[selectedMember] ?? "示意形象 · 成员信息以队伍详情为准")
+                            Text(visit.team?.member == true && selectedMember == 0 ? L10n.ui("我 · ") + visit.looks[0].specialty : visit.specialties?[selectedMember] ?? L10n.ui("示意形象 · 成员信息以队伍详情为准"))
                                 .font(.caption.bold()).padding(9).background(.regularMaterial,in:Capsule())
                         }
                         Button { activate(visit) } label: {
@@ -85,7 +85,7 @@ struct PlazaViewport: View {
                             Button {
                                 selectedMember = selectedMember == j ? nil : j
                             } label: {
-                                Text(visit.team?.member == true && j == 0 ? "我" : visit.specialties?[j] ?? (j == 0 ? "组队" : "同行")).font(.caption.bold())
+                                Text(visit.team?.member == true && j == 0 ? L10n.ui("我") : visit.specialties?[j] ?? (j == 0 ? L10n.ui("组队") : L10n.ui("同行"))).font(.caption.bold())
                                     .padding(.horizontal,8).padding(.vertical,5).background(.regularMaterial,in:Capsule())
                             }
                             .position(x:w/2+(CGFloat(j)-CGFloat(n-1)/2)*0.928*h/size,y:h*(0.62-1.28/size))
@@ -112,13 +112,13 @@ struct PlazaViewport: View {
                             } label: {
                                 HStack(spacing:7) {
                                     Image(systemName:"location.north.fill").rotationEffect(.degrees(-Double(heading)))
-                                    Text(vista.rawValue)
+                                    Text(L10n.ui(vista.rawValue))
                                     Text("\(heading)°").monospacedDigit()
                                     Image(systemName:"arrow.counterclockwise").font(.caption)
                                 }.font(.subheadline.weight(.semibold))
                                     .padding(.horizontal,15).frame(height:42)
                                     .foregroundStyle(.white).background(.black.opacity(0.43),in:Capsule())
-                            }.accessibilityIdentifier("plaza.position").accessibilityHint("回到起点")
+                            }.accessibilityIdentifier("plaza.position").accessibilityHint(L10n.ui("回到起点"))
                             .padding(.bottom,48)
                         }
                     }
@@ -160,14 +160,14 @@ private struct RouteCloud: View {
             }
             Text(visit.label).font(.title3.bold()).lineLimit(1)
             if let person = visit.person {
-                Text(visit.specialties?.first ?? "徒步").font(.callout.bold()).foregroundStyle(.green)
+                Text(visit.specialties?.first ?? L10n.ui("徒步")).font(.callout.bold()).foregroundStyle(.green)
                 if !person.note.isEmpty { Text(person.note).font(.footnote).lineLimit(2) }
             }
             Text(visit.time).font(.subheadline.weight(.semibold))
             if let area = visit.team?.area, !area.isEmpty { Text(area).font(.footnote).lineLimit(1) }
             if let route {
                 Text("\(route.title) · \(route.distanceM/1000,specifier:"%.1f") km ›").font(.footnote.bold()).lineLimit(1)
-            } else { Text(visit.trail ?? "未指定线路").font(.footnote) }
+            } else { Text(visit.trail ?? L10n.ui("未指定线路")).font(.footnote) }
         }
         .multilineTextAlignment(.center).minimumScaleFactor(0.76)
         .padding(.horizontal,20).padding(.vertical,11)
@@ -192,7 +192,7 @@ private struct PlazaBubble: View {
             Text(item.label).font(.subheadline.bold()).lineLimit(1)
             Text(preview ? shortTime : item.time).font(.caption).lineLimit(1)
             if preview && showInvite && item.person?.invites == true && item.person?.mine != true {
-                Text("邀同行").font(.caption.bold())
+                Text(L10n.ui("邀同行")).font(.caption.bold())
                     .padding(.horizontal,13).padding(.vertical,2)
                     .foregroundStyle(Color(red:0.03,green:0.34,blue:0.14))
                     .background(Color.green.opacity(0.18),in:Capsule())
@@ -211,7 +211,7 @@ private struct PlazaBubble: View {
     }
     private var shortTime: String {
         let weekday = OutingClock.label.string(from:item.date).split(separator:" ").last ?? ""
-        let clock = item.team?.departure ?? item.person?.departure ?? "待定"
+        let clock = item.team?.departure ?? item.person?.departure ?? L10n.ui("待定")
         return "\(weekday) \(clock.prefix(5))"
     }
 }

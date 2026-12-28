@@ -288,7 +288,7 @@ final class HikingCloudRestore {
                 break
             }
             let reason = (error as? HikingActivitySyncAPIError)?.status == 404
-                ? "活动版本或附件暂时不可用" : error.localizedDescription
+                ? L10n.ui("活动版本或附件暂时不可用") : error.localizedDescription
             try store.deferRestore(owner: owner, id: id, revision: revision, reason: reason)
             return
         }

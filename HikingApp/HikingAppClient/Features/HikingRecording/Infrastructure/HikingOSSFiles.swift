@@ -77,16 +77,16 @@ nonisolated enum HikingOSSFileError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .accountChanged: "请登录原账号后重试。"
-        case .anotherAccount: "此活动的文件已绑定另一账号。请切回原账号查看。"
-        case .busy: "当前活动已有文件传输任务。"
-        case .badResponse: "文件授权或回执无效，请稍后重试。"
-        case .corruptFile: "文件大小或校验值不一致，请重新检查本机文件后重试。"
-        case .unsupportedPhoto: "有一张照片的格式无法识别。"
-        case .unavailable: "无法访问活动文件，请重新打开活动。"
-        case .retryAfter, .ossStatus: "暂时无法传输文件，将自动重试。"
-        case .apiStatus(let status): status == 401 ? "请登录原账号继续同步。" : "暂时无法处理文件请求，请稍后重试。"
-        case .connectionInterrupted: "连接中断，文件已保留在本机，可以重新尝试。"
+        case .accountChanged: L10n.ui("请登录原账号后重试。")
+        case .anotherAccount: L10n.ui("此活动的文件已绑定另一账号。请切回原账号查看。")
+        case .busy: L10n.ui("当前活动已有文件传输任务。")
+        case .badResponse: L10n.ui("文件授权或回执无效，请稍后重试。")
+        case .corruptFile: L10n.ui("文件大小或校验值不一致，请重新检查本机文件后重试。")
+        case .unsupportedPhoto: L10n.ui("有一张照片的格式无法识别。")
+        case .unavailable: L10n.ui("无法访问活动文件，请重新打开活动。")
+        case .retryAfter, .ossStatus: L10n.ui("暂时无法传输文件，将自动重试。")
+        case .apiStatus(let status): status == 401 ? L10n.ui("请登录原账号继续同步。") : L10n.ui("暂时无法处理文件请求，请稍后重试。")
+        case .connectionInterrupted: L10n.ui("连接中断，文件已保留在本机，可以重新尝试。")
         }
     }
 }

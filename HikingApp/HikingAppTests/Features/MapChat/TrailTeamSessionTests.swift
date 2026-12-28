@@ -43,13 +43,13 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         XCTAssertTrue(model.sharing)
         XCTAssertFalse(model.mapLocationReady)
         do { try await model.setMapVisible(true); XCTFail() }
-        catch { XCTAssertTrue(error.localizedDescription.contains("等待位置上传")) }
+        catch { XCTAssertTrue(error.localizedDescription.contains((L10n.usesChinese ? "等待位置上传" : "Waiting for location upload"))) }
         XCTAssertEqual(attempts, 0)
         model.updateLocation(CLLocation(coordinate: .init(latitude: 27, longitude: 114), altitude: 0,
                                        horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: Date()))
         for _ in 0..<50 where !model.mapLocationReady { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(model.mapLocationReady)
-        for expected in ["服务端", "位置暂未同步"] {
+        for expected in (L10n.usesChinese ? ["服务端", "位置暂未同步"] : ["server version", "Location not synced"]) {
             do { try await model.setMapVisible(true); XCTFail() }
             catch { XCTAssertTrue(error.localizedDescription.contains(expected)) }
         }

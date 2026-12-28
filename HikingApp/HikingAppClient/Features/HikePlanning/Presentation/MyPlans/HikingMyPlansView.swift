@@ -22,18 +22,18 @@ struct HikingMyPlansView: View {
         Group {
             if api.accountID == nil {
                 ContentUnavailableView {
-                    Label("登录后查看我的计划", systemImage: "person.crop.circle")
+                    Label(L10n.ui("登录后查看我的计划"), systemImage: "person.crop.circle")
                 } description: {
-                    Text("查看发起、参加和报名中的计划。")
+                    Text(L10n.ui("查看发起、参加和报名中的计划。"))
                 } actions: {
-                    Button("登录", action: onSignIn)
+                    Button(L10n.ui("登录"), action: onSignIn)
                 }
             } else {
                 content
             }
         }
         .tint(HikingHomeColor.ink)
-        .navigationTitle("我的计划")
+        .navigationTitle(L10n.ui("我的计划"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .task(id: Query(accountID: api.accountID, scope: selection)) {
@@ -48,15 +48,15 @@ struct HikingMyPlansView: View {
             OutingMyTrips(api: api)
             if selection == .drafts {
                 if let localDraft {
-                    Section("此设备上的草稿") {
+                    Section(L10n.ui("此设备上的草稿")) {
                         NavigationLink {
                             HikingPlanEditorView(api: api)
                         } label: {
                             Label {
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(localDraft.fields.title.isEmpty ? "未命名计划" : localDraft.fields.title)
+                                    Text(localDraft.fields.title.isEmpty ? L10n.ui("未命名计划") : localDraft.fields.title)
                                         .font(.headline)
-                                    Text(localDraft.pending == nil ? "继续编辑" : "提交结果待核对")
+                                    Text(localDraft.pending == nil ? L10n.ui("继续编辑") : L10n.ui("提交结果待核对"))
                                         .font(.subheadline).foregroundStyle(HikingHomeColor.muted)
                                 }
                             } icon: {
@@ -66,11 +66,11 @@ struct HikingMyPlansView: View {
                         .listRowBackground(HikingHomeColor.surface)
                     }
                 } else if let draftReadError {
-                    Section("此设备上的草稿") { Text(draftReadError).foregroundStyle(.secondary) }
+                    Section(L10n.ui("此设备上的草稿")) { Text(draftReadError).foregroundStyle(.secondary) }
                 }
             }
             if !cachedBriefings.isEmpty {
-                Section("已保存的离线行前卡") {
+                Section(L10n.ui("已保存的离线行前卡")) {
                     ForEach(cachedBriefings) { entry in
                         NavigationLink {
                             HikingPlanBriefingView(api: api, planID: entry.id, title: entry.title, route: nil,
@@ -78,7 +78,7 @@ struct HikingMyPlansView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(entry.title).font(.headline)
-                                Label("保存于 " + entry.savedAt.formatted(date: .abbreviated, time: .shortened),
+                                Label(L10n.ui("保存于 ") + entry.savedAt.formatted(date: .abbreviated, time: .shortened),
                                       systemImage: "wifi.slash")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -88,15 +88,15 @@ struct HikingMyPlansView: View {
             }
             Section(selection.title) {
                 if let lastUpdated {
-                    Text("本地缓存 · 更新于 " + lastUpdated.formatted(date: .abbreviated, time: .shortened))
+                    Text(L10n.ui("本地缓存 · 更新于 ") + lastUpdated.formatted(date: .abbreviated, time: .shortened))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if items.isEmpty {
                     if loading {
-                        ProgressView("正在读取")
+                        ProgressView(L10n.ui("正在读取"))
                     } else if let error {
                         Text(error).foregroundStyle(.secondary)
-                        Button("重新加载") { Task { await load() } }
+                        Button(L10n.ui("重新加载")) { Task { await load() } }
                     } else {
                         VStack(alignment: .leading, spacing: 14) {
                             Image(systemName: selection.symbol)
@@ -104,7 +104,7 @@ struct HikingMyPlansView: View {
                                 .foregroundStyle(HikingHomeColor.ink)
                             Text(selection.empty).font(.subheadline).foregroundStyle(HikingHomeColor.muted)
                             if selection == .organized || (selection == .drafts && localDraft == nil) {
-                                NavigationLink("发起队伍") { HikingPlanEditorView(api: api) }
+                                NavigationLink(L10n.ui("发起队伍")) { HikingPlanEditorView(api: api) }
                                     .buttonStyle(.bordered)
                             }
                         }
@@ -120,7 +120,7 @@ struct HikingMyPlansView: View {
                     }
                     if let error { Text(error).foregroundStyle(.secondary) }
                     if cursor != nil {
-                        Button(loading ? "正在读取…" : "加载更多") { Task { await load(more: true) } }
+                        Button(loading ? L10n.ui("正在读取…") : L10n.ui("加载更多")) { Task { await load(more: true) } }
                             .disabled(loading)
                     }
                 }
@@ -144,7 +144,7 @@ struct HikingMyPlansView: View {
                 NavigationLink {
                     HikingPlanNoticesView(api: api, onStart: onStart, onSignIn: onSignIn)
                 } label: {
-                    Label("行程通知", systemImage: "bell")
+                    Label(L10n.ui("行程通知"), systemImage: "bell")
                 }
             }
         }
@@ -188,7 +188,7 @@ struct HikingMyPlansView: View {
                     .padding(.vertical, 4)
                     .background(plan.needsAttention == true ? HikingHomeColor.sand : HikingHomeColor.moss, in: Capsule())
                 if plan.needsAttention == true, let due = plan.actionDueAt {
-                    Text("确认截止 " + HikingPlanMemberLabels.schedule(due, in: plan.timezone))
+                    Text(L10n.ui("确认截止 ") + HikingPlanMemberLabels.schedule(due, in: plan.timezone))
                         .font(.footnote).foregroundStyle(HikingHomeColor.ochre)
                 }
             }
@@ -204,12 +204,12 @@ struct HikingMyPlansView: View {
         do {
             localDraft = try HikingPlanDraftStore(baseURL: api.baseURL, accountID: id, planID: nil).load()
         } catch {
-            draftReadError = "读取本机草稿失败。\(error.localizedDescription)"
+            draftReadError = L10n.ui("读取本机草稿失败。{1}", "\(error.localizedDescription)")
         }
     }
 
     private var scopePicker: some View {
-        Picker("计划分类", selection: $selection) {
+        Picker(L10n.ui("计划分类"), selection: $selection) {
             ForEach(Scope.allCases, id: \.self) { scope in
                 Text(scope.shortTitle).tag(scope)
             }
@@ -289,28 +289,28 @@ struct HikingMyPlansView: View {
 
         var shortTitle: String {
             switch self {
-            case .organized: "发起"
-            case .joined: "参加"
-            case .applications: "报名"
-            case .drafts: "草稿"
+            case .organized: L10n.ui("发起")
+            case .joined: L10n.ui("参加")
+            case .applications: L10n.ui("报名")
+            case .drafts: L10n.ui("草稿")
             }
         }
 
         var title: String {
             switch self {
-            case .organized: "我发起的计划"
-            case .joined: "我参加的计划"
-            case .applications: "我的报名"
-            case .drafts: "未发布草稿"
+            case .organized: L10n.ui("我发起的计划")
+            case .joined: L10n.ui("我参加的计划")
+            case .applications: L10n.ui("我的报名")
+            case .drafts: L10n.ui("未发布草稿")
             }
         }
 
         var empty: String {
             switch self {
-            case .organized: "还没有发起的计划。"
-            case .joined: "还没有加入的行程。"
-            case .applications: "还没有提交报名。"
-            case .drafts: "还没有保存到账号的草稿。"
+            case .organized: L10n.ui("还没有发起的计划。")
+            case .joined: L10n.ui("还没有加入的行程。")
+            case .applications: L10n.ui("还没有提交报名。")
+            case .drafts: L10n.ui("还没有保存到账号的草稿。")
             }
         }
     }

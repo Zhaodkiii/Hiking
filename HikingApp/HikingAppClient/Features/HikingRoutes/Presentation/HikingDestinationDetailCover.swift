@@ -23,7 +23,7 @@ struct HikingDestinationDetailCover: View {
 
     private var subtitle: String? {
         var labels = [region?.trimmingCharacters(in: .whitespacesAndNewlines)].compactMap { $0 }
-        if let elevation = destination.guide?.highestElevationM { labels.append("最高海拔 \(elevation) m") }
+        if let elevation = destination.guide?.highestElevationM { labels.append(L10n.ui("最高海拔 {1} m", "\(elevation)")) }
         return labels.isEmpty ? nil : labels.joined(separator: " · ")
     }
 
@@ -39,7 +39,7 @@ struct HikingDestinationDetailCover: View {
                             DestinationPhoto(url: url, isCover: true).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("查看\(destination.name)相册，第 \(index + 1) 张")
+                        .accessibilityLabel(L10n.ui("查看{1}相册，第 {2} 张", "\(destination.name)", "\(index + 1)"))
                         .tag(index)
                     }
                 }
@@ -159,7 +159,7 @@ struct DestinationGallery: View {
                         }
                     }
                     Spacer()
-                    ShareLink(item: url) { Label("分享照片", systemImage: "square.and.arrow.up").labelStyle(.iconOnly) }
+                    ShareLink(item: url) { Label(L10n.ui("分享照片"), systemImage: "square.and.arrow.up").labelStyle(.iconOnly) }
                 }.padding()
             }
         }
@@ -189,7 +189,7 @@ struct HikingDestinationDetailOverview: View {
                 if expanded || fullHeight > visibleHeight + 1 {
                     Button { expanded.toggle() } label: {
                         HStack(spacing: 4) {
-                            Text(expanded ? "收起" : "展开").fontWeight(.semibold)
+                            Text(expanded ? L10n.ui("收起") : L10n.ui("展开")).fontWeight(.semibold)
                             Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.bold())
                         }.fixedSize().frame(minHeight: 44)
                     }

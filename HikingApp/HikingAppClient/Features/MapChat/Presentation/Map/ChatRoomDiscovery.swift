@@ -31,9 +31,9 @@ struct ChatRoomDiscovery: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    Button("搜索这片区域", systemImage: "viewfinder") {
+                    Button(L10n.ui("搜索这片区域"), systemImage: "viewfinder") {
                         guard let viewport, let box = Self.bounds(viewport) else {
-                            notice = "请放大地图后再搜索，或直接输入地点名称。"
+                            notice = L10n.ui("请放大地图后再搜索，或直接输入地点名称。")
                             return
                         }
                         text = ""
@@ -43,11 +43,11 @@ struct ChatRoomDiscovery: View {
                 }
                 .frame(minHeight: 150, maxHeight: 280)
             List {
-                if loading && results.isEmpty { ProgressView("正在查找聊天室") }
+                if loading && results.isEmpty { ProgressView(L10n.ui("正在查找聊天室")) }
                 if moved {
-                    Text("地图范围已变化，请重新搜索。").foregroundStyle(.secondary)
+                    Text(L10n.ui("地图范围已变化，请重新搜索。")).foregroundStyle(.secondary)
                 } else if !loading && results.isEmpty {
-                    Text(lastQuery.isEmpty ? "输入地点名称，或移动地图后搜索可见区域。" : "未找到可进入的地点聊天室。")
+                    Text(lastQuery.isEmpty ? L10n.ui("输入地点名称，或移动地图后搜索可见区域。") : L10n.ui("未找到可进入的地点聊天室。"))
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(results) { item in
@@ -61,27 +61,27 @@ struct ChatRoomDiscovery: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(item.title).font(.headline)
                                     if item.match == "touch" || item.match == "center" {
-                                        Text(item.match == "touch" ? "与视野边缘相接" : "仅中心点位于视野内")
+                                        Text(item.match == "touch" ? L10n.ui("与视野边缘相接") : L10n.ui("仅中心点位于视野内"))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                     Text(item.preview?.latestVisibleMessage ?? item.region)
                                         .lineLimit(1).font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if item.state == "read_only" { Text("只读").font(.caption) }
+                                if item.state == "read_only" { Text(L10n.ui("只读")).font(.caption) }
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                             }
                         }.foregroundStyle(.primary)
                     }
                     if let next {
-                        Button("加载更多") { search(lastQuery, cursor: next) }.disabled(loading)
+                        Button(L10n.ui("加载更多")) { search(lastQuery, cursor: next) }.disabled(loading)
                     }
                 }
             }
         }
-        .navigationTitle("寻找地点聊天室")
+        .navigationTitle(L10n.ui("寻找地点聊天室"))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $text, prompt: "输入地点名称")
+        .searchable(text: $text, prompt: L10n.ui("输入地点名称"))
         .onSubmit(of: .search) {
             let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { search(["q": name]) }

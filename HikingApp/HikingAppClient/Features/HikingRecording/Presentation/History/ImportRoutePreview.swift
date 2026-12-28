@@ -26,7 +26,7 @@ struct ImportSketch: View {
 
 struct ImportLibraryRow: View {
     let entry: HikingGPXFiles.Entry
-    var visibility: String?
+    var visibility: HikingLibraryIndex.Visibility?
     var body: some View {
         HStack(spacing: 12) {
             if let s = entry.summary, !s.samples.isEmpty {
@@ -41,13 +41,13 @@ struct ImportLibraryRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(entry.name).font(.headline).lineLimit(2)
                 if let s = entry.summary {
-                    Text(s.samples.isEmpty ? "仅含航点" : "\(s.km) · \(s.climb)").font(.subheadline).foregroundStyle(.secondary)
+                    Text(s.samples.isEmpty ? L10n.ui("仅含航点") : "\(s.km) · \(s.climb)").font(.subheadline).foregroundStyle(.secondary)
                 }
                 if (entry.summary?.gapCount ?? 0) > 0 {
-                    Label("轨迹不完整", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
+                    Label(L10n.ui("轨迹不完整"), systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
                 }
-                Label(visibility ?? "\(entry.summary?.origin ?? "GPX") · \(entry.date.formatted(date: .numeric, time: .omitted))",
-                      systemImage: visibility == "公开" ? "globe" : "lock").font(.caption).foregroundStyle(.secondary)
+                Label(visibility?.label ?? "\(L10n.ui(entry.summary?.origin ?? "GPX")) · \(entry.date.formatted(date: .numeric, time: .omitted))",
+                      systemImage: visibility == .published ? "globe" : "lock").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical, 4)
     }
@@ -76,44 +76,44 @@ struct ImportRoutePreview: View {
             .sheet(isPresented: Binding(get: { !selected.isEmpty }, set: { if !$0 { selected = [] } })) {
                 NavigationStack {
                     List(selected) { HikingGPXMarkerDetail(point: $0) }
-                        .navigationTitle("航点").navigationBarTitleDisplayMode(.inline)
-                        .toolbar { Button("完成") { selected = [] } }
+                        .navigationTitle(L10n.ui("航点")).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button(L10n.ui("完成")) { selected = [] } }
                 }.presentationDetents([.medium, .large])
             }
     }
     var body: some View {
         ScrollView {
             map.frame(height: 310).overlay(alignment: .topTrailing) {
-                Button("全屏地图", systemImage: "arrow.up.left.and.arrow.down.right") { expanded = true }
+                Button(L10n.ui("全屏地图"), systemImage: "arrow.up.left.and.arrow.down.right") { expanded = true }
                     .labelStyle(.iconOnly).buttonStyle(.glass).padding()
             }
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text(source.entry.name).font(.title2.bold())
                     Spacer()
-                    Button("修改名称", systemImage: "pencil") {
+                    Button(L10n.ui("修改名称"), systemImage: "pencil") {
                         draft = source.entry.name
                         editing = true
                     }.labelStyle(.iconOnly).buttonStyle(.glass)
                 }
                 if let s = source.entry.summary {
-                    Text("\(s.origin) · \(s.count) 个点").foregroundStyle(.secondary)
+                    Text(L10n.ui("{1} · {2} 个点", "\(s.origin)", "\(s.count)")).foregroundStyle(.secondary)
                     HStack {
-                        VStack(alignment: .leading) { Text("距离").font(.caption); Text(s.km).font(.title2.bold()) }
+                        VStack(alignment: .leading) { Text(L10n.ui("距离")).font(.caption); Text(s.km).font(.title2.bold()) }
                         Spacer()
-                        VStack(alignment: .leading) { Text("累计爬升").font(.caption); Text(s.climb).font(.title2.bold()) }
+                        VStack(alignment: .leading) { Text(L10n.ui("累计爬升")).font(.caption); Text(s.climb).font(.title2.bold()) }
                         Spacer()
                     }
                     HikingTrackQualityNotice(gaps: s.gapCount ?? 0, health: source.entry.workoutID != nil)
                     if s.ascent != nil {
-                        Text("海拔变化（米）").font(.headline)
+                        Text(L10n.ui("海拔变化（米）")).font(.headline)
                         Chart {
                             ForEach(s.samples.indices, id: \.self) { segment in
                                 ForEach(s.samples[segment].indices, id: \.self) { index in
                                     let p = s.samples[segment][index]
                                     if let altitude = p.altitude {
-                                        LineMark(x: .value("公里", p.meters / 1000), y: .value("海拔", altitude),
-                                                 series: .value("分段", segment)).foregroundStyle(.green)
+                                        LineMark(x: .value(L10n.ui("公里"), p.meters / 1000), y: .value(L10n.ui("海拔"), altitude),
+                                                 series: .value(L10n.ui("分段"), segment)).foregroundStyle(.green)
                                     }
                                 }
                             }
@@ -123,34 +123,34 @@ struct ImportRoutePreview: View {
                         .frame(height: 130).chartXAxisLabel("km")
                     }
                     if !source.document.markers.isEmpty && !s.samples.isEmpty {
-                        Toggle("显示 \(source.document.markers.count) 个航点", isOn: $showMarkers)
+                        Toggle(L10n.ui("显示 {1} 个航点", "\(source.document.markers.count)"), isOn: $showMarkers)
                     }
                     if source.document.warnings > 0 {
-                        Text("已忽略 \(source.document.warnings) 个异常值").foregroundStyle(.secondary)
+                        Text(L10n.ui("已忽略 {1} 个异常值", "\(source.document.warnings)")).foregroundStyle(.secondary)
                     }
                 }
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
         }
-        .alert("修改线路名称", isPresented: $editing) {
-            TextField("线路名称", text: $draft)
-            Button("完成") { rename(draft) }
+        .alert(L10n.ui("修改线路名称"), isPresented: $editing) {
+            TextField(L10n.ui("线路名称"), text: $draft)
+            Button(L10n.ui("完成")) { rename(draft) }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
-        .navigationTitle("路线预览").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.ui("路线预览")).navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $expanded) {
             ZStack(alignment: .topTrailing) {
                 map.ignoresSafeArea()
-                Button("关闭", systemImage: "xmark") { expanded = false }.labelStyle(.iconOnly).buttonStyle(.glass).padding()
+                Button(L10n.ui("关闭"), systemImage: "xmark") { expanded = false }.labelStyle(.iconOnly).buttonStyle(.glass).padding()
             }
         }
         .safeAreaInset(edge: .bottom) {
             VStack {
-                Label("仅自己可见", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
-                Button(action: save) { Text("保存到路线").frame(maxWidth: .infinity) }
+                Label(L10n.ui("仅自己可见"), systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
+                Button(action: save) { Text(L10n.ui("保存到路线")).frame(maxWidth: .infinity) }
                     .buttonStyle(.glassProminent).controlSize(.large)
                 if !lines.isEmpty {
-                    Button("直接跟走", systemImage: "location.north", action: follow).frame(minHeight: 44)
+                    Button(L10n.ui("直接跟走"), systemImage: "location.north", action: follow).frame(minHeight: 44)
                 }
             }.padding().background(.bar)
         }
@@ -166,8 +166,8 @@ struct HikingTrackQualityNotice: View {
         if gaps > 0 {
             Label {
                 Text(health
-                     ? "有 \(gaps) 处定位中断。地图仅展示有定位的路段，运动统计优先使用苹果健康数据。"
-                     : "有 \(gaps) 处定位中断，地图已断开显示，缺失路段无法还原。")
+                     ? L10n.ui("有 {1} 处定位中断。地图仅展示有定位的路段，运动统计优先使用苹果健康数据。", "\(gaps)")
+                     : L10n.ui("有 {1} 处定位中断，地图已断开显示，缺失路段无法还原。", "\(gaps)"))
             } icon: {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             }

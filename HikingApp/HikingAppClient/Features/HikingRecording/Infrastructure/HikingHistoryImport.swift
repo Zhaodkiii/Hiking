@@ -27,7 +27,7 @@ extension HikingTrackStore {
 
 extension HikingRecordingSession {
     func addHistory(_ entries: [HikingGPXFiles.Entry], files: HikingGPXFiles) async -> [String] {
-        guard let store else { return ["无法打开徒步记录"] }
+        guard let store else { return [L10n.ui("无法打开徒步记录")] }
         let owner = Int64(files.folder.lastPathComponent)
         var issues = [String]()
         var changed = false
@@ -40,7 +40,7 @@ extension HikingRecordingSession {
         for entry in entries {
             guard !Task.isCancelled else { break }
             guard store.cloudVisibilityOwner == owner else {
-                issues.append("账号已切换，未完成的线路可在原账号的「我的线路」中补录。")
+                issues.append(L10n.ui("账号已切换，未完成的线路可在原账号的「我的线路」中补录。"))
                 break
             }
             do {
@@ -76,7 +76,7 @@ nonisolated enum HikingHistoryImport {
         let summary = workout.flatMap { $0.workoutDuration == nil ? nil : $0 } ?? ImportSummary(doc, origin: "GPX")
         guard summary.distance.isFinite, summary.distance > 0 else { throw HikingImportError.empty }
         guard doc.tracks.count <= 4096, doc.markers.count <= 1000 else {
-            throw TrackStoreError(message: "历史活动最多支持 4,096 段、1,000 个航点，原线路已保留。")
+            throw TrackStoreError(message: L10n.ui("历史活动最多支持 4,096 段、1,000 个航点，原线路已保留。"))
         }
         var first: Date?, last: Date?
         let descent = summary.descent ?? 0
@@ -93,7 +93,7 @@ nonisolated enum HikingHistoryImport {
         }
         guard descent.isFinite, (summary.ascent ?? 0).isFinite else { throw HikingGPXDocument.SourceError.invalid }
         guard let first = workout?.workoutStart ?? first, let last = workout?.workoutEnd ?? last, first < last else {
-            throw TrackStoreError(message: "缺少有效起止时间，已保留线路，未计入徒步。")
+            throw TrackStoreError(message: L10n.ui("缺少有效起止时间，已保留线路，未计入徒步。"))
         }
         let elapsed = last.timeIntervalSince(first)
         let duration = workout?.workoutDuration.flatMap { $0 > 0 && $0 <= elapsed ? $0 : nil } ?? elapsed

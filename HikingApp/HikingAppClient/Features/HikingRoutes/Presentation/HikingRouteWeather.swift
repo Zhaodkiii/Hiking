@@ -79,7 +79,7 @@ struct HikingRouteWeatherCard: View {
             detail(weather.selected ?? 0)
         } else if samplePlace {
             placeWeek(nil)
-            Text("演示数据 · 线路与天气仅供预览").font(.caption2).foregroundStyle(.secondary)
+            Text(L10n.ui("演示数据 · 线路与天气仅供预览")).font(.caption2).foregroundStyle(.secondary)
                 .frame(maxWidth:.infinity,alignment:.trailing).padding(.top,6)
         } else if let report = weather.report {
             VStack(spacing: 6) {
@@ -90,7 +90,7 @@ struct HikingRouteWeatherCard: View {
                             Text(temp(report.current.temperature)).font(.title.bold())
                             Text(report.current.condition.description)
                             Spacer()
-                            Text("起点天气").font(.subheadline)
+                            Text(L10n.ui("起点天气")).font(.subheadline)
                             Image(systemName: "chevron.right").font(.caption.bold())
                         }.padding(14).background(sky)
                     }.buttonStyle(.plain)
@@ -102,12 +102,12 @@ struct HikingRouteWeatherCard: View {
         } else if !compact {
             if weather.failed {
                 HStack {
-                    Label(atPlace ? "地点天气暂不可用" : "起点天气暂不可用", systemImage: "cloud")
+                    Label(atPlace ? L10n.ui("地点天气暂不可用") : L10n.ui("起点天气暂不可用"), systemImage: "cloud")
                     Spacer()
-                    Button("重试") { weather.retry += 1 }.frame(minHeight: 44)
+                    Button(L10n.ui("重试")) { weather.retry += 1 }.frame(minHeight: 44)
                 }.font(.subheadline)
             } else {
-                ProgressView(atPlace ? "正在获取地点天气" : "正在获取起点天气").frame(maxWidth: .infinity).padding()
+                ProgressView(atPlace ? L10n.ui("正在获取地点天气") : L10n.ui("正在获取起点天气")).frame(maxWidth: .infinity).padding()
             }
         }
     }
@@ -162,7 +162,7 @@ struct HikingRouteWeatherCard: View {
                 let date = OutingClock.add(i,to:OutingClock.today)
                 let sunny = i%3 != 1
                 return DaySummary(date:date,degrees:"\(22+i%4)°",symbol:sunny ? "sun.max.fill" : "cloud.sun.fill",
-                    description:sunny ? "晴" : "多云",range:"\(15+i%3)° – \(26+i%3)°",wind:"\(3+i%2) m/s",
+                    description:sunny ? L10n.ui("晴") : L10n.ui("多云"),range:"\(15+i%3)° – \(26+i%3)°",wind:"\(3+i%2) m/s",
                     dawn:date.addingTimeInterval(Double(372+i)*60),dusk:date.addingTimeInterval(Double(1068-i)*60))
             }
         }
@@ -199,7 +199,6 @@ struct HikingRouteWeatherCard: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("place.weather")
             }
             .environment(\.timeZone,report?.zone ?? OutingClock.calendar.timeZone)
-            .environment(\.locale,Locale(identifier:"zh_CN"))
         }
     }
 
@@ -234,7 +233,7 @@ struct HikingRouteWeatherCard: View {
                 let active = (weather.selected ?? 0) == i
                 Button { weather.selected = i } label: {
                     VStack(spacing: 5) {
-                        if isToday(day.date, zone: report.zone) { Text("今天") } else { Text(day.date, format: .dateTime.weekday(.abbreviated)) }
+                        if isToday(day.date, zone: report.zone) { Text(L10n.ui("今天")) } else { Text(day.date, format: .dateTime.weekday(.abbreviated)) }
                         icon(day.symbolName).font(.body)
                         Text(temp(day.highTemperature)).font(.subheadline.bold())
                     }
@@ -246,7 +245,7 @@ struct HikingRouteWeatherCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text("\(day.date, format: .dateTime.month().day())，\(day.condition.description)，最高\(temp(day.highTemperature))，最低\(temp(day.lowTemperature))"))
+                .accessibilityLabel(Text(L10n.ui("{1}，{2}，最高{3}，最低{4}", (day.date).formatted(.dateTime.month().day()), "\(day.condition.description)", "\(temp(day.highTemperature))", "\(temp(day.lowTemperature))")))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
@@ -258,7 +257,7 @@ struct HikingRouteWeatherCard: View {
                 AsyncImage(url: scheme == .dark ? source.combinedMarkLightURL : source.combinedMarkDarkURL) { image in
                     image.resizable().scaledToFit().frame(height: 15)
                 } placeholder: { Text("Apple Weather") }
-                Text("数据来源 ↗")
+                Text(L10n.ui("数据来源 ↗"))
             }.font(.caption2).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -281,7 +280,7 @@ struct HikingRouteWeatherCard: View {
                             icon(day.symbolName)
                             Text(day.condition.description)
                         }.font(.largeTitle.bold())
-                        Text("最高 \(temp(day.highTemperature))  ·  最低 \(temp(day.lowTemperature))")
+                        Text(L10n.ui("最高 {1}  ·  最低 {2}", "\(temp(day.highTemperature))", "\(temp(day.lowTemperature))"))
                         if !hours.isEmpty {
                             ScrollView(.horizontal) {
                                 HStack(spacing: 18) {
@@ -296,11 +295,11 @@ struct HikingRouteWeatherCard: View {
                             }.background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
                         }
                         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 16) {
-                            GridRow { Text("降水概率"); Text(day.precipitationChance, format: .percent.precision(.fractionLength(0))) }
-                            GridRow { Text("风速"); Text(day.wind.speed.converted(to: .kilometersPerHour), format: .measurement(width: .abbreviated, usage: .asProvided)) }
-                            GridRow { Text("紫外线指数"); Text("\(day.uvIndex.value)") }
+                            GridRow { Text(L10n.ui("降水概率")); Text(day.precipitationChance, format: .percent.precision(.fractionLength(0))) }
+                            GridRow { Text(L10n.ui("风速")); Text(day.wind.speed.converted(to: .kilometersPerHour), format: .measurement(width: .abbreviated, usage: .asProvided)) }
+                            GridRow { Text(L10n.ui("紫外线指数")); Text("\(day.uvIndex.value)") }
                             if let sunset = day.sun.sunset {
-                                GridRow { Text("日落"); Text(sunset, format: .dateTime.hour().minute()) }
+                                GridRow { Text(L10n.ui("日落")); Text(sunset, format: .dateTime.hour().minute()) }
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
                         credit(r.attribution)
@@ -313,9 +312,9 @@ struct HikingRouteWeatherCard: View {
                 LinearGradient(colors: [.blue.opacity(0.26), .cyan.opacity(0.10), .clear],
                                startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             }
-            .navigationTitle(atPlace ? "地点天气" : "线路起点 · 7 天天气")
+            .navigationTitle(atPlace ? L10n.ui("地点天气") : L10n.ui("线路起点 · 7 天天气"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { weather.selected = nil } }
+            .toolbar { Button(L10n.ui("完成")) { weather.selected = nil } }
         }
     }
 }

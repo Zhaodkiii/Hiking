@@ -25,48 +25,48 @@ struct HikingProfileHome: View {
             VStack(spacing: 12) {
                 HikerHeader(profile: data?.profile, counts: data, compact: true, localName: formal && localName?.isEmpty == false ? localName : nil) {
                     if formal {
-                        Button("编辑资料") { editing = true }.disabled(data == nil || !cloudReady)
+                        Button(L10n.ui("编辑资料")) { editing = true }.disabled(data == nil || !cloudReady)
                     } else {
-                        Button("登录", action: signIn)
+                        Button(L10n.ui("登录"), action: signIn)
                     }
                 }
                 .overlay(alignment: .top) {
                     HStack(spacing: 10) {
-                        Text("我的").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text(L10n.ui("我的")).font(.title.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
                         NavigationLink {
                             HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording, startImport: true)
                         } label: {
-                            Text("导入").font(.subheadline.weight(.medium)).frame(minHeight: 34)
+                            Text(L10n.ui("导入")).font(.subheadline.weight(.medium)).frame(minHeight: 34)
                         }.buttonBorderShape(.capsule).accessibilityIdentifier("profile.import")
                         if let profile = data?.profile {
                             NavigationLink {
                                 HikingUserPage(api: api, id: profile.publicId, selectRoute: selectRoute, preview: profile)
-                            } label: { Label("预览主页", systemImage: "eye").font(.body).frame(width: 34, height: 34) }
+                            } label: { Label(L10n.ui("预览主页"), systemImage: "eye").font(.body).frame(width: 34, height: 34) }
                         }
                         NavigationLink(value: AccountRoute.settings) {
-                            Label("设置", systemImage: "gearshape").font(.body).frame(width: 34, height: 34)
+                            Label(L10n.ui("设置"), systemImage: "gearshape").font(.body).frame(width: 34, height: 34)
                         }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                     .controlSize(.small).tint(.primary).padding(.horizontal, 20).padding(.top, 63)
                 }
                 if data?.visible == false && data?.profile.isPublic == true {
-                    Text("管理员已暂时隐藏你的主页。").font(.footnote).foregroundStyle(.secondary)
+                    Text(L10n.ui("管理员已暂时隐藏你的主页。")).font(.footnote).foregroundStyle(.secondary)
                 }
                 NavigationLink {
                     TrailWardrobe(api: api, sync: formal)
                 } label: {
-                    HStack { Label("徒步形象", systemImage: "figure.hiking").font(.headline)
+                    HStack { Label(L10n.ui("徒步形象"), systemImage: "figure.hiking").font(.headline)
                     Spacer()
-                    Text("外观与装备").font(.footnote).foregroundStyle(.secondary)
+                    Text(L10n.ui("外观与装备")).font(.footnote).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.footnote) }
                 }
                 .padding(.horizontal, 22).frame(minHeight: 48)
                 .accessibilityIdentifier("profile.plaza")
                 if formal { syncStatus }
                 if cloudReady && failed {
-                    Button("资料加载失败，轻点重试") { Task { await load() } }
+                    Button(L10n.ui("资料加载失败，轻点重试")) { Task { await load() } }
                 } else if cloudReady && formal && data == nil {
                     ProgressView().padding()
                 }
@@ -76,7 +76,7 @@ struct HikingProfileHome: View {
                         Divider()
                     }
                     if !recordingSession.historyImportIssues.isEmpty {
-                        Text("部分历史记录未能自动导入，请在「路线与活动」中检查。")
+                        Text(L10n.ui("部分历史记录未能自动导入，请在「路线与活动」中检查。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     shortcuts
@@ -119,13 +119,13 @@ struct HikingProfileHome: View {
                 Image(systemName: offline ? "icloud.slash" : "arrow.triangle.2.circlepath.icloud")
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(offline ? "离线中，仍可记录徒步" : !cloudReady ? "正在连接账户服务" :
-                            cloudStatus.isWorking ? "正在同步" : cloudStatus.message != nil ? "同步暂未完成" : "等待同步")
-                    if count > 0 { Text("\(count) 条轨迹变更待同步").foregroundStyle(.secondary) }
+                    Text(offline ? L10n.ui("离线中，仍可记录徒步") : !cloudReady ? L10n.ui("正在连接账户服务") :
+                            cloudStatus.isWorking ? L10n.ui("正在同步") : cloudStatus.message != nil ? L10n.ui("同步暂未完成") : L10n.ui("等待同步"))
+                    if count > 0 { Text(L10n.ui("{1} 条轨迹变更待同步", "\(count)")).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 if cloudReady && !cloudStatus.isWorking && (count > 0 || cloudStatus.message != nil) {
-                    Button("重试") { cloudStatus.retry() }.frame(minHeight: 44)
+                    Button(L10n.ui("重试")) { cloudStatus.retry() }.frame(minHeight: 44)
                 }
             }
             .font(.subheadline).padding(.horizontal, 18).padding(.vertical, 6)
@@ -147,21 +147,21 @@ struct HikingProfileHome: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 4)], spacing: 16) {
             NavigationLink {
                 HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording)
-            } label: { shortcut("路线与活动", "map") }
+            } label: { shortcut(L10n.ui("路线与活动"), "map") }
             NavigationLink {
                 HikingSavedRoutesView(api: api, selectRoute: selectRoute, showFavorites: true)
-            } label: { shortcut("收藏线路", "bookmark") }
+            } label: { shortcut(L10n.ui("收藏线路"), "bookmark") }
             NavigationLink {
                 HikingSavedRoutesView(api: api, selectRoute: selectRoute)
-            } label: { shortcut("离线下载", "arrow.down.to.line") }
+            } label: { shortcut(L10n.ui("离线下载"), "arrow.down.to.line") }
             if canManage {
-                NavigationLink(value: AccountRoute.destinations) { shortcut("地点管理", "map.circle") }
+                NavigationLink(value: AccountRoute.destinations) { shortcut(L10n.ui("地点管理"), "map.circle") }
             }
             if let plans = planning.api {
                 NavigationLink {
                     HikingMyPlansView(api: plans, onStart: planning.start, onSignIn: planning.signIn)
-                } label: { shortcut("我的计划", "calendar") }
-            } else { Button(action: signIn) { shortcut("我的计划", "calendar") } }
+                } label: { shortcut(L10n.ui("我的计划"), "calendar") }
+            } else { Button(action: signIn) { shortcut(L10n.ui("我的计划"), "calendar") } }
         }.buttonStyle(.plain)
     }
 
@@ -179,20 +179,20 @@ private struct YearCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("今年的徒步").font(.headline)
+                Text(L10n.ui("今年的徒步")).font(.headline)
                 Spacer()
                 Button {
                     withAnimation { expanded.toggle() }
                 } label: {
-                    Label("月度趋势", systemImage: expanded ? "chevron.up" : "chart.bar")
+                    Label(L10n.ui("月度趋势"), systemImage: expanded ? "chevron.up" : "chart.bar")
                         .font(.footnote.weight(.medium))
                 }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 4)]) {
-                metric(year.kilometers.formatted(.number.precision(.fractionLength(0...1))), "里程 (km)")
-                metric(String(year.count), "次数")
-                metric(year.ascent.formatted(.number.precision(.fractionLength(0))), "爬升 (m)")
-                metric((year.seconds / 3600).formatted(.number.precision(.fractionLength(0...1))), "时长 (h)")
+                metric(year.kilometers.formatted(.number.precision(.fractionLength(0...1))), L10n.ui("里程 (km)"))
+                metric(String(year.count), L10n.ui("次数"))
+                metric(year.ascent.formatted(.number.precision(.fractionLength(0))), L10n.ui("爬升 (m)"))
+                metric((year.seconds / 3600).formatted(.number.precision(.fractionLength(0...1))), L10n.ui("时长 (h)"))
             }
             if expanded {
             if year.count > 0 {
@@ -205,19 +205,19 @@ private struct YearCard: View {
                                         .frame(height: 6)
                                     Text(String(i + 1)).font(.caption2)
                                         .foregroundStyle(year.months[i] > 0 ? Color.hikingPine : .secondary)
-                                }.accessibilityLabel("\(i + 1) 月，\(year.months[i] / 1000) 公里")
+                                }.accessibilityLabel(L10n.ui("{1} 月，{2} 公里", "\(i + 1)", "\(year.months[i] / 1000)"))
                             }
                         }
                     }
                 } else {
                 Chart(year.months.indices, id: \.self) { i in
-                    BarMark(x: .value("月", String(i + 1)), y: .value("公里", year.months[i] / 1000))
+                    BarMark(x: .value(L10n.ui("月"), String(i + 1)), y: .value(L10n.ui("公里"), year.months[i] / 1000))
                         .foregroundStyle(Color.hikingPine.opacity(0.65)).cornerRadius(4)
                 }
                 .chartYAxis(.hidden).chartXAxis { AxisMarks { AxisValueLabel() } }.frame(height: 68)
                 }
             } else {
-                Text("今年暂无徒步数据").font(.footnote).foregroundStyle(.secondary)
+                Text(L10n.ui("今年暂无徒步数据")).font(.footnote).foregroundStyle(.secondary)
             }
             }
         }
@@ -239,9 +239,9 @@ private struct HikingAwards: View {
         let unlocked = rules.map { values[$0.slot] >= $0.threshold }
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("我的勋章").font(.headline)
+                Text(L10n.ui("我的勋章")).font(.headline)
                 Spacer()
-                Text("今年已获得 \(unlocked.filter { $0 }.count) 枚").font(.footnote).foregroundStyle(.secondary)
+                Text(L10n.ui("今年已获得 {1} 枚", "\(unlocked.filter { $0 }.count)")).font(.footnote).foregroundStyle(.secondary)
                 if !expanded { Image(systemName: "chevron.right").font(.caption) }
             }
             if expanded {
@@ -255,7 +255,7 @@ private struct HikingAwards: View {
                                 Spacer()
                                 if unlocked[i] { Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.hikingPine) }
                             }
-                            Text(["完成徒步","累计公里","爬升米数"][rule.slot] + " · " + String(Int(rule.threshold)))
+                            Text([L10n.ui("完成徒步"),L10n.ui("累计公里"),L10n.ui("爬升米数")][rule.slot] + " · " + String(Int(rule.threshold)))
                                 .font(.footnote).foregroundStyle(.secondary)
                             ProgressView(value: min(1, values[rule.slot] / rule.threshold)).tint(Color.hikingPine)
                         }
@@ -276,7 +276,7 @@ private struct HikingAwards: View {
                                 }
                             }
                         Text(rules[i].title).font(.footnote)
-                    }.frame(maxWidth: .infinity).accessibilityValue(unlocked[i] ? "已获得" : "未获得")
+                    }.frame(maxWidth: .infinity).accessibilityValue(unlocked[i] ? L10n.ui("已获得") : L10n.ui("未获得"))
                 }
             }
             }
@@ -302,22 +302,22 @@ private struct ProfileEditor: View {
         NavigationStack {
             Form {
                 if let id = api.accountID {
-                    Section { AccountAvatarEntry(owner: id) } footer: { Text("头像与账号共用，修改后单独保存。") }
+                    Section { AccountAvatarEntry(owner: id) } footer: { Text(L10n.ui("头像与账号共用，修改后单独保存。")) }
                 }
                 Section {
-                    TextField("昵称", text: $draft.nickname)
-                    TextField("个人简介", text: $draft.bio, axis: .vertical).lineLimit(2...5)
-                } footer: { Text("昵称最多 24 字，简介最多 120 字。") }
+                    TextField(L10n.ui("昵称"), text: $draft.nickname)
+                    TextField(L10n.ui("个人简介"), text: $draft.bio, axis: .vertical).lineLimit(2...5)
+                } footer: { Text(L10n.ui("昵称最多 24 字，简介最多 120 字。")) }
                 Section {
-                    Toggle("公开主页", isOn: $draft.isPublic)
-                } footer: { Text("主页默认公开。关闭后，其他人无法查看你的主页，已发布的线路仍然公开。年度数据仅自己可见。") }
-                if failed { Text("保存失败，请重试").foregroundStyle(.red) }
+                    Toggle(L10n.ui("公开主页"), isOn: $draft.isPublic)
+                } footer: { Text(L10n.ui("主页默认公开。关闭后，其他人无法查看你的主页，已发布的线路仍然公开。年度数据仅自己可见。")) }
+                if failed { Text(L10n.ui("保存失败，请重试")).foregroundStyle(.red) }
             }
-            .navigationTitle("编辑资料").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.ui("编辑资料")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button(L10n.ui("保存")) {
                         busy = true
                         Task {
                             defer { busy = false }

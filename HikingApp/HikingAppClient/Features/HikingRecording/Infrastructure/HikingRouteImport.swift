@@ -95,7 +95,7 @@ nonisolated struct ImportSummary: Codable, Sendable {
         samples.map { $0.map { .init(latitude: $0.lat, longitude: $0.lon) } }
     }
     var km: String { String(format: "%.2f km", distance / 1000) }
-    var climb: String { ascent.map { String(format: "%.0f m", $0) } ?? "无海拔数据" }
+    var climb: String { ascent.map { String(format: "%.0f m", $0) } ?? L10n.ui("无海拔数据") }
 }
 
 extension HikingGPXFiles {
@@ -229,7 +229,7 @@ extension HikingGPXFiles {
                 if entry.id == source.id {
                     result.saved.append(entry)
                 } else {
-                    result.errors.append("\(source.entry.name) 已存在，已跳过。")
+                    result.errors.append(L10n.ui("{1} 已存在，已跳过。", "\(source.entry.name)"))
                 }
             } catch {
                 result.retry.append(source)

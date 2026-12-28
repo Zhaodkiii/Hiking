@@ -3,10 +3,6 @@ import Foundation
 nonisolated enum BackendErrorLocalizer {
     static func message(for backend: BackendError?, statusCode: Int? = nil) -> String {
         if let backend {
-            if let embedded = embeddedUserMessage(from: backend.data), embedded.isEmpty == false {
-                return embedded
-            }
-
             let codeKey = "api_error.code.\(backend.code)"
             let codeText = L10n.text(codeKey, fallback: codeKey)
             if codeText != codeKey {
@@ -19,6 +15,9 @@ nonisolated enum BackendErrorLocalizer {
                 return msgText
             }
 
+            if let embedded = embeddedUserMessage(from: backend.data), !embedded.isEmpty {
+                return embedded
+            }
             let cleanMessage = backend.msg.trimmingCharacters(in: .whitespacesAndNewlines)
             if cleanMessage.isEmpty == false {
                 return cleanMessage

@@ -32,7 +32,7 @@ struct HikingCompletionFlow: View {
             }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("完成", action: onDone).accessibilityIdentifier("completed.done")
+                        Button(L10n.ui("完成"), action: onDone).accessibilityIdentifier("completed.done")
                     }
                 }
         }

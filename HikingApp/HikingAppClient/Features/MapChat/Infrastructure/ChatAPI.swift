@@ -102,14 +102,14 @@ nonisolated enum ChatFailure: LocalizedError {
     case disabled, storage, protocolMismatch, image, permission, stale, upload, rejected
     var errorDescription: String? {
         switch self {
-        case .disabled: "聊天服务暂未开放。"
-        case .storage: "聊天记录保存失败，请检查设备空间并解锁设备。"
-        case .protocolMismatch: "消息数据异常，请稍后重试。"
-        case .image: "无法处理此图片，请换一张静态图片。"
-        case .permission: "当前没有此会话的发送权限。"
-        case .stale: "会话已变化，请重新进入。"
-        case .upload: "图片上传失败，请重试。"
-        case .rejected: "消息发送失败。"
+        case .disabled: L10n.ui("聊天服务暂未开放。")
+        case .storage: L10n.ui("聊天记录保存失败，请检查设备空间并解锁设备。")
+        case .protocolMismatch: L10n.ui("消息数据异常，请稍后重试。")
+        case .image: L10n.ui("无法处理此图片，请换一张静态图片。")
+        case .permission: L10n.ui("当前没有此会话的发送权限。")
+        case .stale: L10n.ui("会话已变化，请重新进入。")
+        case .upload: L10n.ui("图片上传失败，请重试。")
+        case .rejected: L10n.ui("消息发送失败。")
         }
     }
 }

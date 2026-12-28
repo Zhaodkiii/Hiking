@@ -147,10 +147,10 @@ struct PublicationMap: View {
           style: .init(lineWidth: 5, lineCap: .round, lineJoin: .round))
       }
       if let first = lines.first?.first {
-        Annotation("起点", coordinate: first) { pin("figure.walk", .teal) }.annotationTitles(.hidden)
+        Annotation(L10n.ui("起点"), coordinate: first) { pin("figure.walk", .teal) }.annotationTitles(.hidden)
       }
       if let last = lines.last?.last {
-        Annotation("终点", coordinate: last) { pin("flag.checkered", .black) }.annotationTitles(
+        Annotation(L10n.ui("终点"), coordinate: last) { pin("flag.checkered", .black) }.annotationTitles(
           .hidden)
       }
       ForEach(points) { point in
@@ -185,22 +185,22 @@ struct PublicationPrivacy: View {
         )
         .frame(height: 280).listRowInsets(EdgeInsets())
         LabeledContent(
-          "预计公开", value: String(format: "%.2f km", max(0, path.length - start - end) / 1000))
-        Label("虚线部分仅自己可见", systemImage: "line.diagonal").foregroundStyle(.secondary)
+          L10n.ui("预计公开"), value: String(format: "%.2f km", max(0, path.length - start - end) / 1000))
+        Label(L10n.ui("虚线部分仅自己可见"), systemImage: "line.diagonal").foregroundStyle(.secondary)
       }
       Section {
         if start > 0 || end > 0 {
-          Button("取消隐藏，显示完整线路") { start = 0; end = 0 }
+          Button(L10n.ui("取消隐藏，显示完整线路")) { start = 0; end = 0 }
         }
-        Toggle("两端隐藏相同距离", isOn: $linked).onChange(of: linked) { _, on in if on { end = start } }
-        slider(linked ? "起点与终点各隐藏" : "起点隐藏", $start)
+        Toggle(L10n.ui("两端隐藏相同距离"), isOn: $linked).onChange(of: linked) { _, on in if on { end = start } }
+        slider(linked ? L10n.ui("起点与终点各隐藏") : L10n.ui("起点隐藏"), $start)
           .onChange(of: start) { _, value in if linked { end = value } }
-        if !linked { slider("终点隐藏", $end) }
-        if !valid { Text("请缩短隐藏距离，至少保留一段线路。").foregroundStyle(.red) }
+        if !linked { slider(L10n.ui("终点隐藏"), $end) }
+        if !valid { Text(L10n.ui("请缩短隐藏距离，至少保留一段线路。")).foregroundStyle(.red) }
       } footer: {
-        Text("检查住宅和工作地点是否仍可辨认。最终公开内容以发布页上的预览为准。")
+        Text(L10n.ui("检查住宅和工作地点是否仍可辨认。最终公开内容以发布页上的预览为准。"))
       }
-    }.navigationTitle("隐藏起终点").navigationBarTitleDisplayMode(.inline)
+    }.navigationTitle(L10n.ui("隐藏起终点")).navigationBarTitleDisplayMode(.inline)
       .onAppear {
         start = Double(input.trimStartM ?? 0)
         end = Double(input.trimEndM ?? 0)
@@ -208,7 +208,7 @@ struct PublicationPrivacy: View {
       }
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("完成", systemImage: "checkmark") {
+          Button(L10n.ui("完成"), systemImage: "checkmark") {
             if Int(start) != input.trimStartM || Int(end) != input.trimEndM {
               input.confirmedUnlocatedPhotoIds = nil
             }
@@ -226,7 +226,7 @@ struct PublicationPrivacy: View {
       let maxValue = min(1_000_000, max(1, floor(path.length * (linked ? 0.49 : 0.99))))
       Slider(value: value, in: 0...max(1, min(maxValue, max(1000, value.wrappedValue))), step: 1)
         .accessibilityLabel(name)
-      Stepper("调整距离", value: value, in: 0...maxValue, step: 1)
+      Stepper(L10n.ui("调整距离"), value: value, in: 0...maxValue, step: 1)
     }
   }
 }

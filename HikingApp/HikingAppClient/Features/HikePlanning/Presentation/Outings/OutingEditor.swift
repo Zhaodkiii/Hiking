@@ -48,44 +48,44 @@ struct OutingEditor: View {
     var body: some View {
         Form {
             Section(place.name) {
-                DatePicker("日期", selection: $day, in: OutingClock.today...OutingClock.last, displayedComponents: .date)
+                DatePicker(L10n.ui("日期"), selection: $day, in: OutingClock.today...OutingClock.last, displayedComponents: .date)
                 if departure == nil {
-                    Button("出发时间　暂未确定") { departure = OutingClock.time(nil) }
+                    Button(L10n.ui("出发时间　暂未确定")) { departure = OutingClock.time(nil) }
                 } else {
                     HStack {
-                        DatePicker("出发时间", selection: Binding(get: { departure ?? Date() }, set: { departure = $0 }),
+                        DatePicker(L10n.ui("出发时间"), selection: Binding(get: { departure ?? Date() }, set: { departure = $0 }),
                                    displayedComponents: .hourAndMinute)
-                        Button("清除", systemImage: "xmark.circle.fill") { departure = nil }
+                        Button(L10n.ui("清除"), systemImage: "xmark.circle.fill") { departure = nil }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
                 }
                 if !routes.isEmpty || invalidRoute {
-                    Picker("徒步线路", selection: $route) {
-                        Text("暂未确定").tag("")
-                        if invalidRoute { Text("原线路不可用，请重选").tag(route) }
+                    Picker(L10n.ui("徒步线路"), selection: $route) {
+                        Text(L10n.ui("暂未确定")).tag("")
+                        if invalidRoute { Text(L10n.ui("原线路不可用，请重选")).tag(route) }
                         ForEach(routes) { Text($0.title).tag($0.id) }
                     }
                 }
             }
             Section {
-                Toggle("公开我的资料", isOn: $visible)
-                if visible { Toggle("接受同行邀请", isOn: $invites) }
+                Toggle(L10n.ui("公开我的资料"), isOn: $visible)
+                if visible { Toggle(L10n.ui("接受同行邀请"), isOn: $invites) }
             } footer: {
-                Text(visible ? "登录用户可查看头像、昵称、行程和留言，并可私聊。" : "仅自己可见，只计入预计人数。")
+                Text(visible ? L10n.ui("登录用户可查看头像、昵称、行程和留言，并可私聊。") : L10n.ui("仅自己可见，只计入预计人数。"))
             }
-            Section("留言 · 选填") {
-                TextField("想一起看日出", text: $note, axis: .vertical).lineLimit(2...5)
+            Section(L10n.ui("留言 · 选填")) {
+                TextField(L10n.ui("想一起看日出"), text: $note, axis: .vertical).lineLimit(2...5)
                 Text("\(note.count)/200").font(.caption).foregroundStyle(note.count > 200 ? Color.red : .secondary)
             }
-            Button("取消前往", role: .destructive) { cancel = true }
+            Button(L10n.ui("取消前往"), role: .destructive) { cancel = true }
         }
-        .navigationTitle("编辑出行").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.ui("编辑出行")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("取消") { if dirty { discard = true } else { dismiss() } }
+                Button(L10n.ui("取消")) { if dirty { discard = true } else { dismiss() } }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
+                Button(L10n.ui("保存")) {
                     if affectsInvites { confirm = true } else { Task { await submit(false) } }
                 }.disabled(!dirty || invalidRoute || note.count > 200)
             }
@@ -98,17 +98,17 @@ struct OutingEditor: View {
             do { routes = try await api.outingCalendar(place, day).routes }
             catch { if !Task.isCancelled { self.error = outingError(error) } }
         }
-        .confirmationDialog("取消前往？待处理的邀请会失效。", isPresented: $cancel, titleVisibility: .visible) {
-            Button("取消前往", role: .destructive) { Task { await submit(true) } }
+        .confirmationDialog(L10n.ui("取消前往？待处理的邀请会失效。"), isPresented: $cancel, titleVisibility: .visible) {
+            Button(L10n.ui("取消前往"), role: .destructive) { Task { await submit(true) } }
         }
-        .confirmationDialog("放弃这次修改？", isPresented: $discard, titleVisibility: .visible) {
-            Button("放弃修改", role: .destructive) { dismiss() }
+        .confirmationDialog(L10n.ui("放弃这次修改？"), isPresented: $discard, titleVisibility: .visible) {
+            Button(L10n.ui("放弃修改"), role: .destructive) { dismiss() }
         }
-        .confirmationDialog("相关待处理邀请将失效，继续保存？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("保存修改") { Task { await submit(false) } }
+        .confirmationDialog(L10n.ui("相关待处理邀请将失效，继续保存？"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(L10n.ui("保存修改")) { Task { await submit(false) } }
         }
-        .alert("出行提示", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("知道了") { error = nil }
+        .alert(L10n.ui("出行提示"), isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button(L10n.ui("知道了")) { error = nil }
         } message: { Text(error ?? "") }
     }
 

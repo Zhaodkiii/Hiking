@@ -256,7 +256,7 @@ extension HikingTrackStore {
                 }
             }
             for (index, point) in gpx.markers.enumerated() {
-                let title = point.name.isEmpty ? "航点 \(index + 1)" : point.name
+                let title = point.name.isEmpty ? L10n.ui("航点 {1}", "\(index + 1)") : point.name
                 try execute("""
                     INSERT INTO hike_waypoint(id,hike,lat,lon,title,note,created,symbol,has_photo)
                     VALUES(?,?,?,?,?,?,?,'mappin',0)

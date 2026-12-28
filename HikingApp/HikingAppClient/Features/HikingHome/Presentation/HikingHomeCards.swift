@@ -48,7 +48,7 @@ struct HikingHomeRouteRow: View {
                 Text(route.title).font(.headline)
                 Text(route.homeSummary).font(.subheadline).foregroundStyle(.secondary)
                 if route.demo == true && !route.title.contains("演示") {
-                    Text("示意线路").font(.caption).foregroundStyle(HikingHomeColor.ochre)
+                    Text(L10n.ui("示意线路")).font(.caption).foregroundStyle(HikingHomeColor.ochre)
                 }
             }
         }
@@ -66,7 +66,7 @@ extension HikingPublishedRoute {
 
     private var distanceAndAscent: String {
         var parts = [homeMapLabel]
-        if let ascent = ascentM { parts.append("爬升 \(ascent.formatted(.number.precision(.fractionLength(0)))) m") }
+        if let ascent = ascentM { parts.append(L10n.ui("爬升 {1} m", "\(ascent.formatted(.number.precision(.fractionLength(0))))")) }
         return parts.joined(separator: " · ")
     }
 
@@ -77,7 +77,7 @@ extension HikingPublishedRoute {
     var searchMetrics: String {
         var parts = [distanceAndAscent]
         if let seconds = estimatedDurationS, seconds > 0 {
-            parts.append("预计 " + Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+            parts.append(L10n.ui("预计 ") + Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
         }
         return parts.joined(separator: " · ")
     }

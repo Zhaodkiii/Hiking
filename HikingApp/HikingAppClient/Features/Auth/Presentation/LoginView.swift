@@ -74,7 +74,7 @@ struct LoginView: View {
             switch route {
             case .phone:
                 PhoneLoginView(viewModel: viewModel)
-                    .navigationTitle("手机号登录")
+                    .navigationTitle(L10n.ui("手机号登录"))
             }
         }
     }
@@ -181,7 +181,7 @@ struct LoginView: View {
             if showPhoneLogin {
                 HStack {
                     Rectangle().fill(Color.gray.opacity(0.2)).frame(height: 1)
-                    Text("或")
+                    Text(L10n.ui("或"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)

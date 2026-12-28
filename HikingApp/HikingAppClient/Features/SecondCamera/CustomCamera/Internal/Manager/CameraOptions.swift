@@ -144,11 +144,11 @@ extension CustomCameraManager {
             defer { tools.configuring = false }
             do {
                 try applyMode(mode, audio: audio)
-                if mode.audio && !audio { tools.message = "麦克风未授权，将静音拍摄" }
+                if mode.audio && !audio { tools.message = L10n.ui("麦克风未授权，将静音拍摄") }
             } catch {
                 do {
                     try applyMode(.photo, audio: false)
-                    tools.message = "当前镜头不支持此模式，已返回照片模式"
+                    tools.message = L10n.ui("当前镜头不支持此模式，已返回照片模式")
                 } catch {
                     attributes.sessionState = .failed
                     attributes.isSessionReady = false
@@ -213,7 +213,7 @@ extension CustomCameraManager {
             if let input = AVCaptureDeviceInput.get(mediaType: .audio, position: nil), session.canAddInput(input) {
                 session.addInput(input)
             } else {
-                tools.message = "麦克风不可用，将静音拍摄"
+                tools.message = L10n.ui("麦克风不可用，将静音拍摄")
             }
         }
         if mode.video {

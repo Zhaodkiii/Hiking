@@ -81,8 +81,8 @@ private struct TrailLayerPicker: View {
 
     var body: some View {
         if !layers.isEmpty {
-            Picker("地图图层", selection: $layer) {
-                ForEach(layers, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker(L10n.ui("地图图层"), selection: $layer) {
+                ForEach(layers, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
             .onChange(of: layers) {
@@ -132,7 +132,7 @@ private struct TrailMap: View {
                 MapPolyline(coordinates: line).stroke(.blue, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
             }
             if content.trails.isEmpty, content.pins.isEmpty, let center = content.center {
-                Marker(content.name ?? "地点", coordinate: center)
+                Marker(content.name ?? L10n.ui("地点"), coordinate: center)
             }
         }
         .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
@@ -219,7 +219,7 @@ struct DestinationTrailPreview: View {
                 }
                 if let end = trail.lines.last?.last, let start = trail.lines.first?.first,
                    MKMapPoint(end).distance(to: MKMapPoint(start)) > 15 {
-                    Annotation("终点", coordinate: end) {
+                    Annotation(L10n.ui("终点"), coordinate: end) {
                         Image(systemName: "flag.checkered").font(.caption.bold())
                             .padding(4).background(.background, in: Circle())
                     }.annotationTitles(.hidden)
@@ -286,7 +286,7 @@ struct HikingRouteBrowseMap: View {
     var body: some View {
         Group {
             if content.isEmpty {
-                ContentUnavailableView("当前线路没有地图轨迹", systemImage: "map")
+                ContentUnavailableView(L10n.ui("当前线路没有地图轨迹"), systemImage: "map")
             } else {
                 TrailMap(content: content, layer: layer, interactive: true, selection: $selection)
                     .safeAreaInset(edge: .top, spacing: 0) {
@@ -318,13 +318,13 @@ struct HikingRouteBrowseMap: View {
                     if loading {
                         ProgressView()
                     } else {
-                        Button(loadFailed ? "重试" : "加载更多") { loading = true }
+                        Button(loadFailed ? L10n.ui("重试") : L10n.ui("加载更多")) { loading = true }
                     }
                 }
             }
             if content.trails.count > 1 && (layer == .all || layer == .trails) {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("切换线路", systemImage: "list.bullet") {
+                    Menu(L10n.ui("切换线路"), systemImage: "list.bullet") {
                         ForEach(content.trails) { trail in
                             Button { selection = .route(trail.id) } label: {
                                 if currentTrail?.id == trail.id {
@@ -361,7 +361,7 @@ struct HikingRouteBrowseMap: View {
 
     @ViewBuilder private var detail: some View {
         if loadFailed {
-            Text("更多线路加载失败，请重试。").font(.footnote)
+            Text(L10n.ui("更多线路加载失败，请重试。")).font(.footnote)
         } else if let cachedAt {
             HikingBrowseCacheNotice(date: cachedAt)
         }

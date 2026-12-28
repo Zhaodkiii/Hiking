@@ -133,13 +133,13 @@ struct SupportMainCoordinatorView: View {
     @State private var homeMounted = false
     @State private var selectedTab: SupportRootTab = .healthHome
     @State private var previousTab: SupportRootTab = .healthHome
-    // TabView can retain the previous map's closing and drawer state between visits.
+    // Give every visit fresh drawer state, including rapid re-entry during a transition.
     @State private var recordingVisit = UUID()
-    private var recordingVisible: Bool { showsRecording || selectedTab == .recording }
+    private var sourceTab: SupportRootTab { recordingVisible ? previousTab : selectedTab }
+    private var recordingVisible: Bool { selectedTab == .recording }
     @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
     @State private var boundOwner: HikingActivityOwner?
     @State private var pendingRecordingLink = false
-    @State private var showsRecording = false
     @State private var routeToApply: HikingPublishedRoute?
     @State private var routeSelectionError = false
     @State private var planRecordingError = false
@@ -179,12 +179,12 @@ struct SupportMainCoordinatorView: View {
             }
     }
 
-    private var primaryStack: some View {
+    private var sourceStack: some View {
         // The tab bar belongs to the root screen and moves with it on every push.
         NavigationStack(path: $path) {
             Group {
                 if identityReady, chatRuntime.destinationAPI.accountID == formalOwner,
-                   selectedTab == .messages || (boundOwner?.ready == true &&
+                   sourceTab == .messages || (boundOwner?.ready == true &&
                    (boundOwner?.accountID ?? boundOwner?.offlineOwner) == formalOwner) {
                     tabContent
                 } else {
@@ -192,15 +192,12 @@ struct SupportMainCoordinatorView: View {
                 }
             }
                 .background { tabSearch }
-                .onChange(of: selectedTab) { old, new in
-                    if old == .recording { resetRecordingPresentation() }
-                    if new != .recording { searchingHome = false; inbox.searching = false }
-                }
+                .onChange(of: sourceTab) { searchingHome = false; inbox.searching = false }
                 .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
                 .toolbar { tabToolbar }
-                .navigationTitle(selectedTab.title)
+                .navigationTitle(sourceTab.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarVisibility(selectedTab.title.isEmpty ? .hidden : .visible, for: .navigationBar)
+                .toolbarVisibility(sourceTab.title.isEmpty ? .hidden : .visible, for: .navigationBar)
                 .navigationDestination(for: HomeRoute.self) { item in
                     homeDetail(item)
                         .toolbarVisibility(.visible, for: .navigationBar)
@@ -225,10 +222,10 @@ struct SupportMainCoordinatorView: View {
                 }
                 .navigationDestination(for: HikingLibraryPreview.self) { preview in
                     HikingGPXPreview(session: recordingSession, source: preview.source, files: preview.files,
-                                     existing: preview.source.entry, onOpenRecording: { showsRecording = true })
+                                     existing: preview.source.entry, onOpenRecording: openHiking)
                 }
                 .navigationDestination(for: HikingGPXOpenRequest.self) { request in
-                    HikingGPXLibraryView(session: recordingSession, onOpenRecording: { showsRecording = true },
+                    HikingGPXLibraryView(session: recordingSession, onOpenRecording: openHiking,
                                          initialURL: request.url)
                 }
                 .navigationDestination(for: AccountRoute.self) { route in
@@ -242,14 +239,14 @@ struct SupportMainCoordinatorView: View {
                     case .destinations:
                         if allowedToManage {
                             HikingDestinationManagementView(api: destinationAPI, capabilities: adminCapabilities, controls: management)
-                                .navigationTitle("目的地管理")
+                                .navigationTitle(L10n.ui("目的地管理"))
                                 .toolbarVisibility(.visible, for: .navigationBar)
-                                .searchable(text: $management.query, prompt: "目的地或别名")
+                                .searchable(text: $management.query, prompt: L10n.ui("目的地或别名"))
                                 .toolbar {
                                     DestinationManagementToolbar(api: destinationAPI, capabilities: adminCapabilities, controls: management)
                                 }
                         } else {
-                            ContentUnavailableView("暂时无法管理地点", systemImage: "lock")
+                            ContentUnavailableView(L10n.ui("暂时无法管理地点"), systemImage: "lock")
                                 .toolbarVisibility(.visible, for: .navigationBar)
                         }
                     case .management:
@@ -279,43 +276,51 @@ struct SupportMainCoordinatorView: View {
                     }
                 }
         }
+    }
+
+    private var primaryStack: some View {
+        sourceStack
+            .recordingTab(active: recordingVisible) {
+                recordingPage(onClose: closeHiking)
+                    .id(recordingVisit)
+            }
+            .onChange(of: recordingVisible) { _, active in
+                if !active { resetRecordingPresentation() }
+            }
         .id(navigationRoot)
-        .alert("需要重新登录", isPresented: Binding(
+        .alert(L10n.ui("需要重新登录"), isPresented: Binding(
             get: { dependencies.lifecycle.invalidationMessage != nil && !recordingVisible && !showsAccountAccess && !showsDeviceAccountUpgradeSheet },
             set: { if !$0 { dependencies.lifecycle.dismissInvalidationMessage() } }
         )) {
-            Button("重新登录") { showsAccountAccess = true }
-            Button("稍后", role: .cancel) {}
+            Button(L10n.ui("重新登录")) { showsAccountAccess = true }
+            Button(L10n.ui("稍后"), role: .cancel) {}
         } message: {
-            Text((dependencies.lifecycle.invalidationMessage ?? "") + " 未同步的记录保留在本机，登录原账号后可继续。")
+            Text((dependencies.lifecycle.invalidationMessage ?? "") + L10n.ui(" 未同步的记录保留在本机，登录原账号后可继续。"))
         }
-        .alert("暂时无法从计划开始记录", isPresented: $planRecordingError) {
-            Button("好", role: .cancel) {}
+        .alert(L10n.ui("暂时无法从计划开始记录"), isPresented: $planRecordingError) {
+            Button(L10n.ui("好"), role: .cancel) {}
         } message: {
-            Text("请先结束当前活动，或检查本机记录库是否可用。")
+            Text(L10n.ui("请先结束当前活动，或检查本机记录库是否可用。"))
         }
-        .alert("将线路用于当前徒步？", isPresented: Binding(
+        .alert(L10n.ui("将线路用于当前徒步？"), isPresented: Binding(
             get: { routeToApply != nil }, set: { if !$0 { routeToApply = nil } }
         ), presenting: routeToApply) { route in
-            Button("使用这条线路") { applyRoute(route) }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("使用这条线路")) { applyRoute(route) }
+            Button(L10n.ui("取消"), role: .cancel) {}
         } message: { route in
-            Text("当前徒步将参考「\(route.title)」。已经记录的轨迹会保留。")
+            Text(L10n.ui("当前徒步将参考「{1}」。已经记录的轨迹会保留。", "\(route.title)"))
         }
-        .alert("无法使用这条线路", isPresented: $routeSelectionError) {
-            Button("好", role: .cancel) {}
+        .alert(L10n.ui("无法使用这条线路"), isPresented: $routeSelectionError) {
+            Button(L10n.ui("好"), role: .cancel) {}
         } message: {
-            Text("请重新打开线路详情后重试。")
-        }
-        .recordingCover(isPresented: $showsRecording, onDismiss: resetRecordingPresentation) {
-            recordingPage { showsRecording = false }
+            Text(L10n.ui("请重新打开线路详情后重试。"))
         }
         .sheet(isPresented: $showsAccountAccess, onDismiss: finishAccountAccess) {
             NavigationStack {
                 AccountAccessView(dependencies: dependencies)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { showsAccountAccess = false }
+                            Button(L10n.ui("关闭")) { showsAccountAccess = false }
                         }
                     }
             }
@@ -356,7 +361,7 @@ struct SupportMainCoordinatorView: View {
         .environment(\.destinationAPI, destinationAPI)
         .environment(chatRuntime)
         .environmentObject(recordingSession)
-        .environment(\.placeOpenRecording, { showsRecording = true })
+        .environment(\.placeOpenRecording, openHiking)
         .task(id: HikingSyncWake(active: scenePhase == .active, reachable: cloudReady,
                                  accountID: planningActions.api?.accountID)) {
             let account = planningActions.api?.accountID
@@ -415,7 +420,6 @@ struct SupportMainCoordinatorView: View {
                     HikingHomePlanCache(server: api.baseURL, accountID: old).clear()
                 }
                 path = NavigationPath()
-                showsRecording = false
                 if selectedTab == .recording { selectedTab = previousTab }
                 routeToApply = nil
                 recordingSession.clearPreparedPlan()
@@ -430,7 +434,7 @@ struct SupportMainCoordinatorView: View {
             // Allow an incoming file or launch URL to claim navigation first.
             await Task.yield()
             guard !Task.isCancelled, canPresentRecovery, recordingSession.consumeLaunchRecovery() else { return }
-            showsRecording = true
+            openHiking()
         }
     }
 
@@ -572,13 +576,13 @@ struct SupportMainCoordinatorView: View {
     }
 
     private var showsInbox: Bool {
-        selectedTab == .messages && planningActions.api?.accountID != nil && !chatRuntime.disabled
+        sourceTab == .messages && planningActions.api?.accountID != nil && !chatRuntime.disabled
     }
 
     // Attach search to a sibling so switching tabs preserves the TabView's identity.
     @ViewBuilder private var tabSearch: some View {
         if showsInbox && inbox.searching {
-            Color.clear.searchable(text: $inbox.search, isPresented: $inbox.searching, prompt: "搜索会话")
+            Color.clear.searchable(text: $inbox.search, isPresented: $inbox.searching, prompt: L10n.ui("搜索会话"))
                 .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
         }
     }
@@ -590,7 +594,8 @@ struct SupportMainCoordinatorView: View {
     }
 
     private var tabSelection: Binding<SupportRootTab> {
-        Binding(get: { selectedTab }, set: { tab in
+        Binding(get: { sourceTab }, set: { tab in
+            guard !recordingVisible else { return }
             if tab == .recording {
                 openHiking()
             } else {
@@ -622,11 +627,11 @@ struct SupportMainCoordinatorView: View {
                 .environment(\.recordingCloudRetry, { await dependencies.lifecycle.retryCloudValidation() })
         } else {
             ContentUnavailableView {
-                Label("当前活动已绑定原账号", systemImage: "lock")
+                Label(L10n.ui("当前活动已绑定原账号"), systemImage: "lock")
             } description: {
-                Text("请登录开始这次徒步时的账号，继续或结束记录。")
+                Text(L10n.ui("请登录开始这次徒步时的账号，继续或结束记录。"))
             } actions: {
-                Button("关闭", action: onClose)
+                Button(L10n.ui("关闭"), action: onClose)
             }
         }
     }
@@ -639,7 +644,7 @@ struct SupportMainCoordinatorView: View {
                         recording: recordingSession,
                         destinationAPI: destinationAPI,
                         selectPublishedRoute: chooseRoute,
-                        openRecording: { showsRecording = true },
+                        openRecording: openHiking,
                         session: session,
                         cloudReady: cloudReady,
                         onAccountEntryTap: { selectedTab = .settings },
@@ -650,20 +655,17 @@ struct SupportMainCoordinatorView: View {
                 }
             }
 
-            Tab("徒步记录", systemImage: "figure.hiking", value: SupportRootTab.recording) {
-                if selectedTab == .recording {
-                    recordingPage(onClose: closeHiking)
-                        .id(recordingVisit)
-                        .toolbarVisibility(.hidden, for: .tabBar)
-                }
+            Tab(L10n.ui("徒步记录"), systemImage: "figure.hiking", value: SupportRootTab.recording) {
+                // The recording tab spans the entire navigation stack, including pushed pages.
+                Color.clear
             }
 
-            Tab("队伍", systemImage: "person.2.fill", value: SupportRootTab.teams) {
-                HikingTeamsView(api: planningActions.api ?? destinationAPI, openRecording: { showsRecording = true })
+            Tab(L10n.ui("队伍"), systemImage: "person.2.fill", value: SupportRootTab.teams) {
+                HikingTeamsView(api: planningActions.api ?? destinationAPI, openRecording: openHiking)
                     .id(formalOwner)
             }
 
-            Tab("消息", systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
+            Tab(L10n.ui("消息"), systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
                 HikingMessagesView(controls: inbox, planning: planningActions, signIn: handleAccountEntryTap,
                                    validating: !isOffline && [.pending, .checking].contains(dependencies.lifecycle.authorization))
                     .toolbarVisibility(inbox.searching ? .hidden : .visible, for: .tabBar)
@@ -675,12 +677,12 @@ struct SupportMainCoordinatorView: View {
 //                SecondCameraHomeView()
 //            }
 
-            Tab("我的", systemImage: "person.fill", value: SupportRootTab.settings) {
+            Tab(L10n.ui("我的"), systemImage: "person.fill", value: SupportRootTab.settings) {
                 HikingProfileHome(api: destinationAPI, formal: formalOwner != nil,
                                   localName: session?.accountLabel, cloudReady: cloudReady,
                                   offline: isOffline,
                                   cloudStatus: hikingCloud,
-                                  recordingSession: recordingSession, openRecording: { showsRecording = true },
+                                  recordingSession: recordingSession, openRecording: openHiking,
                                   selectRoute: chooseRoute, signIn: handleAccountEntryTap, canManage: allowedToManage)
                     .id(session?.accountID)
             }
@@ -769,7 +771,7 @@ struct SupportMainCoordinatorView: View {
 
     private func chooseRoute(_ route: HikingPublishedRoute) {
         guard recordingSession.canShowActiveActivity else {
-            showsRecording = true
+            openHiking()
             return
         }
         if recordingSession.canResume && recordingSession.publishedReference?.versionId != route.versionId {
@@ -780,14 +782,14 @@ struct SupportMainCoordinatorView: View {
     }
 
     private func applyRoute(_ route: HikingPublishedRoute) {
-        if recordingSession.selectPublishedReference(route) { showsRecording = true }
+        if recordingSession.selectPublishedReference(route) { openHiking() }
         else { routeSelectionError = true }
     }
 
     private func openPendingRecording() {
         guard pendingRecordingLink else { return }
         pendingRecordingLink = false
-        showsRecording = true
+        openHiking()
     }
 
     private func finishAccountAccess() {
@@ -803,7 +805,7 @@ struct SupportMainCoordinatorView: View {
             planRecordingError = true
             return
         }
-        showsRecording = true
+        openHiking()
     }
 
     private func signInForPlanning() {
@@ -847,7 +849,7 @@ private enum SupportRootTab: Hashable {
         switch self {
         case .healthHome, .secondCamera, .settings: ""
         case .recording: ""
-        case .messages: "消息"
+        case .messages: L10n.ui("消息")
         case .teams: ""
         }
     }

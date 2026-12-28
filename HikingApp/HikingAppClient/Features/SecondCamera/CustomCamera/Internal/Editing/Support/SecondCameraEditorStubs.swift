@@ -199,7 +199,7 @@ public enum SecondCameraEditorActionSheets {
     ) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
         alert.addAction(UIAlertAction(title: buttonTitle, style: .default) { _ in completion() })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: L10n.ui("取消"), style: .cancel))
         viewController.present(alert, animated: true)
     }
 
@@ -224,8 +224,8 @@ public enum SecondCameraEditorActionSheets {
         from viewController: UIViewController? = nil,
     ) {
         guard let viewController else { return }
-        let alert = UIAlertController(title: nil, message: "放弃未保存的更改？", preferredStyle: .actionSheet)
-        alert.addAction(UIAlertAction(title: "放弃更改", style: .destructive) { _ in discardAction() })
+        let alert = UIAlertController(title: nil, message: L10n.ui("放弃未保存的更改？"), preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: L10n.ui("放弃更改"), style: .destructive) { _ in discardAction() })
         alert.addAction(UIAlertAction(title: SecondCameraEditorCommonStrings.cancelButton, style: .cancel))
         viewController.present(alert, animated: true)
     }

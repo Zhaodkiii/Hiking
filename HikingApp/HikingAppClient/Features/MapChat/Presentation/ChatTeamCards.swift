@@ -27,27 +27,27 @@ struct ChatCardsView: View {
     private var base: String { "teams/\(room.team?.planId ?? "")/" }
     var body: some View {
         List {
-            if busy { ProgressView("正在更新").frame(maxWidth: .infinity) }
+            if busy { ProgressView(L10n.ui("正在更新")).frame(maxWidth: .infinity) }
             if let error {
                 HStack {
                     Text(error).font(.subheadline)
                     Spacer()
-                    Button("刷新") {
+                    Button(L10n.ui("刷新")) {
                         run { if let card = detail ?? tool.card { try await show(card) } else { try await load() } }
                     }.buttonStyle(.borderless)
                 }
             }
             if let detail {
                 if tool.card == nil {
-                    Button("全部" + tool.name, systemImage: "chevron.backward") {
+                    Button(L10n.joining([L10n.ui("全部"), L10n.ui(tool.name)]), systemImage: "chevron.backward") {
                         self.detail = nil; members = []; targets.removeAll(); run { try await load() }
                     }
                 }
-                if showingCache { Label("本地快照 · 联网后可操作", systemImage: "clock") }
+                if showingCache { Label(L10n.ui("本地快照 · 联网后可操作"), systemImage: "clock") }
                 display(detail)
             } else {
                 if room.capabilities.contains("team_card_manage") {
-                    Button("发布" + tool.name, systemImage: "plus.circle.fill") { writing = true }
+                    Button(L10n.joining([L10n.ui("发布"), L10n.ui(tool.name)]), systemImage: "plus.circle.fill") { writing = true }
                 }
                 ForEach(cards) { card in
                     Button {
@@ -55,11 +55,11 @@ struct ChatCardsView: View {
                     } label: {
                         Label(card.title, systemImage: card.pinned == true ? "pin.fill" : "doc.text")
                         Spacer()
-                        Text(card.state == "active" ? "查看" : "已结束").font(.caption).foregroundStyle(.secondary)
+                        Text(card.state == "active" ? L10n.ui("查看") : L10n.ui("已结束")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if cursor != nil { Button("加载更多") { run { try await load(more: true) } } }
-                if !busy && error == nil && cards.isEmpty { Text("暂无" + tool.name).foregroundStyle(.secondary) }
+                if cursor != nil { Button(L10n.ui("加载更多")) { run { try await load(more: true) } } }
+                if !busy && error == nil && cards.isEmpty { Text(L10n.joining([L10n.ui("暂无"), L10n.ui(tool.name)])).foregroundStyle(.secondary) }
             }
         }
         .disabled(busy)
@@ -73,7 +73,7 @@ struct ChatCardsView: View {
             catch { self.error = ChatAttachmentError.message(error) }
         }
         .sheet(isPresented: $writing) {
-            ChatCardEditor(room: room, kind: kind, name: tool.name, existing: detail) {
+            ChatCardEditor(room: room, kind: kind, name: L10n.ui(tool.name), existing: detail) {
                 run { if let detail { try await show(detail) } else { try await load() } }
             }
         }
@@ -83,9 +83,9 @@ struct ChatCardsView: View {
         let path = base + "cards/\(card.id)/"
         let actions = card.allowedActions ?? []
         if card.state == "superseded" {
-            Button("该内容已更新，查看最新版本") { run { try await show(card) } }
+            Button(L10n.ui("该内容已更新，查看最新版本")) { run { try await show(card) } }
         } else if card.state != "active" {
-            ContentUnavailableView("已结束或不可用", systemImage: "lock")
+            ContentUnavailableView(L10n.ui("已结束或不可用"), systemImage: "lock")
         } else {
             Section {
                 Text(card.title).font(.title2.bold())
@@ -97,12 +97,12 @@ struct ChatCardsView: View {
                 if let body = card.payload?.body ?? card.payload?.note { Text(body) }
                 if let counts = card.counts {
                     ProgressView(value: Double(counts.done), total: Double(max(1, counts.total))) {
-                        Text("\(counts.done) / \(counts.total) 人已完成")
+                        Text(L10n.ui("{1} / {2} 人已完成", "\(counts.done)", "\(counts.total)"))
                     }
                 }
-                if let stamp = card.myState?.acknowledgedAt { Label("已确认 " + ChatDate.display(stamp), systemImage: "checkmark.circle.fill") }
+                if let stamp = card.myState?.acknowledgedAt { Label(L10n.ui("已确认 ") + ChatDate.display(stamp), systemImage: "checkmark.circle.fill") }
                 if actions.contains("ack") {
-                    Button(kind == "rally" ? "确认集合点" : "确认收到") {
+                    Button(kind == "rally" ? L10n.ui("确认集合点") : L10n.ui("确认收到")) {
                         run {
                             let _: ChatWriteResult = try await runtime.api.put(path + "ack/", body: ["expected_version":card.version])
                             try await show(card)
@@ -111,7 +111,7 @@ struct ChatCardsView: View {
                 }
             }
             if let items = card.payload?.items {
-                Section("我的装备") {
+                Section(L10n.ui("我的装备")) {
                     ForEach(items) { item in
                         let done = card.myState?.checkedIds?.contains(item.id) == true
                         Button {
@@ -128,8 +128,8 @@ struct ChatCardsView: View {
                 }
             }
             if actions.contains("members") {
-                Section("队伍进度") {
-                    Button("查看队员") {
+                Section(L10n.ui("队伍进度")) {
+                    Button(L10n.ui("查看队员")) {
                         run {
                             var next: String?
                             var rows: [CardMember] = []
@@ -142,7 +142,7 @@ struct ChatCardsView: View {
                             members = rows
                         }
                     }
-                    if !members.isEmpty { Toggle("只看未完成", isOn: $outstandingOnly) }
+                    if !members.isEmpty { Toggle(L10n.ui("只看未完成"), isOn: $outstandingOnly) }
                     ForEach(members.filter { !outstandingOnly || !$0.done }) { member in
                         Button {
                             if !targets.insert(member.id).inserted { targets.remove(member.id) }
@@ -151,23 +151,23 @@ struct ChatCardsView: View {
                         }.disabled(member.done || (!targets.contains(member.id) && targets.count >= 50))
                     }
                     if actions.contains("remind") {
-                        Button(targets.isEmpty ? "提醒未完成队员" : "提醒所选 \(targets.count) 人") {
+                        Button(targets.isEmpty ? L10n.ui("提醒未完成队员") : L10n.ui("提醒所选 {1} 人", "\(targets.count)")) {
                             run {
                                 let body = Reminder(expectedVersion: card.version, scope: targets.isEmpty ? "pending" : "selected",
                                                     memberIds: targets.isEmpty ? nil : targets.sorted())
                                 let result: ChatWriteResult = try await runtime.api.post(path + "reminders/", body: body)
-                                error = "已提醒 \(result.accepted ?? 0) 人，跳过 \(result.skipped ?? 0) 人"
+                                error = L10n.ui("已提醒 {1} 人，跳过 {2} 人", "\(result.accepted ?? 0)", "\(result.skipped ?? 0)")
                                 targets = []
                             }
                         }
                     }
                 }
             }
-            if actions.contains("edit") { Button("修改并发布新版本") { writing = true } }
+            if actions.contains("edit") { Button(L10n.ui("修改并发布新版本")) { writing = true } }
             if actions.contains("close") {
-                Button("结束" + tool.name, role: .destructive) { closing = true }
-                    .confirmationDialog("结束后队员无法继续确认", isPresented: $closing, titleVisibility: .visible) {
-                        Button("确认结束", role: .destructive) {
+                Button(L10n.joining([L10n.ui("结束"), L10n.ui(tool.name)]), role: .destructive) { closing = true }
+                    .confirmationDialog(L10n.ui("结束后队员无法继续确认"), isPresented: $closing, titleVisibility: .visible) {
+                        Button(L10n.ui("确认结束"), role: .destructive) {
                             run { detail = try await runtime.api.post(path + "close/", body: ["expected_version":card.version]) }
                         }
                     }
@@ -234,27 +234,27 @@ private struct ChatCardEditor: View {
             Form {
                 if let error { Text(error).foregroundStyle(.secondary) }
                 if kind == "rally" {
-                    Button(pin?.label ?? "选择集合点", systemImage: "mappin.and.ellipse") { map = true }
+                    Button(pin?.label ?? L10n.ui("选择集合点"), systemImage: "mappin.and.ellipse") { map = true }
                         .disabled(room.team?.routeVersionId == nil)
-                    DatePicker("集合时间", selection: $time, in: Date()...)
+                    DatePicker(L10n.ui("集合时间"), selection: $time, in: Date()...)
                 } else {
-                    TextField("标题", text: $title)
+                    TextField(L10n.ui("标题"), text: $title)
                 }
-                TextField(kind == "checklist" ? "每行输入一件装备" : kind == "notice" ? "通知内容" : "集合备注",
+                TextField(kind == "checklist" ? L10n.ui("每行输入一件装备") : kind == "notice" ? L10n.ui("通知内容") : L10n.ui("集合备注"),
                           text: $value, axis: .vertical).lineLimit(4...16)
-                if kind != "checklist" { Toggle("要求队员确认", isOn: $ack) }
-                if kind == "notice" { Toggle("置顶", isOn: $pinned) }
-                if existing != nil { Text("修改后队员需要重新确认。").foregroundStyle(.secondary) }
+                if kind != "checklist" { Toggle(L10n.ui("要求队员确认"), isOn: $ack) }
+                if kind == "notice" { Toggle(L10n.ui("置顶"), isOn: $pinned) }
+                if existing != nil { Text(L10n.ui("修改后队员需要重新确认。")).foregroundStyle(.secondary) }
             }
             .navigationTitle(name)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("发布") { publish() }.disabled(busy) }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L10n.ui("发布")) { publish() }.disabled(busy) }
             }
             .disabled(busy)
             .sheet(isPresented: $map) {
                 if let route = room.team?.routeVersionId {
-                    ChatPinPicker(route: route, confirm: "使用此点") { pin = $0 }
+                    ChatPinPicker(route: route, confirm: L10n.ui("使用此点")) { pin = $0 }
                 }
             }
             .onAppear {
@@ -290,19 +290,19 @@ private struct ChatCardEditor: View {
         let base = "teams/\(team.planId)/"
         var segment = "notices/"
         if kind == "rally" {
-            guard let pin, time > Date(), value.count <= 200 else { error = "请选择集合点和未来时间，备注最多 200 字"; return }
+            guard let pin, time > Date(), value.count <= 200 else { error = L10n.ui("请选择集合点和未来时间，备注最多 200 字"); return }
             segment = "rallies/"
             write.pin = pin; write.requireAck = ack; write.note = value; write.meetAt = time.ISO8601Format()
             write.itineraryRevision = team.itineraryRevision
             if existing == nil { write.roomId = room.id }
         } else {
-            guard (1...40).contains(clean.count) else { error = "标题需为 1 至 40 字"; return }
+            guard (1...40).contains(clean.count) else { error = L10n.ui("标题需为 1 至 40 字"); return }
             write.title = clean
             if kind == "checklist" {
                 segment = "checklists/"
                 let lines = value.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
                 guard (1...50).contains(lines.count), Set(lines).count == lines.count, lines.allSatisfy({ (1...40).contains($0.count) })
-                else { error = "请填写 1 至 50 件装备，每项最多 40 字且不能重复"; return }
+                else { error = L10n.ui("请填写 1 至 50 件装备，每项最多 40 字且不能重复"); return }
                 write.items = lines.map { label in
                     if let item = existing?.payload?.items?.first(where: { $0.label == label }) { return item }
                     let id = itemIDs[label] ?? UUID().uuidString.lowercased()
@@ -311,13 +311,13 @@ private struct ChatCardEditor: View {
                 }
                 if existing == nil { write.memberRevision = team.memberRevision }
             } else {
-                guard (1...1000).contains(value.count) else { error = "通知内容需为 1 至 1000 字"; return }
+                guard (1...1000).contains(value.count) else { error = L10n.ui("通知内容需为 1 至 1000 字"); return }
                 write.body = value; write.requireAck = ack; write.pinned = pinned
             }
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        guard let payload = try? encoder.encode(write) else { error = "无法生成内容，请检查输入"; return }
+        guard let payload = try? encoder.encode(write) else { error = L10n.ui("无法生成内容，请检查输入"); return }
         if let publishedPayload, publishedPayload != payload { key = UUID().uuidString.lowercased() }
         publishedPayload = payload
         busy = true

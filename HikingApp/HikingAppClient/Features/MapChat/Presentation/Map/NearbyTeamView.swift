@@ -43,13 +43,13 @@ struct NearbyTeamCard: View {
                 Image(systemName: "person.2.fill").foregroundStyle(.indigo)
                 Text(info.title).font(.title3.bold())
                 Spacer()
-                Text("\(info.count)/\(info.maxPeople) 人").monospacedDigit()
+                Text(L10n.ui("{1}/{2} 人", "\(info.count)", "\(info.maxPeople)")).monospacedDigit()
             }
-            Text("队长 · \(info.leaderName)")
+            Text(L10n.ui("队长 · {1}", "\(info.leaderName)"))
             if let route = info.routeTitle { Label(route, systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
             if let fix = recording.location, (-2...30).contains(-fix.timestamp.timeIntervalSinceNow), fix.horizontalAccuracy <= 100 {
                 let meters = fix.distance(from: CLLocation(latitude: info.lat, longitude: info.lon))
-                Label("约 \(max(1, Int((meters / 100).rounded())) * 100) 米 · \(info.sourceLabel)", systemImage: "location.circle")
+                Label(L10n.ui("约 {1} 米 · {2}", "\(max(1, Int((meters / 100).rounded())) * 100)", "\(info.sourceLabel)"), systemImage: "location.circle")
                     .foregroundStyle(.secondary)
             }
             else {
@@ -60,33 +60,33 @@ struct NearbyTeamCard: View {
                     Label(age, systemImage: "clock").foregroundStyle(.secondary)
                 }
             }
-            Text("入队后可查看队友共享的位置。你的位置默认不共享。")
+            Text(L10n.ui("入队后可查看队友共享的位置。你的位置默认不共享。"))
                 .font(.footnote).foregroundStyle(.secondary)
             if let errorText { Text(errorText).foregroundStyle(.red).font(.footnote) }
             if status == "member" {
-                Label("已加入队伍", systemImage: "checkmark.circle.fill")
+                Label(L10n.ui("已加入队伍"), systemImage: "checkmark.circle.fill")
                 if live.hasUnsentPhoto {
-                    Text("请先处理当前照片，再从队伍列表进入。")
+                    Text(L10n.ui("请先处理当前照片，再从队伍列表进入。"))
                 } else {
-                    Button("进入队伍") {
+                    Button(L10n.ui("进入队伍")) {
                         if live.joined || live.team.sharing { confirmSwitch = true }
                         else { enter() }
                     }.buttonStyle(.borderedProminent).tint(Color.outingGreen)
-                        .confirmationDialog("切换后会退出当前聊天并停止原位置共享，徒步记录继续。",
+                        .confirmationDialog(L10n.ui("切换后会退出当前聊天并停止原位置共享，徒步记录继续。"),
                                             isPresented: $confirmSwitch, titleVisibility: .visible) {
-                            Button("切换到\(team.title)") { enter() }
+                            Button(L10n.ui("切换到{1}", "\(team.title)")) { enter() }
                         }
                 }
             } else if pending {
-                Text("已申请，等待队长同意").font(.headline)
-                Button("撤回申请") { request("withdraw") }.buttonStyle(.bordered)
+                Text(L10n.ui("已申请，等待队长同意")).font(.headline)
+                Button(L10n.ui("撤回申请")) { request("withdraw") }.buttonStyle(.bordered)
             } else if current == nil {
-                Text("队伍已移出附近地图").foregroundStyle(.secondary)
+                Text(L10n.ui("队伍已移出附近地图")).foregroundStyle(.secondary)
             } else {
                 let full = info.count >= info.maxPeople
-                if status == "rejected" { Text("队长未通过本次申请").foregroundStyle(.secondary) }
+                if status == "rejected" { Text(L10n.ui("队长未通过本次申请")).foregroundStyle(.secondary) }
                 Button { request("apply") } label: {
-                    Text(full ? "队伍已满" : "申请加入").frame(maxWidth: .infinity)
+                    Text(full ? L10n.ui("队伍已满") : L10n.ui("申请加入")).frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).controlSize(.large).tint(Color.outingGreen)
                     .disabled(full).accessibilityIdentifier("team.map.apply")
             }

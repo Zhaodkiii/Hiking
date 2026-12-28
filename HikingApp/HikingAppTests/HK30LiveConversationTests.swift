@@ -161,7 +161,7 @@ private struct NoticeNavigationHost: View {
     @State private var path = NavigationPath()
     var body: some View {
         NavigationStack(path: $path) {
-            Text("消息")
+            Text((L10n.usesChinese ? "消息" : "Messages"))
                 .navigationDestination(for: NoticeLink.self) { link in
                     NoticeDestinationView(link: link, api: api, planning: .init(), signIn: {}, chooseRoute: { _ in })
                         .id(link.id)
@@ -921,7 +921,7 @@ extension HK30LiveConversationTests {
             let views = descendants(window)
             XCTAssertFalse(views.contains { NSStringFromClass(type(of: $0)) == "MKMapView" })
             return views.compactMap { $0 as? UITabBar }.contains {
-                $0.selectedItem?.title == "消息" && $0.selectedItem?.badgeValue == "1"
+                $0.selectedItem?.title == (L10n.usesChinese ? "消息" : "Messages") && $0.selectedItem?.badgeValue == "1"
             }
         }
         try await capture("HK30-R3-cold-inbox", window: window)

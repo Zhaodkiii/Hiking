@@ -21,7 +21,7 @@ struct ChatUploadIndicator: UIViewRepresentable {
                 do { try await runtime.retry(message) }
                 catch {
                     if runtime.activeRoom?.id == message.roomId, runtime.pending[client] == "failed" {
-                        runtime.lastError = "暂时无法重试，请稍后再试"
+                        runtime.lastError = L10n.ui("暂时无法重试，请稍后再试")
                     }
                 }
             }
@@ -70,7 +70,7 @@ final class ChatUploadOverlay: UIView {
         config.baseForegroundColor = .white
         retry.configuration = config
         retry.accessibilityIdentifier = "chat.upload.retry"
-        retry.accessibilityLabel = "发送失败，轻点重试"
+        retry.accessibilityLabel = L10n.ui("发送失败，轻点重试")
         retry.addAction(UIAction { [weak self] _ in self?.action?() }, for: .touchUpInside)
         addSubview(retry)
     }
@@ -140,14 +140,14 @@ final class ChatUploadOverlay: UIView {
         let showsRing: Bool
         if case .transferring(let fraction) = state {
             showsRing = true
-            accessibilityLabel = fraction == 1 ? "正在确认图片" : "正在发送图片"
+            accessibilityLabel = fraction == 1 ? L10n.ui("正在确认图片") : L10n.ui("正在发送图片")
             accessibilityValue = fraction.formatted(.percent.precision(.fractionLength(0)))
             var animate = false
             if case .transferring(let last) = old { animate = motion && fraction > last }
             setProgress(fraction, animated: animate)
         } else {
             showsRing = false
-            accessibilityLabel = "等待网络恢复"
+            accessibilityLabel = L10n.ui("等待网络恢复")
             arc.removeAllAnimations()
         }
         arc.isHidden = !showsRing

@@ -10,10 +10,10 @@ struct AccountManagementView: View {
     let hasActivity: Bool
 
     private var signOutExplanation: String {
-        var lines = ["退出后，需重新登录此账号才能查看本机保留的个人记录。"]
-        if hasActivity { lines.append("当前徒步将暂停，草稿保留在本机。") }
-        if pendingCount > 0 { lines.append("另有 \(pendingCount) 条轨迹变更等待同步。") }
-        if offline { lines.append("当前离线，仅退出本机，无法通知服务器。") }
+        var lines = [L10n.ui("退出后，需重新登录此账号才能查看本机保留的个人记录。")]
+        if hasActivity { lines.append(L10n.ui("当前徒步将暂停，草稿保留在本机。")) }
+        if pendingCount > 0 { lines.append(L10n.ui("另有 {1} 条轨迹变更等待同步。", "\(pendingCount)")) }
+        if offline { lines.append(L10n.ui("当前离线，仅退出本机，无法通知服务器。")) }
         return lines.joined(separator: "\n")
     }
 
@@ -25,7 +25,7 @@ struct AccountManagementView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     if !cloudReady {
-                        Label("暂时无法连接账户服务，仍可退出本机登录。", systemImage: "icloud.slash")
+                        Label(L10n.ui("暂时无法连接账户服务，仍可退出本机登录。"), systemImage: "icloud.slash")
                             .font(.subheadline).foregroundStyle(.secondary)
                     } else if let profile = viewModel.profile {
                         AccountProfileCard(profile: profile)
@@ -225,7 +225,7 @@ struct AccountManagementView: View {
                                 Spacer()
                                 Text(
                                     String(
-                                        format: L10n.text("account_management.deactivation.retention_days"),
+                                        format: L10n.text(viewModel.options.dataRetentionDays == 1 ? "account_management.deactivation.retention_day" : "account_management.deactivation.retention_days"),
                                         locale: Locale.current,
                                         viewModel.options.dataRetentionDays
                                     )

@@ -89,19 +89,19 @@ extension ChatAlbumController {
             refreshSelection()
             if session.selected.contains(where: \.unavailable) {
                 discardSelectionSnapshot()
-                albumAlert("有照片无法恢复，请在预览中移除后再发送")
+                albumAlert(L10n.ui("有照片无法恢复，请在预览中移除后再发送"))
             } else if items.count > min(config.limit, session.limit) {
-                albumAlert("当前会话可发送的照片数量已变化，请在预览中移除多余照片")
+                albumAlert(L10n.ui("当前会话可发送的照片数量已变化，请在预览中移除多余照片"))
             } else if inputChanged && saved.caption != saved.baseCaption && saved.caption != config.caption {
-                albumAlert("已保留当前文字草稿，可复制之前的照片配文", action: "复制配文") {
+                albumAlert(L10n.ui("已保留当前文字草稿，可复制之前的照片配文"), action: L10n.ui("复制配文")) {
                     UIPasteboard.general.setItems([["public.utf8-plain-text": saved.caption]], options: [
                         .localOnly: true, .expirationDate: Date().addingTimeInterval(120)
                     ])
                 }
             } else if items.contains(where: \.edited) {
-                albumAlert("已恢复上次确认的编辑成片，之前的撤销记录不可用")
+                albumAlert(L10n.ui("已恢复上次确认的编辑成片，之前的撤销记录不可用"))
             } else {
-                UIAccessibility.post(notification: .announcement, argument: "已恢复未发送的照片")
+                UIAccessibility.post(notification: .announcement, argument: L10n.ui("已恢复未发送的照片"))
             }
         }
     }

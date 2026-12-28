@@ -73,7 +73,7 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
         let toolbar = DrawToolbar(currentColor: model.color)
         toolbar.preservesSuperviewLayoutMargins = true
         toolbar.colorPickerView.delegate = self
-        toolbar.strokeTypeButton.accessibilityLabel = "画笔、形状与马赛克"
+        toolbar.strokeTypeButton.accessibilityLabel = L10n.ui("画笔、形状与马赛克")
         toolbar.strokeTypeButton.showsMenuAsPrimaryAction = true
         toolbar.strokeTypeButton.menu = drawingMenu()
         return toolbar
@@ -269,8 +269,8 @@ class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
         updateSecondCameraEditorTopBar()
         topBar.undoButton.addTarget(self, action: #selector(didTapSecondCameraUndo(sender:)), for: .touchUpInside)
         topBar.clearAllButton.addTarget(self, action: #selector(didTapSecondCameraClearAll(sender:)), for: .touchUpInside)
-        topBar.undoButton.accessibilityLabel = "撤销"
-        topBar.redoButton.accessibilityLabel = "重做"
+        topBar.undoButton.accessibilityLabel = L10n.ui("撤销")
+        topBar.redoButton.accessibilityLabel = L10n.ui("重做")
         topBar.redoButton.addAction(UIAction { [weak self] _ in
             guard let self, self.model.canRedo() else { return }
             self.model.redo()
@@ -642,11 +642,11 @@ extension SecondCameraImageEditorViewController: SecondCameraImageEditorBottomBa
         blurButton.addTarget(self, action: #selector(didTapSecondCameraBlur(sender:)), for: .touchUpInside)
 
         let cropButton = SecondCameraRoundMediaButton(image: UIImage(systemName: "crop.rotate"), backgroundStyle: .solid(.clear))
-        cropButton.accessibilityLabel = "裁剪与旋转"
+        cropButton.accessibilityLabel = L10n.ui("裁剪与旋转")
         cropButton.addAction(UIAction { [weak self] _ in self?.openChatCropEditor() }, for: .touchUpInside)
-        penButton.accessibilityLabel = "画笔"
-        textButton.accessibilityLabel = "文字"
-        blurButton.accessibilityLabel = "模糊"
+        penButton.accessibilityLabel = L10n.ui("画笔")
+        textButton.accessibilityLabel = L10n.ui("文字")
+        blurButton.accessibilityLabel = L10n.ui("模糊")
         let buttons = [penButton, textButton, model.requiresCompleteRender ? cropButton : stickerButton, blurButton]
         for button in buttons {
             button.setBackgroundColor(.secondCameraEditor_white, for: .highlighted)
@@ -756,14 +756,14 @@ private extension SecondCameraImageEditorViewController {
 
     func drawingMenu() -> UIMenu {
         let tools: [(SecondCameraImageEditorStrokeItem.StrokeType, String, String)] = [
-            (.pen, "画笔", "pencil.tip"),
-            (.highlighter, "荧光笔", "highlighter"),
-            (.arrow, "箭头", "arrow.up.right"),
-            (.ellipse, "圆形", "circle"),
-            (.rectangle, "矩形", "rectangle"),
-            (.mosaic, "马赛克", "checkerboard.rectangle")
+            (.pen, L10n.ui("画笔"), "pencil.tip"),
+            (.highlighter, L10n.ui("荧光笔"), "highlighter"),
+            (.arrow, L10n.ui("箭头"), "arrow.up.right"),
+            (.ellipse, L10n.ui("圆形"), "circle"),
+            (.rectangle, L10n.ui("矩形"), "rectangle"),
+            (.mosaic, L10n.ui("马赛克"), "checkerboard.rectangle")
         ]
-        return UIMenu(title: "标注工具", children: tools.map { tool in
+        return UIMenu(title: L10n.ui("标注工具"), children: tools.map { tool in
             let (type, title, symbol) = tool
             let icon = UIImage(systemName: symbol)
             return UIAction(title: title, image: icon, state: type == selectedDrawingTool ? .on : .off) { [weak self] _ in

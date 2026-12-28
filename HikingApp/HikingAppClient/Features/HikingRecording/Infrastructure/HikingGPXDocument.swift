@@ -47,15 +47,15 @@ nonisolated struct HikingGPXDocument: Sendable {
         case timeOrder, continuationCapacity, markerSize
         var errorDescription: String? {
             switch self {
-            case .invalid: "GPX 格式或坐标无效，请使用 UTF-8 编码的 GPX 1.0 或 1.1。"
-            case .noTrack: "GPX 内没有至少包含两个坐标的连续轨迹段。"
-            case .tooManyPoints: "公开发布最多 500,000 个轨迹点。"
-            case .privatePoints: "个人 GPX 文件最多支持 500,000 个定位点和 10,000 个航点。"
-            case .noData: "没有可导出的轨迹点或航点。"
-            case .timeOrder: "同一轨迹段的时间出现倒序，请修正后续录，或仅设为参考路线。"
-            case .continuationCapacity: "续录文件需少于 500,000 点、4,096 段，最多 1,000 个航点。可改为仅设为参考路线。"
-            case .markerSize: "续录的航点名称最多 160 字，说明最多 4,000 字，请精简后重试。"
-            case .unavailable: "活动或文件暂时无法访问，请检查账号或结束当前活动。"
+            case .invalid: L10n.ui("GPX 格式或坐标无效，请使用 UTF-8 编码的 GPX 1.0 或 1.1。")
+            case .noTrack: L10n.ui("GPX 内没有至少包含两个坐标的连续轨迹段。")
+            case .tooManyPoints: L10n.ui("公开发布最多 500,000 个轨迹点。")
+            case .privatePoints: L10n.ui("个人 GPX 文件最多支持 500,000 个定位点和 10,000 个航点。")
+            case .noData: L10n.ui("没有可导出的轨迹点或航点。")
+            case .timeOrder: L10n.ui("同一轨迹段的时间出现倒序，请修正后续录，或仅设为参考路线。")
+            case .continuationCapacity: L10n.ui("续录文件需少于 500,000 点、4,096 段，最多 1,000 个航点。可改为仅设为参考路线。")
+            case .markerSize: L10n.ui("续录的航点名称最多 160 字，说明最多 4,000 字，请精简后重试。")
+            case .unavailable: L10n.ui("活动或文件暂时无法访问，请检查账号或结束当前活动。")
             }
         }
     }

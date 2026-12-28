@@ -21,7 +21,7 @@ enum RecordingDiscoveryIssue: Equatable {
                 return .offline
             case .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed:
                 return .service
-            default: return .other("暂时无法连接现场，请稍后重试。")
+            default: return .other(L10n.ui("暂时无法连接现场，请稍后重试。"))
             }
         case DestinationAPIError.http(500...599, _): return .service
         default: return .other(error.localizedDescription)
@@ -30,10 +30,10 @@ enum RecordingDiscoveryIssue: Equatable {
 
     var message: String {
         switch self {
-        case .cloud: "暂时无法验证账号。请重试连接，验证成功后会自动查找现场。"
-        case .offline: "网络连接不可用。请检查无线局域网或蜂窝数据，联网后会自动重试。"
-        case .cellular: "当前无法使用蜂窝数据。请连接无线局域网，或在设置中允许本应用使用蜂窝数据。"
-        case .service: "暂时无法连接现场服务，请稍后重试。"
+        case .cloud: L10n.ui("暂时无法验证账号。请重试连接，验证成功后会自动查找现场。")
+        case .offline: L10n.ui("网络连接不可用。请检查无线局域网或蜂窝数据，联网后会自动重试。")
+        case .cellular: L10n.ui("当前无法使用蜂窝数据。请连接无线局域网，或在设置中允许本应用使用蜂窝数据。")
+        case .service: L10n.ui("暂时无法连接现场服务，请稍后重试。")
         case .other(let message): message
         }
     }
@@ -60,7 +60,7 @@ struct RecordingPlaceSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text(live.inPlace ? live.title : "附近地点")
+                Text(live.inPlace ? live.title : L10n.ui("附近地点"))
                     .font(.title2.bold()).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
@@ -72,7 +72,7 @@ struct RecordingPlaceSheet: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("关闭").disabled(live.entering)
+                .accessibilityLabel(L10n.ui("关闭")).disabled(live.entering)
             }
             .padding(.top, 22).padding(.bottom, 8)
             if live.inPlace {
@@ -87,12 +87,12 @@ struct RecordingPlaceSheet: View {
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(compactHeight), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(live.entering)
-        .confirmationDialog("放弃未发送的图片并退出地点？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("放弃并退出", role: .destructive) {
+        .confirmationDialog(L10n.ui("放弃未发送的图片并退出地点？"), isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button(L10n.ui("放弃并退出"), role: .destructive) {
                 live.discardPhoto()
                 live.leave()
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .task(id: reconnecting) {
             guard reconnecting, live.inPlace, let place = live.lastPlace else { return }
@@ -107,16 +107,16 @@ struct RecordingPlaceSheet: View {
         ScrollView {
             VStack(spacing: 0) {
                 if live.room == nil {
-                    Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") {
+                    Button(L10n.ui("现场连接已中断，重新进入"), systemImage: "arrow.clockwise") {
                         reconnecting = true
                     }.frame(minHeight: 48)
                 }
                 let count = live.placePeople.count
                 Button(action: live.showPlacePeople) {
                     HStack {
-                        PlaceLabel("现场人员", icon: "person.2")
+                        PlaceLabel(L10n.ui("现场人员"), icon: "person.2")
                         Spacer()
-                        Text("\(count) 人").foregroundStyle(.secondary)
+                        Text(L10n.ui("{1} 人", "\(count)")).foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                     }
                     .frame(minHeight: 57).contentShape(Rectangle())
@@ -124,17 +124,17 @@ struct RecordingPlaceSheet: View {
                 .buttonStyle(.plain).disabled(count == 0)
                 Divider()
                 Toggle(isOn: $live.commentsEnabled) {
-                    PlaceLabel("显示弹幕", icon: "text.bubble")
+                    PlaceLabel(L10n.ui("显示弹幕"), icon: "text.bubble")
                 }.frame(minHeight: 57)
                 Divider()
                 let requested = live.sharing.request != nil
                 Toggle(isOn: Binding(get: { live.sharing.request != nil }, set: { enabled in
                     if enabled { live.sharing.start() } else { live.sharing.stop() }
                 })) {
-                    PlaceLabel("共享位置", icon: "location",
-                               hint: !live.canShareInPlace ? "当前地点暂不支持位置共享" :
-                                requested && live.sharing.mine == nil ? "正在连接现场…" :
-                                (recording.broadcast.isPublic ? "场内外成员可见精确位置和轨迹" : "场内外成员可见你的精确位置"))
+                    PlaceLabel(L10n.ui("共享位置"), icon: "location",
+                               hint: !live.canShareInPlace ? L10n.ui("当前地点暂不支持位置共享") :
+                                requested && live.sharing.mine == nil ? L10n.ui("正在连接现场…") :
+                                (recording.broadcast.isPublic ? L10n.ui("场内外成员可见精确位置和轨迹") : L10n.ui("场内外成员可见你的精确位置")))
                 }
                 .disabled(!requested && (!recording.canResume || !live.canShareInPlace))
                 .accessibilityIdentifier("live.share")
@@ -142,12 +142,12 @@ struct RecordingPlaceSheet: View {
                 Divider()
                 RecordingLiveShareToggle(live: live)
                 Divider()
-                Button("退出地点", role: .destructive) {
+                Button(L10n.ui("退出地点"), role: .destructive) {
                     if live.hasUnsentPhoto { confirmDiscard = true }
                     else { live.leave() }
                 }
                 .frame(maxWidth: .infinity, minHeight: 62)
-                .accessibilityHint("停止现场位置共享，保留徒步记录和公开设置")
+                .accessibilityHint(L10n.ui("停止现场位置共享，保留徒步记录和公开设置"))
                 .accessibilityIdentifier("recording.place.leave")
             }
             .font(.body)
@@ -203,9 +203,9 @@ private struct NearbyRecordingPlaces: View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索地点", text: $text).submitLabel(.search)
+                TextField(L10n.ui("搜索地点"), text: $text).submitLabel(.search)
                 if !text.isEmpty {
-                    Button("清除", systemImage: "xmark.circle.fill") { text = "" }
+                    Button(L10n.ui("清除"), systemImage: "xmark.circle.fill") { text = "" }
                         .labelStyle(.iconOnly).foregroundStyle(.secondary)
                 }
             }
@@ -214,7 +214,7 @@ private struct NearbyRecordingPlaces: View {
             ScrollView {
                 VStack(spacing: 0) {
                     if runtime.destinationAPI.accountID == nil {
-                        Text("登录后可进入地点，记录和跟线不受影响。")
+                        Text(L10n.ui("登录后可进入地点，记录和跟线不受影响。"))
                             .font(.footnote).foregroundStyle(.secondary).padding(.vertical)
                     }
                     ForEach(items) { place in
@@ -228,14 +228,14 @@ private struct NearbyRecordingPlaces: View {
                         if place.id != items.last?.id { Divider() }
                     }
                     if loading {
-                        ProgressView("正在查找地点").padding()
+                        ProgressView(L10n.ui("正在查找地点")).padding()
                     } else if let error {
                         message(error)
                     } else if items.isEmpty {
-                        message(.other(search.isEmpty ? "附近暂无可进入的地点，试试搜索。" : "没有匹配的地点，试试其他名称。"))
+                        message(.other(search.isEmpty ? L10n.ui("附近暂无可进入的地点，试试搜索。") : L10n.ui("没有匹配的地点，试试其他名称。")))
                     }
                     if let next, !loading {
-                        Button("加载更多") { Task { await fetch(query, cursor: next) } }
+                        Button(L10n.ui("加载更多")) { Task { await fetch(query, cursor: next) } }
                             .frame(minHeight: 48)
                     }
                 }.frame(maxWidth: .infinity)
@@ -252,21 +252,21 @@ private struct NearbyRecordingPlaces: View {
             returningFromSettings = false
             if error?.canRecover == true, !loading { retry += 1 }
         }
-        .confirmationDialog("放弃未发送图片并进入地点？", isPresented: Binding(
+        .confirmationDialog(L10n.ui("放弃未发送图片并进入地点？"), isPresented: Binding(
             get: { pendingSwitch != nil },
             set: { if !$0 { pendingSwitch = nil } }
         ), titleVisibility: .visible, presenting: pendingSwitch) { place in
-            Button("放弃并进入", role: .destructive) {
+            Button(L10n.ui("放弃并进入"), role: .destructive) {
                 live.discardPhoto()
                 selected = place
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.ui("取消"), role: .cancel) {}
         }
         .task(id: selected) {
             guard let selected else { return }
             defer { self.selected = nil }
             guard runtime.destinationAPI.accountID != nil else {
-                live.notice = "请登录后再进入地点。你可以继续记录和跟线。"
+                live.notice = L10n.ui("请登录后再进入地点。你可以继续记录和跟线。")
                 return
             }
             do { try await live.enter(selected, runtime: runtime) }
@@ -294,16 +294,16 @@ private struct NearbyRecordingPlaces: View {
             Text(issue.message).font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if issue.canRecover, recording.phase == .recording {
-                Text("轨迹仍在本机记录").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.ui("轨迹仍在本机记录")).font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 if issue == .cellular, let settings = URL(string: UIApplication.openSettingsURLString) {
-                    Button("前往设置") {
+                    Button(L10n.ui("前往设置")) {
                         returningFromSettings = true
                         openURL(settings)
                     }
                 }
-                Button(issue == .cloud ? "重新连接" : "重新查找", systemImage: "arrow.clockwise") {
+                Button(issue == .cloud ? L10n.ui("重新连接") : L10n.ui("重新查找"), systemImage: "arrow.clockwise") {
                     revalidate = issue == .cloud
                     retry += 1
                 }
@@ -322,18 +322,18 @@ private struct NearbyRecordingPlaces: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(place.title).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(2)
                 HStack(spacing: 6) {
-                    if inside { Text("当前位置") }
+                    if inside { Text(L10n.ui("当前位置")) }
                     else if let meters = place.distanceM {
                         Text(meters >= 1000
-                            ? "距边界 \((meters / 1000).formatted(.number.precision(.fractionLength(1)))) 公里"
-                            : "距边界 \(Int(max(0, meters).rounded())) 米")
-                    } else { Text(search.isEmpty ? "附近" : place.region) }
-                    if place.state == "read_only" { Text("只读") }
+                            ? L10n.ui("距边界 {1} 公里", "\((meters / 1000).formatted(.number.precision(.fractionLength(1))))")
+                            : L10n.ui("距边界 {1} 米", "\(Int(max(0, meters).rounded()))"))
+                    } else { Text(search.isEmpty ? L10n.ui("附近") : place.region) }
+                    if place.state == "read_only" { Text(L10n.ui("只读")) }
                 }.font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if selected == place { ProgressView() }
-            else { Text("进入").font(.subheadline.weight(.medium)).foregroundStyle(Color.outingGreen) }
+            else { Text(L10n.ui("进入")).font(.subheadline.weight(.medium)).foregroundStyle(Color.outingGreen) }
         }
         .padding(.vertical, 10).frame(minHeight: 72)
         .contentShape(Rectangle()).foregroundStyle(.primary)
@@ -354,7 +354,7 @@ private struct NearbyRecordingPlaces: View {
             query = ["q": search]
         } else {
             guard let near = ChatDiscovery.nearbyQuery(recording.location) else {
-                error = .other("暂时无法确定位置，请搜索地点或等待定位后重试。")
+                error = .other(L10n.ui("暂时无法确定位置，请搜索地点或等待定位后重试。"))
                 loading = false
                 return
             }

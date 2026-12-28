@@ -27,14 +27,13 @@ struct HikingGuestLiveMap: View {
     var body: some View {
         HikingLiveDestination(layer: layer, destination: destination, routes: routes, selectRoute: selectRoute,
                               showPeople: $people, showDanmaku: $comments, showRoutes: .constant(true), detail: $detail)
-            .navigationTitle(destination?.name ?? routes.first?.title ?? "现场地图")
+            .navigationTitle(destination?.name ?? routes.first?.title ?? L10n.ui("现场地图"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
 
 struct HikingLiveDestination: View {
-    @Namespace private var recordingZoom
     @ObservedObject var layer: LiveAvatarLayer
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
@@ -79,13 +78,13 @@ struct HikingLiveDestination: View {
                 VStack(spacing: 10) {
                     if !composing && layer.selection.isEmpty {
                         let route = showRoutes ? items.first { $0.versionId == selectedID } : nil
-                        LiveMapRecordingButton(route: route, zoom: recordingZoom)
+                        LiveMapRecordingButton(route: route)
                             .id(route?.versionId)
                             .padding(.bottom, 6)
                     }
                     if showRoutes && !composing {
                         if failed {
-                            Button("线路未全部加载，轻点重试") { retry += 1 }
+                            Button(L10n.ui("线路未全部加载，轻点重试")) { retry += 1 }
                                 .font(.footnote.bold()).buttonStyle(.glass)
                         }
                         if !items.isEmpty || (!failed && loaded != nil) {

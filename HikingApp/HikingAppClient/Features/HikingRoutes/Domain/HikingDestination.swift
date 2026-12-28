@@ -117,10 +117,10 @@ nonisolated struct HikingDestination: Codable, Identifiable, Sendable {
 
     var stateTitle: String {
         switch status {
-        case "published": "已公开"
-        case "hidden": "已隐藏"
-        case "merged": "已合并"
-        default: "草稿"
+        case "published": L10n.ui("已公开")
+        case "hidden": L10n.ui("已隐藏")
+        case "merged": L10n.ui("已合并")
+        default: L10n.ui("草稿")
         }
     }
 }
@@ -218,6 +218,16 @@ nonisolated struct HikingPublishedRoute: Codable, Identifiable, Sendable {
         let altitudeM: Double
     }
 
+    // Older imports carry these flags in the original server description.
+    var needsFieldVerification: Bool {
+        description?.contains("未实地核验") == true || description?.localizedCaseInsensitiveContains("not verified in the field") == true
+    }
+    var displayDescription: String? {
+        guard description == "两步路导入 · 开发样本。难度按里程粗分，未实地核验。" else { return description }
+        return L10n.ui("两步路导入 · 开发样本。难度按里程粗分，未实地核验。")
+    }
+    var isEstimatedDifficulty: Bool { description?.contains("粗分") == true }
+
     var difficultyTitle: String { HikingRouteDifficulty(rawValue: difficulty)?.title ?? difficulty }
 
     func replacingGeometry(_ geometry: HikingGeometry) -> Self {
@@ -233,10 +243,10 @@ nonisolated enum HikingRouteDifficulty: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .easy: "简单"
-        case .moderate: "中等"
-        case .hard: "困难"
-        case .expert: "高强度"
+        case .easy: L10n.ui("简单")
+        case .moderate: L10n.ui("中等")
+        case .hard: L10n.ui("困难")
+        case .expert: L10n.ui("高强度")
         }
     }
 }

@@ -26,7 +26,7 @@ struct HomeExploreGroup: Identifiable {
     var target: String { routes.count == 1 ? routes[0].id : id }
     var label: String {
         if let place {
-            return place.name + (routes.isEmpty ? "" : " · \(routes.count)条")
+            return place.name + (routes.isEmpty ? "" : L10n.ui(" · {1}条", "\(routes.count)"))
         }
         return routes.first?.homeMapLabel ?? ""
     }

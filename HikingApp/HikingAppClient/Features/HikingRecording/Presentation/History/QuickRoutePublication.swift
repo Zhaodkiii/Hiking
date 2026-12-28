@@ -138,31 +138,31 @@ struct QuickRoutePublication: View {
                 Section {
                     PublicationMap(lines: scope.lines, interactive: true).id(hideEnds)
                         .frame(height: 260).listRowInsets(EdgeInsets())
-                    TextField("路线名称", text: $title).font(.headline)
-                    LabeledContent("公开路程", value: String(format: "%.2f km", scope.distance / 1000))
+                    TextField(L10n.ui("路线名称"), text: $title).font(.headline)
+                    LabeledContent(L10n.ui("公开路程"), value: String(format: "%.2f km", scope.distance / 1000))
                     if let distance = item.summary?.distance, abs(distance - scope.distance) > 10 {
-                        Text(String(format: "原记录 %.2f km，公开路程按图中轨迹计算。", distance / 1000))
+                        Text(String(format: L10n.ui("原记录 %.2f km，公开路程按图中轨迹计算。"), distance / 1000))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 Section {
-                    Toggle("隐藏起终点各 500 米", isOn: $hideEnds)
+                    Toggle(L10n.ui("隐藏起终点各 500 米"), isOn: $hideEnds)
                     Button { selecting = true } label: {
-                        LabeledContent("所属地点", value: destination?.name ?? (finding ? "正在识别" : "选择地点"))
+                        LabeledContent(L10n.ui("所属地点"), value: destination?.name ?? (finding ? L10n.ui("正在识别") : L10n.ui("选择地点")))
                     }
                 } footer: {
-                    Text("所有人都能查看并下载图中路线。原始文件、航点和活动时间不会公开。")
+                    Text(L10n.ui("所有人都能查看并下载图中路线。原始文件、航点和活动时间不会公开。"))
                 }
-                if scope.lines.isEmpty { Text("隐藏后没有可公开的路段，请关闭隐藏起终点。") }
-            } else if problem == nil { ProgressView("正在准备公开范围") }
-            if title.unicodeScalars.count > 120 { Text("路线名称最多 120 字").foregroundStyle(.red) }
+                if scope.lines.isEmpty { Text(L10n.ui("隐藏后没有可公开的路段，请关闭隐藏起终点。")) }
+            } else if problem == nil { ProgressView(L10n.ui("正在准备公开范围")) }
+            if title.unicodeScalars.count > 120 { Text(L10n.ui("路线名称最多 120 字")).foregroundStyle(.red) }
             if let problem { Text(problem).foregroundStyle(.secondary) }
         }
-        .navigationTitle("公开路线").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        .navigationTitle(L10n.ui("公开路线")).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.ui("取消")) { dismiss() } } }
         .safeAreaInset(edge: .bottom) {
             Button(action: publish) {
-                Text(destination == nil ? "选择所属地点" : "确认公开").frame(maxWidth: .infinity, minHeight: 38)
+                Text(destination == nil ? L10n.ui("选择所属地点") : L10n.ui("确认公开")).frame(maxWidth: .infinity, minHeight: 38)
             }.buttonStyle(.glassProminent).tint(Color.hikingPine).controlSize(.large).padding()
                 .disabled(scope?.trim != trim || scope?.lines.isEmpty != false ||
                           title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.unicodeScalars.count > 120)

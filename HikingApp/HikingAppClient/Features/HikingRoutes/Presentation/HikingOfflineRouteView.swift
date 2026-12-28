@@ -21,21 +21,21 @@ struct HikingOfflineRouteView: View {
             Section {
                 HikingPublicRouteRow(route: content?.route ?? package.route)
                 if content != nil {
-                    Label("本机可用 · 第 \(package.route.versionNo) 版", systemImage: "checkmark.circle")
+                    Label(L10n.ui("本机可用 · 第 {1} 版", "\(package.route.versionNo)"), systemImage: "checkmark.circle")
                 } else if error != nil {
-                    Label("本机文件未通过检查", systemImage: "exclamationmark.triangle")
+                    Label(L10n.ui("本机文件未通过检查"), systemImage: "exclamationmark.triangle")
                 }
                 if let update {
                     NavigationLink {
                         HikingPublishedRouteView(api: api, initial: update, selectRoute: selectRoute)
                     } label: {
-                        Label("查看新版 · 第 \(update.versionNo) 版", systemImage: "arrow.down.circle")
+                        Label(L10n.ui("查看新版 · 第 {1} 版", "\(update.versionNo)"), systemImage: "arrow.down.circle")
                     }
                     if let content {
                         NavigationLink {
                             HikingRouteVersionComparisonView(api: api, route: update, other: content.route)
                         } label: {
-                            Label("比较本机版本与新版", systemImage: "arrow.left.arrow.right")
+                            Label(L10n.ui("比较本机版本与新版"), systemImage: "arrow.left.arrow.right")
                         }
                     }
                 }
@@ -45,39 +45,39 @@ struct HikingOfflineRouteView: View {
                     NavigationLink {
                         HikingRouteVersionComparisonView(api: api, route: content.route, downloaded: other)
                     } label: {
-                        Label("与本机第 \(other.id.versionNo) 版对比", systemImage: "arrow.left.arrow.right")
+                        Label(L10n.ui("与本机第 {1} 版对比", "\(other.id.versionNo)"), systemImage: "arrow.left.arrow.right")
                     }
                 }
             }
             if let content {
-                Section("出发前检查") {
-                    LabeledContent("参考轨迹", value: "本机可用")
-                    LabeledContent("线路点位", value: "\(content.waypoints.count) 个")
-                    LabeledContent("必需缩略图", value: "\(content.photos.count) / \(content.photos.count)")
+                Section(L10n.ui("出发前检查")) {
+                    LabeledContent(L10n.ui("参考轨迹"), value: L10n.ui("本机可用"))
+                    LabeledContent(L10n.ui("线路点位"), value: L10n.ui("{1} 个", "\(content.waypoints.count)"))
+                    LabeledContent(L10n.ui("必需缩略图"), value: "\(content.photos.count) / \(content.photos.count)")
                     if !content.photos.isEmpty {
-                        Text("离线包不含高清图片，查看大图可能需要联网。")
+                        Text(L10n.ui("离线包不含高清图片，查看大图可能需要联网。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if let checkedAt {
-                        LabeledContent("最近检查", value: checkedAt.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent(L10n.ui("最近检查"), value: checkedAt.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
                 HikingOfflineBaseMap(package: package, content: content)
-                Section("轨迹") {
+                Section(L10n.ui("轨迹")) {
                     HikingRouteTrackDiagram(lines: content.route.geometry?.lines ?? [],
                                             sites: content.waypoints.compactMap(\.location))
                         .frame(minHeight: 200, idealHeight: 240)
-                        .accessibilityLabel("本机线路轨迹示意，共 \(content.route.geometry?.lines.count ?? 0) 段，包含起点、终点和 \(content.waypoints.count) 个线路点位")
+                        .accessibilityLabel(L10n.ui("本机线路轨迹示意，共 {1} 段，包含起点、终点和 {2} 个线路点位", "\(content.route.geometry?.lines.count ?? 0)", "\(content.waypoints.count)"))
                     HStack(spacing: 18) {
-                        Label("起点", systemImage: "circle")
-                        Label("终点", systemImage: "circle.fill")
-                        if !content.waypoints.isEmpty { Label("点位", systemImage: "diamond.fill") }
+                        Label(L10n.ui("起点"), systemImage: "circle")
+                        Label(L10n.ui("终点"), systemImage: "circle.fill")
+                        if !content.waypoints.isEmpty { Label(L10n.ui("点位"), systemImage: "diamond.fill") }
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
                 if !content.waypoints.isEmpty {
-                    Section("线路点位") {
+                    Section(L10n.ui("线路点位")) {
                         ForEach(content.waypoints) { point in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(point.name).font(.headline)
@@ -92,22 +92,22 @@ struct HikingOfflineRouteView: View {
                     }
                 }
                 if !content.photos.isEmpty {
-                    Section("线路照片") { thumbnails(content.photos, title: package.route.title) }
+                    Section(L10n.ui("线路照片")) { thumbnails(content.photos, title: package.route.title) }
                 }
             } else if let error {
                 Section {
                     Text(error).foregroundStyle(.secondary)
-                    Button("再次检查本机文件") { Task { await load() } }
+                    Button(L10n.ui("再次检查本机文件")) { Task { await load() } }
                     HikingRouteSaveActions(route: package.route, api: api, selectRoute: selectRoute, repair: true)
                 }
             } else {
-                ProgressView("正在校验本机线路")
+                ProgressView(L10n.ui("正在校验本机线路"))
             }
             Section {
                 if offline.isInUse(package.id) {
-                    Text("当前正在跟线，结束或切换线路后才能移除。")
+                    Text(L10n.ui("当前正在跟线，结束或切换线路后才能移除。"))
                 } else {
-                    Button("移除此设备的下载", role: .destructive) { showsRemove = true }
+                    Button(L10n.ui("移除此设备的下载"), role: .destructive) { showsRemove = true }
                         .disabled(offline.progress(for: package.route, server: api.baseURL) != nil)
                 }
                 if let removalError { Text(removalError).font(.footnote).foregroundStyle(.secondary) }
@@ -118,7 +118,7 @@ struct HikingOfflineRouteView: View {
                 Button {
                     selectRoute(content.route)
                 } label: {
-                    Label("以此离线线路为参考记录", systemImage: "figure.hiking")
+                    Label(L10n.ui("以此离线线路为参考记录"), systemImage: "figure.hiking")
                         .frame(maxWidth: 455, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
@@ -130,7 +130,7 @@ struct HikingOfflineRouteView: View {
                 .background(.bar)
             }
         }
-        .navigationTitle("离线线路")
+        .navigationTitle(L10n.ui("离线线路"))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: package.downloadedAt) { await load() }
         .task { network.start() }
@@ -150,8 +150,8 @@ struct HikingOfflineRouteView: View {
                 update = try? await api.routeGeometry(latest)
             }
         }
-        .confirmationDialog("移除第 \(package.route.versionNo) 版的下载？", isPresented: $showsRemove, titleVisibility: .visible) {
-            Button("移除下载", role: .destructive) {
+        .confirmationDialog(L10n.ui("移除第 {1} 版的下载？", "\(package.route.versionNo)"), isPresented: $showsRemove, titleVisibility: .visible) {
+            Button(L10n.ui("移除下载"), role: .destructive) {
                 do {
                     try offline.remove(package)
                     dismiss()
@@ -160,7 +160,7 @@ struct HikingOfflineRouteView: View {
                 }
             }
         } message: {
-            Text("离线轨迹、线路点位及缩略图将从本机移除。不会删除个人活动和原始照片。")
+            Text(L10n.ui("离线轨迹、线路点位及缩略图将从本机移除。不会删除个人活动和原始照片。"))
         }
     }
 
