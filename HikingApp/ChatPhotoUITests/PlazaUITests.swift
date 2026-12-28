@@ -151,6 +151,33 @@ nonisolated final class PlazaUITests: XCTestCase {
         }
     }
 
+    @MainActor func testLiveTimeline() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-plaza-test", "-preview", "-plaza-2d", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let team = app.buttons["timeline.select.0"]
+        XCTAssertTrue(team.waitForExistence(timeout: 35))
+        // Compare the same stationary row, excluding the clock and map.
+        Thread.sleep(forTimeInterval: 1)
+        let initial = team.screenshot().image.pngData()
+        Thread.sleep(forTimeInterval: 1.45)
+        XCTAssertNotEqual(initial, team.screenshot().image.pngData())
+        for index in [0, 1] {
+            app.buttons["timeline.select.\(index)"].tap()
+            XCTAssertTrue(app.buttons["timeline.route"].waitForExistence(timeout: 8))
+            Thread.sleep(forTimeInterval: 3.5)
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(team.waitForExistence(timeout: 6))
+        }
+        app.buttons["timeline.all"].tap()
+        XCTAssertTrue(app.navigationBars["全部同行"].waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons["timeline.row.team2"].tap()
+        XCTAssertTrue(app.buttons["timeline.route"].waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 4)
+    }
+
     @MainActor func testTimeline() {
         continueAfterFailure = false
         let app = XCUIApplication()

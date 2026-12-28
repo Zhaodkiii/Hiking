@@ -17,7 +17,7 @@ struct RecordingChannelNotice: View {
                         .background(.regularMaterial, in: Capsule())
                 }.foregroundStyle(Color.outingGreen)
             }
-            if session.mapReferenceID != nil && (session.deviationStatus != .onRoute || session.reliableRecordingFix(at: .now) == nil) {
+            if session.mapReferenceID != nil {
                 RecordingRouteGuidance(session: session, onOverview: overview)
             }
             if live.joined && (live.activeTeam ? live.team.offline : live.connectionDelayed) {
@@ -94,16 +94,8 @@ struct RecordingNavigationButton: View {
         Button(action: open) {
             HStack(spacing: 7) {
                 Image(systemName: "location.fill").foregroundStyle(scheme == .dark ? Color.green : .outingGreen)
-                if session.mapReferenceID != nil {
-                    Text(session.recordingRouteName).lineLimit(1)
-                    if let progress = session.recordingRouteProgress(at: .now) {
-                        Text((progress.segmented ? "本段 " : "剩余 ") + RecordingRouteDistance.text(progress.remaining))
-                            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                            .layoutPriority(1)
-                    }
-                } else {
-                    Text("导航")
-                }
+                Text(session.mapReferenceID == nil ? "导航" : "导航管理")
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
             }
             .font(.subheadline.weight(.semibold))

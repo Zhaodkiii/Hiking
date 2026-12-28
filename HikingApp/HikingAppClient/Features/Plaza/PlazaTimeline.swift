@@ -11,30 +11,83 @@ private extension PlazaVisit {
     var lineup: [TrailLook?] { portraits ?? looks.map(Optional.some) }
 }
 
-private struct TrailPortrait: View {
-    let look: TrailLook?
+// A horizontal list can still have visible columns after its enclosing page
+// scrolls offscreen. Track both scroll axes before allocating a renderer.
+private extension EnvironmentValues {
+    @Entry var trailRowVisible = true
+}
+
+private struct TrailRowVisibility: ViewModifier {
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content.environment(\.trailRowVisible, visible)
+            .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+    }
+}
+
+private struct LiveTrailCast: View {
+    @Environment(\.trailRowVisible) private var rowVisible
+    let cast: [TrailLook?]
+    let height: CGFloat
+    let seed: Int
+    var detail = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    @State private var mounted = false
+
+    var body: some View {
+        let active = mounted && visible && rowVisible && phase == .active
+        let animate = active && !reduceMotion
+        let width = height * (0.70 + 0.47 * CGFloat(max(0, cast.count - 1)))
+        ZStack {
+            ForEach(Array(cast.enumerated()), id: \.offset) { i, look in
+                let offset = CGFloat(i) - CGFloat(cast.count - 1) / 2
+                ZStack {
+                    Ellipse().fill(.black.opacity(0.09))
+                        .frame(width: height * 0.39, height: height * 0.06)
+                        .offset(y: height * 0.435)
+                    if let look {
+                        if active && reduceMotion {
+                            StillTrailPortrait(look: look, height: height)
+                        }
+                    } else {
+                        Image(systemName: "figure.hiking").font(.system(size: height * 0.54))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .offset(x: offset * height * 0.47)
+            }
+            if animate && cast.contains(where: { $0 != nil }) {
+                TrailCastStage(cast: cast, seed: seed, detail: detail)
+                    .frame(width: width, height: height)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: width, height: height)
+        .frame(width: width - height * 0.16, height: height)
+        .onAppear { mounted = true }
+        .onDisappear { mounted = false }
+        .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct StillTrailPortrait: View {
+    let look: TrailLook
     let height: CGFloat
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Ellipse().fill(.black.opacity(0.09)).frame(width: height * 0.39, height: height * 0.06)
-                .offset(y: height * 0.435)
+        Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().frame(width: height, height: height)
+                Image(uiImage: image).resizable().scaledToFit()
             } else {
-                Image(systemName: "figure.hiking").font(.system(size: height * 0.54))
-                    .foregroundStyle(.tertiary)
+                Image(systemName: "figure.hiking").foregroundStyle(.secondary)
             }
-        }
-        .frame(width: height * 0.54, height: height)
-        .task(id: look) {
-            image = nil
-            guard let look else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            image = PlazaScene.mapMarker(for: look, portrait: true)
-        }
+        }.frame(width: height, height: height)
+            .task(id: look) { image = PlazaScene.mapMarker(for: look, portrait: true) }
     }
 }
 
@@ -43,17 +96,10 @@ private struct TrailFigures: View {
     let height: CGFloat
 
     var body: some View {
-        let cast = visit.lineup.prefix(3)
-        let size = cast.count == 3 ? height * 0.88 : height
-        HStack(alignment: .bottom, spacing: -size * 0.07) {
-            ForEach(Array(cast.enumerated()), id: \.offset) { i, look in
-                TrailPortrait(look: look, height: size)
-                    .offset(y: cast.count == 3 && i == 1 ? 3 : 0)
-                    .zIndex(i == 1 ? 1 : 0)
-            }
-        }
-        .frame(height: height, alignment: .bottom)
-        .accessibilityHidden(true)
+        let cast = Array(visit.lineup.prefix(3))
+        LiveTrailCast(cast: cast, height: cast.count == 3 ? height * 0.88 : height,
+                      seed: visit.id.utf8.reduce(0) { ($0 + Int($1)) % 13 })
+            .frame(height: height, alignment: .bottom)
     }
 }
 
@@ -159,6 +205,7 @@ struct PlazaTimeline<Dates: View, Detail: View>: View {
                     }.scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
+                .modifier(TrailRowVisibility())
                 .id(visits.first?.id)
             }
         }
@@ -236,7 +283,7 @@ struct PlazaTimelineDetail: View {
             LazyHStack(spacing: 11) {
                 ForEach(Array(visit.lineup.enumerated()), id: \.offset) { index, look in
                     VStack(spacing: 5) {
-                        TrailPortrait(look: look, height: height)
+                        LiveTrailCast(cast: [look], height: height, seed: index * 5, detail: true)
                         Text(index == 0 && (visit.team?.member == true || visit.person?.mine == true)
                              ? "我 · " + (look?.specialty ?? "未设置") : look?.specialty ?? "未公开")
                             .font(.caption.weight(.medium)).foregroundStyle(Color.outingGreen)
@@ -246,6 +293,7 @@ struct PlazaTimelineDetail: View {
                 }
             }.padding(.horizontal, 18)
         }
+        .modifier(TrailRowVisibility())
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .defaultScrollAnchor(.center, for: .alignment)
         .padding(.vertical, 22)

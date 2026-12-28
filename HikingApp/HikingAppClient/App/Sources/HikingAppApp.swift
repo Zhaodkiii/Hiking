@@ -8,7 +8,9 @@ struct HikingAppApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("-plaza-test") {
+                if ProcessInfo.processInfo.arguments.contains("-home-panel-test") {
+                    HomePanelTestScreen()
+                } else if ProcessInfo.processInfo.arguments.contains("-plaza-test") {
                     PlazaDemo()
                 } else if ProcessInfo.processInfo.arguments.contains("-chat-photo-ui-test") {
                     ChatPhotoTestScreen()
@@ -25,3 +27,29 @@ struct HikingAppApp: App {
         }
     }
 }
+
+#if DEBUG
+/// A deterministic, offline scroll surface for gesture tests.
+private struct HomePanelTestScreen: View {
+    @State private var stop = HomePanelStop.list
+
+    var body: some View {
+        HikingHomePanel(stop: $stop) { _ in
+            Color.teal.opacity(0.2)
+        } header: {
+            Text("搜索地点或线路")
+                .accessibilityIdentifier("panel.header")
+                .frame(maxWidth: .infinity, minHeight: 48)
+        } results: {
+            HikingHomeResultList {
+                ForEach(0..<40, id: \.self) { index in
+                    Text("线路 \(index + 1)")
+                        .accessibilityIdentifier("panel.row.\(index)")
+                        .frame(maxWidth: .infinity, minHeight: 68)
+                        .background(.green.opacity(0.12), in: .rect(cornerRadius: 12))
+                }
+            }
+        }
+    }
+}
+#endif

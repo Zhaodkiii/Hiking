@@ -177,6 +177,40 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         XCTAssertEqual(canvas.userTrackingMode, .follow)
     }
 
+    @MainActor func testCompassFollowsGuidanceHeightChanges() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let canvas = TrackingMap()
+        func surface(_ height: CGFloat) -> HikingMapSurface {
+            HikingMapSurface(isActive: true, isPaused: false, bottomInset: 180,
+                             location: nil, segments: [], reference: [], referenceID: "route",
+                             routeGuidance: AnyView(Color.clear.frame(height: height)),
+                             authorization: .denied, makeCanvas: { canvas },
+                             onRequestLocation: {}, onClose: {})
+        }
+        let host = UIHostingController(rootView: surface(48))
+        window.rootViewController = host
+        window.isHidden = false
+        func compassTop() async throws -> CGFloat {
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(150))
+            let compass = try XCTUnwrap(canvas.subviews.first { $0.accessibilityIdentifier == "recording.compass" })
+            let constraints = canvas.constraints.filter { ($0.firstItem as? UIView) === compass && $0.isActive }
+            XCTAssertTrue(constraints.contains { $0.firstAttribute == .trailing })
+            XCTAssertFalse(constraints.contains { $0.firstAttribute == .leading })
+            return try XCTUnwrap(constraints.first { $0.firstAttribute == .top }).constant
+        }
+        let initial = try await compassTop()
+        XCTAssertGreaterThan(initial, 90)
+        host.rootView = surface(96)
+        let expanded = try await compassTop()
+        XCTAssertEqual(expanded - initial, 48, accuracy: 1)
+        host.rootView = surface(48)
+        let collapsed = try await compassTop()
+        XCTAssertEqual(collapsed, initial, accuracy: 1)
+    }
+
     @MainActor func testFirstEntryFollowsNorthWithDirectionalBeam() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

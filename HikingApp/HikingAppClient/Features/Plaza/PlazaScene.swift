@@ -623,3 +623,85 @@ extension PlazaScene {
         return image
     }
 }
+
+// A transparent stage per visible group. The scene shares the wardrobe's meshes,
+// but has no plaza scenery, controls, hit testing or per-frame SwiftUI updates.
+struct TrailCastStage: UIViewRepresentable {
+    let cast: [TrailLook?]
+    let seed: Int
+    let detail: Bool
+
+    func makeUIView(context: Context) -> SCNView {
+        let view = SCNView(frame: .zero)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.preferredFramesPerSecond = detail ? 30 : 20
+        view.antialiasingMode = .multisampling2X
+        let scene = SCNScene()
+        scene.background.contents = UIColor.clear
+        let camera = SCNNode()
+        camera.camera = SCNCamera()
+        camera.camera?.projectionDirection = .vertical
+        camera.camera?.fieldOfView = 16
+        camera.position = SCNVector3(0, 2.12, 8.6)
+        camera.look(at: SCNVector3(0, 1.08, 0))
+        scene.rootNode.addChildNode(camera)
+        view.scene = scene
+        view.pointOfView = camera
+        func light(_ type: SCNLight.LightType, _ power: CGFloat, _ at: SCNVector3) {
+            let node = SCNNode()
+            node.light = SCNLight()
+            node.light?.type = type
+            node.light?.intensity = power
+            node.position = at
+            node.look(at: SCNVector3Zero)
+            scene.rootNode.addChildNode(node)
+        }
+        light(.ambient, 660, SCNVector3(0,0,3))
+        light(.directional, 620, SCNVector3(2,3,4))
+        light(.directional, 1280, SCNVector3(-2,2,-3))
+        return view
+    }
+
+    final class Coordinator {
+        var looks: [TrailLook?] = []
+        var seed = -1
+        let actors = SCNNode()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func updateUIView(_ view: SCNView, context: Context) {
+        let state = context.coordinator
+        guard state.looks != cast || state.seed != seed else { return }
+        state.looks = cast
+        state.seed = seed
+        if state.actors.parent == nil { view.scene?.rootNode.addChildNode(state.actors) }
+        state.actors.childNodes.forEach { $0.removeFromParentNode() }
+        for (index, entry) in cast.enumerated() {
+            guard let look = entry else { continue }
+            let offset = Float(index) - Float(cast.count - 1) * 0.5
+            let actor = PlazaAssets.hiker(look, moving: true, slot: seed + index, grouped: cast.count > 1)
+            actor.childNode(withName: "shadow", recursively: false)?.removeFromParentNode()
+            let wave = look.gear == 0 && (cast.count == 1 || index == 0)
+            actor.childNode(withName: "greeting", recursively: true)?.isHidden = !wave
+            actor.childNode(withName: "loadout", recursively: true)?.isHidden = wave
+            actor.position = SCNVector3(offset * 1.14, 0, -abs(offset) * 0.14)
+            actor.eulerAngles.y = -offset * 0.27 - 0.08
+            let phase = (seed + index * 5) % 13
+            let turn = SCNAction.rotateBy(x: 0, y: offset > 0 ? -0.13 : 0.13, z: 0,
+                                          duration: 1.15 + Double(phase) * 0.05)
+            turn.timingMode = .easeInEaseOut
+            actor.runAction(.repeatForever(.sequence([.wait(duration: Double(phase) * 0.15),
+                                                       turn, turn.reversed(), .wait(duration: 1.4)])))
+            state.actors.addChildNode(actor)
+        }
+        view.isPlaying = true
+    }
+
+    static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+        view.isPlaying = false
+        view.scene = nil
+    }
+}

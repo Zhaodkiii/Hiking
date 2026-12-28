@@ -37,26 +37,29 @@ nonisolated final class HikingHomePanelTests: XCTestCase {
         }
     }
 
-    @MainActor func testNativeListOnlyHandsOffActiveOverscroll() {
-        let motion = HomeListMotion()
-        motion.update(.tracking, offset: 28)
-        let start = HomePanelStart(origin: .content, stop: .list, canPull: motion.canPull)
-        motion.update(.interacting, offset: -35)
-        XCTAssertFalse(start.movesPanel(x: 0, y: 100))
-        XCTAssertFalse(motion.canPull)
-        XCTAssertEqual(motion.pullDistance, 35)
-        motion.update(.decelerating, offset: -35)
-        XCTAssertEqual(motion.pullDistance, 0)
-        motion.update(.decelerating, offset: 0)
-        XCTAssertFalse(motion.canPull)
-        motion.update(.tracking, offset: 0)
-        XCTAssertFalse(motion.canPull)
-        motion.update(.idle, offset: 0)
-        motion.update(.tracking, offset: 0)
-        let next = HomePanelStart(origin: .content, stop: .list, canPull: motion.canPull)
-        XCTAssertTrue(next.movesPanel(x: 0, y: 60))
-        XCTAssertFalse(next.movesPanel(x: 0, y: -60))
-        XCTAssertFalse(next.movesPanel(x: 60, y: 5))
+    @MainActor func testContinuousPullSpendsListOffsetBeforeMovingPanel() throws {
+        var handoff = HomeListHandoff(initialOffset: 140)
+        XCTAssertNil(handoff.translation(-90))
+        XCTAssertNil(handoff.translation(120))
+        XCTAssertNil(handoff.translation(140))
+        XCTAssertEqual(handoff.translation(141), 1)
+        XCTAssertEqual(handoff.translation(240), 100)
+        XCTAssertEqual(handoff.translation(140), 0)
+        XCTAssertEqual(handoff.translation(100), -40)
+        let drag = HomePanelDrag(start: 600, initialOffset: 0, scrolls: true)
+        let reverse = drag.resolve(translation: try XCTUnwrap(handoff.translation(60)), limit: 600)
+        XCTAssertEqual(reverse.travel, 600)
+        XCTAssertEqual(reverse.offset, 80)
+    }
+
+    @MainActor func testFastFlickCanSkipPreviewOnlyAfterDeliberateTravel() {
+        let stops = HomePanelStops(height: 800, header: 100)
+        XCTAssertEqual(stops.destination(start: 700, release: 650, projected: 380, velocity: 1500), 0)
+        XCTAssertEqual(stops.destination(start: 700, release: 650, projected: 440, velocity: 1167), stops.preview)
+        XCTAssertEqual(stops.destination(start: 700, release: 697, projected: 160, velocity: 3000), stops.preview)
+        XCTAssertEqual(stops.destination(start: 0, release: 50, projected: 320, velocity: -1500), stops.list)
+        var residual = HomeListHandoff(initialOffset: -2)
+        XCTAssertEqual(residual.translation(12), 12)
     }
 
     @MainActor func testExpansionHandsRemainingTravelToListAndCanReverse() {

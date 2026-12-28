@@ -39,17 +39,31 @@ struct RecordingRouteGuidance: View {
                     .shadow(color: .black.opacity(0.10), radius: 4, y: 2)
                     .accessibilityIdentifier("recording.offRoute")
                 } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: "flag.fill").foregroundStyle(HikingDiscoveryStyle.forest)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.recordingRouteName).font(.subheadline.bold()).lineLimit(1)
-                            Text(subtitle(at: now)).font(.caption).lineLimit(2)
+                    HStack(spacing: 10) {
+                        Image(systemName: "flag.fill")
+                            .font(.title3).foregroundStyle(HikingDiscoveryStyle.forest)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(session.recordingRouteName)
+                                .font(.subheadline.bold()).lineLimit(2)
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    Text(subtitle(at: now)).font(.caption).fixedSize()
+                                    Spacer(minLength: 0)
+                                    overviewLabel
+                                }
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(subtitle(at: now)).font(.caption).fixedSize(horizontal: false, vertical: true)
+                                    overviewLabel
+                                }
+                            }
                         }
-                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 13).padding(.vertical, 7)
-                    .frame(minHeight: 44)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .contentShape(.rect)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
                 }
             }
             .buttonStyle(.plain)
@@ -58,11 +72,23 @@ struct RecordingRouteGuidance: View {
         }
     }
 
+    private var overviewLabel: some View {
+        HStack(spacing: 4) {
+            Text("查看全线")
+            Image(systemName: "chevron.right").imageScale(.small)
+        }
+        .font(.caption.bold())
+        .fixedSize()
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(HikingDiscoveryStyle.action, in: .capsule)
+    }
+
     private func subtitle(at now: Date) -> String {
         guard session.reliableRecordingFix(at: now) != nil else { return "等待准确定位" }
         switch session.deviationStatus {
         case .approaching(let meters):
-            return "尚未到达线路 · 距线路约 " + RecordingRouteDistance.text(Double(meters)) + " · 查看全线"
+            return "尚未到达线路 · 距线路约 " + RecordingRouteDistance.text(Double(meters))
         case .weakSignal: return "定位精度不足，暂停偏航判断"
         case .waiting: return "等待可靠定位"
         default: break

@@ -27,7 +27,11 @@ struct HomePanelStops: Equatable {
         return value > preview / 2 ? .preview : .map
     }
 
-    func destination(start: CGFloat, release: CGFloat, projected: CGFloat) -> CGFloat {
+    func destination(start: CGFloat, release: CGFloat, projected: CGFloat, velocity: CGFloat = 0) -> CGFloat {
+        // A deliberate flick can cross the middle stop, but a tiny pull at
+        // the end of a long list scroll should not collapse the whole panel.
+        if velocity >= 1_400, start - release >= 24 { return 0 }
+        if velocity <= -1_400, release - start >= 24 { return list }
         if start < preview && release < preview { return min(preview, y(nearest(projected))) }
         if start > preview && release > preview { return max(preview, y(nearest(projected))) }
         return y(nearest(projected))
@@ -41,7 +45,7 @@ final class HomeListMotion {
     private var phase: ScrollPhase = .idle
     private var startedAtRest = false
     var displayedTravel: CGFloat?
-    var pullDistance: CGFloat { phase == .interacting ? max(0, -offset) : 0 }
+    weak var scrollView: UIScrollView?
 
     // A completed bounce can report a small negative offset in its final
     // idle callback. Only positive offsets indicate content above the top.
@@ -74,9 +78,55 @@ struct HomePanelStart {
     }
 }
 
-/// The native scroll view keeps its recognizer when a drag begins inside the list.
-/// Its live overscroll drives the panel only while the finger is still down.
+/// Locate only the browse list, never a horizontal carousel in a result row.
+/// Keep the native scroll delegate and deceleration. The panel owns top overscroll.
+private struct HomeListAnchor: UIViewRepresentable {
+    let motion: HomeListMotion
+
+    final class Anchor: UIView {
+        weak var motion: HomeListMotion?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    motion?.scrollView = scroll
+                    scroll.bouncesVertically = false
+                    break
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.motion = motion
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {}
+}
+
+/// Measure in window coordinates so moving the panel does not change the
+/// distance travelled by the finger. Only the portion past the top is ours.
+struct HomeListHandoff {
+    let initialOffset: CGFloat
+    private(set) var tookOver = false
+
+    mutating func translation(_ distance: CGFloat) -> CGFloat? {
+        let remaining = distance - max(0, initialOffset)
+        guard tookOver || remaining > 0 else { return nil }
+        tookOver = true
+        return remaining
+    }
+}
+
 struct HomePanelPan: UIGestureRecognizerRepresentable {
+    var list: HomeListMotion?
     let start: () -> HomePanelStart
     let move: (CGFloat) -> Void
     let finish: (CGFloat, CGFloat) -> Void
@@ -84,9 +134,21 @@ struct HomePanelPan: UIGestureRecognizerRepresentable {
     final class Delegate: NSObject, UIGestureRecognizerDelegate {
         var snapshot: (() -> HomePanelStart)?
         var initial: HomePanelStart?
+        weak var list: HomeListMotion?
+        weak var observedScroll: UIScrollView?
+        var handoff: HomeListHandoff?
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             initial = snapshot?()
+            observedScroll = nil
+            handoff = nil
+            if initial?.stop == .list, let scroll = list?.scrollView {
+                let inset = scroll.adjustedContentInset
+                if scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height {
+                    observedScroll = scroll
+                    handoff = HomeListHandoff(initialOffset: scroll.contentOffset.y + inset.top)
+                }
+            }
             return true
         }
 
@@ -94,14 +156,36 @@ struct HomePanelPan: UIGestureRecognizerRepresentable {
             guard let pan = gesture as? UIPanGestureRecognizer else { return false }
             let delta = pan.translation(in: nil)
             let direction = delta == .zero ? pan.velocity(in: nil) : delta
-            panelTrace("start \(String(describing: initial)) delta \(direction)")
+            if handoff != nil { return abs(direction.y) > abs(direction.x) }
             return initial?.movesPanel(x: direction.x, y: direction.y) == true
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other === observedScroll?.panGestureRecognizer
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = other.view as? UIScrollView else { return false }
+            guard let scroll = other.view as? UIScrollView, scroll !== observedScroll else { return false }
             return other === scroll.panGestureRecognizer
+        }
+
+        func panelTranslation(_ distance: CGFloat) -> CGFloat? {
+            guard handoff != nil else { return distance }
+            let wasScrolling = handoff?.tookOver == false
+            guard let remainder = handoff?.translation(distance) else { return nil }
+            if wasScrolling, let scroll = observedScroll {
+                // End just this native pan. Otherwise reversing direction would
+                // move both the rows and the drawer before it reaches full height.
+                let pan = scroll.panGestureRecognizer
+                pan.isEnabled = false
+                pan.isEnabled = true
+                scroll.stopScrollingAndZooming()
+                scroll.contentOffset.y = -scroll.adjustedContentInset.top
+                list?.offset = 0
+            }
+            return remainder
         }
     }
 
@@ -109,6 +193,7 @@ struct HomePanelPan: UIGestureRecognizerRepresentable {
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = UIPanGestureRecognizer()
+        context.coordinator.list = list
         context.coordinator.snapshot = start
         context.coordinator.initial = start()
         pan.delegate = context.coordinator
@@ -118,15 +203,21 @@ struct HomePanelPan: UIGestureRecognizerRepresentable {
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.list = list
         context.coordinator.snapshot = start
     }
 
     func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
         let translation = pan.translation(in: nil).y
         switch pan.state {
-        case .began, .changed: move(translation)
-        case .ended: finish(translation, pan.velocity(in: nil).y)
-        case .cancelled, .failed: finish(0, 0)
+        case .began, .changed:
+            if let distance = context.coordinator.panelTranslation(translation) { move(distance) }
+        case .ended:
+            if let distance = context.coordinator.panelTranslation(translation) {
+                move(distance)
+                finish(distance, pan.velocity(in: nil).y)
+            }
+        case .cancelled, .failed: finish(translation, 0)
         default: break
         }
     }
@@ -241,9 +332,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     @State private var position = ScrollPosition()
     @State private var drag: CGFloat?
     @State private var gesture: HomePanelDrag?
-    @State private var nativePull = false
     @State private var scrolling = false
-    @State private var bounce: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
@@ -282,26 +371,16 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                 ScrollView(.vertical) {
                     results
                         .padding(.bottom, 76)
-                        // Native rubber-banding already moves the rows down once.
-                        .offset(y: -bounce)
+                        .background { HomeListAnchor(motion: motion) }
                 }
-                .scrollBounceBehavior(.always, axes: .vertical)
                 .scrollPosition($position)
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in
                     motion.offset = offset
-                    updatePull()
                 }
-                .onScrollPhaseChange { _, phase, context in
-                    let geometry = context.geometry
+                .onScrollPhaseChange { _, phase in
                     scrolling = phase == .interacting || phase == .decelerating
-                    motion.update(phase, offset: geometry.contentOffset.y + geometry.contentInsets.top)
-                    if phase == .idle { bounce = 0 }
-                    if nativePull && phase != .interacting {
-                        settle(from: stops.list, velocity: max(0, -(context.velocity?.dy ?? 0)))
-                    }
-                    updatePull()
                 }
                 .frame(height: browseHeight)
                 .gesture(panelPan(from: .content))
@@ -351,25 +430,15 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
         }
     }
 
-    private func updatePull() {
-        if bounce > 0 { bounce = max(0, -motion.offset) }
-        guard search == nil, !hidden, stop == .list, gesture == nil else { return }
-        let distance = motion.pullDistance
-        guard distance > 0 || nativePull else { return }
-        nativePull = distance > 0
-        bounce = distance
-        drag = nativePull ? max(0, stops.list - distance) : nil
-    }
-
     private func resetDrag() {
-        nativePull = false
         gesture = nil
         drag = nil
     }
 
     private func settle(from start: CGFloat, velocity: CGFloat) {
         let release = drag ?? start
-        let target = stops.destination(start: start, release: release, projected: release - velocity * 0.18)
+        let target = stops.destination(start: start, release: release, projected: release - velocity * 0.18,
+                                       velocity: velocity)
         let speed = HomePanelDrag.springVelocity(speed: -velocity, remaining: target - release)
         let spring = Animation.interpolatingSpring(mass: 1, stiffness: 340, damping: 34, initialVelocity: speed)
         withAnimation(reduceMotion ? nil : spring) {
@@ -383,10 +452,10 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     }
 
     private func panelPan(from origin: HomePanelStart.Origin) -> HomePanelPan {
-        HomePanelPan {
+        HomePanelPan(list: search == nil && origin == .content ? motion : nil) {
             if let session = search?.session { return session.start(from: origin) }
             let moving = abs((motion.displayedTravel ?? stops.y(stop)) - stops.y(stop)) > 1
-            return HomePanelStart(origin: origin, stop: moving ? .preview : stop, canPull: motion.canPull)
+            return HomePanelStart(origin: origin, stop: moving ? .preview : stop, canPull: motion.offset <= 0.5)
         } move: { translation in
             if origin == .header, search?.session.focused == true { search?.session.focused = false }
             let active = search?.session.stop ?? stop
@@ -395,10 +464,19 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
                 initialOffset: max(0, motion.offset),
                 scrolls: search == nil && origin == .content
             )
-            if gesture == nil { gesture = current }
+            if gesture == nil {
+                if search == nil { motion.scrollView?.stopScrollingAndZooming() }
+                gesture = current
+            }
             let value = current.resolve(translation: translation, limit: stops.list)
             if current.scrolls && (value.offset > current.initialOffset || drag == stops.list) {
-                position.scrollTo(y: value.offset)
+                if let scroll = motion.scrollView {
+                    let inset = scroll.adjustedContentInset
+                    let bottom = scroll.contentSize.height + inset.bottom - scroll.bounds.height
+                    scroll.contentOffset.y = max(-inset.top, min(bottom, value.offset - inset.top))
+                } else {
+                    position.scrollTo(y: value.offset)
+                }
             }
             drag = value.travel
             if search == nil && value.travel > 0 && !hasOpened { hasOpened = true }
@@ -407,7 +485,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
             let release = gesture.resolve(translation: translation, limit: stops.list)
             settle(from: gesture.start, velocity: velocity)
             // This pan started on the drawer, so UIScrollView has no release velocity.
-            if gesture.scrolls, release.offset > gesture.initialOffset, velocity < -80, !reduceMotion {
+            if gesture.scrolls, release.travel >= stops.list, velocity < -80, !reduceMotion {
                 withAnimation(.timingCurve(0.2, 0.6, 0.4, 1, duration: 0.42)) {
                     position.scrollTo(y: release.offset - velocity * 0.14)
                 }
