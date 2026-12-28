@@ -94,7 +94,7 @@ struct RecordingNavigationButton: View {
         Button(action: open) {
             HStack(spacing: 7) {
                 Image(systemName: "location.fill").foregroundStyle(scheme == .dark ? Color.green : .outingGreen)
-                Text(session.mapReferenceID == nil ? "导航" : "导航管理")
+                Text(session.mapReferenceID == nil ? "导航" : "跟线中")
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
             }

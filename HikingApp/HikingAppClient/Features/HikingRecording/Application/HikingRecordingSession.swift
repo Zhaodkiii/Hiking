@@ -623,6 +623,10 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
         return true
     }
 
+    var offRouteProjection: CLLocationCoordinate2D? {
+        recordingRouteOffCourse(at: .now) ? referenceDeviation.nearest : nil
+    }
+
     func recordingRouteProgress(at now: Date) -> HikingReferencePath.Progress? {
         guard phase == .recording, reliableRecordingFix(at: now) != nil, deviationStatus == .onRoute else { return nil }
         return referenceProgress

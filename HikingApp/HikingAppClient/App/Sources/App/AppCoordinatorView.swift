@@ -132,6 +132,10 @@ struct SupportMainCoordinatorView: View {
     @State private var navigationRoot = UUID()
     @State private var homeMounted = false
     @State private var selectedTab: SupportRootTab = .healthHome
+    @State private var previousTab: SupportRootTab = .healthHome
+    // TabView can retain the previous map's closing and drawer state between visits.
+    @State private var recordingVisit = UUID()
+    private var recordingVisible: Bool { showsRecording || selectedTab == .recording }
     @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
     @State private var boundOwner: HikingActivityOwner?
     @State private var pendingRecordingLink = false
@@ -144,8 +148,6 @@ struct SupportMainCoordinatorView: View {
     @State private var path = NavigationPath()
     @State private var searchingHome = false
     @Namespace private var homeTransition
-    @State private var showsLibrary = false
-    @State private var librarySearch = ""
     @State private var inbox = ChatInboxControls()
     @State private var management = DestinationManagementControls()
 
@@ -155,7 +157,7 @@ struct SupportMainCoordinatorView: View {
 
     private var canPresentRecovery: Bool {
         guard notices.inboxTap == nil, scenePhase == .active, boundOwner == activityOwner, identityReady else { return false }
-        return !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
+        return !recordingVisible && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
             !pendingRecordingLink && !planRecordingError && !routeSelectionError &&
             routeToApply == nil && selectedTab == .healthHome && path.isEmpty && !searchingHome
     }
@@ -190,7 +192,10 @@ struct SupportMainCoordinatorView: View {
                 }
             }
                 .background { tabSearch }
-                .onChange(of: selectedTab) { searchingHome = false; inbox.searching = false }
+                .onChange(of: selectedTab) { old, new in
+                    if old == .recording { resetRecordingPresentation() }
+                    if new != .recording { searchingHome = false; inbox.searching = false }
+                }
                 .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
                 .toolbar { tabToolbar }
                 .navigationTitle(selectedTab.title)
@@ -276,7 +281,7 @@ struct SupportMainCoordinatorView: View {
         }
         .id(navigationRoot)
         .alert("需要重新登录", isPresented: Binding(
-            get: { dependencies.lifecycle.invalidationMessage != nil && !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet },
+            get: { dependencies.lifecycle.invalidationMessage != nil && !recordingVisible && !showsAccountAccess && !showsDeviceAccountUpgradeSheet },
             set: { if !$0 { dependencies.lifecycle.dismissInvalidationMessage() } }
         )) {
             Button("重新登录") { showsAccountAccess = true }
@@ -302,24 +307,8 @@ struct SupportMainCoordinatorView: View {
         } message: {
             Text("请重新打开线路详情后重试。")
         }
-        .recordingCover(isPresented: $showsRecording, onDismiss: {
-            recordingSession.liveInteraction.resetSheetPresentation()
-            recordingSession.clearPreparedPlan()
-        }) {
-            if recordingSession.canShowActiveActivity {
-                HikingRecordingView(session: recordingSession, onClose: { showsRecording = false })
-                    .environment(\.recordingCloudRetry, { await dependencies.lifecycle.retryCloudValidation() })
-            } else {
-                NavigationStack {
-                    ContentUnavailableView("当前活动已绑定原账号", systemImage: "lock",
-                                           description: Text("请登录开始这次徒步时的账号，继续或结束记录。"))
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("关闭") { showsRecording = false }
-                            }
-                        }
-                }
-            }
+        .recordingCover(isPresented: $showsRecording, onDismiss: resetRecordingPresentation) {
+            recordingPage { showsRecording = false }
         }
         .sheet(isPresented: $showsAccountAccess, onDismiss: finishAccountAccess) {
             NavigationStack {
@@ -349,7 +338,7 @@ struct SupportMainCoordinatorView: View {
             guard identityReady else { return }
             await notices.bind(api:destinationAPI, session:session,online:cloudReady && !isOffline,active:scenePhase == .active)
         }
-        .onChange(of: showsRecording,initial:true) { _, active in notices.recording = active }
+        .onChange(of: recordingVisible,initial:true) { _, active in notices.recording = active }
         .onChange(of: notices.inboxTap, initial: true) { _, _ in openInboxIfPossible() }
         .onChange(of: canShowInbox) { _, ready in if ready { openInboxIfPossible() } }
         .task(id: shouldMountHome) {
@@ -419,7 +408,6 @@ struct SupportMainCoordinatorView: View {
             adminCapabilities = []
             inbox = ChatInboxControls()
             management = DestinationManagementControls()
-            librarySearch = ""
             HikingPublicationCoordinator.shared.stop()
             if let old {
                 if let api = planningActions.api {
@@ -428,12 +416,13 @@ struct SupportMainCoordinatorView: View {
                 }
                 path = NavigationPath()
                 showsRecording = false
+                if selectedTab == .recording { selectedTab = previousTab }
                 routeToApply = nil
                 recordingSession.clearPreparedPlan()
             }
             openPlanAfterSigningIn()
         }
-        .onChange(of: showsRecording) { _, opened in
+        .onChange(of: recordingVisible) { _, opened in
             if opened { recordingSession.dismissLaunchRecovery() }
         }
         .task(id: canPresentRecovery) {
@@ -517,10 +506,8 @@ struct SupportMainCoordinatorView: View {
             if let code = TeamInviteLink.code(from: url) {
                 guard recordingSession.canShowActiveActivity else { return }
                 recordingSession.liveInteraction.pendingInvite = code
-                if showsRecording { return }
             } else if !RecordingActivityLink.matches(url) { return }
-            selectedTab = .recording
-            path = NavigationPath()
+            guard !recordingVisible else { return }
             pendingRecordingLink = true
             if showsAccountAccess || showsDeviceAccountUpgradeSheet {
                 showsAccountAccess = false
@@ -590,9 +577,7 @@ struct SupportMainCoordinatorView: View {
 
     // Attach search to a sibling so switching tabs preserves the TabView's identity.
     @ViewBuilder private var tabSearch: some View {
-        if selectedTab == .recording && showsLibrary {
-            Color.clear.searchable(text: $librarySearch, prompt: "搜索线路")
-        } else if showsInbox && inbox.searching {
+        if showsInbox && inbox.searching {
             Color.clear.searchable(text: $inbox.search, isPresented: $inbox.searching, prompt: "搜索会话")
                 .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
         }
@@ -604,8 +589,50 @@ struct SupportMainCoordinatorView: View {
         }
     }
 
+    private var tabSelection: Binding<SupportRootTab> {
+        Binding(get: { selectedTab }, set: { tab in
+            if tab == .recording {
+                openHiking()
+            } else {
+                selectedTab = tab
+            }
+        })
+    }
+
+    private func openHiking() {
+        guard !recordingVisible else { return }
+        previousTab = selectedTab
+        recordingVisit = UUID()
+        withAnimation { selectedTab = .recording }
+    }
+
+    private func closeHiking() {
+        guard selectedTab == .recording else { return }
+        withAnimation { selectedTab = previousTab }
+    }
+
+    private func resetRecordingPresentation() {
+        recordingSession.liveInteraction.resetSheetPresentation()
+        recordingSession.clearPreparedPlan()
+    }
+
+    @ViewBuilder private func recordingPage(onClose: @escaping () -> Void) -> some View {
+        if recordingSession.canShowActiveActivity {
+            HikingRecordingView(session: recordingSession, onClose: onClose)
+                .environment(\.recordingCloudRetry, { await dependencies.lifecycle.retryCloudValidation() })
+        } else {
+            ContentUnavailableView {
+                Label("当前活动已绑定原账号", systemImage: "lock")
+            } description: {
+                Text("请登录开始这次徒步时的账号，继续或结束记录。")
+            } actions: {
+                Button("关闭", action: onClose)
+            }
+        }
+    }
+
     private var tabContent: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabSelection) {
             Tab(L10n.tr("home.title", fallback: "首页"), systemImage: "house", value: SupportRootTab.healthHome) {
                 if homeMounted {
                     HikingHomeView(
@@ -624,9 +651,11 @@ struct SupportMainCoordinatorView: View {
             }
 
             Tab("徒步记录", systemImage: "figure.hiking", value: SupportRootTab.recording) {
-                HikingRecordingEntry(session: recordingSession, onOpen: { showsRecording = true },
-                                     library: $showsLibrary, librarySearch: librarySearch,
-                                     openPreview: { path.append($0) })
+                if selectedTab == .recording {
+                    recordingPage(onClose: closeHiking)
+                        .id(recordingVisit)
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                }
             }
 
             Tab("队伍", systemImage: "person.2.fill", value: SupportRootTab.teams) {
@@ -674,7 +703,7 @@ struct SupportMainCoordinatorView: View {
 
     private var canShowInbox: Bool {
         identityReady && chatRuntime.destinationAPI.accountID == formalOwner &&
-            !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
+            !recordingVisible && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
             !pendingRecordingLink && !importInbox.active
     }
 
@@ -696,7 +725,7 @@ struct SupportMainCoordinatorView: View {
 
     private var canOpenNotification: Bool {
         scenePhase == .active && formalOwner != nil && boundOwner == activityOwner &&
-            !showsRecording && !showsAccountAccess && !showsDeviceAccountUpgradeSheet && identityReady &&
+            !recordingVisible && !showsAccountAccess && !showsDeviceAccountUpgradeSheet && identityReady &&
             !importInbox.active && chatRuntime.destinationAPI.accountID == formalOwner
     }
 
@@ -817,7 +846,7 @@ private enum SupportRootTab: Hashable {
     var title: String {
         switch self {
         case .healthHome, .secondCamera, .settings: ""
-        case .recording: "徒步记录"
+        case .recording: ""
         case .messages: "消息"
         case .teams: ""
         }

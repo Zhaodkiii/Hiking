@@ -38,6 +38,14 @@ def mobile_object_key(owner_id, route_id, version_id, file_id, digest, path):
             f"{route_id}/{version_id}/{file_id}/{digest}/{path}")
 
 
+def catalog_validation_key(key):
+    """Normalize a stored key for validation only. Never rewrite the signed key."""
+    if (isinstance(key, str) and getattr(settings, "HIKING_READ_SHARED_CATALOG", False)
+            and settings.HIKING_OSS_ENV == "prod" and key.startswith("hiking/dev/")):
+        return "hiking/prod/" + key[len("hiking/dev/"):]
+    return key
+
+
 def _valid_mobile_track(version, track):
     if (not isinstance(track, dict) or track.get("bucket") != settings.ALIYUN_OSS_BUCKET
             or type(track.get("size")) is not int or track["size"] <= 0
@@ -52,7 +60,7 @@ def _valid_mobile_track(version, track):
     if not version.content_source_id and source != version.uuid:
         return False
     route = version.route
-    return bool(route.owner_id) and track["key"] == mobile_object_key(
+    return bool(route.owner_id) and catalog_validation_key(track["key"]) == mobile_object_key(
         route.owner_id, route.uuid, source, file_id, track["sha256"], "track.geojson"
     )
 
@@ -105,7 +113,7 @@ def _key(kind, digest):
 def _valid_ref(value, kind):
     return (isinstance(value, dict) and value.get("_geo") == 1
             and re.fullmatch("[a-f0-9]{64}", str(value.get("sha256", "")))
-            and value.get("key") == _key(kind, value["sha256"]))
+            and catalog_validation_key(value.get("key")) == _key(kind, value["sha256"]))
 
 
 def _cache_key(ref):

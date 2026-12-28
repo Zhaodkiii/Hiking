@@ -282,18 +282,19 @@ struct HikingRecordingView: View {
     }
 
     private var recordingMap: some View {
-        GeometryReader { geo in
+        GeometryReader { [live] geo in
             let routesPresented = if case .routes? = live.sheet { true } else { false }
             // Chat temporarily covers the drawer. Keep MapKit's tracking margins stable on return.
             let keepDrawerSpace = drawerOpen || editingLiveMessage || live.openingChat || live.showingChat
             let fixedInset = routesPresented || highlightedWaypointID != nil || draftWaypoint != nil
-            let inset = fixedInset ? geo.size.height * (draftWaypoint == nil ? 0.52 : 0.72)
+            let inset: CGFloat = previewID != nil ? RecordingRoutePicker.previewHeight : fixedInset ? geo.size.height * (draftWaypoint == nil ? 0.52 : 0.72)
                 : keepDrawerSpace ? (drawer.mapHeight > 0 ? drawer.mapHeight : miniHeight) : 0
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
                              bottomInset: inset, drawer: keepDrawerSpace && !fixedInset ? drawer : nil,
                              previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
                              reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
+                             offRoutePoint: previewID == nil ? session.offRouteProjection : nil, routePanelOpen: routesPresented,
                              editingComment: editingLiveMessage,
                              deferMapUpdates: live.openingChat || live.showingChat,
                              onCapture: session.canResume && !session.usingTestTrack ? { presentWaypoint(.camera) } : nil,
@@ -308,7 +309,10 @@ struct HikingRecordingView: View {
                              recordingTools: recordingOnMap && !routesPresented
                                 ? RecordingMapTools(session: session, live: live) : nil,
                              channelSession: recordingOnMap ? live : nil,
-                             routeGuidance: recordingOnMap && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
+                             routeGuidance: recordingOnMap ? AnyView(RecordingChannelNotice(live: live, session: session) {
+                                 if session.recordingRouteOffCourse(at: .now) { overviewID += 1 }
+                                 else { live.present(.routes) }
+                             }) : nil,
                              focusTarget: live.focusedMember,
                              onDiscoveryCenter: { [weak live] in live?.discoveryCenter = $0 },
                              nearbyTeams: recordingOnMap && live.discoverTeams && !live.inputOpen && previewID == nil ? live.team.nearby : [],
@@ -972,21 +976,12 @@ struct HikingRecordingView: View {
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成", action: live.dismissSheet) } }
             }.presentationDetents([.large])
         case .routes:
-            NavigationStack {
-                VStack(spacing: 0) {
-                    RecordingRoutePicker(session: session, api: destinationAPI, onClose: live.dismissSheet, onOverview: {
-                        overviewAfterDismiss = true
-                    }, onPreview: { lines in
-                        previewLines = lines
-                        previewID = lines.isEmpty ? nil : UUID()
-                    })
-                    if session.canResume { RecordingLiveChatStatus(recording: session) }
-                }
-                .tint(.outingGreen)
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(Color(uiColor: .systemGroupedBackground))
+            RecordingRoutePicker(session: session, api: destinationAPI, onClose: live.dismissSheet, onOverview: {
+                overviewAfterDismiss = true
+            }, onPreview: { lines in
+                previewLines = lines
+                previewID = lines.isEmpty ? nil : UUID()
+            })
         case .place:
             RecordingPlaceSheet(live: live)
                 .environmentObject(session)

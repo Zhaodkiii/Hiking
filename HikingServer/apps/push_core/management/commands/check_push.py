@@ -24,7 +24,7 @@ class Command(BaseCommand):
         from cryptography.hazmat.primitives import serialization
 
         errors = []
-        if len(SCENES) != 62 or SCENES.keys() != registered.keys():
+        if len(SCENES) != 63 or SCENES.keys() != registered.keys():
             errors.append("scene catalog mismatch")
         if sum(len(t.callback.view_initkwargs["handlers"]) for t in urlpatterns) != 22:
             errors.append("mobile API registration")

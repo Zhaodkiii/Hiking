@@ -43,22 +43,18 @@ struct RecordingRouteGuidance: View {
                         Image(systemName: "flag.fill")
                             .font(.title3).foregroundStyle(HikingDiscoveryStyle.forest)
                             .accessibilityHidden(true)
+                        let progress = session.recordingRouteProgress(at: now)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(session.recordingRouteName)
-                                .font(.subheadline.bold()).lineLimit(2)
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 6) {
-                                    Text(subtitle(at: now)).font(.caption).fixedSize()
-                                    Spacer(minLength: 0)
-                                    overviewLabel
-                                }
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(subtitle(at: now)).font(.caption).fixedSize(horizontal: false, vertical: true)
-                                    overviewLabel
-                                }
+                            if let marker = progress?.marker, let distance = progress?.markerDistance {
+                                Text("前方 " + RecordingRouteDistance.text(distance) + " · " + marker.name)
+                                    .font(.headline).lineLimit(1)
+                            } else {
+                                Text(session.recordingRouteName).font(.headline).lineLimit(1)
                             }
+                            Text(subtitle(at: now)).font(.subheadline).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                     }
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -67,21 +63,9 @@ struct RecordingRouteGuidance: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityHint("查看线路")
+            .accessibilityHint(session.recordingRouteOffCourse(at: now) ? "查看线路" : "管理跟线")
             .accessibilityIdentifier("recording.guidance")
         }
-    }
-
-    private var overviewLabel: some View {
-        HStack(spacing: 4) {
-            Text("查看全线")
-            Image(systemName: "chevron.right").imageScale(.small)
-        }
-        .font(.caption.bold())
-        .fixedSize()
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(HikingDiscoveryStyle.action, in: .capsule)
     }
 
     private func subtitle(at now: Date) -> String {
@@ -94,9 +78,6 @@ struct RecordingRouteGuidance: View {
         default: break
         }
         guard let progress = session.recordingRouteProgress(at: now) else { return "暂无法判断所在路段" }
-        if let marker = progress.marker, let distance = progress.markerDistance {
-            return (session.referenceReversed ? "反向 · " : "") + "\(marker.name) · \(RecordingRouteDistance.text(distance))"
-        }
         let prefix = progress.segmented ? "本段剩余" : "剩余"
         return (session.referenceReversed ? "反向 · " : "") + prefix + " " + RecordingRouteDistance.text(progress.remaining)
     }

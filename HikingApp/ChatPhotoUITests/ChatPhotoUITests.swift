@@ -1,6 +1,31 @@
 import XCTest
 
 nonisolated final class ChatPhotoUITests: XCTestCase {
+    @MainActor func testRecordingTabReturnsToSource() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 30))
+        // Launch recovery can present a paused activity over the tab bar.
+        let close = app.buttons["recording.close"]
+        if close.waitForExistence(timeout: 3) {
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        }
+        for source in ["我的", "队伍", "消息", "首页"] {
+            let origin = bar.buttons[source]
+            origin.tap()
+            XCTAssertTrue(origin.isSelected)
+            bar.buttons["徒步记录"].tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 10))
+            XCTAssertTrue(origin.wait(for: \.isHittable, toEqual: false, timeout: 5))
+            close.tap()
+            XCTAssertTrue(origin.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(origin.isSelected)
+        }
+    }
+
     @MainActor func testRecordingMapZoomRoundTrip() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -224,7 +249,7 @@ extension ChatPhotoUITests {
         }
         launch()
         app.tabBars.buttons["徒步记录"].tap()
-        if tapText("进入记录地图") { capture("记录-地图") }
+        if app.buttons["recording.close"].waitForExistence(timeout: 10) { capture("记录-地图") }
 
         launch()
         app.tabBars.buttons["更多"].tap()
@@ -273,15 +298,18 @@ extension ChatPhotoUITests {
         }
         app.launch()
         _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
-        app.tabBars.buttons["徒步记录"].tap()
-        if openText("徒步云同步") { capture("记录-云同步"); back() }
-        app.tabBars.buttons["更多"].tap()
-        if openText("我的") {
+        let profile = app.tabBars.buttons["我的"]
+        if profile.exists {
+            profile.tap()
             if openText("路线与活动") { capture("我的-路线与活动"); back() }
             if openText("收藏线路") { capture("我的-收藏线路"); back() }
             if openText("离线下载") { capture("我的-离线下载"); back() }
             let settings = app.buttons["设置"].firstMatch
-            if settings.exists, settings.isHittable { settings.tap(); capture("我的-设置") }
+            if settings.exists, settings.isHittable {
+                settings.tap()
+                capture("我的-设置")
+                if openText("徒步云同步") { capture("记录-云同步"); back() }
+            }
         }
     }
 }

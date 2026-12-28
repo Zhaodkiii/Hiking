@@ -16,8 +16,15 @@ struct HikingReferenceMarker: Codable {
 }
 
 struct HikingReferencePath {
+    static func shapeLabel(_ lines: [[CLLocationCoordinate2D]]) -> String {
+        guard lines.count == 1, let first = lines.first?.first, let last = lines.first?.last else { return "分段" }
+        return MKMapPoint(first).distance(to: MKMapPoint(last)) <= HikingReferenceDeviation.arrivalRadius ? "环线" : "非环线"
+    }
+
     struct Progress {
+        let along: Double
         let remaining: Double
+        var fraction: Double { along / max(along + remaining, 0.001) }
         let marker: HikingReferenceMarker?
         let markerDistance: Double?
         let segmented: Bool
@@ -139,7 +146,7 @@ struct HikingReferencePath {
         let next = markers.first {
             $0.1.segment == here.segment && $0.1.along > here.along + max(3, fix.horizontalAccuracy)
         }
-        return Progress(remaining: max(0, length - here.along), marker: next?.0,
+        return Progress(along: here.along, remaining: max(0, length - here.along), marker: next?.0,
                         markerDistance: next.map { $0.1.along - here.along }, segmented: lengths.count > 1)
     }
 }

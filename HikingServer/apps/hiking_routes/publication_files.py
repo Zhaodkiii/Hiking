@@ -12,7 +12,7 @@ from common.exceptions import APIError
 from common.oss_direct import bucket_for_upload, sign_put
 from hiking_records.storage import SIGNED_URL_SECONDS, sign_get
 
-from .geo_store import boundary_reference, mobile_object_key, route_reference
+from .geo_store import catalog_validation_key, boundary_reference, mobile_object_key, route_reference
 from .models import Destination, RouteVersion
 from .services import published_routes, route_data
 
@@ -210,7 +210,7 @@ def _validate_reference(asset, version):
     if asset.role != role:
         raise APIError("FILE_NOT_FOUND", status_code=404)
     route = version.route
-    if route.owner_id and asset.final_key == mobile_object_key(
+    if route.owner_id and catalog_validation_key(asset.final_key) == mobile_object_key(
         route.owner_id, route.uuid, version.uuid, asset.uuid, asset.sha256, asset.path
     ):
         return
@@ -218,11 +218,11 @@ def _validate_reference(asset, version):
     # separate immutable catalog namespace. Never accept private activity keys.
     if asset.uuid == uuid5(version.uuid, asset.path):
         prefix = f"hiking/{settings.HIKING_OSS_ENV}/routes/{route.uuid}/versions/{version.uuid}"
-        if role not in ("photo", "thumbnail") and asset.final_key == f"{prefix}/{asset.sha256}/{asset.path}":
+        if role not in ("photo", "thumbnail") and catalog_validation_key(asset.final_key) == f"{prefix}/{asset.sha256}/{asset.path}":
             return
         name = asset.path.rsplit("/", 1)[-1]
         if role in ("photo", "thumbnail") and re.fullmatch(
                 re.escape(f"hiking/{settings.HIKING_OSS_ENV}/media/") + r"[0-9]+/[0-9a-fA-F-]{36}/v1/"
-                + re.escape(f"{asset.sha256}/{name}"), asset.final_key):
+                + re.escape(f"{asset.sha256}/{name}"), catalog_validation_key(asset.final_key)):
             return
     raise APIError("FILE_NOT_FOUND", status_code=404)

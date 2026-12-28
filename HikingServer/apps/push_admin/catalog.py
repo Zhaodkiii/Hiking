@@ -51,6 +51,7 @@ OPERATIONS = {
     "M38": ("GET", "campaigns/<uuid:id>/", "campaign.read"),
 }
 _SCENE_LABELS = {
+    "plan.card_reminder": ("队伍待确认事项 → 相关成员", "队伍提醒"),
     "device.probe": ("白名单管理员获准测试 → 指定安装", "测试单"),
     "device.permission_changed": ("本机权限改变 → 当前用户", "安装"),
     "device.endpoint_invalid": ("匹配版本 410 → 对应安装", "端点代"),

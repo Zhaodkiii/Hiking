@@ -36,6 +36,8 @@ nonisolated final class HikingReferenceDeviationTests: XCTestCase {
         feed(17, latitude: 27.461)
         guard case .offRoute(let meters) = monitor.status else { return XCTFail("应检测到持续偏离") }
         XCTAssertEqual(Double(meters), 110, accuracy: 5)
+        XCTAssertEqual(monitor.nearest?.latitude ?? 0, 27.46, accuracy: 0.00001)
+        XCTAssertEqual(monitor.nearest?.longitude ?? 0, 114.174, accuracy: 0.00001)
 
         feed(18, latitude: 27.46)
         guard case .offRoute = monitor.status else { return XCTFail("单个回线点不能清除提醒") }

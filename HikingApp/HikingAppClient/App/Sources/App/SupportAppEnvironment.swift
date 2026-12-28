@@ -33,7 +33,7 @@ enum SupportAppEnvironment: String, CaseIterable, Sendable {
         case .debug:
             return URL(string: "https://diary-dev.dreamwhale.top/hiking")!
         case .staging, .production:
-            return URL(string: "https://diary-dev.dreamwhale.top/hiking")!
+            return URL(string: "https://hiking.dreamwhale.top")!
 
 //            return URL(string: "https://api.dreamwhale.top")!
         }

@@ -19,6 +19,19 @@ nonisolated final class HikingRecordingRouteTests: XCTestCase {
               horizontalAccuracy: accuracy, verticalAccuracy: 5, timestamp: .now)
     }
 
+    @MainActor func testRouteShapeAndProgressRespectDirectionAndGaps() throws {
+        let line = [point(0), point(0.01)]
+        XCTAssertEqual(HikingReferencePath.shapeLabel([line]), "非环线")
+        XCTAssertEqual(HikingReferencePath.shapeLabel([line + [point(0.0001)]]), "环线")
+        XCTAssertEqual(HikingReferencePath.shapeLabel([line, [point(0.02), point(0)]]), "分段")
+        let forward = HikingReferencePath(lines: [line])
+        let reverse = HikingReferencePath(lines: HikingReferencePath.oriented([line], reversed: true))
+        let progress = try XCTUnwrap(forward.progress(at: fix(0.0025)))
+        XCTAssertEqual(progress.fraction, 0.25, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(reverse.progress(at: fix(0.0025))).fraction, 0.75, accuracy: 0.001)
+        XCTAssertEqual(progress.along, 278, accuracy: 2)
+    }
+
     @MainActor func testMarkerUsesAlongTrackDistanceAndNeverCrossesGaps() throws {
         let lines = [[point(0), point(0.01), point(0.01, 0.01)], [point(0.02), point(0.03)]]
         let path = HikingReferencePath(lines: lines, markers: [

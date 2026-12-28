@@ -16,6 +16,9 @@ private struct RecordingRouteOption: Identifiable {
         if case .published = source { return false }
         return true
     }
+    let meters: Double
+    let climb: Double?
+    let proximity: String?
     let summary: String
     let preview: HikingGeometry?
     let distance: Double?
@@ -30,7 +33,7 @@ private struct RecordingRouteOption: Identifiable {
         self.unavailable = unavailable
         preview = lines.isEmpty ? nil : HikingGeometry.preview(lines)
         distance = fix.flatMap { HikingRouteProximity.meters(from: $0.coordinate, to: lines) }
-        let location = distance.map { "距线路 " + RecordingRouteDistance.text($0) }
+        proximity = distance.map { "距线路 " + RecordingRouteDistance.text($0) }
             ?? startDistance.map { "距起点 " + RecordingRouteDistance.text($0) }
         let ascent: Double?
         switch source {
@@ -39,8 +42,10 @@ private struct RecordingRouteOption: Identifiable {
         case .history(let record): ascent = record.hasElevation ? record.ascentMeters : nil
         case .imported(let entry): ascent = entry.summary?.ascent
         }
+        self.meters = meters
+        self.climb = ascent
         let climb = ascent.map { "爬升 " + RecordingRouteDistance.text($0) }
-        summary = [origin, RecordingRouteDistance.text(meters), climb, location].compactMap { $0 }.joined(separator: " · ")
+        summary = [origin, RecordingRouteDistance.text(meters), climb].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func published(_ route: HikingPublishedRoute, from fix: CLLocation?, package: HikingDownloadedRoute? = nil) -> Self {
@@ -50,7 +55,7 @@ private struct RecordingRouteOption: Identifiable {
         else if route.geometryObject == nil && route.geometry?.hasValidReferenceGeometry == false { warning = "无有效轨迹" }
         return Self(id: route.versionId, title: route.title,
                     source: package.map(RecordingRouteSource.offline) ?? .published(route),
-                    meters: route.distanceM, origin: package != nil ? "已下载" : route.destinationName,
+                    meters: route.distanceM, origin: package != nil ? "已下载" : nil,
                     lines: warning == nil ? route.geometry?.lines ?? [] : [], from: fix,
                     startDistance: route.startDistanceM, unavailable: warning)
     }
@@ -79,6 +84,9 @@ struct RecordingRoutePicker: View {
 
     private enum Source: String, CaseIterable { case nearby = "附近", downloads = "已下载", mine = "我的" }
     @State private var source = Source.nearby
+    @State private var expandedSheet = false
+    @State private var expandedSearch = false
+    @State private var reversed = false
     @State private var search = ""
     @State private var retry = 0
     @State private var options: [RecordingRouteOption] = []
@@ -88,6 +96,7 @@ struct RecordingRoutePicker: View {
     @State private var selection: RecordingRouteOption?
     @State private var previewRequest = UUID()
     @State private var preview: RecordingRoutePreview?
+    @State private var previewLines: [[CLLocationCoordinate2D]] = []
     @State private var error: String?
     @State private var choosingDirection = false
     @State private var changing = false
@@ -111,17 +120,47 @@ struct RecordingRoutePicker: View {
         "\(source.rawValue)•\(query)•\(retry)•\(files.folder)•\(api?.baseURL.absoluteString ?? "")•\(managing)"
     }
 
+    static let previewHeight: CGFloat = 298
+    private var compactSheet: PresentationDetent {
+        .height(selection == nil ? (managing ? 375 : 412) : Self.previewHeight)
+    }
+
+    private var title: String {
+        if managing { return session.recordingRouteName }
+        return selection?.title ?? (changing ? "更换线路" : "选择线路")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(managing ? "跟线中" : "选择参考线路").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                if selection != nil || changing {
+                    Button("返回", systemImage: "chevron.left") {
+                        if selection != nil { clearSelection() } else { changing = false }
+                    }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }
+                Text(title).font(.title2.bold()).lineLimit(2)
+                    .foregroundStyle(HikingDiscoveryStyle.forest).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("关闭", systemImage: "xmark") { clearSelection(); onClose() }
+                if !managing && selection == nil {
+                    Button("搜索", systemImage: "magnifyingglass") {
+                        expandedSearch.toggle()
+                        if !expandedSearch { search = "" }
+                    }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }
+                Button("关闭", systemImage: "xmark") { onClose() }
                     .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle)
                     .accessibilityIdentifier("recording.route.close")
             }
             if managing {
                 management
+            } else if let selection {
+                if preview != nil {
+                    previewPanel(selection)
+                } else if error == nil {
+                    ProgressView("正在校验线路…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Button("重新加载") { error = nil; previewRequest = UUID() }
+                }
             } else {
                 searchControls
                 if let notice {
@@ -132,18 +171,19 @@ struct RecordingRoutePicker: View {
                     }
                 }
                 candidates
-                Button { confirm() } label: {
-                    Text(selection != nil && preview == nil && error == nil ? "正在校验线路…" : "设为参考线路")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .disabled(preview == nil)
-                .accessibilityIdentifier("recording.route.confirm")
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
-        .padding(.horizontal, 16).padding(.top, 15).padding(.bottom, 10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8)
         .tint(HikingDiscoveryStyle.forest)
+        .presentationDetents([compactSheet, .large], selection: Binding(
+            get: { expandedSheet ? .large : compactSheet },
+            set: { expandedSheet = $0 == .large }
+        ))
+        .onChange(of: selection?.id) { expandedSheet = false }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemBackground))
         .onChange(of: session.location?.timestamp) {
             if source == .nearby, !managing, selection == nil, query.isEmpty,
                waitingForFix, session.reliableRecordingFix(at: .now) != nil {
@@ -190,25 +230,76 @@ struct RecordingRoutePicker: View {
         }
     }
 
+    private func metric(_ value: String, _ name: String) -> some View {
+        VStack(spacing: 5) {
+            Text(value).font(.headline).monospacedDigit()
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private func previewPanel(_ item: RecordingRouteOption) -> some View {
+        let start = reversed ? previewLines.last?.last : previewLines.first?.first
+        return ScrollView {
+            VStack(spacing: 16) {
+                HStack {
+                    metric(RecordingRouteDistance.text(item.meters), "距离")
+                    Divider()
+                    metric(item.climb.map(RecordingRouteDistance.text) ?? "—", "爬升")
+                    Divider()
+                    metric(HikingReferencePath.shapeLabel(previewLines), "类型")
+                }.padding(.top, 6)
+                Divider()
+                HStack {
+                    if let fix = session.reliableRecordingFix(at: .now), let start {
+                        Text("距起点 " + RecordingRouteDistance.text(fix.distance(from: CLLocation(latitude: start.latitude, longitude: start.longitude))))
+                    } else {
+                        Text("等待准确定位").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        reversed.toggle()
+                        onPreview?(HikingReferencePath.oriented(previewLines, reversed: reversed))
+                    } label: {
+                        Label(reversed ? "恢复原方向" : "反向", systemImage: "arrow.left.arrow.right")
+                            .frame(minHeight: 44)
+                    }.accessibilityIdentifier("recording.route.preview.reverse")
+                }.font(.subheadline)
+                Button(action: confirm) {
+                    Text(changing ? "确认更换线路" : "开始跟线").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("recording.route.confirm")
+            }
+        }
+    }
+
     private var management: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(session.recordingRouteName, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.headline)
-                Text(session.referenceReversed ? "反向跟线" : "按原方向跟线")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                if let progress = session.recordingRouteProgress(at: .now) {
+                    HStack {
+                        Text((progress.segmented ? "本段进度 " : "线路进度 ") + RecordingRouteDistance.text(progress.along))
+                        Spacer()
+                        Text("剩余 " + RecordingRouteDistance.text(progress.remaining))
+                    }.font(.subheadline).monospacedDigit()
+                    ProgressView(value: progress.fraction).padding(.bottom, 8)
+                } else {
+                    Text(session.referenceReversed ? "反向跟线" : "按原方向跟线").foregroundStyle(.secondary)
+                }
                 if let onOverview {
                     action("查看全线", symbol: "map", id: "overview") { onClose(); onOverview() }
                 }
-                action("换线", symbol: "arrow.triangle.swap", id: "change") { changing = true }
-                action(session.referenceReversed ? "恢复原方向" : "反向", symbol: "arrow.uturn.backward", id: "reverse") {
+                Divider()
+                action(session.referenceReversed ? "恢复原方向" : "反向跟线", symbol: "arrow.triangle.2.circlepath", id: "reverse") {
                     do { try session.reverseReference(); onClose() } catch { self.error = error.localizedDescription }
                 }
-                action("结束跟线", symbol: "xmark.circle", id: "stop") {
-                    stopping = true
-                }
-                Text("结束跟线只移除参考线路，保留本次活动的所有记录。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Divider()
+                action("更换线路", symbol: "arrow.triangle.swap", id: "change") { changing = true }
+                Divider()
+                Button("结束跟线", role: .destructive) { stopping = true }
+                    .foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("recording.route.stop")
+                Text(session.phase == .paused ? "徒步记录将保持暂停" : "仅移除参考线路，保留徒步记录")
+                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
         }
     }
@@ -216,28 +307,32 @@ struct RecordingRoutePicker: View {
     private func action(_ name: String, symbol: String, id: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             HStack {
-                Label(name, systemImage: symbol)
+                Image(systemName: symbol).foregroundStyle(HikingDiscoveryStyle.forest).frame(width: 28)
+                Text(name)
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
-        .foregroundStyle(id == "stop" ? Color.red : Color.primary)
+        .foregroundStyle(Color.primary)
         .accessibilityIdentifier("recording.route." + id)
     }
 
     private var searchControls: some View {
-        Group {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索线路名称、地点", text: $search)
-                    .focused($searching).submitLabel(.search)
-                    .onSubmit { searching = false }
-                if !search.isEmpty {
-                    Button("清除", systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly)
+        VStack(spacing: 10) {
+            if expandedSearch {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索线路名称、地点", text: $search)
+                        .focused($searching).submitLabel(.search)
+                        .onAppear { searching = true }
+                        .onSubmit { searching = false }
+                    if !search.isEmpty {
+                        Button("清除", systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly)
+                    }
                 }
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(.quaternary, in: .rect(cornerRadius: 12))
             }
-            .padding(.horizontal, 12).frame(minHeight: 39)
-            .background(.quaternary, in: .rect(cornerRadius: 12))
             Picker("线路来源", selection: $source) {
                 ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -249,45 +344,39 @@ struct RecordingRoutePicker: View {
         ScrollView {
             LazyVStack(spacing: 5) {
                 if loading { ProgressView().controlSize(.small) }
-                if options.isEmpty && !loading {
+                if options.isEmpty && !loading && notice == nil {
                     Text(query.isEmpty ? "暂无可用线路" : "没有匹配的线路")
                         .font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
                 }
                 ForEach(options) { option in
-                    let selected = option.id == selection?.id
                     Button {
                         guard option.unavailable == nil else { return }
                         searching = false
-                        let repeated = selection?.id == option.id && error == nil
-                        clearSelection()
-                        if !repeated { selection = option }
+                        selection = option
+                        previewRequest = UUID()
                     } label: {
                         HStack(spacing: 10) {
-                            HikingTrailThumbnail(geometry: option.preview, color: .orange,
+                            HikingTrailThumbnail(geometry: option.preview, color: HikingDiscoveryStyle.forest,
                                                  size: CGSize(width: 60, height: 54))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(option.title).font(.headline).lineLimit(2)
                                 Text(option.summary).font(.footnote).foregroundStyle(.secondary)
-                                if option.local && option.unavailable == nil {
-                                    Label("离线可用", systemImage: "checkmark.circle").font(.caption)
+                                if let proximity = option.proximity, option.unavailable == nil {
+                                    Text(proximity).font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let reason = option.unavailable {
                                     Text(reason).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                 }
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: option.unavailable != nil ? "info.circle" : (selected ? "checkmark.circle.fill" : "circle"))
-                                .foregroundStyle(selected ? HikingDiscoveryStyle.forest : Color.secondary)
-                        }
-                        .padding(9)
-                        .background(selected ? HikingDiscoveryStyle.muted : Color.clear, in: .rect(cornerRadius: 14))
-                        .contentShape(Rectangle())
+                            Image(systemName: option.unavailable != nil ? "info.circle" : "chevron.right")
+                                .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        }.frame(minHeight: 78).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .allowsHitTesting(option.unavailable == nil)
-                    .accessibilityRemoveTraits(option.unavailable == nil ? [] : .isButton)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .disabled(option.unavailable != nil)
                     .accessibilityIdentifier("recording.route.option." + option.id)
+                    if option.id != options.last?.id { Divider().padding(.leading, 70) }
                 }
             }
         }.scrollDismissesKeyboard(.interactively)
@@ -296,7 +385,9 @@ struct RecordingRoutePicker: View {
     private func clearSelection() {
         previewRequest = UUID()
         selection = nil
+        reversed = false
         preview = nil
+        previewLines = []
         error = nil
         choosingDirection = false
         onPreview?([])
@@ -312,19 +403,20 @@ struct RecordingRoutePicker: View {
         waitingForFix = fix == nil && term.isEmpty
         func matches(_ text: String) -> Bool { term.isEmpty || text.localizedCaseInsensitiveContains(term) }
         var results = [RecordingRouteOption]()
-        if source != .mine, let api {
-            for package in HikingOfflineRouteStore.shared.packages(server: api.baseURL) {
+        let downloads = api.map { HikingOfflineRouteStore.shared.packages(server: $0.baseURL) } ?? []
+        if source == .downloads {
+            for package in downloads {
                 let route = package.route
                 if matches(route.title + (route.destinationName ?? "")) {
                     results.append(.published(route, from: fix, package: package))
                 }
             }
         }
-        if source != .downloads {
+        if source == .mine {
             if let store = session.store {
                 let history = (try? store.records()) ?? []
                 for record in history {
-                    let title = record.activity + " · " + record.startedAt.formatted(date: .numeric, time: .shortened)
+                    let title = record.activity + " · " + record.startedAt.formatted(.dateTime.month().day().hour().minute())
                     guard matches(title) else { continue }
                     let lines = (try? store.segments(for: record.id)) ?? []
                     results.append(.init(id: record.id, title: title, source: .history(record), meters: record.distanceMeters,
@@ -347,18 +439,45 @@ struct RecordingRoutePicker: View {
             } catch { notice = "部分导入文件无法读取" }
         }
 
+        func availableRoute(_ route: HikingPublishedRoute) -> RecordingRouteOption {
+            if let package = downloads.first(where: { $0.route.versionId == route.versionId }) {
+                return .published(package.route, from: fix, package: package)
+            }
+            return .published(route, from: fix)
+        }
+
         func sorted(_ values: [RecordingRouteOption]) -> [RecordingRouteOption] {
             values.sorted { first, second in
                 if (first.unavailable == nil) != (second.unavailable == nil) { return first.unavailable == nil }
-                if first.local != second.local { return first.local }
+                if source == .mine && first.local != second.local { return first.local }
                 return (first.distance ?? .infinity) < (second.distance ?? .infinity)
             }
         }
         // Local choices remain immediately selectable while a slower request is in flight.
         options = sorted(results)
-        guard source == .nearby, let api else { return }
+        guard let api else {
+            if source == .nearby { notice = "可从“我的”选择本地轨迹。" }
+            return
+        }
+        if source == .mine, api.accountID != nil {
+            do {
+                let favorites = try await api.favorites()
+                try Task.checkCancellation()
+                var known = Set(results.map(\.id))
+                for item in favorites.items where item.available {
+                    guard let route = item.route, matches(route.title + (route.destinationName ?? "")),
+                          known.insert(route.versionId).inserted else { continue }
+                    results.append(availableRoute(route))
+                }
+                options = sorted(results)
+            } catch {
+                if !Task.isCancelled { notice = "收藏暂不可用，可使用本地轨迹。" }
+            }
+            return
+        }
+        guard source == .nearby else { return }
         guard !term.isEmpty || fix != nil else {
-            notice = "定位暂不可用，可搜索地点或选本地线路。"
+            notice = "定位暂不可用，可搜索地点或切换到已下载、我的。"
             return
         }
         do {
@@ -373,7 +492,7 @@ struct RecordingRoutePicker: View {
             try Task.checkCancellation()
             var known = Set(results.map(\.id))
             for route in page.items where known.insert(route.versionId).inserted {
-                results.append(.published(route, from: fix))
+                results.append(availableRoute(route))
             }
             options = sorted(results)
         } catch {
@@ -417,6 +536,7 @@ struct RecordingRoutePicker: View {
             let lines = value.lines
             guard HikingReferencePath.isUsable(lines) else { throw TrackStoreError(message: "没有有效的连续轨迹。") }
             guard selection?.id == choice.id else { return }
+            previewLines = lines
             preview = value
             onPreview?(lines)
         } catch {
@@ -426,12 +546,12 @@ struct RecordingRoutePicker: View {
     }
 
     private func confirm() {
-        guard let preview else { return }
+        guard preview != nil else { return }
         if let location = session.reliableRecordingFix(at: .now),
-           HikingReferencePath(lines: preview.lines).isAmbiguous(at: location) {
+           HikingReferencePath(lines: previewLines).isAmbiguous(at: location) {
             choosingDirection = true
         } else {
-            checkDeparture(reversed: false)
+            checkDeparture(reversed: reversed)
         }
     }
 
@@ -445,8 +565,8 @@ struct RecordingRoutePicker: View {
     }
 
     private func checkDeparture(reversed: Bool) {
-        guard let preview else { return }
-        let lines = HikingReferencePath.oriented(preview.lines, reversed: reversed)
+        guard preview != nil else { return }
+        let lines = HikingReferencePath.oriented(previewLines, reversed: reversed)
         if let fix = session.reliableRecordingFix(at: .now),
            let start = lines.first(where: { $0.count > 1 })?.first {
             let near = HikingReferenceDeviation(segments: lines).distance(to: fix.coordinate)

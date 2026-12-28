@@ -162,6 +162,8 @@ struct HikingMapSurface: View {
     var referenceID: String? = nil
     var waypoints: [HikingWaypoint] = []
     var deviationStatus: HikingReferenceDeviation.Status?
+    var offRoutePoint: CLLocationCoordinate2D? = nil
+    var routePanelOpen = false
     var editingComment = false
     var deferMapUpdates = false
     var onCapture: (() -> Void)?
@@ -254,7 +256,7 @@ struct HikingMapSurface: View {
                      highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
                      heading: heading,
                      focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, inspector: inspector, onLive: onLive, overviewID: overviewID,
-                     nextMarker: nextMarker, previewID: previewID)
+                     nextMarker: nextMarker, previewID: previewID, offRoutePoint: offRoutePoint)
             .id(showOffline ? offlineTiles?.version : nil)
             .ignoresSafeArea()
         ZStack {
@@ -300,13 +302,13 @@ struct HikingMapSurface: View {
                             tool("chevron.down", "收起记录页面", action: onClose)
                                 .accessibilityIdentifier("recording.close")
                             #if DEBUG
-                            if isActive && !isPaused && previewID == nil && !editingComment {
+                            if isActive && !isPaused && !editingComment {
                                 DebugMapImportButton(picking: debugPicker)
                             }
                             #endif
                             Spacer(minLength: 0)
                             if isActive {
-                                if let channelSession, previewID == nil {
+                                if let channelSession {
                                     RecordingChannelButtons(live: channelSession)
                                 }
                                 Menu {
@@ -345,9 +347,9 @@ struct HikingMapSurface: View {
                                 .allowsHitTesting(false)
                         }
                         #endif
-                        if let routeGuidance {
+                        if !routePanelOpen, let routeGuidance {
                             routeGuidance.padding(.horizontal, 14)
-                        } else if isActive, !isPaused, previewID == nil, let deviationStatus {
+                        } else if !routePanelOpen, isActive, !isPaused, previewID == nil, let deviationStatus {
                             TimelineView(.periodic(from: .now, by: 3)) { timeline in
                                 let fresh = location.map { timeline.date.timeIntervalSince($0.timestamp) <= 12 } ?? false
                                 deviationBanner(fresh ? deviationStatus : .waiting)
@@ -379,7 +381,7 @@ struct HikingMapSurface: View {
                         .padding(.bottom, controlsInset)
                 }
 
-                if available > max(180, toolbarHeight + 64) && !editingComment {
+                if !routePanelOpen && available > max(180, toolbarHeight + 64) && !editingComment {
                     HStack(alignment: .bottom) {
                         if !isActive {
                             navigationButton
@@ -714,6 +716,7 @@ private struct TrailMapView: UIViewRepresentable {
     let overviewID: Int
     let nextMarker: HikingReferenceMarker?
     let previewID: UUID?
+    let offRoutePoint: CLLocationCoordinate2D?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -972,6 +975,9 @@ private struct TrailMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             tracking?.finishHeadingTransition(on: mapView)
+            for case let pin as RouteDirectionPin in guidePins {
+                mapView.view(for: pin)?.transform = pin.rotation(on: mapView)
+            }
             reportDiscoveryCenter(mapView)
             updateWaypointLayout(on: mapView)
         }
@@ -1129,6 +1135,36 @@ private struct TrailMapView: UIViewRepresentable {
                 if let old = lines.removeValue(forKey: key) { map.removeOverlays(old) }
             }
         }
+        private static let arrowImage: UIImage = {
+            let size = CGSize(width: 13, height: 13)
+            return UIGraphicsImageRenderer(size: size).image { _ in
+                UIColor.routeForest.setFill()
+                UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+                UIColor.white.setStroke()
+                let arrow = UIBezierPath()
+                arrow.move(to: CGPoint(x: 5, y: 3))
+                arrow.addLine(to: CGPoint(x: 8.5, y: 6.5))
+                arrow.addLine(to: CGPoint(x: 5, y: 10))
+                arrow.lineWidth = 2.2
+                arrow.lineCapStyle = .round
+                arrow.lineJoinStyle = .round
+                arrow.stroke()
+            }
+        }()
+
+        private var deviationLine: MKPolyline?
+        private var deviationFix: Date?
+        private func updateDeviation(_ target: CLLocationCoordinate2D?, on map: MKMapView) {
+            guard target == nil || deviationFix != fix?.timestamp || deviationLine == nil else { return }
+            if let deviationLine { map.removeOverlay(deviationLine) }
+            deviationLine = nil
+            guard let target, let fix else { return }
+            deviationFix = fix.timestamp
+            let line = MKPolyline(coordinates: [display(fix.coordinate), display(target)], count: 2)
+            deviationLine = line
+            map.addOverlay(line, level: .aboveRoads)
+        }
+
         func updateGuide(_ input: TrailMapView, on map: MKMapView) {
             let preview = input.previewID != nil
             let key = input.previewID?.uuidString ?? input.referenceID
@@ -1143,6 +1179,7 @@ private struct TrailMapView: UIViewRepresentable {
             }
             defer { wasPreviewing = preview }
             drawReference(input.reference, id: key, on: map)
+            updateDeviation(input.offRoutePoint, on: map)
             if requested || (changed && (preview || !input.isRecordingActivity)) {
                 guard var bounds = extent else { return }
                 if requested, let fix, CLLocationCoordinate2DIsValid(fix.coordinate) {
@@ -1201,7 +1238,25 @@ private struct TrailMapView: UIViewRepresentable {
                     extent = extent.union(MKMapRect(x: p.x, y: p.y, width: 1, height: 1))
                 }
             }
-            // The user's completed green track remains visible above the guide.
+            let paths = projectedGuide.lines.filter { $0.count > 1 }
+            if let start = paths.first?.first, let end = paths.last?.last {
+                func addPin(_ point: CLLocationCoordinate2D, _ name: String) {
+                    let pin = MKPointAnnotation()
+                    pin.coordinate = point
+                    pin.title = name
+                    guidePins.append(pin)
+                }
+                if HikingReferencePath.shapeLabel(paths) == "环线" {
+                    addPin(start, "起终点")
+                } else {
+                    addPin(start, "起点")
+                    addPin(end, "终点")
+                }
+                if let path = paths.max(by: { $0.count < $1.count }) {
+                    guidePins += RouteDirectionPin.arrows(along: path)
+                }
+            }
+            // Keep recorded tracks above the reference.
             if let firstTrack = map.overlays.first(where: { $0 is MKPolyline }) {
                 for line in casings + guides { map.insertOverlay(line, below: firstTrack) }
             } else {
@@ -1348,11 +1403,23 @@ private struct TrailMapView: UIViewRepresentable {
                 view.accessibilityLabel = markerPin.title
                 return view
             }
+            if let pin = annotation as? RouteDirectionPin {
+                let view = map.dequeueReusableAnnotationView(withIdentifier: "route-direction")
+                    ?? MKAnnotationView(annotation: pin, reuseIdentifier: "route-direction")
+                view.annotation = pin
+                view.image = Self.arrowImage
+                view.transform = pin.rotation(on: map)
+                view.displayPriority = .defaultLow
+                view.isEnabled = false
+                return view
+            }
             if guidePins.contains(where: { $0 === annotation }) {
                 let marker = (map.dequeueReusableAnnotationView(withIdentifier: "guide-point") as? MKMarkerAnnotationView)
                     ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "guide-point")
                 marker.annotation = annotation
-                marker.markerTintColor = .systemOrange
+                marker.markerTintColor = .routeForest
+                marker.glyphImage = UIImage(systemName: annotation.title == "起点" ? "play.fill" : "flag.checkered")
+                marker.titleVisibility = .hidden
                 return marker
             }
             if let searchPin, searchPin === annotation {
@@ -1378,8 +1445,14 @@ private struct TrailMapView: UIViewRepresentable {
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)
             let isGuide = guides.contains { $0 === line }
-            renderer.strokeColor = isGuide ? UIColor.systemOrange : UIColor(red: 0.08, green: 0.47, blue: 0.23, alpha: 1)
-            renderer.lineWidth = isGuide ? 4 : 5
+            if line === deviationLine {
+                renderer.strokeColor = .systemOrange
+                renderer.lineWidth = 3
+                renderer.lineDashPattern = [5, 5]
+                return renderer
+            }
+            renderer.strokeColor = isGuide ? .routeForest : .systemOrange
+            renderer.lineWidth = isGuide ? 6 : 4
             renderer.lineCap = .round
             renderer.lineJoin = .round
             let casing = casings.contains(where: { $0 === line })
@@ -1387,7 +1460,7 @@ private struct TrailMapView: UIViewRepresentable {
                 renderer.strokeColor = .white
                 renderer.lineWidth = 8
             }
-            if isGuide || casing { renderer.lineDashPattern = [12, 11] }
+
             return renderer
         }
 
@@ -1473,3 +1546,41 @@ private struct DebugMapImportButton: View {
     }
 }
 #endif
+
+private extension UIColor {
+    static let routeForest = UIColor(red: 0.01, green: 0.39, blue: 0.23, alpha: 1)
+}
+
+nonisolated private final class RouteDirectionPin: MKPointAnnotation {
+    var angle: Double = 0
+
+    @MainActor func rotation(on map: MKMapView) -> CGAffineTransform {
+        CGAffineTransform(rotationAngle: angle - map.camera.heading * .pi / 180)
+    }
+
+    static func arrows(along path: [CLLocationCoordinate2D]) -> [RouteDirectionPin] {
+        let points = path.map { MKMapPoint($0) }
+        let edges = zip(points, points.dropFirst())
+        let total = edges.reduce(0.0) { $0 + $1.0.distance(to: $1.1) }
+        guard total > 0, total.isFinite else { return [] }
+        let step = total / 7
+        var next = step
+        var offset = 0.0
+        var pins = [RouteDirectionPin]()
+        for (a, b) in edges {
+            let meters = a.distance(to: b)
+            defer { offset += meters }
+            guard abs(b.x - a.x) < MKMapSize.world.width / 2 else { return [] }
+            guard meters > 0 else { continue }
+            while next <= offset + meters && next < total - step / 2 {
+                let t = (next - offset) / meters
+                let pin = RouteDirectionPin()
+                pin.coordinate = MKMapPoint(x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y)).coordinate
+                pin.angle = atan2(b.y - a.y, b.x - a.x)
+                pins.append(pin)
+                next += step
+            }
+        }
+        return pins
+    }
+}

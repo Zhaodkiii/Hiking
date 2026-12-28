@@ -71,3 +71,6 @@ CORS_ALLOWED_ORIGINS = [
 ACCOUNT_IDENTITY_SCOPE_ALIASES = {}
 WEB_AUTH_SERVICE_ID = os.getenv("WEB_AUTH_SERVICE_ID", "")
 HIKING_COMPOSE_MANAGED = True
+
+# Only allow imported catalog references to read existing development objects.
+HIKING_READ_SHARED_CATALOG = os.getenv("HIKING_READ_SHARED_CATALOG") == "1"

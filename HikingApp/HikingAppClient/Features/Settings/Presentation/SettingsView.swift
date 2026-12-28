@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.hikingActivityCloudSync) private var cloudSync
     let session: UserSession?
     let api: DestinationAPI
     let pendingCount: Int
@@ -51,7 +52,21 @@ struct SettingsView: View {
                     }
                 }
             }
-
+            Section("徒步记录") {
+                if let cloudSync {
+                    NavigationLink {
+                        HikingCloudSyncSettings(cloud: cloudSync)
+                    } label: {
+                        Label("徒步云同步", systemImage: "icloud")
+                    }
+                    .accessibilityIdentifier("hiking.sync.settings")
+                }
+                NavigationLink {
+                    HikingLocationPrivacyView()
+                } label: {
+                    Label("定位与隐私", systemImage: "hand.raised")
+                }
+            }
         }
         .navigationTitle(L10n.text("settings.title", fallback: "设置"))
     }
