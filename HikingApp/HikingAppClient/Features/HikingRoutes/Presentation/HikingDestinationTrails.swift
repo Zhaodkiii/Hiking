@@ -59,52 +59,82 @@ struct HikingDestinationRoutesSection: View {
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     let showAll: (HikingDiscoveryRouteFilters) -> Void
-    let showNearby: () -> Void
+    var sample = false
+    @State private var position: Int? = 0
+
+    private func metrics(_ route:HikingPublishedRoute) -> String {
+        let km = String(format:"%.1f km",route.distanceM/1000)
+        let duration = route.estimatedDurationS.map { seconds in
+            let minutes = max(1,Int((Double(seconds)/60).rounded()))
+            if minutes < 60 { return "约 \(minutes) 分钟" }
+            if minutes % 30 == 0 {
+                let hours = minutes % 60 == 0 ? String(minutes/60) : "\(minutes/60).5"
+                return "约 \(hours) 小时"
+            }
+            return "约 \(minutes/60) 小时 \(minutes%60) 分钟"
+        }
+        return km + " · " + (duration ?? route.difficultyTitle)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("公开线路").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text("徒步线路").font(.title.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { showAll(.init()) } label: {
                     HStack(spacing: 4) {
-                        Text("查看全部")
+                        Text("全部 \(max(routes.count,destination.publishedRouteCount)) 条")
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                     }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                 }
             }
-            ForEach(Array(routes.prefix(3).enumerated()), id: \.element.versionId) { index, route in
-                if index > 0 { Divider().padding(.bottom, 21) }
-                NavigationLink {
-                    HikingPublishedRouteView(api: api, initial: route, selectRoute: selectRoute)
-                } label: {
-                    DestinationPopularTrail(api: api, destination: destination, route: route, index: index)
-                        .padding(.bottom, 17)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("hikingDiscovery.route.\(route.id)")
-            }
-            if destination.center != nil {
-                Divider()
-                Button(action: showNearby) {
-                    HStack {
-                        Text("查看附近起点").foregroundStyle(HikingDiscoveryStyle.forest).layoutPriority(1)
-                        Spacer()
-                        Text("距\(destination.name)中心 20 公里内").font(.footnote).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            let pages = (routes.count+2)/3
+            ScrollView(.horizontal) {
+                LazyHStack(alignment:.top,spacing:16) {
+                    ForEach(0..<pages,id:\.self) { page in
+                        VStack(spacing:16) {
+                            ForEach(Array(routes.dropFirst(page*3).prefix(3)),id:\.versionId) { route in
+                                HStack(spacing:10) {
+                                    NavigationLink {
+                                        HikingPublishedRouteView(api:api,initial:route,selectRoute:selectRoute)
+                                    } label: {
+                                        HStack(spacing:13) {
+                                            HikingTrailThumbnail(geometry:route.geometry,color:.outingGreen,size:CGSize(width:86,height:56),
+                                                                background:Color.green.opacity(0.13))
+                                            VStack(alignment:.leading,spacing:5) {
+                                                Text(route.title).font(.title3.bold()).lineLimit(2)
+                                                Text(metrics(route)).font(.callout).foregroundStyle(.primary.opacity(0.78))
+                                                if route.demo == true && !sample {
+                                                    Text("示意线路 · 不可用于实地参考").font(.caption2).foregroundStyle(.secondary)
+                                                } else if route.coverage != "complete" && !sample {
+                                                    Text("部分线路").font(.caption2).foregroundStyle(.secondary)
+                                                }
+                                            }.frame(maxWidth:.infinity,alignment:.leading)
+                                        }.contentShape(Rectangle())
+                                    }.buttonStyle(.plain).accessibilityIdentifier("hikingDiscovery.route.\(route.id)")
+                                    HikingRouteFavoriteButton(api:api,routeID:route.id)
+                                }
+                            }
+                        }.containerRelativeFrame(.horizontal) { length,_ in max(1,length - (pages > 1 ? 29 : 0)) }
+                            .id(page)
                     }
-                    .font(.subheadline)
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                }.scrollTargetLayout()
+            }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).scrollPosition(id:$position)
+                .padding(.top,12).padding(.bottom,10)
+                .accessibilityIdentifier("place.trails")
+            if pages > 1 {
+                HStack(spacing:7) {
+                    ForEach(0..<pages,id:\.self) { page in
+                        Circle().fill(page == (position ?? 0) ? Color.outingGreen : .gray.opacity(0.4)).frame(width:7,height:7)
+                    }
+                }.frame(maxWidth:.infinity).padding(.bottom,14)
             }
         }
         .tint(HikingDiscoveryStyle.forest)
         .padding(.horizontal, 18)
-        .padding(.top, 15)
+        .padding(.top, 0)
         .padding(.bottom, 6)
     }
 }
@@ -166,97 +196,5 @@ struct HikingDestinationTrailRow: View {
             Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
         }
         return [distance, ascent, duration].compactMap { $0 }.joined(separator: "  ·  ")
-    }
-}
-
-private struct DestinationPopularTrail: View {
-    let api: DestinationAPI
-    let destination: HikingDestination
-    let route: HikingPublishedRoute
-    let index: Int
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            if !typeSize.isAccessibilitySize {
-                cover
-                    .frame(width: 117, height: 93)
-                    .clipShape(.rect(cornerRadius: 12))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                Text(route.title)
-                    .font(.headline)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                HStack(spacing: 14) {
-                    Text(distance)
-                    if let meters = route.ascentM {
-                        Label("\(meters.formatted(.number.precision(.fractionLength(0)))) m",
-                              systemImage: "arrow.up")
-                            .accessibilityLabel("累计爬升 \(Int(meters)) 米")
-                    }
-                }
-                .font(.footnote).foregroundStyle(.secondary)
-                if let seconds = route.estimatedDurationS {
-                    Label(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated,
-                                                                      maximumUnitCount: 2)), systemImage: "clock")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 8) {
-                    Text(route.difficultyTitle)
-                        .font(.caption)
-                        .foregroundStyle(HikingDiscoveryStyle.forest)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(scheme == .dark ? HikingDiscoveryStyle.muted :
-                            Color(red: 0.875, green: 0.941, blue: 0.886), in: Capsule())
-                    if route.coverage != "complete" {
-                        Text("部分线路").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if route.demo == true {
-                    Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.top, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                .padding(.top, 38).accessibilityHidden(true)
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private var distance: String {
-        route.distanceM < 1_000
-            ? String(format: "%.0f m", route.distanceM)
-            : String(format: "%.1f km", route.distanceM / 1_000)
-    }
-
-    private var placePhoto: URL? {
-        guard let guide = destination.guide else { return nil }
-        let linked = guide.sights.filter { $0.routeIds.contains(route.id) }.compactMap(\.photoUrl)
-        let photos = guide.photos
-        let candidates = linked + Array(photos.dropFirst(index)) + photos
-        return candidates.compactMap { URL(string: $0) }.first { $0.scheme == "https" }
-    }
-
-    private var cover: some View {
-        ZStack {
-            HikingTrailThumbnail(geometry: route.geometry, color: HikingTrailPalette.color(at: index),
-                                 size: CGSize(width: 117, height: 93))
-            if let placePhoto {
-                DestinationPhotoImage(url: placePhoto) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill().frame(width: 117, height: 93).clipped()
-                    }
-                }
-            }
-            if let photo = route.photos?.first {
-                HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
-                                           width: 117, height: 93, showsLoadingStatus: false)
-            }
-        }
     }
 }

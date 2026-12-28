@@ -140,6 +140,27 @@ def require_formal(user):
         raise APIError("LOGIN_REQUIRED", status_code=403)
 
 
+class PlazaLookInput(serializers.Serializer):
+    character = serializers.ChoiceField(choices=("Carl", "Russell", "Dug", "Kevin"), required=False)
+    hair = serializers.IntegerField(min_value=0, max_value=2)
+    hat = serializers.IntegerField(min_value=0, max_value=2)
+    coat = serializers.IntegerField(min_value=0, max_value=5)
+    gear = serializers.IntegerField(min_value=0, max_value=3)
+    skill = serializers.IntegerField(min_value=0, max_value=5)
+
+
+class MyPlazaLook(PrivateJSONView):
+    def get(self, request):
+        look = HikingProfile.objects.filter(user=request.user).values_list("plaza_look", flat=True).first()
+        return success_response({"look": look or None})
+
+    def put(self, request):
+        require_formal(request.user)
+        look = validated(PlazaLookInput, request.data)
+        HikingProfile.objects.update_or_create(user=request.user, defaults={"plaza_look": look})
+        return success_response({"look": look})
+
+
 class MyProfile(PrivateJSONView):
     def get(self, request):
         profile, _ = HikingProfile.objects.get_or_create(user=request.user)

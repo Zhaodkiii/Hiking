@@ -27,6 +27,21 @@ class ProfileTests(TestCase):
         self.assertEqual(data.status_code, 200, data.content)
         return self.base + "profiles/" + data.json()["data"]["profile"]["public_id"] + "/"
 
+    def test_plaza_equipment(self):
+        url = self.base + "me/plaza-look/"
+        look = dict(hair=1, hat=2, coat=5, gear=3, skill=1)
+        self.assertEqual(self.client.put(url, look, format="json").status_code, 200)
+        self.assertEqual(self.client.get(url).json()["data"]["look"], look)
+        for name in ("Carl", "Russell", "Dug", "Kevin"):
+            selected = dict(look, character=name)
+            self.assertEqual(self.client.put(url, selected, format="json").status_code, 200)
+            self.assertEqual(self.client.get(url).json()["data"]["look"], selected)
+        self.assertEqual(self.client.put(url, dict(look, character="unknown"), format="json").status_code, 400)
+        self.assertEqual(self.client.put(url, look, format="json").status_code, 200)
+        self.assertEqual(self.client.get(url).json()["data"]["look"], look)
+        self.assertEqual(self.client.put(url, dict(look, gear=999), format="json").status_code, 400)
+        self.assertNotEqual(APIClient().get(url).status_code, 200)
+
     def test_visibility(self):
         self.assertTrue(self.client.get(self.mine).json()["data"]["profile"]["is_public"])
         self.assertIsNotNone(self.client.get(self.publisher).json()["data"]["profile"])

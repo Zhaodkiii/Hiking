@@ -7,58 +7,39 @@ struct HikingRoutePublicContent: View {
 
     var body: some View {
         let points = Self.ordered(route.waypoints ?? [])
-        let album = route.publicAlbum
-        if !album.isEmpty {
-            NavigationLink {
-                HikingRoutePhotoStrip(api: api, route: route, photos: album, title: route.title, showsGrid: true)
-                    .wrapInAlbum()
-            } label: {
-                HStack {
-                    Text("沿途风景").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Text("\(album.count) 张").font(.subheadline)
-                    Image(systemName: "chevron.right").font(.caption)
-                }.frame(minHeight: 44)
-            }
-            HikingRoutePhotoStrip(api: api, route: route, photos: album, title: route.title)
+        let album = TrailPhotoStop.album(route)
+        if !album.isEmpty && !route.blockedForImageRead(api) {
+            TrailPhotoSection(api: api, route: route, album: album)
         }
         if !points.isEmpty {
-            HStack {
-                Text("沿途亮点").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if points.count > 4 {
-                    Button(expanded ? "收起" : "查看全部 (\(points.count))") { expanded.toggle() }
-                        .font(.subheadline).frame(minHeight: 44)
-                }
-            }
-            let shown = expanded || points.count <= 4 ? points : Array(points.prefix(3) + points.suffix(1))
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(shown) { point in
-                    HStack(alignment: .top, spacing: 14) {
-                        Circle().strokeBorder(HikingDiscoveryStyle.forest, lineWidth: 3)
-                            .frame(width: 12, height: 12).padding(.top, 5)
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                if let meters = point.distanceFromStartM, point.mileage != nil {
-                                    Text(String(format: "%.1f km", meters / 1000))
-                                        .font(.subheadline.monospacedDigit()).foregroundStyle(HikingDiscoveryStyle.forest)
+            DisclosureGroup("沿途标记（\(points.count)）", isExpanded: $expanded) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(points) { point in
+                        HStack(alignment: .top, spacing: 14) {
+                            Circle().strokeBorder(HikingDiscoveryStyle.forest, lineWidth: 3)
+                                .frame(width: 12, height: 12).padding(.top, 5)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    if let meters = point.distanceFromStartM, point.mileage != nil {
+                                        Text(String(format: "%.1f km", meters / 1000))
+                                            .font(.subheadline.monospacedDigit()).foregroundStyle(HikingDiscoveryStyle.forest)
+                                    }
+                                    Text(point.name).font(.headline)
+                                }.accessibilityElement(children: .combine)
+                                if let note = point.description, !note.isEmpty {
+                                    Text(note).font(.subheadline).foregroundStyle(.secondary)
                                 }
-                                Text(point.name).font(.headline)
-                            }.accessibilityElement(children: .combine)
-                            if let note = point.description, !note.isEmpty {
-                                Text(note).font(.subheadline).foregroundStyle(.secondary)
+                            }.padding(.bottom, 18)
+                        }
+                        .background(alignment: .topLeading) {
+                            if point.id != points.last?.id {
+                                Rectangle().fill(HikingDiscoveryStyle.forest.opacity(0.28))
+                                    .frame(width: 1).padding(.leading, 5.5).padding(.top, 17).padding(.bottom, -5)
                             }
-                            HikingRoutePhotoStrip(api: api, route: route, photos: point.photos, title: point.name, panoramic: true)
-                        }.padding(.bottom, 18)
-                    }
-                    .background(alignment: .topLeading) {
-                        if point.id != shown.last?.id {
-                            Rectangle().fill(HikingDiscoveryStyle.forest.opacity(0.28))
-                                .frame(width: 1).padding(.leading, 5.5).padding(.top, 17).padding(.bottom, -5)
                         }
                     }
                 }
-            }
+            }.font(.headline)
         }
     }
 
@@ -99,51 +80,8 @@ struct HikingRoutePhotoStrip: View {
                     .scrollTargetBehavior(.viewAligned)
                 }
             }
-            .imagePreviewPresentation(item: $selection, sourceID: \.id, in: photoTransition) { selected in
-                let start = photos.firstIndex { $0.id == selected.id } ?? 0
-                UnifiedFilePreview(count: photos.count, startIndex: start, thumbnail: { index in
-                    guard !route.blockedForImageRead(api) else { return nil }
-                    let id = photos[index].thumbnailFileId
-                    if let url = package?.file(id), let local = await HikingWaypointThumbnail.mapImage(at: url) {
-                        return local
-                    }
-                    let resource = route.resource(api, id: id)
-                    if let visible = HikingImagePipeline.shared.memoryImage(resource, pixels: 640) { return visible }
-                    return try? await HikingImagePipeline.shared.image(resource, pixels: 144)
-                }, placeholder: { index in
-                    guard !route.blockedForImageRead(api) else { return nil }
-                    let id = photos[index].thumbnailFileId
-                    if let url = package?.file(id), let image = await HikingImageDecoder.shared.image(at: url, pixels: 640) {
-                        return image
-                    }
-                    return await HikingImagePipeline.shared.localImage(route.resource(api, id: id), pixels: 640)
-                }) { index, files in
-                    let photo = photos[index]
-                    guard !route.blockedForImageRead(api) else { throw CancellationError() }
-                    do {
-                        let data = try await HikingImagePipeline.shared.bytes(route.resource(api, id: photo.fileId, large: true, deferMiss: index != start))
-                        try Task.checkCancellation()
-                        guard !route.blockedForImageRead(api) else { throw CancellationError() }
-                        if photos.indices.contains(index + 1), package == nil {
-                            let next = photos[index + 1].thumbnailFileId
-                            HikingImagePipeline.shared.prefetchThumbnail(route.resource(api, id: next, prefetch: true))
-                        }
-                        return try await files.image(data: data, title: title)
-                    } catch let failure as URLError where [.notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost].contains(failure.code) {
-                        try Task.checkCancellation()
-                        guard !route.blockedForImageRead(api) else { throw CancellationError() }
-                        if let package {
-                            return try await files.image(at: package.file(photo.thumbnailFileId), title: title, isThumbnail: true)
-                        }
-                        let thumbnail = try await HikingImagePipeline.shared.cachedBytes(route.resource(api, id: photo.thumbnailFileId))
-                        return try await files.image(data: thumbnail, title: title, isThumbnail: true)
-                    }
-                }
-                .onDisappear { HikingImagePipeline.shared.stopPrefetch() }
-                .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { event in
-                    if let id = event.object as? UUID, id == UUID(uuidString: route.id) || id == UUID(uuidString: route.versionId) { selection = nil }
-                }
-            }
+            .modifier(RoutePhotoPreview(api: api, route: route, photos: photos, title: title,
+                                        package: package, photoTransition: photoTransition, selection: $selection))
         }
     }
 
@@ -180,7 +118,7 @@ struct HikingRoutePhotoStrip: View {
     }
 }
 
-private extension HikingPublishedRoute {
+extension HikingPublishedRoute {
     func blockedForImageRead(_ api: DestinationAPI) -> Bool {
         guard let routeID = UUID(uuidString: id) else { return true }
         guard let version = UUID(uuidString: versionId) else { return true }
@@ -188,7 +126,7 @@ private extension HikingPublishedRoute {
             || HikingRouteAccess.isBlocked(versionID: version, server: api.baseURL)
     }
 
-    func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
+    fileprivate func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
                   prefetch: Bool = false, deferMiss: Bool = false) -> HikingImagePipeline.Resource {
         let key = publicImageKey(server: api.baseURL, file: fileID, large: large)
         let limit = large ? 16_000_000 : 4_000_000
@@ -312,5 +250,65 @@ struct HikingRoutePublicThumbnail: View {
 extension HikingRoutePhotoStrip {
     func wrapInAlbum() -> some View {
         ScrollView { self }.navigationTitle("沿途风景").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct RoutePhotoPreview: ViewModifier {
+    typealias Photo = HikingRoutePhotoStrip.Photo
+    let api: DestinationAPI
+    let route: HikingPublishedRoute
+    let photos: [Photo]
+    let title: String
+    var package: HikingDownloadedRoute?
+    let photoTransition: Namespace.ID
+    @Binding var selection: Photo?
+
+    func body(content: Content) -> some View {
+        content
+            .imagePreviewPresentation(item: $selection, sourceID: \.id, in: photoTransition) { selected in
+                let start = photos.firstIndex { $0.id == selected.id } ?? 0
+                UnifiedFilePreview(count: photos.count, startIndex: start, thumbnail: { index in
+                    guard !route.blockedForImageRead(api) else { return nil }
+                    let id = photos[index].thumbnailFileId
+                    if let url = package?.file(id), let local = await HikingWaypointThumbnail.mapImage(at: url) {
+                        return local
+                    }
+                    let resource = route.resource(api, id: id)
+                    if let visible = HikingImagePipeline.shared.memoryImage(resource, pixels: 640) { return visible }
+                    return try? await HikingImagePipeline.shared.image(resource, pixels: 144)
+                }, placeholder: { index in
+                    guard !route.blockedForImageRead(api) else { return nil }
+                    let id = photos[index].thumbnailFileId
+                    if let url = package?.file(id), let image = await HikingImageDecoder.shared.image(at: url, pixels: 640) {
+                        return image
+                    }
+                    return await HikingImagePipeline.shared.localImage(route.resource(api, id: id), pixels: 640)
+                }) { index, files in
+                    let photo = photos[index]
+                    guard !route.blockedForImageRead(api) else { throw CancellationError() }
+                    do {
+                        let data = try await HikingImagePipeline.shared.bytes(route.resource(api, id: photo.fileId, large: true, deferMiss: index != start))
+                        try Task.checkCancellation()
+                        guard !route.blockedForImageRead(api) else { throw CancellationError() }
+                        if photos.indices.contains(index + 1), package == nil {
+                            let next = photos[index + 1].thumbnailFileId
+                            HikingImagePipeline.shared.prefetchThumbnail(route.resource(api, id: next, prefetch: true))
+                        }
+                        return try await files.image(data: data, title: title)
+                    } catch let failure as URLError where [.notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost].contains(failure.code) {
+                        try Task.checkCancellation()
+                        guard !route.blockedForImageRead(api) else { throw CancellationError() }
+                        if let package {
+                            return try await files.image(at: package.file(photo.thumbnailFileId), title: title, isThumbnail: true)
+                        }
+                        let thumbnail = try await HikingImagePipeline.shared.cachedBytes(route.resource(api, id: photo.thumbnailFileId))
+                        return try await files.image(data: thumbnail, title: title, isThumbnail: true)
+                    }
+                }
+                .onDisappear { HikingImagePipeline.shared.stopPrefetch() }
+                .onReceive(NotificationCenter.default.publisher(for: .hikingRouteAccessRevoked)) { event in
+                    if let id = event.object as? UUID, id == UUID(uuidString: route.id) || id == UUID(uuidString: route.versionId) { selection = nil }
+                }
+            }
     }
 }

@@ -8,7 +8,9 @@ struct HikingAppApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("-chat-photo-ui-test") {
+                if ProcessInfo.processInfo.arguments.contains("-plaza-test") {
+                    PlazaDemo()
+                } else if ProcessInfo.processInfo.arguments.contains("-chat-photo-ui-test") {
                     ChatPhotoTestScreen()
                 } else if NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
                     // Unit tests mount isolated views and stores. Avoid launching background sync.

@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>飞屋环游记 · 3D 角色图鉴</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ed;color:#193f34;font-family:system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header,footer{position:absolute;left:0;width:100%;padding:clamp(18px,4vw,60px);pointer-events:none;z-index:1}
+header{display:flex;justify-content:space-between;align-items:start}small{color:#476158;letter-spacing:.15em;font-size:11px;font-weight:650}
+h1{margin:5px 0;font-size:clamp(28px,4vw,52px);letter-spacing:-.03em}
+p{margin:2px 0;font-size:15px;color:#475f55}
+section{height:100%;position:relative;background:radial-gradient(ellipse at 48% 43%,#fffef3,#dee9dd 76%,#cddccd)}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+button{font:600 15px system-ui;color:inherit;line-height:1;border:0;border-radius:28px;background:#ffffffcf;cursor:pointer;padding:14px 19px;pointer-events:auto;white-space:nowrap}
+button:hover{background:#fff}button[aria-pressed=true]{color:white;background:#173f32}footer{bottom:0;text-align:center;background:linear-gradient(transparent,#e8ede2aa)}
+nav{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:18px auto 0}
+#tools{display:flex;gap:8px}
+@media(max-width:640px){header{padding-top:35px}#tools{flex-direction:column}button{padding:13px 15px;font-size:14px}footer{padding-bottom:30px}nav{max-width:352px;gap:6px}p{font-size:14px}}
+dialog{padding:12px;border:0;border-radius:22px;background:#eff1ec;max-width:95vw}dialog::backdrop{background:#172727ab}dialog img{display:block;margin:auto;max-height:70dvh;max-width:85vw;border-radius:12px}dialog div{display:flex;justify-content:center;align-items:center;gap:10px;margin-top:12px}dialog button{font-size:14px;padding:13px}
+@media(max-width:640px){#tools{display:grid;grid-template-columns:auto auto;gap:6px}#tools button{font-size:13px;min-width:52px;padding:13px}#compare{grid-column:1/3}nav{max-width:none}nav button{padding:14px 12px}header{padding-top:20px}footer{padding-bottom:18px}small{font-size:10px}}
+#expressions{display:flex;gap:6px;justify-content:center;align-items:center;pointer-events:auto}#expressions button{font-size:14px;padding:12px 15px}#expressions button[aria-pressed=true]{background:#b95129;color:white}#expressions[hidden]{display:none}footer{padding-block:12px 19px}nav{margin-top:10px}footer p{font-size:13px;margin-top:9px}header{padding-top:23px}#closeup{background:#f8ecd0}#closeup[aria-pressed=true]{background:#193f33}
+@media(max-width:640px){#expressions button{padding:12px 10px}#tools{display:flex;max-width:125px;flex-wrap:wrap;justify-content:end}#tools button{padding:11px 8px}#expressions{gap:4px}nav{gap:4px}nav button{padding:12px 10px}}
+footer{background:linear-gradient(transparent,rgba(233,240,229,.95) 48%)}footer p{color:#19362f}header{background:linear-gradient(#ecf2e4a0,transparent)}#expressions button{box-shadow:0 1px 9px #314d3119;background:#fffffff5}#expressions button[aria-pressed=true]{background:#995036}#tools button{font-size:14px;line-height:1.2}
+@media(max-width:640px){#tools{max-width:140px;display:grid;grid-template-columns:auto auto}#compare{grid-column:auto}#tools button{font-size:13px}footer p{font-size:12px}}
+</style>
+<header><div><small>UP　/　角色图鉴</small><h1>飞屋环游记</h1><p id="bio">正在载入模型…</p></div><div id="tools"><button id="closeup" aria-pressed="false">特写</button><button id="compare">原图</button><button id="spin" aria-pressed="false">旋转</button><button id="reset">复位</button></div></header>
+<section><canvas></canvas></section>
+<footer><div id="expressions" hidden><button aria-pressed="true">自然</button><button>微笑</button><button>好奇</button><button>眨眼</button><button id="motion" aria-pressed="false">动作</button></div><p>左右拖动旋转 · 双指或滚轮缩放</p><nav></nav></footer>
+<dialog><img id="frame" alt="用户上传的原始参考剧照"><div><button id="prev">上一张</button><span id="count"></span><button id="next">下一张</button><button id="close">关闭</button></div></dialog><script id="raw" type="application/octet-stream">__DATA__</script><script type="module">__JS__</script></html>

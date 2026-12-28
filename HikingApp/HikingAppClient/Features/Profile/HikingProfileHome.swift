@@ -54,6 +54,16 @@ struct HikingProfileHome: View {
                 if data?.visible == false && data?.profile.isPublic == true {
                     Text("管理员已暂时隐藏你的主页。").font(.footnote).foregroundStyle(.secondary)
                 }
+                NavigationLink {
+                    TrailWardrobe(api: api, sync: formal)
+                } label: {
+                    HStack { Label("徒步形象", systemImage: "figure.hiking").font(.headline)
+                    Spacer()
+                    Text("外观与装备").font(.footnote).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.footnote) }
+                }
+                .padding(.horizontal, 22).frame(minHeight: 48)
+                .accessibilityIdentifier("profile.plaza")
                 if formal { syncStatus }
                 if cloudReady && failed {
                     Button("资料加载失败，轻点重试") { Task { await load() } }

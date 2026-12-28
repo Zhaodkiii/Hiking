@@ -52,6 +52,7 @@ struct OutingDay: Decodable {
 nonisolated struct OutingPerson: Codable, Identifiable, Hashable, Sendable {
     let id, day, name, destinationId, destination, note: String
     let routeId, route, departure, avatarUrl: String?
+    var look: TrailLook? = nil
     let mine, invites, visible: Bool
     let revision: Int
     @MainActor var place: OutingPlace { .init(id: destinationId, name: destination) }
@@ -65,6 +66,7 @@ struct OutingData: Decodable {
         let id, title: String
         let departure, routeTitle: String?
         var visibility: String? = nil
+        var day, area, routeId: String?
         let size, capacity: Int
         let member, pending: Bool
     }
@@ -101,9 +103,9 @@ struct OutingResult: Decodable {
 }
 
 extension DestinationAPI {
-    func outingCalendar(_ place: OutingPlace, _ date: Date, days: Int = 1) async throws -> OutingData {
+    func outingCalendar(_ place: OutingPlace, _ date: Date, days: Int = 1, plaza: Bool = false) async throws -> OutingData {
         try await send("outings/calendar/", method: "GET",
-                       query: ["destination_id": place.id, "day": OutingClock.wire.string(from: date), "days": String(days)],
+                       query: ["destination_id": place.id, "day": OutingClock.wire.string(from: date), "days": String(days), "plaza": plaza ? "true" : nil],
                        body: nil as String?, authenticated: accountID != nil)
     }
 

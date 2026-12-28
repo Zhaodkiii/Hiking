@@ -4,6 +4,7 @@ struct OutingRoster: View {
     let api: DestinationAPI
     let place: OutingPlace
     let day: Date
+    var initialRoute: HikingPublishedRoute?
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.dismiss) private var dismiss
@@ -39,7 +40,7 @@ struct OutingRoster: View {
         }
         .sheet(isPresented: $creating, onDismiss: refreshTeams) {
             NavigationStack {
-                HikingPlanEditorView(api: api, initialPlace: place, initialDay: day)
+                HikingPlanEditorView(api: api, initialRoute: initialRoute, initialPlace: place, initialDay: day)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { creating = false }
@@ -61,7 +62,14 @@ struct OutingRoster: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(OutingClock.label.string(from: day)).font(.title.bold())
+                    if initialRoute != nil {
+                        DatePicker("出发日期", selection: Binding(get: { day }, set: {
+                            changed(OutingClock.calendar.startOfDay(for: $0))
+                        }), in: OutingClock.today...OutingClock.last, displayedComponents: .date)
+                        .labelsHidden().environment(\.timeZone, OutingClock.calendar.timeZone).disabled(busy)
+                    } else {
+                        Text(OutingClock.label.string(from: day)).font(.title.bold())
+                    }
                     Text(place.name + (data.map { " · \($0.days.first?.count ?? 0) 人预计前往" } ?? ""))
                         .foregroundStyle(.secondary)
                 }
@@ -75,7 +83,11 @@ struct OutingRoster: View {
                     .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle)
                     .frame(minWidth: 44, minHeight: 44)
             }.padding(.horizontal).padding(.top, 20)
+            if let initialRoute { Label(initialRoute.detailTitle, systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.subheadline).padding(.horizontal) }
             if let data {
+                if let initialRoute, let mine, mine.routeId != initialRoute.versionId {
+                    Button("当天已登记其他行程 · 修改登记") { editor = mine }
+                }
                 if let pair = data.days.first?.myPair {
                     NavigationLink {
                         HikingChatConversation(roomID: pair.roomId)
@@ -88,8 +100,9 @@ struct OutingRoster: View {
                         }.padding().background(HikingHomeColor.moss, in: RoundedRectangle(cornerRadius: 16))
                     }
                 }
-                let teamCount = data.teams.count
-                OutingSegments(first: "计划 \(teamCount)", second: "单人 \(data.days.first?.singles ?? 0)",
+                let teamCount = teams(data).count
+                let soloCount = initialRoute == nil ? (data.days.first?.singles ?? 0) : people(data).count
+                OutingSegments(first: "计划 \(teamCount)", second: "单人 \(soloCount)",
                                selection: $singles)
                     .padding(.horizontal).accessibilityIdentifier("outing.roster.tabs")
                 ScrollView {
@@ -117,9 +130,20 @@ struct OutingRoster: View {
         }
     }
 
+    // Registration and membership constraints apply across the entire destination.
+    private func teams(_ data: OutingData) -> [OutingData.Listing] {
+        guard let initialRoute else { return data.teams }
+        return data.teams.filter { $0.routeId == initialRoute.versionId }
+    }
+
+    private func people(_ data: OutingData) -> [OutingPerson] {
+        guard let initialRoute else { return data.people }
+        return data.people.filter { $0.routeId == initialRoute.versionId }
+    }
+
     @ViewBuilder private func teamList(_ data: OutingData) -> some View {
-        ForEach(data.teams) { teamRow($0) }
-        if data.teams.isEmpty {
+        ForEach(teams(data)) { teamRow($0) }
+        if teams(data).isEmpty {
             Text("当天暂无可见计划").foregroundStyle(.secondary)
         }
     }
@@ -147,17 +171,18 @@ struct OutingRoster: View {
     }
 
     @ViewBuilder private func peopleList(_ data: OutingData) -> some View {
-        if let mine {
+        let matching = people(data)
+        if let mine = matching.first(where: \.mine) {
             personRow(mine)
             Divider()
         }
-        let people = data.people.filter { !$0.mine }
+        let people = matching.filter { !$0.mine }
         if !people.isEmpty {
             ForEach(people) { person in
                 personRow(person)
                 Divider()
             }
-        } else if mine == nil {
+        } else if matching.isEmpty {
             Text(api.accountID == nil ? "登录后查看单人名单" : "暂无公开的单人出行").foregroundStyle(.secondary).font(.subheadline)
         }
     }
@@ -168,7 +193,7 @@ struct OutingRoster: View {
         defer { busy = false }
         do {
             try await api.outing("solo", .init(destinationId: place.id, day: OutingClock.wire.string(from: day),
-                                                visible: visible, invites: visible), key: key)
+                                                routeId: initialRoute?.versionId, visible: visible, invites: visible), key: key)
             key = UUID().uuidString
             saved = true
             data = nil
@@ -243,14 +268,14 @@ struct OutingRoster: View {
         let request = UUID()
         loadID = request
         do {
-            let result = try await api.outingCalendar(place, day)
+            let result = try await api.outingCalendar(place, day, plaza: initialRoute != nil)
             try Task.checkCancellation()
             guard request == loadID else { return }
             let pair = result.days.first?.myPair
             let hasTeam = result.teams.contains { $0.member }
             if data == nil || hasTeam != joined || pair?.id != data?.days.first?.myPair?.id {
-                singles = Self.showSingles(teamCount: result.teams.count, hasTeam: hasTeam,
-                                           registered: result.people.contains(where: \.mine))
+                singles = Self.showSingles(teamCount: teams(result).count, hasTeam: hasTeam,
+                                           registered: people(result).contains(where: \.mine))
             }
             data = result
             saved = false

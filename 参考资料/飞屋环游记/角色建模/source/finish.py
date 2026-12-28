@@ -1,0 +1,5 @@
+exec((here/"wild.py").read_text())
+exec((here/"russell.py").read_text())
+exec((here/"details.py").read_text())
+exec((here/"pose.py").read_text())
+exec((here/"studio.py").read_text())

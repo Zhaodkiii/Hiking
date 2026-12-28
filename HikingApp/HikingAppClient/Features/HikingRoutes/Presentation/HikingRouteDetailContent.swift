@@ -12,80 +12,44 @@ extension HikingPublishedRoute {
 struct HikingRouteDetailContent {
     let route: HikingPublishedRoute
     let api: DestinationAPI
-    let isLoading: Bool
-    let weather: HikingRouteWeather
+    private let inset: CGFloat = 18
+    private var lines: [[CLLocationCoordinate2D]] { (route.geometry?.lines ?? []).filter { $0.count >= 2 } }
 
-    private let inset: CGFloat = 20
-    private var lines: [[CLLocationCoordinate2D]] {
-        (route.geometry?.lines ?? []).filter { $0.count >= 2 }
-    }
-
-    @ViewBuilder var cover: some View {
-        if let photo = route.publicAlbum.first {
-            GeometryReader { proxy in
-                HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId,
-                                           width: proxy.size.width, height: proxy.size.height,
-                                           showsLoadingStatus: false)
-            }.frame(height: 318).clipped()
-                .overlay(alignment: .bottomTrailing) {
-                    NavigationLink {
-                        HikingRoutePhotoStrip(api: api, route: route, photos: route.publicAlbum, title: route.title, showsGrid: true)
-                            .wrapInAlbum()
-                    } label: {
-                        Label("\(route.publicAlbum.count)", systemImage: "photo").font(.subheadline.bold())
-                            .foregroundStyle(.white).padding(10).background(.black.opacity(0.42), in: .capsule)
-                    }.padding(.trailing, inset).padding(.bottom, 28)
-                }
-        } else if !lines.isEmpty {
-            HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
-                                 isPartial: route.coverage != "complete", isInteractive: false)
-                .safeAreaInset(edge: .top) { Color.clear.frame(height: 86) }
-                .frame(height: 315)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("线路轨迹地图")
-        } else {
-            Color(uiColor: .secondarySystemBackground)
-                .frame(height: 225)
-                .overlay {
-                    if isLoading {
-                        ProgressView("正在读取轨迹").padding(.top, 96)
-                    } else {
-                        Label("暂无可显示的轨迹", systemImage: "map")
-                            .foregroundStyle(.secondary).padding(.top, 96)
+    func overview(hasHeader: Bool, invite: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(route.detailTitle).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text(route.description?.contains("粗分") == true ? "预估" + route.difficultyTitle : route.difficultyTitle)
+                            .font(.caption.bold()).foregroundStyle(HikingDiscoveryStyle.forest)
+                            .padding(.horizontal, 10).padding(.vertical, 5).background(HikingDiscoveryStyle.muted, in: .capsule)
                     }
+                    let subtitle = [route.destinationName, routeTypeTitle].compactMap { $0 }.joined(separator: " · ")
+                    if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
                 }
-        }
-    }
-
-    var overview: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(route.detailTitle).font(.title.bold()).foregroundStyle(HikingDiscoveryStyle.forest)
-                .accessibilityAddTraits(.isHeader)
-            HStack {
-                Text([route.destinationName, routeTypeTitle].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Text(route.description?.contains("粗分") == true ? "预估" + route.difficultyTitle : route.difficultyTitle)
-                    .font(.caption.bold()).foregroundStyle(HikingDiscoveryStyle.forest)
-                    .padding(.horizontal, 10).padding(.vertical, 4).background(HikingDiscoveryStyle.muted, in: .capsule)
+                Spacer()
+                if hasHeader {
+                    Button(action: invite) { Label("约伴", systemImage: "plus").font(.headline) }
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        .accessibilityIdentifier("hikingRoute.invite")
+                }
             }
-            HikingRouteDetailMetrics(route: route).padding(.vertical, 4)
+            HikingRouteDetailMetrics(route: route)
             if route.description?.contains("未实地核验") == true {
                 Label("线路尚未实地核验", systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
             }
-            if Self.trailhead(for: route) != nil {
-                HikingRouteWeatherCard(weather: weather, compact: true)
-            }
         }
-        .padding(.horizontal, inset).padding(.vertical, 18)
+        .padding(inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .systemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
-        .padding(.top, -18)
+        .padding(.top, hasHeader ? -18 : 0)
     }
 
     var track: some View {
-        HikingRouteDetailTrackSection(route: route, api: api, lines: lines)
-            .padding(.horizontal, inset)
-            .padding(.vertical, 17)
+        HikingRouteDetailTrackSection(route: route, api: api,
+                                      lines: lines)
+            .padding(.horizontal, 14)
     }
 
     var traffic: some View {
@@ -156,9 +120,6 @@ struct HikingRouteDetailContent {
             if let water {
                 HikingRouteDetailRow(title: "补水", detail: "线路点位：\(water)", symbol: "drop") { EmptyView() }
             }
-            if Self.trailhead(for: route) != nil {
-                HikingRouteWeatherCard(weather: weather).padding(.top, 14)
-            }
         }
         .padding(.horizontal, inset)
         .padding(.vertical, 18)
@@ -204,22 +165,21 @@ private struct HikingRouteDetailMetrics: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicType.isAccessibilitySize ? 245 : 135), spacing: 12)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicType.isAccessibilitySize ? 245 : 96), spacing: 12)],
                   alignment: .leading, spacing: 14) {
             distance
-            if route.ascentM != nil { climb }
-            if route.estimatedDurationS != nil { duration }
-            if route.elevationProfile?.contains(where: { !$0.isEmpty }) == true { highest }
+            climb
+            duration
         }
     }
 
     private var distance: some View {
-        metric("总里程", value: route.distanceM.isFinite ? (route.distanceM / 1_000)
+        metric("全程", value: route.distanceM.isFinite ? (route.distanceM / 1_000)
             .formatted(.number.precision(.fractionLength(1))) : nil, unit: "km")
     }
 
     private var climb: some View {
-        metric("累计爬升", value: route.ascentM.map {
+        metric("爬升", value: route.ascentM.map {
             $0.formatted(.number.precision(.fractionLength(0)))
         }, unit: "m")
     }
@@ -232,16 +192,11 @@ private struct HikingRouteDetailMetrics: View {
         return metric("参考用时", value: time)
     }
 
-    private var highest: some View {
-        let altitude = (route.elevationProfile ?? []).joined().lazy.map(\.altitudeM).filter(\.isFinite).max()
-        return metric("最高海拔", value: altitude.map { $0.formatted(.number.precision(.fractionLength(0))) }, unit: "m")
-    }
-
     private func metric(_ title: String, value: String?, unit: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value ?? "—")
-                    .font(.title.weight(.semibold).monospacedDigit()).minimumScaleFactor(0.65)
+                    .font(.title2.weight(.bold).monospacedDigit()).minimumScaleFactor(0.65)
                 if value != nil, let unit {
                     Text(unit).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -265,27 +220,22 @@ private struct HikingRouteDetailTrackSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !route.publicAlbum.isEmpty && !lines.isEmpty {
-                Text("线路轨迹").hikingRouteSectionTitle()
-                HikingRouteDetailMap(route: route, api: api, lines: lines, waypoints: route.waypoints ?? [],
-                                     isPartial: route.coverage != "complete", isInteractive: false)
-                    .frame(height: 276).clipShape(RoundedRectangle(cornerRadius: 18))
-            }
-            HStack {
-                Text("海拔变化").hikingRouteSectionTitle()
-                Spacer(minLength: 10)
-                mapButton
+            if !lines.isEmpty {
+                map(interactive: false)
+                    .id(route.geometryObject == nil)
+                    .allowsHitTesting(false)
+                    .frame(height: 236).clipShape(.rect(cornerRadius: 20))
+                    .overlay(alignment: .bottomTrailing) { mapButton.padding(10) }
+            } else {
+                Label("暂无可显示的轨迹", systemImage: "map").foregroundStyle(.secondary)
             }
             HikingRouteDetailElevation(profile: route.elevationProfile ?? [])
-            Divider().padding(.vertical, 2)
+            HikingRoutePublicContent(route: route, api: api)
             if let description = route.description?.replacingOccurrences(of: "开发样本。", with: "").trimmingCharacters(in: .whitespacesAndNewlines),
                !description.isEmpty {
-                Text(description)
-                    .font(.body)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                DisclosureGroup("线路说明") { Text(description).frame(maxWidth: .infinity, alignment: .leading) }
+                    .padding(.vertical, 6)
             }
-            HikingRoutePublicContent(route: route, api: api)
         }
     }
 
@@ -297,9 +247,9 @@ private struct HikingRouteDetailTrackSection: View {
                     .navigationTitle("线路轨迹")
                     .navigationBarTitleDisplayMode(.inline)
             } label: {
-                Label("查看地图", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 44)
+                Image(systemName: "arrow.up.left.and.arrow.down.right").bold()
+                    .frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+                    .accessibilityLabel("查看地图")
             }
             .accessibilityIdentifier("hikingRoute.fullMap")
         }
@@ -395,7 +345,7 @@ struct HikingRouteDetailMap: View {
                     MapPolyline(coordinates: line)
                         .stroke(.white, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
                     MapPolyline(coordinates: line)
-                        .stroke(Color.orange, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                        .stroke(HikingDiscoveryStyle.forest, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                 }
             }
             if let direction {
@@ -447,7 +397,7 @@ struct HikingRouteDetailMap: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .mapStyle(.standard(elevation: isInteractive ? .realistic : .flat, pointsOfInterest: .excludingAll))
+        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
         .mapControls {
             if isInteractive {
                 MapCompass()
@@ -564,17 +514,12 @@ private struct HikingRouteDetailElevation: View {
         VStack(alignment: .leading, spacing: 8) {
             let runs = profile.filter { $0.count >= 2 }
             let heights = profile.joined().lazy.map(\.altitudeM)
-            if let min = heights.min(), let max = heights.max() {
-                Text("最低 \(meters(min)) · 最高 \(meters(max))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
             if !runs.isEmpty {
                 let floor = (heights.min() ?? 0) - 5
                 let end = runs.compactMap { $0.last?.distanceM }.max() ?? 0
                 let chosen = selection.flatMap { x in
                     runs.joined().min { abs($0.distanceM / 1000 - x) < abs($1.distanceM / 1000 - x) }
-                }
+                } ?? runs.joined().max { $0.altitudeM < $1.altitudeM }
                 Chart {
                     ForEach(Array(runs.enumerated()), id: \.offset) { index, run in
                         ForEach(Array(run.enumerated()), id: \.offset) { _, sample in
@@ -605,9 +550,8 @@ private struct HikingRouteDetailElevation: View {
                 .chartXScale(domain: 0...max(0.001, end / 1000))
                 .chartYScale(domain: .automatic(includesZero: false))
                 .chartXAxisLabel("km")
-                .chartYAxisLabel("m")
-                .chartYAxis { AxisMarks(position: .leading) }
-                .frame(height: 154)
+                .chartYAxis(.hidden)
+                .frame(height: 110).padding(.top, 16)
                 .accessibilityLabel("线路海拔剖面")
             } else {
                 Text(profile.isEmpty ? "暂无海拔数据" : "海拔样本不足，暂无法绘制")
@@ -617,9 +561,6 @@ private struct HikingRouteDetailElevation: View {
         }
     }
 
-    private func meters(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0))) + " m"
-    }
 }
 
 private struct HikingRouteDetailRow<Trailing: View>: View {

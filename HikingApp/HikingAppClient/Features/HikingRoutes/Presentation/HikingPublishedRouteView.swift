@@ -8,7 +8,12 @@ struct HikingPublishedRouteView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.hikingPlanningActions) private var planning
+    @State private var compact = false
+    @State private var showOffline = false
+    @State private var showOuting = false
+    @State private var plazaDay: Date?
+    @State private var plazaRevision = 0
     @ObservedObject private var offline = HikingOfflineRouteStore.shared
     @State private var weather = HikingRouteWeather()
     @Environment(\.scenePhase) private var scenePhase
@@ -19,11 +24,6 @@ struct HikingPublishedRouteView: View {
     @State private var networkRetry = 0
     @State private var hasLocalBaseMap = false
     @State private var error: String?
-    @State private var position = ScrollPosition(edge: .top)
-    @State private var scroll = RoutePageScroll()
-    @State private var offsets: [RoutePageSection: CGFloat] = [:]
-
-    private let anchorHeight: CGFloat = 45
     private let inset: CGFloat = 20
     private let readableWidth: CGFloat = 660
     private let pageBackground = Color(uiColor: .systemBackground)
@@ -55,30 +55,25 @@ struct HikingPublishedRouteView: View {
     }
 
     var body: some View {
-        GeometryReader { viewport in
-            let navigationBottom = viewport.frame(in: .global).minY + viewport.safeAreaInsets.top
-            let compact = offsets[.overview].map { scroll.top >= $0 - navigationBottom } ?? false
-
-            Group {
-                if unavailable || blocked {
-                    unavailablePage
-                } else {
-                    detailPage(navigationBottom: navigationBottom)
-                }
+        Group {
+            if unavailable || blocked {
+                unavailablePage
+            } else {
+                detailPage
             }
-            .navigationTitle(unavailable || blocked ? "线路详情" : (compact ? route.detailTitle : ""))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackgroundVisibility(unavailable || compact ? .visible : .hidden, for: .navigationBar)
-            .toolbar {
-                if !unavailable && !blocked {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        HikingRouteFavoriteButton(api: api, routeID: route.id)
-                            .id(RouteFavoriteScope(server: api.baseURL, account: api.accountID, route: route.id))
-                        ShareLink(item: shareText) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        .accessibilityLabel("分享线路")
+        }
+        .navigationTitle(unavailable || blocked ? "线路详情" : (compact ? route.detailTitle : ""))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackgroundVisibility(unavailable || compact ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            if !unavailable && !blocked {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    HikingRouteFavoriteButton(api: api, routeID: route.id)
+                        .id(RouteFavoriteScope(server: api.baseURL, account: api.accountID, route: route.id))
+                    ShareLink(item: shareText) {
+                        Image(systemName: "square.and.arrow.up")
                     }
+                    .accessibilityLabel("分享线路")
                 }
             }
         }
@@ -104,51 +99,36 @@ struct HikingPublishedRouteView: View {
         return "\(route.versionId)-\(point?.latitude ?? 999)-\(point?.longitude ?? 999)-\(weather.retry)-\(scenePhase)"
     }
 
-    private func detailPage(navigationBottom: CGFloat) -> some View {
-        let content = HikingRouteDetailContent(
-            route: route,
-            api: api,
-            isLoading: version == nil && error == nil,
-            weather: weather
-        )
-        let pinned = offsets[.anchors].map { scroll.top >= $0 - navigationBottom } ?? false
-        let selected = selectedChapter(navigationBottom: navigationBottom)
+    private var place: OutingPlace? {
+        guard route.coverage == "complete", route.demo != true, let id = route.destinationId else { return nil }
+        return OutingPlace(id: id, name: route.destinationName ?? route.detailTitle)
+    }
 
+    private var detailPage: some View {
+        let content = HikingRouteDetailContent(route: route, api: api)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                content.cover
-                VStack(alignment: .leading, spacing: 0) {
-                    content.overview
-                        .routePageOffset(.overview)
-                    versionStatus
-                    chapterBar(selected: selected, navigationBottom: navigationBottom)
-                        .accessibilityHidden(pinned)
-                        .routePageOffset(.anchors)
-                    content.track
-                        .routePageOffset(.track)
-                    sectionDivider
-                    content.traffic
-                        .routePageOffset(.traffic)
-                    sectionDivider
-                    content.preparation
-                        .routePageOffset(.preparation)
-                    sectionDivider
-                    offlineSection
-                        .routePageOffset(.offline)
-                    if route.demo != true {
-                        sectionDivider
-                        PublishedRouteRelatedSection(api: api, route: route, selectRoute: selectRoute, fromLiveMap: fromLiveMap)
-                            .padding(.horizontal, inset)
-                            .padding(.vertical, 18)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                if let place {
+                    PlazaWindow(api: api, place: place, routes: [route], selectRoute: selectRoute,
+                                routeVersion: route.versionId, selectedDate: $plazaDay)
+                        .id("\(route.versionId)-\(api.accountID ?? 0)-\(plazaRevision)")
                 }
-                .frame(maxWidth: readableWidth)
-                .frame(maxWidth: .infinity)
+                content.overview(hasHeader: place != nil, invite: {
+                    if api.accountID == nil { planning.signIn() } else { showOuting = true }
+                })
+                versionStatus
+                content.track
+                if HikingRouteDetailContent.trailhead(for: route) != nil {
+                    HikingRouteWeatherCard(weather: weather, inlineWeek: true)
+                        .padding(inset)
+                }
             }
-            .coordinateSpace(name: RoutePageOffsetKey.space)
-            .onPreferenceChange(RoutePageOffsetKey.self) { offsets = $0 }
+            .frame(maxWidth: readableWidth)
+            .frame(maxWidth: .infinity)
         }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.visibleRect.minY > (place == nil ? 60 : min(geometry.containerSize.width, readableWidth) / 1.18)
+        } action: { _, value in compact = value }
         .task(id: weatherRequestID) {
             guard scenePhase == .active else { return }
             await weather.load(HikingRouteDetailContent.trailhead(for: route))
@@ -156,23 +136,33 @@ struct HikingPublishedRouteView: View {
         .sheet(isPresented: Binding(get: { weather.selected != nil }, set: { if !$0 { weather.selected = nil } })) {
             HikingRouteWeatherCard(weather: weather, expanded: true)
         }
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: RoutePageScroll.self) { geometry in
-            RoutePageScroll(
-                top: geometry.visibleRect.minY,
-                end: max(0, geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height)
-            )
-        } action: { _, newValue in
-            scroll = newValue
+        .sheet(isPresented: $showOuting, onDismiss: { plazaRevision += 1 }) {
+            if let place {
+                NavigationStack {
+                    OutingRoster(api: api, place: place, day: plazaDay ?? OutingClock.today,
+                                 initialRoute: route) { plazaDay = $0 }
+                        .id(plazaDay ?? OutingClock.today)
+                }
+            }
         }
-        .refreshable { await load() }
-        .ignoresSafeArea(.container, edges: .top)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            actionBar
+        .navigationDestination(isPresented: $showOffline) {
+            ScrollView { offlineSection }.navigationTitle("离线使用").navigationBarTitleDisplayMode(.inline)
         }
-        .overlay(alignment: .top) {
-            if pinned {
-                chapterBar(selected: selected, navigationBottom: navigationBottom)
+        .refreshable { await load(); plazaRevision += 1 }
+        .ignoresSafeArea(.container, edges: place == nil ? [] : .top)
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    ScrollView {
+                        content.traffic
+                        content.preparation
+                        if route.demo != true {
+                            PublishedRouteRelatedSection(api: api, route: route, selectRoute: selectRoute, fromLiveMap: fromLiveMap)
+                                .padding(inset)
+                        }
+                    }.navigationTitle("行前准备").navigationBarTitleDisplayMode(.inline)
+                } label: { Image(systemName: "info.circle") }.accessibilityLabel("行前准备与线路信息")
             }
         }
     }
@@ -203,7 +193,7 @@ struct HikingPublishedRouteView: View {
                     Label("示意线路 · 不可用于实地参考", systemImage: "info.circle")
                 }
                 if route.coverage != "complete" {
-                    Label("部分线路", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label("部分线路", systemImage: "point.3.connected.trianglepath.dotted").foregroundStyle(.orange)
                 }
                 if let cachedVersion {
                     HikingBrowseCacheNotice(date: cachedVersion)
@@ -220,56 +210,6 @@ struct HikingPublishedRouteView: View {
             .padding(.bottom, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func chapterBar(selected: RoutePageSection, navigationBottom: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            ForEach(RoutePageSection.chapters, id: \.self) { chapter in
-                Button { jump(to: chapter, navigationBottom: navigationBottom) } label: {
-                    Text(chapter.title)
-                        .font(.subheadline.weight(selected == chapter ? .semibold : .medium))
-                        .foregroundStyle(selected == chapter ? HikingDiscoveryStyle.forest : Color.secondary)
-                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: anchorHeight)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .bottom) {
-                            if selected == chapter {
-                                Capsule()
-                                    .fill(HikingDiscoveryStyle.forest)
-                                    .frame(width: 27, height: 2)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected == chapter ? .isSelected : [])
-                .accessibilityIdentifier("hikingRoute.chapter.\(chapter.rawValue)")
-            }
-        }
-        .padding(.horizontal, inset)
-        .frame(maxWidth: readableWidth)
-        .frame(maxWidth: .infinity)
-        .background(pageBackground)
-        .overlay(alignment: .top) { Divider().allowsHitTesting(false) }
-        .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
-    }
-
-    private func selectedChapter(navigationBottom: CGFloat) -> RoutePageSection {
-        if scroll.end > 0, scroll.top >= scroll.end - 2 { return .preparation }
-        let readingLine = scroll.top + navigationBottom + anchorHeight + 24
-        return RoutePageSection.chapters.last(where: { offsets[$0].map { $0 <= readingLine } ?? false }) ?? .track
-    }
-
-    private func jump(to section: RoutePageSection, navigationBottom: CGFloat) {
-        guard let offset = offsets[section] else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-            position.scrollTo(y: max(0, offset - navigationBottom - anchorHeight))
-        }
-    }
-
-    private var sectionDivider: some View {
-        Rectangle()
-            .fill(Color(uiColor: .systemGroupedBackground))
-            .frame(height: 8)
-            .accessibilityHidden(true)
     }
 
     private var offlineSection: some View {
@@ -317,19 +257,25 @@ struct HikingPublishedRouteView: View {
 
     @ViewBuilder private var actionBar: some View {
         let lines = route.geometry?.lines.filter { $0.count > 1 } ?? []
-        if canNavigateToStart || selectRoute != nil || !lines.isEmpty || fromLiveMap {
+        if route.demo != true || !lines.isEmpty || fromLiveMap {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 9))
             layout {
+                if route.demo != true {
+                    Button { showOffline = true } label: {
+                        Image(systemName: downloaded == nil ? "arrow.down.to.line" : "checkmark.circle")
+                            .frame(width: 46, height: 46).background(.regularMaterial, in: Circle())
+                    }.accessibilityLabel("离线使用").accessibilityIdentifier("hikingRoute.offline")
+                }
                 if canNavigateToStart {
                     Button(action: openStart) {
-                        actionLabel("导航到起点", icon: "location.fill", primary: false)
+                        actionLabel(route.waypoints?.first(where: { $0.category == "start" }).map { "去" + $0.name } ?? "去起点", icon: "location.fill", primary: false)
                     }.accessibilityIdentifier("hikingRoute.directions")
                 }
                 if let selectRoute {
                     Button {
                         if let selectableRoute { selectRoute(selectableRoute) }
                     } label: {
-                        actionLabel("打开线路地图", icon: "map", primary: true)
+                        actionLabel("设为参考线", icon: "map", primary: true)
                     }
                     .disabled(selectableRoute == nil)
                     .opacity(selectableRoute == nil ? 0.5 : 1)
@@ -433,12 +379,6 @@ private struct RoutePlanningSection: View {
         if let planningAPI = planning.api, route.coverage == "complete" {
             Text("一起出发").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 12)
-            if let banner = route.publicAlbum.last {
-                GeometryReader { proxy in
-                    HikingRoutePublicThumbnail(api: api, route: route, fileID: banner.thumbnailFileId,
-                                               width: proxy.size.width, height: proxy.size.height, showsLoadingStatus: false)
-                }.frame(height: 150).clipShape(.rect(cornerRadius: 16)).padding(.bottom, 8)
-            }
             NavigationLink {
                 HikingPlanDiscoveryView(api: planningAPI, initialRoute: route)
             } label: {
@@ -494,49 +434,6 @@ private struct RouteRelatedRow: View {
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-    }
-}
-
-private enum RoutePageSection: String {
-    case overview, anchors, track, traffic, preparation, offline
-
-    static let chapters: [Self] = [.track, .traffic, .preparation]
-
-    var title: String {
-        switch self {
-        case .track: "轨迹"
-        case .traffic: "交通"
-        case .preparation: "行前"
-        case .offline: "离线使用"
-        case .overview, .anchors: "线路详情"
-        }
-    }
-}
-
-private struct RoutePageScroll: Equatable {
-    var top: CGFloat = 0
-    var end: CGFloat = 0
-}
-
-private struct RoutePageOffsetKey: PreferenceKey {
-    static let space = "hikingRouteDetailContent"
-    static let defaultValue: [RoutePageSection: CGFloat] = [:]
-
-    static func reduce(value: inout [RoutePageSection: CGFloat], nextValue: () -> [RoutePageSection: CGFloat]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
-private extension View {
-    func routePageOffset(_ section: RoutePageSection) -> some View {
-        background {
-            GeometryReader { geometry in
-                Color.clear.preference(
-                    key: RoutePageOffsetKey.self,
-                    value: [section: geometry.frame(in: .named(RoutePageOffsetKey.space)).minY]
-                )
-            }
-        }
     }
 }
 

@@ -67,15 +67,23 @@ struct HikingRouteWeatherCard: View {
     @Bindable var weather: HikingRouteWeather
     var compact = false
     var expanded = false
+    var atPlace = false
+    var inlineWeek = false
+    var samplePlace = false
+    @State private var dayIndex = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if expanded {
             detail(weather.selected ?? 0)
+        } else if samplePlace {
+            placeWeek(nil)
+            Text("演示数据 · 线路与天气仅供预览").font(.caption2).foregroundStyle(.secondary)
+                .frame(maxWidth:.infinity,alignment:.trailing).padding(.top,6)
         } else if let report = weather.report {
             VStack(spacing: 6) {
-                if compact {
+                if atPlace || inlineWeek { placeWeek(report) } else if compact {
                     Button { weather.selected = 0 } label: {
                         HStack {
                             icon(report.current.symbolName).font(.title)
@@ -94,12 +102,12 @@ struct HikingRouteWeatherCard: View {
         } else if !compact {
             if weather.failed {
                 HStack {
-                    Label("起点天气暂不可用", systemImage: "cloud")
+                    Label(atPlace ? "地点天气暂不可用" : "起点天气暂不可用", systemImage: "cloud")
                     Spacer()
                     Button("重试") { weather.retry += 1 }.frame(minHeight: 44)
                 }.font(.subheadline)
             } else {
-                ProgressView("正在获取起点天气").frame(maxWidth: .infinity).padding()
+                ProgressView(atPlace ? "正在获取地点天气" : "正在获取起点天气").frame(maxWidth: .infinity).padding()
             }
         }
     }
@@ -126,6 +134,91 @@ struct HikingRouteWeatherCard: View {
         }
         .padding(5).background(sky)
         .environment(\.timeZone, report.zone)
+    }
+
+    private struct DaySummary {
+        let date: Date
+        let degrees, symbol, description, range, wind: String
+        let dawn, dusk: Date?
+    }
+
+    private func summary(_ report:HikingRouteWeather.Report?) -> [DaySummary] {
+        if let report {
+            return report.days.map { day in
+                let now = isToday(day.date,zone:report.zone)
+                let wind = (now ? report.current.wind : day.wind).speed.converted(to:.metersPerSecond)
+                return DaySummary(date:day.date,
+                    degrees:temp(now ? report.current.temperature : day.highTemperature),
+                    symbol:now ? report.current.symbolName : day.symbolName,
+                    description:now ? report.current.condition.description : day.condition.description,
+                    range:temp(day.lowTemperature)+" – "+temp(day.highTemperature),
+                    wind:wind.value.formatted(.number.precision(.fractionLength(0...1)))+" m/s",
+                    dawn:day.sun.sunrise,dusk:day.sun.sunset)
+            }
+        }
+        #if DEBUG
+        if samplePlace {
+            return (0..<7).map { i in
+                let date = OutingClock.add(i,to:OutingClock.today)
+                let sunny = i%3 != 1
+                return DaySummary(date:date,degrees:"\(22+i%4)°",symbol:sunny ? "sun.max.fill" : "cloud.sun.fill",
+                    description:sunny ? "晴" : "多云",range:"\(15+i%3)° – \(26+i%3)°",wind:"\(3+i%2) m/s",
+                    dawn:date.addingTimeInterval(Double(372+i)*60),dusk:date.addingTimeInterval(Double(1068-i)*60))
+            }
+        }
+        #endif
+        return []
+    }
+
+    @ViewBuilder private func placeWeek(_ report:HikingRouteWeather.Report?) -> some View {
+        let days = summary(report)
+        let index = min(dayIndex,days.count-1)
+        if days.indices.contains(index) {
+            let day = days[index]
+            VStack(spacing:26) {
+                HStack(spacing:0) {
+                    ForEach(days.indices,id:\.self) { i in
+                        let date = days[i].date
+                        Button { dayIndex = i } label: {
+                            VStack(spacing:4) {
+                                Text(date,format:.dateTime.day(.twoDigits)).font(.headline)
+                                Text(date,format:.dateTime.weekday(.narrow)).font(.subheadline)
+                            }.padding(.vertical,7).frame(minWidth:40)
+                                .foregroundStyle(index == i ? Color(uiColor:.systemBackground) : .primary)
+                                .background(index == i ? Color.primary : .clear,in:.rect(cornerRadius:15))
+                                .frame(maxWidth:.infinity).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("place.day.\(i)")
+                            .accessibilityAddTraits(index == i ? .isSelected : [])
+                    }
+                }
+                Button { if report != nil { weather.selected = index } } label: {
+                    ViewThatFits(in:.horizontal) {
+                        HStack { temperature(day); Spacer(minLength:12); conditions(day) }
+                        VStack(alignment:.leading,spacing:10) { temperature(day); conditions(day) }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("place.weather")
+            }
+            .environment(\.timeZone,report?.zone ?? OutingClock.calendar.timeZone)
+            .environment(\.locale,Locale(identifier:"zh_CN"))
+        }
+    }
+
+    private func temperature(_ day:DaySummary) -> some View {
+        VStack(alignment:.leading,spacing:2) {
+            HStack(spacing:5) {
+                Text(day.degrees).font(.system(size:66,weight:.bold)).monospacedDigit()
+                icon(day.symbol).font(.system(size:46))
+            }
+            Text(day.description+"  "+day.range).font(.headline.weight(.regular)).foregroundStyle(.secondary)
+        }.fixedSize(horizontal:true,vertical:false)
+    }
+
+    private func conditions(_ day:DaySummary) -> some View {
+        VStack(alignment:.leading,spacing:11) {
+            Label(day.wind,systemImage:"wind")
+            if let dawn = day.dawn { Label { Text(dawn,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute()) } icon: { Image(systemName:"sunrise") } }
+            if let dusk = day.dusk { Label { Text(dusk,format:.dateTime.hour(.twoDigits(amPM:.omitted)).minute()) } icon: { Image(systemName:"sunset") } }
+        }.font(.callout.monospacedDigit()).fixedSize()
     }
 
     private func isToday(_ date: Date, zone: TimeZone) -> Bool {
@@ -220,7 +313,7 @@ struct HikingRouteWeatherCard: View {
                 LinearGradient(colors: [.blue.opacity(0.26), .cyan.opacity(0.10), .clear],
                                startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             }
-            .navigationTitle("线路起点 · 7 天天气")
+            .navigationTitle(atPlace ? "地点天气" : "线路起点 · 7 天天气")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { weather.selected = nil } }
         }

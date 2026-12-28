@@ -271,6 +271,7 @@ class TrackPlace(models.Model):
 
 
 class HikingProfile(models.Model):
+    plaza_look = models.JSONField(default=dict, blank=True)
     revision = models.PositiveIntegerField(default=1)
     verified = models.BooleanField(default=False)
     recommended = models.BooleanField(default=False)

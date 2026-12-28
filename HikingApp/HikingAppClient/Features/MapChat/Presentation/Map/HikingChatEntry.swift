@@ -14,6 +14,7 @@ struct DestinationMapContext {
     let routes: [HikingPublishedRoute]
     let selectRoute: ((HikingPublishedRoute) -> Void)?
     var relation: PlaceRelation = .all
+    var heroHeight: CGFloat? = nil
 
     func browseMap() -> some View {
         HikingGuestLiveMap(destination: destination, routes: routes, selectRoute: selectRoute)
@@ -239,7 +240,15 @@ private struct DestinationChatCard: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        if let map, map.destination == nil {
+        if let map, let destination = map.destination, let height = map.heroHeight {
+            DestinationTrailPreview(destination:destination,routes:map.routes,previewHeight:height,
+                                    showAll:true,boundaryAPI:runtime.destinationAPI)
+                .frame(maxWidth:.infinity,minHeight:height)
+                .background(Color(uiColor:.secondarySystemBackground))
+                .contentShape(Rectangle())
+                .accessibilityElement(children:.ignore)
+                .accessibilityLabel("查看\(destination.name)现场地图")
+        } else if let map, map.destination == nil {
             Label("在现场地图中查看", systemImage: "map")
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 50)

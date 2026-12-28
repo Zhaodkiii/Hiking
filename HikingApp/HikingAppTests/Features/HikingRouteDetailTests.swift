@@ -4,6 +4,31 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class HikingRouteDetailTests: XCTestCase {
+    @MainActor func testTrailAlbumPreservesPinsAndElevationGaps() throws {
+        typealias Point = HikingOfflineWaypoints.Waypoint
+        let first = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        let second = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        let other = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        var route = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data("""
+        {"id":"r","versionId":"v","versionNo":1,"title":"环湖线","difficulty":"easy","distanceM":800,"coverage":"complete"}
+        """.utf8))
+        route.waypoints = [
+            Point(id: UUID(), name: "北岸", lon: 117, lat: 31, category: "other",
+                  description: nil, photos: [second], distanceFromStartM: 400),
+            Point(id: UUID(), name: "湖边", lon: 117, lat: 31.001, category: "other",
+                  description: nil, photos: [first], distanceFromStartM: 50)
+        ]
+        route.photos = [other, first]
+        route.elevationProfile = [
+            [.init(distanceM: 0, altitudeM: 10), .init(distanceM: 100, altitudeM: 30)],
+            [.init(distanceM: 600, altitudeM: 50), .init(distanceM: 800, altitudeM: 60)]
+        ]
+        let album = TrailPhotoStop.album(route)
+        XCTAssertEqual(album.map { $0.id }, [first.fileId, second.fileId, other.fileId])
+        XCTAssertEqual(album.map { $0.altitude }, [20, nil, nil])
+        XCTAssertEqual(album.map { $0.coordinate != nil }, [true, true, false])
+    }
+
     @MainActor func testRouteWeatherUsesFirstTrackPointAndSkipsDemo() throws {
         let start = CLLocationCoordinate2D(latitude: 31.84779, longitude: 117.17650)
         let path = HikingGeometry.preview([[start, CLLocationCoordinate2D(latitude: 31.85, longitude: 117.17)]])

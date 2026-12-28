@@ -84,6 +84,7 @@ def routes(place):
 
 
 class Range(fields.Serializer):
+    plaza = fields.BooleanField(default=False)
     destination_id = fields.UUIDField()
     day = fields.DateField()
     days = fields.IntegerField(min_value=1, max_value=42, default=1)
@@ -119,7 +120,10 @@ def calendar_data(v, place, user, *, admin=False):
     start, now = v["day"], timezone.now()
     require(today() - timedelta(days=42) <= start <= today() + timedelta(days=366), "DATE_RANGE")
     end = start + timedelta(days=v["days"])
-    detail = v["days"] == 1
+    plaza = not admin and v.get("plaza", False)
+    if plaza:
+        require(v["days"] <= 7, "DATE_RANGE")
+    detail = v["days"] == 1 or plaza
     hidden = excluded(user)
     counts = defaultdict(set)
     totals = defaultdict(int)
@@ -161,6 +165,9 @@ def calendar_data(v, place, user, *, admin=False):
                                   departure=departure.strftime("%H:%M"),
                                   route_title=plan.route_version.title if plan.route_visible else None,
                                   member=member, pending=not member and plan.requested))
+                if plaza:
+                    teams[-1].update(day=day, area=plan.public_meet_area,
+                                     route_id=str(plan.route_version.uuid) if plan.route_visible else None)
     my_pairs = {}
     for pair in pairs.active().filter(destination=place, day__gte=start, day__lt=end).select_related(
             "room", "sender", "recipient", "destination"):
@@ -193,13 +200,20 @@ def calendar_data(v, place, user, *, admin=False):
                                      route=row.route_version.title if row.route_version else None) for row in people],
         )
     portraits = avatar_page([r.user for r in people] + [u for group in faces.values() for u in group])
+    singles_data = [solo_data(row, user, portraits) for row in people]
+    if plaza and people:
+        from hiking_routes.profiles import visible_profiles
+        looks = dict(visible_profiles(user).filter(user_id__in=[p.user_id for p in people])
+                     .values_list("user_id", "plaza_look"))
+        for person, record in zip(people, singles_data):
+            record["look"] = looks.get(person.user_id) or None
     teams.sort(key=lambda p: (not p["member"], not p["pending"], p["size"] >= p["capacity"], p["departure"] or "99"))
     return dict(
         days=[dict(day=d, count=len(ids), teams=totals[d], singles=singles[d], mine=user.pk in ids, my_teams=my_teams[d], my_pair=my_pairs.get(d),
                    faces=[dict(initial=profile(u)["display_name"][:1], avatar_url=portraits.get(u.pk, {}).get("avatar_url"))
                           for u in dict.fromkeys(faces[d])])
               for d, ids in sorted(counts.items())],
-        teams=teams, people=[solo_data(r, user, portraits) for r in people],
+        teams=teams, people=singles_data,
         routes=[dict(id=str(r.uuid), title=r.title) for r in routes(place)] if detail else [],
     )
 

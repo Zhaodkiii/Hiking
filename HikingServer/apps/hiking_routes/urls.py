@@ -15,6 +15,7 @@ urlpatterns = [
     path("resource-changes/", PublicChanges.as_view()),
     path("reports/", Report.as_view()),
     path("creators/recommended/", Recommendations.as_view()),
+    path("me/plaza-look/", profiles.MyPlazaLook.as_view()),
     path("me/profile/", profiles.MyProfile.as_view()),
     path("profiles/demo/", profiles.PublicProfile.as_view()),
     path("profiles/<uuid:public_id>/", profiles.PublicProfile.as_view()),

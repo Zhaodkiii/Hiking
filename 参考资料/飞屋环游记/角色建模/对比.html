@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>飞屋环游记 · 角色对比</title><style>
+body{background:#f3f1e9;color:#293f35;font:16px/1.55 system-ui;margin:auto;max-width:1160px;padding:4vw}a{color:#206047}img,video{width:100%;border-radius:16px;display:block}h1{font-size:clamp(24px,5vw,48px);margin:0}h2{margin-top:2em}p{margin:.6em 0 1.4em}section{display:grid;grid-template-columns:1fr 1fr;gap:2vw}article{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2vw}figure{margin:0}figcaption{margin:10px 0}nav{display:flex;gap:10px;margin:15px 0}button{color:#283a27;background:#fff;border:none;font-weight:600;border-radius:30px;padding:10px 18px;cursor:pointer}button[aria-pressed=true]{background:#274e39;color:white}small{letter-spacing:.12em}video{background:#21362e}details{margin-top:22px;cursor:pointer}
+@media(max-width:650px){section,article{grid-template-columns:1fr}video,article img{max-height:80dvh;object-fit:contain}button{padding:10px 14px}}</style>
+<small>UP　/　角色研究</small><h1>飞屋环游记</h1><p><a href="角色图鉴.html#Russell">进入 3D 图鉴 ↗</a>　<a href="../图集.html">查看电影参考图 ↗</a></p>
+<video muted controls loop playsinline preload="metadata" poster="模拟器实测/动作封面.png" src="模拟器实测/动作近景.mp4"></video><p>iPhone 18 Pro 模拟器 · 两段实录裁切并排，原始录屏见下方。</p>
+<h2>手部与造型</h2><section><figure><a href="小罗挥手.png"><img src="小罗挥手.png"></a><figcaption>小罗挥手 · Blender 特写</figcaption></figure><figure><a href="卡尔握杖.png"><img src="卡尔握杖.png"></a><figcaption>卡尔握杖 · Blender 特写</figcaption></figure><figure><a href="小罗帽檐.png"><img src="小罗帽檐.png"></a><figcaption>小罗帽檐 · Blender 特写</figcaption></figure><figure><a href="卡尔发流.png"><img src="卡尔发流.png"></a><figcaption>卡尔发流 · Blender 特写</figcaption></figure></section>
+<h2>面部表情</h2><section><figure><img src="小罗特写.png"><figcaption>小罗 · Blender 特写</figcaption></figure><figure><img src="卡尔特写.png"><figcaption>卡尔 · Blender 特写</figcaption></figure></section>
+<h2>iPhone 18 Pro 模拟器</h2><p>选择角色，对照同一场景的两轮实测。小罗和卡尔有实时录屏，凯文和道格有单人及队伍截图。</p>
+<nav></nav><article><figure><img id="old"><figcaption>调整前</figcaption></figure><figure><img id="now"><figcaption>本轮实测</figcaption></figure><figure id="clip"><video controls muted playsinline loop preload="metadata"></video><figcaption>模拟器录屏</figcaption></figure><figure id="team"><img src="模拟器实测/team.png"><figcaption>队伍实测</figcaption></figure></article>
+<details><summary>查看广场与队伍全屏实测</summary><section><img src="模拟器实测/plaza.png"><img src="模拟器实测/team.png"></section></details>
+<h2>四人合影</h2><p>Blender Cycles 离线渲染</p><img src="飞屋小队.png">
+<details><summary>展开早期模型</summary><img src="调整前/飞屋小队.png"></details>
+<script>const menu=document.querySelector('nav'),player=document.querySelector('#clip video');for(let [name,who] of Object.entries({小罗:'Russell',卡尔:'Carl',凯文:'Kevin',道格:'Dug'})){
+ const b=document.createElement('button');menu.append(b);b.textContent=name;b.onclick=()=>{
+  player.pause();document.querySelector('#old').src='动作调整前/'+who+'.png';document.querySelector('#now').src='模拟器实测/'+who+'.png';
+  const movie=['Carl','Russell'].includes(who);
+  document.querySelector('#clip').hidden=!movie;document.querySelector('#team').hidden=movie;
+  if(movie){player.poster='模拟器实测/'+who+'.png';player.src='模拟器实测/'+who+'.mp4'}
+  for(let item of menu.children)item.setAttribute('aria-pressed',item===b)
+ }
+}menu.firstChild.click()</script></html>

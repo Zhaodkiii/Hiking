@@ -27,6 +27,26 @@ class OutingTests(TestCase):
     def calendar(self, client):
         return self.get(client, f"outings/calendar/?destination_id={self.place.uuid}&day={today()+timedelta(days=3)}")
 
+    def test_plaza_visibility(self):
+        from hiking_routes.models import HikingProfile
+        look = dict(hair=0, hat=0, coat=1, gear=2, skill=3, character="Russell")
+        profile, _ = HikingProfile.objects.update_or_create(
+            user=self.reader, defaults={"is_public": True, "plaza_look": look})
+        self.register(self.member_api)
+        self.register(self.other_api, visible=False)
+        self.create_team()
+        url = f"outings/calendar/?destination_id={self.place.uuid}&day={today()}&days=7"
+        self.assertFalse(self.get(self.host_api, url)["people"])
+        result = self.get(self.host_api, url + "&plaza=true")
+        self.assertEqual(len(result["people"]), 1)
+        self.assertEqual(result["people"][0]["look"], look)
+        profile.is_public = False
+        profile.save(update_fields=["is_public"])
+        self.assertIsNone(self.get(self.host_api, url + "&plaza=true")["people"][0]["look"])
+        self.assertEqual(result["teams"][0]["day"], str(today() + timedelta(days=3)))
+        self.assertFalse({"members", "meeting", "room_id"} & result["teams"][0].keys())
+        self.assertFalse(self.get(self.public_api, url + "&plaza=true")["people"])
+
     def test_private_and_change(self):
         uid = self.register(self.member_api, visible=False)
         self.assertFalse(self.calendar(self.host_api)["people"])
