@@ -31,35 +31,36 @@ struct HikingHomeSearchHeader: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("hiking.home.search")
             }
-            ScrollView(.horizontal) {
-                HStack(spacing: 7) {
-                    Button(action: selectRegion) {
-                        HStack(spacing: 4) {
-                            Text(regionTitle)
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }
-                    }.accessibilityIdentifier("hiking.home.region")
-                    Button(action: selectDistance) {
-                        HStack(spacing: 4) {
-                            Text(distance == .all ? "距离" : distance.rawValue)
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }
-                    }.foregroundStyle(distance == .all ? Color.primary : HikingHomeColor.ink)
-                    Button { navigate(.favorites) } label: { Label("收藏", systemImage: "bookmark") }
-                    if detent != .list {
-                        Button("列表", systemImage: "list.bullet") { detent = .list }
-                            .accessibilityIdentifier("hiking.home.explore")
-                    } else {
-                        Button("地图", systemImage: "map") { detent = .map }
-                    }
-                }
-                .font(.subheadline.weight(.medium))
-                .labelStyle(.titleAndIcon)
-                .buttonStyle(.bordered)
-                .tint(.primary)
-                .buttonBorderShape(.capsule)
-                .frame(minHeight: 44)
-            }.scrollIndicators(.hidden)
+            // 暂时隐藏
+//            ScrollView(.horizontal) {
+//                HStack(spacing: 7) {
+//                    Button(action: selectRegion) {
+//                        HStack(spacing: 4) {
+//                            Text(regionTitle)
+//                            Image(systemName: "chevron.down").font(.caption2)
+//                        }
+//                    }.accessibilityIdentifier("hiking.home.region")
+//                    Button(action: selectDistance) {
+//                        HStack(spacing: 4) {
+//                            Text(distance == .all ? "距离" : distance.rawValue)
+//                            Image(systemName: "chevron.down").font(.caption2)
+//                        }
+//                    }.foregroundStyle(distance == .all ? Color.primary : HikingHomeColor.ink)
+//                    Button { navigate(.favorites) } label: { Label("收藏", systemImage: "bookmark") }
+//                    if detent != .list {
+//                        Button("列表", systemImage: "list.bullet") { detent = .list }
+//                            .accessibilityIdentifier("hiking.home.explore")
+//                    } else {
+//                        Button("地图", systemImage: "map") { detent = .map }
+//                    }
+//                }
+//                .font(.subheadline.weight(.medium))
+//                .labelStyle(.titleAndIcon)
+//                .buttonStyle(.bordered)
+//                .tint(.primary)
+//                .buttonBorderShape(.capsule)
+//                .frame(minHeight: 44)
+//            }.scrollIndicators(.hidden)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 6)

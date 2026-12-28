@@ -302,7 +302,7 @@ struct SupportMainCoordinatorView: View {
         } message: {
             Text("请重新打开线路详情后重试。")
         }
-        .fullScreenCover(isPresented: $showsRecording, onDismiss: {
+        .recordingCover(isPresented: $showsRecording, onDismiss: {
             recordingSession.liveInteraction.resetSheetPresentation()
             recordingSession.clearPreparedPlan()
         }) {

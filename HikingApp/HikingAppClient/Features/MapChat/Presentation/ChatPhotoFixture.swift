@@ -51,6 +51,8 @@ struct ChatPhotoTestScreen: View {
         override func stopUpdatingLocation() {}
     }
 
+    private let testZoom = ProcessInfo.processInfo.arguments.contains("-recording-zoom")
+    @State private var showsRecording = false
     @State private var recording: HikingRecordingSession?
     @State private var runtime: ChatRuntime?
     @State private var session = ConversationSession()
@@ -62,9 +64,22 @@ struct ChatPhotoTestScreen: View {
             if ProcessInfo.processInfo.arguments.contains("-gallery-paging") {
                 PagingFixture()
             } else if let runtime, let recording {
-                HikingRecordingView(session: recording, onClose: {})
+                if testZoom {
+                    NavigationStack {
+                        HikingGuestLiveMap(destination: nil, routes: [], selectRoute: nil)
+                    }
+                    .recordingCover(isPresented: $showsRecording, onDismiss: recording.liveInteraction.resetSheetPresentation) {
+                        HikingRecordingView(session: recording, onClose: { showsRecording = false })
+                    }
+                    .environment(\.placeOpenRecording, { showsRecording = true })
+                    .environmentObject(recording)
                     .environment(runtime)
                     .environment(\.destinationAPI, runtime.destinationAPI)
+                } else {
+                    HikingRecordingView(session: recording, onClose: {})
+                        .environment(runtime)
+                        .environment(\.destinationAPI, runtime.destinationAPI)
+                }
             } else if let runtime, let room = runtime.activeRoom {
                 ChatTimelineView(room: room, firstUnread: nil, focus: nil, session: session, visible: true,
                                  jump: 0, canMarkRead: false, inspect: { _ in }, reply: { _ in },
@@ -83,13 +98,15 @@ struct ChatPhotoTestScreen: View {
             guard runtime == nil, !ProcessInfo.processInfo.arguments.contains("-gallery-paging") else { return }
             do {
                 let (client, room, _) = try await ChatPhotoFixture.make()
-                if ProcessInfo.processInfo.arguments.contains("-recording-photos") {
+                if testZoom || ProcessInfo.processInfo.arguments.contains("-recording-photos") {
                     let record = HikingRecordingSession(locationManager: TestLocation(),
                         storeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
                     client.imageOffline = true
                     record.start()
-                    try await record.liveInteraction.enter(ChatDiscovery(roomId: room.id, destinationId: "park",
-                        title: room.title, region: "", state: "open", match: "inside"), runtime: client)
+                    if !testZoom {
+                        try await record.liveInteraction.enter(ChatDiscovery(roomId: room.id, destinationId: "park",
+                            title: room.title, region: "", state: "open", match: "inside"), runtime: client)
+                    }
                     recording = record
                 }
                 runtime = client

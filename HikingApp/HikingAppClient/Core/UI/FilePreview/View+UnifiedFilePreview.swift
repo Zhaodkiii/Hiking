@@ -9,7 +9,7 @@ enum ImagePreviewStyle {
     }
 }
 
-private struct ImagePreviewTransition<ID: Hashable>: ViewModifier {
+struct NativeZoomTransition<ID: Hashable>: ViewModifier {
     let sourceID: ID
     let namespace: Namespace.ID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -36,7 +36,7 @@ extension View {
         case .secondCamera:
             fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
                 content().preferredColorScheme(.dark)
-                    .modifier(ImagePreviewTransition(sourceID: sourceID, namespace: namespace))
+                    .modifier(NativeZoomTransition(sourceID: sourceID, namespace: namespace))
             }
         }
     }
@@ -52,7 +52,7 @@ extension View {
         case .secondCamera:
             fullScreenCover(item: item, onDismiss: onDismiss) { value in
                 content(value).preferredColorScheme(.dark)
-                    .modifier(ImagePreviewTransition(sourceID: value[keyPath: sourceID], namespace: namespace))
+                    .modifier(NativeZoomTransition(sourceID: value[keyPath: sourceID], namespace: namespace))
             }
         }
     }

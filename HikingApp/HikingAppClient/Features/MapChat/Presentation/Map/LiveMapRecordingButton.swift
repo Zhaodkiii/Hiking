@@ -20,8 +20,45 @@ extension HikingRecordingSession {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var recordingZoomSource: Binding<Namespace.ID?>? = nil
+}
+
+private enum RecordingZoomSource { case button }
+
+private struct RecordingCover<Page: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let onDismiss: () -> Void
+    @ViewBuilder let page: () -> Page
+    @State private var source: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.recordingZoomSource, $source)
+            // Capture the source when constructing the cover, including its first presentation.
+            .fullScreenCover(isPresented: $isPresented, onDismiss: {
+                // Keep the same source through the entire reverse transition.
+                source = nil
+                onDismiss()
+            }) { [source] in
+                page()
+                    .interactiveDismissDisabled(source != nil)
+                    .modifier(NativeZoomTransition(sourceID: RecordingZoomSource.button, namespace: source))
+            }
+    }
+}
+
+extension View {
+    func recordingCover<Page: View>(isPresented: Binding<Bool>, onDismiss: @escaping () -> Void,
+                                    @ViewBuilder content: @escaping () -> Page) -> some View {
+        modifier(RecordingCover(isPresented: isPresented, onDismiss: onDismiss, page: content))
+    }
+}
+
 struct LiveMapRecordingButton: View {
     let route: HikingPublishedRoute?
+    let zoom: Namespace.ID
+    @Environment(\.recordingZoomSource) private var zoomSource
     @EnvironmentObject private var session: HikingRecordingSession
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.placeOpenRecording) private var openRecording
@@ -67,6 +104,9 @@ struct LiveMapRecordingButton: View {
         .disabled(preparing)
         .accessibilityLabel(label)
         .accessibilityIdentifier("live.recordHike")
+        .matchedTransitionSource(id: RecordingZoomSource.button, in: zoom) { source in
+            source.clipShape(.rect(cornerRadius: 26, style: .circular))
+        }
         .padding(.trailing, 11)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .task(id: request) {
@@ -77,6 +117,7 @@ struct LiveMapRecordingButton: View {
                     try await runtime.destinationAPI.routeForFollowing(versionID: version)
                 }
                 try Task.checkCancellation()
+                zoomSource?.wrappedValue = zoom
                 openRecording()
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }

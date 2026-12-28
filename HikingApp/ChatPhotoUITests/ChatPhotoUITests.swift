@@ -1,6 +1,24 @@
 import XCTest
 
 nonisolated final class ChatPhotoUITests: XCTestCase {
+    @MainActor func testRecordingMapZoomRoundTrip() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-chat-photo-ui-test", "-recording-zoom"]
+        app.launch()
+        let entry = app.buttons["live.recordHike"]
+        let drawer = app.buttons["recording.drawer"]
+        for _ in 0..<2 {
+            XCTAssertTrue(entry.waitForExistence(timeout: 20))
+            entry.tap()
+            XCTAssertTrue(drawer.waitForExistence(timeout: 10))
+            app.buttons["recording.close"].tap()
+            XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            XCTAssertTrue(entry.isHittable)
+        }
+    }
+
     @MainActor func testRepeatedRecordingKeyboardToConversation() {
         continueAfterFailure = false
         let app = XCUIApplication()

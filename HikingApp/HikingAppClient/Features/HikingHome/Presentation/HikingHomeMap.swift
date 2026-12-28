@@ -7,6 +7,7 @@ struct HikingHomeMapLocation {
 }
 
 struct HikingHomeMap: View {
+    @Namespace private var recordingZoom
     var search: HomeSearchSession? = nil
     let preview: HomeBrowsePreview?
     var photoPin: HomePhotoPin? = nil
@@ -317,7 +318,7 @@ struct HikingHomeMap: View {
         VStack(spacing: 8) {
             if !live.composing && avatars.selection.isEmpty {
                 let route = routesVisibility.visible ? items.first { $0.versionId == selectedID } : nil
-                LiveMapRecordingButton(route: route)
+                LiveMapRecordingButton(route: route, zoom: recordingZoom)
                     .id(route?.versionId)
                     .padding(.bottom, 8)
             }

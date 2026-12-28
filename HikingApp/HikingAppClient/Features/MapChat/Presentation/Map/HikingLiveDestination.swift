@@ -34,6 +34,7 @@ struct HikingGuestLiveMap: View {
 }
 
 struct HikingLiveDestination: View {
+    @Namespace private var recordingZoom
     @ObservedObject var layer: LiveAvatarLayer
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
@@ -78,7 +79,7 @@ struct HikingLiveDestination: View {
                 VStack(spacing: 10) {
                     if !composing && layer.selection.isEmpty {
                         let route = showRoutes ? items.first { $0.versionId == selectedID } : nil
-                        LiveMapRecordingButton(route: route)
+                        LiveMapRecordingButton(route: route, zoom: recordingZoom)
                             .id(route?.versionId)
                             .padding(.bottom, 6)
                     }
