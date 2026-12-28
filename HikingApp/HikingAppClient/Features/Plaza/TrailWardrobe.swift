@@ -12,8 +12,18 @@ extension TrailLook {
     }
 
     static func local(_ api: DestinationAPI?) -> TrailLook {
+        cached(api) ?? presets[0]
+    }
+
+    static func preferredLocal(_ api: DestinationAPI?) -> Bool {
+        let defaults = UserDefaults.standard
+        let prefix = key(api)
+        return defaults.bool(forKey: prefix + ".unsynced") || defaults.bool(forKey: prefix + ".localCharacter")
+    }
+
+    static func cached(_ api: DestinationAPI?) -> TrailLook? {
         guard let bytes = UserDefaults.standard.data(forKey: key(api)),
-              let look = try? JSONDecoder().decode(Self.self, from: bytes) else { return presets[0] }
+              let look = try? JSONDecoder().decode(Self.self, from: bytes) else { return nil }
         return look
     }
 }
@@ -95,7 +105,7 @@ struct TrailWardrobe: View {
                         picker("装备", ["轻装","相机","登山杖","地图"], $look.gear)
                     }
                     picker("特长", TrailLook.skills, $look.skill)
-                    Text(sync ? "公开主页开启时，其他人可在公开单人出行中看到你的形象与特长。" : "当前形象保存在本机。")
+                    Text(sync ? "公开主页开启时，其他人可在公开单人出行和队伍中看到你的形象与特长。" : "当前形象保存在本机。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(18)
             }.frame(minHeight: 295)
@@ -108,7 +118,7 @@ struct TrailWardrobe: View {
         }
         .task {
             look = TrailLook.local(api)
-            if let api, sync {
+            if let api, sync, !UserDefaults.standard.bool(forKey: TrailLook.key(api) + ".unsynced") {
                 working = true
                 defer { working = false }
                 do {
@@ -162,6 +172,8 @@ struct TrailWardrobe: View {
         defer { working = false }
         do {
             try cache()
+            let pendingKey = TrailLook.key(api) + ".unsynced"
+            UserDefaults.standard.set(true, forKey: pendingKey)
             #if DEBUG
             UserDefaults.standard.set(true, forKey: TrailLook.key(api) + ".localCharacter")
             #endif
@@ -171,6 +183,8 @@ struct TrailWardrobe: View {
                 #if DEBUG
                 UserDefaults.standard.set(saved.look?.character != look.character, forKey: TrailLook.key(api) + ".localCharacter")
                 #endif
+                UserDefaults.standard.removeObject(forKey: pendingKey)
+                NotificationCenter.default.post(name: .trailLookSaved, object: TrailLook.key(api))
             }
             dismiss()
         } catch { message = "已保存在本机，未能同步。请检查网络后重新保存。" }

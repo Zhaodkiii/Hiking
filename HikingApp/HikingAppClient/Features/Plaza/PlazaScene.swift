@@ -572,11 +572,12 @@ extension PlazaScene {
         return cache
     }()
 
-    @MainActor static func mapMarker(for look: TrailLook) -> UIImage? {
+    @MainActor static func mapMarker(for look: TrailLook, portrait: Bool = false) -> UIImage? {
         var key = [look.hair, look.hat, look.coat, look.gear].map(String.init).joined(separator: "-")
         #if DEBUG
         if let id = look.characterIndex { key = TrailLook.characters[id] }
         #endif
+        if portrait { key = "portrait-" + key }
         if let cached = markerCache.object(forKey: key as NSString) { return cached }
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
         let actor = PlazaAssets.hiker(look, moving: false, slot: 0, grouped: false)
@@ -614,7 +615,8 @@ extension PlazaScene {
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = scene
         renderer.pointOfView = camera
-        let frame = renderer.snapshot(atTime: 0, with: CGSize(width: 192, height: 192), antialiasingMode: .multisampling2X)
+        let pixelsPerSide = portrait ? 512 : 192
+        let frame = renderer.snapshot(atTime: 0, with: CGSize(width: pixelsPerSide, height: pixelsPerSide), antialiasingMode: .multisampling2X)
         guard let pixels = frame.cgImage else { return nil }
         let image = UIImage(cgImage: pixels, scale: CGFloat(pixels.height)/64, orientation: .up)
         markerCache.setObject(image, forKey: key as NSString)

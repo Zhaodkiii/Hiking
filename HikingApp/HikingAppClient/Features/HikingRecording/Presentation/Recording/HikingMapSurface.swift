@@ -544,6 +544,7 @@ private enum TrailMapStyle: String, CaseIterable {
 
 private final class HikingPositionView: MKAnnotationView {
     private let beam = CAGradientLayer()
+    private var targetAngle: CGFloat?
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -581,15 +582,41 @@ private final class HikingPositionView: MKAnnotationView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic annotation only") }
 
-    func orient(_ bearing: Double?, camera: Double, animated: Bool) {
+    func orient(_ bearing: Double?, camera: Double, mode: MKUserTrackingMode, animated: Bool) {
         CATransaction.begin()
-        CATransaction.setDisableActions(!animated || beam.isHidden || bearing == nil)
-        CATransaction.setAnimationDuration(0.16)
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         beam.isHidden = bearing == nil
-        if let bearing {
-            beam.setAffineTransform(CGAffineTransform(rotationAngle: (bearing - camera) * .pi / 180))
+        guard mode == .follow, let bearing else {
+            // In heading follow MapKit rotates the map under a fixed beam.
+            targetAngle = nil
+            beam.removeAnimation(forKey: "beamRotation")
+            beam.setAffineTransform(.identity)
+            return
         }
-        CATransaction.commit()
+
+        let angle = CGFloat(bearing - camera) * .pi / 180
+        // Ignore repeated map callbacks and compass noise, including across north.
+        if let targetAngle,
+           abs((angle - targetAngle).remainder(dividingBy: 2 * .pi)) < 1.5 * .pi / 180 {
+            return
+        }
+        let current = (beam.presentation() ?? beam).affineTransform()
+        let start = atan2(current.b, current.a)
+        let shouldAnimate = animated && targetAngle != nil
+        targetAngle = angle
+        beam.setAffineTransform(CGAffineTransform(rotationAngle: angle))
+        guard shouldAnimate else {
+            beam.removeAnimation(forKey: "beamRotation")
+            return
+        }
+        // Retarget from the visible angle along the shortest arc.
+        let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
+        rotation.fromValue = start
+        rotation.toValue = start + (angle - start).remainder(dividingBy: 2 * .pi)
+        rotation.duration = 0.12
+        rotation.timingFunction = CAMediaTimingFunction(name: .linear)
+        beam.add(rotation, forKey: "beamRotation")
     }
 }
 
@@ -956,7 +983,7 @@ private struct TrailMapView: UIViewRepresentable {
             let bearing = (fix ?? map.userLocation.location).flatMap {
                 map.userTrackingMode.hikingBearing(compass: heading, fix: $0)
             }
-            view.orient(bearing, camera: map.camera.heading, animated: animated)
+            view.orient(bearing, camera: map.camera.heading, mode: map.userTrackingMode, animated: animated)
             // MapKit owns its location and camera. Correct only the glyph when the layer
             // uses a different datum. Never feed this display coordinate back to the recorder.
             var offset = CGPoint.zero

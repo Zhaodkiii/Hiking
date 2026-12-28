@@ -47,6 +47,39 @@ class OutingTests(TestCase):
         self.assertFalse({"members", "meeting", "room_id"} & result["teams"][0].keys())
         self.assertFalse(self.get(self.public_api, url + "&plaza=true")["people"])
 
+    def test_plaza_team_looks(self):
+        from hiking_routes.models import HikingProfile
+        leader = dict(hair=1, hat=2, coat=3, gear=0, skill=1)
+        guest = dict(leader, coat=4, gear=2)
+        HikingProfile.objects.update_or_create(user=self.host, defaults=dict(is_public=True, plaza_look=leader))
+        profile, _ = HikingProfile.objects.update_or_create(user=self.reader, defaults=dict(is_public=True, plaza_look=guest))
+        pid = self.create_team()["plan_id"]
+        url = f"outings/calendar/?destination_id={self.place.uuid}&day={today()}&days=7&plaza=true"
+
+        def cast(client):
+            return self.get(client, url)["teams"][0]["member_looks"]
+
+        self.apply(pid)
+        self.assertEqual(cast(self.member_api), [leader])
+        path = "map-chat/plan-live/" + pid + "/"
+        request = self.get(self.host_api, path)["requests"][0]
+        self.write(self.host_api, "post", path, dict(action="approve", target_id=request["id"]))
+        self.assertEqual(cast(self.other_api), [leader, guest])
+        self.assertEqual(cast(self.member_api), [guest, leader])
+        block = PlanBlock.objects.create(blocker=self.other, blocked=self.reader)
+        self.assertEqual(cast(self.other_api), [leader, None])
+        block.delete()
+        self.assertEqual(cast(self.public_api), [leader, guest])
+        profile.plaza_look = dict(guest, hat=1)
+        profile.save(update_fields=["plaza_look"])
+        self.assertEqual(cast(self.host_api), [leader, profile.plaza_look])
+        profile.is_public = False
+        profile.save(update_fields=["is_public"])
+        self.assertEqual(cast(self.other_api), [leader, None])
+        self.assertEqual(cast(self.member_api), [profile.plaza_look, leader])
+        self.assertEqual(cast(self.public_api), [leader, None])
+        self.assertNotIn("member_looks", self.calendar(self.host_api)["teams"][0])
+
     def test_private_and_change(self):
         uid = self.register(self.member_api, visible=False)
         self.assertFalse(self.calendar(self.host_api)["people"])

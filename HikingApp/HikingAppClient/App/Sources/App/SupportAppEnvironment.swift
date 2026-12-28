@@ -10,6 +10,14 @@ enum SupportAppEnvironment: String, CaseIterable, Sendable {
     /// 图片预览开关：.quickLook 系统弹窗，.secondCamera 相机风格全屏。修改后重新运行。
     static let imagePreviewStyle: ImagePreviewStyle = .secondCamera
 
+    /// 地点页找同行：.timeline2D 换装形象时间轴，.game3D 原互动广场。修改后重新运行。
+    static let destinationPlazaStyle: DestinationPlazaStyle = .timeline2D
+
+    enum DestinationPlazaStyle: Sendable {
+        case timeline2D
+        case game3D
+    }
+
     static let current: SupportAppEnvironment = {
         #if DEBUG
         return .debug

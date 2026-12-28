@@ -69,6 +69,7 @@ struct OutingData: Decodable {
         var day, area, routeId: String?
         let size, capacity: Int
         let member, pending: Bool
+        var memberLooks: [TrailLook?]? = nil
     }
     let teams: [Listing]
     let people: [OutingPerson]

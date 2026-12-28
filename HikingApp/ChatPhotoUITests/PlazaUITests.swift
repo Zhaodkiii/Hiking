@@ -128,10 +128,85 @@ nonisolated final class PlazaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["plaza.action"].waitForExistence(timeout:5))
     }
 
+    @MainActor func testTimelineWardrobe() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let args = ["-plaza-test","-my-outings","-few","-AppleLanguages","(zh-Hans)"]
+        for color in ["橙", "紫"] {
+            app.launchArguments = args + ["-wardrobe"]
+            app.launch()
+            let custom = app.segmentedControls.buttons["自定义"]
+            XCTAssertTrue(custom.waitForExistence(timeout: 15))
+            custom.tap()
+            app.buttons["远足"].firstMatch.tap()
+            app.buttons[color].firstMatch.tap()
+            app.buttons["保存"].tap()
+            app.launchArguments = args + ["-preview","-plaza-2d"]
+            app.launch()
+            XCTAssertTrue(app.buttons["timeline.select.1"].waitForExistence(timeout: 25))
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "本人换装-" + color
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
+    @MainActor func testTimeline() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-plaza-test","-preview","-plaza-2d","-AppleLanguages","(zh-Hans)"]
+        app.launch()
+        let team = app.buttons["timeline.select.0"]
+        let solo = app.buttons["timeline.select.1"]
+        let action = app.buttons["plaza.action"]
+        XCTAssertTrue(team.waitForExistence(timeout: 35))
+        XCTAssertFalse(app.buttons["plaza.expand"].exists)
+        func capture(_ title: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = title
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        XCTAssertTrue(solo.isHittable)
+        capture("2D-地点详情")
+        for (entry, label, name) in [(team,"申请加入","2D-队伍详情"),(solo,"聊聊并邀同行","2D-单人详情")] {
+            entry.tap()
+            XCTAssertTrue(action.waitForExistence(timeout: 8))
+            XCTAssertEqual(action.label,label)
+            XCTAssertTrue(app.buttons["timeline.route"].isHittable)
+            capture(name)
+            action.tap()
+            XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+            app.alerts.firstMatch.buttons.firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(team.waitForExistence(timeout: 6))
+        }
+        let y = solo.frame.midY / app.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: y))
+        start.press(forDuration: 0.08,thenDragTo:app.coordinate(withNormalizedOffset: CGVector(dx: 0.27,dy: y)),
+                    withVelocity: .slow,thenHoldForDuration:0.1)
+        XCTAssertTrue(app.buttons["timeline.select.3"].isHittable)
+        XCTAssertFalse(team.isHittable)
+        app.buttons["timeline.all"].tap()
+        XCTAssertTrue(app.navigationBars["全部同行"].waitForExistence(timeout: 6))
+        capture("2D-全部同行")
+        app.buttons["timeline.row.team0"].firstMatch.tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 6))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["全部同行"].waitForExistence(timeout: 6))
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["plaza.date"].firstMatch.tap()
+        app.buttons["今天"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["timeline.empty"].waitForExistence(timeout: 6))
+        app.buttons["plaza.date"].firstMatch.tap()
+        app.buttons["未来 7 天"].firstMatch.tap()
+        XCTAssertTrue(team.waitForExistence(timeout: 8))
+    }
+
     @MainActor func testDestinationLayout() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-plaza-test","-preview","-AppleLanguages","(zh-Hans)"]
+        app.launchArguments = ["-plaza-test","-preview", "-plaza-3d", "-AppleLanguages","(zh-Hans)"]
         app.launch()
         XCTAssertTrue(app.buttons["plaza.select.0"].waitForExistence(timeout:30))
         XCTAssertFalse(app.buttons["hikingDiscovery.filters"].exists)
@@ -194,10 +269,14 @@ nonisolated final class PlazaUITests: XCTestCase {
     @MainActor func testBrowseFocusAndFilter() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-plaza-test", "-preview", "-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-plaza-test", "-preview", "-plaza-3d", "-AppleLanguages", "(zh-Hans)"]
         app.launch()
         let expand = app.buttons["plaza.expand"]
         XCTAssertTrue(expand.waitForExistence(timeout:25))
+        let proof = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        proof.name = "3D-地点详情"
+        proof.lifetime = .keepAlways
+        add(proof)
         expand.tap()
         let back = app.buttons["plaza.back"]
         XCTAssertTrue(back.waitForExistence(timeout:15))

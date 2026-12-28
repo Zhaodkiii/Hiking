@@ -642,9 +642,9 @@ struct SupportMainCoordinatorView: View {
             }
             .badge(messageBadge > 0 ? Text(messageBadge > 99 ? "99+" : String(messageBadge)) : nil)
 
-            Tab(SecondCameraEditorL10n.Home.tabTitle, systemImage: "camera.fill", value: SupportRootTab.secondCamera) {
-                SecondCameraHomeView()
-            }
+//            Tab(SecondCameraEditorL10n.Home.tabTitle, systemImage: "camera.fill", value: SupportRootTab.secondCamera) {
+//                SecondCameraHomeView()
+//            }
 
             Tab("我的", systemImage: "person.fill", value: SupportRootTab.settings) {
                 HikingProfileHome(api: destinationAPI, formal: formalOwner != nil,

@@ -129,6 +129,7 @@ def calendar_data(v, place, user, *, admin=False):
     totals = defaultdict(int)
     singles = defaultdict(int)
     teams, people = [], []
+    casts = []
     my_teams = defaultdict(list)
     faces = defaultdict(list)
     accepted = Participant.objects.filter(status="accepted", user__is_active=True,
@@ -166,6 +167,9 @@ def calendar_data(v, place, user, *, admin=False):
                                   route_title=plan.route_version.title if plan.route_visible else None,
                                   member=member, pending=not member and plan.requested))
                 if plaza:
+                    # Keep the viewer first for local wardrobe edits. Never serialize IDs.
+                    ordered = sorted(ids, key=lambda uid: (uid != owner_id, uid != plan.organizer_id, uid))
+                    casts.append([uid if uid not in hidden else None for uid in ordered])
                     teams[-1].update(day=day, area=plan.public_meet_area,
                                      route_id=str(plan.route_version.uuid) if plan.route_visible else None)
     my_pairs = {}
@@ -201,10 +205,17 @@ def calendar_data(v, place, user, *, admin=False):
         )
     portraits = avatar_page([r.user for r in people] + [u for group in faces.values() for u in group])
     singles_data = [solo_data(row, user, portraits) for row in people]
-    if plaza and people:
+    if plaza and (people or casts):
         from hiking_routes.profiles import visible_profiles
-        looks = dict(visible_profiles(user).filter(user_id__in=[p.user_id for p in people])
+        needed = {p.user_id for p in people}
+        needed.update(uid for cast in casts for uid in cast if uid is not None)
+        looks = dict(visible_profiles(user).filter(user_id__in=needed)
                      .values_list("user_id", "plaza_look"))
+        if owner_id in needed and owner_id not in looks:
+            from hiking_routes.models import HikingProfile
+            looks[owner_id] = HikingProfile.objects.filter(user_id=owner_id).values_list("plaza_look", flat=True).first()
+        for team, cast in zip(teams, casts):
+            team["member_looks"] = [looks.get(uid) or None for uid in cast]
         for person, record in zip(people, singles_data):
             record["look"] = looks.get(person.user_id) or None
     teams.sort(key=lambda p: (not p["member"], not p["pending"], p["size"] >= p["capacity"], p["departure"] or "99"))

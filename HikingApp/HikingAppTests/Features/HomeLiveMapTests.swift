@@ -1,8 +1,27 @@
+import SwiftUI
 import MapKit
 import XCTest
 @testable import HikingApp
 
 nonisolated final class HomeLiveMapTests: XCTestCase {
+    @MainActor func testNotificationCenterDoesNotRestartHomeRefresh() {
+        var lifecycle = HomeRefreshLifecycle()
+        var changes = [Bool]()
+        let phases: [ScenePhase] = [.inactive, .active, .inactive, .active, .inactive, .active]
+        for phase in phases {
+            let before = lifecycle.active
+            lifecycle.update(phase)
+            if before != lifecycle.active { changes.append(lifecycle.active) }
+        }
+        XCTAssertEqual(changes, [true])
+        lifecycle.update(.background)
+        XCTAssertFalse(lifecycle.active)
+        lifecycle.update(.inactive)
+        XCTAssertFalse(lifecycle.active)
+        lifecycle.update(.active)
+        XCTAssertTrue(lifecycle.active)
+    }
+
     @MainActor func testPreviewWaitsForAnotherActivePersonAndHonorsManualMode() {
         let now = Date()
         func person(mine: Bool = false, expiresIn: TimeInterval = 30) -> LivePerson {

@@ -75,6 +75,7 @@ struct HikingHomeView: View {
     @State private var localDraft: HikingPlanDraft?
     @State private var localDraftScope: String?
     @State private var downloadedRoute: HikingDownloadedRoute?
+    @State private var refreshLifecycle = HomeRefreshLifecycle()
     @State private var appearance = 0
     @State private var personalRetry = 0
     @State private var showsRegions = false
@@ -195,10 +196,13 @@ struct HikingHomeView: View {
             appearance += 1
         }
         .onAppear { appearance += 1 }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            refreshLifecycle.update(phase)
+        }
         .task(id: HomeRefresh(region: routeKey, accountID: personalReadAccount,
-                              signedIn: cloudReady && planning.api?.accountID != nil, active: scenePhase == .active,
+                              signedIn: cloudReady && planning.api?.accountID != nil, active: refreshLifecycle.active,
                               appearance: appearance, personalRetry: personalRetry)) {
-            if scenePhase == .active { await refresh() }
+            if refreshLifecycle.active { await refresh() }
         }
         .task { await loadRegions() }
     }
@@ -634,7 +638,7 @@ struct HikingHomeView: View {
             repeat {
                 let firstPage = token == nil
                 let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
-                    guard firstPage, routeKey == key, requestID == request,
+                    guard firstPage, selection == nil, routeKey == key, requestID == request,
                           let cached = snapshot as? HomeExplorePage else { return }
                     places = cached.destinations
                     routes.complete(request, items: cached.items, cacheDate: date)
@@ -648,6 +652,9 @@ struct HikingHomeView: View {
                 destinations += page.destinations.filter { ids.insert($0.id).inserted }
                 token = page.nextCursor
                 if let token, !cursors.insert(token).inserted { throw DestinationAPIError.response }
+                // A selected route may be on a later page. Keep its card and camera
+                // until the complete result can confirm whether it still exists.
+                if selection != nil && token != nil { continue }
                 nextCursor = token
                 moreFailed = false
                 recommendationFailed = false
@@ -972,6 +979,20 @@ private extension HikingHomeView {
                 personalPlans = nil
             }
             personalError = true
+        }
+    }
+}
+
+struct HomeRefreshLifecycle {
+    private(set) var active = false
+
+    mutating func update(_ phase: ScenePhase) {
+        // Notification Center briefly interrupts interaction without leaving the foreground.
+        switch phase {
+        case .active: active = true
+        case .background: active = false
+        case .inactive: break
+        @unknown default: break
         }
     }
 }

@@ -9,6 +9,8 @@ struct PlazaVisit: Identifiable {
     var person: OutingPerson?
     let date: Date
     let looks: [TrailLook]
+    // The 2D roster keeps every slot, including private or unconfigured appearances.
+    var portraits: [TrailLook?]? = nil
     var specialties: [String]? = nil
     var id: String { team?.id ?? person?.id ?? "" }
     var name: String { team?.title ?? person?.name ?? "" }
@@ -33,16 +35,18 @@ struct PlazaVisit: Identifiable {
         if person?.mine == true { return "编辑出行" }
         return person?.invites == true ? "聊聊并邀同行" : "聊一聊"
     }
-    static func entries(_ data: OutingData, start: Date, mine: TrailLook) -> [Self] {
+    static func entries(_ data: OutingData, start: Date, mine: TrailLook?, preferLocal: Bool = true) -> [Self] {
         let teams = data.teams.map { item in
-            // The public contract provides a count, never the roster. Other figures are illustrative.
-            var cast = Array(TrailLook.presets.prefix(min(4,max(item.size,1))))
-            if item.member { cast[0] = mine }
-            return Self(team:item,date:item.day.flatMap(OutingClock.wire.date(from:)) ?? start,looks:cast)
+            var portraits = item.memberLooks ?? Array(repeating: nil, count: max(1, item.size))
+            if item.member, !portraits.isEmpty, preferLocal || portraits[0] == nil, let mine { portraits[0] = mine }
+            // The original 3D stage fits four actors. Its fallback cast stays on that stage.
+            let cast = portraits.prefix(4).enumerated().map { $0.element ?? TrailLook.presets[$0.offset] }
+            return Self(team:item,date:item.day.flatMap(OutingClock.wire.date(from:)) ?? start,
+                        looks:cast, portraits:portraits)
         }
         let people = data.people.filter { $0.visible || $0.mine }.map { p in
-            let appearance = p.mine ? mine : p.look
-            return Self(person:p,date:p.date,looks:[appearance ?? TrailLook.presets[3]],specialties:appearance.map { [$0.specialty] })
+            let appearance = p.mine && (preferLocal || p.look == nil) ? (mine ?? p.look) : p.look
+            return Self(person:p,date:p.date,looks:[appearance ?? TrailLook.presets[3]],portraits:[appearance],specialties:appearance.map { [$0.specialty] })
         }
         return (teams+people).sorted {
             if $0.date != $1.date { return $0.date < $1.date }
@@ -64,6 +68,18 @@ struct PlazaWindow: View {
     var routeVersion: String?
     var selectedDate: Binding<Date?>?
     private var header: Bool { routeVersion != nil }
+    private var timeline: Bool {
+        guard !header, !startExpanded else { return false }
+        #if DEBUG
+        // Only local UI fixtures may override the app's single build setting.
+        if sample != nil {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-plaza-3d") { return false }
+            if args.contains("-plaza-2d") { return true }
+        }
+        #endif
+        return SupportAppEnvironment.destinationPlazaStyle == .timeline2D
+    }
     @State private var hasOpened = false
     @State private var localDay: Date?
     private var day: Date? {
@@ -93,7 +109,7 @@ struct PlazaWindow: View {
         VStack(spacing: 10) {
             if !header {
                 HStack {
-                    Text(place.name.contains("湖") ? "湖畔小广场" : "徒步小广场").font(.title.bold())
+                    Text(timeline ? "找同行" : (place.name.contains("湖") ? "湖畔小广场" : "徒步小广场")).font(.title.bold())
                     Spacer()
                     Button { if sample != nil { demoNotice = true } else { roster = true } } label: {
                         Label("约伴",systemImage:"plus").font(.headline)
@@ -106,35 +122,16 @@ struct PlazaWindow: View {
                 }
                 .padding(.horizontal,11)
             }
-            ZStack {
-                if !full {
-                    PlazaViewport(visits:visits, routes:routes, page:$page, focus:$focus, preview:true, routeHeader:header, lakePreview:place.name.contains("湖"),
-                                  open: { full = true }, activate: { _ in }, showRoute: {_ in})
+            if timeline {
+                PlazaTimeline(visits: visits, loading: loading, error: error, guest: api.accountID == nil,
+                              retry: { refresh += 1 }, dateControl: { dateButton }) { visit in
+                    PlazaExploration(api: api, place: place, routes: routes, selectRoute: selectRoute,
+                                     visits: visits, page: $page, focus: $focus, sample: sample != nil,
+                                     dateControl: { EmptyView() }, reload: { refresh += 1 }, timelineVisit: visit)
                 }
-                VStack {
-                    if header { Spacer() }
-                    HStack {
-                        dateButton
-                        Spacer()
-                        Button { focus = nil; full = true } label: {
-                            Image(systemName:"arrow.up.left.and.arrow.down.right").bold()
-                                .frame(width:36,height:36).background(.regularMaterial,in:Circle()).frame(width:44,height:44)
-                        }.accessibilityLabel("全屏广场").accessibilityIdentifier("plaza.expand")
-                    }
-                    if !header { Spacer() }
-                    if loading { ProgressView().padding().background(.regularMaterial,in:Circle()) }
-                    else if let error {
-                        Button(error + " · 重试") { refresh += 1 }.font(.footnote)
-                            .padding(10).background(.regularMaterial,in:Capsule())
-                    } else if visits.isEmpty {
-                        Text(api.accountID == nil ? "暂无公开队伍 · 登录查看单人" : "还没有公开约伴")
-                            .font(.subheadline).padding(10).background(.regularMaterial,in:Capsule())
-                    }
-                }.padding(10).padding(.bottom, header ? 20 : 0)
+            } else {
+                gamePreview
             }
-            .foregroundStyle(.primary)
-            .tint(.primary)
-            .aspectRatio(header ? 1.18 : 1.62,contentMode:.fit).clipShape(.rect(cornerRadius:header ? 0 : 22))
         }
         .padding(.horizontal,header ? 0 : 6).padding(.top,header ? 0 : 12).padding(.bottom,header ? 0 : 14)
         .task(id:"\(day?.timeIntervalSince1970 ?? 0):\(refresh):\(place.id):\(api.accountID ?? 0)") { await load() }
@@ -161,6 +158,38 @@ struct PlazaWindow: View {
         }
     }
 
+    private var gamePreview: some View {
+        ZStack {
+            if !full {
+                PlazaViewport(visits:visits, routes:routes, page:$page, focus:$focus, preview:true, routeHeader:header, lakePreview:place.name.contains("湖"),
+                              open: { full = true }, activate: { _ in }, showRoute: {_ in})
+            }
+            VStack {
+                if header { Spacer() }
+                HStack {
+                    dateButton
+                    Spacer()
+                    Button { focus = nil; full = true } label: {
+                        Image(systemName:"arrow.up.left.and.arrow.down.right").bold()
+                            .frame(width:36,height:36).background(.regularMaterial,in:Circle()).frame(width:44,height:44)
+                    }.accessibilityLabel("全屏广场").accessibilityIdentifier("plaza.expand")
+                }
+                if !header { Spacer() }
+                if loading { ProgressView().padding().background(.regularMaterial,in:Circle()) }
+                else if let error {
+                    Button(error + " · 重试") { refresh += 1 }.font(.footnote)
+                        .padding(10).background(.regularMaterial,in:Capsule())
+                } else if visits.isEmpty {
+                    Text(api.accountID == nil ? "暂无公开队伍 · 登录查看单人" : "还没有公开约伴")
+                        .font(.subheadline).padding(10).background(.regularMaterial,in:Capsule())
+                }
+            }.padding(10).padding(.bottom, header ? 20 : 0)
+        }
+        .foregroundStyle(.primary)
+        .tint(.primary)
+        .aspectRatio(header ? 1.18 : 1.62,contentMode:.fit).clipShape(.rect(cornerRadius:header ? 0 : 22))
+    }
+
     private var dateButton: some View {
         Menu {
             Button("未来 7 天") { day = nil }
@@ -176,7 +205,7 @@ struct PlazaWindow: View {
                 Image(systemName:"chevron.down").font(.caption.bold())
             }
                 .font(.subheadline.bold()).padding(.horizontal,12).frame(height:35)
-                .foregroundStyle(Color.outingGreen).background(.regularMaterial,in:Capsule()).frame(minHeight:44)
+                .foregroundStyle(Color.outingGreen).background { if !timeline { Capsule().fill(.regularMaterial) } }.frame(minHeight:44)
         }.accessibilityIdentifier("plaza.date")
     }
 
@@ -200,7 +229,8 @@ struct PlazaWindow: View {
             } else {
                 let result = try await api.outingCalendar(place,start,days:count,plaza:true)
                 try Task.checkCancellation()
-                fresh = PlazaVisit.entries(result,start:start,mine:TrailLook.local(api))
+                fresh = PlazaVisit.entries(result,start:start,mine:TrailLook.cached(api),
+                                           preferLocal:TrailLook.preferredLocal(api))
             }
             try Task.checkCancellation()
             let filtered = fresh.filter { routeVersion == nil || $0.routeID == routeVersion }

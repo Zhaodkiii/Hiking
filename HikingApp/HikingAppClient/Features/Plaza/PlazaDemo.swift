@@ -44,8 +44,18 @@ struct PlazaDemo: View {
         for i in 0..<6 {
             let date = OutingClock.add(i+1,to:OutingClock.today)
             let day = OutingClock.wire.string(from:date)
-            let team = OutingData.Listing(id:"team\(i)",title:Self.castStudy ? "飞屋探险队" : ["湖畔摄影","柳下晨走","赏花小队"][i%3],departure:"07:30",
+            var team = OutingData.Listing(id:"team\(i)",title:Self.castStudy ? "飞屋探险队" : ["湖畔摄影","柳下晨走","赏花小队"][i%3],departure:"07:30",
                 routeTitle:"环湖线",day:day,area:"南门集合",routeId:"v0",size:Self.castStudy ? 4 : 3+i%2,capacity:5,member:mine,pending:false)
+            let cast: [TrailLook] = (0..<team.size).map { slot in
+                var look = TrailLook.presets[slot]
+                if i > 0 && !Self.castStudy {
+                    look.coat = (look.coat + i) % TrailLook.palette.count
+                    look.hat = (look.hat + i) % 3
+                    look.gear = (look.gear + i) % 4
+                }
+                return look
+            }
+            team.memberLooks = cast
             let person = OutingPerson(id:"solo\(i)",day:day,name:Self.castStudy ? ["卡尔","小罗","道格","凯文"][Self.soloIndex] : ["小林","阿远","小禾"][i%3],destinationId:"lake",
                 destination:"大明湖",note:"北门集合，边走边拍",routeId:"v2",route:"北岸漫步线",departure:"16:30",avatarUrl:nil,
                 mine:mine,invites:true,visible:true,revision:1)
@@ -54,7 +64,7 @@ struct PlazaDemo: View {
                 entries += PlazaVisit.entries(data, start: date, mine: TrailLook.local(api))
                 continue
             }
-            entries.append(PlazaVisit(team:team,date:date,looks:Array(TrailLook.presets.prefix(team.size)),specialties:Self.castStudy ? ["探路","带队","追踪","观察"] : Array(["带队","摄影","识路","跟拍"].prefix(team.size))))
+            entries.append(PlazaVisit(team:team,date:date,looks:cast,specialties:Self.castStudy ? ["探路","带队","追踪","观察"] : Array(["带队","摄影","识路","跟拍"].prefix(team.size))))
             entries.append(PlazaVisit(person:person,date:date,looks:[TrailLook.presets[(3+i)%4]],specialties:Self.castStudy ? [["带队","观察","追踪","探路"][Self.soloIndex]] : [TrailLook.presets[(3+i)%4].specialty]))
         }
         visits = flags.contains("-few") ? Array(entries.prefix(2)) : entries
