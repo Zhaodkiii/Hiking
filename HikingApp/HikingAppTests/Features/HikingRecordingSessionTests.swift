@@ -14,6 +14,44 @@ nonisolated final class HikingRecordingSessionTests: XCTestCase {
         override func stopUpdatingLocation() {}
     }
 
+    @MainActor func testMapEntryPreservesCurrentRecording() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(locationManager: TestLocations(), storeDirectory: directory)
+        let json = """
+        {"id":"a","versionId":"a1","versionNo":1,"title":"山脊线","difficulty":"easy",
+         "coverage":"complete","distanceM":800,"geometry":{"type":"MultiLineString","coordinates":[[[117,31],[117.01,31.01]]]}}
+        """
+        let full = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
+        var preview = full
+        preview.geometry = nil
+        try await session.prepareMapRecording(route: preview) { version in
+            XCTAssertEqual(version, full.versionId)
+            return full
+        }
+        XCTAssertEqual(session.mapReferenceID, full.versionId)
+        XCTAssertEqual(session.phase, .ready)
+        XCTAssertNil(try session.store?.unfinished())
+        let other = try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.replacingOccurrences(of: "a1", with: "a2").utf8))
+        do {
+            try await session.prepareMapRecording(route: preview) { _ in other }
+            XCTFail("A different route version must not replace the selected reference")
+        } catch is TrackStoreError {}
+        XCTAssertEqual(session.mapReferenceID, full.versionId)
+        try await session.prepareMapRecording(route: nil) { _ in throw DestinationAPIError.response }
+        XCTAssertNil(session.mapReferenceID)
+        XCTAssertTrue(session.referenceSegments.isEmpty)
+        XCTAssertTrue(session.selectPublishedReference(full))
+        session.start()
+        try await session.prepareMapRecording(route: nil) { _ in throw DestinationAPIError.response }
+        XCTAssertEqual(session.phase, .recording)
+        XCTAssertEqual(session.mapReferenceID, full.versionId)
+        session.pause()
+        try await session.prepareMapRecording(route: preview) { _ in throw DestinationAPIError.response }
+        XCTAssertEqual(session.phase, .paused)
+        XCTAssertEqual(session.mapReferenceID, full.versionId)
+    }
+
     @MainActor func testFinishedTeamRecordKeepsPlanLink() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

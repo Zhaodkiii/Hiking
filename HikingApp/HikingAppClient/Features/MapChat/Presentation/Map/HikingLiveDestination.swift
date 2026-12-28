@@ -76,6 +76,12 @@ struct HikingLiveDestination: View {
             })
             .overlay(alignment: .bottom) {
                 VStack(spacing: 10) {
+                    if !composing && layer.selection.isEmpty {
+                        let route = showRoutes ? items.first { $0.versionId == selectedID } : nil
+                        LiveMapRecordingButton(route: route)
+                            .id(route?.versionId)
+                            .padding(.bottom, 6)
+                    }
                     if showRoutes && !composing {
                         if failed {
                             Button("线路未全部加载，轻点重试") { retry += 1 }

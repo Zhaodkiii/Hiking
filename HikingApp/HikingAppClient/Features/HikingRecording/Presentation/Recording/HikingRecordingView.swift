@@ -211,7 +211,7 @@ struct HikingRecordingView: View {
         .sheet(isPresented: $drawerOpen, onDismiss: {
             // UIKit also dismisses the sheet when its whole host is removed.
             // Only a transition we initiated can have a pending action.
-            guard drawerDismissing || closing else { return }
+            guard drawerDismissing else { return }
             drawerDismissing = false
             if closing { onClose() }
             else { updateDrawerVisibility() }
@@ -576,9 +576,12 @@ struct HikingRecordingView: View {
     }
 
     private func finishClose() {
-        live.closeMapInteraction()
+        guard !closing else { return }
         closing = true
-        if drawerOpen { drawerOpen = false } else if !drawerDismissing { onClose() }
+        live.closeMapInteraction()
+        // Dismiss the cover with its drawer still attached. Only wait for a
+        // sheet transition that was already in progress when close was tapped.
+        if !drawerDismissing { onClose() }
     }
 
     private func updateMapMonitoring() {

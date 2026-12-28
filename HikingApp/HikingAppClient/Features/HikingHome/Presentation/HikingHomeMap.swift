@@ -315,6 +315,12 @@ struct HikingHomeMap: View {
 
     private func bottom(_ place: HikingDestination) -> some View {
         VStack(spacing: 8) {
+            if !live.composing && avatars.selection.isEmpty {
+                let route = routesVisibility.visible ? items.first { $0.versionId == selectedID } : nil
+                LiveMapRecordingButton(route: route)
+                    .id(route?.versionId)
+                    .padding(.bottom, 8)
+            }
             if routesVisibility.visible && !live.composing {
                 if failed {
                     Button("线路未全部加载，轻点重试") { retry += 1 }.buttonStyle(.glass)

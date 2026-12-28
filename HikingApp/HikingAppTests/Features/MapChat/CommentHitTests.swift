@@ -30,7 +30,10 @@ nonisolated final class CommentHitTests: XCTestCase {
             showPeople: .constant(true), showDanmaku: .constant(true), people: [person],
             comments: AnyView(MapProbe(view: comments).frame(width: 120, height: 40)),
             chatBar: AnyView(MapProbe(view: input).frame(height: 46)), showRoutes: .constant(true), detail: .constant(nil))
-        window.rootViewController = UIHostingController(rootView: destination.environment(runtime))
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = HikingRecordingSession(storeDirectory: directory)
+        window.rootViewController = UIHostingController(rootView: destination.environment(runtime).environmentObject(session))
         window.isHidden = false
         defer { window.isHidden = true; runtime.stop() }
         window.layoutIfNeeded()
