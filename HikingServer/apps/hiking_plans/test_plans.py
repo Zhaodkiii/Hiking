@@ -233,6 +233,37 @@ class PlanWorkflowTests(TestCase):
             "itinerary_revision": live["itinerary_revision"], "rules_accepted": True,
         }, 409)
 
+    def test_created_teams_require_original_and_current_organizer(self):
+        url = "me/plans/?scope=created_teams&view=home"
+
+        def ids(client):
+            items = self.get(client, url)["items"]
+            self.assertTrue(all(p["role"] == "organizer" for p in items))
+            return {p["id"] for p in items}
+
+        self.write(self.host_api, "post", "plans/", self.draft_data(), 201)
+        self.assertEqual(ids(self.host_api), set())
+        first, path = self.create_plan()
+        self.apply(self.member_api, path, first["itinerary_revision"])
+        self.assertEqual(ids(self.member_api), set())
+        Participant.objects.filter(plan__uuid=first["id"], user=self.reader).update(status="accepted")
+        self.assertEqual(ids(self.member_api), set())
+        second, _ = self.create_plan()
+        self.assertEqual(ids(self.host_api), {first["id"], second["id"]})
+        page = self.get(self.host_api, url + "&limit=1")
+        self.assertTrue(page["next_cursor"])
+        Plan.objects.filter(uuid=first["id"]).update(organizer=self.other)
+        self.assertEqual(ids(self.other_api), set())
+        self.assertEqual(ids(self.host_api), {second["id"]})
+        plan = Plan.objects.filter(uuid=second["id"])
+        plan.update(visibility="private")
+        self.assertEqual(ids(self.host_api), set())
+        plan.update(visibility="invite", lifecycle="confirmed")
+        self.assertEqual(ids(self.host_api), {second["id"]})
+        for state in ("cancelled", "completed", "expired"):
+            plan.update(lifecycle=state)
+            self.assertEqual(ids(self.host_api), set())
+
     def test_home_and_organizer_actions_follow_departure_clock(self):
         live, path = self.create_plan()
         self.apply(self.member_api, path, live["itinerary_revision"])

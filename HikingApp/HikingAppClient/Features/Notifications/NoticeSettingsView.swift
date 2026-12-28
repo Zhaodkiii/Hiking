@@ -15,7 +15,7 @@ struct NoticeSettingsView: View {
                         NoticePreferenceConflict(service: service, changes: changes)
                     }
                     Section {
-                        LabeledContent(L10n.ui("系统通知"), value: Self.permissionTitle(service.permission))
+                        SettingRow(icon: "bell", title: L10n.ui("系统通知"), detail: Self.permissionTitle(service.permission))
                         if service.permission == "denied" {
                             Label(L10n.ui("系统通知已关闭，仍可在消息页查看。"), systemImage: "exclamationmark.circle")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -37,12 +37,12 @@ struct NoticeSettingsView: View {
                             Button(L10n.ui("开启通知")) { prompt = true }
                         } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                             Button(L10n.ui("前往系统设置")) { openURL(url) { opened in manualPath = !opened } }
-                            if manualPath { Text(L10n.ui("请前往 iOS 设置 → 通知 → 徒步")) }
+                            if manualPath { Text(L10n.ui("请前往 iOS 设置 → 通知 → 徒步", L10n.appName)) }
                         }
                         if service.allowed {
                             NoticeSwitch(service: service, key: "badge_enabled", title: L10n.ui("桌面角标"))
                         }
-                        NavigationLink(L10n.ui("设备与推送自检")) { NoticeDiagnostics(service: service) }
+                        NavigationLink { NoticeDiagnostics(service: service) } label: { SettingRow(icon: "iphone", title: L10n.ui("设备与推送自检")) }
                     } header: {
                         Text(L10n.ui("本机"))
                     } footer: {
@@ -50,9 +50,11 @@ struct NoticeSettingsView: View {
                     }
                     Section {
                         NoticeSwitch(service: service, key: "push_enabled", title: L10n.ui("接收推送通知"))
-                        NavigationLink(L10n.ui("分类提醒")) { NoticeTopics(service: service) }
-                        NavigationLink(L10n.ui("免打扰时段")) { QuietHours(service: service) }
-                            .badge(service.prefs["quiet"]["enabled"].bool() ? L10n.ui("开启") : L10n.ui("关闭"))
+                        NavigationLink { NoticeTopics(service: service) } label: { SettingRow(icon: "square.grid.2x2", title: L10n.ui("分类提醒")) }
+                        NavigationLink { QuietHours(service: service) } label: {
+                            SettingRow(icon: "moon", title: L10n.ui("免打扰时段"),
+                                       detail: service.prefs["quiet"]["enabled"].bool() ? L10n.ui("开启") : L10n.ui("关闭"))
+                        }
                         NoticeSwitch(service: service, key: "sound", title: L10n.ui("允许通知声音"))
                     } header: {
                         Text(L10n.ui("账号提醒"))
@@ -65,7 +67,7 @@ struct NoticeSettingsView: View {
                         NoticeSwitch(service: service, key: "in_app_haptic", title: L10n.ui("触感"), initial: false)
                     }
                     NoticePrivacyOptions(service: service)
-                    NavigationLink(L10n.ui("查看通知中心")) { NoticeCenterView() }
+                    NavigationLink { NoticeCenterView() } label: { SettingRow(icon: "tray", title: L10n.ui("查看通知中心")) }
                 }
                 .task {
                     await service.inspectPermission()
@@ -75,7 +77,7 @@ struct NoticeSettingsView: View {
             } else {
                 Form {
                     Section(L10n.ui("本机")) {
-                        LabeledContent(L10n.ui("系统通知"), value: Self.permissionTitle(guestStatus))
+                        SettingRow(icon: "bell", title: L10n.ui("系统通知"), detail: Self.permissionTitle(guestStatus))
                     }
                     Section {
                         if let signIn { Button(L10n.ui("登录"), action: signIn) }
@@ -88,7 +90,7 @@ struct NoticeSettingsView: View {
             }
         }
         .navigationTitle(L10n.ui("消息通知"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsSurface()
     }
     static func permissionTitle(_ permission: String) -> String {
         switch permission {
@@ -118,7 +120,7 @@ struct NoticePrivacyOptions: View {
         } header: {
             Text(L10n.ui("隐私"))
         } footer: {
-            Text(service.prefs["preview"].text == "type" ? L10n.ui("示例　行程有更新，请打开查看") : L10n.ui("示例　徒步有新消息"))
+            Text(service.prefs["preview"].text == "type" ? L10n.ui("示例　行程有更新，请打开查看") : L10n.ui("示例　徒步有新消息", L10n.appName))
         }
         Section {
             consent(service, "campaign", L10n.ui("活动通知"))
@@ -186,6 +188,7 @@ struct NoticeTopics: View {
             }
             NoticeStatus(service: service)
         }.navigationTitle(L10n.ui("分类提醒"))
+        .settingsSurface()
     }
 }
 
@@ -246,6 +249,7 @@ struct QuietHours: View {
             }
         }
         .navigationTitle(L10n.ui("免打扰时段"))
+        .settingsSurface()
         .onAppear {
             start = date("start", hour: 22)
             end = date("end", hour: 8)
@@ -287,7 +291,7 @@ struct NoticeDiagnostics: View {
             Section(L10n.ui("本机")) {
                 LabeledContent(L10n.ui("登记状态"), value: L10n.ui(service.endpointState))
                 LabeledContent(L10n.ui("账号连接"), value: service.online ? L10n.ui("在线") : L10n.ui("离线"))
-                LabeledContent(L10n.ui("系统通知"), value: NoticeSettingsView.permissionTitle(service.permission))
+                SettingRow(icon: "bell", title: L10n.ui("系统通知"), detail: NoticeSettingsView.permissionTitle(service.permission))
                 LabeledContent(L10n.ui("接收环境"), value: NoticeHub.environment)
                 ForEach(["alert", "sound", "badge", "lock_screen", "notification_center"], id: \.self) { key in
                     let names = [
@@ -339,6 +343,7 @@ struct NoticeDiagnostics: View {
             NoticeStatus(service: service)
         }
         .navigationTitle(L10n.ui("设备与推送自检"))
+        .settingsSurface()
         .task {
             await service.checkDevice()
             await service.fetchDevices()
@@ -400,6 +405,7 @@ struct NoticeRoomPolicy: View {
             }
         }
         .navigationTitle(L10n.ui("会话提醒"))
+        .settingsSurface()
         .task { if let service = NoticeHub.shared.current { await load(service) } }
     }
     private func load(_ service: NoticeSession) async {

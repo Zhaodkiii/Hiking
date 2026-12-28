@@ -45,7 +45,7 @@ extension NoticeSession {
                 _ = try await permissions.request([.alert, .badge, .sound])
             } else if permission == "denied" {
                 if let link = URL(string: UIApplication.openNotificationSettingsURLString) {
-                    if !(await UIApplication.shared.open(link)) { queueMessage = L10n.ui("请前往 iOS 设置 → 通知 → 徒步") }
+                    if !(await UIApplication.shared.open(link)) { queueMessage = L10n.ui("请前往 iOS 设置 → 通知 → 徒步", L10n.appName) }
                 }
                 return
             }
@@ -379,7 +379,7 @@ extension NoticeSession {
                 if !existing.contains(key) {
                     let content = UNMutableNotificationContent()
                     content.title = L10n.ui("行程提醒")
-                    content.body = L10n.ui("请打开徒步核对最新安排")
+                    content.body = L10n.ui("请打开徒步核对最新安排", L10n.appName)
                     content.categoryIdentifier = "HK_OPEN"
                     if prefs["sound"].bool(true) { content.sound = .default }
                     content.userInfo = [

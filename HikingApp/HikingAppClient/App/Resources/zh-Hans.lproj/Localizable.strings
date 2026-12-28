@@ -34,12 +34,12 @@
 "settings.sign_in_method" = "登录方式";
 "settings.sign_in_time" = "登录时间";
 "auth.login.title" = "登录";
-"auth.login.welcome" = "欢迎使用 Hiking";
+"auth.login.welcome" = "欢迎使用“%@”";
 "auth.login.subtitle" = "登录后享受更多个性化服务";
 "auth.login.phone_button" = "手机号登录";
 "auth.login.or" = "或";
 "auth.login.safety_title" = "隐私与权限";
-"auth.login.safety_body" = "可在系统设置中管理 Hiking 的定位和照片权限。";
+"auth.login.safety_body" = "可在系统设置中管理“%@”的定位和照片权限。";
 "auth.login.legal.checkbox_lead" = "我已阅读并同意";
 "auth.login.legal.conjunction" = "和";
 "auth.login.legal.terms" = "《服务条款》";
@@ -47,7 +47,7 @@
 "auth.login.legal.toggle_accessibility" = "同意服务条款与隐私协议";
 "auth.login.legal.must_agree_hint" = "请先勾选同意服务条款与隐私协议后再登录";
 "auth.login.initial_prompt.title" = "温馨提示";
-"auth.login.initial_prompt.intro" = "欢迎使用 Hiking。在使用前，请认真阅读并理解以下协议：";
+"auth.login.initial_prompt.intro" = "欢迎使用“%@”。在使用前，请认真阅读并理解以下协议：";
 "auth.login.initial_prompt.terms_link" = "服务条款";
 "auth.login.initial_prompt.privacy_link" = "隐私协议";
 "auth.login.initial_prompt.link_separator" = "、";

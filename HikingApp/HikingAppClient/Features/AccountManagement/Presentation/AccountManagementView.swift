@@ -19,36 +19,53 @@ struct AccountManagementView: View {
 
     @State private var showSignOutConfirm = false
     @State private var showAdvancedOptions = false
+    @State private var showDeactivation = false
+    @State private var copied = false
 
     var body: some View {
         ZStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    if !cloudReady {
-                        Label(L10n.ui("暂时无法连接账户服务，仍可退出本机登录。"), systemImage: "icloud.slash")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    } else if let profile = viewModel.profile {
-                        AccountProfileCard(profile: profile)
-                        accountInfoSection(profile)
-                    } else if viewModel.isLoadingProfile {
-                        ProgressView()
-                            .padding(.top, 48)
-                    }
-
-                    if cloudReady, let identityList = viewModel.identityList {
-                        identitySection(identityList)
-                    } else if viewModel.isLoadingIdentities {
-                        ProgressView(L10n.text("account_management.identity.loading"))
-                            .padding(.top, 8)
-                    }
-
-                    sessionSection
-                    if cloudReady { dangerSection }
+            List {
+                if !cloudReady {
+                    Label(L10n.ui("暂时无法连接账户服务，仍可退出本机登录。"), systemImage: "icloud.slash")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else if let profile = viewModel.profile {
+                    accountInfoSection(profile)
+                } else if viewModel.isLoadingProfile {
+                    ProgressView()
+                        .padding(.top, 48)
                 }
-                .padding(16)
-                .padding(.bottom, 48)
+
+                if cloudReady, let identityList = viewModel.identityList {
+                    identitySection(identityList)
+                } else if viewModel.isLoadingIdentities {
+                    ProgressView(L10n.text("account_management.identity.loading"))
+                        .padding(.top, 8)
+                }
+
+                Section(L10n.ui("安全管理")) {
+                    if let profile = viewModel.profile {
+                        SettingRow(icon: "clock", title: L10n.ui("最近登录"),
+                                   detail: profile.signedInAt.formatted(.dateTime.month().day().hour().minute()))
+                    }
+                    if cloudReady {
+                        DisclosureGroup(isExpanded: $showDeactivation) {
+                            dangerSection
+                        } label: {
+                            SettingRow(icon: "person.badge.minus", title: L10n.ui("注销账号"))
+                        }
+                    }
+                }
+                Section {
+                    Button(role: .destructive) { showSignOutConfirm = true } label: {
+                        HStack {
+                            Text(L10n.text("settings.sign_out")).foregroundStyle(.red)
+                            if viewModel.isSigningOut { ProgressView() }
+                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }
+                    .accessibilityHint(L10n.text("account_management.sign_out.subtitle"))
+                }
             }
-            .background(Color(.systemGroupedBackground))
+            .settingsSurface()
 
             if viewModel.flowState.isOverlayPresented {
                 deactivationOverlay
@@ -58,7 +75,8 @@ struct AccountManagementView: View {
                 identityOverlay
             }
         }
-        .navigationTitle(L10n.text("settings.account_management"))
+        .navigationTitle(L10n.ui("账号与安全"))
+        .tint(SettingsTheme.accent)
         .navigationBarTitleDisplayMode(.inline)
         .disabled(viewModel.isSigningOut)
         .navigationBarBackButtonHidden(viewModel.isSigningOut)
@@ -86,185 +104,152 @@ struct AccountManagementView: View {
         } message: {
             Text(signOutExplanation)
         }
-        .onChange(of: viewModel.otpCode) { _ in
+        .onChange(of: viewModel.otpCode) {
             viewModel.completeOTPIfReady()
         }
-        .onChange(of: viewModel.identityReauthOTPCode) { _ in
+        .onChange(of: viewModel.identityReauthOTPCode) {
             viewModel.verifyIdentityReauthOTPIfReady()
         }
-        .onChange(of: viewModel.identityTargetOTPCode) { _ in
+        .onChange(of: viewModel.identityTargetOTPCode) {
             viewModel.submitIdentityTargetOTPIfReady()
         }
     }
 
     private func accountInfoSection(_ profile: AccountProfile) -> some View {
-        AccountSection(title: L10n.text("account_management.section.account_info")) {
-            AccountInfoRow(
-                icon: "person.text.rectangle",
-                tint: .blue,
-                title: L10n.text("account_management.field.account_id"),
-                value: "\(profile.accountID)"
-            )
-            Divider()
-            AccountInfoRow(
-                icon: profile.signInMethod == .phone ? "phone.fill" : "envelope.fill",
-                tint: .green,
-                title: profile.signInMethod == .phone
-                    ? L10n.text("account_management.field.phone")
-                    : L10n.text("settings.email"),
-                value: profile.contact
-            )
-            Divider()
-            AccountInfoRow(
-                icon: "checkmark.shield.fill",
-                tint: .purple,
-                title: L10n.text("settings.sign_in_method"),
-                value: profile.signInMethodDescription
-            )
-            Divider()
-            AccountInfoRow(
-                icon: "clock.fill",
-                tint: .orange,
-                title: L10n.text("settings.sign_in_time"),
-                value: profile.signedInAt.formatted(date: .abbreviated, time: .shortened)
-            )
+        Section(L10n.ui("账号信息")) {
+            NavigationLink {
+                AccountDetails(profile: profile)
+            } label: {
+                SettingRow(icon: "person", title: L10n.ui("昵称"),
+                           detail: profile.displayName.isEmpty ? "—" : profile.displayName)
+                    .lineLimit(1).truncationMode(.middle)
+            }.accessibilityIdentifier("settings.profile")
+            Button {
+                UIPasteboard.general.string = String(profile.accountID)
+                copied = true
+            } label: {
+                HStack {
+                    SettingRow(icon: "person.text.rectangle", title: L10n.ui("账号 ID"), detail: String(profile.accountID))
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(L10n.ui("复制账号 ID"))
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
         }
     }
 
     private func identitySection(_ identities: AccountIdentityList) -> some View {
-        AccountSection(title: L10n.text("account_management.identity.section.title")) {
-            ForEach(Array(identities.identities.enumerated()), id: \.offset) { index, status in
-                if index > 0 {
-                    Divider()
-                }
+        Section {
+            ForEach(identities.identities.sorted { $0.provider == .apple && $1.provider != .apple }, id: \.provider) { status in
                 AccountIdentityRow(
                     status: status,
                     onBind: { viewModel.beginBind(status.provider) },
                     onChange: { viewModel.beginChange(status.provider) }
                 )
             }
+        } header: {
+            Text(L10n.text("account_management.identity.section.title"))
+        } footer: {
+            if viewModel.profile?.contact.lowercased().hasSuffix("@privaterelay.appleid.com") == true {
+                Text(L10n.ui("Apple 隐私邮箱与邮箱登录分开管理。"))
+            }
         }
     }
 
-    private var sessionSection: some View {
-        AccountSection(title: L10n.text("account_management.section.session")) {
+    @ViewBuilder private var dangerSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.text("account_management.deactivation.intro"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
             Button {
-                showSignOutConfirm = true
-            } label: {
-                HStack(spacing: 12) {
-                    AccountSquareBadge(color: .orange, icon: "rectangle.portrait.and.arrow.right")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.text("settings.sign_out"))
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.red)
-                        Text(L10n.text("account_management.sign_out.subtitle"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if viewModel.isSigningOut {
-                        ProgressView()
-                    }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    showAdvancedOptions.toggle()
                 }
-                .padding(16)
-                .contentShape(Rectangle())
+            } label: {
+                HStack {
+                    Text(
+                        showAdvancedOptions
+                            ? L10n.text("account_management.advanced.hide")
+                            : L10n.text("account_management.advanced.show")
+                    )
+                    Image(systemName: showAdvancedOptions ? "chevron.up" : "chevron.down")
+                }
+                .font(.footnote.weight(.medium))
             }
             .buttonStyle(.plain)
-        }
-    }
+            .foregroundStyle(SettingsTheme.accent)
 
-    private var dangerSection: some View {
-        AccountSection(title: L10n.text("account_management.section.danger")) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(L10n.text("account_management.deactivation.intro"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        showAdvancedOptions.toggle()
-                    }
-                } label: {
-                    HStack {
-                        Text(
-                            showAdvancedOptions
-                                ? L10n.text("account_management.advanced.hide")
-                                : L10n.text("account_management.advanced.show")
-                        )
-                        Image(systemName: showAdvancedOptions ? "chevron.up" : "chevron.down")
-                    }
-                    .font(.footnote.weight(.medium))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.blue)
-
-                if showAdvancedOptions {
-                    VStack(spacing: 12) {
-                        Toggle(L10n.text("account_management.deactivation.immediate"), isOn: $viewModel.options.immediateDeactivation)
-                        if viewModel.options.immediateDeactivation == false {
-                            Stepper(value: $viewModel.options.countdownHours, in: 1...168) {
-                                HStack {
-                                    Text(L10n.text("account_management.deactivation.countdown_label"))
-                                    Spacer()
-                                    Text(
-                                        String(
-                                            format: L10n.text("account_management.deactivation.countdown_hours"),
-                                            locale: Locale.current,
-                                            viewModel.options.countdownHours
-                                        )
-                                    )
-                                    .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        Toggle(L10n.text("account_management.deactivation.anonymize"), isOn: $viewModel.options.anonymizePersonalData)
-                        Toggle(L10n.text("account_management.deactivation.delete_related"), isOn: $viewModel.options.deleteRelatedData)
-                        Stepper(value: $viewModel.options.dataRetentionDays, in: 0...365) {
+            if showAdvancedOptions {
+                VStack(spacing: 12) {
+                    Toggle(L10n.text("account_management.deactivation.immediate"), isOn: $viewModel.options.immediateDeactivation)
+                    if viewModel.options.immediateDeactivation == false {
+                        Stepper(value: $viewModel.options.countdownHours, in: 1...168) {
                             HStack {
-                                Text(L10n.text("account_management.deactivation.retention_label"))
+                                Text(L10n.text("account_management.deactivation.countdown_label"))
                                 Spacer()
                                 Text(
                                     String(
-                                        format: L10n.text(viewModel.options.dataRetentionDays == 1 ? "account_management.deactivation.retention_day" : "account_management.deactivation.retention_days"),
+                                        format: L10n.text("account_management.deactivation.countdown_hours"),
                                         locale: Locale.current,
-                                        viewModel.options.dataRetentionDays
+                                        viewModel.options.countdownHours
                                     )
                                 )
                                 .foregroundStyle(.secondary)
                             }
                         }
-                        TextField(L10n.text("account_management.deactivation.reason_placeholder"), text: $viewModel.options.reason)
-                            .textFieldStyle(.roundedBorder)
                     }
-                    .font(.subheadline)
-                }
-            }
-            .padding(16)
-
-            Divider()
-
-            Button(role: .destructive) {
-                viewModel.beginDeactivation()
-            } label: {
-                HStack(spacing: 12) {
-                    AccountSquareBadge(color: .red, icon: "trash.fill")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.text("account_management.deactivation.request_title"))
-                            .font(.body.weight(.semibold))
-                        Text(L10n.text("account_management.deactivation.request_subtitle"))
-                            .font(.footnote)
+                    Toggle(L10n.text("account_management.deactivation.anonymize"), isOn: $viewModel.options.anonymizePersonalData)
+                    Toggle(L10n.text("account_management.deactivation.delete_related"), isOn: $viewModel.options.deleteRelatedData)
+                    Stepper(value: $viewModel.options.dataRetentionDays, in: 0...365) {
+                        HStack {
+                            Text(L10n.text("account_management.deactivation.retention_label"))
+                            Spacer()
+                            Text(
+                                String(
+                                    format: L10n.text(viewModel.options.dataRetentionDays == 1 ? "account_management.deactivation.retention_day" : "account_management.deactivation.retention_days"),
+                                    locale: Locale.current,
+                                    viewModel.options.dataRetentionDays
+                                )
+                            )
                             .foregroundStyle(.secondary)
+                        }
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
+                    TextField(L10n.text("account_management.deactivation.reason_placeholder"), text: $viewModel.options.reason)
+                        .textFieldStyle(.roundedBorder)
+                }
+                .font(.subheadline)
+            }
+        }
+        .padding(.vertical, 8)
+
+        Button(role: .destructive) {
+            viewModel.beginDeactivation()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "trash").foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text("account_management.deactivation.request_title"))
+                        .font(.body.weight(.semibold))
+                    Text(L10n.text("account_management.deactivation.request_subtitle"))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                .padding(16)
-                .contentShape(Rectangle())
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -541,29 +526,5 @@ struct AccountManagementView: View {
         }
         let authorizationCode = credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
         return (identityToken, authorizationCode, credential.user)
-    }
-}
-
-private struct AccountSection<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .textCase(.uppercase)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-
-            VStack(spacing: 0) {
-                content()
-            }
-            .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color(.separator).opacity(0.35))
-            }
-        }
     }
 }

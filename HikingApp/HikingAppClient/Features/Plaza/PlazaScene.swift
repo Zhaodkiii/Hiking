@@ -225,8 +225,11 @@ private enum PlazaAssets {
             return root
         }
         #endif
-        root.addChildNode(node("boots"))
+        let boots = node("boots")
+        boots.name = "boots"
+        root.addChildNode(boots)
         let torso = SCNNode()
+        torso.name = "torso"
         root.addChildNode(torso)
         let pose = [1:"hold", 2:"grip", 3:"hold"][look.gear] ?? "bare"
         torso.addChildNode(node("coat",tint:look.tint))
@@ -257,6 +260,7 @@ private enum PlazaAssets {
             gear.addChildNode(node(prop))
         }
         let head = SCNNode()
+        head.name = "portraitHead"
         head.pivot = SCNMatrix4MakeTranslation(0,1.548,0)
         head.position.y = 1.548
         head.eulerAngles.y = 0.082
@@ -630,6 +634,11 @@ struct TrailCastStage: UIViewRepresentable {
     let cast: [TrailLook?]
     let seed: Int
     let detail: Bool
+    var portrait: PortraitMode? = nil
+    var yaw: Float = 0
+    var animated = true
+    var nod = false
+    enum PortraitMode { case home, wardrobe }
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView(frame: .zero)
@@ -637,7 +646,7 @@ struct TrailCastStage: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
         view.preferredFramesPerSecond = detail ? 30 : 20
-        view.antialiasingMode = .multisampling2X
+        view.antialiasingMode = portrait == nil ? .multisampling2X : .multisampling4X
         let scene = SCNScene()
         scene.background.contents = UIColor.clear
         let camera = SCNNode()
@@ -658,8 +667,8 @@ struct TrailCastStage: UIViewRepresentable {
             node.look(at: SCNVector3Zero)
             scene.rootNode.addChildNode(node)
         }
-        light(.ambient, 660, SCNVector3(0,0,3))
-        light(.directional, 620, SCNVector3(2,3,4))
+        light(.ambient, portrait == nil ? 660 : 760, SCNVector3(0,0,3))
+        light(.directional, portrait == nil ? 620 : 710, SCNVector3(2,3,4))
         light(.directional, 1280, SCNVector3(-2,2,-3))
         return view
     }
@@ -667,6 +676,8 @@ struct TrailCastStage: UIViewRepresentable {
     final class Coordinator {
         var looks: [TrailLook?] = []
         var seed = -1
+        var animated = false
+        var nod = false
         let actors = SCNNode()
     }
 
@@ -674,7 +685,17 @@ struct TrailCastStage: UIViewRepresentable {
 
     func updateUIView(_ view: SCNView, context: Context) {
         let state = context.coordinator
-        guard state.looks != cast || state.seed != seed else { return }
+        if portrait != nil {
+            state.actors.eulerAngles.y = yaw
+            if !animated { view.setNeedsDisplay() }
+            if nod && !state.nod && animated {
+                state.actors.childNode(withName: "portraitHead", recursively: true)?.runAction(Self.nodAction(), forKey: "saved")
+            }
+            state.nod = nod
+        }
+        guard state.looks != cast || state.seed != seed || state.animated != animated else { return }
+        let entered = state.looks.isEmpty || (!state.animated && animated)
+        state.animated = animated
         state.looks = cast
         state.seed = seed
         if state.actors.parent == nil { view.scene?.rootNode.addChildNode(state.actors) }
@@ -682,8 +703,14 @@ struct TrailCastStage: UIViewRepresentable {
         for (index, entry) in cast.enumerated() {
             guard let look = entry else { continue }
             let offset = Float(index) - Float(cast.count - 1) * 0.5
-            let actor = PlazaAssets.hiker(look, moving: true, slot: seed + index, grouped: cast.count > 1)
+            let actor = PlazaAssets.hiker(look, moving: animated, slot: seed + index, grouped: cast.count > 1)
             actor.childNode(withName: "shadow", recursively: false)?.removeFromParentNode()
+            if let portrait {
+                state.actors.addChildNode(actor)
+                actor.eulerAngles.y = portrait == .home ? -0.23 : -0.08
+                Self.pose(actor, mode: portrait, gear: look.gear, animate: animated, entered: entered)
+                continue
+            }
             let wave = look.gear == 0 && (cast.count == 1 || index == 0)
             actor.childNode(withName: "greeting", recursively: true)?.isHidden = !wave
             actor.childNode(withName: "loadout", recursively: true)?.isHidden = wave
@@ -697,7 +724,84 @@ struct TrailCastStage: UIViewRepresentable {
                                                        turn, turn.reversed(), .wait(duration: 1.4)])))
             state.actors.addChildNode(actor)
         }
-        view.isPlaying = true
+        view.isPlaying = animated
+        view.setNeedsDisplay()
+    }
+
+    // Both legs share a mesh. Keep hip vertices fixed, moving each shoe on its own
+    // arc so the planted foot stays on the ground during the approach.
+    private static func walkIn(_ actor: SCNNode) {
+        guard let boots = actor.childNode(withName: "boots", recursively: true),
+              let mesh = boots.geometry, let source = mesh.sources(for: .vertex).first,
+              source.usesFloatComponents, source.bytesPerComponent == 4,
+              source.componentsPerVector == 3 else { return }
+        let vertices = source.data.withUnsafeBytes { bytes in
+            (0..<source.vectorCount).map { index in
+                let start = source.dataOffset + source.dataStride * index
+                let point = bytes.loadUnaligned(fromByteOffset: start, as: SIMD3<Float>.self)
+                return SCNVector3(point.x, point.y, point.z)
+            }
+        }
+        let morpher = SCNMorpher()
+        morpher.targets = [-1 as Float, 1].map { side in
+            let step = vertices.map { vertex -> SCNVector3 in
+                let strength = min(1, max(0, (0.70 - vertex.y) / 0.48))
+                let leading = vertex.x * side > 0
+                return SCNVector3(vertex.x, vertex.y + (leading ? 0.105 : 0) * strength,
+                                  vertex.z + (leading ? 0.18 : -0.115) * strength)
+            }
+            return SCNGeometry(sources: [SCNGeometrySource(vertices: step)], elements: mesh.elements)
+        }
+        boots.morpher = morpher
+        for index in 0...1 {
+            let step = CAKeyframeAnimation(keyPath: "morpher.weights[\(index)]")
+            step.values = index == 0 ? [0, 1, 0, 0, 0] : [0, 0, 0, 1, 0]
+            step.keyTimes = [0, 0.23, 0.5, 0.75, 1]
+            step.duration = 0.72
+            boots.addAnimation(step, forKey: "step\(index)")
+        }
+    }
+
+    private static func nodAction() -> SCNAction {
+        let bend = SCNAction.rotateBy(x: 0.19, y: 0, z: 0, duration: 0.23)
+        bend.timingMode = .easeInEaseOut
+        return .sequence([bend, bend.reversed()])
+    }
+
+    private static func pose(_ actor: SCNNode, mode: PortraitMode, gear: Int, animate: Bool, entered: Bool) {
+        let greeting = actor.childNode(withName: "greeting", recursively: true)
+        let gearNode = actor.childNode(withName: "loadout", recursively: true)
+        let wave = mode == .home && animate && entered
+        greeting?.isHidden = !wave
+        gearNode?.isHidden = wave
+        guard animate else { return }
+        let torso = actor.childNode(withName: "torso", recursively: true)
+        let head = actor.childNode(withName: "portraitHead", recursively: true)
+        let shift = SCNAction.rotateBy(x: 0, y: 0.065, z: 0.022, duration: 1.9)
+        shift.timingMode = .easeInEaseOut
+        torso?.runAction(.repeatForever(.sequence([shift, shift.reversed(), .wait(duration: 1.8)])))
+        if wave {
+            // The greeting and equipment are separate, mutually exclusive arm meshes.
+            greeting?.runAction(.sequence([.wait(duration: 1.78), .hide()]))
+            gearNode?.runAction(.sequence([.wait(duration: 1.78), .unhide()]))
+        } else if mode == .wardrobe {
+            if entered {
+                walkIn(actor)
+                let approach = SCNAction.move(to: SCNVector3Zero, duration: 0.72)
+                approach.timingMode = .easeOut
+                actor.position = SCNVector3(0.18, 0, -1.05)
+                actor.runAction(approach)
+            }
+            if gear == 1 || gear == 3 {
+                let lift = SCNAction.moveBy(x: 0, y: gear == 1 ? 0.17 : 0.08, z: 0.045, duration: 0.38)
+                lift.timingMode = .easeInEaseOut
+                gearNode?.runAction(.sequence([lift, .wait(duration: 0.58), lift.reversed()]))
+                if gear == 3 { head?.runAction(.sequence([.wait(duration: 0.28), nodAction()])) }
+            } else if gear == 2 {
+                torso?.runAction(.sequence([.rotateBy(x: 0.06, y: 0, z: 0, duration: 0.25),
+                                            .rotateBy(x: -0.06, y: 0, z: 0, duration: 0.35)]))
+            }
+        }
     }
 
     static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {

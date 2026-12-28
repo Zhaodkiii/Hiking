@@ -26,7 +26,7 @@ struct NoticeCenterView: View {
             }
         }
         .navigationTitle(L10n.ui("通知中心"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsSurface()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu(L10n.ui("通知选项"), systemImage: "ellipsis.circle") {
@@ -289,7 +289,7 @@ struct ServiceNoticeDetail: View {
         case "trip": L10n.ui("队伍与行程")
         case "social": L10n.ui("社交互动")
         case "operation": L10n.ui("订阅推荐")
-        default: L10n.ui("徒步 · 系统与安全")
+        default: L10n.ui("徒步 · 系统与安全", L10n.appName)
         }
     }
     @State private var detail: NoticeValue?
@@ -338,6 +338,7 @@ struct ServiceNoticeDetail: View {
             }
         }
         .navigationTitle(L10n.ui("通知详情"))
+        .settingsSurface()
         .task(id: "\(attempt)-\(phase)") {
             guard phase == .active else {
                 detail = nil

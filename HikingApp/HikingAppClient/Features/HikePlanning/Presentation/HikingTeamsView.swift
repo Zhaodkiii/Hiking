@@ -28,6 +28,17 @@ struct TeamLandscape: View {
 }
 
 enum TeamSchedule {
+    static func activeCreatedTeams(_ plans: [HikingPlan], now: Date) -> [HikingPlan] {
+        plans.filter { plan in
+            guard plan.role == "organizer", ["public", "invite"].contains(plan.visibility) else { return false }
+            switch plan.lifecycle {
+            case "scheduled": return (plan.meetAt ?? .distantPast) > now
+            case "confirmed": return (plan.endsEta ?? .distantFuture) > now
+            default: return false
+            }
+        }
+    }
+
     static func upcoming(_ plans: [HikingPlan], recordingID: String?, now: Date) -> [HikingPlan] {
         plans.filter {
             $0.visibility != "private" && ["scheduled", "confirmed"].contains($0.lifecycle)
@@ -58,6 +69,7 @@ enum TeamSchedule {
 struct HikingTeamsView: View {
     let api: DestinationAPI
     let openRecording: () -> Void
+    var createdPlans: [HikingPlan]? = nil
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(ChatRuntime.self) private var runtime
     @EnvironmentObject private var recording: HikingRecordingSession
@@ -136,10 +148,11 @@ struct HikingTeamsView: View {
         .background(Color(uiColor: .systemBackground))
         .tint(.hikingPine)
         .task(id: refresh) { await load() }
+        .onChange(of: createdTeamVersions) { reload() }
         .onChange(of: phase) { if phase == .active { refresh = UUID() } }
         .onChange(of: activeID) { selectedPlanID = activeID; reload() }
         .onChange(of: weekend) { refresh = UUID() }
-        .refreshable { await load() }
+        .refreshable { await refreshTeams() }
         .sheet(item: $panel, onDismiss: {
             if continueDraft {
                 continueDraft = false
@@ -180,6 +193,17 @@ struct HikingTeamsView: View {
             panel = nil
         }
         return actions
+    }
+
+    private var createdTeamVersions: [String] {
+        (createdPlans ?? []).map { "\($0.id):\($0.revision)" }
+    }
+
+    private func refreshTeams() async {
+        if createdPlans != nil {
+            NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
+        }
+        await load()
     }
 
     private func reload() { refresh = UUID() }
@@ -408,7 +432,9 @@ struct HikingTeamsView: View {
         team.bind(runtime, recording: false)
         defer { if generation == token { loading = false } }
         do {
-            let mine = api.accountID == nil ? [] : try await api.homePlans().items
+            let mine: [HikingPlan]
+            if let createdPlans { mine = createdPlans }
+            else { mine = api.accountID == nil ? [] : try await api.homePlans().items }
             guard generation == token, !Task.isCancelled else { return }
             var upcoming = TeamSchedule.upcoming(mine, recordingID: activeID, now: .now)
             if let selectedPlanID, let index = upcoming.firstIndex(where: { $0.id == selectedPlanID }) {

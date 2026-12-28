@@ -136,11 +136,11 @@ struct HikingStorageView: View {
             }
             Section {
                 NavigationLink {
-                    HikingSavedRoutesView(api:api)
+                    HikingSavedRoutesView(api:api).settingsSurface()
                 } label: {
-                    LabeledContent(L10n.ui("离线线路与底图"),value:downloads.map(size) ?? L10n.ui("计算中"))
+                    SettingRow(icon: "map", title: L10n.ui("离线线路与底图"), detail: downloads.map(size) ?? L10n.ui("计算中"))
                 }
-                LabeledContent(L10n.ui("待同步任务"),value:L10n.ui("{1} 项", "\(pendingCount)"))
+                SettingRow(icon: "icloud.and.arrow.up", title: L10n.ui("待同步任务"), detail: L10n.ui("{1} 项", "\(pendingCount)"))
             } header: {
                 Text(L10n.ui("保留在本机"))
             } footer: {
@@ -156,6 +156,7 @@ struct HikingStorageView: View {
             #endif
         }
         .navigationTitle(L10n.ui("存储空间"))
+        .settingsSurface()
         .task { await refresh() }
         .refreshable { await refresh() }
         .confirmationDialog(L10n.ui("清理所选缓存？"),isPresented:$confirmed,titleVisibility:.visible) {

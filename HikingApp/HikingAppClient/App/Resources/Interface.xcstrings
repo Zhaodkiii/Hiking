@@ -1,6 +1,492 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "本机记录": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机记录"
+          }
+        }
+      }
+    },
+    "外观": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外观"
+          }
+        }
+      }
+    },
+    "在浏览器中打开": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Browser"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浏览器中打开"
+          }
+        }
+      }
+    },
+    "暂时无法加载网页": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to Load Page"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法加载网页"
+          }
+        }
+      }
+    },
+    "通知": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
+          }
+        }
+      }
+    },
+    "Apple 隐私邮箱与邮箱登录分开管理。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Apple private relay address and email sign-in are managed separately."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 隐私邮箱与邮箱登录分开管理。"
+          }
+        }
+      }
+    },
+    "邮箱登录": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Email Sign-In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邮箱登录"
+          }
+        }
+      }
+    },
+    "注销账号": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Account"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注销账号"
+          }
+        }
+      }
+    },
+    "最近登录": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last Sign-In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近登录"
+          }
+        }
+      }
+    },
+    "安全管理": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Security"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全管理"
+          }
+        }
+      }
+    },
+    "账号信息": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account Information"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号信息"
+          }
+        }
+      }
+    },
+    "复制账号 ID": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Account ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制账号 ID"
+          }
+        }
+      }
+    },
+    "账号 ID": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号 ID"
+          }
+        }
+      }
+    },
+    "{1} 项待同步": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} pending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} 项待同步"
+          }
+        }
+      }
+    },
+    "缓存 {1}": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache {1}"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存 {1}"
+          }
+        }
+      }
+    },
+    "受限": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restricted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受限"
+          }
+        }
+      }
+    },
+    "使用期间": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While Using"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用期间"
+          }
+        }
+      }
+    },
+    "始终允许": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终允许"
+          }
+        }
+      }
+    },
+    "徒步与数据": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiking & Data"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "徒步与数据"
+          }
+        }
+      }
+    },
+    "定位权限": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定位权限"
+          }
+        }
+      }
+    },
+    "关于 Hiking": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About {1}"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关于 {1}"
+          }
+        }
+      }
+    },
+    "关于": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关于"
+          }
+        }
+      }
+    },
+    "账号与安全": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account & Security"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号与安全"
+          }
+        }
+      }
+    },
+    "隐私设置": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐私设置"
+          }
+        }
+      }
+    },
+    "账号与隐私": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account & Privacy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号与隐私"
+          }
+        }
+      }
+    },
+    "隐私政策": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Policy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐私政策"
+          }
+        }
+      }
+    },
+    "用户协议": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terms of Service"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户协议"
+          }
+        }
+      }
+    },
     "  ·  接受邀约": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -1178,13 +1664,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hiking will use this activity’s track coordinates to suggest places."
+            "value": "The app will use this activity’s track coordinates to suggest places."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hiking 服务将使用这次活动的轨迹坐标计算候选地点。"
+            "value": "本应用将使用这次活动的轨迹坐标计算候选地点。"
           }
         }
       }
@@ -5174,7 +5660,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When Hiking Uses Your Location"
+            "value": "When the App Uses Your Location"
           }
         },
         "zh-Hans": {
@@ -7142,7 +7628,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你可以在系统设置中更改 Hiking 的定位授权或关闭精确位置。大致位置通常不足以描绘山路。撤回权限后，已保存的活动仍可管理。开启同步时，在活动详情删除已绑定当前账号的活动也会同步到其他设备。"
+            "value": "你可以在系统设置中更改本应用的定位授权或关闭精确位置。大致位置通常不足以描绘山路。撤回权限后，已保存的活动仍可管理。开启同步时，在活动详情删除已绑定当前账号的活动也会同步到其他设备。"
           }
         }
       }
@@ -18098,13 +18584,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When you take a photo or mark a place while recording, Hiking saves the location, time and selected photos locally and shows them on the activity map. Opening the camera requires permission. Deleting the activity also removes its markers and the app’s photo copies."
+            "value": "When you take a photo or mark a place while recording, the app saves the location, time and selected photos locally and shows them on the activity map. Opening the camera requires permission. Deleting the activity also removes its markers and the app’s photo copies."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在记录中拍照或标记地点时，Hiking 将标记的位置、时间及你选择的照片保存在本机，并在活动地图上显示。打开相机时会使用系统相机权限。删除活动会同时移除这些标记和应用保存的照片副本。"
+            "value": "在记录中拍照或标记地点时，本应用将标记的位置、时间及你选择的照片保存在本机，并在活动地图上显示。打开相机时会使用系统相机权限。删除活动会同时移除这些标记和应用保存的照片副本。"
           }
         }
       }
@@ -20294,13 +20780,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable location access while using Hiking in Settings."
+            "value": "Enable location access while using the app in Settings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "定位权限不可用。请在系统设置中为 Hiking 开启使用期间定位。"
+            "value": "定位权限不可用。请在系统设置中为本应用开启使用期间定位。"
           }
         }
       }
@@ -20402,13 +20888,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "With permission, Hiking updates the blue dot on the recording map. Tap the location button to request your current position. In follow mode the map moves with you. Starting or resuming a hike records your route continuously, even when you close the map, switch apps or lock your screen. Pausing or finishing stops track sampling."
+            "value": "With permission, the app updates the blue dot on the recording map. Tap the location button to request your current position. In follow mode the map moves with you. Starting or resuming a hike records your route continuously, even when you close the map, switch apps or lock your screen. Pausing or finishing stops track sampling."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "定位获准后，打开记录地图时，Hiking 会用系统定位更新地图蓝点。轻点定位按钮可请求当前位置，跟随时地图会随你移动。开始或继续徒步后，Hiking 会持续取得位置并记录你走过的路线。活动进行中，即使收起地图、切换 App 或锁屏，记录仍可继续。暂停或结束会停止轨迹采样。"
+            "value": "定位获准后，打开记录地图时，本应用会用系统定位更新地图蓝点。轻点定位按钮可请求当前位置，跟随时地图会随你移动。开始或继续徒步后，本应用会持续取得位置并记录你走过的路线。活动进行中，即使收起地图、切换 App 或锁屏，记录仍可继续。暂停或结束会停止轨迹采样。"
           }
         }
       }
@@ -27080,13 +27566,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hiking · System and Security"
+            "value": "{1} · System and Security"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "徒步 · 系统与安全"
+            "value": "{1} · 系统与安全"
           }
         }
       }
@@ -27242,13 +27728,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New Hiking Message"
+            "value": "New {1} Message"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "徒步有新消息"
+            "value": "{1}有新消息"
           }
         }
       }
@@ -28772,13 +29258,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hiking Settings"
+            "value": "Open {1} Settings"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开 Hiking 的系统设置"
+            "value": "打开 {1} 的系统设置"
           }
         }
       }
@@ -50534,13 +51020,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Example: New message in Hiking"
+            "value": "Example: New message in {1}"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "示例　徒步有新消息"
+            "value": "示例　{1}有新消息"
           }
         }
       }
@@ -59822,13 +60308,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Go to Settings → Notifications → Hiking"
+            "value": "Go to Settings → Notifications → {1}"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请前往 iOS 设置 → 通知 → 徒步"
+            "value": "请前往 iOS 设置 → 通知 → {1}"
           }
         }
       }
@@ -59876,13 +60362,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Hiking to use your location in Settings."
+            "value": "Allow the app to use your location in Settings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在系统设置中允许 Hiking 使用定位。"
+            "value": "请在系统设置中允许本应用使用定位。"
           }
         }
       }
@@ -59948,13 +60434,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hiking to check the latest plans"
+            "value": "Open {1} to check the latest plans"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请打开徒步核对最新安排"
+            "value": "请打开{1}核对最新安排"
           }
         }
       }
@@ -63788,7 +64274,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没有当前位置。请确认已允许 Hiking 使用精确位置，再等地图定位。"
+            "value": "还没有当前位置。请确认已允许本应用使用精确位置，再等地图定位。"
           }
         }
       }

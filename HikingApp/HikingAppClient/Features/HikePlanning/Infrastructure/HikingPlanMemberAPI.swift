@@ -53,6 +53,7 @@ extension DestinationAPI {
             authenticated: true, key: key, noContent: HikingPlanMemberNoContent()
         )
         await planSnapshot([]).clear()
+        NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
     }
 
     func removePlanParticipant(_ planID: String, applicationID: String,

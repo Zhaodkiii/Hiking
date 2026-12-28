@@ -20,50 +20,116 @@ struct HikingProfileHome: View {
     @State private var failed = false
     @State private var showAwards = false
 
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                HikerHeader(profile: data?.profile, counts: data, compact: true, localName: formal && localName?.isEmpty == false ? localName : nil) {
+    @Namespace private var transition
+    @State private var look = TrailLook.presets[0]
+    @State private var showingWardrobe = false
+    @State private var visible = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var year: HikingYear {
+        if let annual = data?.annual { return annual.includingImports(recordingSession.records) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let year = calendar.component(.year, from: .now)
+        var months = Array(repeating: 0.0, count: 12)
+        var count = 0, ascent = 0.0, seconds = 0.0
+        for record in recordingSession.records where calendar.component(.year, from: record.startedAt) == year {
+            months[calendar.component(.month, from: record.startedAt) - 1] += record.distanceMeters
+            count += 1
+            ascent += record.ascentMeters
+            seconds += Double(record.seconds)
+        }
+        return HikingYear(year: year, count: count, months: months, ascent: ascent, seconds: seconds)
+    }
+
+    private var rules: [CommunityMedal] {
+        (data?.rules ?? CommunityMedal.defaults).filter { (0..<3).contains($0.slot) && $0.threshold > 0 }
+    }
+
+    private var header: some View {
+        let profile = data?.profile
+        let height: CGFloat = typeSize.isAccessibilitySize ? 475 : 342
+        return ZStack(alignment: .bottomTrailing) {
+            Image("TrailMeadow").resizable().accessibilityHidden(true)
+            LinearGradient(colors: [.white.opacity(0.87), .white.opacity(0.62), .clear],
+                           startPoint: .leading, endPoint: UnitPoint(x: 0.69, y: 0.45))
+            LinearGradient(stops: [.init(color: .clear, location: 0.85),
+                                   .init(color: Color(uiColor: .systemBackground), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HikerAvatar(mine: profile?.isSelf == true, url: profile?.avatarUrl, size: 60)
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
                     if formal {
-                        Button(L10n.ui("编辑资料")) { editing = true }.disabled(data == nil || !cloudReady)
+                        HStack(spacing: 4) {
+                            Text(profile?.nickname ?? localName ?? L10n.ui("我的")).font(.title2.bold()).lineLimit(2)
+                            if profile?.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue) }
+                            Button(L10n.ui("编辑资料"), systemImage: "pencil") { editing = true }
+                                .labelStyle(.iconOnly).frame(width: 36, height: 44).disabled(!cloudReady || profile == nil)
+                        }
                     } else {
-                        Button(L10n.ui("登录"), action: signIn)
+                        Button(L10n.ui("登录"), action: signIn).font(.title2.bold()).frame(minHeight: 44)
+                    }
+                    if let data {
+                        HStack(spacing: 5) {
+                            Text(String(data.followingCount)).bold()
+                            Text(L10n.ui("关注")).padding(.trailing, 7)
+                            Text(String(data.followerCount)).bold()
+                            Text(L10n.ui("粉丝"))
+                        }.font(.subheadline)
+                    }
+                    Button { showingWardrobe = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "hanger")
+                            Text(L10n.ui("徒步形象")).font(.subheadline.bold())
+                            Image(systemName: "chevron.right").font(.caption2.bold())
+                        }
+                        .foregroundStyle(Color(red: 0.02, green: 0.32, blue: 0.2))
+                        .padding(.horizontal, 14).frame(minHeight: 40)
+                        .background(.white.opacity(0.89), in: Capsule())
+                    }.accessibilityIdentifier("profile.plaza").padding(.top, 8)
+                }
+                .padding(.leading, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+                Spacer(minLength: 0)
+            }.padding(.trailing, 166).padding(.bottom, 62)
+            Button { showingWardrobe = true } label: {
+                ZStack(alignment: .bottom) {
+                    Ellipse().fill(.black.opacity(0.24)).blur(radius: 5).frame(width: 96, height: 15).padding(.bottom, 17)
+                    if visible {
+                        TrailCastStage(cast: [look], seed: 0, detail: false, portrait: .home,
+                                       animated: phase == .active && !reduceMotion && !showingWardrobe)
                     }
                 }
-                .overlay(alignment: .top) {
-                    HStack(spacing: 10) {
-                        Text(L10n.ui("我的")).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        NavigationLink {
-                            HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording, startImport: true)
-                        } label: {
-                            Text(L10n.ui("导入")).font(.subheadline.weight(.medium)).frame(minHeight: 34)
-                        }.buttonBorderShape(.capsule).accessibilityIdentifier("profile.import")
-                        if let profile = data?.profile {
-                            NavigationLink {
-                                HikingUserPage(api: api, id: profile.publicId, selectRoute: selectRoute, preview: profile)
-                            } label: { Label(L10n.ui("预览主页"), systemImage: "eye").font(.body).frame(width: 34, height: 34) }
-                        }
-                        NavigationLink(value: AccountRoute.settings) {
-                            Label(L10n.ui("设置"), systemImage: "gearshape").font(.body).frame(width: 34, height: 34)
-                        }
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-                    .controlSize(.small).tint(.primary).padding(.horizontal, 20).padding(.top, 63)
+                .frame(width: 166, height: 224).contentShape(Rectangle())
+            }
+            .accessibilityLabel(L10n.ui("外观与装备"))
+            .matchedTransitionSource(id: "hiker", in: transition)
+            .padding(.trailing, 8).padding(.bottom, 30)
+        }
+        .frame(height: height).clipped().buttonStyle(.plain).foregroundStyle(.black)
+        .onScrollVisibilityChange(threshold: 0.02) { visible = $0 }
+        .onAppear { look = TrailLook.local(api) }
+        .onReceive(NotificationCenter.default.publisher(for: .trailLookSaved)) { note in
+            if note.object as? String == TrailLook.key(api) { look = TrailLook.local(api) }
+        }
+    }
+
+    var body: some View {
+        let annual = year
+        ScrollView {
+            VStack(spacing: 14) {
+                header
+                if let bio = data?.profile.bio, !bio.isEmpty {
+                    Text(bio).font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
                 }
                 if data?.visible == false && data?.profile.isPublic == true {
                     Text(L10n.ui("管理员已暂时隐藏你的主页。")).font(.footnote).foregroundStyle(.secondary)
                 }
-                NavigationLink {
-                    TrailWardrobe(api: api, sync: formal)
-                } label: {
-                    HStack { Label(L10n.ui("徒步形象"), systemImage: "figure.hiking").font(.headline)
-                    Spacer()
-                    Text(L10n.ui("外观与装备")).font(.footnote).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.footnote) }
-                }
-                .padding(.horizontal, 22).frame(minHeight: 48)
-                .accessibilityIdentifier("profile.plaza")
                 if formal { syncStatus }
                 if cloudReady && failed {
                     Button(L10n.ui("资料加载失败，轻点重试")) { Task { await load() } }
@@ -71,39 +137,54 @@ struct HikingProfileHome: View {
                     ProgressView().padding()
                 }
                 VStack(spacing: 10) {
-                    if let annual = data?.annual {
-                        YearCard(year: annual.includingImports(recordingSession.records))
-                        Divider()
-                    }
+                    YearCard(year: annual, local: formal && data == nil)
+                    Divider().padding(.vertical, 5)
                     if !recordingSession.historyImportIssues.isEmpty {
                         Text(L10n.ui("部分历史记录未能自动导入，请在「路线与活动」中检查。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     shortcuts
-                }.profileCard()
+                    Divider().padding(.top, 8)
+                }.padding(.horizontal, 20)
+                if !rules.isEmpty {
+                    Button { showAwards = true } label: {
+                        HikingAwards(year: annual, rules: rules, expanded: false)
+                    }.buttonStyle(.plain).padding(.horizontal, 20)
+                }
                 RecentHikes(session: recordingSession, openRecording: openRecording)
                     .id(api.accountID)
+                utilities
                 RecommendedHikers(api: api, selectRoute: selectRoute)
-                if let data, !data.rules.isEmpty {
-                    Button { showAwards = true } label: {
-                        HikingAwards(year: data.annual.includingImports(recordingSession.records), rules: data.rules, expanded: false)
-                    }.buttonStyle(.plain).profileCard()
-                }
             }.padding(.bottom, 24)
         }
         .ignoresSafeArea(edges: .top)
-        .background(Color(uiColor: .systemGroupedBackground))
-        .toolbarVisibility(.hidden, for: .navigationBar)
+        .background(Color(uiColor: .systemBackground))
+        .navigationDestination(isPresented: $showingWardrobe) {
+            TrailWardrobe(api: api, sync: formal)
+                .navigationTransition(.zoom(sourceID: "hiker", in: transition))
+        }
+        .onChange(of: showingWardrobe) { if !showingWardrobe { look = TrailLook.local(api) } }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let profile = data?.profile {
+                    NavigationLink {
+                        HikingUserPage(api: api, id: profile.publicId, selectRoute: selectRoute, preview: profile)
+                    } label: { Label(L10n.ui("预览主页"), systemImage: "eye") }
+                }
+                NavigationLink(value: AccountRoute.settings) {
+                    Label(L10n.ui("设置"), systemImage: "gearshape")
+                }
+            }
+        }
         .scrollEdgeEffectHidden(true, for: .top)
         .tint(.hikingPine)
         .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) {
             if let data { ProfileEditor(api: api, profile: data.profile) { self.data = $0 } }
         }
         .sheet(isPresented: $showAwards) {
-            if let data {
-                ScrollView { HikingAwards(year: data.annual.includingImports(recordingSession.records), rules: data.rules, expanded: true).padding(24) }
-                    .presentationDetents([.height(360), .large]).presentationDragIndicator(.visible)
-            }
+            ScrollView { HikingAwards(year: annual, rules: rules, expanded: true).padding(24) }
+                .presentationDetents([.height(360), .large]).presentationDragIndicator(.visible)
         }
         .task(id: cloudReady) { await load() }
         .refreshable {
@@ -143,8 +224,26 @@ struct HikingProfileHome: View {
         } catch { if !Task.isCancelled { failed = true } }
     }
 
+    private var utilities: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Divider()
+            NavigationLink {
+                HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording, startImport: true)
+            } label: { Label(L10n.ui("导入"), systemImage: "square.and.arrow.down") }
+                .accessibilityIdentifier("profile.import")
+            if canManage {
+                NavigationLink(value: AccountRoute.destinations) { Label(L10n.ui("地点管理"), systemImage: "map.circle") }
+            }
+            NavigationLink {
+                HikingPlanEditorView(api: planning.api ?? api)
+                    .toolbarVisibility(.visible, for: .navigationBar)
+            } label: { Label(L10n.ui("发起队伍"), systemImage: "person.badge.plus") }
+            .accessibilityIdentifier("profile.createTeam")
+        }.buttonStyle(ProfileUtilityStyle()).padding(.horizontal, 20)
+    }
+
     private var shortcuts: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 4)], spacing: 16) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 16) {
             NavigationLink {
                 HikingGPXLibraryView(session: recordingSession, onOpenRecording: openRecording)
             } label: { shortcut(L10n.ui("路线与活动"), "map") }
@@ -154,9 +253,6 @@ struct HikingProfileHome: View {
             NavigationLink {
                 HikingSavedRoutesView(api: api, selectRoute: selectRoute)
             } label: { shortcut(L10n.ui("离线下载"), "arrow.down.to.line") }
-            if canManage {
-                NavigationLink(value: AccountRoute.destinations) { shortcut(L10n.ui("地点管理"), "map.circle") }
-            }
             if let plans = planning.api {
                 NavigationLink {
                     HikingMyPlansView(api: plans, onStart: planning.start, onSignIn: planning.signIn)
@@ -173,13 +269,25 @@ struct HikingProfileHome: View {
     }
 }
 
+private struct ProfileUtilityStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.frame(minHeight: 50).contentShape(Rectangle()).opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
 private struct YearCard: View {
     let year: HikingYear
+    let local: Bool
     @State private var expanded = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(L10n.ui("今年的徒步")).font(.headline)
+                if local { Text(L10n.ui("本机记录")).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button {
                     withAnimation { expanded.toggle() }
@@ -188,11 +296,24 @@ private struct YearCard: View {
                         .font(.footnote.weight(.medium))
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 4)]) {
-                metric(year.kilometers.formatted(.number.precision(.fractionLength(0...1))), L10n.ui("里程 (km)"))
+            HStack(spacing: 16) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(year.kilometers.formatted(.number.precision(.fractionLength(0...1))))
+                        .font(.system(size: 49, weight: .bold, design: .rounded))
+                    Text("km").font(.title2.bold())
+                }.foregroundStyle(Color.hikingPine).lineLimit(1).minimumScaleFactor(0.55).layoutPriority(1)
+                Chart(year.months.indices, id: \.self) { i in
+                    AreaMark(x: .value("Month", i), y: .value("km", year.months[i] / 1000))
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(LinearGradient(colors: [.hikingPine.opacity(0.21), .clear], startPoint: .top, endPoint: .bottom))
+                    LineMark(x: .value("Month", i), y: .value("km", year.months[i] / 1000))
+                        .interpolationMethod(.monotone).foregroundStyle(Color.hikingPine)
+                }.chartXAxis(.hidden).chartYAxis(.hidden).frame(minWidth: 88, maxWidth: .infinity).frame(height: 52)
+            }
+            HStack {
                 metric(String(year.count), L10n.ui("次数"))
-                metric(year.ascent.formatted(.number.precision(.fractionLength(0))), L10n.ui("爬升 (m)"))
-                metric((year.seconds / 3600).formatted(.number.precision(.fractionLength(0...1))), L10n.ui("时长 (h)"))
+                metric(year.ascent.formatted(.number.precision(.fractionLength(0))) + " m", L10n.ui("累计爬升"))
+                metric((year.seconds / 3600).formatted(.number.precision(.fractionLength(0...1))) + " h", L10n.ui("时长"))
             }
             if expanded {
             if year.count > 0 {
@@ -234,6 +355,15 @@ private struct HikingAwards: View {
     let year: HikingYear
     let rules: [CommunityMedal]
     let expanded: Bool
+
+    private func patch(_ slot: Int) -> some View {
+        GeometryReader { proxy in
+            Image("TrailPatches").resizable()
+                .frame(width: proxy.size.width * 3, height: proxy.size.height)
+                .offset(x: -CGFloat(slot) * proxy.size.width)
+        }.clipped().accessibilityHidden(true)
+    }
+
     var body: some View {
         let values = [Double(year.count), year.kilometers, year.ascent]
         let unlocked = rules.map { values[$0.slot] >= $0.threshold }
@@ -241,14 +371,14 @@ private struct HikingAwards: View {
             HStack {
                 Text(L10n.ui("我的勋章")).font(.headline)
                 Spacer()
-                Text(L10n.ui("今年已获得 {1} 枚", "\(unlocked.filter { $0 }.count)")).font(.footnote).foregroundStyle(.secondary)
+                Text("\(unlocked.filter { $0 }.count) / \(rules.count)").font(.subheadline).foregroundStyle(Color.hikingPine)
                 if !expanded { Image(systemName: "chevron.right").font(.caption) }
             }
             if expanded {
                 ForEach(rules.indices, id: \.self) { i in
                     let rule = rules[i]
                     HStack(spacing: 14) {
-                        Image("TrailMedal" + String(rules[i].slot)).resizable().scaledToFit().frame(width: 58, height: 58)
+                        patch(rules[i].slot).frame(width: 58, height: 58)
                         VStack(alignment: .leading, spacing: 7) {
                             HStack {
                                 Text(rules[i].title).font(.headline)
@@ -265,8 +395,8 @@ private struct HikingAwards: View {
             HStack(alignment: .top) {
                 ForEach(rules.indices, id: \.self) { i in
                     VStack(spacing: 8) {
-                        Image("TrailMedal" + String(rules[i].slot)).resizable().scaledToFit()
-                            .frame(width: 60, height: 60)
+                        patch(rules[i].slot)
+                            .frame(width: 76, height: 76)
                             .saturation(unlocked[i] ? 1 : 0.55)
                             .opacity(unlocked[i] ? 1 : 0.74)
                             .overlay(alignment: .bottomTrailing) {

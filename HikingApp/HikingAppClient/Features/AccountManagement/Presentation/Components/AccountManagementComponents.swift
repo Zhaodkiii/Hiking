@@ -1,62 +1,28 @@
 import AuthenticationServices
 import SwiftUI
 
-struct AccountProfileCard: View {
+struct AccountDetails: View {
     let profile: AccountProfile
 
     var body: some View {
-        VStack(spacing: 10) {
+        List {
             AccountAvatarEntry(owner: profile.accountID)
-            Text(profile.displayName.isEmpty ? profile.contact : profile.displayName)
-                .font(.title3.weight(.semibold))
-            Text(profile.signInMethodDescription)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(20)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color(.separator).opacity(0.35))
-        }
-    }
-}
-
-struct AccountInfoRow: View {
-    let icon: String
-    let tint: Color
-    let title: String
-    let value: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            AccountSquareBadge(color: tint, icon: icon)
-            Text(title)
-            Spacer(minLength: 12)
-            Text(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-                .font(.subheadline)
-        }
-        .padding(16)
-    }
-}
-
-struct AccountSquareBadge: View {
-    let color: Color
-    let icon: String
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(color)
-            .frame(width: 32, height: 32)
-            .overlay {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+            Section(L10n.ui("账号信息")) {
+                SettingRow(icon: "person", title: L10n.ui("昵称"), detail: profile.displayName)
+                if !profile.contact.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(profile.phoneNumber != nil ? L10n.text("account_management.field.phone") : L10n.text("settings.email"))
+                        Text(verbatim: profile.contact).textSelection(.enabled).font(.subheadline)
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }.padding(.vertical, 4)
+                }
+                SettingRow(icon: "checkmark.shield", title: L10n.text("settings.sign_in_method"),
+                           detail: profile.signInMethodDescription)
+                SettingRow(icon: "clock", title: L10n.text("settings.sign_in_time"),
+                           detail: profile.signedInAt.formatted(date: .abbreviated, time: .shortened))
             }
+        }.navigationTitle(L10n.ui("账号信息")).settingsSurface()
     }
 }
 
@@ -72,7 +38,7 @@ struct VerificationMethodCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Label(title, systemImage: "shield.fill")
                 .font(.title3.weight(.bold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(SettingsTheme.accent)
             Text(message)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -83,7 +49,7 @@ struct VerificationMethodCard: View {
                         onSelect(channel)
                     } label: {
                         HStack(spacing: 12) {
-                            AccountSquareBadge(color: badgeColor(for: channel), icon: icon(for: channel))
+                            Image(systemName: icon(for: channel)).foregroundStyle(channel == .apple ? Color.primary : SettingsTheme.accent).frame(width: 25)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(channel.title)
                                     .font(.body)
@@ -118,22 +84,12 @@ struct VerificationMethodCard: View {
         case .apple:
             return "applelogo"
         case .phone:
-            return "phone.fill"
+            return "phone"
         case .email:
-            return "envelope.fill"
+            return "envelope"
         }
     }
 
-    private func badgeColor(for channel: AccountVerificationChannel) -> Color {
-        switch channel {
-        case .apple:
-            return .black
-        case .phone:
-            return .green
-        case .email:
-            return .red
-        }
-    }
 }
 
 struct OTPVerificationCard: View {
@@ -329,59 +285,20 @@ struct AccountIdentityRow: View {
     let onChange: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            AccountSquareBadge(color: badgeColor, icon: status.provider.icon)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(status.provider.title)
-                    .font(.body.weight(.medium))
-                Text(statusLabel)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 12)
-            actionButton
-        }
-        .padding(16)
-    }
-
-    @ViewBuilder
-    private var actionButton: some View {
-        if status.bound {
-            if status.modifiable {
-                Button(L10n.text("account_management.identity.action.change"), action: onChange)
-                    .font(.subheadline.weight(.medium))
-            } else {
-                Text(L10n.text("account_management.identity.status.bound"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        } else if status.bindable {
-            Button(L10n.text("account_management.identity.action.bind"), action: onBind)
-                .font(.subheadline.weight(.medium))
+        let actionable = status.bound ? status.modifiable : status.bindable
+        let title = status.provider == .email ? L10n.ui("邮箱登录") : status.provider.title
+        let detail = status.bound
+            ? (status.maskedValue.isEmpty || status.provider == .apple
+                ? L10n.text("account_management.identity.status.bound") : status.maskedValue)
+            : L10n.text("account_management.identity.status.unbound")
+        let row = SettingRow(icon: status.provider.icon.replacingOccurrences(of: ".fill", with: ""),
+                             title: title, detail: detail, arrow: actionable)
+        if actionable {
+            Button(action: status.bound ? onChange : onBind) { row }
+                .buttonStyle(.plain)
+                .accessibilityHint(L10n.text(status.bound ? "account_management.identity.action.change" : "account_management.identity.action.bind"))
         } else {
-            Text(L10n.text("account_management.identity.status.unbound"))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var statusLabel: String {
-        if status.bound {
-            return status.maskedValue.isEmpty
-                ? L10n.text("account_management.identity.status.bound")
-                : status.maskedValue
-        }
-        return L10n.text("account_management.identity.status.unbound")
-    }
-
-    private var badgeColor: Color {
-        switch status.provider {
-        case .phone:
-            return .green
-        case .email:
-            return .red
-        case .apple:
-            return .black
+            row
         }
     }
 }
@@ -551,12 +468,7 @@ private extension View {
         self
             .padding(18)
             .frame(maxWidth: maxWidth)
-            .background(.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color(.separator).opacity(0.4))
-            }
-            .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
+            .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding(.horizontal, 16)
     }
 }

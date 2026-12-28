@@ -64,6 +64,13 @@ class MyPlans(PrivateJSONView):
         scope = filters["scope"]
         if scope == "drafts":
             query = query.filter(organizer=user, lifecycle=Plan.Lifecycle.DRAFT)
+        elif scope == "created_teams":
+            # A transferred leader owns the plan but did not create it.
+            query = query.filter(
+                organizer=user, revisions__revision=1, revisions__changed_by=user,
+                visibility__in=(Plan.Visibility.PUBLIC, Plan.Visibility.INVITE),
+                lifecycle__in=(Plan.Lifecycle.SCHEDULED, Plan.Lifecycle.CONFIRMED),
+            )
         elif scope == "organized":
             query = query.filter(organizer=user).exclude(lifecycle=Plan.Lifecycle.DRAFT)
         elif scope == "joined":
@@ -73,7 +80,7 @@ class MyPlans(PrivateJSONView):
             query = query.filter(participants__user=user).exclude(pk__in=active_ids)
         else:
             query = query.filter(Q(organizer=user) | Q(participants__user=user)).distinct()
-        if filters.get("view") == "home":
+        if filters.get("view") == "home" or scope == "created_teams":
             rows, cursor = page(request, home_plans(query, user, now), {**filters, "owner": user.pk})
             return success_response({
                 "items": [home_plan_data(plan, user, now) for plan in rows],

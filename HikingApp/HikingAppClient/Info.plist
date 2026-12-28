@@ -11,9 +11,9 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Hiking reads workout types, distances, and GPS routes from Health so you can choose a route to save on this device.</string>
+	<string>OnTrail reads workout types, distances, and GPS routes from Health so you can choose a route to save on this device.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Hiking saves imported routes on this device without adding or changing data in Health.</string>
+	<string>OnTrail saves imported routes on this device without adding or changing data in Health.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -79,9 +79,9 @@
 		</dict>
 	</array>
 	<key>NSMotionUsageDescription</key>
-	<string>During recording, Hiking uses step counts and relative altitude to reduce GPS drift and estimate elevation gain. You can still record using GPS alone.</string>
+	<string>During recording, OnTrail uses step counts and relative altitude to reduce GPS drift and estimate elevation gain. You can still record using GPS alone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Hiking uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device by default. You can choose to back them up after signing in.</string>
+	<string>OnTrail uses your location to show your position and record your hike, including while your screen is locked. Tracks stay on this device by default. You can choose to back them up after signing in.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

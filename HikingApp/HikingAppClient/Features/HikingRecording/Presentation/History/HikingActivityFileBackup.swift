@@ -88,7 +88,7 @@ struct HikingCloudSyncSettings: View {
         List {
             Section(L10n.ui("账号同步")) {
                 if cloud.accountID == nil {
-                    Text(L10n.ui("登录后可以开启同步及恢复。"))
+                    Label(L10n.ui("登录后可以开启同步及恢复。"), systemImage: "icloud")
                 } else if cloud.isEnabled {
                     Label(L10n.ui("自动同步已开启"), systemImage: "checkmark.icloud")
                     Button(L10n.ui("立即同步并恢复"), systemImage: "arrow.clockwise.icloud", action: cloud.retry)
@@ -126,10 +126,10 @@ struct HikingCloudSyncSettings: View {
             Section(L10n.ui("同步范围")) {
                 Text(L10n.ui("开启后，新活动的照片拍摄保存后即开始私密上传。活动结束后自动同步轨迹、标记与评价。之前仅保存在本机的活动可在详情中单独加入同步。登录同一账号并开启同步后，已确认的活动会出现在本机记录。"))
                 Text(L10n.ui("断网时仍可记录，待同步活动留在本机。网络恢复或重新打开 App 后继续。"))
-            }
+            }.font(.subheadline).lineSpacing(4)
         }
         .navigationTitle(L10n.ui("徒步云同步"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsSurface()
         .confirmationDialog(L10n.ui("开启当前账号的云同步？"), isPresented: $confirmsEnable, titleVisibility: .visible) {
             Button(L10n.ui("开启同步并恢复"), action: cloud.enable)
             Button(L10n.ui("取消"), role: .cancel) {}

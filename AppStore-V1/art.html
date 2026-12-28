@@ -1,0 +1,104 @@
+<!doctype html><html><meta charset=utf-8><style>
+*{box-sizing:border-box}body{margin:0;font-family:"Helvetica Neue","PingFang SC",sans-serif;color:#fcfff3;font-weight:550}main{width:1320px;height:2868px;overflow:hidden;position:relative;background:#003d33;isolation:isolate}
+.art,.cut,.tint,.copy,.tag,.foot{position:absolute}
+.cut{overflow:hidden;z-index:3;box-shadow:0 32px 86px #042b2328,0 3px 5px #1526130d;border-radius:66px}
+.cut img{width:100%;display:block;position:relative}
+.art{width:100%;display:block;z-index:-3}
+.tint{inset:0;z-index:-1}
+.tag{top:103px;left:85px;display:flex;align-items:center;gap:23px;font-weight:700;font-size:53px;letter-spacing:-2px}
+.tag img{width:94px;border-radius:23px}
+.tag span{letter-spacing:0;font-size:47px}
+.copy{top:274px;left:79px;right:55px}
+h1{margin:0;font-size:171px;font-weight:700;line-height:1.125;letter-spacing:-8px;-webkit-text-stroke:3px}
+.en h1{font-size:160px;letter-spacing:-7px;font-weight:750;line-height:1.01;-webkit-text-stroke:2px}
+p{margin:64px 0 0 8px;font-size:58px;line-height:1.32;font-weight:500}
+.en p{letter-spacing:-1px;font-size:57px}
+b{color:#d9fd80}
+.foot{bottom:98px;left:85px;font-size:52px;line-height:1.32;letter-spacing:-.8px}
+.topo{position:absolute;inset:0;z-index:-2}
+.i1{background:#103761}
+.i1 .art{top:240px;width:100%;left:0}
+.i1 .tint{background:linear-gradient(#0b3359 16%,#113c68 22%,#153e6799 30%,transparent 45%,transparent 78%,#102820 98%)}
+.i1 h1{font-size:184px}.i1.en h1{font-size:173px}
+.i1 .foot{font-size:61px;font-weight:600;color:white}
+.i2{background:#f6f3e8;color:#092f28}.i2 b,.i4 b{color:#007056}
+.i2 .copy,.i3 .copy,.i4 .copy,.i5 .copy,.i6 .copy{top:150px}.i6.en .art{width:107%;left:-3.5%}
+.i2 .cut{box-shadow:0 22px 74px #34523222}
+.i3{background:#052e28}
+.i3 .art{top:800px;width:106%;left:-3%}
+.i3 .tint{background:linear-gradient(#00392f 28%,#0044379e 35%,transparent 51%,transparent 85%,#0b302ddb)}
+.i4{background:#dfff8d;color:#092f28}
+.i4 .art{width:106%;left:-3%;top:1380px}
+.i5{background:#0c3834}
+.i5 .art{width:100%;top:493px}
+.i5 .tint{background:linear-gradient(#092f32 22.2%,transparent 24.7%)}
+.i6{background:#f8e6ca;color:#482512}.i6 b{color:#a53c13}
+.i6 .art{top:347px;width:103%;left:-1.5%}
+.i6 .tint{background:linear-gradient(#ffedcf 24%,transparent 31%)}
+.i6 .copy{top:114px}
+.i6 p{margin-top:45px}
+.i6.en:not(.movie):after{height:65px}.i6 .cut{border-radius:70px 70px 0 0}
+
+.i6:not(.movie):after{content:"";position:absolute;inset:auto 0 0;z-index:6;background:#fff;height:62px}
+.i2 .copy{z-index:5}
+.i2.en p,.i4.en p{font-size:54px}
+.i2 p{margin-top:86px}
+.i4 .cut:last-of-type{background:white}
+.i3 .en{color:white}
+.i5.en h1{font-size:156px}
+</style>
+<body><main></main><script>
+const [lang,k]=location.search.slice(1).split('-'),e=lang=='en',v=k.startsWith('v'),i=Number(k.replace('v','')),m=document.querySelector('main')
+document.documentElement.lang=e?'en':'zh-Hans'
+const files=s=>lang+'/raw/'+s+'.png'
+function crop(s,x,y,w,from,to,extra=''){return '<div class="cut" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+((to-from)*w/1206)+'px;'+extra+'"><img style="top:-'+(from*w/1206)+'px" src="'+files(s)+'"></div>'}
+const scene=s=>'<img class="art" src="'+files(s)+'"><div class="tint"></div>'
+const topo='<svg class="topo" width="1320" height="2868" fill="none" stroke="currentColor" opacity=".12" stroke-width="3">'+Array.from({length:48},(_,n)=>'<path transform="translate('+n*17+' '+n*37+')" d="M-1020 220 Q-330 650 50 780 C970 1080 600 200 1260 140 S1550 -100 1870 -125"/>').join('')+'</svg>'
+const title=(a,b)=>e?b:a
+function heading(a,b,c,d){return '<div class="copy"><h1>'+title(a,b)+'</h1>'+(c?'<p>'+title(c,d)+'</p>':'')+'</div>'}
+function brand(){return '<div class="tag"><img src="source/brand.png">'+(e?'OnTrail':'<span>在路上</span> OnTrail')+'</div>'}
+m.className='i'+i+(e?' en':'')
+if(!v)m.innerHTML=[
+scene('plaza')+brand()+heading('这一路<br><b>和谁一起走？</b>','Find your<br><b>trail crew.</b>')+'<div class="foot">'+title('看看未来七天，谁和你顺路','Meet hikers heading out this week.')+'</div>',
+topo+heading('这条路<br><b>有多难？</b>','Know the<br><b>climb.</b>','看里程、爬升和预计用时','Distance, gain and time.')+crop('trail',-30,846,1380,1420,2147,'border-radius:0;box-shadow:none')+crop('trail',75,1650,1170,985,1411)+crop('trail',-4,2140,1328,2150,2530,'border-radius:0;box-shadow:none;')+'<div class="foot">'+title('沿着海拔曲线，提前看清起伏','See the ups and downs before you go.')+'</div>',
+topo+crop('off',0,1040,1320,560,2230,'border-radius:0;box-shadow:none')+heading('偏离路线<br><b>自动提醒</b>','Off course?<br><b>Get alerted.</b>','走偏了，看看离原路线还有多远','See how far you’ve strayed.')+crop('off',64,935,1192,345,477,'border-radius:90px;clip-path:inset(0 '+(e?'13%':'17.5%')+' round 74px);transform:scale(1.26)'),
+topo+heading('选个日子<br><b>找人同行</b>','Same day.<br><b>Same trail.</b>','在目的地查看出发时间和队伍人数','See who’s hiking and when they start.')+crop('place',-4,874,1328,162,781,'border-radius:0;box-shadow:none')+crop('place',58,1400,1204,765,e?2190:2180),
+scene('focus')+heading('找一支<br><b>合拍的队伍</b>','See who’s<br><b>going.</b>'),
+scene('look')+heading('定制你的<br><b>徒步形象</b>','Make it<br><b>yours.</b>','选好穿搭，带上喜欢的装备','Pick your outfit and gear.')+crop('look',0,e?2230:2152,1320,1605,e?2140:2245)
+][i-1]
+
+function prop(n,x,y,w,r=0) {
+return '<div style="position:absolute;z-index:5;left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+w+'px;overflow:hidden;transform:rotate('+r+'deg);filter:drop-shadow(0 18px 12px #13251d30)"><img src="source/kit.png" style="position:absolute;width:200%;left:'+(n%2?-100:0)+'%;top:'+(n>1?-100:0)+'%"></div>'
+}
+function line(d,c='#ff853e',width=11,dash='22 25'){
+return '<svg style="position:absolute;inset:0;z-index:4;pointer-events:none" width="1320" height="2868"><path stroke="'+c+'" stroke-width="'+width+'" stroke-dasharray="'+dash+'" stroke-linecap="round" fill="none" d="'+d+'"/></svg>'
+}
+if(!v){
+m.innerHTML+=[
+line(e?'M90 665 Q475 618 910 652':'M90 744 Q563 694 991 716','#ff9b4a',15,'none')+line('M-50 2540 C210 2390 660 2600 703 2440 S1250 2370 1400 2240','#fffcec',10),
+prop(1,816,191,442,-5)+line('M1146 635 Q1269 758 960 1029 M962 974 L955 1036 L1019 1027'),
+prop(2,735,1120,581)+line('M933 1590 Q793 1739 693 1800 M693 1757 L684 1805 L743 1810')+'<div style="position:absolute;z-index:4;bottom:0;width:100%;height:282px;background:linear-gradient(transparent,#002e25)"></div>',
+prop(0,798,651,515,-6)+line('M836 1001 Q703 930 530 1098 M536 1034 L523 1106 L591 1101'),
+line('M986 491 Q1232 592 1040 791 L979 848 M992 789 L969 855 L1042 853','#defb8a'),
+prop(3,865,1685,410,12)+line('M1002 2071 Q984 2178 894 2228 M912 2182 L887 2232 L948 2238')
+][i-1]
+}
+
+if(v&&i>0){
+document.documentElement.style.background='transparent'
+m.classList.add('movie');m.style='width:886px;height:1920px;background:transparent;color:white;'
+let rows=[
+['徒步广场','一起去徒步','Hiking partners','Find your trail crew.'],
+['找同行','看看谁和你顺路','Hiking partners','See who’s heading out.'],
+['约伴','聊一聊，再约出发','Invitations','Chat before you go.'],
+['徒步形象','挑一身喜欢的装备','Your avatar','Gear up your way.'],
+['跟线','看全程，也看下个弯','Route guide','Follow every turn.'],
+['偏航提醒','查看偏离距离','Off-route alerts','See how far off you are.']]
+const row=rows[i-1],top=[0,657,1510,0,0,0][i-1]
+let color='#dfff89'
+let foot=i===1||i===5||i===6
+let subtitle=e?'Sign in to join or invite hikers.':'加入队伍或邀请同行需登录'
+m.innerHTML='<div style="position:absolute;left:0;right:0;'+(foot?'bottom:0;height:440px;padding:169px 44px 0;background:linear-gradient(transparent,#012923ef 46%,#012923 98%)':'top:'+top+'px;margin:auto;width:max-content;padding:16px 30px 21px;border-radius:30px;background:#002d26ec;box-shadow:0 8px 25px #0002')+'"><div style="display:flex;align-items:center;gap:12px;color:'+color+';font-size:30px;font-weight:650;letter-spacing:.5px">'+(foot?'<img style="width:47px;border-radius:11px" src="source/brand.png">':'')+row[e?2:0]+'</div><div style="font-weight:700;line-height:1.22;font-size:'+(foot?(e?65:78):(e?48:54))+'px;letter-spacing:-1.8px;margin-top:6px">'+row[e?3:1]+'</div>'+(foot?'<div style="margin-top:13px;font-size:30px;color:white">'+(i===1?subtitle:(i===5?(e?'Check the distance remaining.':'跟着参考线，查看剩余里程'):(e?'OnTrail  ·  Route guidance':'在路上  ·  徒步跟线')))+'</div>':'')+'</div>'
+if(i===4)m.firstChild.style.cssText+=';top:205px;left:30px;right:auto'
+}
+if(k==='v0'){m.className='movie';m.style='width:886px;height:1920px;background:transparent;color:white';m.innerHTML='<div style="height:95px;display:flex;align-items:center;padding:0 36px;font-size:39px;gap:16px;font-weight:700;letter-spacing:-1px"><img src="source/brand.png" style="height:60px;border-radius:15px">'+(e?'OnTrail':'在路上 OnTrail')+'<span style="margin-left:auto;letter-spacing:1px;font-weight:500;font-size:28px;color:#d9ff87">'+(e?'HIKE TOGETHER':'约伴徒步  /  跟线记录')+'</span></div>'}</script></body></html>

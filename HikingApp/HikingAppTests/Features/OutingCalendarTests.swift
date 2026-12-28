@@ -21,6 +21,25 @@ nonisolated final class OutingCalendarTests: XCTestCase {
         XCTAssertEqual(OutingClock.wire.string(from: instant), "2027-01-01")
     }
 
+    @MainActor func testOnlyActiveCreatedTeamsEnableTab() throws {
+        let now = try XCTUnwrap(HikingPlanDate.parse("2027-01-02T08:00:00Z"))
+        func plan(_ state: String, role: String = "organizer", visibility: String = "public") throws -> HikingPlan {
+            let json = """
+            {"id":"\(state)","title":"出发","lifecycle":"\(state)","role":"\(role)","visibility":"\(visibility)",
+             "joinState":"open","revision":1,"itineraryRevision":1,"allowedActions":[],"hasRoute":false,
+             "routeAvailable":false,"meetAt":"2027-01-02T09:00:00Z","endsEta":"2027-01-02T11:00:00Z"}
+            """
+            return try JSONDecoder().decode(HikingPlan.self, from: Data(json.utf8))
+        }
+        let excluded = try [plan("scheduled", role: "member"), plan("confirmed", visibility: "private"),
+                            plan("draft"), plan("cancelled"), plan("completed"), plan("expired")]
+        XCTAssertTrue(TeamSchedule.activeCreatedTeams(excluded, now: now).isEmpty)
+        let owned = try [plan("scheduled"), plan("confirmed", visibility: "invite")]
+        XCTAssertEqual(TeamSchedule.activeCreatedTeams(owned, now: now).count, 2)
+        XCTAssertEqual(TeamSchedule.activeCreatedTeams(owned, now: now.addingTimeInterval(3600)).map(\.id), ["confirmed"])
+        XCTAssertTrue(TeamSchedule.activeCreatedTeams(owned, now: now.addingTimeInterval(10800)).isEmpty)
+    }
+
     @MainActor func testTeamWeekend() throws {
         let now = try XCTUnwrap(OutingClock.wire.date(from: "2026-12-31"))
         let filter = TeamSchedule.filters(weekend: true, now: now)

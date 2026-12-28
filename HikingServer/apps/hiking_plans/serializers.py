@@ -132,7 +132,7 @@ class DiscoveryInput(PagingInput):
 
 
 class MineInput(PagingInput):
-    scope = serializers.ChoiceField(choices=("organized", "joined", "applications", "drafts", "all"), default="all")
+    scope = serializers.ChoiceField(choices=("organized", "created_teams", "joined", "applications", "drafts", "all"), default="all")
     view = serializers.ChoiceField(choices=("home",), required=False)
 
 

@@ -34,12 +34,12 @@
 "settings.sign_in_method" = "Sign-in Method";
 "settings.sign_in_time" = "Signed in at";
 "auth.login.title" = "Sign In";
-"auth.login.welcome" = "Welcome to Hiking";
+"auth.login.welcome" = "Welcome to %@";
 "auth.login.subtitle" = "Sign in for a more personalized experience";
 "auth.login.phone_button" = "Sign in with phone";
 "auth.login.or" = "or";
 "auth.login.safety_title" = "Privacy and permissions";
-"auth.login.safety_body" = "You can manage location and photo access for Hiking in Settings.";
+"auth.login.safety_body" = "You can manage location and photo access for %@ in Settings.";
 "auth.login.legal.checkbox_lead" = "I have read and agree to the";
 "auth.login.legal.conjunction" = "and";
 "auth.login.legal.terms" = "Terms of Service";
@@ -47,7 +47,7 @@
 "auth.login.legal.toggle_accessibility" = "Agree to Terms of Service and Privacy Notice";
 "auth.login.legal.must_agree_hint" = "Please agree to the Terms of Service and Privacy Notice before signing in";
 "auth.login.initial_prompt.title" = "Notice";
-"auth.login.initial_prompt.intro" = "Welcome. Before using the app, please read and understand:";
+"auth.login.initial_prompt.intro" = "Welcome to %@. Before using the app, please read and understand:";
 "auth.login.initial_prompt.terms_link" = "Terms of Service";
 "auth.login.initial_prompt.privacy_link" = "Privacy Notice";
 "auth.login.initial_prompt.link_separator" = " and ";

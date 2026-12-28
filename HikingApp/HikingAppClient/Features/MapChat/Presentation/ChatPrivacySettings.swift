@@ -52,6 +52,7 @@ struct ChatPrivacySettings: View {
             }
         }
         .navigationTitle(L10n.ui("隐私与举报"))
+        .settingsSurface()
         .task(id: cleanup?.jobId) {
             guard let id = cleanup?.jobId else { return }
             while !Task.isCancelled, cleanup?.state == "pending" {

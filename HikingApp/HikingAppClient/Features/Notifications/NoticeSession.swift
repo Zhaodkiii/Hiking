@@ -554,7 +554,7 @@ final class NoticeSession {
         guard show else { return }
         let title: String
         if !prefs["in_app_detail"].bool() {
-            title = L10n.ui("徒步有新消息")
+            title = L10n.ui("徒步有新消息", L10n.appName)
         } else if scene.hasPrefix("plan.") {
             title = L10n.ui("行程有更新，点按查看")
         } else if scene == "im.mention" {
@@ -562,7 +562,7 @@ final class NoticeSession {
         } else if scene.hasPrefix("outing.") {
             title = L10n.ui("同行邀请有更新")
         } else {
-            title = L10n.ui("徒步有新消息")
+            title = L10n.ui("徒步有新消息", L10n.appName)
         }
         hub.offer(.init(group: room ?? event, id: event, route: route, title: title,
                         opensInbox: scene.hasPrefix("im.") && scene != "im.request"))

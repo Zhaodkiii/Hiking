@@ -350,3 +350,22 @@ nonisolated final class PlazaUITests: XCTestCase {
         XCTAssertTrue(expand.waitForExistence(timeout:6))
     }
 }
+
+extension PlazaUITests {
+    @MainActor func testWardrobePersistsOutfit() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-plaza-test", "-my-outings", "-few", "-wardrobe", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let guide = app.buttons["wardrobe.item.2"].firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 30))
+        let target = guide.isSelected ? app.buttons["wardrobe.item.1"].firstMatch : guide
+        target.tap()
+        XCTAssertTrue(target.isSelected)
+        app.buttons["保存"].firstMatch.tap()
+        XCTAssertTrue(target.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.launch()
+        XCTAssertTrue(target.waitForExistence(timeout: 30))
+        XCTAssertTrue(target.isSelected)
+    }
+}

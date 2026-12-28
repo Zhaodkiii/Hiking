@@ -1,6 +1,10 @@
 import Foundation
 
 extension L10n {
+    nonisolated static var appName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "OnTrail"
+    }
+
     nonisolated static var usesChinese: Bool {
         Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
     }

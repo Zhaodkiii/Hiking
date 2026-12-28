@@ -623,6 +623,12 @@
 				en,
 				Base,
 				"zh-Hans",
+				"zh-Hant",
+				ja,
+				ko,
+				fr,
+				es,
+				de,
 			);
 			mainGroup = 85EA7EE92FFB252D00137E68;
 			minimizedProjectReferenceProxies = 1;
@@ -942,7 +948,7 @@
 					"$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/PureLayout",
 				);
 				INFOPLIST_FILE = HikingAppClient/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Hiking;
+				INFOPLIST_KEY_CFBundleDisplayName = OnTrail;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a team QR code, take photos and videos, or pin photos to your hike.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow microphone access to record videos with sound.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving to Photos so captured and edited media can be stored on this device.";
@@ -1002,7 +1008,7 @@
 					"$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/PureLayout",
 				);
 				INFOPLIST_FILE = HikingAppClient/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Hiking;
+				INFOPLIST_KEY_CFBundleDisplayName = OnTrail;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a team QR code, take photos and videos, or pin photos to your hike.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow microphone access to record videos with sound.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving to Photos so captured and edited media can be stored on this device.";

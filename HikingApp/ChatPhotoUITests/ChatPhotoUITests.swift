@@ -14,6 +14,7 @@ nonisolated final class ChatPhotoUITests: XCTestCase {
             XCTAssertTrue(close.waitForNonExistence(timeout: 10))
         }
         for source in ["我的", "队伍", "消息", "首页"] {
+            if source == "队伍" && !bar.buttons[source].exists { continue }
             let origin = bar.buttons[source]
             origin.tap()
             XCTAssertTrue(origin.isSelected)
@@ -289,8 +290,9 @@ extension ChatPhotoUITests {
         }
 
         launch()
-        app.tabBars.buttons["队伍"].tap()
-        if tapText("发起队伍") { capture("队伍-发起") }
+        app.tabBars.buttons["我的"].tap()
+        app.buttons["profile.createTeam"].tap()
+        capture("队伍-发起")
 
         launch()
         if tapText("搜索地点或线路") { capture("首页-搜索") }

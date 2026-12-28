@@ -132,10 +132,19 @@ struct SupportMainCoordinatorView: View {
     @State private var navigationRoot = UUID()
     @State private var homeMounted = false
     @State private var selectedTab: SupportRootTab = .healthHome
+    @State private var teamOwner: Int64?
+    @State private var createdTeams = [HikingPlan]()
+    @State private var teamRefresh = UUID()
+    private var showsTeamTab: Bool {
+        formalOwner != nil && teamOwner == formalOwner && !createdTeams.isEmpty
+    }
     @State private var previousTab: SupportRootTab = .healthHome
     // Give every visit fresh drawer state, including rapid re-entry during a transition.
     @State private var recordingVisit = UUID()
-    private var sourceTab: SupportRootTab { recordingVisible ? previousTab : selectedTab }
+    private var sourceTab: SupportRootTab {
+        let source = recordingVisible ? previousTab : selectedTab
+        return source == .teams && !showsTeamTab ? .healthHome : source
+    }
     private var recordingVisible: Bool { selectedTab == .recording }
     @StateObject private var recordingSession = HikingRecordingSession(backgroundWrites: true)
     @State private var boundOwner: HikingActivityOwner?
@@ -197,7 +206,7 @@ struct SupportMainCoordinatorView: View {
                 .toolbar { tabToolbar }
                 .navigationTitle(sourceTab.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarVisibility(sourceTab.title.isEmpty ? .hidden : .visible, for: .navigationBar)
+                .toolbarVisibility(sourceTab == .settings || !sourceTab.title.isEmpty ? .visible : .hidden, for: .navigationBar)
                 .navigationDestination(for: HomeRoute.self) { item in
                     homeDetail(item)
                         .toolbarVisibility(.visible, for: .navigationBar)
@@ -382,6 +391,19 @@ struct SupportMainCoordinatorView: View {
             }
         }
         .environment(\.hikingPlanningActions, planningActions)
+        .onReceive(NotificationCenter.default.publisher(for: .createdTeamsChanged)) { _ in teamRefresh = UUID() }
+        .task(id: TeamWake(owner: formalOwner, active: scenePhase == .active,
+                           online: cloudReady && !isOffline, refresh: teamRefresh)) {
+            await refreshCreatedTeams()
+        }
+        .onChange(of: showsTeamTab) { _, visible in
+            guard !visible else { return }
+            if selectedTab == .teams || (recordingVisible && previousTab == .teams) {
+                path = NavigationPath()
+                if selectedTab == .teams { selectedTab = .healthHome }
+                previousTab = .healthHome
+            }
+        }
         .task(id: AdminAccessCheck(accountID: cloudOwner, active: scenePhase == .active, retry: permissionRetry)) {
             guard scenePhase == .active else { return }
             if adminAccountID != cloudOwner {
@@ -558,6 +580,34 @@ struct SupportMainCoordinatorView: View {
         let retry: Int
     }
 
+    private struct TeamWake: Equatable {
+        let owner: Int64?
+        let active: Bool
+        let online: Bool
+        let refresh: UUID
+    }
+
+    private func refreshCreatedTeams() async {
+        if teamOwner != formalOwner {
+            createdTeams = []
+            teamOwner = nil
+        }
+        guard let owner = formalOwner, let api = planningActions.api,
+              scenePhase == .active else { return }
+        while !Task.isCancelled {
+            let fetched = cloudReady && !isOffline ? try? await api.createdTeams() : nil
+            guard !Task.isCancelled, formalOwner == owner else { return }
+            let now = Date()
+            createdTeams = TeamSchedule.activeCreatedTeams(fetched ?? createdTeams, now: now)
+            teamOwner = owner
+            let expiry = createdTeams.compactMap { $0.lifecycle == "scheduled" ? $0.meetAt : $0.endsEta }.min()
+            // Recheck at the first deadline, and pick up changes from another device.
+            let interval = min(expiry?.timeIntervalSince(now) ?? 300, fetched == nil ? 60 : 300)
+            do { try await Task.sleep(for: .seconds(max(1, interval))) }
+            catch { return }
+        }
+    }
+
     private struct LaunchWake: Equatable {
         let phase: ScenePhase
         let reachable: Bool?
@@ -613,7 +663,7 @@ struct SupportMainCoordinatorView: View {
 
     private func closeHiking() {
         guard selectedTab == .recording else { return }
-        withAnimation { selectedTab = previousTab }
+        withAnimation { selectedTab = sourceTab }
     }
 
     private func resetRecordingPresentation() {
@@ -660,9 +710,11 @@ struct SupportMainCoordinatorView: View {
                 Color.clear
             }
 
-            Tab(L10n.ui("队伍"), systemImage: "person.2.fill", value: SupportRootTab.teams) {
-                HikingTeamsView(api: planningActions.api ?? destinationAPI, openRecording: openHiking)
-                    .id(formalOwner)
+            if showsTeamTab, let api = planningActions.api {
+                Tab(L10n.ui("队伍"), systemImage: "person.2.fill", value: SupportRootTab.teams) {
+                    HikingTeamsView(api: api, openRecording: openHiking, createdPlans: createdTeams)
+                        .id(formalOwner)
+                }
             }
 
             Tab(L10n.ui("消息"), systemImage: "bubble.left.and.bubble.right", value: SupportRootTab.messages) {
@@ -687,6 +739,7 @@ struct SupportMainCoordinatorView: View {
                     .id(session?.accountID)
             }
         }
+        .tint(.hikingPine)
     }
 
     private var messageBadge: Int {

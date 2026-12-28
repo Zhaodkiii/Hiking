@@ -38,8 +38,8 @@ private struct AvatarControls: View {
         let current = model.state?.current
         let side: CGFloat = compact ? 40 : 80
         return ZStack {
-            Circle().fill(.teal.opacity(0.14))
-            Image(systemName: "person.fill").font(.system(size: side * 0.45)).foregroundStyle(.teal)
+            Circle().fill(SettingsTheme.accent.opacity(0.10))
+            Image(systemName: "person").font(.system(size: side * 0.45)).foregroundStyle(SettingsTheme.accent)
             if !compact, let localPreview, model.progress != nil || model.state?.pending?.uploadId == model.localUploadID && model.localUploadID != nil {
                 Image(uiImage: localPreview).resizable().scaledToFill()
             } else {

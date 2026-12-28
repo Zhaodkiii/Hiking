@@ -124,8 +124,11 @@ final class TrailTeamSession {
             do {
                 if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
                 try Task.checkCancellation()
-                let _: PlanLiveSnapshot = try await client.post("plan-live/\(plan)/",
+                let result: PlanLiveSnapshot = try await client.post("plan-live/\(plan)/",
                     body: ["action": action, "activity_id": id], key: key)
+                if result.lifecycle != "active" {
+                    NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
+                }
                 return
             } catch is URLError where !Task.isCancelled {
                 continue
@@ -366,6 +369,9 @@ final class TrailTeamSession {
         let updated: PlanLiveSnapshot = try await request(action: action) {
             try await api.post("plan-live/\(current.id)/", body: command)
         }
+        if current.isLeader && (updated.lifecycle != "active" || ["end", "leave", "extend"].contains(action)) {
+            NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
+        }
         guard key == revision, team?.id == current.id else { throw ChatFailure.stale }
         revision = UUID()
         if ["leave", "end"].contains(action) || updated.lifecycle != "active" { close(onlyCurrent: true); return }
@@ -378,6 +384,9 @@ final class TrailTeamSession {
     private func apply(_ info: PlanLiveSnapshot) {
         guard let old = team, old.id == info.id, old.roomId == info.roomId,
               info.routeRevision >= old.routeRevision, info.memberRevision >= old.memberRevision else { return }
+        if old.isLeader != info.isLeader {
+            NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
+        }
         if old.memberRevision != info.memberRevision {
             uploadedUntil = nil
             positions = []
@@ -480,6 +489,9 @@ final class TrailTeamSession {
     }
 
     private func invalidate() {
+        if team?.isLeader == true {
+            NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
+        }
         close(onlyCurrent: true)
         notice = L10n.ui("队伍已结束或权限已变更。个人记录和跟线继续。")
     }

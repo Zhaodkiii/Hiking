@@ -1,6 +1,25 @@
 import Foundation
 
+extension Notification.Name {
+    static let createdTeamsChanged = Notification.Name("hiking.createdTeamsChanged")
+}
+
 extension DestinationAPI {
+    func createdTeams() async throws -> [HikingPlan] {
+        var cursor: String?
+        var teams = [HikingPlan]()
+        repeat {
+            try Task.checkCancellation()
+            let page: HikingPage<HikingPlan> = try await send(
+                "me/plans/", method: "GET",
+                query: ["scope": "created_teams", "view": "home", "cursor": cursor, "limit": "50"],
+                body: nil as HikingPlanEmpty?, authenticated: true)
+            teams.append(contentsOf: page.items)
+            cursor = page.nextCursor
+        } while cursor != nil
+        return teams
+    }
+
     func plans(_ filters: HikingPlanFilters = .init(), cursor: String? = nil, limit: Int? = nil,
                onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPlan> {
         try await send(
@@ -46,6 +65,7 @@ extension DestinationAPI {
     func updatePlan(_ id: String, request: HikingPlanEditRequest, key: UUID) async throws -> HikingPlan {
         let updated: HikingPlan = try await send("plans/\(id)/", method: "PATCH", body: request, authenticated: true, key: key.uuidString)
         await planSnapshot([]).clear()
+        NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
         return updated
     }
 
@@ -55,6 +75,7 @@ extension DestinationAPI {
                               body: PublishRequest(revision: revision, visibility: visibility),
                               authenticated: true, key: key.uuidString)
         await planSnapshot([]).clear()
+        NotificationCenter.default.post(name: .createdTeamsChanged, object: nil)
         return published
     }
 }

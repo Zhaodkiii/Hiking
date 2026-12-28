@@ -47,75 +47,63 @@ struct TrailWardrobe: View {
         #endif
     }
 
+    @State private var tab = 0
+    @State private var saved = false
+    @State private var visible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let presets = ["远足", "摄影", "向导", "漫游"]
+    private let equipment = ["轻装", "相机", "登山杖", "地图"]
+    private let tabs = ["搭配", "外观", "装备", "特长"]
+
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { proxy in
-                PlazaScene(cast: [[look]], focus: 0, turn: angle+Float(drag/92))
-                    .background { PlazaShore(close:true) }
-                    .overlay(alignment: .top) {
-                        Label(look.specialty, systemImage: "mountain.2.fill")
-                            .font(.callout.bold()).padding(10).background(.thinMaterial,in: Capsule()).padding()
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture().updating($drag) { value,state,_ in
-                        state = value.translation.width
-                    }.onEnded { value in angle += Float(value.translation.width/92) })
-                    .accessibilityLabel(L10n.ui("形象预览，左右拖动旋转"))
-            }
-            .frame(maxHeight: 350)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    #if DEBUG
-                    if PlazaScene.charactersAvailable {
+        GeometryReader { proxy in
+            let compact = proxy.size.height < 660
+            let panel = min(proxy.size.height * 0.57, max(typeSize.isAccessibilitySize ? 400 : 310, proxy.size.height * 0.38))
+            let height = max(0, proxy.size.height - panel)
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    Image("TrailMeadow").resizable().accessibilityHidden(true)
+                        .frame(height: height + proxy.safeAreaInsets.top + 30)
+                        .offset(y: 30)
+                    ZStack(alignment: .bottom) {
+                        Ellipse().fill(.black.opacity(0.21)).blur(radius: 5)
+                            .frame(width: height * 0.36, height: height * 0.059)
+                            .padding(.bottom, height * 0.08)
+                        TrailCastStage(cast: [look], seed: 0, detail: true, portrait: .wardrobe,
+                                       yaw: angle + Float(drag / 92),
+                                       animated: visible && phase == .active && !reduceMotion, nod: saved)
                         HStack {
-                            Text(L10n.ui("飞屋环游记")).font(.subheadline.bold())
+                            Image(systemName: "arrow.uturn.left")
                             Spacer()
-                            Image(systemName: "balloon.2.fill").foregroundStyle(Color.outingGreen)
+                            Image(systemName: "arrow.uturn.right")
                         }
-                        Picker(L10n.ui("人物"), selection: Binding(
-                            get: { look.characterIndex ?? -1 },
-                            set: { index in
-                                look.character = TrailLook.characters.indices.contains(index) ? TrailLook.characters[index] : nil
-                                angle = 0
-                            }
-                        )) {
-                            Text(L10n.ui("自定义")).tag(-1)
-                            ForEach(TrailLook.characterNames.indices, id: \.self) { i in
-                                Text(L10n.ui(TrailLook.characterNames[i])).tag(i)
-                            }
-                        }.pickerStyle(.segmented).accessibilityIdentifier("wardrobe.character")
+                        .font(.callout.bold()).foregroundStyle(.white).shadow(radius: 2)
+                        .frame(width: min(proxy.size.width * 0.8, height * 0.62))
+                        .padding(.bottom, height * 0.15)
                     }
-                    #endif
-                    if customizable {
-                        choices(L10n.ui("搭配"), [L10n.ui("远足"),L10n.ui("摄影"),L10n.ui("向导"),L10n.ui("漫游")]) { i in look = TrailLook.presets[i] }
-                        HStack(spacing: 11) {
-                            Text(L10n.ui("外套")).font(.subheadline.bold())
-                            ForEach(0..<TrailLook.palette.count,id: \.self) { i in
-                                Button {
-                                    look.coat = i
-                                } label: {
-                                    Circle().fill(Color(uiColor: TrailLook(coat: i).tint)).frame(width: 32,height: 32)
-                                        .overlay { if look.coat == i { Image(systemName:"checkmark").bold().foregroundStyle(.white) } }
-                                        .frame(maxWidth: .infinity,minHeight:44)
-                                }.accessibilityLabel([L10n.ui("橙"),L10n.ui("蓝"),L10n.ui("杏"),L10n.ui("绿"),L10n.ui("紫"),L10n.ui("红")][i])
-                            }
-                        }
-                        picker(L10n.ui("头发"), [L10n.ui("卷发"),L10n.ui("双辫"),L10n.ui("短发")], $look.hair)
-                        picker(L10n.ui("帽子"), [L10n.ui("不戴"),L10n.ui("棒球帽"),L10n.ui("渔夫帽")], $look.hat)
-                        picker(L10n.ui("装备"), [L10n.ui("轻装"),L10n.ui("相机"),L10n.ui("登山杖"),L10n.ui("地图")], $look.gear)
-                    }
-                    picker(L10n.ui("特长"), TrailLook.skills, $look.skill)
-                    Text(sync ? L10n.ui("公开主页开启时，其他人可在公开单人出行和队伍中看到你的形象与特长。") : L10n.ui("当前形象保存在本机。"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }.padding(18)
-            }.frame(minHeight: 295)
-        }
-        .navigationTitle(L10n.ui("徒步形象")).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L10n.ui("保存")) { Task { await save() } }.disabled(working)
+                    .frame(height: max(0, height - (compact ? 36 : 44)))
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture().updating($drag) { value, state, _ in
+                        state = value.translation.width
+                    }.onEnded { value in
+                        angle = (angle + Float(value.translation.width / 92)).truncatingRemainder(dividingBy: 2 * .pi)
+                    })
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(L10n.ui("形象预览，左右拖动旋转"))
+                    .accessibilityIdentifier("wardrobe.preview")
+                    .accessibilityAdjustableAction { direction in angle += direction == .increment ? .pi/4 : -.pi/4 }
+                }
+                .frame(width: proxy.size.width, height: height, alignment: .bottom)
+                .overlay(alignment: .top) { header }
+                controls.frame(height: panel)
             }
         }
+        .toolbarVisibility(.hidden, for: .navigationBar, .tabBar)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .tint(.hikingPine)
         .task {
             look = TrailLook.local(api)
             if let api, sync, !UserDefaults.standard.bool(forKey: TrailLook.key(api) + ".unsynced") {
@@ -145,15 +133,154 @@ struct TrailWardrobe: View {
         } message: { Text(message ?? "") }
     }
 
-    private func choices(_ label: String, _ values: [String], action: @escaping (Int)->Void) -> some View {
+    private var header: some View {
         HStack {
-            Text(label).font(.subheadline.bold())
-            ForEach(values.indices,id:\.self) { i in
-                Button(values[i]) { action(i) }.font(.subheadline).buttonStyle(.bordered).tint(.outingGreen)
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left").font(.title3.bold()).frame(width: 44, height: 44)
+            }.accessibilityLabel(L10n.ui("返回"))
+            Spacer()
+            Button(L10n.ui("保存")) { Task { await save() } }
+                .font(.headline).frame(minHeight: 44).padding(.trailing, 12)
+        }
+        .overlay { Text(L10n.ui("徒步形象")).font(.headline).foregroundStyle(.black).allowsHitTesting(false) }
+        .padding(.horizontal, 10).tint(Color(red: 0.02, green: 0.33, blue: 0.21))
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(tabs.indices, id: \.self) { i in
+                    Button {
+                        tab = i
+                    } label: {
+                        Text(L10n.ui(tabs[i])).font(.headline).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .foregroundStyle(i == tab ? Color.hikingPine : .secondary)
+                            .overlay(alignment: .bottom) {
+                                if i == tab { Capsule().fill(Color.hikingPine).frame(width: 34, height: 3) }
+                            }
+                    }.accessibilityAddTraits(i == tab ? .isSelected : [])
+                        .accessibilityIdentifier("wardrobe.tab.\(i)")
+                }
+            }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if tab == 0 {
+                        thumbnails(outfits: true)
+                        if customizable { coats }
+                    } else if tab == 1 {
+                        if customizable {
+                            coats
+                            picker(L10n.ui("头发"), ["卷发","双辫","短发"], $look.hair)
+                            picker(L10n.ui("帽子"), ["不戴","棒球帽","渔夫帽"], $look.hat)
+                        } else { restoreCustom }
+                    } else if tab == 2 {
+                        if customizable { thumbnails(outfits: false) } else { restoreCustom }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 12) {
+                            ForEach(TrailLook.skills.indices, id: \.self) { i in
+                                Button { look.skill = i } label: {
+                                    Text(L10n.ui(TrailLook.skills[i])).frame(maxWidth: .infinity, minHeight: 46)
+                                        .foregroundStyle(i == look.skill ? Color.white : .primary)
+                                        .background(i == look.skill ? Color.hikingPine : Color.secondary.opacity(0.1), in: .capsule)
+                                }.accessibilityAddTraits(i == look.skill ? .isSelected : [])
+                            }
+                        }
+                    }
+                    if tab == 3 {
+                        Text(sync ? L10n.ui("公开主页开启时，其他人可在公开单人出行和队伍中看到你的形象与特长。") : L10n.ui("当前形象保存在本机。"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    #if DEBUG
+                    if tab == 0 && PlazaScene.charactersAvailable {
+                        Divider().padding(.top, 42)
+                        HStack {
+                            Text(L10n.ui("飞屋环游记")).font(.subheadline.bold())
+                            Spacer()
+                            Image(systemName: "balloon.2.fill").foregroundStyle(Color.outingGreen)
+                        }
+                        Picker(L10n.ui("人物"), selection: Binding(
+                            get: { look.characterIndex ?? -1 },
+                            set: { index in
+                                look.character = TrailLook.characters.indices.contains(index) ? TrailLook.characters[index] : nil
+                                angle = 0
+                            }
+                        )) {
+                            Text(L10n.ui("自定义")).tag(-1)
+                            ForEach(TrailLook.characterNames.indices, id: \.self) { i in
+                                Text(L10n.ui(TrailLook.characterNames[i])).tag(i)
+                            }
+                        }.pickerStyle(.segmented).accessibilityIdentifier("wardrobe.character")
+                    }
+                    #endif
+                }.padding(.vertical, 16)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(.horizontal, 18).padding(.top, 6)
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom)
+            .clipShape(.rect(topLeadingRadius: 28, topTrailingRadius: 28)))
+    }
+
+    private var restoreCustom: some View {
+        Button(L10n.ui("自定义")) { look = TrailLook.presets[0] }.buttonStyle(.bordered)
+    }
+
+    private func candidate(_ index: Int, outfits: Bool) -> TrailLook {
+        if outfits { return TrailLook.presets[index] }
+        var result = look
+        result.gear = index
+        return result
+    }
+
+    private func thumbnails(outfits: Bool) -> some View {
+        let names = outfits ? presets : equipment
+        return HStack(alignment: .top, spacing: 9) {
+            ForEach(names.indices, id: \.self) { i in
+                let item = candidate(i, outfits: outfits)
+                let selected = customizable && look.gear == item.gear && look.hat == item.hat && look.hair == item.hair
+                Button {
+                    look = item
+                    angle = 0
+                } label: {
+                    VStack(spacing: 7) {
+                        WardrobeThumbnail(look: item, index: i, outfit: outfits)
+                            .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
+                            .overlay {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hikingPine, lineWidth: 1.5)
+                                }
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill").font(.caption)
+                                        .foregroundStyle(.white, Color.hikingPine).padding(5)
+                                }
+                            }
+                        Text(L10n.ui(names[i])).font(.subheadline.weight(.medium)).minimumScaleFactor(0.65)
+                    }
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("wardrobe.item.\(i)")
             }
         }
     }
 
+    private var coats: some View {
+        HStack(spacing: 3) {
+            Text(L10n.ui("外套")).font(.subheadline.bold())
+            ForEach(0..<TrailLook.palette.count,id: \.self) { i in
+                Button {
+                    look.coat = i
+                } label: {
+                    Circle().fill(Color(uiColor: TrailLook(coat: i).tint)).frame(width: 32,height: 32)
+                        .overlay { if look.coat == i { Image(systemName:"checkmark").bold().foregroundStyle(.white) } }
+                        .frame(maxWidth: .infinity,minHeight:44)
+                }.accessibilityLabel([L10n.ui("橙"),L10n.ui("蓝"),L10n.ui("杏"),L10n.ui("绿"),L10n.ui("紫"),L10n.ui("红")][i])
+            }
+        }
+    }
     private func picker(_ label: String, _ values: [String], _ binding: Binding<Int>) -> some View {
         HStack {
             Text(label).font(.subheadline.bold())
@@ -186,7 +313,31 @@ struct TrailWardrobe: View {
                 UserDefaults.standard.removeObject(forKey: pendingKey)
                 NotificationCenter.default.post(name: .trailLookSaved, object: TrailLook.key(api))
             }
+            saved = true
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(480)) }
             dismiss()
         } catch { message = L10n.ui("已保存在本机，未能同步。请检查网络后重新保存。") }
+    }
+}
+
+private struct WardrobeThumbnail: View {
+    let look: TrailLook
+    let index: Int
+    let outfit: Bool
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color.clear.aspectRatio(0.78, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit().scaleEffect(1.14)
+                } else { Image(systemName: "figure.hiking").foregroundStyle(.secondary) }
+            }
+            .accessibilityHidden(true)
+            .task(id: look) {
+                // Defer GPU snapshots until the zoom finishes and stagger the four renders.
+                try? await Task.sleep(for: .milliseconds((outfit ? 520 : 50) + index * 65))
+                if !Task.isCancelled { image = PlazaScene.mapMarker(for: look) }
+            }
     }
 }

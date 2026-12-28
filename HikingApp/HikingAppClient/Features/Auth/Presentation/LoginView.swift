@@ -134,7 +134,7 @@ struct LoginView: View {
             }
 
             VStack(spacing: 6) {
-                Text(L10n.text("auth.login.welcome"))
+                Text(String(format: L10n.text("auth.login.welcome"), L10n.appName))
                     .font(.title3)
                     .fontWeight(.semibold)
                 Text(L10n.text("auth.login.subtitle"))
@@ -256,7 +256,7 @@ struct LoginView: View {
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
-                Text(L10n.text("auth.login.safety_body"))
+                Text(String(format: L10n.text("auth.login.safety_body"), L10n.appName))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -389,7 +389,7 @@ private struct LoginInitialLegalPromptContent: View {
 
     private var legalIntro: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.text("auth.login.initial_prompt.intro"))
+            Text(String(format: L10n.text("auth.login.initial_prompt.intro"), L10n.appName))
                 .font(.body)
                 .lineSpacing(6)
                 .foregroundStyle(.secondary)

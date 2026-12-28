@@ -8,7 +8,7 @@ struct RecentHikes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(L10n.ui("最近徒步")).font(.title2.bold())
+                Text(L10n.ui("最近徒步")).font(.headline)
                 Spacer()
                 NavigationLink {
                     HikingHistoryView(session: session, onOpenRecording: openRecording)
@@ -50,44 +50,23 @@ private struct RecentHikeCard: View {
         HikingSavedActivityView(session: session, record: record, onOpenRecording: openRecording)
     }
 
-    private var map: some View {
-        ZStack {
-            Color.hikingPine.opacity(0.08)
-            if lines.isEmpty {
-                Label(L10n.ui("无轨迹"), systemImage: "figure.hiking").foregroundStyle(.secondary)
-            } else {
-                HikingSavedRouteMap(segments: lines, waypoints: [], interactive: false,
-                                    onSelect: { _ in }, onCluster: { _ in }, markerClearance: 47)
-            }
-        }.allowsHitTesting(false)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Color.clear.aspectRatio(1.85, contentMode: .fit)
-                .overlay {
-                    if photos.isEmpty {
-                        NavigationLink { destination } label: { map.contentShape(Rectangle()) }
-                    } else {
-                        TabView {
-                            ForEach(photos, id: \.self) { url in
-                                NavigationLink { destination } label: {
-                                    GeometryReader { proxy in
-                                        HikingWaypointThumbnail(url: url, pixels: 1280)
-                                            .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                                    }
-                                }
-                            }
-                        }.tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .always : .never))
-                            .overlay(alignment: .bottomTrailing) {
-                                if !lines.isEmpty {
-                                    map.frame(width: 76, height: 76).clipShape(.rect(cornerRadius: 16))
-                                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white, lineWidth: 2)).padding(12)
-                                }
-                            }
+        HStack(spacing: 10) {
+            if !photos.isEmpty {
+                TabView {
+                    ForEach(photos, id: \.self) { url in
+                        NavigationLink { destination } label: {
+                            HikingWaypointThumbnail(url: url, pixels: 320).frame(width: 76, height: 76).clipped()
+                        }
                     }
-                }.clipShape(.rect(cornerRadius: 20))
-            HStack(alignment: .top) {
+                }.tabViewStyle(.page(indexDisplayMode: .never))
+                    .frame(width: 76, height: 76).clipShape(.rect(cornerRadius: 14))
+            } else if !lines.isEmpty {
+                NavigationLink { destination } label: {
+                    HikingTrailThumbnail(geometry: .preview(lines), size: CGSize(width: 76, height: 76))
+                }
+            }
+            Group {
                 NavigationLink { destination } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         ViewThatFits(in: .horizontal) {
@@ -97,9 +76,9 @@ private struct RecentHikeCard: View {
                         Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.subheadline).foregroundStyle(.secondary)
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 14) { metrics }
+                            HStack(spacing: 8) { metrics }
                             VStack(alignment: .leading) { metrics }
-                        }.font(.subheadline.weight(.medium)).monospacedDigit()
+                        }.font(.caption.weight(.medium)).monospacedDigit()
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 Menu {
@@ -166,6 +145,6 @@ private struct ActivitySyncBadge: View {
     }
 
     var body: some View {
-        Text(label).font(.caption).foregroundStyle(.secondary).fixedSize()
+        if label != L10n.ui("已同步") { Text(label).font(.caption).foregroundStyle(.secondary).fixedSize() }
     }
 }

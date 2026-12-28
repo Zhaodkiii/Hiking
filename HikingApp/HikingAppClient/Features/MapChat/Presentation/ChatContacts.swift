@@ -85,6 +85,7 @@ struct ChatStoragePanel: View {
             }
         }
         .navigationTitle(room == nil ? L10n.ui("存储空间") : L10n.ui("会话存储空间"))
+        .settingsSurface()
         .task { await update() }
         .confirmationDialog(L10n.ui("确认清理所选图片缓存？"), isPresented: Binding(
             get: { selection != nil }, set: { if !$0 { selection = nil } }
