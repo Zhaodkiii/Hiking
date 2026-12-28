@@ -11,7 +11,7 @@ enum RecordingSheet: Identifiable {
     case waypoint(HikingWaypoint)
     case waypointGroup(HikingWaypointGroup)
     case completion(HikingSavedRecord)
-    case placeDetails
+    case place
     case team(TeamPanel)
 
     var id: String {
@@ -26,14 +26,14 @@ enum RecordingSheet: Identifiable {
         case .waypoint(let waypoint): "waypoint.\(waypoint.id)"
         case .waypointGroup(let group): "waypointGroup.\(group.id)"
         case .completion(let record): "completion.\(record.id)"
-        case .placeDetails: "placeDetails"
+        case .place: "place"
         case .team(let panel): "team.\(panel.id)"
         }
     }
 
     var usesRecordingAppearance: Bool {
         switch self {
-        case .waypoint, .waypointGroup, .allWaypoints, .completion, .placeDetails: false
+        case .waypoint, .waypointGroup, .allWaypoints, .completion, .place: false
         default: true
         }
     }
@@ -214,10 +214,7 @@ struct HikingRecordingView: View {
             guard drawerDismissing || closing else { return }
             drawerDismissing = false
             if closing { onClose() }
-            else {
-                live.finishPlaceAction(runtime: chatRuntime)
-                updateDrawerVisibility()
-            }
+            else { updateDrawerVisibility() }
         }) {
             presentations(recordingDrawer, host: .drawer)
         }
@@ -310,12 +307,12 @@ struct HikingRecordingView: View {
                              waypointClusterPresented: waypointClusterPresented, highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
                              recordingTools: recordingOnMap && !routesPresented
                                 ? RecordingMapTools(session: session, live: live) : nil,
-                             channelMenus: recordingOnMap ? RecordingChannelMenus(live: live) : nil,
+                             channelSession: recordingOnMap ? live : nil,
                              routeGuidance: recordingOnMap && previewID == nil ? AnyView(RecordingChannelNotice(live: live, session: session) { overviewID += 1 }) : nil,
                              focusTarget: live.focusedMember,
                              onDiscoveryCenter: { [weak live] in live?.discoveryCenter = $0 },
                              nearbyTeams: recordingOnMap && live.discoverTeams && !live.inputOpen && previewID == nil ? live.team.nearby : [],
-                             onNearby: { if !live.presenting { live.nearbySelection = .init(teams: $0) } },
+                             onNearby: { if !live.presenting { live.openNearbyTeams($0) } },
                              livePeople: live.people, inspector: live.selection.hike, onLive: live.showPeople, overviewID: overviewID,
                              nextMarker: previewID == nil ? session.recordingRouteMarker(at: .now) : nil,
                              previewID: previewID,
@@ -498,8 +495,6 @@ struct HikingRecordingView: View {
         let deferredDetent = drawerDetentAfterSheet
         drawerDetentAfterSheet = nil
         switch item {
-        case .placeDetails:
-            if host == .map { live.finishPlaceAction(runtime: chatRuntime) }
         case .conditions:
             draftWaypoint = nil
         case .waypoint, .waypointGroup, .allWaypoints:
@@ -989,15 +984,16 @@ struct HikingRecordingView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        case .placeDetails:
-            RecordingPlaceDetails(live: live)
+        case .place:
+            RecordingPlaceSheet(live: live)
                 .environmentObject(session)
         case .team(let panel):
             TeamPanelView(panel: panel, team: live.team, enter: { id in
                 try await live.enterTeam(id, runtime: chatRuntime)
             }, focus: { live.focus($0) }, follow: { id in
                 try await live.followTeamRoute(id, recording: session, api: chatRuntime.destinationAPI)
-            }, prefilledCode: live.previewInvite)
+            }, prefilledCode: live.previewInvite, live: live)
+                .environmentObject(session)
         }
     }
 

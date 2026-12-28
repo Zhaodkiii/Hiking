@@ -19,7 +19,7 @@ class LiveTests(TestCase):
         self.call(
             "put",
             self.path + sid + "/",
-            **test_sharing.SharingTests.cell(),
+            **test_sharing.SharingTests.exact(),
             generation=lease["generation"],
             seq="1",
         )

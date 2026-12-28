@@ -4,6 +4,83 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class LiveHikeTests: XCTestCase {
+    #if DEBUG
+    @MainActor func testLiveMapUsesSelectedPersonsCharacter() async throws {
+        let windowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: windowScene)
+        let layer = LiveAvatarLayer { _ in nil }
+        let server = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
+        let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: server,
+                                     keychainService: "Hiking.MapTests.\(UUID())")
+        let runtime = ChatRuntime(api: DestinationAPI(baseURL: server, accountID: nil, tokens: auth),
+                                  store: try ChatStore(directory: nil))
+        defer { window.isHidden = true; runtime.stop() }
+        var person = LivePerson(id: "peer", author: .init(id: "peer", name: "徒步者"),
+                                area: "合肥市包河区附近", coordinate: .init(latitude: 31.82, longitude: 117.31),
+                                avatarRevision: "", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
+        person.look = TrailLook(character: "Russell")
+        let map = HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: [], areas: [],
+            places: [], now: Date(), selectedID: .constant(nil), showTracks: false, mode: .terrain,
+            location: nil, recenter: 0, reduceMotion: true)
+        let panel = HikingLivePeoplePanel(layer: layer, profile: { _ in }, onDirect: { _,_ in })
+        let host = UIHostingController(rootView: map.ignoresSafeArea().overlay(alignment: .bottom) {
+            panel.environment(runtime)
+        })
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        let surface = try XCTUnwrap(layer.hike.map)
+        let pin = try XCTUnwrap(surface.annotations.compactMap { $0 as? LivePersonPin }.first)
+        surface.setRegion(.init(center: pin.coordinate, latitudinalMeters: 550, longitudinalMeters: 550), animated: false)
+        XCTAssertTrue(layer.select(pin, on: surface))
+        try await Task.sleep(for: .seconds(2))
+        let view = try XCTUnwrap(surface.view(for: pin) as? LiveAvatarView)
+        XCTAssertTrue(view.image === PlazaScene.mapMarker(for: try XCTUnwrap(person.look)))
+        let shot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: shot)
+        attachment.name = "SelectedMap"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor func testSelectedMapLookAndReuse() throws {
+        var person = LivePerson(id: "peer", author: .init(id: "peer", name: "徒步者"),
+                                area: "附近", coordinate: .init(latitude: 31, longitude: 117),
+                                avatarRevision: "1", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
+        let pin = LivePersonPin(person)
+        pin.showsHiker = true
+        let view = LiveAvatarView(annotation: pin, reuseIdentifier: "pin")
+        view.bind(person, now: Date()) { _ in nil }
+        let fallback = try XCTUnwrap(view.image)
+        var frames = Set<Data>()
+        for name in TrailLook.characters + ["Custom"] {
+            var look = TrailLook.presets[0]
+            if name != "Custom" { look.character = name }
+            person.look = look
+            view.bind(person, now: Date()) { _ in nil }
+            let image = try XCTUnwrap(view.image)
+            XCTAssertTrue(image === PlazaScene.mapMarker(for: look))
+            XCTAssertEqual(image.size.height, 64)
+            XCTAssertTrue(frames.insert(try XCTUnwrap(image.pngData())).inserted)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        person.look = nil
+        view.bind(person, now: Date()) { _ in nil }
+        XCTAssertTrue(view.image === fallback)
+        pin.showsHiker = false
+        view.refreshAppearance()
+        XCTAssertEqual(view.image?.size.height, 52)
+        view.prepareForReuse()
+        XCTAssertNil(view.image)
+    }
+    #endif
+
     @MainActor func testOpenDraftConsentAndFinalTrackReuse() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

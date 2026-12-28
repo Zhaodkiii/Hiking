@@ -354,7 +354,7 @@ struct HikingChatMap: View {
                     return LivePerson(id: row.id, author: row.author, area: parts.joined(separator: " · "),
                         coordinate: .init(latitude: row.point.lat, longitude: row.point.lon),
                         avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
-                        sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt))
+                        sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt), look: row.look)
                 }
                 refreshFailed = false
             } catch { refreshFailed = true }

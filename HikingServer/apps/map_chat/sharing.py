@@ -346,8 +346,16 @@ def _snapshot(room, user, kind, ids=None):
         return dict(items=[], server_time=now(), **version)
     hidden, authors = _visible_authors(room, user, kind, points)
     portraits = avatar_page(a.user for uid, a in authors.items() if uid not in hidden)
+    # Resolve looks per viewer, never in the shared location cache.
+    looks = {}
+    if peers := set(authors) - hidden:
+        from hiking_routes.profiles import visible_profiles
+        looks = dict(visible_profiles(user).filter(user_id__in=peers).values_list("user_id", "plaza_look"))
+        if user.pk in peers and user.pk not in looks:
+            from hiking_routes.models import HikingProfile
+            looks[user.pk] = HikingProfile.objects.filter(user=user).values_list("plaza_look", flat=True).first()
     invitations = {}
-    if kind == "avatar" and room.destination_id and (peers := set(authors) - hidden):
+    if kind == "avatar" and room.destination_id and peers:
         from hiking_plans.outings import Outing, excluded, solo_data, today
         # A position lease alone does not authorize a contact request.
         eligible = Outing.objects.filter(
@@ -364,6 +372,8 @@ def _snapshot(room, user, kind, ids=None):
         if uid in hidden or uid not in authors:
             continue
         fields = {k: v for k, v in row.items() if k not in ("uid", "version", "room_rev")}
+        if looks.get(uid):
+            fields["look"] = looks[uid]
         if uid in invitations:
             fields["outing"] = invitations[uid]
         items.append(dict(fields, author=public_author(authors[uid], portraits)))

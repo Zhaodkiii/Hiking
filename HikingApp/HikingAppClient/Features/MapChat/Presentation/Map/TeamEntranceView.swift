@@ -23,43 +23,100 @@ struct TeamEntranceView: View {
     @State private var openedCode: String?
     @State private var pendingAction: (() -> Void)?
 
+    var live: RecordingLiveSession? = nil
+    @State private var nearby = false
+    @State private var inspecting: NearbyTeam?
+    @Environment(\.dismiss) private var dismiss
+    @State private var closing = false
+
+    private var plans: [PlanLiveSnapshot] {
+        guard live != nil, let current = session.team,
+              !session.items.contains(where: { $0.id == current.id }) else { return session.items }
+        return [current] + session.items
+    }
+
     var body: some View {
-        List {
-            if !session.items.isEmpty {
-                Section {
-                    ForEach(session.items) { item in
-                        entry(title: item.title, detail: item.summaryLine) {
-                            open(item.id)
-                        }.accessibilityIdentifier("team.enter.\(item.id)")
+        VStack(spacing: 10) {
+            if let live {
+                HStack(spacing: 2) {
+                    Text(live.teamOnMap ? "切换队伍" : "加入队伍").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if !live.explicitlyOff {
+                        Menu {
+                            Button("关闭全部互动", systemImage: "power", role: .destructive) { closing = true }
+                        } label: { TeamPanelIcon(symbol: "ellipsis") }
+                        .accessibilityLabel("更多互动操作")
+                    }
+                    Button { dismiss() } label: { TeamPanelIcon(symbol: "xmark") }
+                        .accessibilityLabel(live.teamOnMap ? "返回队伍" : "关闭").accessibilityIdentifier("team.panel.close")
+                }.padding(.top, 22).confirmInteractionOff(live, isPresented: $closing)
+                Picker("队伍来源", selection: $nearby) {
+                    Text("我的计划").tag(false)
+                    Text("附近队伍").tag(true)
+                }.pickerStyle(.segmented)
+            }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if nearby, let live {
+                        TeamDiscoveryToggle(live: live).padding(.vertical, 10)
+                        if live.discoverTeams {
+                            if session.nearby.isEmpty {
+                                Text(session.nearbyStatus).foregroundStyle(.secondary).padding(.vertical, 24)
+                            }
+                            ForEach(session.nearby) { item in
+                                Divider()
+                                Button { inspecting = item } label: {
+                                    entry(item.title, "\(item.leaderName) · \(item.count)/\(item.maxPeople) 人", item.pending ? "已申请" : "查看")
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    } else {
+                        ForEach(plans) { item in
+                            Button { open(item.id) } label: {
+                                entry(item.title, [item.departureLabel, "\(item.members.count)/\(item.maxPeople) 人",
+                                    item.requests.isEmpty ? "" : "\(item.requests.count) 条申请"]
+                                    .filter { !$0.isEmpty }.joined(separator: "　·　"),
+                                      live?.teamOnMap == true && session.team?.id == item.id ? "当前" : "进入")
+                            }.buttonStyle(.plain).accessibilityIdentifier("team.enter.\(item.id)")
+                            if item.id != plans.last?.id { Divider().padding(.leading, 58) }
+                        }
+                        if let directoryError {
+                            Text(directoryError).font(.footnote).foregroundStyle(.secondary)
+                            Button("重新加载") { Task { await load() } }.frame(minHeight: 44)
+                        } else if plans.isEmpty {
+                            ContentUnavailableView("暂无进行中的计划", systemImage: "person.2", description: Text("扫码加入，或发起自己的队伍。"))
+                        }
                     }
                 }
-            }
-            Section {
-                Button("扫码加入", systemImage: "qrcode.viewfinder") { scan() }
-                    .accessibilityIdentifier("team.scan")
-                Button("输入队伍码", systemImage: "number") { code = ""; codeInput = true }
-                    .accessibilityIdentifier("team.code")
-                Button("发起队伍", systemImage: "plus") {
-                    perform(switchTeam: true) { create() }
-                }
+            }.scrollBounceBehavior(.basedOnSize)
+            HStack(spacing: 0) {
+                quick("扫码", "qrcode.viewfinder", action: scan).accessibilityIdentifier("team.scan")
+                Divider().frame(height: 19)
+                quick("队伍码", "number") { code = ""; codeInput = true }.accessibilityIdentifier("team.code")
+                Divider().frame(height: 19)
+                quick("发起队伍", "plus") { perform(switchTeam: true) { create() } }
                     .accessibilityIdentifier("team.create")
-            } footer: {
-                Text("选择计划后，可在地图上开启位置共享。")
             }
-            if let directoryError {
-                Section {
-                    Text(directoryError).font(.footnote)
-                    Button("重新加载") { Task { await load() } }
-                }
-            }
+            .background(Color.outingGreen.opacity(0.055), in: .rect(cornerRadius: 16))
+            .padding(.bottom, 12)
         }
+        .padding(.horizontal, 20)
         .disabled(busy)
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
         .interactiveDismissDisabled(busy)
         .navigationTitle("加入队伍")
+        .toolbar(live == nil ? .visible : .hidden, for: .navigationBar)
+        .navigationDestination(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
+            if let inspecting, let live {
+                ScrollView {
+                    NearbyTeamCard(completed: { self.inspecting = nil; completed() }, team: inspecting, live: live).padding()
+                }.navigationTitle("附近队伍").toolbar(.visible, for: .navigationBar)
+            }
+        }
         .navigationDestination(isPresented: $codeInput) {
             TeamCodeEntry(session: session, initial: code, busy: busy) { open($0) }
                 .id(code)
+                .toolbar(.visible, for: .navigationBar)
                 .teamProblem($failure)
                 .alert("切换队伍？", isPresented: $switching, actions: switchButtons, message: switchMessage)
         }
@@ -109,21 +166,28 @@ struct TeamEntranceView: View {
     }
 
     private func switchMessage() -> some View {
-        Text("进入新队后将停止原队共享。已有跟线、记录和原队成员关系保留。")
+        Text(live?.inPlace == true ? "进入队伍后将切换聊天并停止地点位置共享，记录和跟线保留。" : "进入新队后将停止原队共享。已有跟线、记录和原队成员关系保留。")
     }
 
-    private func entry(title: String, detail: String?, action: @escaping () -> Void) -> some View {
+    private func quick(_ text: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
-                Image(systemName: "person.2.fill")
-                VStack(alignment: .leading) {
-                    Text(title).foregroundStyle(.primary)
-                    if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-                }
-                Spacer()
-                Text("进入")
+            HStack(spacing: 5) {
+                Image(systemName: icon).foregroundStyle(Color.outingGreen)
+                Text(text).lineLimit(1).minimumScaleFactor(0.8)
+            }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 54)
+        }.buttonStyle(.plain)
+    }
+
+    private func entry(_ title: String, _ detail: String, _ action: String) -> some View {
+        HStack(spacing: 12) {
+            TeamPlanThumbnail(name: title)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.body.weight(.semibold)).lineLimit(2)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
             }
-        }
+            Spacer(minLength: 2)
+            Text(action).font(.subheadline.weight(.medium)).foregroundStyle(Color.outingGreen)
+        }.frame(minHeight: 77).contentShape(Rectangle())
     }
 
     private func load() async {
@@ -131,11 +195,17 @@ struct TeamEntranceView: View {
         catch { if !Task.isCancelled { directoryError = error.localizedDescription } }
     }
 
-    private func open(_ id: String) { perform(switchTeam: session.team?.id != id) { try await enter(id); completed() } }
+    private func open(_ id: String) {
+        perform(switchTeam: live?.inPlace == true || session.team?.id != id) {
+            if session.team?.id != id || live?.teamOnMap != true { try await enter(id) }
+            codeInput = false
+            completed()
+        }
+    }
 
     private func perform(switchTeam: Bool, action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        if recordingMode, switchTeam, session.team != nil {
+        if recordingMode, switchTeam, session.team != nil || live?.inPlace == true {
             pendingAction = { perform(switchTeam: false, action: action) }
             switching = true
             return

@@ -1,11 +1,6 @@
 import SwiftUI
 import CoreLocation
 
-struct NearbyTeamSelection: Identifiable {
-    let id = UUID()
-    let teams: [NearbyTeam]
-}
-
 struct NearbyTeamHost: ViewModifier {
     @Bindable var live: RecordingLiveSession
     @EnvironmentObject private var recording: HikingRecordingSession
@@ -24,30 +19,11 @@ struct NearbyTeamHost: ViewModifier {
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
-            .sheet(item: $live.nearbySelection) { selection in
-                NavigationStack {
-                    ScrollView {
-                        VStack(spacing: 22) {
-                            ForEach(selection.teams) { team in
-                                NearbyTeamCard(team: team, live: live)
-                            }
-                        }.padding()
-                    }
-                    .navigationTitle("附近队伍")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭", systemImage: "xmark") { live.nearbySelection = nil }
-                        }
-                    }
-                }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            }
     }
 }
 
-private struct NearbyTeamCard: View {
+struct NearbyTeamCard: View {
+    let completed: () -> Void
     let team: NearbyTeam
     @Bindable var live: RecordingLiveSession
     @EnvironmentObject private var recording: HikingRecordingSession
@@ -142,7 +118,7 @@ private struct NearbyTeamCard: View {
             defer { busy = false }
             do {
                 try await live.enterTeam(team.id, runtime: runtime)
-                live.nearbySelection = nil
+                completed()
             } catch is CancellationError {}
             catch { errorText = error.localizedDescription }
         }

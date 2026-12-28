@@ -120,7 +120,7 @@ nonisolated final class ChatMapTests: XCTestCase {
         live.member = ChatAuthor(id: "1", name: "徒步者")
         XCTAssertTrue(live.mapCovered)
         live.member = nil
-        live.present(.placeDetails)
+        live.openPlaceSheet()
         XCTAssertTrue(live.mapCovered)
         live.dismissSheet()
         XCTAssertFalse(live.mapCovered)

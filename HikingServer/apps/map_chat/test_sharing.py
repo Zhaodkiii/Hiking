@@ -203,6 +203,22 @@ class SharingTests(TestCase):
         self.client.force_authenticate(self.b)
         self.assertEqual(self.call("get", self.path)["items"], [])
 
+    def test_map_look_respects_profile_visibility_without_outing(self):
+        from hiking_routes.models import HikingProfile
+        look = dict(hair=1, hat=0, coat=2, gear=1, skill=3, character="Russell")
+        profile, _ = HikingProfile.objects.update_or_create(
+            user=self.a, defaults={"is_public": True, "plaza_look": look})
+        lease = self.start()
+        self.call("put", self.path + lease["session_id"] + "/", generation=lease["generation"],
+                  seq="1", **self.exact())
+        self.client.force_authenticate(self.b)
+        item = self.call("get", self.path)["items"][0]
+        self.assertEqual(item["look"], look)
+        self.assertNotIn("outing", item)
+        profile.is_public = False
+        profile.save(update_fields=["is_public"])
+        self.assertNotIn("look", self.call("get", self.path)["items"][0])
+
     def test_map_invitation_requires_public_opt_in_today(self):
         from hiking_plans.outings import Outing, today
         row = Outing.objects.create(destination=self.room.destination, user=self.a, day=today())
@@ -354,7 +370,11 @@ class SharingTests(TestCase):
         self.call("put", path, **update)
         self.assertFalse(Receipt.objects.filter(operation__in=["teamStart", "teamUpdate"]).exists())
         self.client.force_authenticate(self.b)
-        self.assertEqual(len(self.call("get", root + "positions/")["items"]), 1)
+        from hiking_routes.models import HikingProfile
+        look = dict(hair=0, hat=1, coat=0, gear=1, skill=2, character="Carl")
+        HikingProfile.objects.update_or_create(user=self.a, defaults={"is_public": True, "plaza_look": look})
+        (member_pin,) = self.call("get", root + "positions/")["items"]
+        self.assertEqual(member_pin["look"], look)
         with override_settings(IM_TEAM_LIVE=False):
             self.call("get", root + "positions/", 403)
         member.status = "withdrawn"

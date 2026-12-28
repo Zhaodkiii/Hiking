@@ -129,7 +129,7 @@ struct HikingMapSurface: View {
     var highlightedWaypointID: String? = nil
     var draftWaypoint: HikingWaypoint? = nil
     var recordingTools: RecordingMapTools? = nil
-    var channelMenus: RecordingChannelMenus? = nil
+    var channelSession: RecordingLiveSession? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
     var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
@@ -263,8 +263,8 @@ struct HikingMapSurface: View {
                             #endif
                             Spacer(minLength: 0)
                             if isActive {
-                                if let channelMenus, previewID == nil {
-                                    channelMenus
+                                if let channelSession, previewID == nil {
+                                    RecordingChannelButtons(live: channelSession)
                                 }
                                 Menu {
                                     if !showShortcuts {
@@ -848,7 +848,7 @@ private struct TrailMapView: UIViewRepresentable {
             let pins = people.map { p in
                 LivePerson(id: p.id, author: p.author, area: p.area, coordinate: display(p.coordinate),
                            avatarRevision: p.avatarRevision, sampledAt: p.sampledAt, expiresAt: p.expiresAt,
-                           isMine: p.isMine, outing: p.outing)
+                           isMine: p.isMine, outing: p.outing, look: p.look)
             }
             liveLayer.apply(pins, on: map, now: Date(), inspector: inspector)
         }

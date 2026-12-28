@@ -73,7 +73,8 @@ final class ChatPublicShare {
 
     func visible(peers: [LivePerson], showPeers: Bool, now: Date) -> [LivePerson] {
         var result = showPeers ? peers.filter { $0.expiresAt > now } : []
-        if let mine, mine.expiresAt > now {
+        if var mine, mine.expiresAt > now {
+            if let lease { mine.look = TrailLook.local(lease.runtime.destinationAPI) }
             result.removeAll { $0.id == mine.id }
             result.append(mine)
         }

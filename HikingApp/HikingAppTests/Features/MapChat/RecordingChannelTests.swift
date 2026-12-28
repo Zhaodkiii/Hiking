@@ -29,8 +29,10 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertTrue(live.canAutoEnter)
         live.closeMapInteraction()
         XCTAssertTrue(live.canAutoEnter)
-        live.choosing = true
+        live.openPlaceSheet()
         XCTAssertFalse(live.canAutoEnter)
+        live.dismissSheet()
+        XCTAssertTrue(live.canAutoEnter)
         live.leave()
         XCTAssertFalse(live.canAutoEnter)
         live.endSession()
@@ -94,6 +96,25 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         session.pause()
         XCTAssertNotNil(session.finish())
         XCTAssertFalse(live.explicitlyOff)
+    }
+
+    @MainActor func testNearbyTeamsUseRecordingSheetAndClearSelectionOnDismiss() {
+        let live = RecordingLiveSession()
+        let candidate = NearbyTeam(planId: "lake", title: "环湖", leaderName: "队长", count: 2,
+                                   maxPeople: 6, routeTitle: nil, lat: 31.8, lon: 117.2,
+                                   sampledAt: Date().ISO8601Format(),
+                                   expiresAt: Date().addingTimeInterval(60).ISO8601Format(),
+                                   pending: false, locationSource: nil)
+        live.openNearbyTeams([candidate])
+        live.attachSheet(to: .drawer)
+        XCTAssertEqual(live.nearbySelection, [candidate])
+        XCTAssertFalse(live.coversRecordingDrawer)
+        live.openPlaceSheet()
+        XCTAssertEqual(live.sheet?.id, RecordingSheet.team(.nearby).id)
+        live.dismissTeamSheet()
+        XCTAssertNil(live.sheetDidDismiss(from: .map))
+        XCTAssertNotNil(live.sheetDidDismiss(from: .drawer))
+        XCTAssertTrue(live.nearbySelection.isEmpty)
     }
 
     @MainActor func testRecordingSheetKeepsItsHostUntilDismissed() {
@@ -176,29 +197,9 @@ nonisolated final class RecordingChannelTests: XCTestCase {
             throw URLError(.notConnectedToInternet)
         }, store: store)
         record.start()
-        try await live.enter(ChatDiscovery(roomId: room.id, destinationId: "park", title: room.title, region: "", state: "open", match: "inside"), runtime: runtime)
-        // Follow-up actions must wait for the owning presentation to finish.
-        live.select(.place, runtime: runtime)
-        live.attachSheet(to: .drawer)
-        live.dismissPlaceDetails(then: .change)
-        live.finishPlaceAction(runtime: runtime)
-        XCTAssertFalse(live.choosing)
-        XCTAssertNil(live.sheetDidDismiss(from: .map))
-        XCTAssertEqual(live.sheetDidDismiss(from: .drawer)?.id, RecordingSheet.placeDetails.id)
-        live.finishPlaceAction(runtime: runtime)
-        XCTAssertTrue(live.choosing)
-        live.choosing = false
-
-        live.select(.place, runtime: runtime)
-        live.attachSheet(to: .map)
-        live.sharing.start()
-        live.dismissPlaceDetails(then: .exit)
-        _ = live.sheetDidDismiss(from: .map)
-        live.finishPlaceAction(runtime: runtime)
-        XCTAssertTrue(live.confirmingExit)
-        XCTAssertTrue(live.joined)
-        live.confirmingExit = false
-        live.sharing.stop()
+        let place = ChatDiscovery(roomId: room.id, destinationId: "park", title: room.title, region: "", state: "open", match: "inside")
+        try await live.enter(place, runtime: runtime)
+        XCTAssertTrue(live.inPlace)
 
         let link = ChatLink(mediaId: photo.id, variant: "display", available: true, resourceRev: 1, readValidUntil: until)
         let rect = CGRect(x: 0, y: 0, width: 900, height: 700)
@@ -248,8 +249,8 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         }
         let drawer = try XCTUnwrap(root.presentedViewController)
         let initialHeight = drawer.view.bounds.height
-        live.select(.place, runtime: runtime)
-        XCTAssertEqual(live.sheet?.id, RecordingSheet.placeDetails.id)
+        live.openPlaceSheet()
+        XCTAssertEqual(live.sheet?.id, RecordingSheet.place.id)
         XCTAssertFalse(live.coversRecordingDrawer)
         for _ in 0..<100 {
             if let details = drawer.presentedViewController, !details.isBeingPresented,
@@ -259,11 +260,28 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         let details = try XCTUnwrap(drawer.presentedViewController)
         XCTAssertEqual(live.sheetPresentation?.host, .drawer)
         XCTAssertTrue(root.presentedViewController === drawer)
+        // Leaving, browsing and re-entering must reuse this sheet, even over the recorder drawer.
+        let activity = try XCTUnwrap(record.liveRecordID)
+        live.sharing.start()
+        live.leave()
+        XCTAssertNil(live.sharing.request)
+        XCTAssertFalse(live.inPlace)
+        XCTAssertFalse(live.canAutoEnter)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(drawer.presentedViewController === details)
+        XCTAssertEqual(live.sheetPresentation?.isDismissing, false)
+        try await live.enter(place, runtime: runtime)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(live.inPlace)
+        XCTAssertTrue(drawer.presentedViewController === details)
+        XCTAssertEqual(record.liveRecordID, activity)
+        XCTAssertEqual(record.phase, .recording)
         details.dismiss(animated: true)
         for _ in 0..<100 where live.sheet != nil || drawer.presentedViewController != nil {
             try await Task.sleep(for: .milliseconds(30))
         }
         XCTAssertNil(live.sheet)
+        XCTAssertTrue(live.inPlace)
         XCTAssertTrue(root.presentedViewController === drawer)
         XCTAssertEqual(drawer.view.bounds.height, initialHeight, accuracy: 1)
         for _ in 0..<2 {
@@ -519,8 +537,9 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         nearbyMap.delegate?.mapView?(nearbyMap, didSelect: markerView)
         try await snap("nearby")
         XCTAssertNil(record.reliableRecordingFix(at: .now))
-        XCTAssertNotNil(live.nearbySelection)
-        live.nearbySelection = nil
+        XCTAssertTrue(live.nearbySelection.contains { $0.id == publicTeam.id })
+        XCTAssertEqual(live.sheet?.id, RecordingSheet.team(.nearby).id)
+        live.dismissTeamSheet()
         try await Task.sleep(for: .milliseconds(550))
         let applied = try await live.team.joinFromMap(planID: publicTeam.id, action: "apply")
         XCTAssertEqual(applied.status, "pending")

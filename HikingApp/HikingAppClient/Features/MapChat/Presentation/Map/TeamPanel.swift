@@ -2,7 +2,7 @@ import CoreLocation
 import SwiftUI
 
 enum TeamPanel: String, Identifiable {
-    case join, details, invite, route, create, edit, chat
+    case join, details, invite, route, create, edit, chat, sharing, manage, nearby
     var id: String { rawValue }
 }
 
@@ -16,6 +16,7 @@ struct TeamPanelView: View {
     let follow: (String) async throws -> Void
     var prefilledCode: String? = nil
     var recordingMode = true
+    var live: RecordingLiveSession? = nil
     @Environment(ChatRuntime.self) private var runtime
     @State private var entering = false
     @State private var enterError: String?
@@ -23,42 +24,62 @@ struct TeamPanelView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.hikingPlanningActions) private var planning
     @State private var path = [TeamPanel]()
-    @State private var detent: PresentationDetent = .medium
+    @State private var rootOverride: TeamPanel?
+    private var root: TeamPanel { rootOverride ?? panel }
+    private var current: TeamPanel { path.last ?? root }
 
-    private var initialHeight: PresentationDetent {
-        switch panel {
+    private var height: PresentationDetent {
+        switch current {
+        case .join: .height(432)
+        case .details: live == nil ? .large : .height(400)
+        case .sharing: .height(404)
+        case .route: .height(532)
+        case .nearby: .medium
         case .invite: .fraction(0.74)
-        case .route: .fraction(0.66)
-        case .join, .details: .medium
-        case .create, .edit, .chat: .large
+        case .manage, .create, .edit, .chat: .large
         }
+    }
+
+    private func entered() {
+        if live != nil {
+            rootOverride = .details
+            path.removeAll()
+        } else { path = [.details] }
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            page(panel)
+            page(root)
                 .navigationDestination(for: TeamPanel.self) { next in page(next) }
         }
-        .presentationDetents([.medium, initialHeight, .large], selection: $detent)
-        .onAppear { detent = initialHeight }
+        .presentationDetents([height, .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        .onChange(of: path) { if !path.isEmpty { detent = .large } }
+        .presentationBackground(Color(uiColor: .systemBackground))
         .onChange(of: team.team?.id) { previous, current in
-            if previous != nil && current == nil && (panel != .join || !recordingMode) { dismiss() }
+            guard previous != nil, current == nil else { return }
+            if live != nil {
+                rootOverride = .join
+                path.removeAll()
+            } else { dismiss() }
         }
         .teamProblem($enterError)
-        .tint(HikingDiscoveryStyle.forest)
+        .tint(Color.outingGreen)
     }
 
     private func page(_ destination: TeamPanel) -> some View {
         Group {
             if destination == .join {
-                TeamEntranceView(session: team, enter: enter, prefilledCode: prefilledCode, create: {
-                    path.append(.create)
-                }, completed: {
-                    if recordingMode { dismiss() } else { path = [.details] }
-                }, recordingMode: recordingMode)
+                TeamEntranceView(session: team, enter: enter, prefilledCode: rootOverride == nil ? prefilledCode : nil,
+                                 create: { path.append(.create) }, completed: entered,
+                                 recordingMode: recordingMode, live: live)
+            } else if destination == .nearby, let live {
+                ScrollView {
+                    VStack(spacing: 24) {
+                        ForEach(live.nearbySelection) { item in
+                            NearbyTeamCard(completed: entered, team: item, live: live)
+                        }
+                    }.padding()
+                }.navigationTitle("附近队伍")
             } else if destination == .create {
                 HikingPlanEditorView(api: runtime.destinationAPI) { item in
                     entering = true
@@ -66,6 +87,7 @@ struct TeamPanelView: View {
                         defer { entering = false }
                         do {
                             try await enter(item.id)
+                            if live != nil { rootOverride = .details }
                             path = [.invite]
                         } catch {
                             path = []
@@ -79,9 +101,15 @@ struct TeamPanelView: View {
                 switch destination {
                 case .invite: TeamInviteView(session: team, value: value)
                 case .route:
-                    TeamRouteView(session: team, value: value, recordingMode: recordingMode, follow: follow) { dismiss() }
-                case .details:
-                    TeamDetailsView(session: team, value: value, recordingMode: recordingMode, push: { path.append($0) }) { id in
+                    TeamRouteView(session: team, value: value, recordingMode: recordingMode, follow: follow) {
+                        guard current == .route else { return }
+                        if live != nil && !path.isEmpty { path.removeLast() } else { dismiss() }
+                    }.onAppear { live?.routeNotice = false }
+                case .details where live != nil:
+                    if let live { RecordingTeamHome(live: live, value: value) { path.append($0) } }
+                case .details, .manage, .sharing:
+                    TeamDetailsView(session: team, value: value, recordingMode: recordingMode,
+                                    live: live, sharingOnly: destination == .sharing, push: { path.append($0) }) { id in
                         focus(id)
                         dismiss()
                     }
@@ -89,7 +117,7 @@ struct TeamPanelView: View {
                     HikingPlanDetailView(api: runtime.destinationAPI, planID: value.id,
                                          onStart: planning.start, onSignIn: planning.signIn)
                 case .chat: HikingChatConversation(roomID: value.roomId)
-                case .join, .create: EmptyView()
+                case .join, .create, .nearby: EmptyView()
                 }
             } else {
                 ContentUnavailableView("队伍已失效", systemImage: "person.2.slash", description: Text("个人记录和跟线将继续。"))
@@ -109,6 +137,9 @@ struct TeamDetailsView: View {
     let session: TrailTeamSession
     let value: PlanLiveSnapshot
     let recordingMode: Bool
+    var live: RecordingLiveSession? = nil
+    var sharingOnly = false
+    @State private var confirmVisibility = false
     let push: (TeamPanel) -> Void
     let focus: (String) -> Void
     @EnvironmentObject private var recording: HikingRecordingSession
@@ -126,33 +157,29 @@ struct TeamDetailsView: View {
     }
 
     var body: some View {
+        Group {
+            if sharingOnly { sharingSettings } else { management }
+        }
+        .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
+        .alert(item: $confirm) { item in
+            let perform = {
+                if item.action == "settings" {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } else if item.action == "takeover" { start(takeover: true) }
+                else { act(item.action, id: item.member) }
+            }
+            let destructive = ["remove", "end", "leave"].contains(item.action)
+            return Alert(title: Text(item.title + "？"), message: Text(item.explanation),
+                         primaryButton: destructive ? .destructive(Text(item.title), action: perform)
+                                                    : .default(Text(item.title), action: perform),
+                         secondaryButton: .cancel(Text("取消")))
+        }
+        .teamProblem($problem)
+    }
+
+    private var management: some View {
         List {
-            if recordingMode {
-                Section {
-                    Toggle(isOn: Binding(get: { session.sharing }, set: { enabled in
-                        if enabled { start(takeover: false) } else { session.stopSharing() }
-                    })) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("队内共享").font(.headline)
-                            Text("仅队员可见，约每分钟更新一次。系统允许时锁屏继续共享。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("team.sharing")
-                    .disabled(!session.sharing && (session.starting || busy || session.offline))
-                    if session.sharing && recording.reliableRecordingFix(at: .now) == nil {
-                        Label("定位较弱，等待有效位置", systemImage: "location.slash").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if value.isLeader {
-                        mapVisibility
-                    } else if (session.team ?? value).mapEnabled == true {
-                        Text("队伍已开启地图展示。队长断网超过 30 分钟后，正在共享的队员大致位置可能用于队伍标记。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                    if session.offline { Label("网络中断，轨迹仍在记录", systemImage: "wifi.slash").font(.footnote) }
-                }
-            } else {
+            if !recordingMode {
                 Section {
                     LabeledContent("我的身份",value: value.isLeader ? "队长" : "队员")
                     Button("队伍群聊", systemImage: "bubble.left.and.bubble.right") { push(.chat) }
@@ -235,55 +262,73 @@ struct TeamDetailsView: View {
                 if value.isLeader && value.members.count > 1 { Text("如需单独离开，先从队友右侧菜单转让队长。") }
             }.disabled(busy)
         }
-        .navigationTitle(value.title)
-        .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
-        .alert(item: $confirm) { item in
-            let perform = {
-                if item.action == "settings" {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                } else if item.action == "takeover" { start(takeover: true) }
-                else { act(item.action, id: item.member) }
-            }
-            let destructive = ["remove", "end", "leave"].contains(item.action)
-            return Alert(title: Text(item.title + "？"), message: Text(item.explanation),
-                         primaryButton: destructive ? .destructive(Text(item.title), action: perform)
-                                                    : .default(Text(item.title), action: perform),
-                         secondaryButton: .cancel(Text("取消")))
+        .navigationTitle(recordingMode ? "队伍管理" : value.title)
+    }
+
+    private var sharingSettings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Toggle(isOn: Binding(get: { session.sharing }, set: { enabled in
+                    if enabled { start(takeover: false) } else { session.stopSharing() }
+                })) {
+                    PlaceLabel("向队友共享位置", icon: "location", hint: "仅队员可见，约每分钟更新一次")
+                }
+                .accessibilityIdentifier("team.sharing")
+                .disabled(!session.sharing && (session.starting || busy || session.offline))
+                .padding(.vertical, 15)
+                if session.sharing && recording.reliableRecordingFix(at: .now) == nil {
+                    Label("定位较弱，等待有效位置", systemImage: "location.slash").font(.footnote).foregroundStyle(.secondary)
+                }
+                if value.isLeader {
+                    Divider()
+                    mapVisibility.padding(.vertical, 15)
+                } else if value.mapEnabled == true {
+                    Text("队长断网超过 30 分钟后，正在共享的队员大致位置可能用于队伍标记。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let live {
+                    Divider()
+                    TeamDiscoveryToggle(live: live).padding(.vertical, 15)
+                }
+                if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                if session.offline { Label("网络中断，轨迹仍在记录", systemImage: "wifi.slash").font(.footnote) }
+                DisclosureGroup("共享规则") {
+                    Text("系统允许时锁屏继续共享。对外展示仅显示队长昵称和大致位置（约 278 米网格），附近的人可申请加入。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。主动关闭共享会停止展示。")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
+                }.font(.subheadline).padding(.vertical, 14)
+            }.padding(.horizontal, 22)
         }
-        .teamProblem($problem)
+        .scrollBounceBehavior(.basedOnSize)
+        .navigationTitle("位置共享")
+        .confirmationDialog("允许附近的人看到本队？", isPresented: $confirmVisibility, titleVisibility: .visible) {
+            Button("允许展示") { setVisibility(true) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将显示队长昵称和大致位置（约 278 米网格），允许附近的人申请入队。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。")
+        }
     }
 
     private var mapVisibility: some View {
-        let enabled = session.team?.mapEnabled ?? (session.team?.mapVisible == true)
-        return Toggle(isOn: Binding(get: { session.team?.mapEnabled ?? (session.team?.mapVisible == true) }, set: { enabled in
-            guard !busy, session.team?.id == value.id else { return }
-            busy = true
-            Task {
-                defer { busy = false }
-                do { try await session.setMapVisible(enabled) }
-                catch { problem = error.localizedDescription }
-            }
+        let enabled = value.mapEnabled ?? (value.mapVisible == true)
+        let hint = enabled ? (value.mapVisible == true ? "附近的人可申请入队" : "位置暂未更新，恢复后重新展示")
+            : !session.sharing ? "需先开启队内共享" : !session.mapLocationReady ? "等待位置上传后即可展示" : "显示队长昵称和大致位置，可申请入队"
+        return Toggle(isOn: Binding(get: { enabled }, set: { visible in
+            if visible { confirmVisibility = true } else { setVisibility(false) }
         })) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("在附近地图显示队伍").font(.headline)
-                Text("附近的人可看到队长昵称和大致位置（约 278 米网格），并可申请入队。断网时保留最后位置。30 分钟后可改用队内共享位置的队员。主动关闭共享会停止展示。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if enabled && session.team?.mapVisible != true {
-                    Text("位置暂未更新，队伍已隐藏。定位恢复后会重新显示。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if enabled {
-                    Text("已对附近非队员显示。")
-                        .font(.footnote).foregroundStyle(Color.outingGreen)
-                } else if !session.sharing {
-                    Text("请先开启队内共享。").font(.footnote).foregroundStyle(.secondary)
-                } else if !session.mapLocationReady {
-                    Text("队内共享已开启，等待位置上传后即可展示。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
+            PlaceLabel("让附近的人看到本队", icon: "antenna.radiowaves.left.and.right", hint: hint)
         }
         .disabled(busy || (!enabled && (!session.mapLocationReady || session.offline)))
         .accessibilityIdentifier("team.mapVisible")
+    }
+
+    private func setVisibility(_ enabled: Bool) {
+        guard !busy, session.team?.id == value.id, session.team?.isLeader == true else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do { try await session.setMapVisible(enabled) }
+            catch { problem = error.localizedDescription }
+        }
     }
 
     private func decisions(accept: String, reject: String, id: String, yes: String, no: String) -> some View {

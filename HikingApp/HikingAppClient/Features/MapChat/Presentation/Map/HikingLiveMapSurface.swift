@@ -208,7 +208,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let visible = (next.showTracks ? [] : next.people).map { person in
                 LivePerson(id: person.id, author: person.author, area: person.area,
                     coordinate: HikingCoordinates.display(person.coordinate), avatarRevision: person.avatarRevision,
-                    sampledAt: person.sampledAt, expiresAt: person.expiresAt, isMine: person.isMine, outing: person.outing)
+                    sampledAt: person.sampledAt, expiresAt: person.expiresAt, isMine: person.isMine, outing: person.outing, look: person.look)
             }
             model.layer.hike.map = map
             model.layer.apply(visible, on: map, now: next.now)

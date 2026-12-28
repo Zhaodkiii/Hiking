@@ -451,6 +451,7 @@ nonisolated struct ChatLocPreview: Codable, Hashable, Sendable {
 }
 
 nonisolated struct ChatAvatar: Codable, Hashable, Sendable, Identifiable {
+    var look: TrailLook? = nil
     var outing: OutingPerson? = nil
     var sessionId: String
     var author: ChatAuthor
@@ -469,6 +470,7 @@ nonisolated struct ChatAvatars: Codable, Hashable, Sendable {
 }
 
 nonisolated struct ChatTeamPoint: Codable, Hashable, Sendable, Identifiable {
+    var look: TrailLook? = nil
     var sessionId: String
     var author: ChatAuthor
     var point: ChatPoint

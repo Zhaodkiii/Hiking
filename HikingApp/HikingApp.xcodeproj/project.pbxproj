@@ -7,13 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		D82A1F1555AE434DAA22BB01 /* UpCast.meshdata in Resources */ = {isa = PBXBuildFile; fileRef = D82A1F1555AE434DAA22BB02 /* UpCast.meshdata */; };
 		162C23F356AD6852D2190005 /* HikingLiveWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 162C23F356AD6852D2190001 /* HikingLiveWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A1OSS0012FFB252D00137E68 /* CoreTelephony.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0112FFB252D00137E68 /* CoreTelephony.framework */; };
 		A1OSS0022FFB252D00137E68 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0122FFB252D00137E68 /* SystemConfiguration.framework */; };
 		A1OSS0032FFB252D00137E68 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0132FFB252D00137E68 /* libresolv.tbd */; };
 		A1TEST0D2FFB401000137E68 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1TEST0C2FFB401000137E68 /* XCTest.framework */; };
 		CA6E4AA356AD6852D2190005 /* HikingLockCamera.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = CA6E4AA356AD6852D2190001 /* HikingLockCamera.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D82A1F1555AE434DAA22BB01 /* UpCast.meshdata in Resources */ = {isa = PBXBuildFile; fileRef = D82A1F1555AE434DAA22BB02 /* UpCast.meshdata */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,7 +73,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		D82A1F1555AE434DAA22BB02 /* UpCast.meshdata */ = {isa = PBXFileReference; lastKnownFileType = file; name = UpCast.meshdata; path = "../参考资料/飞屋环游记/角色建模/UpCast.meshdata"; sourceTree = SOURCE_ROOT; };
 		0349DFF537427057F9BFA54E /* 塘朗山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "塘朗山-现场定位.gpx"; path = "../需求/即时通讯/测试/塘朗山-现场定位.gpx"; sourceTree = "<group>"; };
 		0596ED77BDBBDC57414246B1 /* 凤凰岭-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "凤凰岭-现场定位.gpx"; path = "../需求/即时通讯/测试/凤凰岭-现场定位.gpx"; sourceTree = "<group>"; };
 		08C66BAE9F783CD4107A644B /* 妙峰山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "妙峰山-现场定位.gpx"; path = "../需求/即时通讯/测试/妙峰山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -181,6 +180,7 @@
 		CF332BD12BAF24C05492EB3A /* 茅山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "茅山-现场定位.gpx"; path = "../需求/即时通讯/测试/茅山-现场定位.gpx"; sourceTree = "<group>"; };
 		CFA87E9611216EE0D1D98AF9 /* 火炉山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "火炉山-现场定位.gpx"; path = "../需求/即时通讯/测试/火炉山-现场定位.gpx"; sourceTree = "<group>"; };
 		D47564690B8B7BDE1B433CD7 /* 塔山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "塔山-现场定位.gpx"; path = "../需求/即时通讯/测试/塔山-现场定位.gpx"; sourceTree = "<group>"; };
+		D82A1F1555AE434DAA22BB02 /* UpCast.meshdata */ = {isa = PBXFileReference; lastKnownFileType = file.bplist; name = UpCast.meshdata; path = "../参考资料/飞屋环游记/角色建模/UpCast.meshdata"; sourceTree = SOURCE_ROOT; };
 		D9246AED3F2F43BEADA482FB /* 仁和集镇-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "仁和集镇-现场定位.gpx"; path = "../需求/即时通讯/测试/仁和集镇-现场定位.gpx"; sourceTree = "<group>"; };
 		DA28B8836D600882D84A5912 /* 铁山坪-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "铁山坪-现场定位.gpx"; path = "../需求/即时通讯/测试/铁山坪-现场定位.gpx"; sourceTree = "<group>"; };
 		DD78ADFA5F4C01611630F91F /* 天目山-现场定位.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "天目山-现场定位.gpx"; path = "../需求/即时通讯/测试/天目山-现场定位.gpx"; sourceTree = "<group>"; };
@@ -987,6 +987,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = 4AN6PV98G7;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = (
+					"$(inherited)",
+					UpCast.meshdata,
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1015,7 +1019,6 @@
 				);
 				MARKETING_VERSION = 1.6.3;
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap";
-				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) UpCast.meshdata";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.zhaodk.DreamHua;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

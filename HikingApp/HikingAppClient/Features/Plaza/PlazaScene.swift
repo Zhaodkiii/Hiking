@@ -563,3 +563,61 @@ struct PlazaScene: UIViewRepresentable {
         stage.scene = nil
     }
 }
+
+// A single transparent snapshot per outfit keeps the map free of per-pin render loops.
+extension PlazaScene {
+    private static let markerCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 48
+        return cache
+    }()
+
+    @MainActor static func mapMarker(for look: TrailLook) -> UIImage? {
+        var key = [look.hair, look.hat, look.coat, look.gear].map(String.init).joined(separator: "-")
+        #if DEBUG
+        if let id = look.characterIndex { key = TrailLook.characters[id] }
+        #endif
+        if let cached = markerCache.object(forKey: key as NSString) { return cached }
+        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+        let actor = PlazaAssets.hiker(look, moving: false, slot: 0, grouped: false)
+        for name in ["shadow", "greeting"] {
+            actor.childNode(withName: name, recursively: true)?.removeFromParentNode()
+        }
+        let scene = SCNScene()
+        scene.background.contents = UIColor.clear
+        scene.rootNode.addChildNode(actor)
+        let camera = SCNNode()
+        let lens = SCNCamera()
+        lens.usesOrthographicProjection = true
+        let (minPoint, maxPoint) = actor.boundingBox
+        let height = maxPoint.y - minPoint.y
+        guard height > 0 else { return nil }
+        let center = SCNVector3(0, minPoint.y + height/2, 0)
+        // Orthographic scale is the half-height of the visible area.
+        lens.orthographicScale = Double(max(height * 0.575, (maxPoint.x - minPoint.x) * 0.55))
+        camera.camera = lens
+        camera.position = SCNVector3(0.8, center.y + 1.2, 8)
+        camera.look(at: center)
+        scene.rootNode.addChildNode(camera)
+        func light(_ type: SCNLight.LightType, _ power: CGFloat, _ position: SCNVector3) {
+            let source = SCNNode()
+            source.light = SCNLight()
+            source.light?.type = type
+            source.light?.intensity = power
+            source.position = position
+            source.look(at: SCNVector3Zero)
+            scene.rootNode.addChildNode(source)
+        }
+        light(.ambient, 700, SCNVector3(0,0,3))
+        light(.directional, 600, SCNVector3(2,3,4))
+        light(.directional, 1250, SCNVector3(-2,2,-3))
+        let renderer = SCNRenderer(device: device, options: nil)
+        renderer.scene = scene
+        renderer.pointOfView = camera
+        let frame = renderer.snapshot(atTime: 0, with: CGSize(width: 192, height: 192), antialiasingMode: .multisampling2X)
+        guard let pixels = frame.cgImage else { return nil }
+        let image = UIImage(cgImage: pixels, scale: CGFloat(pixels.height)/64, orientation: .up)
+        markerCache.setObject(image, forKey: key as NSString)
+        return image
+    }
+}

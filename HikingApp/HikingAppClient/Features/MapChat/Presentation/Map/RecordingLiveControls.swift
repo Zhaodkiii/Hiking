@@ -10,18 +10,19 @@ struct RecordingLiveShareToggle: View {
 
     var body: some View {
         let broadcast = recording.broadcast
-        if placeDetails {
-            HikingLiveSharing(sharing: live.sharing, enabled: recording.canResume && live.room != nil,
-                              precise: broadcast.isPublic)
-        }
-        Toggle("公开本次徒步", isOn: Binding(get: { broadcast.isPublic }, set: { value in
+        Toggle(isOn: Binding(get: { broadcast.isPublic }, set: { value in
             if value { confirming = true }
             else {
                 do { try broadcast.makePrivate(recording) }
                 catch { broadcast.stop(); live.sharing.stop(); failed = true }
             }
-        }))
-        .disabled(!recording.canResume)
+        })) {
+            if placeDetails {
+                PlaceLabel("公开本次徒步", icon: "globe", hint: "包含完整轨迹、标记和照片")
+            } else { Text("公开本次徒步") }
+        }
+        .padding(.vertical, placeDetails ? 12 : 0)
+        .disabled(!recording.canResume || (placeDetails && !broadcast.isPublic && !live.canShareInPlace))
         .alert("公开本次徒步？", isPresented: $confirming) {
             Button("取消", role: .cancel) {}
             Button("公开") {
@@ -35,14 +36,19 @@ struct RecordingLiveShareToggle: View {
         }
         .alert("无法更新公开设置，请检查登录状态和本地存储", isPresented: $failed) { Button("确定") {} }
         if placeDetails && broadcast.isPublic {
-            Picker("同步间隔", selection: Bindable(broadcast).interval) {
-                Text("30 秒").tag(30)
-                Text("1 分钟").tag(60)
-                Text("2 分钟").tag(120)
+            Divider()
+            HStack {
+                PlaceLabel("同步间隔", icon: "clock",
+                           hint: broadcast.delayed ? "同步延迟，将自动重试" :
+                               live.sharing.mine == nil ? "位置共享生效后展示轨迹" : nil)
+                Spacer()
+                Picker("同步间隔", selection: Bindable(broadcast).interval) {
+                    Text("30 秒").tag(30)
+                    Text("1 分钟").tag(60)
+                    Text("2 分钟").tag(120)
+                }.labelsHidden()
             }
-            Text(broadcast.delayed ? "同步延迟，将自动重试" :
-                 live.sharing.mine == nil ? "位置共享生效后展示轨迹" : "现场可见本次完整轨迹及标记照片")
-                .font(.footnote).foregroundStyle(.secondary)
+            .frame(minHeight: 57)
         }
     }
 }
@@ -161,7 +167,10 @@ struct RecordingLiveInput: View {
                 if !hasPhoto && !live.composing { live.inputOpen = false }
             }
         } else if live.joined {
-            Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") { live.select(live.activeTeam ? .team : .place, runtime: runtime) }
+            Button("现场连接已中断，重新进入", systemImage: "arrow.clockwise") {
+                if live.activeTeam { live.select(.team, runtime: runtime) }
+                else { live.openPlaceSheet() }
+            }
                 .buttonStyle(.glass)
         }
     }
@@ -216,12 +225,6 @@ private struct RecordingLiveHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $live.choosing) { RecordingLiveChooser(live: live) }
-            .confirmationDialog("退出\(live.title)现场？", isPresented: $live.confirmingExit,
-                                titleVisibility: .visible) {
-                Button("退出现场", role: .destructive) { live.discardPhoto(); live.leave() }
-                Button("取消", role: .cancel) {}
-            } message: { Text(live.hasUnsentPhoto ? "将放弃未发送的图片并停止位置共享，跟线和记录继续。" : "将停止位置共享，跟线和记录继续") }
             .overlay(alignment: .bottom) {
                 if live.showingPeople {
                     HikingLivePeoplePanel(layer: live.selection, profile: { live.member = $0.author },
@@ -241,7 +244,10 @@ private struct RecordingLiveHost: ViewModifier {
             .navigationDestination(item: $live.privateRoom) { target in
                 HikingChatConversation(roomID: target.id, outing: directTarget)
             }
-            .chatNotice($live.notice)
+            .chatNotice(Binding(get: {
+                if case .place? = live.sheet { return nil }
+                return live.notice
+            }, set: { live.notice = $0 }))
             .onChange(of: live.sharing.request) {
                 guard let room = live.room, scene == .active, recording.canResume else {
                     live.sharing.stop()

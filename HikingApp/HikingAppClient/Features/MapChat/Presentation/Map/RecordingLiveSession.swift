@@ -9,7 +9,12 @@ final class RecordingLiveSession {
     let team = TrailTeamSession()
     // Used for coarse discovery only. Never pass the viewport to the track or sharing APIs.
     @ObservationIgnored var discoveryCenter: CLLocationCoordinate2D?
-    var nearbySelection: NearbyTeamSelection?
+    private(set) var nearbySelection: [NearbyTeam] = []
+    func openNearbyTeams(_ teams: [NearbyTeam]) {
+        guard !presenting, !teams.isEmpty else { return }
+        nearbySelection = teams
+        present(.team(.nearby))
+    }
     var showNearby = true
     var discoverTeams: Bool { showNearby && !explicitlyOff }
     private(set) var sheetPresentation: RecordingSheetPresentation?
@@ -23,28 +28,12 @@ final class RecordingLiveSession {
     var canPreviewInvite: Bool {
         pendingInvite != nil && !presenting && !entering && !inputOpen && pendingChannel == nil
     }
-    enum PlaceAction { case people, change, exit }
-    private var pendingPlaceAction: PlaceAction?
+    // A retained lastPlace can belong to a previous map channel.
+    var inPlace: Bool { joined && !teamChannel }
 
-    func dismissPlaceDetails(then action: PlaceAction) {
-        guard case .placeDetails? = sheet, sheetPresentation?.isDismissing == false else { return }
-        pendingPlaceAction = action
-        dismissSheet()
-    }
-
-    // The people panel, chooser and exit confirmation are owned by the map.
-    // Wait for both the details sheet and its drawer host to finish dismissing.
-    func finishPlaceAction(runtime: ChatRuntime) {
-        guard sheet == nil, let action = pendingPlaceAction else { return }
-        pendingPlaceAction = nil
-        guard !teamChannel, joined else { return }
-        switch action {
-        case .people: showPeople(people)
-        case .change: select(.changePlace, runtime: runtime)
-        case .exit:
-            if hasUnsentPhoto || sharing.request != nil { confirmingExit = true }
-            else { leave() }
-        }
+    func openPlaceSheet() {
+        guard !entering else { return }
+        present(.place)
     }
 
     var mapKeyboardVisible = false
@@ -58,7 +47,7 @@ final class RecordingLiveSession {
     var explicitlyOff = false
     var routeNotice = false
     var pendingChannel: Channel?
-    enum Channel { case team, place, join, changePlace }
+    enum Channel { case team, join }
     private var hiddenComments = Set<String>()
     private var replies: [String: ChatMessage] = [:]
     var activeTeam: Bool { teamChannel && joined }
@@ -91,7 +80,7 @@ final class RecordingLiveSession {
 
     func sheetDidDismiss(from host: RecordingSheetPresentation.Host) -> RecordingSheet? {
         guard let presentation = sheetPresentation, presentation.host == host else { return nil }
-        clearSheet()
+        resetSheetPresentation()
         return presentation.sheet
     }
 
@@ -100,12 +89,7 @@ final class RecordingLiveSession {
     }
 
     func resetSheetPresentation() {
-        pendingPlaceAction = nil
-        clearSheet()
-    }
-
-    private func clearSheet() {
-        if teamSheetPresented { previewInvite = nil }
+        if teamSheetPresented { previewInvite = nil; nearbySelection = [] }
         sheetPresentation = nil
     }
 
@@ -194,25 +178,10 @@ final class RecordingLiveSession {
         guard !entering else { return }
         guard runtime.destinationAPI.accountID != nil else { notice = "请先登录再加入互动。记录和跟线可继续使用。"; return }
         if hasUnsentPhoto { pendingChannel = channel; return }
-        switch channel {
-        case .changePlace: choosing = true
-        case .join: present(.team(.join))
-        case .team:
-            guard let plan = team.team else { present(.team(.join)); return }
-            if activeTeam && room != nil { present(.team(.details)); return }
-            Task {
-                do { try await enterTeam(plan.id, runtime: runtime) }
-                catch is CancellationError {}
-                catch { notice = error.localizedDescription }
-            }
-        case .place:
-            guard let place = lastPlace else { choosing = true; return }
-            if !activeTeam && room != nil { present(.placeDetails); return }
-            Task {
-                do { try await enter(place, runtime: runtime) }
-                catch is CancellationError {}
-                catch { notice = error.localizedDescription }
-            }
+        if case .team = channel, teamOnMap {
+            present(.team(.details))
+        } else {
+            present(.team(.join))
         }
     }
 
@@ -288,10 +257,10 @@ final class RecordingLiveSession {
         dismissTeamSheet()
         previewInvite = nil
         pendingInvite = nil
-        choosing = false
+        if case .place? = sheet { dismissSheet() }
         pendingChannel = nil
         clearRoom()
-        nearbySelection = nil
+        nearbySelection = []
     }
 
     func removeTeamChannel() {
@@ -356,7 +325,6 @@ final class RecordingLiveSession {
     var commentsEnabled = true {
         didSet { if commentsEnabled { expandedComments = true } }
     }
-    var choosing = false
     var showingPeople = false
     var confirmingExit = false
     var mention: String?
@@ -366,7 +334,7 @@ final class RecordingLiveSession {
     var joined: Bool { roomID != nil }
     var presenting: Bool { sheetPresentation != nil || coversRecordingDrawer }
     var coversRecordingDrawer: Bool {
-        nearbySelection != nil || pendingPlaceAction != nil || choosing || showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
+        showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
             privateRoom != nil || notice != nil
     }
     var sharing: ChatPublicShare { session.sharing }
@@ -379,17 +347,31 @@ final class RecordingLiveSession {
     // Use the same server clock as the location feed when checking lease expiry.
     var locationTime: Date { Date().addingTimeInterval(offset) }
 
-    var people: [LivePerson] {
-        let teammates = team.mapPeople
-        guard !teamChannel, let room, room.state == "open", room.capabilities.contains("avatar") else { return teammates }
-        return teammates + sharing.visible(peers: peers, showPeers: true, now: now)
+    var canShareInPlace: Bool {
+        guard inPlace, let room else { return false }
+        return room.state == "open" && room.capabilities.contains("avatar")
+    }
+
+    var placePeople: [LivePerson] {
+        guard canShareInPlace else { return [] }
+        return sharing.visible(peers: peers, showPeers: true, now: now)
+    }
+
+    var people: [LivePerson] { team.mapPeople + placePeople }
+
+    func showPlacePeople() {
+        let members = placePeople
+        guard !members.isEmpty else { return }
+        selection.show(members)
+        showingPeople = true
+        dismissSheet()
     }
 
     init() { session.managedByRecording = true }
 
     func enter(_ place: ChatDiscovery, runtime: ChatRuntime) async throws {
         guard !entering, runtime.destinationAPI.accountID != nil else { throw DestinationAPIError.signIn }
-        if room?.id == place.id { choosing = false; return }
+        if room?.id == place.id { return }
         let prior = room
         clearRoom()
         self.runtime = runtime
@@ -408,7 +390,6 @@ final class RecordingLiveSession {
             lastPlace = place
             activate(opened)
             team.setVisible(team.team != nil)
-            choosing = false
         } catch {
             if generation == key, runtime.activeRoom?.id == place.id { runtime.close() }
             await restore(prior, runtime: runtime, key: key)
@@ -428,7 +409,6 @@ final class RecordingLiveSession {
     func leave() {
         skippedPlace = true
         lastPlace = nil
-        choosing = false
         confirmingExit = false
         clearRoom()
         runtime = nil
@@ -441,8 +421,6 @@ final class RecordingLiveSession {
             replies[roomID] = session.draftReply
         }
         teamChannel = false
-        pendingPlaceAction = nil
-        if case .placeDetails? = sheet { dismissSheet() }
         focusedMember = nil
         inputOpen = false
         expandedComments = true
@@ -500,7 +478,7 @@ final class RecordingLiveSession {
     private func refreshSelection() {
         guard showingPeople else { return }
         let ids = Set(selection.selection.map(\.id))
-        let visible = peers.filter { ids.contains($0.id) }
+        let visible = placePeople.filter { ids.contains($0.id) }
         if visible.isEmpty { selection.dismiss(); showingPeople = false }
         else { selection.show(visible) }
     }
@@ -508,7 +486,7 @@ final class RecordingLiveSession {
     func monitor() async {
         guard !teamChannel else { return }
         guard let runtime, let room else { suspend(); return }
-        guard room.capabilities.contains("avatar"), room.state == "open" else { suspend(); return }
+        guard canShareInPlace else { suspend(); return }
         let key = generation
         let service = LocationSharingService()
         let feed = Task {

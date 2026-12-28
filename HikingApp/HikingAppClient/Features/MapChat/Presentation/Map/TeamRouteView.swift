@@ -30,6 +30,37 @@ struct TeamRouteView: View {
     private var following: Bool { recording.publishedReference?.versionId == target?.id && !recording.referenceReversed }
 
     var body: some View {
+        Group {
+            if value.isLeader && (target == nil || picking) {
+                privateRouteNotice.padding(.horizontal, 20)
+                TeamRouteChooser(api: runtime.destinationAPI, destinationID: value.destinationId,
+                                 active: value.routeVersionId, offline: session.offline, preview: { picked in
+                    pickedPreview = picked
+                    choice = TrailTeamRoute(id: picked.versionId, title: picked.title)
+                    picking = false
+                }, recommend: { picked in
+                    change("publish", id: picked.versionId)
+                })
+                if picking { Button("返回线路预览") { picking = false }.frame(minHeight: 44) }
+            } else {
+                previewContent
+            }
+        }
+        .navigationTitle("队伍线路")
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
+        .onChange(of: value.routeVersion) {
+            if !busy {
+                choice = nil
+                picking = false
+                problem = "队伍线路已更新，请查看最新版。"
+            }
+        }
+        .teamProblem($problem)
+    }
+
+    private var previewContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let target {
@@ -41,7 +72,7 @@ struct TeamRouteView: View {
                         Button("重新加载") { retry += 1 }
                     } else { ProgressView("正在读取线路…") }
                 } else {
-                    Label(value.isLeader ? "选择一条线路推荐给队友" : "队长还没有设置线路",
+                    Label("队长还没有设置线路",
                           systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                         .font(.headline)
                 }
@@ -76,23 +107,6 @@ struct TeamRouteView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 20)
         }
-        .disabled(busy)
-        .interactiveDismissDisabled(busy)
-        .navigationTitle("队伍线路")
-        .navigationDestination(isPresented: $picking) {
-            TeamRouteChooser(api: runtime.destinationAPI, destinationID: value.destinationId) { picked in
-                pickedPreview = picked
-                choice = TrailTeamRoute(id: picked.versionId, title: picked.title)
-                picking = false
-            }
-        }
-        .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
-        .onChange(of: value.routeVersion) {
-            if !busy {
-                choice = nil
-                problem = "队伍线路已更新，请查看最新版。"
-            }
-        }
         .task(id: "\(target?.id ?? "")-\(retry)") {
             route = nil
             errorText = nil
@@ -113,7 +127,6 @@ struct TeamRouteView: View {
             Button("取消线路推荐", role: .destructive) { change("clear") }
             Button("返回", role: .cancel) {}
         }
-        .teamProblem($problem)
     }
 
     @ViewBuilder private func routeInfo(_ route: HikingPublishedRoute) -> some View {
@@ -133,6 +146,13 @@ struct TeamRouteView: View {
         }
     }
 
+    @ViewBuilder private var privateRouteNotice: some View {
+        if recordingMode && recording.mapReferenceID != nil && current == nil {
+            Text("私人轨迹、导入文件和反向跟线仅供本人使用。请选可分享的公开线路。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder private var leaderOptions: some View {
         if let current, current.id != target?.id {
             Button { choice = current } label: {
@@ -147,10 +167,7 @@ struct TeamRouteView: View {
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityIdentifier("team.route.select")
-        if recordingMode && recording.mapReferenceID != nil && current == nil {
-            Text("私人轨迹、导入文件和反向跟线仅供本人使用。请选可分享的公开线路。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
+        privateRouteNotice
         if publishing || target == nil {
             Text("可推荐已公开发布、轨迹有效的完整或部分线路。队友可自行决定是否跟随。")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -206,7 +223,15 @@ struct TeamRouteMap: View {
 struct TeamRouteChooser: View {
     let api: DestinationAPI
     let destinationID: String?
-    let choose: (HikingPublishedRoute) -> Void
+    let active: String?
+    let offline: Bool
+    let preview: (HikingPublishedRoute) -> Void
+    let recommend: (HikingPublishedRoute) -> Void
+    @State private var selectedID: String?
+    private var selected: HikingPublishedRoute? {
+        let all = downloads + saved + routes
+        return all.first { $0.versionId == selectedID } ?? all.first
+    }
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var search = ""
     @State private var routes: [HikingPublishedRoute] = []
@@ -217,38 +242,73 @@ struct TeamRouteChooser: View {
     @State private var retry = 0
 
     var body: some View {
-        List {
-            if loading { ProgressView("查找线路…") }
-            if let problem {
-                Text(problem).font(.footnote).foregroundStyle(.secondary)
-                Button("重试") { retry += 1 }
-            }
-            section("已下载", items: downloads)
-            section("收藏", items: saved)
-            section(search.isEmpty ? (destinationID == nil ? "附近与推荐" : "地点线路") : "搜索结果", items: routes)
-            if !loading && problem == nil && routes.isEmpty && saved.isEmpty && downloads.isEmpty {
-                ContentUnavailableView("暂无可分享的线路", systemImage: "map", description: Text("试试搜索其他地点或线路名称。"))
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if loading { ProgressView("查找线路…") }
+                if let problem {
+                    Text(problem).font(.footnote).foregroundStyle(.secondary)
+                    Button("重试") { retry += 1 }
+                }
+                section("已下载", items: downloads)
+                section("收藏", items: saved)
+                section(search.isEmpty ? (destinationID == nil ? "附近与推荐" : "地点线路") : "搜索结果", items: routes)
+                if !loading && problem == nil && routes.isEmpty && saved.isEmpty && downloads.isEmpty {
+                    ContentUnavailableView("暂无可分享的线路", systemImage: "map", description: Text("试试搜索其他地点或线路名称。"))
+                }
+            }.padding(.horizontal, 22)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .top) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索公开线路", text: $search).submitLabel(.search)
+                if !search.isEmpty {
+                    Button("清除", systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly)
+                }
+            }.padding(.horizontal, 14).frame(minHeight: 44)
+                .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
+                .padding(.horizontal, 20).padding(.vertical, 6).background(.background)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let selected {
+                VStack(spacing: 8) {
+                    HStack(spacing: 14) {
+                        Button("预览") { preview(selected) }.frame(minHeight: 44)
+                        Button { recommend(selected) } label: {
+                            Text(active == selected.versionId ? "已推荐" : "推荐给队友").font(.headline).frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                            .disabled(offline || active == selected.versionId || loading)
+                            .accessibilityIdentifier("team.route.publish")
+                    }
+                    Text(offline ? "网络恢复后可发布线路" : selected.coverage == "complete" ? "队友可自行决定是否跟随" : "仅覆盖部分路段，请留意轨迹中断处")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.padding(.horizontal, 22).padding(.vertical, 8).background(.background)
             }
         }
-        .navigationTitle("选择线路")
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索地点或线路")
         .task(id: "\(search)-\(retry)") { await load() }
     }
 
     @ViewBuilder private func section(_ title: String, items: [HikingPublishedRoute]) -> some View {
         if !items.isEmpty {
-            Section(title) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 7)
                 ForEach(items, id: \.versionId) { route in
-                    Button { choose(route) } label: {
+                    Button { selectedID = route.versionId } label: {
                         HStack {
-                            HikingTrailThumbnail(geometry: route.geometry, color: .orange)
+                            HikingTrailThumbnail(geometry: route.geometry, color: .outingGreen, size: CGSize(width: 72, height: 55))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(route.title).font(.headline)
-                                Text([route.destinationName, RecordingRouteDistance.text(route.distanceM)]
+                                Text([RecordingRouteDistance.text(route.distanceM), route.ascentM.map { "爬升 \(Int($0.rounded())) m" }, route.coverage == "complete" ? nil : "部分"]
                                     .compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
                             }
-                        }
+                            Spacer()
+                            let checked = selected?.versionId == route.versionId
+                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                .font(.title3).foregroundStyle(checked ? Color.outingGreen : Color.secondary.opacity(0.35))
+                        }.frame(minHeight: 78).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    if items.last?.versionId != route.versionId { Divider().padding(.leading, 82) }
                 }
             }
         }

@@ -13,6 +13,7 @@ struct LivePerson: Identifiable {
     let expiresAt: Date
     var isMine = false
     var outing: OutingPerson? = nil
+    var look: TrailLook? = nil
 }
 
 final class LivePersonPin: NSObject, MKAnnotation {
@@ -32,14 +33,17 @@ final class LiveAvatarView: MKAnnotationView {
     private var boundID: String?
     private var revision: String?
     private var portrait: UIImage?
+    private var look: TrailLook?
     // KayKit Adventurers, Rogue by Kay Lousberg (CC0), adapted and rendered in Blender.
     private static let hiker = UIImage(named: "LiveHiker")
 
     func refreshAppearance() {
-        let active = (annotation as? LivePersonPin)?.showsHiker == true && Self.hiker != nil
+        let selected = (annotation as? LivePersonPin)?.showsHiker == true
+        let marker = selected ? (look.flatMap { PlazaScene.mapMarker(for: $0) } ?? Self.hiker) : nil
+        let active = marker != nil
         clusteringIdentifier = active ? nil : "im.live.people"
         zPriority = active ? .max : .defaultUnselected
-        image = active ? Self.hiker : portrait
+        image = marker ?? portrait
         centerOffset = CGPoint(x: 0, y: active ? -30 : -26)
     }
 
@@ -48,6 +52,7 @@ final class LiveAvatarView: MKAnnotationView {
         request?.cancel()
         request = nil
         portrait = nil
+        look = nil
         image = nil
         boundID = nil
         revision = nil
@@ -63,7 +68,12 @@ final class LiveAvatarView: MKAnnotationView {
         let delayed = now.timeIntervalSince(person.sampledAt) > 75
         alpha = delayed ? 0.62 : 1
         accessibilityLabel = person.name + "，" + person.area + (delayed ? "，更新延迟" : "")
-        guard boundID != person.id || revision != person.avatarRevision else { return }
+        let changed = look != person.look
+        look = person.look
+        guard boundID != person.id || revision != person.avatarRevision else {
+            if changed { refreshAppearance() }
+            return
+        }
         request?.cancel()
         boundID = person.id
         revision = person.avatarRevision
@@ -133,7 +143,7 @@ final class LiveAvatarLayer: ObservableObject {
         if !selection.isEmpty {
             let refreshed = selection.compactMap { people[$0.id] }
             if refreshed.count != selection.count ||
-                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
+                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.look != $0.1.look || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
                 let selected = selection.map(\.id)
                 Task { @MainActor [weak self] in
                     guard let self, self.selection.map(\.id) == selected else { return }
@@ -262,6 +272,6 @@ extension LivePerson {
                   coordinate: .init(latitude: row.center.lat, longitude: row.center.lon),
                   avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
                   sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt),
-                  outing: row.outing)
+                  outing: row.outing, look: row.look)
     }
 }

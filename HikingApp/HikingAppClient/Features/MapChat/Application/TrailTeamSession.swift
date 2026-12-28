@@ -15,7 +15,7 @@ final class TrailTeamSession {
                 return LivePerson(id: point.id, author: point.author, area: "队内 · 精度约 \(Int(point.accuracyM)) 米",
                                   coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
                                   avatarRevision: point.author.avatarRevision ?? point.author.avatarUrl ?? "",
-                                  sampledAt: date, expiresAt: expiry)
+                                  sampledAt: date, expiresAt: expiry, look: point.look)
             }
         }
     }

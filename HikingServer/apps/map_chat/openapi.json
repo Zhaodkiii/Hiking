@@ -10540,9 +10540,25 @@
           "expires_at"
         ]
       },
+      "TrailLook": {
+        "type": "object",
+        "properties": {
+          "hair": {"type": "integer", "minimum": 0, "maximum": 2},
+          "hat": {"type": "integer", "minimum": 0, "maximum": 2},
+          "coat": {"type": "integer", "minimum": 0, "maximum": 5},
+          "gear": {"type": "integer", "minimum": 0, "maximum": 3},
+          "skill": {"type": "integer", "minimum": 0, "maximum": 5},
+          "character": {"type": "string", "enum": ["Carl", "Russell", "Dug", "Kevin"]}
+        },
+        "required": ["hair", "hat", "coat", "gear", "skill"],
+        "additionalProperties": false
+      },
       "Avatar": {
         "type": "object",
         "properties": {
+          "look": {
+            "$ref": "#/components/schemas/TrailLook"
+          },
           "session_id": {
             "type": "string",
             "format": "uuid"
@@ -10683,6 +10699,9 @@
       "TeamPoint": {
         "type": "object",
         "properties": {
+          "look": {
+            "$ref": "#/components/schemas/TrailLook"
+          },
           "session_id": {
             "type": "string",
             "format": "uuid"

@@ -48,7 +48,6 @@ struct RecordingTeamHost: ViewModifier {
             .onChange(of: live.team.team?.id) { old, new in
                 if old != nil && new == nil {
                     live.removeTeamChannel()
-                    live.dismissTeamSheet()
                 }
             }
             .onChange(of: live.team.team?.routeVersionId) { old, new in
@@ -78,37 +77,6 @@ struct RecordingTeamHost: ViewModifier {
                 }
                 Button("留在这里", role: .cancel) { live.previewInvite = nil }
             }
-    }
-}
-
-struct RecordingPlaceDetails: View {
-    let live: RecordingLiveSession
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    RecordingLiveShareToggle(live: live)
-                }
-                Section {
-                    Button("现场人员 · \(live.people.count)", systemImage: "person.2") {
-                        live.dismissPlaceDetails(then: .people)
-                    }.disabled(live.people.isEmpty)
-                    Button("换地点", systemImage: "arrow.left.arrow.right") {
-                        live.dismissPlaceDetails(then: .change)
-                    }
-                    Button("退出现场", role: .destructive) {
-                        live.dismissPlaceDetails(then: .exit)
-                    }
-                }
-            }
-            .navigationTitle(live.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { live.dismissSheet() }
-                }
-            }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
     }
 }
 
@@ -180,149 +148,30 @@ struct RecordingChatButton: View {
     }
 }
 
-struct RecordingChannelMenus: View {
-    @Bindable var live: RecordingLiveSession
+struct RecordingChannelButtons: View {
+    let live: RecordingLiveSession
     @Environment(ChatRuntime.self) private var runtime
-
-    @EnvironmentObject private var recording: HikingRecordingSession
-
-    private func changeSharing(_ enabled: Bool) {
-        guard enabled else { live.team.stopSharing(); return }
-        guard live.team.team != nil, !live.explicitlyOff, recording.phase == .recording else { return }
-        switch recording.mapAuthorization {
-        case .authorizedAlways, .authorizedWhenInUse:
-            Task {
-                do { try await live.team.startSharing() }
-                catch DestinationAPIError.http(409, "SESSION_CONFLICT") { live.present(.team(.details)) }
-                catch is CancellationError {}
-                catch { live.notice = error.localizedDescription }
-            }
-        case .notDetermined: recording.requestMapLocation()
-        default: live.notice = "请在系统设置中允许定位后再开启队内共享。"
-        }
-    }
-
-    private var chatActions: some View {
-        Section {
-            if live.joined {
-                Toggle("显示弹幕", systemImage: "text.bubble", isOn: $live.commentsEnabled)
-                    .menuActionDismissBehavior(.disabled)
-            }
-            Button("关闭全部互动", systemImage: "power", role: .destructive) {
-                live.disableInteraction()
-            }
-            .accessibilityIdentifier("recording.channel.off")
-        }
-    }
-
-    private var nearbyTeamsEnabled: Binding<Bool> {
-        Binding {
-            runtime.destinationAPI.accountID != nil && live.discoverTeams
-        } set: { enabled in
-            live.showNearby = enabled
-            if enabled { live.explicitlyOff = false }
-        }
-    }
-
-    private var teamUpdates: Bool {
-        !live.explicitlyOff && (live.team.team?.requests.isEmpty == false || live.hasUpdate)
-    }
 
     var body: some View {
         HStack(spacing: 6) {
-            placeMenu
-            teamMenu
+            Button(action: live.openPlaceSheet) {
+                icon(live.inPlace ? "mappin.circle.fill" : "mappin.circle",
+                     room: live.lastPlace?.id, sharing: live.sharing.request != nil)
+            }
+            .accessibilityLabel("地点")
+            .accessibilityValue(live.inPlace ? live.title : "附近地点")
+            .accessibilityIdentifier("recording.channel.placeMenu")
+            Button { live.select(.team, runtime: runtime) } label: {
+                icon(live.teamOnMap ? "person.2.fill" : "person.2", room: live.team.team?.roomId,
+                     sharing: live.team.sharing, updates: !live.explicitlyOff &&
+                        (live.team.team?.requests.isEmpty == false || live.hasUpdate))
+            }
+            .accessibilityLabel("队伍")
+            .accessibilityValue(live.team.team?.title ?? "未选择队伍")
+            .accessibilityIdentifier("recording.channel.teamMenu")
         }
+        .buttonStyle(.plain)
         .disabled(live.entering)
-    }
-
-    private var teamMenu: some View {
-        Menu {
-            Section("队伍") {
-                if let team = live.team.team {
-                    Button(live.teamOnMap ? "队伍详情 · " + team.title : "进入 · " + team.title,
-                           systemImage: "person.2.fill") {
-                        live.select(.team, runtime: runtime)
-                    }
-                    .accessibilityIdentifier("recording.channel.team")
-                    Button {
-                        live.routeNotice = false
-                        live.present(.team(.route))
-                    } label: {
-                        Label(team.isLeader ? "设置队伍线路" : "队伍线路",
-                              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                        if let route = team.route {
-                            Text((live.hasUpdate ? "有更新 · " : "") + route.title)
-                        } else if !team.isLeader {
-                            Text("队长暂未设置")
-                        }
-                    }
-                    .disabled(!team.isLeader && team.route == nil)
-                    .accessibilityIdentifier("recording.channel.teamRoute")
-                    Button("切换队伍", systemImage: "arrow.left.arrow.right") {
-                        live.select(.join, runtime: runtime)
-                    }
-                } else {
-                    Button("加入或发起计划", systemImage: "person.2.badge.plus") {
-                        live.select(.join, runtime: runtime)
-                    }
-                    .accessibilityIdentifier("recording.channel.team")
-                }
-            }
-            Section {
-                if live.team.team != nil && !live.explicitlyOff {
-                    Toggle("向队友共享我的位置", systemImage: "location.fill",
-                           isOn: Binding(get: { live.team.sharing }, set: changeSharing))
-                        .disabled(!live.team.sharing && (live.team.starting || live.team.offline))
-                }
-                Toggle("显示附近队伍", systemImage: "person.2.wave.2", isOn: nearbyTeamsEnabled)
-                    .menuActionDismissBehavior(.disabled)
-                    .disabled(runtime.destinationAPI.accountID == nil)
-                    .accessibilityIdentifier("recording.channel.nearbyTeams")
-                if nearbyTeamsEnabled.wrappedValue {
-                    Button(live.team.nearbyStatus, systemImage: "list.bullet") {
-                        guard !live.team.nearby.isEmpty else { return }
-                        live.nearbySelection = .init(teams: live.team.nearby)
-                    }
-                    .disabled(live.team.nearby.isEmpty)
-                }
-            }
-            if live.activeTeam || (!live.joined && (live.team.sharing || nearbyTeamsEnabled.wrappedValue)) {
-                chatActions
-            }
-        } label: {
-            icon(live.teamOnMap ? "person.2.fill" : "person.2", room: live.team.team?.roomId,
-                 sharing: live.team.sharing, updates: teamUpdates)
-        }
-        .accessibilityLabel("队伍")
-        .accessibilityValue(live.team.team?.title ?? "未选择队伍")
-        .accessibilityIdentifier("recording.channel.teamMenu")
-    }
-
-    private var placeMenu: some View {
-        Menu {
-            Section("地点") {
-                if let place = live.lastPlace {
-                    Button(live.room?.id == place.id ? "现场详情 · " + place.title : "进入 · " + place.title,
-                           systemImage: "mappin.circle.fill") {
-                        live.select(.place, runtime: runtime)
-                    }
-                }
-                Button(live.lastPlace == nil ? "附近地点" : "切换地点", systemImage: "map") {
-                    live.select(.changePlace, runtime: runtime)
-                }
-                .accessibilityIdentifier("recording.live.nearby")
-            }
-            if live.joined && !live.activeTeam {
-                chatActions
-            }
-        } label: {
-            icon(live.room?.type == "destination" ? "mappin.circle.fill" : "mappin.circle",
-                 room: live.lastPlace?.id, sharing: live.sharing.request != nil)
-        }
-        .accessibilityLabel("地点")
-        .accessibilityValue(live.lastPlace?.title ?? "附近地点")
-        .accessibilityIdentifier("recording.channel.placeMenu")
     }
 
     private func icon(_ symbol: String, room: String?, sharing: Bool, updates: Bool = false) -> some View {
