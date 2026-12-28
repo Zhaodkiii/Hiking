@@ -182,7 +182,11 @@ extension HikingHomePanelTests {
             """
             return try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(data.utf8))
         }
+        var withPhoto = routes[0]
+        withPhoto.photos = [.init(fileId: UUID(), thumbnailFileId: UUID())]
         let cards = [
+            AnyView(HikingHomeRoutePreview(api: api, routes: [withPhoto], selection: .constant(withPhoto.id),
+                                           open: { _ in }, place: nil, openPlace: { _ in })),
             AnyView(HikingHomePlaceCard(api: api, place: place, routes: routes, region: "合肥",
                                         preview: true, navigate: { _ in }, focus: { _ in })),
             AnyView(HikingHomeRoutePreview(api: api, routes: routes, selection: .constant("r1"),

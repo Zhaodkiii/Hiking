@@ -44,6 +44,14 @@ final class FullScreenMapHost<Canvas: MKMapView>: UIView {
     }
 }
 
+extension HikingPublishedRoute {
+    var mapOverviewLines: [[CLLocationCoordinate2D]] {
+        let lines = geometry?.lines ?? []
+        let preview = lines.contains { $0.count >= 320 } ? HikingGeometry.preview(lines).lines : lines
+        return HikingCoordinates.project(preview)
+    }
+}
+
 struct HikingLiveMapSurface: UIViewRepresentable {
     let layer: LiveAvatarLayer
     let people: [LivePerson]
@@ -118,6 +126,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         private var overview: [Track] = []
         private var tracks: [Track] = []
         private var inks: [ObjectIdentifier: (UIColor, CGFloat)] = [:]
+        private var photoPin: HomePhotoPin?
         private var pins: [MKPointAnnotation] = []
         private var markerKeys: [String] = []
         private var hasFrame = false
@@ -188,12 +197,11 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 case .tilted: map.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .realistic)
                 }
                 map.isPitchEnabled = mode == .tilted
+                boundaries.refreshStyle(map, baseMapChanged: true)
             }
             if changed {
                 overview = next.routes.enumerated().flatMap { index, route in
-                    let lines = route.geometry?.lines ?? []
-                    let preview = lines.contains { $0.count >= 320 } ? HikingGeometry.preview(lines).lines : lines
-                    return makeTracks(HikingCoordinates.project(preview), id: route.versionId, index: index)
+                    makeTracks(route.mapOverviewLines, id: route.versionId, index: index)
                 }
             }
             if changed || precisionChanged {
@@ -205,7 +213,13 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             if redraw { draw(on: map) }
             updateMarkers(map)
-            let visible = (next.showTracks ? [] : next.people).map { person in
+            let photo = next.home?.photoPin
+            if photoPin !== photo {
+                if let photoPin { map.removeAnnotation(photoPin) }
+                photoPin = photo
+                if let photo { map.addAnnotation(photo) }
+            }
+            let visible = next.people.map { person in
                 LivePerson(id: person.id, author: person.author, area: person.area,
                     coordinate: HikingCoordinates.display(person.coordinate), avatarRevision: person.avatarRevision,
                     sampledAt: person.sampledAt, expiresAt: person.expiresAt, isMine: person.isMine, outing: person.outing, look: person.look)
@@ -273,7 +287,10 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             for track in ordered {
                 let active = track.id == selected
                 let muted = selected != nil && !active
-                let color = active && model.home == nil ? UIColor.systemOrange : track.color
+                var color = active && model.home == nil ? UIColor.systemOrange : track.color
+                if active, model.home?.preview?.group.place == nil, model.home?.preview?.route != nil {
+                    color = viewport.color(for: track.id) ?? color
+                }
                 if !muted {
                     inks[ObjectIdentifier(track.casing)] = (.white.withAlphaComponent(0.96), active ? 9 : 7)
                     paths.append(track.casing)
@@ -301,12 +318,12 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     }
                 }
             }
-            for area in model.areas where !model.showTracks {
+            for area in model.areas {
                 names.insert(area.name)
                 let point = CLLocationCoordinate2D(latitude: area.center.lat, longitude: area.center.lon)
                 entries.append(("\(area.name) · \(area.range) 人", HikingCoordinates.display(point), "person.2.fill"))
             }
-            for place in model.places where !model.showTracks && names.insert(place.name).inserted {
+            for place in model.places where names.insert(place.name).inserted {
                 let point = CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon)
                 entries.append((place.name, HikingCoordinates.display(point), "mappin"))
             }
@@ -369,12 +386,16 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             if let renderer = model.layer.hike.renderer(overlay) { return renderer }
             if let polygon = overlay as? MKPolygon {
                 let renderer = MKPolygonRenderer(polygon: polygon)
-                renderer.strokeColor = .systemGreen
-                renderer.fillColor = UIColor.systemGreen.withAlphaComponent(0.12)
-                renderer.lineWidth = 2
+                renderer.strokeColor = UIColor.systemGreen.withAlphaComponent(0.8)
+                renderer.fillColor = UIColor.systemGreen.withAlphaComponent(0.05)
+                renderer.lineWidth = 1.25
+                renderer.lineDashPattern = [6, 4]
+                renderer.lineCap = .round
+                renderer.lineJoin = .round
                 return renderer
             }
-            guard let path = overlay as? MKPolyline, let ink = inks[ObjectIdentifier(path)] else {
+            guard let path = overlay as? MKPolyline, let ink = inks[ObjectIdentifier(path)]
+                ?? viewport.previewInks[ObjectIdentifier(path)] else {
                 return MKOverlayRenderer(overlay: overlay)
             }
             let renderer = MKPolylineRenderer(polyline: path)
@@ -386,6 +407,9 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let photo = annotation as? HomePhotoPin, let api = model.boundaryAPI {
+                return photo.view(api: api)
+            }
             if let pin = annotation as? LiveHikePin { return LiveHikeInspector.view(pin, on: mapView) }
             if let marker = annotation as? HomeMarker {
                 let key = "home.marker"
@@ -411,6 +435,11 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let annotation = view.annotation else { return }
+            if let photo = annotation as? HomePhotoPin {
+                mapView.deselectAnnotation(photo, animated: false)
+                photo.open()
+                return
+            }
             if let pin = annotation as? LiveHikePin {
                 mapView.deselectAnnotation(pin, animated: false)
                 model.layer.hike.selected = pin.markerID
@@ -450,6 +479,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             if let home = model.home { viewport.moved(mapView, input: home) }
             updateBoundaries(mapView)
+            boundaries.refreshStyle(mapView)
         }
 
         @objc func tap(_ recognizer: UITapGestureRecognizer) {

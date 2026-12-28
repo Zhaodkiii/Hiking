@@ -15,17 +15,18 @@ struct HikingLiveMapCanvas: View {
     let places: [ChatPlace]
     let now: Date
     @Binding var selectedID: String?
-    @Binding var routeMode: Bool
+    @Binding var showRoutes: Bool
     @Binding var showPeople: Bool
     @Binding var showDanmaku: Bool
     let onProfile: (ChatAuthor) -> Void
     var live = true
     var sharing: ChatPublicShare?
     var home: HomeMapBrowse? = nil
+    var comments: AnyView?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
-    private var showTracks: Bool { home?.live == false || routeMode }
+    private var showTracks: Bool { home?.live == false || showRoutes }
     @State private var showLayers = false
     @State private var locating = false
     @State private var location: CLLocation?
@@ -104,29 +105,15 @@ struct HikingLiveMapCanvas: View {
     private var controls: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 10) {
-                if let sharing, !routeMode || sharing.request != nil {
+                if let sharing {
                     HikingLiveSharing(sharing: sharing).frame(maxWidth: 212)
                 }
-                if routeMode, selectedID != nil {
-                    Button {
-                        selectedID = nil
-                    } label: {
-                        Label("全部线路", systemImage: "list.bullet")
-                            .font(.subheadline.bold()).padding(.horizontal, 14).frame(minHeight: 44)
-                    }
-                    .glassEffect(.regular.interactive())
-                    .accessibilityIdentifier("live.resetRoute")
-                    if let id = focus?.versionId, !details.contains(where: { $0.versionID == id }) {
-                        if failedVersion == id {
-                            Button("当前为简图，重试") { retry += 1 }
-                                .font(.caption.bold()).buttonStyle(.glass)
-                                .accessibilityIdentifier("live.retryTrack")
-                        } else {
-                            Label("正在加载完整轨迹", systemImage: "arrow.down.circle")
-                                .font(.caption).padding(8).glassEffect().allowsHitTesting(false)
-                        }
-                    }
+                if let id = focus?.versionId, failedVersion == id {
+                    Button("当前为简图，重试") { retry += 1 }
+                        .font(.caption.bold()).buttonStyle(.glass)
+                        .accessibilityIdentifier("live.retryTrack")
                 }
+                comments
             }
             Spacer(minLength: 4)
             VStack(spacing: 12) {
@@ -142,21 +129,18 @@ struct HikingLiveMapCanvas: View {
                     .disabled(locating).accessibilityLabel("定位到我").accessibilityIdentifier("live.locate")
                 }.glassEffect(.regular, in: .capsule)
                 if live || home?.live == true {
-                    control(routeMode ? "切换到现场" : "切换到线路",
-                            icon: routeMode ? "person.2" : "point.bottomleft.forward.to.point.topright.scurvepath",
-                            id: "switchMode") {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                        to: nil, from: nil, for: nil)
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { routeMode.toggle() }
+                    control(showRoutes ? "隐藏线路" : "显示线路",
+                            icon: showRoutes ? "eye.slash" : "point.bottomleft.forward.to.point.topright.scurvepath",
+                            id: "toggleRoutes") {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showRoutes.toggle() }
                     }
                     .foregroundStyle(.white)
                     .background(Color(red: 0.015, green: 0.34, blue: 0.17), in: Circle())
                     .overlay(Circle().strokeBorder(.white, lineWidth: 1))
                     .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
-                    .accessibilityValue(routeMode ? "线路模式" : "现场模式")
                 }
                 if location != nil {
-                    control(routeMode ? "回到线路" : "回到地点", icon: "scope", id: "recenter") {
+                    control(showRoutes ? "回到线路" : "回到地点", icon: "scope", id: "recenter") {
                         location = nil
                         recenter += 1
                     }.glassEffect(.regular.interactive(), in: .circle)
@@ -202,7 +186,7 @@ struct HikingLiveMapCanvas: View {
                             .accessibilityIdentifier("live.layer.\(item.rawValue)")
                         }
                     }
-                    if live && !routeMode {
+                    if live {
                         VStack(spacing: 10) {
                             Toggle("现场头像", systemImage: "person.2", isOn: $showPeople)
                             Divider()

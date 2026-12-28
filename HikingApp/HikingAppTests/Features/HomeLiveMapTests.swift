@@ -22,23 +22,36 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
         XCTAssertTrue(lifecycle.active)
     }
 
-    @MainActor func testPreviewWaitsForAnotherActivePersonAndHonorsManualMode() {
+    @MainActor func testInitialSharingOnlySetsRouteVisibilityOnce() {
         let now = Date()
-        func person(mine: Bool = false, expiresIn: TimeInterval = 30) -> LivePerson {
-            LivePerson(id: "p", author: .init(id: "p", name: "访客"), area: "附近",
-                       coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
-                       sampledAt: now, expiresAt: now.addingTimeInterval(expiresIn), isMine: mine)
-        }
-        let preview = HomePlaceMode.preview
-        XCTAssertTrue(preview.showsRoutes)
-        XCTAssertFalse(preview.shouldEnterLive(people: [], now: now))
-        XCTAssertFalse(preview.shouldEnterLive(people: [person(mine: true), person(expiresIn: 0)], now: now))
-        let later = now.addingTimeInterval(10)
-        XCTAssertTrue(preview.shouldEnterLive(people: [person()], now: later))
-        XCTAssertFalse(HomePlaceMode.live.showsRoutes)
-        XCTAssertFalse(HomePlaceMode.live.shouldEnterLive(people: [person()], now: later))
-        XCTAssertTrue(HomePlaceMode.routes.showsRoutes)
-        XCTAssertFalse(HomePlaceMode.routes.shouldEnterLive(people: [person()], now: later))
+        let person = LivePerson(id: "p", author: .init(id: "p", name: "访客"), area: "附近",
+                                coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                                sampledAt: now, expiresAt: now.addingTimeInterval(30))
+        var visibility = LiveRouteVisibility.waiting
+        XCTAssertFalse(visibility.visible)
+        visibility.receive([person], now: now)
+        XCTAssertFalse(visibility.visible)
+        visibility.receive([], now: now)
+        XCTAssertFalse(visibility.visible)
+        visibility.visible = true
+        visibility.receive([person], now: now)
+        XCTAssertTrue(visibility.visible)
+
+        visibility = .waiting
+        visibility.receive([], now: now)
+        visibility.receive([person], now: now)
+        XCTAssertTrue(visibility.visible)
+
+        visibility = .waiting
+        visibility.receive([person], now: person.expiresAt)
+        XCTAssertTrue(visibility.visible)
+        visibility = .preview
+        visibility.receive([person], now: now)
+        XCTAssertFalse(visibility.visible)
+        visibility = .waiting
+        visibility.visible = true
+        visibility.receive([person], now: now)
+        XCTAssertTrue(visibility.visible)
     }
 
     @MainActor func testOnePagePerSwipeAndShortMotionStaysPut() {
@@ -116,6 +129,117 @@ extension HomeLiveMapTests {
         return try JSONDecoder().decode(HikingPublishedRoute.self, from: Data(json.utf8))
     }
 
+    @MainActor func testBrowsePreviewsFollowBadgesAcrossZoomPanAndFocus() throws {
+        let a = try route("a")
+        let b = try route("b", coordinates: "[[[117.02,31],[117.03,31.01]]]")
+        let groups = HomeExploreGroup.make(routes: [a, b], places: [], layer: .routes, area: nil, distance: .all)
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let viewport = HomeMapViewport()
+        func input(_ focus: String? = nil) -> HomeMapBrowse {
+            HomeMapBrowse(groups: groups, focus: focus, live: false, satellite: false, location: nil,
+                          reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
+        }
+        let start = try XCTUnwrap(a.homeStart)
+        func frame(_ width: Double, offset: Double = 0.01) {
+            let center = CLLocationCoordinate2D(latitude: start.latitude, longitude: start.longitude + offset)
+            map.setRegion(.init(center: center, latitudinalMeters: width, longitudinalMeters: width), animated: false)
+            viewport.moved(map, input: input())
+        }
+        // These two routes can each receive the first color in isolation.
+        frame(1200, offset: 0)
+        XCTAssertEqual(map.overlays.count, 2)
+        frame(1200, offset: 0.02)
+        XCTAssertEqual(map.overlays.count, 2)
+        frame(5000)
+        XCTAssertEqual(map.annotations.compactMap { $0 as? HomeMarker }.count, 2)
+        XCTAssertEqual(viewport.previewInks.values.map { $0.1 }.sorted(), [3, 3, 5, 5])
+        let colors = map.annotations.compactMap { ($0 as? HomeMarker)?.routeColor }
+        XCTAssertEqual(Set(colors).count, 2)
+        let strokes = viewport.previewInks.values.filter { $0.1 == 3 }.map { $0.0 }
+        XCTAssertEqual(Set(strokes), Set(colors.map { $0.withAlphaComponent(0.9) }))
+        let paths = map.overlays.compactMap { $0 as? MKPolyline }
+        XCTAssertEqual(paths.count, 4)
+        viewport.update(map, input: input(), animated: false)
+        XCTAssertTrue(paths.allSatisfy { path in map.overlays.contains { $0 === path } })
+        frame(5000, offset: 0.2)
+        XCTAssertTrue(map.overlays.isEmpty)
+        frame(30000)
+        XCTAssertEqual(map.annotations.compactMap { $0 as? HomeMarker }.count, 1)
+        XCTAssertTrue(map.overlays.isEmpty)
+        frame(5000)
+        XCTAssertEqual(Set(map.annotations.compactMap { ($0 as? HomeMarker)?.routeColor }), Set(colors))
+        XCTAssertEqual(map.overlays.count, 4)
+        viewport.update(map, input: input("a"), animated: false)
+        XCTAssertTrue(map.overlays.isEmpty)
+        viewport.update(map, input: input(), animated: false)
+        XCTAssertEqual(map.overlays.count, 4)
+    }
+
+    @MainActor func testMixedBrowseDrawsOnlyIndependentRouteWithoutEndpointPins() throws {
+        let a = try route("a"), b = try route("b")
+        let c = try route("c", coordinates: "[[[117.02,31],[117.03,31.01]]]")
+        let groups = HomeExploreGroup.make(routes: [a, b, c], places: [], layer: .routes, area: nil, distance: .all)
+        let home = HomeMapBrowse(groups: groups, focus: nil, live: false, satellite: false, location: nil,
+                                 reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
+        let model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
+                                         routes: [], areas: [], places: [], now: Date(), selectedID: .constant(nil),
+                                         showTracks: false, mode: .terrain, location: nil, recenter: 0,
+                                         reduceMotion: true, home: home)
+        let coordinator = model.makeCoordinator()
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let start = try XCTUnwrap(c.homeStart)
+        map.setRegion(.init(center: start, latitudinalMeters: 6000, longitudinalMeters: 6000), animated: false)
+        coordinator.update(map, model: model)
+        let markers = map.annotations.compactMap { $0 as? HomeMarker }
+        XCTAssertEqual(markers.map { $0.cluster.groups.count }.sorted(), [1, 2])
+        XCTAssertFalse(map.annotations.contains { $0.title == "起点" || $0.title == "终点" })
+        let lines = map.overlays.compactMap { $0 as? MKPolyline }
+        XCTAssertEqual(lines.count, 2)
+        let widths = try lines.map { line in
+            XCTAssertLessThan(line.points()[0].distance(to: MKMapPoint(start)), 1)
+            return try XCTUnwrap(coordinator.mapView(map, rendererFor: line) as? MKPolylineRenderer).lineWidth
+        }
+        XCTAssertEqual(widths.sorted(), [3, 5])
+    }
+
+    @MainActor func testPhotoPinMatchesWaypointAndClearsOnUnlocatedPhoto() throws {
+        var track = try route("photo")
+        typealias Point = HikingOfflineWaypoints.Waypoint
+        let first = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        let second = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        let cover = Point.Photo(fileId: UUID(), thumbnailFileId: UUID())
+        track.photos = [cover, first]
+        track.waypoints = [
+            Point(id: UUID(), name: "山脚", lon: 117, lat: 31, category: "photo", description: nil, photos: [first]),
+            Point(id: UUID(), name: "山顶", lon: 117.01, lat: 31.01, category: "photo", description: nil, photos: [second])
+        ]
+        XCTAssertEqual(track.homePhotos.map(\.id), [cover.id, first.id, second.id])
+        var opened: UUID?
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        var model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
+                                         routes: [track], areas: [], places: [], now: Date(), selectedID: .constant(track.versionId),
+                                         showTracks: true, mode: .terrain, location: nil, recenter: 0, reduceMotion: true,
+                                         home: HomeMapBrowse(groups: [], focus: track.id, live: false, satellite: false,
+                                                             location: nil, reset: 0, select: { _ in }, choose: { _ in },
+                                                             updateArea: { _ in }, closePreview: {}))
+        let coordinator = model.makeCoordinator()
+        for photo in [first, second, cover] {
+            model.home?.photoPin = HomePhotoPin(route: track, photo: photo) { opened = photo.id }
+            coordinator.update(map, model: model)
+            let pins = map.annotations.compactMap { $0 as? HomePhotoPin }
+            if photo.id == cover.id {
+                XCTAssertTrue(pins.isEmpty)
+                continue
+            }
+            XCTAssertEqual(pins.map { $0.photo.id }, [photo.id])
+            let point = try XCTUnwrap(track.waypoints?[photo.id == first.id ? 0 : 1].location)
+            let pin = try XCTUnwrap(pins.first)
+            XCTAssertLessThan(MKMapPoint(pin.coordinate).distance(to: MKMapPoint(HikingCoordinates.display(point))), 1)
+            coordinator.mapView(map, didSelect: MKAnnotationView(annotation: pin, reuseIdentifier: nil))
+            XCTAssertEqual(opened, photo.id)
+        }
+    }
+
     @MainActor func testOnlyFocusedRouteLoadsDetailAndRejectsWrongVersion() async throws {
         let a = try route("a"), b = try route("b")
         XCTAssertNil(LiveRouteDetail.focus(in: [a, b], selectedID: nil, standalone: false))
@@ -149,7 +273,7 @@ extension HomeLiveMapTests {
             coordinator.update(map, model: model(tracks))
             XCTAssertEqual(map.overlays.contains { $0 is MKPolyline }, tracks)
             XCTAssertEqual(map.annotations.contains { $0.title == "起点" }, tracks)
-            XCTAssertEqual(map.annotations.contains { $0 is LivePersonPin }, !tracks)
+            XCTAssertTrue(map.annotations.contains { $0 is LivePersonPin })
             XCTAssertEqual(map.visibleMapRect.width, camera.width, accuracy: 1)
             XCTAssertEqual(map.visibleMapRect.midY, camera.midY, accuracy: 1)
         }

@@ -1,8 +1,30 @@
-import CoreLocation
+import MapKit
 import XCTest
 @testable import HikingApp
 
 nonisolated final class HikingBoundaryDisplayTests: XCTestCase {
+    @MainActor func testLiveBoundaryStyleAcrossBaseMapsAndZoomLevels() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let center = CLLocationCoordinate2D(latitude: 31, longitude: 117)
+        let points = [center, .init(latitude: 31.01, longitude: 117), .init(latitude: 31, longitude: 117.01)]
+        let polygon = MKPolygon(coordinates: points, count: points.count)
+        for mode in HikingLiveMapMode.allCases {
+            let model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
+                routes: [], areas: [], places: [], now: Date(), selectedID: .constant(nil),
+                showTracks: false, mode: mode, location: nil, recenter: 0, reduceMotion: true)
+            let coordinator = model.makeCoordinator()
+            coordinator.update(map, model: model)
+            for meters in [1500.0, 40000.0] {
+                map.setRegion(.init(center: center, latitudinalMeters: meters, longitudinalMeters: meters), animated: false)
+                coordinator.mapView(map, regionDidChangeAnimated: false)
+                let renderer = try XCTUnwrap(coordinator.mapView(map, rendererFor: polygon) as? MKPolygonRenderer)
+                XCTAssertEqual(renderer.lineWidth, 1.25)
+                XCTAssertEqual(renderer.lineDashPattern, [6, 4])
+                XCTAssertEqual(try XCTUnwrap(renderer.fillColor).cgColor.alpha, 0.05, accuracy: 0.001)
+            }
+        }
+    }
+
     func testOverviewSimplifiesOnlyDrawingAndPreservesClosedHoles() async throws {
         let ring: [[Double]] = (0..<100).map { index in
             let angle = Double(index) * .pi / 50

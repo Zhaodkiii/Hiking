@@ -126,6 +126,11 @@ extension HikingPublishedRoute {
             || HikingRouteAccess.isBlocked(versionID: version, server: api.baseURL)
     }
 
+    func warmHomeThumbnail(_ api: DestinationAPI, fileID: UUID, width: CGFloat, height: CGFloat) async {
+        let pixels = HikingRoutePublicThumbnail.pixelLimit(width: width, height: height)
+        await HikingImagePipeline.shared.warmCachedThumbnail(resource(api, id: fileID), pixels: pixels)
+    }
+
     fileprivate func resource(_ api: DestinationAPI, id fileID: UUID, large: Bool = false,
                   prefetch: Bool = false, deferMiss: Bool = false) -> HikingImagePipeline.Resource {
         let key = publicImageKey(server: api.baseURL, file: fileID, large: large)
@@ -180,6 +185,10 @@ struct HikingRoutePublicThumbnail: View {
     let fileID: UUID
     var width: CGFloat = 116
     var height: CGFloat = 88
+    static func pixelLimit(width: CGFloat, height: CGFloat) -> Int {
+        max(width, height) > 180 ? 1280 : 640
+    }
+
     var showsLoadingStatus = true
     var localURL: URL?
 
@@ -188,7 +197,7 @@ struct HikingRoutePublicThumbnail: View {
 
     var body: some View {
         ZStack {
-            if let image, loadedThumbnail == identity, !route.blockedForImageRead(api) {
+            if !route.blockedForImageRead(api), let image = visibleThumbnail {
                 Image(uiImage: image).resizable().scaledToFill()
                     .accessibilityLabel("线路照片缩略图")
             }
@@ -213,6 +222,13 @@ struct HikingRoutePublicThumbnail: View {
         }
     }
 
+    private var visibleThumbnail: UIImage? {
+        if loadedThumbnail == identity, let image { return image }
+        guard !showsLoadingStatus, localURL == nil else { return nil }
+        return HikingImagePipeline.shared.memoryImage(route.resource(api, id: fileID),
+            pixels: Self.pixelLimit(width: width, height: height))
+    }
+
     private var identity: TaskIdentity {
         TaskIdentity(server: api.baseURL, version: route.versionId, file: fileID)
     }
@@ -230,7 +246,7 @@ struct HikingRoutePublicThumbnail: View {
         if loadedThumbnail == identity, image != nil { return }
         failed = false
         do {
-            let pixels = max(width, height) > 180 ? 1280 : 640
+            let pixels = Self.pixelLimit(width: width, height: height)
             let thumbnail: UIImage
             if let localURL, let local = await HikingImageDecoder.shared.image(at: localURL, pixels: pixels) {
                 thumbnail = local
@@ -262,12 +278,13 @@ struct RoutePhotoPreview: ViewModifier {
     var package: HikingDownloadedRoute?
     let photoTransition: Namespace.ID
     @Binding var selection: Photo?
+    var onPage: ((Int) -> Void)? = nil
 
     func body(content: Content) -> some View {
         content
             .imagePreviewPresentation(item: $selection, sourceID: \.id, in: photoTransition) { selected in
                 let start = photos.firstIndex { $0.id == selected.id } ?? 0
-                UnifiedFilePreview(count: photos.count, startIndex: start, thumbnail: { index in
+                UnifiedFilePreview(count: photos.count, startIndex: start, onSelection: onPage, thumbnail: { index in
                     guard !route.blockedForImageRead(api) else { return nil }
                     let id = photos[index].thumbnailFileId
                     if let url = package?.file(id), let local = await HikingWaypointThumbnail.mapImage(at: url) {

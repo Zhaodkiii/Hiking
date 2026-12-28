@@ -39,6 +39,31 @@ nonisolated final class HikingImagePipelineTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    @MainActor func testCarouselWarmupOnlyDecodesLocalThumbnails() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = HikingImagePipeline(disk: HikingCache(root: root, enabled: true))
+        let key = HikingCacheKey(.image, scope: "public", parts: ["carousel", "thumb"])
+        let data = png
+        var calls = 0
+        var resource = HikingImagePipeline.Resource(key: key, limit: 100_000, lifetime: 3600, persist: true) { _ in
+            calls += 1
+            let http = HTTPURLResponse(url: URL(string: "https://example.com/thumb.png")!, statusCode: 200,
+                                       httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
+            return (.init(bytes: data, http: http), nil)
+        }
+        resource.immutable = true
+        await service.warmCachedThumbnail(resource, pixels: 640)
+        XCTAssertEqual(calls, 0)
+        XCTAssertNil(service.memoryImage(resource, pixels: 640))
+        _ = try await service.bytes(resource)
+        await service.warmCachedThumbnail(resource, pixels: 640)
+        XCTAssertNotNil(service.memoryImage(resource, pixels: 640))
+        XCTAssertEqual(calls, 1)
+        service.clear()
+        XCTAssertNil(service.memoryImage(resource, pixels: 640))
+    }
+
     @MainActor func testResponseLimitsAndPrivateContentNeverReused() {
         let url = URL(string: "https://example.org/image")!
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Age":"240"])!

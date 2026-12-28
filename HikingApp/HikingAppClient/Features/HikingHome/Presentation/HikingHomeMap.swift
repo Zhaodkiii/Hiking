@@ -6,20 +6,10 @@ struct HikingHomeMapLocation {
     let coordinate: CLLocationCoordinate2D
 }
 
-/// Only the initial route preview may yield to an incoming live location.
-enum HomePlaceMode {
-    case preview, routes, live
-
-    var showsRoutes: Bool { self != .live }
-
-    func shouldEnterLive(people: [LivePerson], now: Date) -> Bool {
-        self == .preview && people.contains { !$0.isMine && $0.expiresAt > now }
-    }
-}
-
 struct HikingHomeMap: View {
     var search: HomeSearchSession? = nil
     let preview: HomeBrowsePreview?
+    var photoPin: HomePhotoPin? = nil
     let groups: [HomeExploreGroup]
     let launch: HomeMapLaunch
     let region: String
@@ -45,8 +35,7 @@ struct HikingHomeMap: View {
     @State private var locationFailed = false
     @State private var target: HikingHomeMapLocation?
     @State private var selectedID: String?
-    @State private var placeMode = HomePlaceMode.preview
-    private var routeMode: Bool { placeMode.showsRoutes }
+    @State private var routesVisibility = LiveRouteVisibility.shown
     @State private var showPeople = true
     @State private var loaded: [HikingPublishedRoute]?
     @State private var failed = false
@@ -74,15 +63,9 @@ struct HikingHomeMap: View {
         if let search { return .constant(search.selected?.routes.first?.versionId) }
         if let mapPreview { return .constant(mapPreview.route?.versionId) }
         return Binding(get: { selectedID }, set: { id in
-            if place != nil && routeMode { placeMode = .routes }
+            if id != selectedID { routesVisibility = .shown }
             selectedID = id
         })
-    }
-
-    private var shouldEnterLive: Bool {
-        guard placeMode == .preview, let place, showPeople, !runtime.offline,
-              live.room?.destinationId?.caseInsensitiveCompare(place.id) == .orderedSame else { return false }
-        return placeMode.shouldEnterLive(people: live.people, now: live.locationTime)
     }
 
     private var browse: HomeMapBrowse {
@@ -90,7 +73,7 @@ struct HikingHomeMap: View {
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
-                      interrupt: { launch.interrupt() }, search: search, preview: mapPreview,
+                      interrupt: { launch.interrupt() }, search: search, preview: mapPreview, photoPin: mapPreview?.route?.versionId == photoPin?.route.versionId ? photoPin : nil,
                       focusRoute: { selection = $0 })
     }
 
@@ -179,27 +162,26 @@ struct HikingHomeMap: View {
             }
             .modifier(HomeLiveHost(live: live, place: place, routes: items, selectRoute: selectRoute,
                                    directTarget: $directTarget, connection: $connection,
-                                   reconnect: reconnect, showPeople: showPeople,
+                                   reconnect: reconnect, showPeople: showPeople, routesVisibility: $routesVisibility,
                                    viewingDetail: { placeDetail || routeDetail != nil }, exit: exit))
+            .task(id: place?.id) {
+                guard place != nil, routesVisibility == .waiting else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled, routesVisibility == .waiting { routesVisibility = .preview }
+            }
             .onChange(of: place?.id) { old, new in
                 guard let old, old != new else { return }
                 avatars.dismiss()
                 if live.lastPlace?.destinationId.caseInsensitiveCompare(old) == .orderedSame { live.leave() }
             }
             .onChange(of: runtime.destinationAPI.accountID) { avatars.dismiss() }
-            .onChange(of: shouldEnterLive) { _, ready in
-                guard ready, placeMode == .preview else { return }
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
-                    placeMode = .live
-                }
-            }
             .navigationDestination(isPresented: $placeDetail) {
                 if let place {
                     HikingDestinationDetailView(api: runtime.destinationAPI, initial: place, selectRoute: selectRoute)
                         .environment(\.homeLiveReturn, HomeLiveReturn(placeID: place.id) { route in
                             if let route, items.contains(where: { $0.versionId == route.versionId }) {
                                 selectedID = route.versionId
-                                placeMode = .routes
+                                routesVisibility = .shown
                             }
                             placeDetail = false
                         })
@@ -216,14 +198,21 @@ struct HikingHomeMap: View {
             .sheet(isPresented: $sharingSheet) { sharingOptions }
     }
 
+    private var mapComments: AnyView? {
+        guard let room = live.room else { return nil }
+        return AnyView(LiveMapComments(enabled: live.commentsEnabled,
+                                       open: openChat, inset: 0, session: live.session,
+                                       inspect: { live.member = $0 }).id(room.id))
+    }
+
     private var canvas: some View {
         HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
                             destination: place ?? mapPreview?.group.place, routes: items, areas: [], places: live.room?.places ?? [],
                             now: live.locationTime, selectedID: mapRouteID,
-                            routeMode: Binding(get: { routeMode }, set: { placeMode = $0 ? .routes : .live }),
+                            showRoutes: $routesVisibility.visible,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onProfile: { live.member = $0 },
-                            live: live.room != nil, home: browse)
+                            live: live.room != nil, home: browse, comments: mapComments)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
                 live.sharing.stop()
@@ -242,7 +231,7 @@ struct HikingHomeMap: View {
         loaded = nil
         failed = false
         connection = nil
-        placeMode = .preview
+        routesVisibility = runtime.offline || runtime.destinationAPI.accountID == nil ? .shown : .waiting
         showPeople = true
         selectedID = group.routes.count == 1 && group.place?.publishedRouteCount == 1 ? group.routes.first?.versionId : nil
         liveGroup = group
@@ -300,7 +289,7 @@ struct HikingHomeMap: View {
                 VStack(spacing: 0) {
                     Text(place.name).font(.headline)
                     if live.sharing.request != nil { Text("正在共享位置").font(.caption) }
-                    else if !routeMode && live.room != nil && showPeople && !runtime.offline {
+                    else if live.room != nil && showPeople && !runtime.offline {
                         Text(live.people.isEmpty ? "暂无位置共享" : "\(live.people.count) 人共享位置").font(.caption)
                     } else { Text("地点详情").font(.caption) }
                 }.lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
@@ -311,10 +300,10 @@ struct HikingHomeMap: View {
                 Button("地点详情", systemImage: "mountain.2") { placeDetail = true }
                 if live.sharing.request != nil {
                     Button("停止共享位置", systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
-                } else if !routeMode && live.room?.capabilities.contains("avatar") == true {
+                } else if live.room?.capabilities.contains("avatar") == true {
                     Button("共享我的位置", systemImage: "location") { shareMinutes = 0; sharingSheet = true }
                 }
-                if !routeMode && live.room != nil {
+                if live.room != nil {
                     Toggle("显示现场头像", isOn: $showPeople)
                     Toggle("显示弹幕", isOn: $live.commentsEnabled)
                 }
@@ -326,13 +315,7 @@ struct HikingHomeMap: View {
 
     private func bottom(_ place: HikingDestination) -> some View {
         VStack(spacing: 8) {
-            if !routeMode, let room = live.room {
-                LiveMapComments(enabled: live.commentsEnabled, composing: live.composing,
-                                open: openChat, session: live.session, inspect: { live.member = $0 })
-                    .id(room.id)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if routeMode {
+            if routesVisibility.visible && !live.composing {
                 if failed {
                     Button("线路未全部加载，轻点重试") { retry += 1 }.buttonStyle(.glass)
                 }
@@ -340,11 +323,11 @@ struct HikingHomeMap: View {
                     ProgressView().padding().glassEffect()
                 } else {
                     HikingLiveRouteCards(routes: items, selectedID: mapRouteID,
-                        onOpen: { placeMode = .routes; routeDetail = $0 }, destination: place)
+                        onOpen: { routeDetail = $0 }, destination: place)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            VStack(spacing: 8) { chatBar }.liveComposerVisibility(hidden: routeMode)
+            chatBar
         }
         .padding(.bottom, live.composing ? 0 : 8)
         .environment(\.chatImageSession, live.session)

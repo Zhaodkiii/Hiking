@@ -116,7 +116,7 @@ struct RecordingMapComments: View {
 //                    .accessibilityIdentifier(expanded ? "recording.collapseComments" : "recording.expandComments")
 //                }
                 if expanded {
-                    LiveMapComments(enabled: true, composing: live.composing, open: live.openMapChat,
+                    LiveMapComments(enabled: true, open: live.openMapChat,
                                     inset: 0, session: live.session, suspended: suspended, recording: recording,
                                     heightLimit: max(0, availableHeight - (live.inputOpen ? 0 : 44)),
                                     inspect: { live.member = $0 })

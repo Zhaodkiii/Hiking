@@ -20,6 +20,7 @@ struct HomeMapBrowse {
     var interrupt: () -> Void = {}
     var search: HomeSearchSession? = nil
     var preview: HomeBrowsePreview? = nil
+    var photoPin: HomePhotoPin? = nil
     var focusRoute: (String) -> Void = { _ in }
 
     func handlePreviewTap(versionID: String?) {
@@ -41,7 +42,11 @@ struct HomeMapBrowse {
 final class HomeMarker: NSObject, MKAnnotation {
     let cluster: HomeMapCluster
     var coordinate: CLLocationCoordinate2D { cluster.coordinate }
-    init(_ cluster: HomeMapCluster) { self.cluster = cluster }
+    let routeColor: UIColor?
+    init(_ cluster: HomeMapCluster, routeColor: UIColor? = nil) {
+        self.cluster = cluster
+        self.routeColor = routeColor
+    }
 }
 
 final class HomeMarkerView: MKAnnotationView {
@@ -77,6 +82,10 @@ final class HomeMarkerView: MKAnnotationView {
             config.image = UIImage(systemName: many ? "square.stack.3d.up.fill" : "mountain.2.circle.fill")?
                 .withTintColor(.systemGreen, renderingMode: .alwaysOriginal)
             config.imagePadding = 5
+        } else if let color = marker.routeColor {
+            config.image = UIImage(systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 8))?
+                .withTintColor(color, renderingMode: .alwaysOriginal)
+            config.imagePadding = 4
         }
         badge.configuration = config
         let size = badge.sizeThatFits(CGSize(width: 200, height: 44))
@@ -88,10 +97,15 @@ final class HomeMarkerView: MKAnnotationView {
     }
 }
 
-/// Owns only exploration annotations. The map, its gesture recognizers and the
+/// Owns exploration annotations and their route previews. The map, its gesture recognizers and the
 /// pre-focus camera survive every change of the live controls.
 @MainActor final class HomeMapViewport {
     private var markers: [HomeMarker] = []
+    private let palette: [UIColor] = [.systemOrange, .systemBlue, .systemPurple, .systemPink, .systemTeal, .systemBrown]
+    private var colorIndices: [String: Int] = [:]
+    func color(for version: String) -> UIColor? { colorIndices[version].map { palette[$0] } }
+    private var previewPaths: [String: [MKPolyline]] = [:]
+    private(set) var previewInks: [ObjectIdentifier: (UIColor, CGFloat)] = [:]
     private var signature: [String] = []
     private var overview: MKMapRect?
     private var reset = 0
@@ -186,12 +200,12 @@ final class HomeMarkerView: MKAnnotationView {
                 }
             }
         }
-        render(map, groups: input.groups)
+        render(map, input: input)
     }
 
     func moved(_ map: MKMapView, input: HomeMapBrowse) {
         guard input.focus == nil else { return }
-        render(map, groups: input.markerGroups)
+        render(map, input: input)
         if let search = input.search {
             if searchPan {
                 searchPan = false
@@ -255,7 +269,7 @@ final class HomeMarkerView: MKAnnotationView {
             }
         }
         showingSelection = search.selected != nil
-        render(map, groups: input.markerGroups)
+        render(map, input: input)
         guard search.stop != .list, !search.keyboardVisible, !searchPan,
               searchFrame != search.frameID,
               search.ready || search.selected != nil,
@@ -312,21 +326,95 @@ final class HomeMarkerView: MKAnnotationView {
     }
 
     private func removeMarkers(_ map: MKMapView) {
+        updatePreviews([], on: map)
+        removeAnnotations(map)
+    }
+
+    private func removeAnnotations(_ map: MKMapView) {
         map.removeAnnotations(markers)
         markers = []
         signature = []
     }
 
-    private func render(_ map: MKMapView, groups: [HomeExploreGroup]) {
+    // Keep assignments while zooming or opening a card. When the palette is
+    // exhausted reuse the color whose nearest badge is farthest away.
+    private func assignColors(_ badges: [(String, MKMapPoint)]) {
+        guard badges.contains(where: { previewPaths[$0.0] == nil }) else { return }
+        var assigned: [(MKMapPoint, Int)] = []
+        for (id, point) in badges where previewPaths[id] != nil {
+            if let index = colorIndices[id] { assigned.append((point, index)) }
+        }
+        for (id, point) in badges where previewPaths[id] == nil {
+            var nearest = Array(repeating: Double.infinity, count: palette.count)
+            for (other, index) in assigned {
+                nearest[index] = min(nearest[index], point.distance(to: other))
+            }
+            let index: Int
+            if let previous = colorIndices[id], nearest[previous].isInfinite {
+                index = previous
+            } else {
+                index = palette.indices.max { nearest[$0] < nearest[$1] } ?? 0
+            }
+            colorIndices[id] = index
+            assigned.append((point, index))
+        }
+    }
+
+    private func updatePreviews(_ routes: [HikingPublishedRoute], on map: MKMapView) {
+        let visible = Set(routes.map(\.versionId))
+        for id in previewPaths.keys where !visible.contains(id) {
+            let paths = previewPaths.removeValue(forKey: id) ?? []
+            map.removeOverlays(paths)
+            for path in paths { previewInks.removeValue(forKey: ObjectIdentifier(path)) }
+        }
+
+        var additions: [MKPolyline] = []
+        for route in routes where previewPaths[route.versionId] == nil {
+            guard let color = color(for: route.versionId) else { continue }
+            var paths: [MKPolyline] = []
+            for line in route.mapOverviewLines where line.count >= 2 {
+                let casing = MKPolyline(coordinates: line, count: line.count)
+                let path = MKPolyline(coordinates: line, count: line.count)
+                previewInks[ObjectIdentifier(casing)] = (.white.withAlphaComponent(0.96), 5)
+                previewInks[ObjectIdentifier(path)] = (color.withAlphaComponent(0.9), 3)
+                paths += [casing, path]
+            }
+            if paths.isEmpty { continue }
+            previewPaths[route.versionId] = paths
+            additions += paths
+        }
+        if !additions.isEmpty { map.addOverlays(additions, level: .aboveRoads) }
+    }
+
+    private func render(_ map: MKMapView, input: HomeMapBrowse) {
         guard map.bounds.width > 0 else { return }
-        let clusters = HomeMapCluster.make(groups, scale: map.visibleMapRect.width / map.bounds.width)
+        let clusters = HomeMapCluster.make(input.markerGroups, scale: map.visibleMapRect.width / map.bounds.width)
+        // Search and focused routes have their own overlays. Panning can change
+        // which badges are visible even when the cluster signature is unchanged.
+        let rect = map.visibleMapRect
+        var badges: [(String, MKMapPoint)] = []
+        let routes = clusters.compactMap { cluster -> HikingPublishedRoute? in
+            guard input.search == nil, cluster.groups.count == 1,
+                  let group = cluster.groups.first, group.place == nil, group.routes.count == 1,
+                  rect.contains(MKMapPoint(cluster.coordinate)) else { return nil }
+            let route = group.routes[0]
+            badges.append((route.versionId, MKMapPoint(cluster.coordinate)))
+            return route
+        }
+        assignColors(badges)
+        updatePreviews(routes, on: map)
+        func badgeIndex(_ cluster: HomeMapCluster) -> Int? {
+            guard input.search == nil, cluster.groups.count == 1, let group = cluster.groups.first,
+                  group.place == nil, let route = group.routes.first else { return nil }
+            return colorIndices[route.versionId]
+        }
         let keys = clusters.map { cluster in
-            "\(cluster.coordinate.latitude),\(cluster.coordinate.longitude):" + cluster.groups.map { $0.id + $0.label }.joined(separator: "|")
+            "\(badgeIndex(cluster) ?? -1):\(cluster.coordinate.latitude),\(cluster.coordinate.longitude):" + cluster.groups.map { $0.id + $0.label }.joined(separator: "|")
         }
         guard keys != signature else { return }
-        removeMarkers(map)
+        removeAnnotations(map)
         signature = keys
-        markers = clusters.map(HomeMarker.init)
+        markers = clusters.map { HomeMarker($0, routeColor: badgeIndex($0).map { palette[$0] }) }
         map.addAnnotations(markers)
     }
 }

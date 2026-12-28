@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Only the first position snapshot can choose the default for this visit.
+enum LiveRouteVisibility {
+    case waiting, preview, shown, hidden
+
+    var visible: Bool {
+        get { self == .shown || self == .preview }
+        set { self = newValue ? .shown : .hidden }
+    }
+
+    mutating func receive(_ people: [LivePerson], now: Date) {
+        guard self == .waiting || self == .preview else { return }
+        visible = !people.contains { !$0.isMine && $0.expiresAt > now }
+    }
+}
+
 struct HikingGuestLiveMap: View {
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
@@ -11,7 +26,7 @@ struct HikingGuestLiveMap: View {
 
     var body: some View {
         HikingLiveDestination(layer: layer, destination: destination, routes: routes, selectRoute: selectRoute,
-                              showPeople: $people, showDanmaku: $comments, detail: $detail)
+                              showPeople: $people, showDanmaku: $comments, showRoutes: .constant(true), detail: $detail)
             .navigationTitle(destination?.name ?? routes.first?.title ?? "现场地图")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -38,22 +53,21 @@ struct HikingLiveDestination: View {
     @Environment(ChatRuntime.self) private var runtime
     @State private var selectedID: String?
     @State private var didSelectInitialRoute = false
-    @State private var selectedRouteMode: Bool?
-    private var routeMode: Bool { selectedRouteMode ?? (chatBar == nil || initialRouteID != nil) }
+    @Binding var showRoutes: Bool
     @Binding var detail: HikingPublishedRoute?
     @State private var loaded: [HikingPublishedRoute]?
     @State private var failed = false
     @State private var retry = 0
-    @Environment(\.verticalSizeClass) private var vertical
     private var items: [HikingPublishedRoute] { loaded ?? routes }
 
     var body: some View {
         HikingLiveMapCanvas(layer: layer, people: people, destination: destination, routes: items,
                             areas: areas, places: places, now: now, selectedID: $selectedID,
-                            routeMode: Binding(get: { routeMode }, set: { selectedRouteMode = $0 }),
+                            showRoutes: $showRoutes,
                             showPeople: $showPeople, showDanmaku: $showDanmaku,
                             onProfile: onProfile, live: chatBar != nil,
-                            sharing: composing ? nil : sharing)
+                            sharing: composing ? nil : sharing,
+                            comments: comments)
             .simultaneousGesture(TapGesture().onEnded {
                 if composing {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
@@ -62,8 +76,7 @@ struct HikingLiveDestination: View {
             })
             .overlay(alignment: .bottom) {
                 VStack(spacing: 10) {
-                    if !routeMode && (vertical != .compact || !composing) { comments }
-                    if routeMode {
+                    if showRoutes && !composing {
                         if failed {
                             Button("线路未全部加载，轻点重试") { retry += 1 }
                                 .font(.footnote.bold()).buttonStyle(.glass)
@@ -76,7 +89,7 @@ struct HikingLiveDestination: View {
                             ProgressView().padding().glassEffect()
                         }
                     }
-                    chatBar?.liveComposerVisibility(hidden: routeMode)
+                    chatBar
                 }.padding(.bottom, composing ? 0 : 8)
                 .liveComposerVisibility(hidden: !layer.selection.isEmpty)
             }
@@ -132,7 +145,7 @@ struct HikingLiveDestination: View {
 }
 
 extension View {
-    // Keep the same composer alive so unsent text and photo attachments survive a mode switch.
+    // Keep the same composer alive so unsent text and photo attachments survive opening the people panel.
     func liveComposerVisibility(hidden: Bool) -> some View {
         frame(height: hidden ? 0 : nil)
             .opacity(hidden ? 0 : 1)

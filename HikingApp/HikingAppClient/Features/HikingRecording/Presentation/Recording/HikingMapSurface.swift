@@ -29,6 +29,7 @@ extension MKUserTrackingMode {
     private var wasPreview = false
     private var awaitingFix = false
     private var followAnimated = true
+    private var enteringHeading = false
 
     static func allowed(_ status: CLAuthorizationStatus) -> Bool {
         status == .authorizedAlways || status == .authorizedWhenInUse
@@ -59,6 +60,7 @@ extension MKUserTrackingMode {
         wasPaused = paused
         wasPreview = preview
         guard view !== map || allowed != authorized || resumed else { return }
+        enteringHeading = false
         let initial: MKUserTrackingMode = authorized && !resumed
             ? (map?.userTrackingMode ?? mode) : .follow
         map = view
@@ -85,7 +87,48 @@ extension MKUserTrackingMode {
         select(.follow, animated: followAnimated)
     }
 
+    func selectFromControl(_ request: MKUserTrackingMode, heading: CLLocationDirection?, animated: Bool) {
+        guard request == .followWithHeading, authorized, let map,
+              map.userTrackingMode != request, !enteringHeading,
+              let fix = map.userLocation.location, fix.horizontalAccuracy >= 0,
+              map.bounds.width > 0, map.bounds.height > 0,
+              let camera = map.camera.copy() as? MKMapCamera else {
+            select(request, animated: animated)
+            return
+        }
+
+        // Measure across the screen, independent of the map's rotation.
+        let bounds = map.bounds
+        let left = map.convert(CGPoint(x: bounds.minX, y: bounds.midY), toCoordinateFrom: map)
+        let right = map.convert(CGPoint(x: bounds.maxX, y: bounds.midY), toCoordinateFrom: map)
+        let width = MKMapPoint(left).distance(to: MKMapPoint(right))
+        guard width.isFinite, width > 0, !(150...250).contains(width),
+              camera.centerCoordinateDistance > 0 else {
+            select(request, animated: animated)
+            return
+        }
+
+        awaitingFix = false
+        camera.centerCoordinate = map.userLocation.coordinate
+        camera.centerCoordinateDistance *= 200 / width
+        if let heading, (0..<360).contains(heading) { camera.heading = heading }
+        // Let the camera settle before handing rotation back to MapKit.
+        enteringHeading = animated
+        map.setCamera(camera, animated: animated)
+        if !animated { select(request, animated: false) }
+    }
+
+    func finishHeadingTransition(on view: MKMapView) {
+        guard enteringHeading, map === view else { return }
+        select(.followWithHeading, animated: true)
+    }
+
+    func cancelHeadingTransition() {
+        enteringHeading = false
+    }
+
     func select(_ request: MKUserTrackingMode, animated: Bool) {
+        enteringHeading = false
         awaitingFix = false
         guard let map, authorized || request == .none, map.userTrackingMode != request else { return }
         map.setUserTrackingMode(request, animated: animated)
@@ -520,7 +563,7 @@ struct HikingMapSurface: View {
 
     private func selectTracking(_ mode: MKUserTrackingMode) {
         guard authorized && !previewingRecovery else { onRequestLocation(); return }
-        tracking.select(mode, animated: !reduceMotion)
+        tracking.selectFromControl(mode, heading: heading, animated: !reduceMotion)
     }
 
     private func tool(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
@@ -825,6 +868,7 @@ private struct TrailMapView: UIViewRepresentable {
             }
             resumeFollow?.cancel()
             cancelFit()
+            tracking?.cancelHeadingTransition()
             map.setUserTrackingMode(.none, animated: false)
             let pin = HikingWaypointHighlight()
             pin.coordinate = display(point.coordinate)
@@ -927,6 +971,7 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            tracking?.finishHeadingTransition(on: mapView)
             reportDiscoveryCenter(mapView)
             updateWaypointLayout(on: mapView)
         }
@@ -1007,6 +1052,7 @@ private struct TrailMapView: UIViewRepresentable {
             guard let target, memberFocusID != target.id else { return }
             memberFocusID = target.id
             cancelFit()
+            tracking?.cancelHeadingTransition()
             map.setUserTrackingMode(.none, animated: false)
             map.setRegion(.init(center: display(target.coordinate), latitudinalMeters: 450, longitudinalMeters: 450), animated: animated)
         }
@@ -1017,6 +1063,7 @@ private struct TrailMapView: UIViewRepresentable {
             if let searchPin { map.removeAnnotation(searchPin); self.searchPin = nil }
             guard let target else { return }
             cancelFit()
+            tracking?.cancelHeadingTransition()
             map.setUserTrackingMode(.none, animated: false)
             let pin = MKPointAnnotation()
             pin.title = target.name
@@ -1214,6 +1261,7 @@ private struct TrailMapView: UIViewRepresentable {
             if mapView.subviews.contains(where: { view in
                 view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
             }) {
+                tracking?.cancelHeadingTransition()
                 inspector?.panned()
                 settledFit?.cancel()
                 resumeFollow?.cancel()

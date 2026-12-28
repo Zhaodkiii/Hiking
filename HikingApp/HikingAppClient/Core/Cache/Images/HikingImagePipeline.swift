@@ -256,6 +256,17 @@ final class HikingImagePipeline {
         return frame.image
     }
 
+    /// Warm only immutable published thumbnails already available locally.
+    func warmCachedThumbnail(_ resource: Resource, pixels: Int) async {
+        let stamp = epoch
+        guard !Task.isCancelled, resource.immutable, memoryImage(resource, pixels: pixels) == nil,
+              let data = try? await cachedBytes(resource), !Task.isCancelled, stamp == epoch,
+              let image = await HikingImageDecoder.shared.image(data, pixels: pixels),
+              let cg = image.cgImage, !Task.isCancelled, stamp == epoch else { return }
+        let key = WrappedKey(DecodeKey(source: resource.key, pixels: pixels))
+        decoded.setObject(Frame(image, until: .distantFuture), forKey: key, cost: cg.bytesPerRow * cg.height)
+    }
+
     func localImage(_ resource: Resource, pixels: Int) async -> UIImage? {
         if let frame = memoryImage(resource, pixels: pixels) { return frame }
         guard let data = try? await cachedBytes(resource) else { return nil }

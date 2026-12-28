@@ -710,7 +710,9 @@ struct ChatComposer: View {
             presenceSnapshot: publicRoom ? (presence ?? ChatPresenceInput(identity: "unknown")) : nil,
             location: publicRoom ? ChatLocationInput(state: preview == nil ? "omitted" : "attached",
                                                       previewId: preview?.previewId) : nil)
-        if mapControls == nil, kind == "text" {
+        // A new map message can queue while the user types the next one.
+        // Recording has its own close-on-send editor, and retries reuse their original ID.
+        if kind == "text", retry == nil, mapControls?.recording != true {
             // A public share already supplies verified samples. Never delay the
             // text outbox for a fresh GPS fix or reuse an expired identity.
             var metadata = metadata
@@ -722,7 +724,7 @@ struct ChatComposer: View {
                 preview = nil
                 presence = nil
                 place = nil
-                sent()
+                if mapControls == nil { sent() }
             } catch { notice = error.localizedDescription }
             return
         }

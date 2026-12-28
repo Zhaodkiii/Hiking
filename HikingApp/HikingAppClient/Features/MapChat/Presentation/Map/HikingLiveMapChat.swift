@@ -166,7 +166,6 @@ struct CommentHitMask: ViewModifier {
 
 struct LiveMapComments: View {
     let enabled: Bool
-    let composing: Bool
     let open: () -> Void
     var inset: CGFloat = 16
     let session: ConversationSession
@@ -189,8 +188,7 @@ struct LiveMapComments: View {
 
     private var running: Bool { enabled && active && !suspended && phase == .active && !session.viewingImage }
     private var height: CGFloat {
-        let compactInput = recording == nil && composing
-        let maximum: CGFloat = vertical == .compact ? 72 : typeSize.isAccessibilitySize ? 104 : compactInput ? 98 : 184
+        let maximum: CGFloat = vertical == .compact ? 72 : typeSize.isAccessibilitySize ? 104 : 184
         return min(maximum, contentHeight, heightLimit)
     }
 

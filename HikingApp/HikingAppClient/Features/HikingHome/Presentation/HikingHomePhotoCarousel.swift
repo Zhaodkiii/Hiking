@@ -1,4 +1,19 @@
 import SwiftUI
+import MapKit
+
+extension HikingPublishedRoute {
+    var homePhotos: [HikingRoutePhotoStrip.Photo] {
+        var seen = Set<UUID>()
+        let points = (waypoints ?? []).flatMap(\.photos)
+        return ((photos ?? []) + points).filter { seen.insert($0.thumbnailFileId).inserted }
+    }
+
+    func homePhotoCoordinate(_ photo: HikingRoutePhotoStrip.Photo) -> CLLocationCoordinate2D? {
+        waypoints?.first { point in
+            point.photos.contains { $0.fileId == photo.fileId || $0.thumbnailFileId == photo.thumbnailFileId }
+        }?.location.map(HikingCoordinates.mapPoint)
+    }
+}
 
 struct HikingHomePhotoCarousel: View {
     let api: DestinationAPI
@@ -8,21 +23,19 @@ struct HikingHomePhotoCarousel: View {
     var preview = false
     @State private var page: Int? = 0
 
-    private var photos: [UUID] {
-        var used = Set<UUID>()
-        let points = (route.waypoints ?? []).flatMap(\.photos)
-        return ((route.photos ?? []) + points).map(\.thumbnailFileId).filter { used.insert($0).inserted }
-    }
+    var pinChanged: (HomePhotoPin?) -> Void = { _ in }
+    @State private var presented: HikingRoutePhotoStrip.Photo?
+    @Namespace private var transition
 
     var body: some View {
-        let gallery = photos
+        let gallery = route.homePhotos
         let hasTrack = route.geometry?.lines.contains { $0.count > 1 } == true
         if !gallery.isEmpty || hasTrack {
             Color.clear.aspectRatio(preview ? 2.2 : 1.5, contentMode: .fit)
                 .overlay {
                     GeometryReader { frame in
                         ZStack {
-                            if hasTrack && !preview {
+                            if gallery.isEmpty && hasTrack && !preview {
                                 DestinationTrailPreview(destination: nil, routes: [route],
                                                         previewHeight: frame.size.height, showAll: true)
                             }
@@ -52,24 +65,72 @@ struct HikingHomePhotoCarousel: View {
         }
     }
 
-    private func carousel(_ photos: [UUID], size: CGSize) -> some View {
+    private struct PhotoLocation: Equatable {
+        let id: UUID
+        let latitude: Double?
+        let longitude: Double?
+    }
+
+    @ViewBuilder private func carousel(_ photos: [HikingRoutePhotoStrip.Photo], size: CGSize) -> some View {
+        if preview {
+            let photo = photos[min(page ?? 0, photos.count - 1)]
+            let point = route.homePhotoCoordinate(photo)
+            let location = PhotoLocation(id: photo.id, latitude: point?.latitude, longitude: point?.longitude)
+            pages(photos, size: size)
+                .onChange(of: location, initial: true) {
+                    let binding = $presented
+                    pinChanged(HomePhotoPin(route: route, photo: photo) { binding.wrappedValue = photo })
+                }
+                .modifier(RoutePhotoPreview(api: api, route: route, photos: photos, title: route.title,
+                                            photoTransition: transition, selection: $presented,
+                                            onPage: { page = $0 }))
+        } else {
+            pages(photos, size: size)
+        }
+    }
+
+    private struct WarmupKey: Equatable {
+        let server: URL
+        let version: String
+        let page: Int?
+        let files: [UUID]
+    }
+
+    private func pages(_ photos: [HikingRoutePhotoStrip.Photo], size: CGSize) -> some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(photos.indices, id: \.self) { index in
-                    Button(action: open) {
-                        HikingRoutePublicThumbnail(api: api, route: route, fileID: photos[index],
+                    Button {
+                        if preview { presented = photos[index] } else { open() }
+                    } label: {
+                        HikingRoutePublicThumbnail(api: api, route: route, fileID: photos[index].thumbnailFileId,
                                                    width: size.width, height: size.height, showsLoadingStatus: false)
                         .frame(width: size.width, height: size.height)
                         .clipped().contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .matchedTransitionSource(id: photos[index].id, in: transition)
                     .accessibilityLabel("\(route.title)，照片 \(index + 1)，共 \(photos.count) 张")
                 }
             }.scrollTargetLayout()
         }
-        .scrollPosition(id: $page)
+        .scrollPosition(id: $page, anchor: .center)
         .scrollTargetBehavior(.paging)
         .scrollIndicators(.hidden)
+        .background(Color(uiColor: .secondarySystemBackground))
+        .task(id: WarmupKey(server: api.baseURL, version: route.versionId, page: page,
+                             files: photos.map(\.thumbnailFileId)), priority: .utility) {
+            guard let page, photos.indices.contains(page), photos.count > 1 else { return }
+            // Skip transient pages during rapid swipes and cards scrolling offscreen.
+            try? await Task.sleep(for: .milliseconds(120))
+            for offset in [1, -1, 2, -2] {
+                let index = page + offset
+                guard photos.indices.contains(index) else { continue }
+                guard !Task.isCancelled, !route.blockedForImageRead(api) else { return }
+                await route.warmHomeThumbnail(api, fileID: photos[index].thumbnailFileId,
+                                              width: size.width, height: size.height)
+            }
+        }
         .overlay(alignment: .bottom) {
             if photos.count > 1 {
                 let current = min(page ?? 0, photos.count - 1)
@@ -84,5 +145,47 @@ struct HikingHomePhotoCarousel: View {
                 .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
+    }
+}
+
+nonisolated final class HomePhotoPin: MKPointAnnotation {
+    let route: HikingPublishedRoute
+    let photo: HikingOfflineWaypoints.Waypoint.Photo
+    let open: @MainActor () -> Void
+
+    @MainActor init?(route: HikingPublishedRoute, photo: HikingOfflineWaypoints.Waypoint.Photo,
+                     open: @escaping @MainActor () -> Void) {
+        guard let location = route.homePhotoCoordinate(photo) else { return nil }
+        self.route = route
+        self.photo = photo
+        self.open = open
+        super.init()
+        coordinate = location
+    }
+
+    @MainActor func view(api: DestinationAPI) -> MKAnnotationView {
+        let pin = MKAnnotationView(annotation: self, reuseIdentifier: nil)
+        pin.bounds.size = CGSize(width: 54, height: 62)
+        pin.centerOffset = CGPoint(x: 0, y: -31)
+        pin.displayPriority = .required
+        pin.zPriority = .max
+        let content = UIHostingConfiguration { [route, photo] in
+            ZStack(alignment: .bottom) {
+                Rectangle().fill(.white).frame(width: 14, height: 14)
+                    .rotationEffect(.degrees(45)).padding(.bottom, 3)
+                HikingRoutePublicThumbnail(api: api, route: route, fileID: photo.thumbnailFileId, width: 48, height: 48)
+                    .padding(3).background(.white, in: .rect(cornerRadius: 11)).padding(.bottom, 8)
+            }
+        }.margins(.all, 0).makeContentView()
+        content.frame = pin.bounds
+        content.isUserInteractionEnabled = false
+        pin.addSubview(content)
+        pin.layer.shadowOpacity = 0.24
+        pin.layer.shadowRadius = 4
+        pin.layer.shadowOffset = CGSize(width: 0, height: 2)
+        pin.isAccessibilityElement = true
+        pin.accessibilityLabel = "预览线路照片"
+        pin.accessibilityTraits = .button
+        return pin
     }
 }

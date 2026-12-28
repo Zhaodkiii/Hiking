@@ -141,6 +141,7 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
     @Binding var stop: HomePanelStop
     var search: HomeSearchDrawer? = nil
     var hidden = false
+    var routePreview = false
     var browsingChanged: (Bool) -> Void = { _ in }
     @ViewBuilder let map: (CGFloat) -> MapContent
     @ViewBuilder let header: () -> Header
@@ -160,7 +161,7 @@ struct HikingHomePanel<MapContent: View, Header: View, Results: View>: View {
                 browseHeight: max(0, height - headerHeight),
                 map: map(min(height, inset)),
                 header: panelHeader,
-                search: search, hidden: hidden, browsingChanged: browsingChanged,
+                search: search, hidden: hidden, routePreview: routePreview, browsingChanged: browsingChanged,
                 results: (hasOpened || stop != .map) ? results() : nil
             )
         }
@@ -232,6 +233,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
     let header: Header
     let search: HomeSearchDrawer?
     let hidden: Bool
+    let routePreview: Bool
     let browsingChanged: (Bool) -> Void
     let results: Results?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -323,7 +325,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
             .background {
                 let radius = min(28, top)
                 UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
-                    .fill(Color(uiColor: .systemBackground))
+                    .fill(routePreview ? HikingDiscoveryStyle.card : Color(uiColor: .systemBackground))
                     .ignoresSafeArea(.container, edges: .bottom)
             }
             .contentShape(.rect)

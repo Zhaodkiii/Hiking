@@ -15,6 +15,50 @@ nonisolated final class CommentHitTests: XCTestCase {
     }
 
     #if DEBUG
+    @MainActor func testRouteModeKeepsCommentsAtTopLeading() async throws {
+        let (runtime, _, _) = try await ChatPhotoFixture.make()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let comments = UIView()
+        let input = UIView()
+        let layer = LiveAvatarLayer(load: { _ in nil })
+        let person = LivePerson(id: "p", author: .init(id: "p", name: "徒步者"), area: "附近",
+                                coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                                sampledAt: .now, expiresAt: Date().addingTimeInterval(90))
+        let destination = HikingLiveDestination(
+            layer: layer, destination: nil, routes: [], selectRoute: nil,
+            showPeople: .constant(true), showDanmaku: .constant(true), people: [person],
+            comments: AnyView(MapProbe(view: comments).frame(width: 120, height: 40)),
+            chatBar: AnyView(MapProbe(view: input).frame(height: 46)), showRoutes: .constant(true), detail: .constant(nil))
+        window.rootViewController = UIHostingController(rootView: destination.environment(runtime))
+        window.isHidden = false
+        defer { window.isHidden = true; runtime.stop() }
+        window.layoutIfNeeded()
+        XCTAssertTrue(comments.window === window)
+        let frame = comments.convert(comments.bounds, to: window)
+        let safe = window.safeAreaLayoutGuide.layoutFrame
+        XCTAssertFalse(frame.isEmpty)
+        XCTAssertLessThan(frame.minX, safe.minX + 32)
+        XCTAssertLessThan(frame.maxY, safe.midY)
+        XCTAssertTrue(safe.contains(frame))
+        XCTAssertTrue(input.window === window)
+        let inputFrame = input.convert(input.bounds, to: window)
+        XCTAssertGreaterThan(inputFrame.minY, safe.midY)
+        XCTAssertEqual(inputFrame.height, 46, accuracy: 1)
+
+        layer.show([person])
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(layer.selection.first?.id, person.id)
+        XCTAssertTrue(comments.window === window)
+        XCTAssertEqual(comments.convert(comments.bounds, to: window), frame)
+
+        layer.dismiss()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(comments.window === window)
+        XCTAssertEqual(comments.convert(comments.bounds, to: window), frame)
+        XCTAssertEqual(input.convert(input.bounds, to: window), inputFrame)
+    }
+
     @MainActor func testRecordingChatButtonAppearsWhenRoomJoinsAfterFirstRender() async throws {
         let (runtime, room, _) = try await ChatPhotoFixture.make()
         runtime.imageOffline = true

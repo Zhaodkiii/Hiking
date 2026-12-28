@@ -483,7 +483,7 @@ final class RecordingLiveSession {
         else { selection.show(visible) }
     }
 
-    func monitor() async {
+    func monitor(onPositions: (([LivePerson], Date) -> Void)? = nil) async {
         guard !teamChannel else { return }
         guard let runtime, let room else { suspend(); return }
         guard canShareInPlace else { suspend(); return }
@@ -495,6 +495,7 @@ final class RecordingLiveSession {
                 do {
                     offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
                     peers = try page.items.map { try LivePerson(avatar: $0) }
+                    onPositions?(peers, locationTime)
                     connectionDelayed = false
                 } catch { connectionDelayed = true }
             } failed: { [self] revoked in

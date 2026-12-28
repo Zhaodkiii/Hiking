@@ -33,6 +33,7 @@ struct HikingChatMap: View {
     @State private var distribution: ChatDistribution?
     @State private var people: [LivePerson] = []
     @State private var showPeople = true
+    @State private var routesVisibility = LiveRouteVisibility.waiting
     @State private var loading = true
     @State private var refreshFailed = false
     @State private var duration = 0
@@ -81,7 +82,7 @@ struct HikingChatMap: View {
                                       initialRouteID: destinationContext == nil && routes.count == 1 ? routes.first?.versionId : nil,
                                       areas: distribution?.areas ?? [], places: room.places ?? [], now: now,
                                       composing: composing, comments: comments, chatBar: chatBar,
-                                      onProfile: onProfile, sharing: sharing, detail: $routeDetail)
+                                      onProfile: onProfile, sharing: sharing, showRoutes: $routesVisibility.visible, detail: $routeDetail)
             }
         }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -112,6 +113,12 @@ struct HikingChatMap: View {
                     anonymous = false
                     if team { duration = 0 }
                 }
+            }
+            .task(id: room.id) {
+                guard !team, routesVisibility == .waiting else { return }
+                guard canShare, !runtime.offline else { routesVisibility = .shown; return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled, routesVisibility == .waiting { routesVisibility = .preview }
             }
             .onChange(of: room.revision) { _, _ in clear() }
             .onDisappear { if !showingChat { clear() } }
@@ -318,6 +325,7 @@ struct HikingChatMap: View {
             do {
                 offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
                 people = try page.items.map { try LivePerson(avatar: $0) }
+                routesVisibility.receive(people, now: Date().addingTimeInterval(offset))
                 refreshFailed = false
             } catch { refreshFailed = true }
             loading = false

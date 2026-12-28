@@ -66,6 +66,7 @@ struct HikingHomeView: View {
     @State private var requestID: UUID?
     @State private var moreFailed = false
     @State private var selection: String?
+    @State private var photoPin: HomePhotoPin?
     @State private var liveGroup: HomeExploreGroup?
     @State private var publicPlans = HikingHomeFeed<HikingPlan>()
     @State private var personalPlans: HikingHomePlanCache.Entry?
@@ -126,8 +127,9 @@ struct HikingHomeView: View {
         let groups = browsingSnapshot ?? exploreGroups(distance)
         let selected = HomeBrowsePreview(groups: groups, selection: selection, layer: layer)
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
+                        routePreview: selected?.route != nil && detent == .map && !searching,
                         browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
-            HikingHomeMap(search: searching ? searchSession : nil, preview: selected, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(search: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
@@ -182,7 +184,10 @@ struct HikingHomeView: View {
         .toolbarVisibility(searching || liveGroup != nil ? .hidden : .automatic, for: .tabBar)
         .onChange(of: layer) { selection = nil }
         .onChange(of: distance) { selection = nil }
-        .onChange(of: selection) { if selection != nil { detent = .map } }
+        .onChange(of: selection) {
+            if photoPin?.route.id != selection { photoPin = nil }
+            if selection != nil { detent = .map }
+        }
         .onChange(of: detent) { if detent != .map { selection = nil } }
         .tint(HikingHomeColor.ink)
         .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notification in
@@ -226,13 +231,9 @@ struct HikingHomeView: View {
                 }
         } else {
             let carousel = selected.parentID != nil ? group.routes : groups.filter { $0.routes.count == 1 }.flatMap(\.routes).filter { $0.homeStart != nil || $0.id == selection }
-            let routeSelection = Binding<String?>(
-                get: { selection },
-                set: { selection = $0 ?? selected.parentID }
-            )
-            HikingHomeRoutePreview(api: destinationAPI, routes: carousel, selection: routeSelection,
+            HikingHomeRoutePreview(api: destinationAPI, routes: carousel, selection: $selection,
                                    open: { navigate(.route($0)) }, place: group.place,
-                                   openPlace: { navigate(.place($0)) }, grouped: selected.parentID != nil)
+                                   openPlace: { navigate(.place($0)) }, grouped: selected.parentID != nil, pinChanged: { photoPin = $0 })
                 .padding(.bottom, 8)
         }
     }

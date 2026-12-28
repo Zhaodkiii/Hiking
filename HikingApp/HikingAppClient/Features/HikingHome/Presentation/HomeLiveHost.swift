@@ -11,6 +11,7 @@ struct HomeLiveHost: ViewModifier {
     @Binding var connection: String?
     let reconnect: Int
     let showPeople: Bool
+    @Binding var routesVisibility: LiveRouteVisibility
     let viewingDetail: () -> Bool
     let exit: () -> Void
     @Environment(ChatRuntime.self) private var runtime
@@ -82,7 +83,15 @@ struct HomeLiveHost: ViewModifier {
                 }
             }
             .task(id: "\(live.room?.id ?? "")-\(live.room?.revision ?? 0)-\(showPeople)-\(phase == .background)") {
-                if phase != .background && showPeople && live.room != nil { await live.monitor() }
+                guard phase != .background, showPeople, let place,
+                      live.room?.destinationId?.caseInsensitiveCompare(place.id) == .orderedSame else { return }
+                guard live.canShareInPlace else {
+                    routesVisibility.receive([], now: live.locationTime)
+                    return
+                }
+                await live.monitor { people, now in
+                    routesVisibility.receive(people, now: now)
+                }
             }
     }
 }

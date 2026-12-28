@@ -70,7 +70,23 @@ nonisolated enum HikingBoundaryDisplay {
     private var overlays = [String: [MKPolygon]]()
     private var retryAfter = [String: Date]()
 
+    private var renderedScale: Double?
+
+    // MapKit may reuse scaled tiles even when the simplified rings stay the same.
+    func refreshStyle(_ map: MKMapView, baseMapChanged: Bool = false) {
+        guard map.bounds.width > 0 else { return }
+        let scale = map.visibleMapRect.width / map.bounds.width
+        if !baseMapChanged, let renderedScale, abs(scale - renderedScale) < renderedScale * 0.01 { return }
+        renderedScale = scale
+        for shapes in overlays.values {
+            for shape in shapes where shape.boundingMapRect.intersects(map.visibleMapRect) {
+                map.renderer(for: shape)?.setNeedsDisplay()
+            }
+        }
+    }
+
     func clear(_ map: MKMapView) {
+        renderedScale = nil
         for task in tasks.values { task.cancel() }
         tasks.removeAll()
         retryAfter.removeAll()
