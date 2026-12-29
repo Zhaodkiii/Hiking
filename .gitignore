@@ -10,3 +10,7 @@ node_modules/
 .venv/
 __pycache__/
 *.tsbuildinfo
+
+# 宣传视频制作素材（保留本地）
+/AppStore-V5/
+/参考资料/徒步人物动作/表情与重心/
