@@ -32,6 +32,11 @@ enum RecordingSheet: Identifiable {
         }
     }
 
+    var isCompletion: Bool {
+        if case .completion = self { return true }
+        return false
+    }
+
     var usesRecordingAppearance: Bool {
         switch self {
         case .waypoint, .waypointGroup, .allWaypoints, .completion, .place: false
@@ -424,7 +429,10 @@ struct HikingRecordingView: View {
             }
         }
         #endif
-        .sheet(item: sheetBinding(for: host), onDismiss: { sheetDismissed(from: host) }) { item in
+        .fullScreenCover(item: sheetBinding(for: host, completion: true), onDismiss: { sheetDismissed(from: host) }) { item in
+            sheetContent(item)
+        }
+        .sheet(item: sheetBinding(for: host, completion: false), onDismiss: { sheetDismissed(from: host) }) { item in
             sheetContent(item)
                 .presentationCornerRadius(item.usesRecordingAppearance ? 26 : nil)
                 .preferredColorScheme(item.usesRecordingAppearance ? .light : nil)
@@ -473,13 +481,14 @@ struct HikingRecordingView: View {
         }
     }
 
-    private func sheetBinding(for host: RecordingSheetPresentation.Host) -> Binding<RecordingSheet?> {
+    private func sheetBinding(for host: RecordingSheetPresentation.Host, completion: Bool) -> Binding<RecordingSheet?> {
         Binding {
             guard let presentation = live.sheetPresentation,
-                  presentation.host == host, !presentation.isDismissing else { return nil }
+                  presentation.host == host, presentation.sheet.isCompletion == completion, !presentation.isDismissing else { return nil }
             return presentation.sheet
         } set: { item in
-            if item == nil, live.sheetPresentation?.host == host { live.dismissSheet() }
+            if item == nil, live.sheetPresentation?.host == host,
+               live.sheetPresentation?.sheet.isCompletion == completion { live.dismissSheet() }
         }
     }
 
@@ -924,8 +933,6 @@ struct HikingRecordingView: View {
                 returnToRecording = true
                 live.dismissSheet()
             }, onDone: live.dismissSheet, finishIssue: finishIssue)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.hidden)
         case .waypoint(let waypoint):
             HikingRecordingWaypointBrowser(session: session,
                 points: WaypointSummary.nearby(waypoint, in: session.waypoints),

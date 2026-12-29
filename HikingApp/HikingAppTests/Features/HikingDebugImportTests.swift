@@ -34,12 +34,21 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         XCTAssertEqual(try other.records().map(\.id), [original.id])
     }
 
-    @MainActor func testImportedCompletionAutoplaysAndHoldsOverviewLocally() async throws {
+    @MainActor func testImportedCompletionAutoplaysAndCollapsesIntoDetail() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let slot = HikingDebugImport(root: root.appending(path: "Debug"))
-        let file = try sampleKMZ(in: root)
+        // Exercise the transition with a winding track so both dimensions need to fit.
+        let file = root.appending(path: "sai-kung.gpx")
+        let points = HikingReplayTests.saiKung.map { lat, lon, altitude in
+            #"<trkpt lat="\#(lat)" lon="\#(lon)"><ele>\#(altitude)</ele></trkpt>"#
+        }.joined()
+        let xml = """
+        <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+        <trk><name>西贡 · 麦理浩径</name><trkseg>\(points)</trkseg></trk></gpx>
+        """
+        try xml.write(to: file, atomically: true, encoding: .utf8)
         try await slot.replace(with: file)
         let session = try XCTUnwrap(slot.session)
         let record = try XCTUnwrap(session.records.first)
@@ -66,10 +75,43 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         let map = try XCTUnwrap(findMap(host.view))
         XCTAssertGreaterThan(map.bounds.height, 400)
         let initialHeight = map.bounds.height
-        try await Task.sleep(for: .seconds(14))
-        XCTAssertTrue(map === findMap(host.view))
+        try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(map.bounds.height, initialHeight, accuracy: 1)
-        XCTAssertGreaterThan(map.bounds.height, 250)
+        let fullFrame = map.convert(map.bounds, to: window)
+        XCTAssertEqual(fullFrame.minY, window.bounds.minY, accuracy: 1)
+        XCTAssertEqual(fullFrame.maxY, window.bounds.maxY, accuracy: 1)
+        var transitionHeights: [CGFloat] = []
+        for _ in 0..<180 {
+            try await Task.sleep(for: .milliseconds(100))
+            let height = map.bounds.height
+            if height < initialHeight - 5 && height > 241 {
+                if let last = transitionHeights.last { XCTAssertLessThanOrEqual(height, last + 1) }
+                let midpoint = (initialHeight + 236) / 2
+                let crossedMiddle = height < midpoint && (transitionHeights.last ?? initialHeight) >= midpoint
+                transitionHeights.append(height)
+                if transitionHeights.count == 1 || crossedMiddle {
+                    let shot = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                        host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                    }
+                    let attachment = XCTAttachment(image: shot)
+                    attachment.name = "Collapse-\(Int(height))"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+            }
+            if abs(height - 236) < 1 { break }
+        }
+        try await Task.sleep(for: .milliseconds(2400))
+        let walker = try XCTUnwrap(map.subviews.flatMap(\.subviews).compactMap { $0 as? HikingReplayWalker }.first)
+        XCTAssertFalse(walker.isHidden)
+        XCTAssertEqual(walker.superview?.isHidden, false)
+        XCTAssertTrue(map.bounds.contains(walker.convert(walker.bounds, to: map)))
+        XCTAssertGreaterThanOrEqual(transitionHeights.count, 3)
+        XCTAssertTrue(map === findMap(host.view))
+        XCTAssertEqual(map.bounds.height, 236, accuracy: 1)
+        let ink = try XCTUnwrap(map.subviews.compactMap { $0 as? ReplayRouteInk }.first)
+        XCTAssertTrue(map.visibleMapRect.contains(ink.extent))
+        XCTAssertEqual(ink.progress, 1, accuracy: 0.001)
         XCTAssertEqual(map.camera.pitch, 0, accuracy: 1)
         XCTAssertNil(try session.store?.syncActivityState(recordID: record.id))
     }

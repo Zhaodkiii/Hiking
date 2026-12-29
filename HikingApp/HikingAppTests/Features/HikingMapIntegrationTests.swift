@@ -155,6 +155,36 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         }
     }
 
+    @MainActor func testRecordingPhotoOpensOnceWithoutCallout() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let canvas = TrackingMap()
+        let point = HikingWaypoint(id: "photo", coordinate: .init(latitude: 31, longitude: 117),
+                                   title: "照片", note: "", createdAt: .now,
+                                   photoURL: URL(fileURLWithPath: "/tmp/waypoint.jpg"), symbol: "camera.fill")
+        var opened: [String] = []
+        let surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 120, location: nil,
+                                       segments: [], reference: [], waypoints: [point],
+                                       onWaypointSelect: { opened.append($0.id) },
+                                       authorization: .authorizedWhenInUse, makeCanvas: { canvas },
+                                       onRequestLocation: {}, onClose: {})
+        window.rootViewController = UIHostingController(rootView: surface)
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(350))
+        let delegate = try XCTUnwrap(canvas.delegate)
+        let pin = HikingWaypointAnnotation(point)
+        let thumbnail = try XCTUnwrap(delegate.mapView?(canvas, viewFor: pin))
+        XCTAssertFalse(thumbnail.canShowCallout)
+        XCTAssertNil(thumbnail.rightCalloutAccessoryView)
+        delegate.mapView?(canvas, didSelect: thumbnail)
+        XCTAssertEqual(opened, [point.id])
+        let highlighted = try XCTUnwrap(delegate.mapView?(canvas, viewFor: HikingWaypointHighlight(savedPoint: point)))
+        delegate.mapView?(canvas, didSelect: highlighted)
+        XCTAssertEqual(opened, [point.id])
+        XCTAssertTrue(pin.view(in: canvas).canShowCallout)
+    }
+
     @MainActor func testPhotoSelectionMovesOneHighlightAndRestoresTracking() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

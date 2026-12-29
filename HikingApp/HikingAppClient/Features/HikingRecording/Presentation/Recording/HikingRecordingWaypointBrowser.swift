@@ -120,7 +120,7 @@ struct WaypointSheetContent: View {
         let initialHeight: CGFloat = urls.isEmpty ? 200 : 410
         let height = sheetHeight > 0 ? sheetHeight : initialHeight
         ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: 14) {
                 header(summary)
                 if !summary.tags.isEmpty {
                     ReviewTagLayout {
@@ -145,8 +145,8 @@ struct WaypointSheetContent: View {
                     pointPicker
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 24).padding(.bottom, 8)
-            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { sheetHeight = min($0, 580) }
+            .padding(.horizontal, 18).padding(.top, 24).padding(.bottom, points.count > 1 ? 16 : 4)
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { sheetHeight = min($0, 620) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .buttonStyle(.plain)
@@ -162,6 +162,14 @@ struct WaypointSheetContent: View {
         }
     }
 
+    private var timestamp: String {
+        let date = point.createdAt
+        if Calendar.current.isDateInToday(date) {
+            return L10n.ui("今天") + " " + date.formatted(date: .omitted, time: .shortened)
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     private func header(_ summary: WaypointSummary) -> some View {
         HStack(spacing: 10) {
             Text(verbatim: summary.icon).font(.system(size: 32))
@@ -170,7 +178,7 @@ struct WaypointSheetContent: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(point.createdAt, format: .dateTime.month().day().hour().minute())
+                Text(timestamp)
                     .font(.subheadline).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {

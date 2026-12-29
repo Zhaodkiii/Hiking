@@ -14,8 +14,12 @@ struct HikingSavedActivityView: View {
     @State private var replayPath: HikingReplayPath?
     @State private var stops: [HikingReplayStop] = []
     @State private var replayDone = false
+    @State private var collapsing = false
+    @State private var shrink: CGFloat = 0
+    private var detailFraction: CGFloat { expanded ? shrink : 1 }
+    @State private var replayRun = 0
+    private var detailsHidden: Bool { expanded || collapsing }
     @State private var showReplayCredit = false
-    @State private var availableHeight: CGFloat = 0
     @State private var publicationLookup = UUID()
     @State private var checkingVisibility = true
     private var expanded: Bool { autoReplay && finishIssue == nil && !replayDone && !reducedMotion && !trimmed && !draftFailed }
@@ -89,33 +93,42 @@ struct HikingSavedActivityView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                activityMap
-                    .clipShape(.rect(cornerRadius: expanded ? 0 : 24))
-                    .padding(.horizontal, expanded ? 0 : 16)
-                VStack(alignment: .leading, spacing: 16) {
-                    headline
-                    keyMetrics
-                    HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
-                    photoStrip
-                    if !localPreview { publicationCard }
-                    DisclosureGroup(isExpanded: $showDetails) {
-                        VStack(alignment: .leading, spacing: 16) {
-                            activityData
-                        }.padding(.vertical, 14)
-                    } label: {
-                        Label(L10n.ui("更多活动数据"), systemImage: "chart.xyaxis.line").foregroundStyle(.primary).frame(minHeight: 44)
+        GeometryReader { viewport in
+            let safe = viewport.safeAreaInsets
+            let height = viewport.size.height + safe.top + safe.bottom
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    activityMap(availableHeight: height, safe: safe)
+                        .clipShape(.rect(cornerRadius: 24 * detailFraction))
+                        .padding(.horizontal, 16 * detailFraction)
+                        .padding(.top, expanded ? safe.top * shrink : 0)
+                    VStack(alignment: .leading, spacing: 16) {
+                        headline
+                        keyMetrics
+                        HikingTrackQualityNotice(gaps: signalGaps, health: record.statsVersion == "healthkit")
+                        photoStrip
+                        if !localPreview { publicationCard }
+                        DisclosureGroup(isExpanded: $showDetails) {
+                            VStack(alignment: .leading, spacing: 16) {
+                                activityData
+                            }.padding(.vertical, 14)
+                        } label: {
+                            Label(L10n.ui("更多活动数据"), systemImage: "chart.xyaxis.line").foregroundStyle(.primary).frame(minHeight: 44)
+                        }
                     }
+                    .padding(.horizontal, 18).padding(.vertical, 14)
+                    .opacity(detailsHidden ? 0 : 1)
+                    .allowsHitTesting(!detailsHidden)
+                    .accessibilityHidden(detailsHidden)
                 }
-                .padding(.horizontal, 18).padding(.vertical, 14)
-                .opacity(expanded ? 0 : 1).accessibilityHidden(expanded)
             }
+            .ignoresSafeArea(.container, edges: expanded ? .vertical : [])
+            .id(replayRun)
+            .scrollDisabled(detailsHidden)
         }
-        .scrollDisabled(expanded)
-        .interactiveDismissDisabled(expanded)
-        .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
+        .interactiveDismissDisabled(detailsHidden)
+        .toolbar(expanded && !collapsing ? .hidden : .visible, for: .navigationBar)
+        .task(id: collapsing) { if collapsing { await shrinkToDetail() } }
         .background(Color(uiColor:.systemGroupedBackground))
         .sheet(isPresented:$showPublisher,onDismiss:{ Task{await checkPublication()} }){
             NavigationStack{
@@ -150,6 +163,17 @@ struct HikingSavedActivityView: View {
                         Button(L10n.ui("管理公开线路"), systemImage: "globe") { showPublisher = true }
                     }
                     if autoReplay {
+                        if let path = replayPath, !trimmed, !draftFailed, !reducedMotion, replayDone {
+                            Button(L10n.ui("重播"), systemImage: "arrow.counterclockwise") {
+                                stops = HikingReplayStop.make(path: path, points: waypoints, source: source)
+                                shrink = 0
+                                replayRun += 1
+                                replayDone = false
+                            }.disabled(collapsing).accessibilityIdentifier("completed.replay")
+                        }
+                        ShareLink(item: sharedStats) {
+                            Label(L10n.ui("分享数据"), systemImage: "square.and.arrow.up")
+                        }
                         Button(L10n.ui("回放角色署名"), systemImage: "info.circle") { showReplayCredit = true }
                     }
                     Divider()
@@ -382,14 +406,38 @@ struct HikingSavedActivityView: View {
             if request == publicationLookup && account == destinationAPI?.accountID && !Task.isCancelled { lookupError = true }
         }
     }
-    @ViewBuilder private var activityMap: some View {
+    private var sharedStats: String {
+        let time = Duration.seconds(record.seconds).formatted(.time(pattern: .hourMinuteSecond))
+        return [String(format: "%.2f km", record.distanceMeters / 1000), time, record.ascentText].joined(separator: " · ")
+    }
+
+    private func collapseReplay() {
+        guard !replayDone else { return }
+        guard !reducedMotion else { replayDone = true; return }
+        collapsing = true
+    }
+
+    // Bound the distance between map refits if a tile update stalls the main thread.
+    private func shrinkToDetail() async {
+        var previous = CACurrentMediaTime()
+        var t = 0.0
+        while t < 1 && !reducedMotion {
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+            guard !Task.isCancelled else { return }
+            let now = CACurrentMediaTime()
+            t = min(1, t + min(0.055, now - previous) / 0.9)
+            previous = now
+            shrink = t * t * (3 - 2 * t)
+        }
+        replayDone = true
+        withAnimation(.easeOut(duration: 0.22)) { collapsing = false }
+    }
+
+    @ViewBuilder private func activityMap(availableHeight: CGFloat, safe: EdgeInsets) -> some View {
         if let path = replayPath, !trimmed, !draftFailed {
-            HikingReplayView(path: path, record: record, title: displayedTitle, stops: stops,
-                             visibility: localPreview ? nil : AnyView(visibilityMenu(compact: true))) {
-                withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.8)) { replayDone = true }
-            }
-            .frame(height: expanded ? max(236, availableHeight) : 236)
-            .overlay { if !expanded { openMapButton } }
+            HikingReplayView(path: path, record: record, stops: stops, detailReady: !detailsHidden, safeInsets: safe, onFinish: collapseReplay)
+            .frame(height: 236 + max(0, availableHeight - 236) * (1 - detailFraction))
+            .overlay { if !detailsHidden { openMapButton } }
         } else if expanded && !draftFailed && !trimmed {
             ProgressView(L10n.ui("正在准备轨迹")).frame(maxWidth: .infinity, minHeight: max(236, availableHeight))
         } else { hero }

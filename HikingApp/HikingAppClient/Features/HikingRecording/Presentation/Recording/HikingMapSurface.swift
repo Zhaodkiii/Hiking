@@ -816,12 +816,13 @@ private struct TrailMapView: UIViewRepresentable {
         let top = isRecordingActivity ? max(12, toolbarHeight) : 12
         let margin = min(max(0, bottomInset), max(0, map.bounds.height - top - 130))
         let margins = framing ? UIEdgeInsets.zero : UIEdgeInsets(top: top, left: 10, bottom: margin, right: 10)
+        let sheetGrew = margins.bottom > map.layoutMargins.bottom + 1
         if map.layoutMargins != margins { map.layoutMargins = margins }
         state.fitReferenceIfVisible(on: map, bottomInset: bottomInset, animated: !reduceMotion)
         state.showSearchTarget(searchTarget, on: map, animated: !reduceMotion)
         state.focusMember(focusTarget, on: map, animated: !reduceMotion)
         state.highlight(draftWaypoint ?? highlightedWaypointID.flatMap { id in waypoints.first { $0.id == id } },
-                        draft: draftWaypoint != nil, on: map, animated: !reduceMotion)
+                        draft: draftWaypoint != nil, on: map, animated: !reduceMotion, sheetGrew: sheetGrew)
     }
 
     static func dismantleUIView(_ host: RecordingMapHost, coordinator: Coordinator) {
@@ -872,8 +873,14 @@ private struct TrailMapView: UIViewRepresentable {
         private var highlightPin: MKPointAnnotation?
         private var priorTracking: MKUserTrackingMode = .none
 
-        func highlight(_ point: HikingWaypoint?, draft: Bool, on map: MKMapView, animated: Bool) {
-            guard activeWaypoint != point?.id else { return }
+        func highlight(_ point: HikingWaypoint?, draft: Bool, on map: MKMapView, animated: Bool, sheetGrew: Bool = false) {
+            // The measured sheet can grow after the pin was first selected.
+            guard activeWaypoint != point?.id else {
+                if sheetGrew, let highlightPin {
+                    reveal(highlightPin, draft: draft, on: map, animated: animated)
+                }
+                return
+            }
             if let highlightPin { map.removeAnnotation(highlightPin) }
             highlightPin = nil
             if activeWaypoint == nil { priorTracking = map.userTrackingMode }
@@ -890,13 +897,17 @@ private struct TrailMapView: UIViewRepresentable {
             pin.coordinate = display(point.coordinate)
             highlightPin = pin
             map.addAnnotation(pin)
+            reveal(pin, draft: draft, on: map, animated: animated)
+            if !draft { map.selectAnnotation(pin, animated: animated) }
+        }
+
+        private func reveal(_ pin: MKPointAnnotation, draft: Bool, on map: MKMapView, animated: Bool) {
             // Keep the zoom level and only pan when the sheet would hide the pin.
             let visible = map.bounds.inset(by: map.layoutMargins)
                 .inset(by: UIEdgeInsets(top: draft ? 38 : 90, left: 44, bottom: 38, right: 44))
             if !visible.contains(map.convert(pin.coordinate, toPointTo: map)) {
                 map.setCenter(pin.coordinate, animated: animated)
             }
-            if !draft { map.selectAnnotation(pin, animated: animated) }
         }
 
         private var teamPins: [String: NearbyTeamPin] = [:]
@@ -1340,6 +1351,13 @@ private struct TrailMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            // The enlarged photo is selected programmatically after opening the sheet.
+            // Only the original waypoint should trigger presentation.
+            if let pin = view.annotation as? HikingWaypointAnnotation, pin.waypoint.photoURL != nil {
+                mapView.deselectAnnotation(pin, animated: false)
+                waypointLayer.open(pin)
+                return
+            }
             if let pin = view.annotation as? LiveHikePin {
                 mapView.deselectAnnotation(pin, animated: false)
                 inspector?.selected = pin.markerID
@@ -1407,7 +1425,13 @@ private struct TrailMapView: UIViewRepresentable {
                 return marker
             }
             if let view = liveLayer.view(for: annotation, on: map) { return view }
-            if let view = waypointLayer.view(for: annotation, on: map) { return view }
+            if let view = waypointLayer.view(for: annotation, on: map) {
+                if view is WaypointPhotoPin {
+                    view.canShowCallout = false
+                    view.rightCalloutAccessoryView = nil
+                }
+                return view
+            }
             if let markerPin, markerPin === annotation {
                 let view = (map.dequeueReusableAnnotationView(withIdentifier: "next-marker") as? MKMarkerAnnotationView)
                     ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "next-marker")

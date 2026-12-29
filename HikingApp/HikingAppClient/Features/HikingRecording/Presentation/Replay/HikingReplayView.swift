@@ -24,7 +24,7 @@ import AudioToolbox
 /// Local-only presentation data. A photo without an anchor stays in the album.
 struct HikingReplayStop {
     let coordinate: CLLocationCoordinate2D
-    let distance: Double
+    var distance: Double
     let photo: URL?
     var group: [URL] = []
     let symbol: String
@@ -64,6 +64,7 @@ struct HikingRecapTimeline {
     let path: HikingReplayPath
     let walk: Double
     let highlights: [(at: Double, url: URL)]
+    let displayStops: [HikingReplayStop]
     static let photoDuration = 2.65
     var hold: Double { Self.photoDuration }
     static let shutter = 0.92
@@ -74,15 +75,41 @@ struct HikingRecapTimeline {
         self.path = path
         let seconds = min(10.5, max(8, path.duration * 0.51))
         walk = seconds
-        var picks: [(Double, URL)] = []
-        for stop in stops {
-            guard let url = stop.photo, (0...path.length).contains(stop.distance) else { continue }
-            let time = path.seconds(at: stop.distance / path.length) / (path.duration - path.closingDuration) * seconds
-            if let last = picks.last, time - last.0 < seconds * 0.3 || url == last.1 { continue }
-            picks.append((time, url))
-            if picks.count == 2 { break }
+        // Keep the opening and finish uninterrupted. Prefer real mid-route stops.
+        let candidates = stops.indices.filter {
+            stops[$0].photo != nil && (0...path.length).contains(stops[$0].distance)
         }
-        highlights = picks
+        let halfway = path.length * 0.5
+        let middle = candidates.filter { abs(stops[$0].distance - halfway) <= path.length * 0.20 }
+        var presentation = stops
+        var picks: [(at: Double, url: URL)] = []
+        if let primary = candidates.min(by: {
+            abs(stops[$0].distance - halfway) < abs(stops[$1].distance - halfway)
+        }), let url = stops[primary].photo {
+            func cue(_ distance: Double) -> Double {
+                path.seconds(at: distance / path.length) / (path.duration - path.closingDuration) * seconds
+            }
+            if middle.isEmpty {
+                // Adjust only the reveal cue. Keep the original coordinate and stored mileage.
+                picks.append((cue(halfway), url))
+                if stops[primary].distance < halfway {
+                    presentation[primary].distance = halfway
+                    presentation.sort { $0.distance < $1.distance }
+                }
+            } else {
+                let first = cue(stops[primary].distance)
+                picks.append((first, url))
+                for index in middle {
+                    guard let other = stops[index].photo, other != url else { continue }
+                    let next = cue(stops[index].distance)
+                    guard abs(next - first) >= seconds * 0.3 else { continue }
+                    picks.append((next, other))
+                    break
+                }
+            }
+        }
+        highlights = picks.sorted { $0.at < $1.at }
+        displayStops = presentation
     }
 
     func frame(_ elapsed: Double) -> (progress: Double, resting: Bool, photo: URL?, poseTime: Double?, celebration: Double) {
@@ -109,9 +136,9 @@ struct HikingRecapTimeline {
 struct HikingReplayView: View {
     let path: HikingReplayPath
     let record: HikingSavedRecord
-    let title: String
     var stops: [HikingReplayStop] = []
-    var visibility: AnyView? = nil
+    var detailReady = false
+    var safeInsets = EdgeInsets()
     var onFinish: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scene
@@ -120,44 +147,22 @@ struct HikingReplayView: View {
     @State private var preparedTimeline: HikingRecapTimeline?
     @State private var completed = false
     @State private var dismissed = false
+    @State private var cheerTime = 0.0
     @AppStorage("hike.recap.sound") private var sound = true
     @State private var look: TrailLook?
     private let green = Color(red: 0.01, green: 0.32, blue: 0.22)
     private var overview: Bool { completed || dismissed || reduced }
-    private var time: String { Duration.seconds(record.seconds).formatted(.time(pattern: .hourMinuteSecond)) }
-    private var distance: String { String(format: "%.2f km", record.distanceMeters / 1000) }
-
     var body: some View {
         let timeline = preparedTimeline ?? HikingRecapTimeline(path: path, stops: stops)
         let frame = timeline.frame(playhead)
         let progress = overview ? 1 : frame.progress
-        ZStack(alignment: .bottom) {
-            HikingReplayMap(path: path, progress: progress, overview: overview,
-                            look: look ?? TrailLook.local(api), celebration: frame.celebration,
-                            sound: sound && scene == .active, resting: overview || frame.resting,
-                            poseTime: frame.poseTime, photo: frame.photo, stops: stops)
-                .overlay {
-                    if !overview { playback(progress: progress) }
-                }
-                .overlay(alignment: .top) {
-                    if completed && !dismissed && !reduced {
-                        Button {
-                            playhead = 0
-                            completed = false
-                        } label: {
-                            Label(L10n.ui("重播"), systemImage: "arrow.counterclockwise")
-                                .padding(.horizontal, 18).frame(minHeight: 44)
-                        }
-                        .accessibilityIdentifier("completed.replay")
-                        .background(.regularMaterial, in: Capsule()).padding(.top, 12)
-                    }
-                }
-            if completed && !dismissed && !reduced {
-                summary
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
-                    .padding(.horizontal, 12).padding(.bottom, 32)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        HikingReplayMap(path: path, progress: progress, overview: overview,
+                        look: look ?? TrailLook.local(api), celebration: overview ? 1 : frame.celebration, cheerTime: cheerTime,
+                        sound: sound && scene == .active, resting: overview || frame.resting,
+                        poseTime: overview ? nil : frame.poseTime, photo: overview ? nil : frame.photo,
+                        stops: timeline.displayStops, highlights: timeline.highlights.map(\.url))
+        .overlay {
+            if !overview { playback(progress: progress) }
         }
         .background(.background)
         .foregroundStyle(green)
@@ -175,8 +180,27 @@ struct HikingReplayView: View {
                 let delta = start.duration(to: clock.now).components
                 playhead = offset + Double(delta.seconds) + Double(delta.attoseconds) / 1e18
                 if playhead >= timeline.duration {
-                    withAnimation(.easeInOut(duration: 0.65)) { completed = true }
+                    withAnimation(.easeOut(duration: 0.22)) { completed = true }
                 }
+            }
+        }
+        // Leave the complete route visible for one beat, only while in the foreground.
+        .task(id: completed && !dismissed && scene == .active) {
+            guard completed, !dismissed, scene == .active else { return }
+            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            guard !Task.isCancelled else { return }
+            finish()
+        }
+        // Start only once the parent has finished shrinking the map. Skipping stays instant.
+        .task(id: detailReady && completed && !reduced && scene == .active) {
+            guard detailReady, completed, !reduced, scene == .active else { return }
+            let clock = ContinuousClock()
+            let start = clock.now
+            let offset = cheerTime
+            while cheerTime < 1.65 {
+                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+                let delta = start.duration(to: clock.now).components
+                cheerTime = min(1.65, offset + Double(delta.seconds) + Double(delta.attoseconds) / 1e18)
             }
         }
         .onChange(of: frame.photo) { _, photo in
@@ -223,7 +247,9 @@ struct HikingReplayView: View {
             }
             .padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 32)
+        .padding(.horizontal, 14)
+        .padding(.top, max(12, safeInsets.top + 6))
+        .padding(.bottom, max(32, safeInsets.bottom + 12))
     }
 
     private func elevation(_ progress: Double) -> some View {
@@ -251,41 +277,5 @@ struct HikingReplayView: View {
             }
         }
         .accessibilityHidden(true)
-    }
-
-    private func metric(_ value: String, _ caption: String) -> some View {
-        VStack(spacing: 5) {
-            Text(value).font(.title3.bold()).monospacedDigit()
-            Text(caption).font(.caption).foregroundStyle(.secondary)
-        }.lineLimit(1).minimumScaleFactor(0.55).frame(maxWidth: .infinity)
-    }
-
-    private var summary: some View {
-        ViewThatFits(in: .vertical) {
-            actions
-            ScrollView { actions }.frame(maxHeight: 190)
-        }
-    }
-
-    private var actions: some View {
-        VStack(spacing: 10) {
-            Text(title).font(.title2.bold()).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 4) {
-                metric(distance, L10n.ui("距离"))
-                metric(time, L10n.ui("有效用时"))
-                metric(record.ascentText, L10n.ui("累计爬升"))
-            }
-            visibility
-            HStack {
-                Button(action: finish) {
-                    Text(L10n.ui("查看记录")).font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                        .foregroundStyle(.white).background(green, in: Capsule())
-                }.accessibilityIdentifier("completed.viewActivity")
-                ShareLink(item: [distance, time, record.ascentText].joined(separator: " · ")) {
-                    Image(systemName: "square.and.arrow.up").frame(width: 50, height: 50)
-                        .background(green.opacity(0.1), in: Circle())
-                }.accessibilityLabel(L10n.ui("分享数据"))
-            }
-        }.padding(14)
     }
 }
