@@ -1,24 +1,19 @@
 import MapKit
 import SwiftUI
 
-struct HikingChatMap: View {
+struct HikingTeamChatMap: View {
     let room: ChatRoom
     let sharing: ChatPublicShare
     let onMention: (String) -> Void
     let onProfile: (ChatAuthor) -> Void
     let more: AnyView
-    let destinationContext: HikingDestination?
-    let routes: [HikingPublishedRoute]
-    let selectRoute: ((HikingPublishedRoute) -> Void)?
     let comments: AnyView
     let chatBar: AnyView
     let composing: Bool
     let showingChat: Bool
-    @Binding var showDanmaku: Bool
-    @Binding var routeDetail: HikingPublishedRoute?
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var phase
-    @StateObject private var layer = LiveAvatarLayer(load: HikingChatMap.avatar)
+    @StateObject private var layer = LiveAvatarLayer(load: HikingTeamChatMap.avatar)
 
     @MainActor private static func avatar(_ person: LivePerson) async -> UIImage? {
         await AvatarImages.load(person.author.avatarUrl)
@@ -30,14 +25,10 @@ struct HikingChatMap: View {
     @State private var expires: Date?
     @State private var destination: HikingDestination?
     @State private var lines: [[CLLocationCoordinate2D]] = []
-    @State private var distribution: ChatDistribution?
     @State private var people: [LivePerson] = []
     @State private var showPeople = true
-    @State private var routesVisibility = LiveRouteVisibility.waiting
-    @State private var loading = true
     @State private var refreshFailed = false
     @State private var duration = 0
-    @State private var anonymous = false
     @State private var confirm = false
     @Environment(\.appFeedback) private var feedback
     @State private var retry = UUID()
@@ -45,46 +36,24 @@ struct HikingChatMap: View {
     @State private var offset = 0.0
     @State private var generation = UUID()
 
-    private var team: Bool { room.team != nil }
     private var recordingHere: Bool {
-        recording.phase == .recording && (!team || recording.chatPlanID == room.team?.planId)
+        recording.phase == .recording && recording.chatPlanID == room.team?.planId
     }
-    private var prefix: String { "rooms/\(room.id)/" }
-    private var canShare: Bool { room.capabilities.contains(team ? "team_live" : "avatar") && room.state == "open" }
+    private var canShare: Bool { room.capabilities.contains("team_live") && room.state == "open" }
 
     private var visiblePeople: [LivePerson] {
         sharing.visible(peers: people, showPeers: showPeople && canShare, now: now)
     }
 
-    private var countLabel: String {
-        if !canShare { return L10n.ui("公开位置未开放") }
-        if !showPeople { return visiblePeople.isEmpty ? L10n.ui("已隐藏其他头像") : L10n.ui("仅显示我的位置") }
-        if loading && visiblePeople.isEmpty { return L10n.ui("正在加载公开位置…") }
-        if refreshFailed && visiblePeople.isEmpty { return L10n.ui("位置刷新失败，正在重试") }
-        return L10n.ui("{1} 人公开位置", "\(visiblePeople.count)") + (refreshFailed ? L10n.ui(" · 更新中") : "")
-    }
-
     var body: some View {
-        Group {
-            if team {
-                teamMap
-                    .overlay(alignment: .bottom) {
-                        VStack(spacing: 10) {
-                            comments
-                            if !composing { teamLocation }
-                            chatBar
-                        }
-                    }
-            } else {
-                HikingLiveDestination(layer: layer, destination: destination ?? destinationContext,
-                                      routes: routes, selectRoute: selectRoute, showPeople: $showPeople,
-                                      showDanmaku: $showDanmaku, people: visiblePeople,
-                                      initialRouteID: destinationContext == nil && routes.count == 1 ? routes.first?.versionId : nil,
-                                      areas: distribution?.areas ?? [], places: room.places ?? [], now: now,
-                                      composing: composing, comments: comments, chatBar: chatBar,
-                                      onProfile: onProfile, sharing: sharing, showRoutes: $routesVisibility.visible, detail: $routeDetail)
+        teamMap
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 10) {
+                    comments
+                    if !composing { teamLocation }
+                    chatBar
+                }
             }
-        }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar { mapToolbar }
             .overlay(alignment: .top) { controls }
@@ -106,16 +75,7 @@ struct HikingChatMap: View {
             }
             .onChange(of: phase) { _, value in if value == .background { clear() } }
             .onChange(of: recordingHere) { _, active in
-                if !active {
-                    anonymous = false
-                    if team { duration = 0 }
-                }
-            }
-            .task(id: room.id) {
-                guard !team, routesVisibility == .waiting else { return }
-                guard canShare, !runtime.offline else { routesVisibility = .shown; return }
-                try? await Task.sleep(for: .seconds(1))
-                if !Task.isCancelled, routesVisibility == .waiting { routesVisibility = .preview }
+                if !active { duration = 0 }
             }
             .onChange(of: room.revision) { _, _ in clear() }
             .onDisappear { if !showingChat { clear() } }
@@ -131,19 +91,15 @@ struct HikingChatMap: View {
                     if people.contains(where: { $0.expiresAt <= now }) {
                         people.removeAll { $0.expiresAt <= now }
                     }
-                    if let batch = distribution, (try? ChatWire.date(batch.validUntil)) ?? .distantPast <= now {
-                        distribution = nil
-                    }
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
-            .task(id: duration) { if duration > 0 { await share(anonymousOnly: false) } }
-            .task(id: anonymous) { if anonymous { await share(anonymousOnly: true) } }
+            .task(id: duration) { if duration > 0 { await share() } }
     }
 
     private var teamMap: some View {
         ChatMapCanvas(layer: layer, people: visiblePeople, destination: destination, lines: lines,
-                      areas: distribution?.areas ?? [], places: room.places ?? [], now: now, focus: focus)
+                      areas: [], places: room.places ?? [], now: now, focus: focus)
             .overlay {
                 // Keep the map interactive, including native annotation selection.
                 ZStack {
@@ -172,34 +128,16 @@ struct HikingChatMap: View {
 
     @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            VStack(spacing: 1) {
-                Text(team ? room.title + L10n.ui(" · 队伍") : room.title).font(.headline)
-                if !team {
-                    if destination?.quality == "approximate" {
-                        Text(destination?.sourceKind == "osm" ? L10n.ui("近似范围 · © OpenStreetMap") : L10n.ui("近似范围 · 未核验"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Text(countLabel)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
+            Text(room.title + L10n.ui(" · 队伍")).font(.headline)
             .lineLimit(1)
             .padding(.horizontal, 14).padding(.vertical, 4)
             .glassEffect()
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                if room.capabilities.contains("team_live") || room.capabilities.contains("avatar") {
-                    Toggle(team ? L10n.ui("查看队员位置") : L10n.ui("显示现场头像"), isOn: $showPeople)
+                if room.capabilities.contains("team_live") {
+                    Toggle(L10n.ui("查看队员位置"), isOn: $showPeople)
                 }
-                if !team && recordingHere && room.capabilities.contains("presence") {
-                    Toggle(L10n.ui("参与匿名人数统计（仅上传片区）"), isOn: $anonymous)
-                }
-                if !team, let range = distribution?.range {
-                    Text(L10n.ui("匿名统计 · 近 2 分钟 ") + range + L10n.ui(" 人"))
-                }
-
                 if destination?.sourceKind == "osm",
                    let copyright = URL(string: "https://www.openstreetmap.org/copyright") {
                     Link(L10n.ui("边界数据 © OpenStreetMap contributors · ODbL"), destination: copyright)
@@ -207,7 +145,7 @@ struct HikingChatMap: View {
                 Divider()
                 more
             } label: {
-                Label(L10n.ui("位置共享与更多操作"), systemImage: duration > 0 || sharing.request != nil || anonymous ? "location.fill" : "ellipsis")
+                Label(L10n.ui("位置共享与更多操作"), systemImage: duration > 0 || sharing.request != nil ? "location.fill" : "ellipsis")
             }
         }
     }
@@ -262,7 +200,7 @@ struct HikingChatMap: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: team ? .trailing : .center)
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 12)
         .onChange(of: showPeople) { _, value in
             if !value { people = []; layer.dismiss() }
@@ -273,11 +211,8 @@ struct HikingChatMap: View {
         generation = UUID()
         duration = 0
         expires = nil
-        anonymous = false
         people = []
-        loading = true
         refreshFailed = false
-        distribution = nil
         teamList = false
         pendingProfile = nil
         layer.dismiss()
@@ -291,59 +226,25 @@ struct HikingChatMap: View {
             destination = place
         }
         if let id = room.team?.routeVersionId {
-            lines = (try? await runtime.destinationAPI.routeForFollowing(versionID: id))?.geometry?.lines ?? []
-        }
-        var nextBatch = Date.distantPast
-        while !Task.isCancelled && generation == epoch {
-            let date = Date()
-            if !team, room.capabilities.contains("presence"), date >= nextBatch {
-                nextBatch = date.addingTimeInterval(30)
-                let batch: ChatDistribution? = try? await runtime.api.get(prefix + "presence/")
-                guard !Task.isCancelled, generation == epoch else { return }
-                distribution = batch
-                if let batch, let end = try? ChatWire.date(batch.validUntil) {
-                    nextBatch = max(date.addingTimeInterval(3), end.addingTimeInterval(-offset))
-                }
-            }
-            try? await Task.sleep(for: .seconds(1))
+            let result = try? await runtime.destinationAPI.routeForFollowing(versionID: id)
+            guard !Task.isCancelled, epoch == generation else { return }
+            lines = result?.geometry?.lines ?? []
         }
     }
 
     private func monitorPeople() async {
-        let epoch = generation
-        if let info = room.team {
-            await monitorTeam(info, epoch: epoch)
-            return
-        }
-        loading = true
-        let service = LocationSharingService()
-        await service.monitorAvatars(api: runtime.api, roomID: room.id) { page in
-            guard generation == epoch, showPeople, canShare else { return }
-            do {
-                offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
-                people = try page.items.map { try LivePerson(avatar: $0) }
-                routesVisibility.receive(people, now: Date().addingTimeInterval(offset))
-                refreshFailed = false
-            } catch { refreshFailed = true }
-            loading = false
-        } failed: { revoked in
-            guard generation == epoch else { return }
-            if revoked { people = []; layer.dismiss() }
-            loading = false
-            refreshFailed = true
-        }
+        guard let info = room.team else { return }
+        await monitorTeam(info, epoch: generation)
     }
 
     private func monitorTeam(_ info: ChatPlanInfo, epoch: UUID) async {
         let service = LocationSharingService()
         defer { service.stop() }
-        loading = true
         func receive(_ page: ChatPositions) {
             guard epoch == generation, showPeople, canShare, let time = service.accept(page) else { return }
             guard page.memberRevision == info.memberRevision else {
                 people = []
                 refreshFailed = true
-                loading = false
                 return
             }
             offset = time.timeIntervalSinceNow
@@ -363,13 +264,11 @@ struct HikingChatMap: View {
                 }
                 refreshFailed = false
             } catch { refreshFailed = true }
-            loading = false
         }
         service.subscribe(api: runtime.api, roomID: room.id, receive: receive) {
             guard epoch == generation else { return }
             people = []
             refreshFailed = true
-            loading = false
         }
         try? await Task.sleep(for: .seconds(5))
         while !Task.isCancelled, generation == epoch {
@@ -382,83 +281,56 @@ struct HikingChatMap: View {
                     guard !Task.isCancelled, epoch == generation else { return }
                     if runtime.isRevocation(error) { people = []; return }
                     refreshFailed = true
-                    loading = false
                 }
             }
             try? await Task.sleep(for: .seconds(60))
         }
     }
 
-    private func share(anonymousOnly: Bool) async {
+    private func share() async {
         let epoch = generation
         let probe = ChatLocationProbe()
         let id = UUID().uuidString
         let api = runtime.api
-        let path: String
-        if anonymousOnly { path = "presence/sessions/" }
-        else if let info = room.team { path = "teams/\(info.planId)/live/" }
-        else { return }
         do {
-            let session: ChatSession
-            if let info = room.team, let member = info.memberRevision, let itinerary = info.itineraryRevision {
-                session = try await api.post(path, body: ChatTeamStartBody(clientSessionId: id, takeover: false,
-                                            policyVersion: 1, mode: "fixed", durationMinutes: duration, memberRevision: member, itineraryRevision: itinerary))
-            } else if anonymousOnly, let revision = room.boundaryRevision, !team {
-                guard let placeID = room.destinationId else { throw ChatMapError.unavailable }
-                let place = try await runtime.destinationAPI.destination(placeID, exactBoundary: true)
-                guard !Task.isCancelled, generation == epoch, place.quality == "verified",
-                      place.boundaryRevision == revision, place.geometry != nil else { throw ChatMapError.unavailable }
-                destination = place
-                session = try await api.post(path, body: ChatAnonymousStartBody(clientSessionId: id, takeover: false,
-                                policyVersion: 1, roomId: room.id, boundaryRevision: revision))
-            } else { throw ChatMapError.unavailable }
+            guard let info = room.team, let member = info.memberRevision, let itinerary = info.itineraryRevision else {
+                throw ChatMapError.unavailable
+            }
+            let path = "teams/\(info.planId)/live/"
+            let session: ChatSession = try await api.post(path, body: ChatTeamStartBody(clientSessionId: id, takeover: false,
+                policyVersion: 1, mode: "fixed", durationMinutes: duration, memberRevision: member, itineraryRevision: itinerary))
             let endpoint = path + session.id + "/"
             defer { Task { let _: ChatAck? = try? await api.delete(endpoint) } }
             try Task.checkCancellation()
-            if !anonymousOnly { expires = try ChatWire.date(session.leaseUntil).addingTimeInterval(-offset) }
+            expires = try ChatWire.date(session.leaseUntil).addingTimeInterval(-offset)
             var sequence = 0
             var stoppedSince: CLLocation?
             while !Task.isCancelled && epoch == generation {
                 let fix = try await probe.sample()
                 try Task.checkCancellation()
-                guard epoch == generation, phase == .active else { throw ChatMapError.changed }
-                if (team || anonymousOnly) && !recordingHere { throw ChatMapError.changed }
-                let stamp = fix.timestamp.ISO8601Format()
+                guard epoch == generation, phase == .active, recordingHere else { throw ChatMapError.changed }
                 sequence += 1
-                let result: ChatAccepted
-                if let member = room.team?.memberRevision {
-                    if let start = stoppedSince,
-                       fix.distance(from: start) > 30 || fix.horizontalAccuracy > 30 { stoppedSince = nil }
-                    if stoppedSince == nil, fix.horizontalAccuracy <= 30 { stoppedSince = fix }
-                    let stationary = stoppedSince.map { fix.timestamp.timeIntervalSince($0.timestamp) >= 180 }
-                    let input = ChatTeamUpdateBody(generation: session.generation, seq: String(sequence), sampledAt: stamp,
-                        memberRevision: member, point: .init(lon: fix.coordinate.longitude, lat: fix.coordinate.latitude),
-                        accuracyM: fix.horizontalAccuracy, headingDeg: fix.course >= 0 && fix.speed > 0.8 ? fix.course : nil,
-                        progress: ChatMapGeometry.progress(fix, lines: lines),
-                        stationary: stationary)
-                    result = try await api.put(endpoint, body: input)
-                } else {
-                    guard let revision = room.boundaryRevision, revision == destination?.boundaryRevision,
-                          destination?.quality == "verified", let geometry = destination?.geometry,
-                          ChatMapGeometry.identity(fix, geometry: geometry) == "onsite" else { throw ChatMapError.outside }
-                    let input = ChatAnonymousUpdateBody(generation: session.generation, seq: String(sequence), sampledAt: stamp,
-                        areaKey: ChatMapGeometry.cell(fix.coordinate, anonymous: true),
-                        boundaryRevision: revision, accuracyBand: fix.horizontalAccuracy <= 50 ? "good" : "medium")
-                    result = try await api.put(endpoint, body: input)
-                }
+                if let start = stoppedSince,
+                   fix.distance(from: start) > 30 || fix.horizontalAccuracy > 30 { stoppedSince = nil }
+                if stoppedSince == nil, fix.horizontalAccuracy <= 30 { stoppedSince = fix }
+                let stationary = stoppedSince.map { fix.timestamp.timeIntervalSince($0.timestamp) >= 180 }
+                let input = ChatTeamUpdateBody(generation: session.generation, seq: String(sequence), sampledAt: fix.timestamp.ISO8601Format(),
+                    memberRevision: member, point: .init(lon: fix.coordinate.longitude, lat: fix.coordinate.latitude),
+                    accuracyM: fix.horizontalAccuracy, headingDeg: fix.course >= 0 && fix.speed > 0.8 ? fix.course : nil,
+                    progress: ChatMapGeometry.progress(fix, lines: lines), stationary: stationary)
+                let result: ChatAccepted = try await api.put(endpoint, body: input)
                 let remaining = try ChatWire.date(result.leaseUntil).timeIntervalSinceNow - offset
                 if remaining <= 0 { break }
-                let interval = team ? LocationSharingService.interval(session) : max(5, session.intervalSeconds)
+                let interval = LocationSharingService.interval(session)
                 try await Task.sleep(for: .seconds(min(remaining, Double(interval))))
                 if remaining <= Double(interval) { break }
             }
         } catch {
             if !Task.isCancelled, epoch == generation { feedback.error(error.localizedDescription, source: "chat.map") }
         }
-        if !Task.isCancelled, epoch == generation {
-            if anonymousOnly { anonymous = false } else { duration = 0; expires = nil }
-        }
+        if !Task.isCancelled, epoch == generation { duration = 0; expires = nil }
     }
+
 }
 
 private struct ChatTeamRoster: View {

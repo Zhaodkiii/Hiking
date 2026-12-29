@@ -322,7 +322,6 @@
 "account_management.sign_in.email" = "Email Code";
 "account_management.sign_in.google" = "Sign in with Google";
 "account_management.sign_in.device" = "Guest";
-"打开徒步相机" = "Open Hiking Camera";
 "Enable Camera Access" = "Enable Camera Access";
 "Enable Microphone Access" = "Enable Microphone Access";
 "account_management.deactivation.retention_day" = "%d day";

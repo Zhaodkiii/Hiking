@@ -66,7 +66,7 @@ struct ChatPhotoTestScreen: View {
             } else if let runtime, let recording {
                 if testZoom {
                     NavigationStack {
-                        HikingGuestLiveMap(destination: nil, routes: [], selectRoute: nil)
+                        HikingLiveMapPage()
                     }
                     .recordingTab(active: showsRecording) {
                         HikingRecordingView(session: recording) {

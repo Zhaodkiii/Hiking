@@ -64,14 +64,13 @@ def main():
     default = strings(RESOURCES, "Localizable")
     strings(RESOURCES, "InfoPlist")
     camera = strings(RESOURCES, "SecondCamera")
-    strings(ROOT / "HikingLockCamera", "InfoPlist")
     interface = catalog(RESOURCES / "Interface.xcstrings")
-    for folder in ("HikingLiveWidget", "HikingLockCamera"):
-        extension = catalog(ROOT / folder / "Localizable.xcstrings")
-        for path in (ROOT / folder).rglob("*.swift"):
-            for key in re.findall(r'String\(localized: "([^"]+)"\)', path.read_text()):
-                if key not in extension:
-                    FAILURES.append(f"{path}: missing {key}")
+    widget = ROOT / "HikingLiveWidget"
+    extension = catalog(widget / "Localizable.xcstrings")
+    for path in widget.rglob("*.swift"):
+        for key in re.findall(r'String\(localized: "([^"]+)"\)', path.read_text()):
+            if key not in extension:
+                FAILURES.append(f"{path}: missing {key}")
     for path in APP.rglob("*.swift"):
         source = path.read_text()
         for method, literal in LITERAL.findall(source):

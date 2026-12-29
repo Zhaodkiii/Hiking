@@ -322,7 +322,6 @@
 "account_management.sign_in.email" = "邮箱验证码";
 "account_management.sign_in.google" = "Google 登录";
 "account_management.sign_in.device" = "游客模式";
-"打开徒步相机" = "打开徒步相机";
 "Enable Camera Access" = "允许访问相机";
 "Enable Microphone Access" = "允许访问麦克风";
 "Open Settings" = "打开设置";

@@ -91,7 +91,7 @@ struct ChatRoomDiscovery: View {
             if account != nil, let pending { selected = pending; self.pending = nil }
         }
         .navigationDestination(item: $selected) { item in
-            HikingChatConversation(roomID: item.roomId, startOnMap: true)
+            HikingLiveMapPage(destinationID: item.destinationId)
         }
     }
 

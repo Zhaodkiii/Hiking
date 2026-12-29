@@ -11,7 +11,6 @@ struct HikingLiveMapCanvas: View {
     let people: [LivePerson]
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
-    let areas: [ChatArea]
     let places: [ChatPlace]
     let now: Date
     @Binding var selectedID: String?
@@ -19,14 +18,13 @@ struct HikingLiveMapCanvas: View {
     @Binding var showPeople: Bool
     @Binding var showDanmaku: Bool
     let onProfile: (ChatAuthor) -> Void
-    var live = true
-    var sharing: ChatPublicShare?
-    var home: HomeMapBrowse? = nil
+    var hasRoom = false
+    var home: HomeMapBrowse
     var comments: AnyView?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode = HikingLiveMapMode.terrain
-    private var showTracks: Bool { home?.live == false || showRoutes }
+    private var showTracks: Bool { !home.live || showRoutes }
     @State private var showLayers = false
     @State private var locating = false
     @State private var location: CLLocation?
@@ -39,7 +37,7 @@ struct HikingLiveMapCanvas: View {
 
     private var focus: HikingPublishedRoute? {
         guard showTracks else { return nil }
-        return LiveRouteDetail.focus(in: routes, selectedID: selectedID, standalone: home?.live == false)
+        return LiveRouteDetail.focus(in: routes, selectedID: selectedID, standalone: !home.live)
     }
 
     private struct DetailRequest: Equatable {
@@ -51,13 +49,13 @@ struct HikingLiveMapCanvas: View {
         let route = focus
         let detail = details.first { $0.versionID == route?.versionId }
         HikingLiveMapSurface(layer: layer, people: people, destination: destination, routes: routes,
-                             areas: showPeople ? areas : [], places: places, now: now,
+                             places: places, now: now,
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
                              detail: detail, boundaryAPI: runtime.destinationAPI)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                if home?.live != false { controls.padding(.top, home == nil ? 0 : 52) }
+                if home.live { controls.padding(.top, 52) }
             }
             .task(id: DetailRequest(versionID: route?.versionId, retry: retry)) {
                 failedVersion = nil
@@ -75,9 +73,9 @@ struct HikingLiveMapCanvas: View {
             .onReceive(NotificationCenter.default.publisher(for: .hikingPreviewNetworkRestored)) { _ in
                 if let failedVersion, failedVersion == route?.versionId { retry += 1 }
             }
-            .onChange(of: home?.live) {
+            .onChange(of: home.live) {
                 location = nil
-                mode = home?.satellite == true ? .satellite : .terrain
+                mode = home.satellite ? .satellite : .terrain
             }
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }
@@ -105,9 +103,6 @@ struct HikingLiveMapCanvas: View {
     private var controls: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 10) {
-                if let sharing {
-                    HikingLiveSharing(sharing: sharing).frame(maxWidth: 212)
-                }
                 if let id = focus?.versionId, failedVersion == id {
                     Button(L10n.ui("当前为简图，重试")) { retry += 1 }
                         .font(.caption.bold()).buttonStyle(.glass)
@@ -128,17 +123,15 @@ struct HikingLiveMapCanvas: View {
                     }
                     .disabled(locating).accessibilityLabel(L10n.ui("定位到我")).accessibilityIdentifier("live.locate")
                 }.glassEffect(.regular, in: .capsule)
-                if live || home?.live == true {
-                    control(showRoutes ? L10n.ui("隐藏线路") : L10n.ui("显示线路"),
-                            icon: showRoutes ? "eye.slash" : "point.bottomleft.forward.to.point.topright.scurvepath",
-                            id: "toggleRoutes") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showRoutes.toggle() }
-                    }
-                    .foregroundStyle(.white)
-                    .background(Color(red: 0.015, green: 0.34, blue: 0.17), in: Circle())
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
+                control(showRoutes ? L10n.ui("隐藏线路") : L10n.ui("显示线路"),
+                        icon: showRoutes ? "eye.slash" : "point.bottomleft.forward.to.point.topright.scurvepath",
+                        id: "toggleRoutes") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showRoutes.toggle() }
                 }
+                .foregroundStyle(.white)
+                .background(Color(red: 0.015, green: 0.34, blue: 0.17), in: Circle())
+                .overlay(Circle().strokeBorder(.white, lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
                 if location != nil {
                     control(showRoutes ? L10n.ui("回到线路") : L10n.ui("回到地点"), icon: "scope", id: "recenter") {
                         location = nil
@@ -186,7 +179,7 @@ struct HikingLiveMapCanvas: View {
                             .accessibilityIdentifier("live.layer.\(item.rawValue)")
                         }
                     }
-                    if live {
+                    if hasRoom {
                         VStack(spacing: 10) {
                             Toggle(L10n.ui("现场头像"), systemImage: "person.2", isOn: $showPeople)
                             Divider()

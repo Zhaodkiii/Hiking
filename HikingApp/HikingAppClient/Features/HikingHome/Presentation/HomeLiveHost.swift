@@ -6,7 +6,7 @@ struct HomeLiveHost: ViewModifier {
     @Bindable var live: RecordingLiveSession
     let place: HikingDestination?
     let routes: [HikingPublishedRoute]
-    let selectRoute: (HikingPublishedRoute) -> Void
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
     @Binding var directTarget: OutingPerson?
     @Binding var connection: String?
     let reconnect: Int

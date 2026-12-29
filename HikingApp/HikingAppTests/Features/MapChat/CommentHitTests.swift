@@ -25,11 +25,16 @@ nonisolated final class CommentHitTests: XCTestCase {
         let person = LivePerson(id: "p", author: .init(id: "p", name: "徒步者"), area: "附近",
                                 coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
                                 sampledAt: .now, expiresAt: Date().addingTimeInterval(90))
-        let destination = HikingLiveDestination(
-            layer: layer, destination: nil, routes: [], selectRoute: nil,
-            showPeople: .constant(true), showDanmaku: .constant(true), people: [person],
-            comments: AnyView(MapProbe(view: comments).frame(width: 120, height: 40)),
-            chatBar: AnyView(MapProbe(view: input).frame(height: 46)), showRoutes: .constant(true), detail: .constant(nil))
+        let browse = HomeMapBrowse(groups: [], focus: "fixture", live: true, satellite: false, location: nil,
+                                   reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
+        let destination = HikingLiveMapCanvas(
+            layer: layer, people: [person], destination: nil, routes: [], places: [], now: .now,
+            selectedID: .constant(nil), showRoutes: .constant(true), showPeople: .constant(true),
+            showDanmaku: .constant(true), onProfile: { _ in }, home: browse,
+            comments: AnyView(MapProbe(view: comments).frame(width: 120, height: 40)))
+            .overlay(alignment: .bottom) {
+                MapProbe(view: input).frame(height: 46)
+            }
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let session = HikingRecordingSession(storeDirectory: directory)

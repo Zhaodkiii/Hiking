@@ -184,7 +184,7 @@ extension HomeLiveMapTests {
         let home = HomeMapBrowse(groups: groups, focus: nil, live: false, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         let model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
-                                         routes: [], areas: [], places: [], now: Date(), selectedID: .constant(nil),
+                                         routes: [], places: [], now: Date(), selectedID: .constant(nil),
                                          showTracks: false, mode: .terrain, location: nil, recenter: 0,
                                          reduceMotion: true, home: home)
         let coordinator = model.makeCoordinator()
@@ -219,14 +219,14 @@ extension HomeLiveMapTests {
         var opened: UUID?
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         var model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
-                                         routes: [track], areas: [], places: [], now: Date(), selectedID: .constant(track.versionId),
+                                         routes: [track], places: [], now: Date(), selectedID: .constant(track.versionId),
                                          showTracks: true, mode: .terrain, location: nil, recenter: 0, reduceMotion: true,
                                          home: HomeMapBrowse(groups: [], focus: track.id, live: false, satellite: false,
                                                              location: nil, reset: 0, select: { _ in }, choose: { _ in },
                                                              updateArea: { _ in }, closePreview: {}))
         let coordinator = model.makeCoordinator()
         for photo in [first, second, cover] {
-            model.home?.photoPin = HomePhotoPin(route: track, photo: photo) { opened = photo.id }
+            model.home.photoPin = HomePhotoPin(route: track, photo: photo) { opened = photo.id }
             coordinator.update(map, model: model)
             let pins = map.annotations.compactMap { $0 as? HomePhotoPin }
             if photo.id == cover.id {
@@ -265,8 +265,8 @@ extension HomeLiveMapTests {
                                 sampledAt: now, expiresAt: now.addingTimeInterval(90))
         func model(_ tracks: Bool) -> HikingLiveMapSurface {
             HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: routes,
-                                 areas: [], places: [], now: now, selectedID: .constant("a1"),
-                                 showTracks: tracks, mode: .terrain, location: nil, recenter: 0, reduceMotion: true)
+                                 places: [], now: now, selectedID: .constant("a1"),
+                                 showTracks: tracks, mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: .testLive)
         }
         let coordinator = model(false).makeCoordinator()
         coordinator.update(map, model: model(false))
@@ -293,7 +293,7 @@ extension HomeLiveMapTests {
         let home = HomeMapBrowse(groups: [], focus: "place", live: true, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         func model(_ id: String?, _ detail: LiveRouteDetail? = nil) -> HikingLiveMapSurface {
-            HikingLiveMapSurface(layer: layer, people: [], destination: nil, routes: routes, areas: [], places: [],
+            HikingLiveMapSurface(layer: layer, people: [], destination: nil, routes: routes, places: [],
                                  now: Date(), selectedID: .constant(id), showTracks: true,
                                  mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: home, detail: detail)
         }
@@ -477,7 +477,7 @@ extension HomeLiveMapTests {
                                      updateArea: { _ in XCTFail() }, closePreview: { selection = preview?.parentID },
                                      bottom: 320, preview: preview, focusRoute: { selection = $0 })
             return HikingLiveMapSurface(layer: layer, people: [], destination: preview?.group.place,
-                                        routes: preview?.group.routes ?? [], areas: [], places: [], now: Date(),
+                                        routes: preview?.group.routes ?? [], places: [], now: Date(),
                                         selectedID: .constant(preview?.route?.versionId),
                                         showTracks: true, mode: .terrain, location: nil, recenter: 0,
                                         reduceMotion: true, home: home)
@@ -511,7 +511,7 @@ extension HomeLiveMapTests {
         XCTAssertEqual(map.overlays.count, 6)
         XCTAssertEqual(map.visibleMapRect.midX, overview.midX, accuracy: 2)
         XCTAssertEqual(map.visibleMapRect.width, overview.width, accuracy: 2)
-        coordinator.model.home?.closePreview()
+        coordinator.model.home.closePreview()
         XCTAssertNil(selection)
         coordinator.update(map, model: model())
         XCTAssertEqual(map.visibleMapRect.width, original.width, accuracy: 2)
@@ -596,5 +596,12 @@ extension HomeLiveMapTests {
         XCTAssertEqual(marker.cluster.density?.routes, 5)
         XCTAssertTrue(update([changed]).first === marker)
         XCTAssertTrue(update([]).isEmpty)
+    }
+}
+
+@MainActor extension HomeMapBrowse {
+    static var testLive: Self {
+        .init(groups: [], focus: "fixture", live: true, satellite: false, location: nil,
+              reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
     }
 }

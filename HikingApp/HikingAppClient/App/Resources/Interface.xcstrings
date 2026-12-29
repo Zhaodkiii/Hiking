@@ -28495,24 +28495,6 @@
         }
       }
     },
-    "徒步相机": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiking Camera"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "徒步相机"
-          }
-        }
-      }
-    },
     "徒步线路": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -30057,24 +30039,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开已保存的行前卡"
-          }
-        }
-      }
-    },
-    "打开徒步相机": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Hiking Camera"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开徒步相机"
           }
         }
       }
@@ -61593,24 +61557,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "请解锁并允许添加照片"
-          }
-        }
-      }
-    },
-    "请解锁并在徒步相机中授权相机": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unlock and grant camera access in Hiking Camera"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请解锁并在徒步相机中授权相机"
           }
         }
       }

@@ -7,17 +7,6 @@ import WidgetKit
 struct HikingLiveWidgetBundle: WidgetBundle {
     var body: some Widget {
         HikingLiveWidget()
-        HikingCameraControl()
-    }
-}
-
-private struct HikingCameraControl: ControlWidget {
-    var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "cn.zhaodk.DreamHua.camera") {
-            ControlWidgetButton(action: HikingCameraIntent()) {
-                Label(String(localized: "徒步相机"), systemImage: "camera.fill")
-            }
-        }.displayName("徒步相机")
     }
 }
 

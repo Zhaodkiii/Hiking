@@ -4,35 +4,27 @@ struct HikingChatConversation: View {
     let roomID: String
     private let outing: OutingPerson?
     private let invitationID: String?
-    private let startsOnMap: Bool
-    private let destination: HikingDestination?
-    private let routes: [HikingPublishedRoute]
-    private let selectRoute: ((HikingPublishedRoute) -> Void)?
+    private let startsOnTeamMap: Bool
     @State private var session = ConversationSession()
     @State private var showingOtherPage = false
 
-    init(roomID: String, outing: OutingPerson? = nil, invitationID: String? = nil, startOnMap: Bool = false,
-         destination: HikingDestination? = nil, routes: [HikingPublishedRoute] = [],
-         selectRoute: ((HikingPublishedRoute) -> Void)? = nil) {
+    init(roomID: String, outing: OutingPerson? = nil, invitationID: String? = nil, startOnTeamMap: Bool = false) {
         self.roomID = roomID
         self.outing = outing
         self.invitationID = invitationID
-        startsOnMap = startOnMap
-        self.destination = destination
-        self.routes = routes
-        self.selectRoute = selectRoute
+        startsOnTeamMap = startOnTeamMap
     }
 
     var body: some View {
-        page(map: startsOnMap, pushed: false)
+        page(map: startsOnTeamMap, pushed: false)
             .navigationDestination(isPresented: $showingOtherPage) {
-                page(map: !startsOnMap, pushed: true)
+                page(map: !startsOnTeamMap, pushed: true)
             }
     }
 
     private func page(map: Bool, pushed: Bool) -> some View {
         ConversationPage(roomID: roomID, session: session, map: map, pushed: pushed,
-                         destination: destination, routes: routes, selectRoute: selectRoute,
+                         destination: nil, routes: [], selectRoute: nil,
                          showingOtherPage: $showingOtherPage, outing: outing, invitationID: invitationID)
     }
 }
@@ -84,9 +76,8 @@ struct ConversationPage: View {
     @State private var loading = true
     @State private var failure: String?
     @State private var member: ChatAuthor?
-    @State private var routeDetail: HikingPublishedRoute?
     private var covered: Bool {
-        member != nil || details != nil || routeDetail != nil || (!pushed && showingOtherPage)
+        liveMapRoom != nil || member != nil || details != nil || (!pushed && showingOtherPage)
     }
     @State private var report: ChatMessage?
     @State private var confirmDiscard = false
@@ -111,6 +102,7 @@ struct ConversationPage: View {
     @State private var directTarget: OutingPerson?
     @State private var sourceRoom: ChatRoom?
     @State private var details: ChatRoom?
+    @State private var liveMapRoom: ChatRoom?
     @State private var requestedMap = false
     @Environment(\.appFeedback) private var feedback
     @State private var jump = 0
@@ -169,6 +161,10 @@ struct ConversationPage: View {
             ChatRoomDetails(room: room, initial: destination, selectRoute: selectRoute,
                             showMap: { requestedMap = true })
         }
+        .navigationDestination(item: $liveMapRoom) { room in
+            HikingLiveMapPage(destinationID: room.destinationId, destination: destination, routes: routes,
+                              selectRoute: selectRoute)
+        }
         .task(id: attempt) { await load() }
         .task(id: phase) {
             guard phase == .active else { return }
@@ -186,6 +182,7 @@ struct ConversationPage: View {
             NoticeHub.shared.visibleRoom = roomID
             session.appear(pageID)
             if requestedMap { requestedMap = false; switchPage() }
+            if !map, !loading, runtime.activeRoom?.id != roomID { attempt = UUID() }
         }
         .onDisappear {
             visible = false
@@ -235,17 +232,15 @@ struct ConversationPage: View {
 
     private func conversation(_ room: ChatRoom) -> some View {
         VStack(spacing: 0) {
-            if map && room.type != "direct" && room.state == "open" {
-                HikingChatMap(room: room, sharing: sharing, onMention: { mention = $0 }, onProfile: { member = $0 },
-                              more: AnyView(moreActions(room)), destinationContext: destination,
-                              routes: routes, selectRoute: selectRoute,
+            if map && room.team != nil && room.state == "open" {
+                HikingTeamChatMap(room: room, sharing: sharing, onMention: { mention = $0 }, onProfile: { member = $0 },
+                                  more: AnyView(moreActions(room)),
                               comments: AnyView(LiveMapComments(enabled: showDanmaku,
                                                                open: switchPage, inset: room.team == nil ? 0 : 16,
                                                                session: session,
                                                                inspect: { member = $0 })),
                               chatBar: AnyView(mapBar(room)), composing: composing,
-                              showingChat: session.viewingImage || covered, showDanmaku: $showDanmaku,
-                              routeDetail: $routeDetail)
+                              showingChat: session.viewingImage || covered)
                     .environment(\.openOutingChat, { target, person in
                         directTarget = person
                         openDirect(target)
@@ -274,7 +269,7 @@ struct ConversationPage: View {
                     OutingChatHeader(model: pair, focus: invitationID)
                 }
                 ChatTimelineView(room: room, firstUnread: firstUnread.flatMap { runtime.unreadMarker(in: room.id, entry: $0) }, focus: invitationID, session: session, visible: visible, jump: jump,
-                                 canMarkRead: visible && details == nil && !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
+                                 canMarkRead: visible && details == nil && liveMapRoom == nil && !session.viewingImage && phase == .active && (pushed || !showingOtherPage) &&
                                      member == nil && report == nil && history == nil,
                                  inspect: { member = $0 }, reply: { reply.wrappedValue = $0 }, report: { report = $0 },
                                  context: { history = .init(anchor: $0) }) {
@@ -412,7 +407,10 @@ struct ConversationPage: View {
     private func switchPage() {
         if pushed && recording != nil { showingOtherPage = false }
         else if pushed { dismiss() }
-        else { showingOtherPage = true }
+        else if let room = sourceRoom, room.type == "destination" {
+            sharing.stop()
+            liveMapRoom = room
+        } else { showingOtherPage = true }
     }
 
     @ViewBuilder private func mapBar(_ room: ChatRoom) -> some View {

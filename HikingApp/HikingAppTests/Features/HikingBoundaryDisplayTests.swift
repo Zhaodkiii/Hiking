@@ -10,8 +10,8 @@ nonisolated final class HikingBoundaryDisplayTests: XCTestCase {
         let polygon = MKPolygon(coordinates: points, count: points.count)
         for mode in HikingLiveMapMode.allCases {
             let model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
-                routes: [], areas: [], places: [], now: Date(), selectedID: .constant(nil),
-                showTracks: false, mode: mode, location: nil, recenter: 0, reduceMotion: true)
+                routes: [], places: [], now: Date(), selectedID: .constant(nil),
+                showTracks: false, mode: mode, location: nil, recenter: 0, reduceMotion: true, home: .testLive)
             let coordinator = model.makeCoordinator()
             coordinator.update(map, model: model)
             for meters in [1500.0, 40000.0] {

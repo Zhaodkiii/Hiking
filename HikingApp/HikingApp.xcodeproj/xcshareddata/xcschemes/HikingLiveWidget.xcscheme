@@ -18,6 +18,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "162C23F356AD6852D2190000"
                BuildableName = "HikingLiveWidget.appex"
+               BlueprintName = "HikingLiveWidget"
                ReferencedContainer = "container:HikingApp.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>

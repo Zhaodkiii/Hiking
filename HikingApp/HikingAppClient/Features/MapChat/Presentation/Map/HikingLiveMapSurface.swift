@@ -57,7 +57,6 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     let people: [LivePerson]
     let destination: HikingDestination?
     let routes: [HikingPublishedRoute]
-    let areas: [ChatArea]
     let places: [ChatPlace]
     let now: Date
     @Binding var selectedID: String?
@@ -66,7 +65,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     let location: CLLocation?
     let recenter: Int
     let reduceMotion: Bool
-    var home: HomeMapBrowse? = nil
+    var home: HomeMapBrowse
     var detail: LiveRouteDetail? = nil
     var boundaryAPI: DestinationAPI? = nil
 
@@ -75,10 +74,8 @@ struct HikingLiveMapSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> FullScreenMapHost<MKMapView> {
         let map = MKMapView()
         map.delegate = context.coordinator
-        if home != nil {
-            let status = CLLocationManager().authorizationStatus
-            map.showsUserLocation = status == .authorizedWhenInUse || status == .authorizedAlways
-        }
+        let status = CLLocationManager().authorizationStatus
+        map.showsUserLocation = status == .authorizedWhenInUse || status == .authorizedAlways
         map.showsCompass = false
         map.showsScale = true
         map.isRotateEnabled = false
@@ -92,7 +89,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
         }
         map.accessibilityIdentifier = "live.map"
-        return FullScreenMapHost(map: map, surface: home == nil ? "destination" : "home")
+        return FullScreenMapHost(map: map, surface: "home")
     }
 
     func updateUIView(_ host: FullScreenMapHost<MKMapView>, context: Context) {
@@ -136,8 +133,8 @@ struct HikingLiveMapSurface: UIViewRepresentable {
 
         private func updateBoundaries(_ map: MKMapView) {
             guard let api = model.boundaryAPI else { return }
-            if let home = model.home, home.search != nil {
-                boundaries.update(map, places: home.markerGroups.compactMap(\.place), api: api)
+            if model.home.search != nil {
+                boundaries.update(map, places: model.home.markerGroups.compactMap(\.place), api: api)
             } else {
                 boundaries.update(map, places: [model.destination].compactMap { $0 }, api: api)
             }
@@ -155,7 +152,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let changed = !initialized || !model.routes.elementsEqual(next.routes, by: {
                 $0.versionId == $1.versionId && ($0.geometry == nil) == ($1.geometry == nil)
             })
-            let selection = !initialized || lastSelection != next.selectedID || model.home?.focus != next.home?.focus
+            let selection = !initialized || lastSelection != next.selectedID || model.home.focus != next.home.focus
             lastSelection = next.selectedID
             // Precision changes invalidate the overlay, never the user's camera.
             let precisionChanged = model.detail?.versionID != next.detail?.versionID
@@ -163,27 +160,27 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let redraw = changed || precisionChanged || selection || layersChanged
             // MapKit overlays do not inherit SwiftUI transitions. Fade only on a
             // mode switch within this place, never for individual position updates.
-            if initialized, layersChanged, !next.reduceMotion, next.home?.live == true,
-               model.home?.live == true, model.home?.focus == next.home?.focus {
+            if initialized, layersChanged, !next.reduceMotion, next.home.live,
+               model.home.live, model.home.focus == next.home.focus {
                 let fade = CATransition()
                 fade.type = .fade
                 fade.duration = 0.25
                 map.layer.add(fade, forKey: "liveMode")
             }
-            let mode: HikingLiveMapMode = next.home.map { $0.live ? next.mode : ($0.satellite ? .satellite : .terrain) } ?? next.mode
+            let mode: HikingLiveMapMode = next.home.live ? next.mode : (next.home.satellite ? .satellite : .terrain)
             let style = lastMode != mode
             lastMode = mode
             let locate = model.location?.timestamp != next.location?.timestamp
             let focusChanged = selection || model.recenter != next.recenter || model.destination?.id != next.destination?.id
             if focusChanged { manuallyPositioned = false }
-            let returningToPreview = model.home?.search != nil && next.home?.search == nil && next.home?.preview != nil
-            let previousPreview = model.home?.preview
-            let preview = next.home?.preview
+            let returningToPreview = model.home.search != nil && next.home.search == nil && next.home.preview != nil
+            let previousPreview = model.home.preview
+            let preview = next.home.preview
             if let previousPreview, previousPreview.route == nil, preview?.parentID == previousPreview.group.id {
                 placeCamera = (previousPreview.group.id, map.visibleMapRect)
             }
-            if next.home?.search == nil, preview?.group.id != placeCamera?.id { placeCamera = nil }
-            let resized = preview != nil && model.home?.bottom != next.home?.bottom
+            if next.home.search == nil, preview?.group.id != placeCamera?.id { placeCamera = nil }
+            let resized = preview != nil && model.home.bottom != next.home.bottom
             let fit = focusChanged || ((changed || resized) && !manuallyPositioned)
             model = next
             defer { updateBoundaries(map) }
@@ -213,7 +210,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             if redraw { draw(on: map) }
             updateMarkers(map)
-            let photo = next.home?.photoPin
+            let photo = next.home.photoPin
             if photoPin !== photo {
                 if let photoPin { map.removeAnnotation(photoPin) }
                 photoPin = photo
@@ -226,17 +223,16 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             }
             model.layer.hike.map = map
             model.layer.apply(visible, on: map, now: next.now)
-            if let home = next.home {
-                if home.focus == nil, home.location != nil, !map.showsUserLocation {
-                    let status = CLLocationManager().authorizationStatus
-                    map.showsUserLocation = status == .authorizedWhenInUse || status == .authorizedAlways
-                }
-                viewport.update(map, input: home, animated: initialized && !next.reduceMotion)
-                if home.focus == nil {
-                    initialized = true
-                    hasFrame = false
-                    return
-                }
+            let home = next.home
+            if home.focus == nil, home.location != nil, !map.showsUserLocation {
+                let status = CLLocationManager().authorizationStatus
+                map.showsUserLocation = status == .authorizedWhenInUse || status == .authorizedAlways
+            }
+            viewport.update(map, input: home, animated: initialized && !next.reduceMotion)
+            if home.focus == nil {
+                initialized = true
+                hasFrame = false
+                return
             }
             if let saved = placeCamera, preview?.focusID == saved.id {
                 placeCamera = nil
@@ -259,7 +255,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 map.setCamera(camera, animated: initialized && !next.reduceMotion)
             }
             if locate {
-                if next.location != nil || next.home == nil { map.showsUserLocation = next.location != nil }
+                if next.location != nil { map.showsUserLocation = true }
                 if let fix = next.location {
                     map.setRegion(.init(center: HikingCoordinates.display(fix.coordinate),
                                         latitudinalMeters: 1100, longitudinalMeters: 1100),
@@ -287,8 +283,8 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             for track in ordered {
                 let active = track.id == selected
                 let muted = selected != nil && !active
-                var color = active && model.home == nil ? UIColor.systemOrange : track.color
-                if active, model.home?.preview?.group.place == nil, model.home?.preview?.route != nil {
+                var color = track.color
+                if active, model.home.preview?.group.place == nil, model.home.preview?.route != nil {
                     color = viewport.color(for: track.id) ?? color
                 }
                 if !muted {
@@ -304,7 +300,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
         private func updateMarkers(_ map: MKMapView) {
             var entries: [(String, CLLocationCoordinate2D, String)] = []
             var names = Set<String>()
-            if let destination = model.destination, let center = destination.center, model.home != nil, model.selectedID == nil {
+            if let destination = model.destination, let center = destination.center, model.selectedID == nil {
                 entries.append((destination.name, HikingCoordinates.display(center), "mountain.2.fill"))
             }
             if model.showTracks, let selected = model.selectedID {
@@ -317,11 +313,6 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                         entries.append((L10n.ui("终点"), end, "flag.checkered"))
                     }
                 }
-            }
-            for area in model.areas {
-                names.insert(area.name)
-                let point = CLLocationCoordinate2D(latitude: area.center.lat, longitude: area.center.lon)
-                entries.append((L10n.ui("{1} · {2} 人", "\(area.name)", "\(area.range)"), HikingCoordinates.display(point), "person.2.fill"))
             }
             for place in model.places where names.insert(place.name).inserted {
                 let point = CLLocationCoordinate2D(latitude: place.point.lat, longitude: place.point.lon)
@@ -365,8 +356,8 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 let top = min(map.bounds.height * 0.23, map.safeAreaInsets.top + 96)
                 let bottom: CGFloat
                 let right: CGFloat
-                if let home = model.home, home.preview != nil {
-                    bottom = min(max(0, map.bounds.height - top - 60), home.bottom + map.safeAreaInsets.bottom + 28)
+                if model.home.preview != nil {
+                    bottom = min(max(0, map.bounds.height - top - 60), model.home.bottom + map.safeAreaInsets.bottom + 28)
                     right = 38
                 } else {
                     bottom = min(map.bounds.height * 0.49, 210 + map.safeAreaInsets.bottom)
@@ -445,9 +436,9 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                 model.layer.hike.selected = pin.markerID
                 return
             }
-            if let marker = annotation as? HomeMarker, let home = model.home, home.focus == nil {
+            if let marker = annotation as? HomeMarker, model.home.focus == nil {
                 mapView.deselectAnnotation(marker, animated: false)
-                viewport.select(marker, on: mapView, input: home, animated: !model.reduceMotion)
+                viewport.select(marker, on: mapView, input: model.home, animated: !model.reduceMotion)
                 return
             }
             _ = model.layer.select(annotation, on: mapView)
@@ -473,19 +464,19 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             guard dragging else { return }
             model.layer.hike.panned()
             manuallyPositioned = true
-            if model.home?.focus == nil { viewport.beganPan() }
+            if model.home.focus == nil { viewport.beganPan() }
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            if let home = model.home { viewport.moved(mapView, input: home) }
+            viewport.moved(mapView, input: model.home)
             updateBoundaries(mapView)
             boundaries.refreshStyle(mapView)
         }
 
         @objc func tap(_ recognizer: UITapGestureRecognizer) {
             guard let map = recognizer.view as? MKMapView, model.showTracks else { return }
-            if let home = model.home, !home.live, home.search == nil, home.preview == nil {
-                if home.focus != nil { home.closePreview() }
+            if !model.home.live, model.home.search == nil, model.home.preview == nil {
+                if model.home.focus != nil { model.home.closePreview() }
                 return
             }
             selectTrack(at: recognizer.location(in: map), on: map)
@@ -507,13 +498,14 @@ struct HikingLiveMapSurface: UIViewRepresentable {
                     if distance < best { best = distance; selected = track.id }
                 }
             }
-            if let home = model.home, let search = home.search {
+            let home = model.home
+            if let search = home.search {
                 if let selected, let group = home.groups.first(where: { $0.routes.first?.versionId == selected }) {
                     home.select(group)
                 } else if search.selected != nil {
                     search.dismissPreview()
                 }
-            } else if let home = model.home, home.preview != nil {
+            } else if home.preview != nil {
                 home.handlePreviewTap(versionID: selected)
             } else if let selected { model.selectedID = selected }
         }

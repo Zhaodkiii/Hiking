@@ -137,8 +137,8 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
             }
         }
         try check(HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
-            destination: nil, routes: [], areas: [], places: [], now: .now, selectedID: .constant(nil),
-            showTracks: false, mode: .terrain, location: nil, recenter: 0, reduceMotion: true))
+            destination: nil, routes: [], places: [], now: .now, selectedID: .constant(nil),
+            showTracks: false, mode: .terrain, location: nil, recenter: 0, reduceMotion: true, home: .testLive))
         try check(ChatMapCanvas(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
             destination: nil, lines: [], areas: [], places: [], now: .now, focus: nil))
     }

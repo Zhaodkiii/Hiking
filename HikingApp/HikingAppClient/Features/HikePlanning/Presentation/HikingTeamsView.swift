@@ -356,7 +356,7 @@ struct HikingTeamsView: View {
                 } else if let snapshot, !changed, plan.lifecycle == "confirmed",
                           let start = plan.startsAt, start <= Date.now {
                     NavigationLink {
-                        HikingChatConversation(roomID: snapshot.roomId, startOnMap: true)
+                        HikingChatConversation(roomID: snapshot.roomId, startOnTeamMap: true)
                     } label: { primary(L10n.ui("查看队友"), "map.fill") }
                 } else if let coordinate = meeting?.coordinate, plan.lifecycle == "confirmed",
                           !changed, let date, date.timeIntervalSinceNow < 86400 {

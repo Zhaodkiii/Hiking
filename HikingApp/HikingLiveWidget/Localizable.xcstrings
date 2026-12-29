@@ -89,24 +89,6 @@
         }
       }
     },
-    "徒步相机" : {
-      "extractionState" : "manual",
-      "generatesSymbol" : false,
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hiking Camera"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "徒步相机"
-          }
-        }
-      }
-    },
     "徒步记录中" : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
@@ -121,24 +103,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "徒步记录中"
-          }
-        }
-      }
-    },
-    "打开徒步相机" : {
-      "extractionState" : "manual",
-      "generatesSymbol" : false,
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Hiking Camera"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开徒步相机"
           }
         }
       }

@@ -24,13 +24,15 @@ struct HikingHomeMap: View {
     let locationTarget: HikingHomeMapLocation?
     @Binding var liveGroup: HomeExploreGroup?
     @Binding var requestedPlace: HomeExploreGroup?
-    let selectRoute: (HikingPublishedRoute) -> Void
+    let selectRoute: ((HikingPublishedRoute) -> Void)?
+    var standaloneExit: (() -> Void)? = nil
 
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var avatars = LiveAvatarLayer(load: { await AvatarImages.load($0.author.avatarUrl) })
     @State private var live = RecordingLiveSession()
+    @State private var initializedStandalone = false
     @State private var choices: [HomeExploreGroup] = []
     @State private var reset = 0
     @State private var satellite = false
@@ -72,7 +74,7 @@ struct HikingHomeMap: View {
     }
 
     private var browse: HomeMapBrowse {
-        HomeMapBrowse(groups: search?.groups ?? groups, density: search == nil ? density : [], focus: liveGroup?.id ?? mapPreview?.focusID, live: place != nil,
+        HomeMapBrowse(groups: search?.groups ?? groups, density: search == nil ? density : [], focus: liveGroup?.id ?? mapPreview?.focusID, live: liveGroup != nil,
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
@@ -83,7 +85,7 @@ struct HikingHomeMap: View {
     var body: some View {
         canvas
             .overlay(alignment: .top) {
-                if let place { header(place).transition(.opacity) }
+                if let liveGroup { header(liveGroup.place).transition(.opacity) }
                 else if let search {
                     if !search.term.isEmpty {
                         HStack {
@@ -101,8 +103,8 @@ struct HikingHomeMap: View {
                 } else { exploreHeader }
             }
             .overlay(alignment: .bottom) {
-                if let place {
-                    bottom(place)
+                if let liveGroup {
+                    bottom(liveGroup.place)
                         .liveComposerVisibility(hidden: !avatars.selection.isEmpty)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if selection == nil && search == nil {
@@ -113,6 +115,11 @@ struct HikingHomeMap: View {
                             .disabled(locating)
                     }.padding(.trailing, 16).padding(.bottom, controlsInset + 12)
                 }
+            }
+            .onAppear {
+                guard standaloneExit != nil, !initializedStandalone, let liveGroup else { return }
+                initializedStandalone = true
+                configureLive(liveGroup)
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: place?.id)
             .sensoryFeedback(.selection, trigger: place?.id)
@@ -215,12 +222,12 @@ struct HikingHomeMap: View {
 
     private var canvas: some View {
         HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
-                            destination: place ?? mapPreview?.group.place, routes: items, areas: [], places: live.room?.places ?? [],
+                            destination: place ?? mapPreview?.group.place, routes: items, places: live.room?.places ?? [],
                             now: live.locationTime, selectedID: mapRouteID,
                             showRoutes: $routesVisibility.visible,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onProfile: { live.member = $0 },
-                            live: live.room != nil, home: browse, comments: mapComments)
+                            hasRoom: live.room != nil, home: browse, comments: mapComments)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
                 live.sharing.stop()
@@ -237,13 +244,17 @@ struct HikingHomeMap: View {
         guard group.place != nil else { selection = group.target; return }
         search?.focused = false
         if search == nil { selection = nil }
+        configureLive(group)
+        liveGroup = group
+    }
+
+    private func configureLive(_ group: HomeExploreGroup) {
         loaded = nil
         failed = false
         connection = nil
-        routesVisibility = runtime.offline || runtime.destinationAPI.accountID == nil ? .shown : .waiting
+        routesVisibility = group.place == nil || runtime.offline || runtime.destinationAPI.accountID == nil ? .shown : .waiting
         showPeople = true
-        selectedID = group.routes.count == 1 && group.place?.publishedRouteCount == 1 ? group.routes.first?.versionId : nil
-        liveGroup = group
+        selectedID = group.routes.count == 1 && (group.place == nil || group.place?.publishedRouteCount == 1) ? group.routes.first?.versionId : nil
     }
 
     private func endEditing() {
@@ -258,6 +269,7 @@ struct HikingHomeMap: View {
         liveGroup = nil
         selectedID = nil
         loaded = nil
+        standaloneExit?()
     }
 
     private var exploreHeader: some View {
@@ -289,25 +301,25 @@ struct HikingHomeMap: View {
         .buttonBorderShape(.circle).padding(.horizontal, 16).padding(.top, 8)
     }
 
-    private func header(_ place: HikingDestination) -> some View {
+    private func header(_ place: HikingDestination?) -> some View {
         HStack {
             Button(L10n.ui("退出现场"), systemImage: "xmark") {
                 if live.hasUnsentPhoto { live.confirmingExit = true } else { exit() }
             }.accessibilityIdentifier("home.exitLive")
             Spacer()
-            Button { placeDetail = true } label: {
+            Button { if place != nil { placeDetail = true } } label: {
                 VStack(spacing: 0) {
-                    Text(place.name).font(.headline)
+                    Text(place?.name ?? items.first?.title ?? L10n.ui("现场地图")).font(.headline)
                     if live.sharing.request != nil { Text(L10n.ui("正在共享位置")).font(.caption) }
                     else if live.room != nil && showPeople && !runtime.offline {
                         Text(live.people.isEmpty ? L10n.ui("暂无位置共享") : L10n.ui("{1} 人共享位置", "\(live.people.count)")).font(.caption)
                     } else { Text(L10n.ui("地点详情")).font(.caption) }
                 }.lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
                     .glassEffect(.regular.interactive())
-            }.buttonStyle(.plain).accessibilityIdentifier("home.livePlace")
+            }.buttonStyle(.plain).disabled(place == nil).accessibilityIdentifier("home.livePlace")
             Spacer()
             Menu {
-                Button(L10n.ui("地点详情"), systemImage: "mountain.2") { placeDetail = true }
+                if place != nil { Button(L10n.ui("地点详情"), systemImage: "mountain.2") { placeDetail = true } }
                 if live.sharing.request != nil {
                     Button(L10n.ui("停止共享位置"), systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
                 } else if live.room?.capabilities.contains("avatar") == true {
@@ -323,7 +335,7 @@ struct HikingHomeMap: View {
         .padding(.horizontal, 14).padding(.top, 6)
     }
 
-    private func bottom(_ place: HikingDestination) -> some View {
+    private func bottom(_ place: HikingDestination?) -> some View {
         VStack(spacing: 8) {
             if !live.composing && avatars.selection.isEmpty {
                 let route = routesVisibility.visible ? items.first { $0.versionId == selectedID } : nil
@@ -335,7 +347,7 @@ struct HikingHomeMap: View {
                 if failed {
                     Button(L10n.ui("线路未全部加载，轻点重试")) { retry += 1 }.buttonStyle(.glass)
                 }
-                if loaded == nil && items.isEmpty && !failed && place.publishedRouteCount > 0 {
+                if loaded == nil && items.isEmpty && !failed && (place?.publishedRouteCount ?? 0) > 0 {
                     ProgressView().padding().glassEffect()
                 } else {
                     HikingLiveRouteCards(routes: items, selectedID: mapRouteID,
@@ -343,7 +355,7 @@ struct HikingHomeMap: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            chatBar
+            if place != nil { chatBar }
         }
         .padding(.bottom, live.composing ? 0 : 8)
         .environment(\.chatImageSession, live.session)
@@ -412,6 +424,68 @@ struct HikingHomeMap: View {
                 }
             }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }
+}
+
+/// A navigation entry uses the same live map as the home screen, with an exit back to its caller.
+struct HikingLiveMapPage: View {
+    var destinationID: String? = nil
+    var destination: HikingDestination? = nil
+    var routes: [HikingPublishedRoute] = []
+    var selectRoute: ((HikingPublishedRoute) -> Void)? = nil
+    @Environment(ChatRuntime.self) private var runtime
+    @Environment(\.dismiss) private var dismiss
+    @State private var launch = HomeMapLaunch()
+    @State private var resolved: HikingDestination?
+    @State private var failed = false
+    @State private var retry = 0
+
+    private var placeID: String? { destination?.id ?? destinationID ?? routes.first?.destinationId }
+
+    var body: some View {
+        Group {
+            if let place = destination ?? resolved {
+                map(HomeExploreGroup(place: place, routes: routes))
+            } else if placeID == nil {
+                map(HomeExploreGroup(place: nil, routes: routes))
+            } else {
+                VStack {
+                    if failed {
+                        Button(L10n.ui("加载失败，重试")) { retry += 1 }.buttonStyle(.glass)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    Button(L10n.ui("退出现场"), systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
+                        .buttonBorderShape(.circle).padding(.horizontal, 14).padding(.top, 6)
+                }
+            }
+        }
+        .tint(HikingHomeColor.ink)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .task(id: retry) {
+            guard destination == nil, resolved == nil, let placeID else { return }
+            failed = false
+            do {
+                let place = try await runtime.destinationAPI.destination(placeID)
+                try Task.checkCancellation()
+                resolved = place
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+
+    private func map(_ group: HomeExploreGroup) -> some View {
+        HikingHomeMap(preview: nil, groups: [], launch: launch, region: "", loading: false,
+                      layer: .constant(.mixed), area: .constant(nil), selection: .constant(nil),
+                      account: {}, controlsInset: 0, locationTarget: nil,
+                      liveGroup: .constant(group), requestedPlace: .constant(nil),
+                      selectRoute: selectRoute, standaloneExit: { dismiss() })
     }
 }
 

@@ -107,9 +107,9 @@ nonisolated final class LiveHikeTests: XCTestCase {
                                 area: "合肥市包河区附近", coordinate: .init(latitude: 31.82, longitude: 117.31),
                                 avatarRevision: "", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
         person.look = TrailLook(character: "Russell")
-        let map = HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: [], areas: [],
+        let map = HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: [],
             places: [], now: Date(), selectedID: .constant(nil), showTracks: false, mode: .terrain,
-            location: nil, recenter: 0, reduceMotion: true)
+            location: nil, recenter: 0, reduceMotion: true, home: .testLive)
         let panel = HikingLivePeoplePanel(layer: layer, profile: { _ in }, onDirect: { _,_ in })
         let host = UIHostingController(rootView: map.ignoresSafeArea().overlay(alignment: .bottom) {
             panel.environment(runtime)

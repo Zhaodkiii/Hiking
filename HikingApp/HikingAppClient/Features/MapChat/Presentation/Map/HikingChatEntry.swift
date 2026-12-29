@@ -16,8 +16,8 @@ struct DestinationMapContext {
     var relation: PlaceRelation = .all
     var heroHeight: CGFloat? = nil
 
-    func browseMap() -> some View {
-        HikingGuestLiveMap(destination: destination, routes: routes, selectRoute: selectRoute)
+    func browseMap(destinationID: String?) -> some View {
+        HikingLiveMapPage(destinationID: destinationID, destination: destination, routes: routes, selectRoute: selectRoute)
     }
 }
 
@@ -45,7 +45,7 @@ struct HikingChatEntry: View {
             }
         } else if let map {
             NavigationLink {
-                map.browseMap()
+                map.browseMap(destinationID: destinationID)
             } label: {
                 DestinationChatCard(action: L10n.ui("查看地图"), message: L10n.ui("登录后查看现场消息，与徒步者交流"), map: map)
             }
@@ -75,7 +75,7 @@ struct HikingTeamChatLink: View {
     var body: some View {
         Group {
             if let room {
-                HikingChatConversation(roomID: room.roomId, startOnMap: true)
+                HikingChatConversation(roomID: room.roomId, startOnTeamMap: true)
             } else if let error {
                 ContentUnavailableView {
                     Label(L10n.ui("暂时无法进入队伍"), systemImage: "person.2.slash")
@@ -109,7 +109,7 @@ private struct DestinationChatLink: View {
         VStack(spacing: 0) {
             if let map, runtime.disabled || failed || (loaded && room == nil) {
                 NavigationLink {
-                    map.browseMap()
+                    map.browseMap(destinationID: id)
                 } label: {
                     DestinationChatCard(action: L10n.ui("查看地图"), message: failed ? L10n.ui("现场消息加载失败") : L10n.ui("现场聊天暂未开放"),
                                         map: map)
@@ -129,9 +129,8 @@ private struct DestinationChatLink: View {
                 }
             } else if let room {
                 NavigationLink {
-                    HikingChatConversation(roomID: room.roomId, startOnMap: true,
-                                           destination: map?.destination, routes: map?.routes ?? [],
-                                           selectRoute: map?.selectRoute)
+                    HikingLiveMapPage(destinationID: id, destination: map?.destination, routes: map?.routes ?? [],
+                                      selectRoute: map?.selectRoute)
                 } label: {
                     TimelineView(.periodic(from: .now, by: 5)) { context in
                         let now = context.date.addingTimeInterval(serverOffset)
