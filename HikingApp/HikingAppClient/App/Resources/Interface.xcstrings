@@ -64207,6 +64207,42 @@
         }
       }
     },
+    "暂无公开队伍": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No public teams yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无公开队伍"
+          }
+        }
+      }
+    },
+    "发起约伴": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan a hike"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发起约伴"
+          }
+        }
+      }
+    },
     "还没有公开约伴": {
       "generatesSymbol": false,
       "extractionState": "manual",
