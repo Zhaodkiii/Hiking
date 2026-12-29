@@ -311,7 +311,7 @@ def _visible_authors(room, user, kind, points):
         a.user_id: a
         for a in Author.objects.filter(
             room=room, disabled_at=None, user__is_active=True, user_id__in=[p["uid"] for p in points]
-        ).select_related("user")
+        ).select_related("user__hikingprofile")
     }
     return hidden, authors
 
@@ -345,7 +345,7 @@ def _snapshot(room, user, kind, ids=None):
     if not points:
         return dict(items=[], server_time=now(), **version)
     hidden, authors = _visible_authors(room, user, kind, points)
-    portraits = avatar_page(a.user for uid, a in authors.items() if uid not in hidden)
+    portraits = avatar_page((a.user for uid, a in authors.items() if uid not in hidden), viewer=user)
     # Resolve looks per viewer, never in the shared location cache.
     looks = {}
     if peers := set(authors) - hidden:
@@ -361,7 +361,7 @@ def _snapshot(room, user, kind, ids=None):
         eligible = Outing.objects.filter(
             destination_id=room.destination_id, day=today(), user_id__in=peers - excluded(user),
             visible=True, invites=True,
-        ).select_related("destination", "user", "route_version")
+        ).select_related("destination", "user__hikingprofile", "route_version")
         from hiking_plans.direct_pairs import active
         paired = {uid for pair in active().filter(destination_id=room.destination_id, day=today())
                   .values_list("sender_id", "recipient_id") for uid in pair}
@@ -619,7 +619,7 @@ def handle(op, request, body, **kwargs):
     result = dict(accepted=True, expires_at=expires, lease_until=end)
     if kind == "avatar":
         result["own_avatar"] = dict(
-            session_id=sid, author=public_author(author), area_key=point["area_key"],
+            session_id=sid, author=public_author(author, avatar_page([user], viewer=user)), area_key=point["area_key"],
             center=point["center"], label=point["label"], sampled_at=stamp, expires_at=expires,
         )
     return result

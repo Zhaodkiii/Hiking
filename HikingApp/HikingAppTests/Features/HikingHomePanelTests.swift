@@ -235,7 +235,7 @@ extension HikingHomePanelTests {
         let api = DestinationAPI(baseURL: base, accountID: nil, tokens: auth, cloudAllowed: { false })
         let session = HomeSearchSession()
         session.focused = false
-        let search = HomeSearchDrawer(session: session, api: api, region: "", close: {},
+        let search = HomeSearchDrawer(session: session, api: api, region: "", close: {}, showPlace: { _ in },
                                       openDetail: { _ in }, showLocation: { _ in })
         let panel = HikingHomePanel(stop: .constant(.map), search: search) { _ in
             Color.green
@@ -321,7 +321,7 @@ extension HikingHomePanelTests {
                 let session = HomeSearchSession()
                 session.focused = false
                 session.stop = stop
-                let search = HomeSearchDrawer(session: session, api: api, region: "", close: {},
+                let search = HomeSearchDrawer(session: session, api: api, region: "", close: {}, showPlace: { _ in },
                                               openDetail: { _ in }, showLocation: { _ in })
                 var menu = CGRect.zero
                 var drawer = CGRect.zero

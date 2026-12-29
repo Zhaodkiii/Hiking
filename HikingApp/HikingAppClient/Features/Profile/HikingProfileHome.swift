@@ -60,7 +60,8 @@ struct HikingProfileHome: View {
                            startPoint: .top, endPoint: .bottom)
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    HikerAvatar(mine: profile?.isSelf == true, url: profile?.avatarUrl, size: 60)
+                    HikerAvatar(mine: profile?.isSelf == true, url: profile?.avatarUrl, size: 60,
+                                look: profile?.hasCustomAvatar == true || (formal && profile == nil) ? nil : look)
                         .overlay(Circle().stroke(.white, lineWidth: 2))
                     if formal {
                         HStack(spacing: 4) {
@@ -112,9 +113,9 @@ struct HikingProfileHome: View {
         }
         .frame(height: height).clipped().buttonStyle(.plain).foregroundStyle(.black)
         .onScrollVisibilityChange(threshold: 0.02) { visible = $0 }
-        .onAppear { look = TrailLook.local(api) }
+        .onAppear { look = TrailLook.cached(api) ?? data?.profile.avatarLook ?? TrailLook.presets[0] }
         .onReceive(NotificationCenter.default.publisher(for: .trailLookSaved)) { note in
-            if note.object as? String == TrailLook.key(api) { look = TrailLook.local(api) }
+            if note.object as? String == TrailLook.key(api) { look = TrailLook.cached(api) ?? data?.profile.avatarLook ?? TrailLook.presets[0] }
         }
     }
 
@@ -163,7 +164,7 @@ struct HikingProfileHome: View {
             TrailWardrobe(api: api, sync: formal)
                 .navigationTransition(.zoom(sourceID: "hiker", in: transition))
         }
-        .onChange(of: showingWardrobe) { if !showingWardrobe { look = TrailLook.local(api) } }
+        .onChange(of: showingWardrobe) { if !showingWardrobe { look = TrailLook.cached(api) ?? data?.profile.avatarLook ?? TrailLook.presets[0] } }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -219,6 +220,9 @@ struct HikingProfileHome: View {
         do {
             let result: MyHikingProfile = try await api.profileData("me/profile/")
             try Task.checkCancellation()
+            if TrailLook.cached(api) == nil, let cloudLook = result.profile.avatarLook {
+                look = cloudLook
+            }
             data = result
             failed = false
         } catch { if !Task.isCancelled { failed = true } }

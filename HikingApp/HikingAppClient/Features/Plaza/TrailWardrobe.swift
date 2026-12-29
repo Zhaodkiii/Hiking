@@ -23,7 +23,8 @@ extension TrailLook {
 
     static func cached(_ api: DestinationAPI?) -> TrailLook? {
         guard let bytes = UserDefaults.standard.data(forKey: key(api)),
-              let look = try? JSONDecoder().decode(Self.self, from: bytes) else { return nil }
+              var look = try? JSONDecoder().decode(Self.self, from: bytes) else { return nil }
+        if look.style == nil { look.style = look.silhouette }
         return look
     }
 }
@@ -53,14 +54,14 @@ struct TrailWardrobe: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
-    private let presets = ["远足", "摄影", "向导", "漫游"]
+    private let presets = ["远足", "摄影", "向导", "漫游", "星巡", "越野", "雪峰"]
     private let equipment = ["轻装", "相机", "登山杖", "地图"]
     private let tabs = ["搭配", "外观", "装备", "特长"]
 
     var body: some View {
         GeometryReader { proxy in
             let compact = proxy.size.height < 660
-            let panel = min(proxy.size.height * 0.57, max(typeSize.isAccessibilitySize ? 400 : 310, proxy.size.height * 0.38))
+            let panel = min(proxy.size.height * 0.57, max(typeSize.isAccessibilitySize ? 400 : 310, proxy.size.height * 0.435))
             let height = max(0, proxy.size.height - panel)
             VStack(spacing: 0) {
                 ZStack(alignment: .bottom) {
@@ -97,6 +98,16 @@ struct TrailWardrobe: View {
                 }
                 .frame(width: proxy.size.width, height: height, alignment: .bottom)
                 .overlay(alignment: .top) { header }
+                .overlay(alignment: .topTrailing) {
+                    TrailAvatarImage(look:look)
+                        .frame(width: compact ? 48 : 66, height: compact ? 48 : 66)
+                        .clipShape(Circle()).overlay(Circle().stroke(.white, lineWidth: 2))
+                        .shadow(color:.black.opacity(0.12), radius:5,y:2)
+                        .padding(.top, 55).padding(.trailing, 20)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel(L10n.ui("未设置照片时的头像预览"))
+                        .accessibilityIdentifier("wardrobe.avatar")
+                }
                 controls.frame(height: panel)
             }
         }
@@ -111,7 +122,8 @@ struct TrailWardrobe: View {
                 defer { working = false }
                 do {
                     let result: Response = try await api.send("me/plaza-look/",method:"GET",body:nil as String?,authenticated:true)
-                    if let remote = result.look {
+                    if var remote = result.look {
+                        if remote.style == nil { remote.style = remote.silhouette }
                         #if DEBUG
                         // Older servers ignore the optional character on PUT.
                         let localChoice = look.character
@@ -230,16 +242,17 @@ struct TrailWardrobe: View {
     private func candidate(_ index: Int, outfits: Bool) -> TrailLook {
         if outfits { return TrailLook.presets[index] }
         var result = look
+        result.style = look.silhouette
         result.gear = index
         return result
     }
 
     private func thumbnails(outfits: Bool) -> some View {
         let names = outfits ? presets : equipment
-        return HStack(alignment: .top, spacing: 9) {
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: 4), spacing: 12) {
             ForEach(names.indices, id: \.self) { i in
                 let item = candidate(i, outfits: outfits)
-                let selected = customizable && look.gear == item.gear && look.hat == item.hat && look.hair == item.hair
+                let selected = customizable && (outfits ? look.silhouette == item.silhouette : look.gear == item.gear)
                 Button {
                     look = item
                     angle = 0
@@ -327,7 +340,7 @@ private struct WardrobeThumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Color.clear.aspectRatio(0.78, contentMode: .fit)
+        Color.clear.aspectRatio(outfit ? 0.92 : 0.78, contentMode: .fit)
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFit().scaleEffect(1.14)

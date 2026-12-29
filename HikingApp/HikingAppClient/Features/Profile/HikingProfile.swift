@@ -4,6 +4,8 @@ struct Hiker: Decodable {
     let verified: Bool?
     let publicId, nickname, bio: String
     let avatarUrl: String?
+    var avatarLook: TrailLook? = nil
+    var hasCustomAvatar: Bool? = nil
     let isSelf, isPublic: Bool
     var following: Bool
     var followsMe: Bool? = nil
@@ -87,9 +89,10 @@ struct HikerAvatar: View {
     }
     let url: String?
     let size: CGFloat
+    var look: TrailLook? = nil
     var body: some View {
         Image("TrailPortrait").resizable().scaledToFill()
-            .overlay { AvatarPhoto(url: url, owner: owner) }
+            .overlay { AvatarPhoto(url: url, owner: owner, look:look) }
             .frame(width: size, height: size).clipShape(Circle())
     }
 }
@@ -106,7 +109,7 @@ struct HikerHeader<Action: View>: View {
             Image("TrailSky").resizable().frame(height: compact ? 145 : 181).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .bottom) {
-                    HikerAvatar(mine: profile?.isSelf == true, url: profile?.avatarUrl, size: compact ? 60 : 76)
+                    HikerAvatar(mine: profile?.isSelf == true, url: profile?.avatarUrl, size: compact ? 60 : 76, look:profile?.avatarLook)
                         .overlay(Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 3))
                     Spacer()
                     action().buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.bold())

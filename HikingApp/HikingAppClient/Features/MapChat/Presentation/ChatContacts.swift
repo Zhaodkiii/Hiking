@@ -26,7 +26,7 @@ struct ChatContacts: View {
                 ForEach(friends.items.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { person in
                     HStack {
                         NavigationLink { ChatProfilePage(contactID: person.id) } label: {
-                            ChatPortrait(name: person.name, url: person.avatarUrl)
+                            ChatPortrait(name: person.name, url: person.avatarUrl, look: person.avatarLook)
                             Text(person.name)
                         }
                         Button(L10n.ui("私聊"), systemImage: "message") {

@@ -41,7 +41,7 @@ class AppleDisplayNameTests(TestCase):
         self.assertEqual(user.first_name, "哈哈哈哈 Dream")
         self.assertTrue(user.username.startswith("apple_"))
         self.assertNotEqual(user.username, "哈哈哈哈 Dream")
-        self.assertEqual(result["display_name"], "哈哈哈哈 Dream")
+        self.assertEqual(result["display_name"], user.hikingprofile.nickname)
         self.assertTrue(result["is_new_user"])
 
         audit = LoginAudit.objects.filter(user=user, request_id="req-apple-name-1").first()
@@ -60,7 +60,7 @@ class AppleDisplayNameTests(TestCase):
         User = get_user_model()
         user = User.objects.get(id=result["user_id"])
         self.assertEqual(user.first_name, "")
-        self.assertEqual(result["display_name"], "no-name")
+        self.assertEqual(result["display_name"], user.hikingprofile.nickname)
 
         audit = LoginAudit.objects.filter(user=user, request_id="req-apple-no-name").first()
         self.assertFalse(audit.raw_claims["client_full_name_present"])
@@ -90,7 +90,7 @@ class AppleDisplayNameTests(TestCase):
 
         user.refresh_from_db()
         self.assertEqual(user.first_name, "补全名称")
-        self.assertEqual(result["display_name"], "补全名称")
+        self.assertEqual(result["display_name"], user.hikingprofile.nickname)
         self.assertFalse(result["is_new_user"])
 
     def test_existing_user_does_not_overwrite_first_name_with_empty_full_name(self):
@@ -119,4 +119,4 @@ class AppleDisplayNameTests(TestCase):
 
         user.refresh_from_db()
         self.assertEqual(user.first_name, "已有昵称")
-        self.assertEqual(result["display_name"], "已有昵称")
+        self.assertEqual(result["display_name"], user.hikingprofile.nickname)

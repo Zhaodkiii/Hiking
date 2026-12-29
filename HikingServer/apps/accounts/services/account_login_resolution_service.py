@@ -303,7 +303,7 @@ class AccountLoginResolutionService:
                 device_id=normalized_device_id,
                 request_id=request_id,
             )
-        result = LoginService._apply_is_pro(user=user, payload=payload)
+        result = LoginService._login_payload(user=user, payload=payload)
         result.update(
             {
                 "is_new_user": created_user,

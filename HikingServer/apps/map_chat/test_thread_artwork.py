@@ -21,8 +21,8 @@ class ThreadArtworkTests(Base, TestCase):
             ]
         }
         self.dest.save()
-        self.a.first_name = "阿远"
-        self.a.save(update_fields=["first_name"])
+        self.a.hikingprofile.nickname = "阿远"
+        self.a.hikingprofile.save(update_fields=["nickname"])
         self.call(self.msg, public("起雾了"), status=201)
         path = f"/api/v1/hiking/spatial-catalog/rooms/?ids={self.room.uuid}"
         own = self.api.get(path).json()["data"]["items"][0]

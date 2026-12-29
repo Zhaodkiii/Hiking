@@ -478,6 +478,10 @@ for name,(v,f,c) in parts.items():
     mat.node_tree.links.new(source.outputs[0],shader.inputs[0])
     mat.node_tree.links.new(shader.outputs[0],nodes.get('Material Output').inputs[0])
     geo.materials.append(mat)
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from finish_mobile import finish
+finish(library)
 (out/'TrailPlaza.meshdata').write_bytes(plistlib.dumps(library,fmt=plistlib.FMT_BINARY))
 bpy.context.preferences.filepaths.save_version=0
 bpy.ops.wm.save_as_mainfile(filepath=str(here/'TrailPlaza.blend'),compress=True)

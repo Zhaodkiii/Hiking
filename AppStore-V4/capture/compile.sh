@@ -1,0 +1,5 @@
+set -e
+D=/tmp/OnTrailV4build/Build; O=$D/Intermediates.noindex/HikingApp.build/Debug-iphonesimulator/HikingApp.build/Objects-normal/arm64; P=$D/Products/Debug-iphonesimulator; 
+grep -v '/HikingAppApp.o' "$O/HikingApp.LinkFileList" > /tmp/hk4-link
+xcrun --sdk iphonesimulator swiftc -Xcc -fmodule-map-file="$PWD/../../HikingApp/HikingAppClient/Core/Utilities/Objective-C/Modules/AliyunOSSSDK/module.modulemap" -Xcc -fmodule-map-file="$PWD/../../HikingApp/HikingAppClient/Core/Utilities/Objective-C/Modules/PureLayout/module.modulemap" -default-isolation MainActor -I "$P/../../Intermediates.noindex/HikingApp.build/Debug-iphonesimulator/HikingApp.build/HikingApp-generated-files.hmap" $(find ../../HikingApp/HikingAppClient/Core/Utilities/Objective-C -type d | sed "s/^/-I/") -parse-as-library -target arm64-apple-ios26.5-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -I "$P" -F "$P" -Xlinker -filelist -Xlinker /tmp/hk4-link -framework UIKit -framework SwiftUI -framework MapKit -lresolv -lsqlite3 -lz -profile-generate -o /tmp/HKV4.app/Studio Studio.swift
+codesign -f -s - /tmp/HKV4.app

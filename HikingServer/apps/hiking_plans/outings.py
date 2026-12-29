@@ -182,9 +182,9 @@ def calendar_data(v, place, user, *, admin=False):
     rows = Outing.objects.filter(destination=place, day__gte=start, day__lt=end,
                                  user__is_active=True).exclude(user_id__in=hidden)
     if detail:
-        rows = rows.select_related("user", "destination", "route_version").order_by("departure", "pk")
+        rows = rows.select_related("user__hikingprofile", "destination", "route_version").order_by("departure", "pk")
     else:
-        rows = rows.select_related("user") if user.is_authenticated else rows.only("user_id", "day", "visible")
+        rows = rows.select_related("user__hikingprofile") if user.is_authenticated else rows.only("user_id", "day", "visible")
     for row in rows:
         if row.user_id in counts[row.day]:
             continue

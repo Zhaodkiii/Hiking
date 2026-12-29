@@ -117,6 +117,7 @@ final class HomeMarkerView: MKAnnotationView {
     private var reportRegion = false
     private var restoring = false
     private var previousFocus: String?
+    private var searchBeforeLive: MKMapRect?
     private var beforeSearch: MKMapRect?
     private var searchFrame: UUID?
     private var beforeSelection: MKMapRect?
@@ -124,6 +125,18 @@ final class HomeMarkerView: MKAnnotationView {
     private var searchPan = false
 
     func update(_ map: MKMapView, input: HomeMapBrowse, animated: Bool) {
+        // Keep the search camera separate from the underlying home overview.
+        if input.live, beforeSearch != nil {
+            if searchBeforeLive == nil {
+                searchBeforeLive = map.visibleMapRect
+                removeMarkers(map)
+            }
+            return
+        }
+        if let saved = searchBeforeLive {
+            searchBeforeLive = nil
+            if input.search != nil { map.setVisibleMapRect(saved, animated: animated) }
+        }
         if let search = input.search {
             if beforeSearch == nil {
                 beforeSearch = map.visibleMapRect

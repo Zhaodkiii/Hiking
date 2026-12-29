@@ -10,6 +10,7 @@ struct HikingLiveRouteCards: View {
     var destination: HikingDestination? = nil
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingList = false
     @State private var position: String?
     @State private var isScrolling = false
     @State private var userScroll = false
@@ -50,7 +51,10 @@ struct HikingLiveRouteCards: View {
                 guard !isScrolling, !userScroll else { return }
                 let delta = tap.location.x < inset ? -1 : tap.location.x > inset + width ? 1 : 0
                 let index = page + delta
-                if index == 0 { selectedID = nil }
+                if index == 0 {
+                    if page == 0 && !routes.isEmpty { showingList = true }
+                    else { selectedID = nil }
+                }
                 else if routes.indices.contains(index - 1) { activate(routes[index - 1]) }
             })
             .onScrollPhaseChange { _, phase, context in
@@ -86,6 +90,82 @@ struct HikingLiveRouteCards: View {
         .frame(height: 116)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityIdentifier("live.routes")
+        .overlay(alignment: .top) {
+            if !routes.isEmpty {
+                Button {
+                    showingList = true
+                } label: {
+                    Capsule().fill(.secondary.opacity(0.45)).frame(width: 36, height: 5)
+                        .frame(width: 76, height: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .offset(y: -11)
+                .accessibilityLabel(L10n.ui("线路列表"))
+                .accessibilityIdentifier("live.expandRoutes")
+            }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { gesture in
+            let delta = gesture.translation
+            guard !routes.isEmpty, -delta.height > 34, -delta.height > abs(delta.width) * 1.5 else { return }
+            showingList = true
+        })
+        .sheet(isPresented: $showingList) {
+            routeList
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationContentInteraction(.scrolls)
+        }
+    }
+
+    private var routeList: some View {
+        VStack(spacing: 0) {
+            HStack {
+                if let destination {
+                    Text(destination.name).font(.title2.bold()).lineLimit(1)
+                    HikingDestinationDetailBookmark(api: runtime.destinationAPI, destination: destination)
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }
+                Spacer()
+                Button(L10n.ui("关闭"), systemImage: "xmark") { showingList = false }
+                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+            }
+            .padding(.horizontal).padding(.top, 16)
+            List {
+                Button {
+                    selectedID = nil
+                    showingList = false
+                } label: {
+                    HStack {
+                        Label(L10n.ui("全部线路"), systemImage: "map")
+                        Text(L10n.ui("{1} 条线路", "\(routes.count)")).foregroundStyle(.secondary)
+                        Spacer()
+                        if selectedID == nil { Image(systemName: "checkmark") }
+                    }.frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.outingGreen)
+                .accessibilityIdentifier("live.list.overview")
+                ForEach(Array(routes.enumerated()), id: \.element.versionId) { index, route in
+                    HStack {
+                        Button {
+                            selectedID = route.versionId
+                            showingList = false
+                        } label: {
+                            HStack {
+                                HikingHomeRouteRow(route: route, index: index)
+                                if selectedID == route.versionId {
+                                    Image(systemName: "checkmark").foregroundStyle(Color.outingGreen)
+                                }
+                            }.contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("live.list.route.\(index)")
+                        HikingRouteFavoriteButton(api: runtime.destinationAPI, routeID: route.id)
+                            .buttonStyle(.borderless).controlSize(.large)
+                    }
+                }
+            }.listStyle(.plain)
+        }
+        .tint(Color.outingGreen)
     }
 
     private func activate(_ route: HikingPublishedRoute) {

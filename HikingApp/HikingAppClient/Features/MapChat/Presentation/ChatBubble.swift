@@ -108,13 +108,13 @@ struct ChatBubble: View {
             Color.clear.frame(width: 36, height: 1)
         } else if !message.mine, let author = message.author {
             Button { inspect(author) } label: {
-                ChatPortrait(name: author.name, url: author.avatarUrl, size: 36, live: true)
+                ChatPortrait(name: author.name, url: author.avatarUrl, size: 36, live: true, look: author.avatarLook)
             }
             .buttonStyle(.plain)
             .accessibilityHint(L10n.ui("查看个人主页"))
             .contextMenu { mentionButton(author) }
         } else {
-            ChatPortrait(name: message.mine ? L10n.ui("我") : L10n.ui("徒步者"), url: message.author?.avatarUrl, size: 36, live: true)
+            ChatPortrait(name: message.mine ? L10n.ui("我") : L10n.ui("徒步者"), url: message.author?.avatarUrl, size: 36, live: true, look: message.author?.avatarLook)
         }
     }
 

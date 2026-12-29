@@ -146,13 +146,13 @@ actor ChatStore {
 
     func refreshPortraits(_ room: String, authors: [ChatAuthor]) {
         for author in authors {
-            portraits[room, default: [:]][author.id] = author.avatarUrl == nil ? nil : author
+            portraits[room, default: [:]][author.id] = author.avatarUrl == nil && author.avatarLook == nil ? nil : author
         }
     }
 
     private func remember(_ item: ChatMessage) {
         pins[item.id] = item.pin
-        if let author = item.author, author.avatarUrl != nil {
+        if let author = item.author, author.avatarUrl != nil || author.avatarLook != nil {
             portraits[item.roomId, default: [:]][author.id] = author
         }
     }
@@ -219,10 +219,12 @@ actor ChatStore {
         try check(room)
         var copy = room
         copy.pinnedCards = nil  // Never persist precise meeting points or a stale action grant.
+        copy.peer?.author.avatarLook = nil
         copy.peer?.author.avatarUrl = nil
         copy.peer?.author.avatarExpiresAt = nil
         copy.team?.members = room.team?.members.map { member in
             var value = member
+            value.avatarLook = nil
             value.avatarUrl = nil
             value.avatarExpiresAt = nil
             return value
@@ -327,6 +329,7 @@ actor ChatStore {
                 [card.id,room,card.version,card.version,card.progressRevision ?? 0,card.version,card.state])
         }
         // Signed avatars are transient. Never persist a reusable media credential.
+        item.author?.avatarLook = nil
         item.author?.avatarUrl = nil
         item.author?.avatarExpiresAt = nil
         if let reply = item.replyTo, try !db.rows("SELECT 1 FROM tombstone WHERE room=? AND server_id=?", [room, reply.id]).isEmpty {
@@ -644,6 +647,7 @@ actor ChatStore {
             if let pin = pins[item.id] { item.pin = pin }
             if let id = item.author?.id, let author = portraits[room.id]?[id],
                let expiry = author.avatarExpiresAt, let date = try? ChatWire.date(expiry), ChatWire.milliseconds(date) > now {
+                item.author?.avatarLook = author.avatarLook
                 item.author?.avatarUrl = author.avatarUrl
                 item.author?.avatarExpiresAt = expiry
                 item.author?.avatarRevision = author.avatarRevision
@@ -961,6 +965,7 @@ extension ChatStore {
             try db.rows("UPDATE room_access SET read_until=0,write_until=0 WHERE room=? AND write_until>0", [item.id])
         }
         var copy = item
+        copy.avatarLook = nil
         copy.avatarUrl = nil
         copy.coverUrl = nil
         try db.rows("""

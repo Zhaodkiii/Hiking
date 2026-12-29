@@ -524,3 +524,37 @@ extension HomeLiveMapTests {
         XCTAssertEqual(preview.route?.versionId, route.versionId)
     }
 }
+
+extension HomeLiveMapTests {
+    @MainActor func testLiveVisitRestoresSearchAndThenHomeCamera() {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let viewport = HomeMapViewport()
+        let session = HomeSearchSession()
+        session.query = "铁山坪"
+        session.stop = .list
+        func update(live: Bool = false, search: HomeSearchSession? = nil) {
+            let input = HomeMapBrowse(groups: [], focus: live ? "place-p" : nil, live: live,
+                                      satellite: false, location: nil, reset: 0, select: { _ in },
+                                      choose: { _ in }, updateArea: { _ in XCTFail() },
+                                      closePreview: {}, search: search)
+            viewport.update(map, input: input, animated: false)
+        }
+        func move(_ meters: Double) -> MKMapRect {
+            map.setRegion(.init(center: .init(latitude: 29.6, longitude: 106.7),
+                                latitudinalMeters: meters, longitudinalMeters: meters), animated: false)
+            return map.visibleMapRect
+        }
+        let home = move(80000)
+        update(search: session)
+        let results = move(12000)
+        update(live: true)
+        _ = move(2000)
+        update(live: true)
+        update(search: session)
+        XCTAssertEqual(map.visibleMapRect.width, results.width, accuracy: 2)
+        XCTAssertEqual(session.query, "铁山坪")
+        XCTAssertEqual(session.stop, .list)
+        update()
+        XCTAssertEqual(map.visibleMapRect.width, home.width, accuracy: 2)
+    }
+}

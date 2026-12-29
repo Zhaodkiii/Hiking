@@ -207,7 +207,7 @@ def destination_batch(user, ids, revision, visibility):
             ),
         )
     )
-    latest = Message.objects.select_related("author__user").in_bulk(
+    latest = Message.objects.select_related("author__user__hikingprofile").in_bulk(
         [r.latest_pk for r in selected if r.latest_pk]
     )
     results = {}

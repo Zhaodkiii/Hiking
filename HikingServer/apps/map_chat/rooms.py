@@ -22,7 +22,7 @@ from .core import (
     other,
     prefs,
     public_author,
-    public_avatar,
+    avatar_page,
     validate_write,
     visible_destination_messages,
     visible_messages,
@@ -128,6 +128,12 @@ def detail(room, user):
     elif room.plan_id:
         plan = room.plan
         data["team_ended"] = ended
+        roster = [] if ended else list(
+            TeamMember.objects.select_related("user").filter(
+                room=room, revoked_at=None, itinerary_revision=plan.itinerary_revision, user__is_active=True
+            ).exclude(user_id__in=blocked_ids(user))
+        )
+        portraits = avatar_page((member.user for member in roster), viewer=user)
         data["team"] = dict(
             plan_id=str(plan.uuid),
             team_kind="plan",
@@ -135,12 +141,7 @@ def detail(room, user):
             membership_epoch=room.member.membership_epoch,
             itinerary_revision=plan.itinerary_revision,
             member_revision=room.member_revision,
-            members=[] if ended else [
-                public_author(author_for(room, m.user))
-                for m in TeamMember.objects.select_related("user").filter(
-                    room=room, revoked_at=None, itinerary_revision=plan.itinerary_revision, user__is_active=True
-                ).exclude(user_id__in=blocked_ids(user))
-            ],
+            members=[public_author(author_for(room, member.user), portraits) for member in roster],
         )
         if not reason:
             if settings.IM_TEAM_LIVE:
@@ -211,7 +212,8 @@ def summarize_latest(latest, room, user, unread, inbox):
 def thread_artwork(item, room, user):
     """Only decorate visible, paged rows. Never use private chat attachments as a cover."""
     if room.type == "direct":
-        avatar = public_avatar(other(room.pair, user))
+        peer = other(room.pair, user)
+        avatar = avatar_page([peer], viewer=user).get(peer.pk)
         if avatar:
             item.update(avatar)
     elif room.type == "destination" and room.destination.status == "published":
@@ -289,7 +291,7 @@ def _destination_summaries(user, rows):
         unread_count=Subquery(counts),
     ).values_list("pk", "newest", "unread_count")
     ids = {pk: (msg, count or 0) for pk, msg, count in keys}
-    latest = messages.select_related("author__user").in_bulk([msg for msg, _ in ids.values() if msg])
+    latest = messages.select_related("author__user__hikingprofile").in_bulk([msg for msg, _ in ids.values() if msg])
     return {pk: (latest.get(msg), count) for pk, (msg, count) in ids.items()}
 
 

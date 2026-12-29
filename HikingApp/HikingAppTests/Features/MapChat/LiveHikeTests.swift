@@ -4,6 +4,42 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class LiveHikeTests: XCTestCase {
+    @MainActor func testHeadshotsAreDistinctAndReuseRenderedImages() throws {
+        var looks = TrailLook.presets
+        #if DEBUG
+        looks.append(contentsOf: TrailLook.characters.map { TrailLook(character:$0) })
+        #endif
+        var images = Set<Data>()
+        for look in looks {
+            let result = try XCTUnwrap(TrailCastStage.portraitImage(look))
+            XCTAssertTrue(result === TrailCastStage.portraitImage(look))
+            XCTAssertEqual(result.size, CGSize(width:320,height:320))
+            XCTAssertTrue(images.insert(try XCTUnwrap(result.pngData())).inserted)
+        }
+    }
+
+    @MainActor func testTrailStylesSurviveGearChangesAndRenderDistinctMarkers() throws {
+        let legacy = Data(#"{"hair":2,"hat":1,"coat":3,"gear":3,"skill":2}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(TrailLook.self, from: legacy).silhouette, 2)
+        var markers = Set<Data>()
+        for (index, preset) in TrailLook.presets.enumerated() {
+            XCTAssertEqual(preset.silhouette, index)
+            var sameEquipment = TrailLook.presets[0]
+            sameEquipment.style = preset.style
+            let saved = try JSONEncoder().encode(sameEquipment)
+            let restored = try JSONDecoder().decode(TrailLook.self, from: saved)
+            XCTAssertEqual(restored.silhouette, index)
+            let image = try XCTUnwrap(PlazaScene.mapMarker(for: restored))
+            XCTAssertTrue(markers.insert(try XCTUnwrap(image.pngData())).inserted)
+            let stage = TrailCastStage.mapCanvas(for: preset)
+            defer { stage.isPlaying = false }
+            let root = try XCTUnwrap(stage.scene?.rootNode)
+            for key in ["face", "eyes", "trim", "boots", "rightBoot"] {
+                XCTAssertNotNil(root.childNode(withName: key, recursively: true)?.geometry)
+            }
+        }
+    }
+
     #if DEBUG
     @MainActor func testLiveMapUsesSelectedPersonsCharacter() async throws {
         let windowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -36,7 +72,16 @@ nonisolated final class LiveHikeTests: XCTestCase {
         XCTAssertTrue(layer.select(pin, on: surface))
         try await Task.sleep(for: .seconds(2))
         let view = try XCTUnwrap(surface.view(for: pin) as? LiveAvatarView)
-        XCTAssertTrue(view.image === PlazaScene.mapMarker(for: try XCTUnwrap(person.look)))
+        if UIAccessibility.isReduceMotionEnabled {
+            XCTAssertTrue(view.image === PlazaScene.mapMarker(for: try XCTUnwrap(person.look)))
+        } else {
+            let stage = try XCTUnwrap(view.characterView)
+            XCTAssertTrue(stage.isPlaying)
+            XCTAssertFalse(stage.isUserInteractionEnabled)
+            let before = try XCTUnwrap(stage.snapshot().pngData())
+            try await Task.sleep(for: .milliseconds(690))
+            XCTAssertNotEqual(before, stage.snapshot().pngData())
+        }
         let shot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
@@ -44,6 +89,8 @@ nonisolated final class LiveHikeTests: XCTestCase {
         attachment.name = "SelectedMap"
         attachment.lifetime = .keepAlways
         add(attachment)
+        layer.dismiss()
+        XCTAssertNil(view.characterView)
     }
 
     @MainActor func testSelectedMapLookAndReuse() throws {

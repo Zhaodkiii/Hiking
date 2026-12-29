@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>在路上 V3 · OnTrail</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f8f6;color:#033f34;font:16px system-ui;margin:0;padding:3vw}header,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:26px;margin:0}button,nav a{font:600 15px system-ui;color:inherit;border:0;border-radius:50px;text-decoration:none;cursor:pointer;background:#deeee6;padding:10px 16px}button[aria-pressed=true],#zip{background:#004939;color:white}main{display:flex;gap:16px;overflow:auto;padding:22px 0 16px}figure{margin:0;flex:none;width:clamp(225px,33vh,390px)}img,video{border-radius:15px;width:100%;display:block;aspect-ratio:1320/2868;background:#dceae0;object-fit:contain}figcaption{font-size:14px;font-weight:650;margin-bottom:12px;display:flex;justify-content:space-between}a{color:#007359}p,footer{line-height:1.7;color:#47685f}main::-webkit-scrollbar{height:9px}main::-webkit-scrollbar-thumb{background:#8dac9c;border-radius:6px}small{font-weight:500;color:#537263}
+</style>
+<header><h1>在路上 <small> / OnTrail　V3</small></h1><nav><button onclick="english=false;draw()">简体中文</button><button onclick="english=true;draw()">English</button><button id="toggle" onclick="raw=!raw;draw()">原图</button><a id="zip">下载</a></nav></header>
+<p></p><main></main><footer></footer><br><nav><a href="../AppStore-V2/index.html">V2</a><a href="../AppStore-V1/index.html">V1</a></nav>
+<script>
+let english=false,raw=false
+function draw(){
+ const L=(a,b)=>english?b:a,l=L('zh','en'),base=l+'/',titles=L(['实录预览','徒步现场','实时弹幕','同路的人','沿途记录','路线全览','海拔剖面'],['Preview','Live on the trail','Live comments','Hikers nearby','Track your hike','The full route','Elevation profile'])
+ document.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',[!english,english,raw][i]))
+ document.querySelector('#toggle').textContent=raw?L('显示成片','View artwork'):L('显示模拟器原图','Show originals')
+ let zip=document.querySelector('#zip');zip.textContent=L('下载中文版','Download English');zip.href='OnTrail-V3-'+L('zh-Hans','en-US')+'.zip'
+ document.querySelector('p').textContent=L('切换原图查看同一张截图。第二、三张分别放大同一画面里的弹幕和共享位置。','Toggle originals to compare. Posters 2 and 3 highlight different areas of the same screenshot.')
+ document.querySelector('main').innerHTML=titles.map((title,i)=>{
+ const source=base+'raw/'+(i?['','end','near','near','wide','trail','profile'][i]+'.png':'live.mov'),art=base+'final/'+(i?'0'+i+'.png':'00-OnTrail.mp4'),src=raw?source:art
+ return '<figure><figcaption>'+title+'<a target="_blank" href="'+(raw?art:source)+'">'+(raw?L('预览','Preview'):L(i?'原图':'原录屏','Original'))+' ↗</a></figcaption>'+(i?'<a target="_blank" href="'+src+'"><img src="'+src+'" alt="'+title+'"></a>':'<video muted controls playsinline preload="metadata" '+(raw?'':'poster="'+base+'poster.png"')+' src="'+src+'"></video>')+'</figure>'
+ }).join('')
+ document.querySelector('footer').textContent=L('麦理浩径第 2 段 · 模拟器测试数据。放大框只用于展示。互动需登录，位置由用户主动共享。','MacLehose Trail Section 2 · Simulator test data. Magnification is editorial. Sign-in is required for interaction. Location sharing is opt-in.')
+}
+draw()
+</script></html>

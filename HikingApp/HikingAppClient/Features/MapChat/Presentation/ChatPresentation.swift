@@ -32,6 +32,7 @@ struct ChatPortrait: View {
     var url: String?
     var size: CGFloat = 38
     var live = true
+    var look: TrailLook? = nil
 
     // Use the whole display name so common initials such as 小 and 阿
     // still get distinguishable fallback portraits when avatars are private.
@@ -55,7 +56,7 @@ struct ChatPortrait: View {
                 Circle().fill(.teal.opacity(0.15))
                 Text(name.suffix(1)).font(.headline).foregroundStyle(.teal)
             }
-            AvatarPhoto(url: url)
+            AvatarPhoto(url: url, look:look)
         }
         .frame(width: size, height: size).clipShape(Circle())
         .accessibilityElement(children: .ignore).accessibilityLabel(name)

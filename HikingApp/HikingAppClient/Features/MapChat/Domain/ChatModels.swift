@@ -30,6 +30,7 @@ nonisolated struct ChatAuthor: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var name: String
     var avatarUrl: String? = nil
+    var avatarLook: TrailLook? = nil
     var avatarRevision: String? = nil
     var avatarExpiresAt: String? = nil
 }
@@ -364,6 +365,7 @@ nonisolated struct ChatThread: Codable, Hashable, Sendable, Identifiable {
     var revision: Int
     var coverUrl: String? = nil
     var avatarUrl: String? = nil
+    var avatarLook: TrailLook? = nil
     var avatarRevision: String? = nil
     var id: String { roomId }
     var projectionRev: Int? = nil
@@ -517,6 +519,7 @@ nonisolated struct ChatFriend: Codable, Hashable, Sendable, Identifiable {
     var contactId: String
     var name: String
     var avatarUrl: String? = nil
+    var avatarLook: TrailLook? = nil
     var avatarRevision: String? = nil
     var id: String { contactId }
     var publicId: String? = nil

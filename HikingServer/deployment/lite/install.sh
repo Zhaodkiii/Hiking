@@ -30,5 +30,7 @@ ReadWritePaths=/opt/hiking/shared/logs
 WantedBy=multi-user.target
 EOF
 done
+install -d /etc/systemd/system/hiking-web.service.d
+printf '[Service]\nEnvironment=DB_CONN_MAX_AGE=0\n' >/etc/systemd/system/hiking-web.service.d/db.conf
 systemctl daemon-reload
 systemctl enable --now hiking-web hiking-worker hiking-beat

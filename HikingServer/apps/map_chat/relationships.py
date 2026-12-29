@@ -6,7 +6,7 @@ from django.utils.timezone import now
 
 from hiking_routes.models import HikingFollow
 
-from .core import author_for, fail, notify_user, other, prefs, public_author
+from .core import author_for, avatar_page, fail, notify_user, other, prefs, public_author
 from .journal import collect
 from .models import DmQuota, DmReservation, Inbox, Pair, Room
 
@@ -105,9 +105,10 @@ def peer_state(room, user, reason=None):
         mode = "limited" if remaining else "waiting"
         if not remaining:
             reason = "STRANGER_LIMIT_REACHED"
+    peer = other(pair, user)
     state = {
         "contact_id": str(pair.uuid),
-        "author": public_author(author_for(room, other(pair, user))),
+        "author": public_author(author_for(room, peer), avatar_page([peer], viewer=user)),
         "is_mutual": friend,
         "has_dialogue": opened,
         "chat_mode": mode,

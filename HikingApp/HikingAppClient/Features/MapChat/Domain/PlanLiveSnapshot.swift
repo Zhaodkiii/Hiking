@@ -5,6 +5,7 @@ nonisolated struct TrailTeamMember: Decodable, Identifiable, Hashable, Sendable 
     let name: String
     let role: String
     let avatarUrl: String?
+    var avatarLook: TrailLook? = nil
 }
 
 nonisolated struct TrailTeamRequest: Decodable, Identifiable, Hashable, Sendable {

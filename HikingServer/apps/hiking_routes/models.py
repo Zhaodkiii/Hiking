@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import models, router, transaction
 
 from .geo_store import GeoJSONField
+from .nicknames import random_nickname
 
 
 class SpatialBounds(models.Model):
@@ -277,7 +278,7 @@ class HikingProfile(models.Model):
     recommended = models.BooleanField(default=False)
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     public_id = models.UUIDField(default=uuid4, unique=True, editable=False)
-    nickname = models.CharField(max_length=24, default="徒步用户")
+    nickname = models.CharField(max_length=24, default=random_nickname)
     bio = models.CharField(max_length=120, blank=True)
     is_public = models.BooleanField(default=True)
 

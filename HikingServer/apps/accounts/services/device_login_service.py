@@ -263,7 +263,7 @@ class DeviceLoginService:
             device_id=normalized_device_id,
             request_id=request_id,
         )
-        result = LoginService._apply_is_pro(
+        result = LoginService._login_payload(
             user=user,
             payload=LoginService._issue_tokens(
                 user,
@@ -275,7 +275,6 @@ class DeviceLoginService:
         result.update(
             {
                 "email": user.email or "",
-                "display_name": user.first_name or user.username,
                 "is_new_user": created_user,
                 "sign_in_method": SocialIdentity.Provider.DEVICE,
                 "is_device_account": True,

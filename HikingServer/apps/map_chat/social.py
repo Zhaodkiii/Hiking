@@ -100,7 +100,7 @@ def profile_target(user, target, *, author=None, source=None):
         "contact_id": None,
     }
     if author:
-        result["author"] = public_author(author)
+        result["author"] = public_author(author, avatar_page([author.user], viewer=user))
     if user == target:
         return result
     if not target.is_active or denied(user, target):
@@ -139,7 +139,7 @@ def friends(user, body):
         .exclude(target_id__in=Deny.objects.filter(actor=user).values("target_id"))
         .exclude(target_id__in=Deny.objects.filter(target=user).values("actor_id"))
         .annotate(both_at=Greatest("created_at", "back"))
-        .select_related("target")
+        .select_related("target__hikingprofile")
         .order_by("-both_at", "target_id")
     )
     # Deleting a preceding follow must not skip a friend on the next page.
@@ -162,7 +162,7 @@ def friends(user, body):
         for p in pairs
     }
     hidden = blocked_ids(user)
-    portraits = avatar_page(peer for peer in peers if peer.pk not in hidden)
+    portraits = avatar_page((peer for peer in peers if peer.pk not in hidden), viewer=user)
     profiles = dict(
         visible_profiles(user)
         .filter(user_id__in=ids)
@@ -264,7 +264,7 @@ def avatar_links(user, room_id, body):
         for a in authors
         if a.pk in visible or a.user_id in peers or str(a.public_uuid) in live
     ]
-    portraits = avatar_page(a.user for a in allowed)
+    portraits = avatar_page((a.user for a in allowed), viewer=user)
     found = {str(a.public_uuid): portraits.get(a.user_id, {}) for a in allowed}
     return {
         "items": [

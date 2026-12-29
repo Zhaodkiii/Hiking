@@ -225,7 +225,7 @@ class WebAppleLoginService:
         result = {
             **tokens,
             "email": user.email or chosen_email,
-            "display_name": LoginService._resolve_user_display_name(user=user, fallback_email=user.email or chosen_email),
+            "display_name": LoginService._resolve_user_display_name(user=user),
             "is_new_user": created_user,
             "sign_in_method": "apple",
             "session_class": "web",

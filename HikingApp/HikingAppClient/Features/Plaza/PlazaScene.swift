@@ -7,6 +7,14 @@ nonisolated struct TrailLook: Codable, Hashable {
     var coat = 0
     var gear = 0
     var skill = 0
+    // Legacy profiles have no style. Resolve once before editing their gear.
+    var style: Int?
+    var silhouette: Int {
+        if let style, Self.presets.indices.contains(style) { return style }
+        if hair == 1 { return 1 }
+        if hair == 2 { return gear == 3 ? 2 : 3 }
+        return 0
+    }
     #if DEBUG
     static let characters = ["Carl", "Russell", "Dug", "Kevin"]
     static let characterNames = ["卡尔", "小罗", "道格", "凯文"]
@@ -16,10 +24,13 @@ nonisolated struct TrailLook: Codable, Hashable {
 
     static let skills = ["徒步", "摄影", "认路", "带队", "观鸟", "露营"]
     static let presets = [
-        TrailLook(hair: 0, hat: 0, coat: 0, gear: 2, skill: 3),
-        TrailLook(hair: 1, hat: 2, coat: 2, gear: 1, skill: 1),
-        TrailLook(hair: 2, hat: 1, coat: 3, gear: 3, skill: 2),
-        TrailLook(hair: 2, hat: 1, coat: 1, gear: 1, skill: 1)
+        TrailLook(hair: 0, hat: 0, coat: 0, gear: 2, skill: 3, style: 0),
+        TrailLook(hair: 1, hat: 2, coat: 2, gear: 1, skill: 1, style: 1),
+        TrailLook(hair: 2, hat: 1, coat: 3, gear: 3, skill: 2, style: 2),
+        TrailLook(hair: 2, hat: 1, coat: 1, gear: 0, skill: 0, style: 3),
+        TrailLook(hair: 2, hat: 0, coat: 4, gear: 3, skill: 2, style: 4),
+        TrailLook(hair: 1, hat: 0, coat: 5, gear: 0, skill: 0, style: 5),
+        TrailLook(hair: 0, hat: 0, coat: 1, gear: 2, skill: 3, style: 6)
     ]
     static let palette = [0xFF831A, 0x268DE1, 0xF9D7A0, 0x729542, 0xB39AF0, 0xF9706E]
     var specialty: String { L10n.ui(Self.skills.indices.contains(skill) ? Self.skills[skill] : "徒步") }
@@ -72,10 +83,10 @@ private enum PlazaAssets {
         if let copy = node.geometry?.copy() as? SCNGeometry,
            let mat = copy.firstMaterial?.copy() as? SCNMaterial {
             if let tint { mat.diffuse.contents = tint }
-            if ["camera","eyes"].contains(name) {
+            if name == "camera" || name.hasPrefix("pupils") {
                 mat.specular.contents = UIColor(white:0.76,alpha:1)
                 mat.shininess = 0.71
-            } else if name == "face" || name.hasSuffix("Hands") {
+            } else if name.hasPrefix("face") || name.hasSuffix("Hands") {
                 mat.specular.contents = UIColor(white:0.205,alpha:1)
                 mat.shininess = 0.125
             } else if name.hasPrefix("hair") {
@@ -83,6 +94,7 @@ private enum PlazaAssets {
                 mat.shininess = 0.31
             }
             copy.materials = [mat]
+            node.name = name
             node.geometry = copy
         }
         return node
@@ -148,7 +160,6 @@ private enum PlazaAssets {
         }
     }
 
-    // External comparison assets stay in the simulator's data container.
     static func studyActor(slot: Int, moving: Bool, grouped: Bool) -> SCNNode? {
         let id = slot % 4
         let name = TrailLook.characters[id]
@@ -157,7 +168,12 @@ private enum PlazaAssets {
         let body = SCNNode()
         let head = SCNNode()
         root.addChildNode(body)
-        body.addChildNode(head)
+        let chest = SCNNode()
+        body.addChildNode(chest)
+        chest.addChildNode(head)
+        head.name = "portraitHead"
+        TrailPerformance.pivot(chest, [SCNVector3(0.48,0.81,0.32), SCNVector3(0,0.54,0),
+                                       SCNVector3(0,0.4,0), SCNVector3(0,1.1,0.07)][id])
         let neck = [SCNVector3(0.062,1.19,0.20),SCNVector3(-0.04,1.026,0.08),
                     SCNVector3(0,0.68,0.088),SCNVector3(0,2.031,0.19)][id]
         head.pivot = SCNMatrix4MakeTranslation(neck.x,neck.y,neck.z)
@@ -165,44 +181,48 @@ private enum PlazaAssets {
         let size: Float = grouped ? [0.84,0.80,0.795,0.708][id] : [0.92,0.91,0.9,0.78][id]
         if grouped { body.position.x = [-0.09,-0.108,0.048,0.035][id] }
         body.scale = SCNVector3(size,size,size)
-        body.eulerAngles.y = grouped ? [-0.18,0.065,-0.08,0.875][id] : [0.20,-0.102,-0.39,1.075][id]
-        let upper = ["head","hair","nose","glasses","eye","iris","lids","brows","cap","mouth","beak","ears"]
+        body.eulerAngles.y = grouped ? [0.04,-0.12,-0.24,0.62][id] : [0.46,-0.28,-0.49,0.81][id]
+        let upper = ["head","hair","nose","glasses","eye","iris","lids","brows","cap","mouth","beak","ears","fleece"]
         for key in studyMeshes.keys where key.hasPrefix(name+".") {
             let part = String(key.dropFirst(name.count+1))
             let mesh = node(key)
-            let target = upper.contains(part) ? head : body
+            let anchored = ["leftLeg","rightLeg","walker","caneHand","legs","plumage","feathers","tail","body","collar"].contains(part)
+            let target = upper.contains(part) ? head : anchored ? body : chest
             expressions(on: mesh,key:key,moving:moving,id:id)
-            if part == "iris", moving {
-                let shift = SCNAction.moveBy(x:id == 1 ? 0.007 : -0.006,y:0.002,z:0,duration:0.12)
-                shift.timingMode = .easeInEaseOut
-                mesh.runAction(.repeatForever(.sequence([.wait(duration:0.67+0.39*Double(id)),shift,
-                    .wait(duration:1.18),shift.reversed(),.wait(duration:2.2)])))
+            if moving {
+                if part == "iris" {
+                    TrailPerformance.glance(mesh, amount: [0.012,0.008,0.012,0][id], rate: [1.06,1,0.68,1][id])
+                } else if part == "rightLeg" && id == 1 {
+                    TrailPerformance.settle(mesh, hip: SCNVector3(0.155,0.48,0), rate: 0.88)
+                } else if part == "waveHand" {
+                    TrailPerformance.pivot(mesh,SCNVector3(-0.566,1.047,0.08))
+                    mesh.eulerAngles.z = 1.53
+                    TrailPerformance.play(mesh, [(0.55,0.1,0.16,1.7),(1.32,0,0.12,1.8),(1.89,0.05,0,-0.19),
+                        (2.21,0,0.12,0.18),(2.56,0,0,-0.16),(2.91,0,0.1,0.15),(3.25,0,0,-0.1),
+                        (3.85,0,0.05,0.13),(4.9,0.08,0.16,1.58),(7,0,0,1.53)])
+                } else if part == "pack" {
+                    TrailPerformance.pivot(mesh,SCNVector3(0,0.89,-0.25))
+                    TrailPerformance.play(mesh, [(0.43,-0.09,0,0.02),(0.82,0.06,0,-0.02),(1.37,0,0,0),(7.39,0,0,0)])
+                } else if part == "tail" {
+                    TrailPerformance.pivot(mesh,SCNVector3(0,0.167,-0.32))
+                    TrailPerformance.play(mesh, [(0.27,0,0.22,0.47),(0.56,0,-0.12,0),(0.81,0,0.16,0.33),(1.13,0,0,0),(1.84,0,0,0)])
+                }
             }
-            if ["suit","pack","cap"].contains(part) {
-                mesh.geometry?.firstMaterial?.specular.contents = UIColor(white:0.08,alpha:1)
-                mesh.geometry?.firstMaterial?.shaderModifiers = [.surface: """
-                    #pragma body
-                    float3 p = _surface.position;
-                    float weave = sin(890.0*p.x+524.0*p.z)*sin(940.0*p.y-136.0*p.z);
-                    _surface.diffuse.rgb *= 1.0 + 0.056*weave;
-                    """]
+            if let mat = mesh.geometry?.firstMaterial {
+                if ["suit","pack","cap","leftLeg","rightLeg","hair","fleece","ears"].contains(part) {
+                    mat.specular.contents = UIColor(white:0.065,alpha:1)
+                    mat.shininess = 0.11
+                } else if ["head","nose","restHand","waveHand","caneHand"].contains(part) && id < 2 {
+                    mat.specular.contents = UIColor(red:0.16,green:0.104,blue:0.094,alpha:1)
+                    mat.shininess = 0.085
+                } else if ["eye","iris","glasses"].contains(part) {
+                    mat.shininess = 0.68
+                }
             }
             target.addChildNode(mesh)
         }
         if moving {
-            let turn: CGFloat = [0.108,-0.152,0.244,-0.168][id]
-            let glance = SCNAction.rotateBy(x:id == 0 ? 0.039 : -0.054,y:turn,z:id == 2 ? -0.155 : 0.047,duration:0.67)
-            glance.timingMode = .easeInEaseOut
-            head.runAction(.repeatForever(.sequence([.wait(duration:0.83+0.39*Double(id)),glance,
-                .wait(duration:0.57),glance.reversed(),.wait(duration:1.55)])))
-            let breath = CABasicAnimation(keyPath:"scale.y")
-            breath.fromValue = size
-            breath.toValue = size * (id == 2 ? 1.018 : 1.006)
-            breath.duration = 1.4 - Double(id)*0.13
-            breath.autoreverses = true
-            breath.timingFunction = CAMediaTimingFunction(name:.easeInEaseOut)
-            breath.repeatCount = .infinity
-            body.addAnimation(breath,forKey:"breath")
+            TrailPerformance.expedition(id: id, chest: chest, head: head, grouped: grouped)
         }
         return root
     }
@@ -225,39 +245,72 @@ private enum PlazaAssets {
             return root
         }
         #endif
-        let boots = node("boots")
+        let style = look.silhouette
+        func tailored(_ name: String, tint: UIColor? = nil) -> SCNNode {
+            let key = name + String(style)
+            let piece = node(meshes[key] == nil ? name : key, tint: tint)
+            piece.name = name
+            return piece
+        }
+        let build = [SCNVector3(1.035,1.015,1.025), SCNVector3(0.94,0.97,0.97),
+                     SCNVector3(0.965,1.058,1), SCNVector3(0.98,0.912,0.98),
+                     SCNVector3(0.78,0.952,0.85), SCNVector3(0.8,0.92,0.83),
+                     SCNVector3(0.964,0.97,0.96)][style]
+        root.scale = build
+        let rise: Float = [0,0,0,0,0.33,0.28,0.21][style]
+        let boots = tailored("boots")
         boots.name = "boots"
         root.addChildNode(boots)
+        let other = tailored("rightBoot")
+        root.addChildNode(other)
+        let rate = [1.11, 0.97, 1.21, 0.86, 1.05, 0.82, 1.25][style] + Double(slot % 5)*0.013
+        if moving { TrailPerformance.settle(other, hip: SCNVector3(0.145,0.71+rise,0), rate: rate, delay: [0.3,0.87,2.96,0,1.7,0.35,2.12][style]) }
         let torso = SCNNode()
         torso.name = "torso"
+        TrailPerformance.pivot(torso, SCNVector3(0,0.78,0))
+        torso.position.y += rise
         root.addChildNode(torso)
         let pose = [1:"hold", 2:"grip", 3:"hold"][look.gear] ?? "bare"
-        torso.addChildNode(node("coat",tint:look.tint))
-        torso.addChildNode(node("body"))
+        torso.addChildNode(tailored("coat",tint:look.tint))
+        torso.addChildNode(tailored("body"))
+        torso.addChildNode(tailored("trim"))
+        let skin = [0xf5c7a8,0xffeee3,0xe9c6aa,0xffdac4,0xffebe6,0xc89678,0xe9c3a3][style]
+        let complexion = UIColor(red: CGFloat(skin >> 16)/255, green: CGFloat(skin >> 8 & 255)/255,
+                                 blue: CGFloat(skin & 255)/255, alpha: 1)
         let gear = SCNNode()
         gear.name = "loadout"
         torso.addChildNode(gear)
         gear.addChildNode(node(pose+"Sleeves",tint:look.tint))
-        gear.addChildNode(node(pose+"Hands"))
+        gear.addChildNode(node(pose+"Hands",tint:complexion))
+        if pose == "hold" {
+            let shoulders = node("shoulders",tint:look.tint)
+            torso.addChildNode(shoulders)
+            TrailPerformance.pivot(shoulders,SCNVector3(0,1.182,0.012))
+            if moving {
+                let angle: Float = look.gear == 1 ? -1.57 : -0.51
+                TrailPerformance.play(shoulders,[(1.15,0,0,0),(1.43,0.08,0,0),(2.08,angle,0,0),
+                    (3.35,angle,0,0),(4.19,0,0,0),(7,0,0,0)],rate:rate)
+            }
+        }
         let greeting = SCNNode()
         greeting.name = "greeting"
         torso.addChildNode(greeting)
-        let arm = SCNNode()
-        arm.position = SCNVector3(-0.43,1.248,0)
-        arm.pivot = SCNMatrix4MakeTranslation(-0.43,1.248,0)
-        arm.addChildNode(node("waveSleeves",tint:look.tint))
-        arm.addChildNode(node("waveHands"))
+        let arm = node("waveShoulder",tint:look.tint)
+        let forearm = node("waveSleeves",tint:look.tint)
+        let palm = node("waveHands",tint:complexion)
+        TrailPerformance.pivot(arm, SCNVector3(-0.237,1.183,0))
+        TrailPerformance.pivot(forearm, SCNVector3(-0.55,1.251,0.003))
+        TrailPerformance.pivot(palm, SCNVector3(-0.68,1.489,0.044))
         greeting.addChildNode(arm)
+        arm.addChildNode(forearm)
+        forearm.addChildNode(palm)
         greeting.addChildNode(node("restSleeves",tint:look.tint))
-        greeting.addChildNode(node("restHands"))
-        if moving {
-            let wave = SCNAction.rotateBy(x:0,y:0,z:-0.5,duration:0.43)
-            wave.timingMode = .easeInEaseOut
-            let cycle = SCNAction.sequence([wave,wave.reversed()])
-            arm.runAction(.repeatForever(.sequence([cycle,cycle,.wait(duration:2.6)])))
+        greeting.addChildNode(node("restHands",tint:complexion))
+        if moving && look.gear == 0 {
+            TrailPerformance.greet(arm: arm, forearm: forearm, palm: palm, rate: rate)
         }
         if let prop = [1:"camera", 2:"pole", 3:"map"][look.gear] {
-            gear.addChildNode(node(prop))
+            gear.addChildNode(prop == "pole" ? tailored(prop) : node(prop))
         }
         let head = SCNNode()
         head.name = "portraitHead"
@@ -266,24 +319,52 @@ private enum PlazaAssets {
         head.eulerAngles.y = 0.082
         head.eulerAngles.z = look.hair == 2 ? 0.066 : -0.03
         torso.addChildNode(head)
-        let eyes = node("eyes")
+        head.scale = [SCNVector3(1.06,0.99,1.02),SCNVector3(0.93,1.02,1),
+                      SCNVector3(0.9,1.09,1.01),SCNVector3(1.09,1.04,1.06),
+                      SCNVector3(0.76,0.87,0.86),SCNVector3(0.81,0.89,0.89),
+                      SCNVector3(0.89,0.93,0.94)][style]
+        if style == 2 { head.addChildNode(node("spectacles")) }
+        let eyes = tailored("eyes")
         eyes.pivot = SCNMatrix4MakeTranslation(0,1.552,0)
         eyes.position.y = 1.552
         head.addChildNode(eyes)
-        for name in ["face","smile","brows","hair\(look.hair)"] { head.addChildNode(node(name)) }
+        let pupils = tailored("pupils")
+        eyes.addChildNode(pupils)
+        head.addChildNode(tailored("face", tint:complexion))
+        head.addChildNode(tailored("smile"))
+        head.addChildNode(tailored("brows"))
+        let hairName = (look.hat == 0 ? "" : "covered") + "hair" + String(look.hair)
+        if style >= 4 {
+            head.addChildNode(tailored("features"))
+            if look.hat == 0 && look.hair == TrailLook.presets[style].hair {
+                head.addChildNode(tailored("cut"))
+            } else {
+                head.addChildNode(node(hairName))
+            }
+        } else { head.addChildNode(node(hairName)) }
         if look.hat == 1 {
             head.addChildNode(node("cap", tint: look.tint))
             head.addChildNode(node("capBadge"))
         } else if look.hat == 2 { head.addChildNode(node("hat")) }
         if moving {
             let delay = Double((slot*7+look.gear*3)%13)*0.11
-            let breathe = SCNAction.moveBy(x:0,y:0.012,z:0,duration:1.16+delay*0.22)
-            breathe.timingMode = .easeInEaseOut
-            torso.runAction(.repeatForever(.sequence([breathe,breathe.reversed()])))
-            let glance = SCNAction.rotateBy(x:-0.048,y:look.hair == 0 ? 0.22 : -0.2,z:0.065,duration:0.79)
-            glance.timingMode = .easeInEaseOut
-            head.runAction(.repeatForever(.sequence([.wait(duration:0.45+delay),
-                glance,.wait(duration:0.45),glance.reversed(),.wait(duration:1.54)])))
+            TrailPerformance.hike(look, head: head, chest: torso, gear: gear, rate: rate)
+            TrailPerformance.glance(pupils, amount: [1,3].contains(look.gear) ? 0.007 : -0.007, rate: rate)
+            if let smile = head.childNode(withName: "smile", recursively: false) {
+                TrailPerformance.pivot(smile,SCNVector3(0,1.458,0))
+                let laugh = CAKeyframeAnimation(keyPath:"scale.y")
+                laugh.values = [[0.58,0.35,0.67,1.12,0.69,0.58], [0.81,0.91,0.39,0.41,1.16,0.81],
+                                [0.68,0.84,0.45,0.34,0.91,0.68], [0.95,1.17,0.67,0.41,0.82,0.95],
+                                [0.81,0.42,0.51,0.72,1.04,0.81], [0.64,1.12,0.78,0.42,0.95,0.64],
+                                [0.53,0.69,0.57,0.94,0.81,0.53]][style]
+                laugh.keyTimes = [0,0.16,0.37,0.49,0.66,1]
+                laugh.duration = 6.3*rate
+                laugh.repeatCount = .infinity
+                smile.addAnimation(laugh, forKey:"laugh")
+            }
+            if let brows = head.childNode(withName:"brows",recursively:false) {
+                TrailPerformance.play(brows,[(0.49,0,0.017,0),(1.5,0,0,0),(3.4,0,-0.007,0),(4.1,0,0.012,0),(5,0,0,0)],rate:rate,translate:true)
+            }
             let blink = CAKeyframeAnimation(keyPath:"scale.y")
             blink.values = [1,1,0.07,1,1]
             blink.keyTimes = [0,0.76,0.782,0.804,1]
@@ -501,12 +582,12 @@ struct PlazaScene: UIViewRepresentable {
                 group.scale = SCNVector3(size,size,size)
                 for (j,actor) in group.childNodes.prefix(count).enumerated() {
                     let gap = Float(j)-Float(count-1)/2
-                    let greet = !focused && count == 1
+                    let greet = cast[i][j].gear == 0
                     actor.childNode(withName:"greeting",recursively:true)?.isHidden = !greet
                     actor.childNode(withName:"loadout",recursively:true)?.isHidden = greet
                     let z = focused ? -abs(gap)*0.12 : abs(gap)*0.14
                     actor.position = SCNVector3(gap*(focused ? 0.928 : 0.93),0,z)
-                    let yaw = focused ? options.turn-gap*0.21-0.074 : -gap*0.54-side*0.16
+                    let yaw = focused ? options.turn + (count == 1 ? -0.16 : -gap*0.36 + (j%2 == 0 ? 0.07 : -0.16)) : -gap*0.49-side*0.31
                     actor.eulerAngles.y = yaw
                     if let shadow = actor.childNode(withName:"shadow",recursively:false) {
                         shadow.eulerAngles.y = angle - atan2(2,3) - yaw
@@ -538,9 +619,9 @@ struct PlazaScene: UIViewRepresentable {
             stage.lights.append(source)
             stage.world.rootNode.addChildNode(source)
         }
-        light(.ambient,UIColor(red:0.96,green:0.98,blue:1,alpha:1),640)
-        light(.directional,UIColor(red:1,green:0.94,blue:0.87,alpha:1),530,SCNVector3(2,3,4))
-        light(.directional,UIColor(red:1,green:0.95,blue:0.81,alpha:1),1540,SCNVector3(2,2,-3))
+        light(.ambient,UIColor(red:0.94,green:0.96,blue:1,alpha:1),480)
+        light(.directional,UIColor(red:1,green:0.94,blue:0.87,alpha:1),710,SCNVector3(-3,4,4))
+        light(.directional,UIColor(red:1,green:0.95,blue:0.81,alpha:1),1160,SCNVector3(2,2,-3))
         light(.directional,UIColor(red:0.71,green:0.83,blue:1,alpha:1),410,SCNVector3(-3,2,-1))
         stage.eye.camera = SCNCamera()
         stage.eye.camera?.zFar = 120
@@ -577,7 +658,7 @@ extension PlazaScene {
     }()
 
     @MainActor static func mapMarker(for look: TrailLook, portrait: Bool = false) -> UIImage? {
-        var key = [look.hair, look.hat, look.coat, look.gear].map(String.init).joined(separator: "-")
+        var key = [look.hair, look.hat, look.coat, look.gear, look.silhouette].map(String.init).joined(separator: "-")
         #if DEBUG
         if let id = look.characterIndex { key = TrailLook.characters[id] }
         #endif
@@ -641,6 +722,10 @@ struct TrailCastStage: UIViewRepresentable {
     enum PortraitMode { case home, wardrobe }
 
     func makeUIView(context: Context) -> SCNView {
+        makeCanvas()
+    }
+
+    func makeCanvas() -> SCNView {
         let view = SCNView(frame: .zero)
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -667,9 +752,34 @@ struct TrailCastStage: UIViewRepresentable {
             node.look(at: SCNVector3Zero)
             scene.rootNode.addChildNode(node)
         }
-        light(.ambient, portrait == nil ? 660 : 760, SCNVector3(0,0,3))
-        light(.directional, portrait == nil ? 620 : 710, SCNVector3(2,3,4))
-        light(.directional, 1280, SCNVector3(-2,2,-3))
+        light(.ambient, 515, SCNVector3(0,0,3))
+        light(.directional, 735, SCNVector3(-3,4,4))
+        light(.directional, 1130, SCNVector3(3,2,-3))
+        light(.directional, 225, SCNVector3(2,0.5,3))
+        return view
+    }
+
+    static func mapCanvas(for look: TrailLook) -> SCNView {
+        let view = TrailCastStage(cast:[look], seed:0, detail:false).makeCanvas()
+        let actor = PlazaAssets.hiker(look, moving:true, slot:0, grouped:false)
+        configureArms(actor, gear:look.gear)
+        actor.childNode(withName:"shadow", recursively:false)?.removeFromParentNode()
+        actor.eulerAngles.y = look.gear == 1 ? 0.37 : -0.36
+        #if DEBUG
+        if let index = look.characterIndex {
+            actor.eulerAngles.y = [0.09,-0.15,0.06,0.04][index]
+        }
+        #endif
+        view.scene?.rootNode.addChildNode(actor)
+        let height = actor.boundingBox.max.y
+        let center = SCNVector3(0,height * 0.51,0)
+        if let camera = view.pointOfView {
+            camera.camera?.usesOrthographicProjection = true
+            camera.camera?.orthographicScale = Double(max(0.85,height * 0.606))
+            camera.position = SCNVector3(0,center.y + 1.22,8)
+            camera.look(at:center)
+        }
+        view.isPlaying = true
         return view
     }
 
@@ -694,7 +804,6 @@ struct TrailCastStage: UIViewRepresentable {
             state.nod = nod
         }
         guard state.looks != cast || state.seed != seed || state.animated != animated else { return }
-        let entered = state.looks.isEmpty || (!state.animated && animated)
         state.animated = animated
         state.looks = cast
         state.seed = seed
@@ -708,58 +817,26 @@ struct TrailCastStage: UIViewRepresentable {
             if let portrait {
                 state.actors.addChildNode(actor)
                 actor.eulerAngles.y = portrait == .home ? -0.23 : -0.08
-                Self.pose(actor, mode: portrait, gear: look.gear, animate: animated, entered: entered)
+                Self.configureArms(actor, gear: look.gear)
                 continue
             }
-            let wave = look.gear == 0 && (cast.count == 1 || index == 0)
+            let wave = look.gear == 0
             actor.childNode(withName: "greeting", recursively: true)?.isHidden = !wave
             actor.childNode(withName: "loadout", recursively: true)?.isHidden = wave
             actor.position = SCNVector3(offset * 1.14, 0, -abs(offset) * 0.14)
-            actor.eulerAngles.y = -offset * 0.27 - 0.08
+            actor.eulerAngles.y = -offset * 0.39 + (index % 2 == 0 ? -0.17 : 0.21)
             let phase = (seed + index * 5) % 13
             let turn = SCNAction.rotateBy(x: 0, y: offset > 0 ? -0.13 : 0.13, z: 0,
                                           duration: 1.15 + Double(phase) * 0.05)
             turn.timingMode = .easeInEaseOut
-            actor.runAction(.repeatForever(.sequence([.wait(duration: Double(phase) * 0.15),
-                                                       turn, turn.reversed(), .wait(duration: 1.4)])))
+            if animated {
+                actor.runAction(.repeatForever(.sequence([.wait(duration: Double(phase) * 0.15),
+                                                           turn, turn.reversed(), .wait(duration: 1.4)])))
+            }
             state.actors.addChildNode(actor)
         }
         view.isPlaying = animated
         view.setNeedsDisplay()
-    }
-
-    // Both legs share a mesh. Keep hip vertices fixed, moving each shoe on its own
-    // arc so the planted foot stays on the ground during the approach.
-    private static func walkIn(_ actor: SCNNode) {
-        guard let boots = actor.childNode(withName: "boots", recursively: true),
-              let mesh = boots.geometry, let source = mesh.sources(for: .vertex).first,
-              source.usesFloatComponents, source.bytesPerComponent == 4,
-              source.componentsPerVector == 3 else { return }
-        let vertices = source.data.withUnsafeBytes { bytes in
-            (0..<source.vectorCount).map { index in
-                let start = source.dataOffset + source.dataStride * index
-                let point = bytes.loadUnaligned(fromByteOffset: start, as: SIMD3<Float>.self)
-                return SCNVector3(point.x, point.y, point.z)
-            }
-        }
-        let morpher = SCNMorpher()
-        morpher.targets = [-1 as Float, 1].map { side in
-            let step = vertices.map { vertex -> SCNVector3 in
-                let strength = min(1, max(0, (0.70 - vertex.y) / 0.48))
-                let leading = vertex.x * side > 0
-                return SCNVector3(vertex.x, vertex.y + (leading ? 0.105 : 0) * strength,
-                                  vertex.z + (leading ? 0.18 : -0.115) * strength)
-            }
-            return SCNGeometry(sources: [SCNGeometrySource(vertices: step)], elements: mesh.elements)
-        }
-        boots.morpher = morpher
-        for index in 0...1 {
-            let step = CAKeyframeAnimation(keyPath: "morpher.weights[\(index)]")
-            step.values = index == 0 ? [0, 1, 0, 0, 0] : [0, 0, 0, 1, 0]
-            step.keyTimes = [0, 0.23, 0.5, 0.75, 1]
-            step.duration = 0.72
-            boots.addAnimation(step, forKey: "step\(index)")
-        }
     }
 
     private static func nodAction() -> SCNAction {
@@ -768,44 +845,116 @@ struct TrailCastStage: UIViewRepresentable {
         return .sequence([bend, bend.reversed()])
     }
 
-    private static func pose(_ actor: SCNNode, mode: PortraitMode, gear: Int, animate: Bool, entered: Bool) {
+    private static func configureArms(_ actor: SCNNode, gear: Int) {
         let greeting = actor.childNode(withName: "greeting", recursively: true)
         let gearNode = actor.childNode(withName: "loadout", recursively: true)
-        let wave = mode == .home && animate && entered
-        greeting?.isHidden = !wave
-        gearNode?.isHidden = wave
-        guard animate else { return }
-        let torso = actor.childNode(withName: "torso", recursively: true)
-        let head = actor.childNode(withName: "portraitHead", recursively: true)
-        let shift = SCNAction.rotateBy(x: 0, y: 0.065, z: 0.022, duration: 1.9)
-        shift.timingMode = .easeInEaseOut
-        torso?.runAction(.repeatForever(.sequence([shift, shift.reversed(), .wait(duration: 1.8)])))
-        if wave {
-            // The greeting and equipment are separate, mutually exclusive arm meshes.
-            greeting?.runAction(.sequence([.wait(duration: 1.78), .hide()]))
-            gearNode?.runAction(.sequence([.wait(duration: 1.78), .unhide()]))
-        } else if mode == .wardrobe {
-            if entered {
-                walkIn(actor)
-                let approach = SCNAction.move(to: SCNVector3Zero, duration: 0.72)
-                approach.timingMode = .easeOut
-                actor.position = SCNVector3(0.18, 0, -1.05)
-                actor.runAction(approach)
-            }
-            if gear == 1 || gear == 3 {
-                let lift = SCNAction.moveBy(x: 0, y: gear == 1 ? 0.17 : 0.08, z: 0.045, duration: 0.38)
-                lift.timingMode = .easeInEaseOut
-                gearNode?.runAction(.sequence([lift, .wait(duration: 0.58), lift.reversed()]))
-                if gear == 3 { head?.runAction(.sequence([.wait(duration: 0.28), nodAction()])) }
-            } else if gear == 2 {
-                torso?.runAction(.sequence([.rotateBy(x: 0.06, y: 0, z: 0, duration: 0.25),
-                                            .rotateBy(x: -0.06, y: 0, z: 0, duration: 0.35)]))
-            }
-        }
+        greeting?.isHidden = gear != 0
+        gearNode?.isHidden = gear == 0
     }
 
     static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
         view.isPlaying = false
         view.scene = nil
+    }
+}
+
+extension TrailCastStage {
+    private static let portraits: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 48
+        return cache
+    }()
+
+    /// Shoulder portrait with a separate expression, framing and light rig.
+    @MainActor static func portraitImage(_ look: TrailLook) -> UIImage? {
+        let style = look.silhouette
+        var key = "\(style)-\(look.coat)-\(look.hair)-\(look.hat)-\(look.gear)"
+        #if DEBUG
+        if let id = look.characterIndex { key = TrailLook.characters[id] }
+        #endif
+        if let image = portraits.object(forKey: key as NSString) { return image }
+        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+        let actor = PlazaAssets.hiker(look, moving:false, slot:0, grouped:false)
+        guard let head = actor.childNode(withName:"portraitHead", recursively:true) else { return nil }
+        for name in ["greeting","shadow","loadout"] {
+            actor.childNode(withName:name, recursively:true)?.removeFromParentNode()
+        }
+        let scene = SCNScene()
+        scene.rootNode.addChildNode(actor)
+        let side: Float = style.isMultiple(of: 2) ? 1 : -1
+        if let smile = head.childNode(withName:"smile", recursively:false) {
+            TrailPerformance.pivot(smile, SCNVector3(0,1.458,0.304))
+            smile.scale = SCNVector3(1.09,style == 4 ? 0.78 : 1.09,1)
+            head.eulerAngles = SCNVector3(-0.035,side*0.19,-side*0.103)
+            head.childNode(withName:"pupils",recursively:true)?.position.x = -side*0.007
+            head.childNode(withName:"brows",recursively:true)?.position.y = 0.007
+        }
+        // Frame from the facial landmark. The head bounds also include the
+        // braids, hat brim and backpack straps, which would bias the crop.
+        let eyeLine: Float = [1.56,1.56,1.56,1.56,1.88,1.83,1.757][style]
+        var target = SCNVector3(0,eyeLine*actor.scale.y,0.24)
+        var radius: Float = actor.scale.y*head.scale.y*0.485
+        if look.hat != 0 { radius = max(radius,actor.scale.y*head.scale.y*0.535) }
+        if look.hair == 1 && look.hat == 0 && style == 5 {
+            target.y += 0.035
+            radius += 0.028
+        }
+        target.y += radius * 0.195
+        if let torso = actor.childNode(withName:"torso", recursively:true) {
+            torso.childNode(withName:"shoulders",recursively:true)?.isHidden = true
+            torso.childNode(withName:"body",recursively:false)?.isHidden = true
+            torso.addChildNode(PlazaAssets.node("bareSleeves",tint:look.tint))
+        }
+        if [3,5].contains(style), let eyes = head.childNode(withName:"eyes",recursively:false) {
+            eyes.isHidden = true
+            head.addChildNode(PlazaAssets.node("wink"+String(style)))
+        }
+        #if DEBUG
+        if let id = look.characterIndex {
+            target = [SCNVector3(0.18,1.33,0.23), SCNVector3(-0.089,1.22,0.16),
+                      SCNVector3(-0.10,0.72,0.24), SCNVector3(0.12,1.58,0.19)][id]
+            radius = [0.595,0.50,0.526,0.44][id]
+        }
+        #endif
+        target.y -= radius * 0.1
+        let camera = SCNNode()
+        camera.camera = SCNCamera()
+        camera.camera?.usesOrthographicProjection = true
+        camera.camera?.orthographicScale = Double(radius)
+        camera.position = SCNVector3(target.x,target.y+0.27,6)
+        camera.look(at:target)
+        scene.rootNode.addChildNode(camera)
+        func light(_ type: SCNLight.LightType, _ power: CGFloat, _ x: Float, _ y: Float, _ z: Float) {
+            let source = SCNNode()
+            source.light = SCNLight()
+            source.light?.type = type
+            source.light?.intensity = power
+            source.position = SCNVector3(x,y,z)
+            source.look(at:target)
+            scene.rootNode.addChildNode(source)
+        }
+        light(.ambient,530,0,2,3)
+        light(.directional,740,-3,4,4)
+        light(.directional,1150,2,4,-2)
+        light(.directional,225,2,1,3)
+        let renderer = SCNRenderer(device:device,options:nil)
+        renderer.scene = scene
+        renderer.pointOfView = camera
+        let size = CGSize(width:320,height:320)
+        let frame = renderer.snapshot(atTime:0,with:size,antialiasingMode:.multisampling4X)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size:size,format:format).image { output in
+            let hue: CGFloat = [0.45,0.09,0.16,0.56,0.635,0.034,0.49][style]
+            let colors = [UIColor(hue:hue,saturation:0.17,brightness:1,alpha:1).cgColor,
+                          UIColor(hue:hue,saturation:0.5,brightness:0.82,alpha:1).cgColor]
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors:colors as CFArray,locations:nil) {
+                output.cgContext.drawLinearGradient(gradient,start:.zero,end:CGPoint(x:195,y:305),options:.drawsAfterEndLocation)
+            }
+            frame.draw(at:.zero)
+        }
+        portraits.setObject(image, forKey:key as NSString)
+        return image
     }
 }

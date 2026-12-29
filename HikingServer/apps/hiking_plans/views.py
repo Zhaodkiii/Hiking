@@ -141,7 +141,7 @@ class Applications(PrivateJSONView):
         s.require_owner(plan, request.user)
         now = timezone.now()
         filters = validated(inputs.ApplicationsInput, request.query_params)
-        query = plan.participants.select_related("user")
+        query = plan.participants.select_related("user__hikingprofile")
         status = filters.get("status")
         if status == Participant.Status.EXPIRED:
             query = query.filter(

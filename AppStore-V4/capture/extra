@@ -1,0 +1,47 @@
+ @State var homePin: HomePhotoPin?
+ @State var launch=HomeMapLaunch()
+ @State var teamSheet=false
+ @State var value:PlanLiveSnapshot?
+ func routesForHome()->[HikingPublishedRoute] {
+  let points=[[0,329],[0,144],[145,329]]
+  return (0..<3).map { i in
+    let name=["MacLehose Trail 2","East Dam to Sai Wan","Sai Wan to Pak Tam Au"][i]
+    var x=try! JSONDecoder().decode(HikingPublishedRoute.self,from:Data("""
+    {"id":"r\(i)","versionId":"v\(i)","versionNo":1,"title":"\(name)","difficulty":"moderate","distanceM":\([13500,5700,7800][i]),"estimatedDurationS":18000,"coverage":"complete","demo":false,"routeType":"point_to_point","ascentM":\([790,355,435][i])}
+    """.utf8))
+    x.destinationName=park
+    let id=UUID(uuidString:"70000000-1100-4200-8900-000000000007")!
+    x.waypoints=[.init(id:id,name:"Sai Wan",lon:pts[131][1],lat:pts[131][0],category:"view",description:nil,photos:[.init(fileId:id,thumbnailFileId:id)])]
+    return x.replacingGeometry(.preview([Array(coords[points[i][0]..<points[i][1]])]))
+  }
+ }
+ func home(_ api:DestinationAPI,photo:Bool)->some View {
+  let list=routesForHome()
+  let group=HomeExploreGroup(place:destination,routes:list)
+  let key=photo ? list[0].id:group.id
+  let preview=HomeBrowsePreview(groups:[group],selection:key,layer:.mixed)
+  return NavigationStack {
+   HikingHomeMap(preview:preview,photoPin:homePin,groups:[group],launch:launch,region:"HK",loading:false,layer:.constant(.mixed),area:.constant(nil),selection:.constant(key),account:{},controlsInset:0,locationTarget:nil,liveGroup:.constant(nil),selectRoute:{_ in})
+   .safeAreaInset(edge:.bottom,spacing:0){
+    Group{
+     if photo { HikingHomeRoutePreview(api:api,routes:list,selection:.constant(key),open:{_ in},place:destination,openPlace:{_ in},grouped:true,pinChanged:{homePin=$0}) }
+     else { HikingHomePlaceCard(api:api,place:destination,routes:list,region:"Hong Kong",preview:true,navigate:{_ in},focus:{_ in}).padding(.horizontal,16) }
+    }.padding(.top,22).padding(.bottom,12).background(Color(uiColor:.systemBackground),in:RoundedRectangle(cornerRadius:26))
+   }
+  }
+ }
+ func startTeam(_ s:HikingRecordingSession,_ rt:ChatRuntime){
+  let live=s.liveInteraction
+  let date=OutingClock.wire.string(from:OutingClock.today)
+  let exp=ISO8601DateFormatter().string(from:Date().addingTimeInterval(3600))
+  let info=try! JSONDecoder().decode(PlanLiveSnapshot.self,from:Data("""
+  {"planId":"p","roomId":"sk","title":"\(en ? "Sai Wan Sunrise":"西湾看日出小队")","role":"leader","mapEnabled":true,"mapVisible":true,"lifecycle":"active","expiresAt":"\(exp)","myId":"me","day":"\(date)","departure":"06:30","memberRevision":1,"itineraryRevision":1,"routeRevision":1,"recruiting":false,"maxPeople":6,"adoptedCount":4,"adoptedByMe":true,"routeVersionId":"v","routeTitle":"\(route.title)","members":[{"id":"a8","name":"\(names[8])","role":"member"},{"id":"a7","name":"\(names[7])","role":"member"},{"id":"a9","name":"\(names[9])","role":"member"},{"id":"me","name":"Me","role":"leader"}],"requests":[]}
+  """.utf8))
+  value=info
+  live.team.bind(rt);live.team.enter(info);live.team.setVisible(true)
+  rt.activeRoom?.type="team"
+  live.teamChannel=true
+  let f=ISO8601DateFormatter(),now=f.string(from:Date())
+  let points=[7,8,9].map{i in ChatTeamPoint(sessionId:"p\(i)",author:.init(id:"a\(i)",name:names[i]),point:.init(lon:pts[indices[i]][1],lat:pts[indices[i]][0]),sampledAt:now,expiresAt:f.string(from:Date().addingTimeInterval(60)),accuracyM:5)}
+  live.team.receivePositions(.init(items:points,memberRevision:1,serverTime:now))
+ }

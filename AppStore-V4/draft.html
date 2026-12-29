@@ -1,0 +1,64 @@
+<!doctype html><meta charset=utf-8><canvas></canvas><script>
+let c=document.querySelector('canvas'),g=c.getContext('2d',{alpha:false}),im={},en,L=(a,b)=>en?b:a
+async function load(l){en=l=='en';await Promise.all(['comments','members','roster','place','photo','route','profile','shared','brand'].map(k=>{im[k]=new Image;im[k].src=(k=='brand'?'':l+'/raw/')+k+'.png';return im[k].decode()}))}
+let ink='#102e25',green='#006749',paper='#f7f6ef',lime='#dcf68b'
+function round(x,y,w,h,r,fill){g.beginPath();g.roundRect(x,y,w,h,r);if(fill){g.fillStyle=fill;g.fill()}}
+function text(t,x,y,size,weight,color,max=1140,align='left'){
+ g.font=weight+' '+size+'px system-ui,"PingFang SC",sans-serif';g.letterSpacing=size>=96?(en?'-5px':'-4px'):'0px';g.textAlign=align;g.fillStyle=color;g.fillText(t,x,y,max)
+}
+function crop(k,sx,sy,sw,sh,x,y,w,r=60,edge=0,shade=1){
+ let h=sh*w/sw;g.save();g.shadowColor='#132e242b';g.shadowBlur=shade*58;g.shadowOffsetY=shade*21;round(x-edge,y-edge,w+edge*2,h+edge*2,r+edge,'white');g.shadowColor='transparent';round(x,y,w,h,r);g.clip();g.drawImage(im[k],sx,sy,sw,sh,x,y,w,h);g.restore()
+}
+const items=[
+ ['点头像，看行程','对方开启共享后，查看里程、爬升和海拔','Tap a hiker’s pin','See the stats they’ve chosen to share.'],
+ ['沿途弹幕','山顶风大吗？看看山上的人怎么说','Live trail updates','Windy up top? Hear from hikers on the trail.'],
+ ['约个伴出发','选好日期，找一支同路的队伍','Find your crew','Pick a day and find a group on your trail.'],
+ ['队友离我多远','打开队伍名单，查看队友与你的直线距离','Who’s nearby?','Check the straight-line distance to teammates.'],
+ ['一座山，多条路','对比同一地点的路线、难度和里程','One place, many trails','Compare distances and difficulty at a glance.'],
+ ['沿途实拍','翻看照片，在地图上找到拍摄点','Trail photos','Preview the scenery along the route.'],
+ ['哪段最陡？','出发前，沿着海拔曲线看起伏','Know the climb','Check the elevation profile before you go.'],
+ ['一路记录','走了多远，爬了多高，随时看','Track your hike','Time, distance and ascent as you walk.']
+]
+function banner(i,film=false){
+ let deep=i==0||i==3,back=deep?ink:paper,fg=deep?'#fffef6':ink
+ round(0,0,1320,2868,0,back)
+ let a=items[i],head=a[en?2:0],sub=a[en?3:1]
+ if(film){
+ text(head,660,184,128,800,fg,1180,'center');text(sub,660,292,50,500,deep?'#e5efdb':ink,1170,'center')
+ text(L('互动需登录  ·  模拟数据','Sign-in required for interaction  ·  Demo data'),660,2805,33,540,fg,1120,'center');return
+ }
+ g.save();round(91,77,84,84,22);g.clip();g.drawImage(im.brand,91,77,84,84);g.restore()
+ text(L('在路上','OnTrail'),190,144,56,730,deep?lime:green)
+ text(head,83,365,en?145:163,840,fg,1150)
+ text(sub,91,488,60,490,deep?'#deebe2':'#38554a',1148)
+}
+function draw(n){
+ let film=n>8,i=n-1
+ c.width=film?886:1320;c.height=film?1920:2868
+ if(film){g.scale(886/1320,1920/2868);banner([1,0,3][n-9],true);return c.toDataURL().split(',')[1]}
+ banner(i)
+ let key=['comments','comments','roster','members','place','photo','profile','comments'][i]
+ if(i==0){
+ crop(key,0,140,1206,1855,142,610,1036,98,8)
+ g.beginPath();g.arc(142+1036*.434,610+1036*1.034,84,0,2*Math.PI);g.lineWidth=10;g.strokeStyle='#ff762c';g.stroke()
+ crop('shared',33,1889,1140,607,56,2082,1208,84,3)
+ }else if(i==3){
+ crop(key,0,170,1206,1740,137,620,1046,75,5)
+ let y=en?1178:1168
+ crop(key,78,y,1050,993,59,1550,1202,52,5)
+ }else if(en&&(i==4||i==5)){
+ crop('route',0,i==4?0:409,1206,i==4?2300:1820,140,610,1040,96,6)
+ let y=i==4?1625:1540
+ if(i==4)crop(key,5,y,1196,2507-y,54,1850,1212,82,4);else crop(key,49,1602,1108,497,54,2000,1212,56,6)
+ }else{
+ crop(key,0,0,1206,2622,162,607,996,96,7)
+ if(i==1)crop(key,24,645,en?803:703,533,54,1100,1212,60,7)
+ if(i==2)crop(key,28,668,1150,1027,52,1117,1216,58,5)
+ if(i==4)crop(key,4,1490,1198,883,47,1824,1226,78,4)
+ if(i==5)crop(key,44,1471,1116,504,54,1769,1212,51,6)
+ if(i==6)crop(key,18,en?1670:1470,1170,446,53,en?1970:1800,1214,50,5)
+ if(i==7)crop(key,78,2295,1050,254,54,2463,1212,112,5)
+ }
+ return c.toDataURL().split(',')[1]
+}
+</script>

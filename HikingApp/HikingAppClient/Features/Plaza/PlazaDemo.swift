@@ -22,7 +22,7 @@ struct PlazaDemo: View {
     init() {
         let url = URL(string:"https://plaza.example.invalid")!
         let tokens = AuthTokenProvider(transport:URLSessionNetworkTransport(),baseURL:url,keychainService:"Plaza.Demo")
-        api = DestinationAPI(baseURL:url,accountID:nil,tokens:tokens)
+        api = DestinationAPI(baseURL:url,accountID:flags.contains("-empty-week") ? 999 : nil,tokens:tokens)
         _runtime = State(initialValue:ChatRuntime(api:api,store:try? ChatStore(directory:nil)))
         _focus = State(initialValue:flags.contains("-solo") ? 1 : flags.contains("-team") ? 0 : nil)
         let points = (0...90).map { i -> CLLocationCoordinate2D in
@@ -67,7 +67,7 @@ struct PlazaDemo: View {
             entries.append(PlazaVisit(team:team,date:date,looks:cast,specialties:Self.castStudy ? ["探路","带队","追踪","观察"] : Array(["带队","摄影","识路","跟拍"].prefix(team.size))))
             entries.append(PlazaVisit(person:person,date:date,looks:[TrailLook.presets[(3+i)%4]],specialties:Self.castStudy ? [["带队","观察","追踪","探路"][Self.soloIndex]] : [TrailLook.presets[(3+i)%4].specialty]))
         }
-        visits = flags.contains("-few") ? Array(entries.prefix(2)) : entries
+        visits = flags.contains("-empty-week") ? [] : (flags.contains("-few") ? Array(entries.prefix(2)) : entries)
     }
 
     var body: some View {

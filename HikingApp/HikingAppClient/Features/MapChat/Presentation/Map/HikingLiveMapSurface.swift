@@ -176,7 +176,7 @@ struct HikingLiveMapSurface: UIViewRepresentable {
             let locate = model.location?.timestamp != next.location?.timestamp
             let focusChanged = selection || model.recenter != next.recenter || model.destination?.id != next.destination?.id
             if focusChanged { manuallyPositioned = false }
-            let returningToPreview = model.home?.search != nil && next.home?.search == nil && next.home?.focus != nil
+            let returningToPreview = model.home?.search != nil && next.home?.search == nil && next.home?.preview != nil
             let previousPreview = model.home?.preview
             let preview = next.home?.preview
             if let previousPreview, previousPreview.route == nil, preview?.parentID == previousPreview.group.id {

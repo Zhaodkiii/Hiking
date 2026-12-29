@@ -84,7 +84,7 @@ class DeviceAccountLoginTests(TestCase):
         )
         user = User.objects.get(id=result["user_id"])
         self.assertEqual(user.first_name, "device_04458cbcb12d_2")
-        self.assertEqual(result["display_name"], "device_04458cbcb12d_2")
+        self.assertEqual(result["display_name"], user.hikingprofile.nickname)
 
     def test_repeat_device_login_returns_same_user(self):
         first = DeviceLoginService.authenticate_and_issue_tokens(
@@ -100,6 +100,7 @@ class DeviceAccountLoginTests(TestCase):
             request_id="req-device-2b",
         )
         self.assertEqual(first["user_id"], second["user_id"])
+        self.assertEqual(first["display_name"], second["display_name"])
         self.assertFalse(second["is_new_user"])
         self.assertEqual(second["account_resolution"], "device_account_login")
         self.assertEqual(User.objects.count(), 1)
@@ -135,6 +136,7 @@ class DeviceAccountLoginTests(TestCase):
             request_id="req-scope-b",
         )
         self.assertEqual(first["user_id"], second["user_id"])
+        self.assertEqual(first["display_name"], second["display_name"])
         self.assertEqual(second["identity_scope"], "cn.Zhaodk.Health")
 
     def test_invalid_secret_rejected(self):
@@ -181,6 +183,7 @@ class DeviceAccountLoginTests(TestCase):
             create_user=_create_phone_user,
         )
         self.assertEqual(upgraded["user_id"], u1_id)
+        self.assertEqual(upgraded["display_name"], device_result["display_name"])
         self.assertEqual(upgraded["account_resolution"], "device_account_upgraded")
         self.assertFalse(upgraded["is_device_account"])
         self.assertFalse(

@@ -16,6 +16,7 @@ struct AccountAvatarEntry: View {
 
 private struct AvatarControls: View {
     @Environment(\.scenePhase) private var phase
+    @Environment(\.destinationAPI) private var api
     @State private var model: AvatarTransfer
     @State private var choice: PhotosPickerItem?
     @State private var library = false
@@ -43,7 +44,8 @@ private struct AvatarControls: View {
             if !compact, let localPreview, model.progress != nil || model.state?.pending?.uploadId == model.localUploadID && model.localUploadID != nil {
                 Image(uiImage: localPreview).resizable().scaledToFill()
             } else {
-                AvatarPhoto(url: compact ? current?.smallUrl : current?.largeUrl, owner: model.scope)
+                AvatarPhoto(url: compact ? current?.smallUrl : current?.largeUrl, owner: model.scope,
+                            look: current == nil ? TrailLook.local(api) : nil)
             }
         }
         .frame(width: side, height: side).clipShape(Circle())

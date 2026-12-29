@@ -95,14 +95,19 @@ struct HikingDestinationRoutesSection: View {
                 LazyHStack(alignment:.top,spacing:16) {
                     ForEach(0..<pages,id:\.self) { page in
                         VStack(spacing:16) {
-                            ForEach(Array(routes.dropFirst(page*3).prefix(3)),id:\.versionId) { route in
+                            let group = routes.dropFirst(page * 3).prefix(3)
+                            ForEach(Array(group.enumerated()), id: \.element.versionId) { offset, route in
                                 HStack(spacing:10) {
                                     NavigationLink {
                                         HikingPublishedRouteView(api:api,initial:route,selectRoute:selectRoute)
                                     } label: {
                                         HStack(spacing:13) {
-                                            HikingTrailThumbnail(geometry:route.geometry,color:.outingGreen,size:CGSize(width:86,height:56),
-                                                                background:Color.green.opacity(0.13))
+                                            HikingTrailThumbnail(
+                                                geometry: route.geometry,
+                                                color: HikingTrailPalette.color(at: page * 3 + offset),
+                                                size: CGSize(width: 52, height: 52),
+                                                background: Color(uiColor: .systemGray5)
+                                            )
                                             VStack(alignment:.leading,spacing:5) {
                                                 Text(route.title).font(.title3.bold()).lineLimit(2)
                                                 Text(metrics(route)).font(.callout).foregroundStyle(.primary.opacity(0.78))

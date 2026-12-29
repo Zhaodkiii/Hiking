@@ -324,7 +324,7 @@ struct HikingRecordingView: View {
                                  live.present(.waypointGroup(HikingWaypointGroup(members: members)))
                              },
                              waypointClusterPresented: waypointClusterPresented, highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
-                             recordingTools: recordingOnMap && !routesPresented
+                             recordingTools: recordingOnMap
                                 ? RecordingMapTools(session: session, live: live) : nil,
                              channelSession: recordingOnMap ? live : nil,
                              routeGuidance: recordingOnMap ? AnyView(RecordingChannelNotice(live: live, session: session) {

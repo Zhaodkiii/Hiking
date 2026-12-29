@@ -26,6 +26,7 @@ from .core import (
     get_room,
     notify_user,
     public_author,
+    avatar_page,
     visible_messages,
 )
 from .models import (
@@ -114,8 +115,9 @@ def reaction_users(user, room_id, message_id, body):
             user_id__in=TeamMember.objects.filter(room=room, revoked_at=None).values("user_id")
         )
     rows, token = page(user, str(message_id), body, rows.select_related("user").order_by("id"))
+    portraits = avatar_page((r.user for r in rows), viewer=user)
     return dict(
-        members=[dict(**public_author(author_for(room, r.user)), key=r.reaction_key) for r in rows],
+        members=[dict(**public_author(author_for(room, r.user), portraits), key=r.reaction_key) for r in rows],
         next=token,
     )
 

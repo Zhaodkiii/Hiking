@@ -1,0 +1,57 @@
+<!doctype html><meta charset=utf-8><canvas></canvas><script>
+const c=document.querySelector('canvas'),g=c.getContext('2d',{alpha:false}),imgs={}
+let en,lang
+async function load(l){
+ en=l==='en';lang=l
+ await Promise.all(['flow','near','wide','end','trail','profile','brand'].map(async k=>{let im=imgs[k]=new Image();im.src=(k=='brand'?'':l+'/raw/')+k+'.png';await im.decode()}))
+}
+function box(x,y,w,h,r,b){g.beginPath();g.roundRect(x,y,w,h,r);if(b){g.fillStyle=b;g.fill()}}
+function sh(k){g.shadowBlur=k*62;g.shadowColor='#0038334d';g.shadowOffsetY=k*30}
+function type(t,x,y,s,w,color,m=1200){g.font=w+' '+s+'px system-ui, "PingFang SC",sans-serif';g.letterSpacing=s>=100?'-3px':'0px';g.textAlign='center';g.fillStyle=color;g.fillText(t,x,y,m)}
+function swipe(x,y,w,color){g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+w*.54,y-46,x+w,y-28);g.lineTo(x+w-8,y-11);g.quadraticCurveTo(x+w*.45,y-18,x+4,y+31);g.fillStyle=color;g.fill()}
+const green='#005949',ink='#082d2c'
+function base(hero=false){
+ let fill=g.createLinearGradient(0,0,880,2868);fill.addColorStop(0,hero?'#00816b':'#e7faf4');fill.addColorStop(1,hero?'#003f38':'#d5eff7');box(0,0,1320,2868,0,fill)
+ g.save();g.lineWidth=49;g.strokeStyle=hero?'#73e8b024':'#75cabf32';g.lineCap=g.lineJoin='round'
+ g.stroke(new Path2D('M-80 700 Q110 570 50 483 L-56 330 M1145 -75 L1376 188 M1324 2564 Q1200 2645 1248 2734 L1370 2920'));g.restore()
+}
+function crop(im,sx,sy,sw,hh,x,y,w,r=54,b=9){
+ let h=w*hh/sw
+ g.save();sh(1);box(x-b,y-b,w+2*b,h+2*b,r+b,'white');sh(0);box(x,y,w,h,r);g.clip();g.drawImage(im,sx,sy,sw,hh,x,y,w,h);g.restore()
+}
+function device(im,x,y,w){
+ let h=w*2622/1206
+ g.save();sh(1);box(x-17,y-17,w+34,h+34,157,'#013d37');sh(0);box(x-10,y-10,w+20,h+20,150,'#152a29');box(x,y,w,h,140);g.clip();g.drawImage(im,x,y,w,h);g.restore()
+}
+const zh=[[],['徒步现场','记录脚下的路，看见同路的人'],['实时弹幕','山顶风大吗？看沿途的人怎么说'],['同路的人','谁在前，谁在后，地图上一眼看清'],['沿途记录','边走边看耗时、里程和爬升'],['路线全览','从起点到终点，看清沿途转弯'],['海拔剖面','走多远，爬多高，出发前心里有数']]
+const us=[[],['Live on the trail','Track your hike alongside others.'],['Live comments','Windy up top? Hear from hikers on the trail.'],['Hikers nearby','See who’s ahead and who’s behind.'],['Track your hike','Check time, distance and ascent as you go.'],['The full route','See every bend from start to finish.'],['Elevation profile','Know the distance and climb before you go.']]
+function draw(n){
+ let film=n>6,i=film?n-6:n,hero=i==1
+ c.width=film?886:1320;c.height=film?1920:2868
+ if(film)g.scale(886/1320,1920/2868)
+ let [title,sub]=(en?us:zh)[i],im=imgs[['','end','near','near','wide','trail','profile'][i]]
+ base(hero)
+ if(film){
+ swipe(441,177,421,hero?'#68e1b4':'#57e8be')
+ type(title,660,186,127,850,hero?'white':ink)
+ type(en?['','Track your hike with live comments','Updates from hikers along the route','Visible when location sharing is on'][i]:['','记录徒步，沿途弹幕实时更新','同一地点，看看大家正在说什么','开启位置共享后，地图上可见'][i],660,292,52,540,hero?'white':ink)
+ box(91,372,1138,2444,18,ink)
+ type(en?'Sign in to interact  ·  Demo data':'互动需登录  ·  测试数据演示',660,2853,29,550,hero?'#ffffff':green)
+ }else{
+ if(hero){
+ g.save();box(495,84,86,86,23);g.clip();g.drawImage(imgs.brand,495,84,86,86);g.restore()
+ type(en?'OnTrail':'在路上',705,151,60,720,'white')
+ swipe(382,327,532,'#42c69a')
+ }else swipe(en?301:344,278,en?415:353,'#5de6bd')
+ type(title,660,hero?347:294,en?137:159,850,hero?'white':ink,1180)
+ type(sub,660,hero?476:425,en?52:61,520,hero?'#eafff9':ink,1190)
+ let w=hero?1010:1022,x=(1320-w)/2,y=hero?580:547
+ device(im,x,y,w)
+ if(i==2)crop(im,22,644,en?805:710,537,52,1026,1216,65)
+ if(i==3)crop(im,154,1287,829,740,79,1568,1162,66)
+ if(i==4)crop(im,77,2293,1052,258,50,2458,1220,106,7)
+ if(i==6)crop(im,18,en?1670:1470,1170,446,51,en?1950:1782,1218,54)
+ }
+ return c.toDataURL().split(',')[1]
+}
+</script>

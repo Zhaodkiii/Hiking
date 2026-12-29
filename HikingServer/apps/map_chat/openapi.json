@@ -4835,6 +4835,7 @@
                                 "type": "string",
                                 "format": "date-time"
                               },
+                              "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
                               "avatar_url": {
                                 "anyOf": [
                                   {
@@ -5319,6 +5320,7 @@
                               "name": {
                                 "type": "string"
                               },
+                              "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
                               "avatar_url": {
                                 "anyOf": [
                                   {
@@ -7394,6 +7396,7 @@
                               "name": {
                                 "type": "string"
                               },
+                              "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
                               "avatar_url": {
                                 "anyOf": [
                                   {
@@ -8309,6 +8312,7 @@
               "member"
             ]
           },
+          "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
           "avatar_url": {
             "type": "string"
           }
@@ -8660,6 +8664,7 @@
           "name": {
             "type": "string"
           },
+          "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
           "avatar_url": {
             "anyOf": [
               {
@@ -10150,6 +10155,7 @@
             "pattern": "^https://",
             "description": "已发布地点的公开封面，缺省时显示山形图标。"
           },
+          "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
           "avatar_url": {
             "anyOf": [
               {
@@ -10543,6 +10549,7 @@
       "TrailLook": {
         "type": "object",
         "properties": {
+          "style": {"type": "integer", "minimum": 0, "maximum": 6},
           "hair": {"type": "integer", "minimum": 0, "maximum": 2},
           "hat": {"type": "integer", "minimum": 0, "maximum": 2},
           "coat": {"type": "integer", "minimum": 0, "maximum": 5},
@@ -10622,6 +10629,7 @@
                   "null"
                 ]
               },
+              "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
               "avatar_url": {
                 "type": [
                   "string",
@@ -10912,6 +10920,7 @@
           "name": {
             "type": "string"
           },
+          "avatar_look": {"$ref": "#/components/schemas/TrailLook"},
           "avatar_url": {
             "anyOf": [
               {

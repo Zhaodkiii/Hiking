@@ -10,6 +10,8 @@ struct HikingHomePlaceCard: View {
     let navigate: (HikingHomeDestination) -> Void
     let focus: (String) -> Void
     @State private var expanded = false
+    @State private var routePage: Int? = 0
+    private let routesPerPage = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -44,20 +46,59 @@ struct HikingHomePlaceCard: View {
                         DestinationTrailPreview(destination: place, routes: routes, showAll: true)
                     }.buttonStyle(.plain)
                 }
-                ForEach(Array(routes.prefix(preview ? 3 : routes.count).enumerated()), id: \.element.id) { index, route in
-                    if index > 0 { Divider() }
-                    HStack {
-                        Button {
-                            if preview { focus(route.id) } else { navigate(.route(route)) }
-                        } label: {
-                            HikingHomeRouteRow(route: route, index: index).lineLimit(1)
-                        }.buttonStyle(.plain)
-                        HikingRouteFavoriteButton(api: api, routeID: route.id).controlSize(.large)
-                    }
+                if preview || routes.count <= routesPerPage {
+                    routeRows(start: 0)
+                } else {
+                    pagedRoutes
                 }
-                if preview && routes.count > 3 {
+                if preview && routes.count > routesPerPage {
                     Button(L10n.ui("查看全部 {1} 条线路", "\(routes.count)")) { navigate(.place(place)) }
                 }
+            }
+        }
+    }
+
+    private var pagedRoutes: some View {
+        let pages = (routes.count + routesPerPage - 1) / routesPerPage
+        return VStack(spacing: 9) {
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(0..<pages, id: \.self) { page in
+                        VStack(spacing: 9) {
+                            routeRows(start: page * routesPerPage)
+                        }
+                        .containerRelativeFrame(.horizontal) { width, _ in max(1, width - 29) }
+                        .id(page)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $routePage, anchor: .center)
+
+            HStack(spacing: 7) {
+                ForEach(0..<pages, id: \.self) { page in
+                    Circle()
+                        .fill(page == (routePage ?? 0) ? Color.outingGreen : .gray.opacity(0.4))
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func routeRows(start: Int) -> some View {
+        let items = routes.dropFirst(start).prefix(routesPerPage)
+        return ForEach(Array(items.enumerated()), id: \.element.id) { offset, route in
+            if offset > 0 { Divider() }
+            HStack {
+                Button {
+                    if preview { focus(route.id) } else { navigate(.route(route)) }
+                } label: {
+                    HikingHomeRouteRow(route: route, index: start + offset).lineLimit(1)
+                }.buttonStyle(.plain)
+                HikingRouteFavoriteButton(api: api, routeID: route.id).controlSize(.large)
             }
         }
     }

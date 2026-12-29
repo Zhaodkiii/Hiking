@@ -288,7 +288,8 @@ struct HikingMapSurface: View {
             let controlsInset = editingComment ? 0 : (liveHeight > 0 ? liveHeight : bottomInset)
             let available = geo.size.height - controlsInset - inputHeight
             let commentsTop = toolbarHeight + 28 // Leave room for the MapKit scale.
-            let bottomClearance: CGFloat = editingComment ? 12 : 128 // Two 44 pt tools, gap and margins.
+            // The route picker hides the tool row, so comments can use that space.
+            let bottomClearance: CGFloat = editingComment || routePanelOpen ? 12 : 128
             let showShortcuts = isActive && !isPaused && !editingComment && recordingTools != nil &&
                 previewID == nil && available > toolbarHeight + 178
             ZStack(alignment: .top) {

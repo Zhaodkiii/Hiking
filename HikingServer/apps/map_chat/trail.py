@@ -113,7 +113,7 @@ def pending(plan):
 
 def members(room):
     ids = TeamMember.objects.filter(room=room, revoked_at=None).values("user_id")
-    return Author.objects.filter(room=room, user_id__in=ids, user__is_active=True).select_related("user")
+    return Author.objects.filter(room=room, user_id__in=ids, user__is_active=True).select_related("user__hikingprofile")
 
 
 def snapshot(plan, user, *, leaving=False):
@@ -162,7 +162,7 @@ def snapshot(plan, user, *, leaving=False):
             route_id=str(route.route.uuid),
         )
     rows = list(members(room).exclude(user_id__in=excluded(user)).order_by("pk"))
-    portraits = avatar_page(a.user for a in rows)
+    portraits = avatar_page((a.user for a in rows), viewer=user)
     for a in rows:
         person = public_author(a, portraits)
         person.pop("avatar_revision", None)
@@ -178,7 +178,7 @@ def snapshot(plan, user, *, leaving=False):
             data.update(code=plan.code, code_expires_at=plan.code_expires_at)
         data["requests"] = [
             dict(id=str(r.uuid), name=name(r.user))
-            for r in pending(plan).filter(application_revision=plan.itinerary_revision).select_related("user")
+            for r in pending(plan).filter(application_revision=plan.itinerary_revision).select_related("user__hikingprofile")
             if r.application_source != "map" or data["map_visible"]
         ]
     return data

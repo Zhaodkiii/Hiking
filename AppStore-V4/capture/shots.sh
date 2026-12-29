@@ -1,0 +1,32 @@
+source helpers.sh
+shot hike
+xcrun simctl launch --terminate-running-process "$d" "$app" $args -plaza-test
+sleep 15
+shot 1860
+sleep 3
+grab live
+shot pick
+sleep 4
+grab shared
+shot quiet
+sleep 2
+grab peek
+shot close
+sleep 2
+shot team
+sleep 2
+shot 1480
+sleep 3
+grab group
+shot panel
+sleep 2
+grab team
+shot shut
+sleep 1
+shot members
+sleep 2
+grab members
+shot roster
+sleep 2
+grab roster
+if [ "$lang" = en ];then shot place; sleep 5;grab place;shot photo;sleep 5;grab photo;fi

@@ -1,5 +1,6 @@
 import Combine
 import MapKit
+import SceneKit
 import SwiftUI
 
 struct LivePerson: Identifiable {
@@ -37,18 +38,62 @@ final class LiveAvatarView: MKAnnotationView {
     // KayKit Adventurers, Rogue by Kay Lousberg (CC0), adapted and rendered in Blender.
     private static let hiker = UIImage(named: "LiveHiker")
 
-    func refreshAppearance() {
+    private var animatedLook: TrailLook?
+    private(set) var characterView: SCNView?
+    private static let pinSize = CGSize(width: 74, height: 74)
+    private static let footprint = UIGraphicsImageRenderer(size: pinSize).image { context in
+        let cg = context.cgContext
+        cg.setShadow(offset: .zero, blur: 4, color: UIColor.black.withAlphaComponent(0.28).cgColor)
+        cg.setFillColor(UIColor.black.withAlphaComponent(0.17).cgColor)
+        cg.fillEllipse(in: CGRect(x: 18, y: 64, width: 38, height: 5))
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name:UIAccessibility.reduceMotionStatusDidChangeNotification, object:nil)
+        if window != nil {
+            NotificationCenter.default.addObserver(self, selector:#selector(refreshAppearance),
+                name:UIAccessibility.reduceMotionStatusDidChangeNotification, object:nil)
+        }
+        refreshAppearance()
+    }
+
+    private func retireCharacter() {
+        characterView?.isPlaying = false
+        characterView?.scene = nil
+        characterView?.removeFromSuperview()
+        characterView = nil
+        animatedLook = nil
+    }
+
+    @objc func refreshAppearance() {
         let selected = (annotation as? LivePersonPin)?.showsHiker == true
-        let marker = selected ? (look.flatMap { PlazaScene.mapMarker(for: $0) } ?? Self.hiker) : nil
-        let active = marker != nil
-        clusteringIdentifier = active ? nil : "im.live.people"
-        zPriority = active ? .max : .defaultUnselected
-        image = marker ?? portrait
-        centerOffset = CGPoint(x: 0, y: active ? -30 : -26)
+        clusteringIdentifier = selected ? nil : "im.live.people"
+        zPriority = selected ? .max : .defaultUnselected
+        // Only the selected, visible annotation owns a running SceneKit surface.
+        if selected, window != nil, !UIAccessibility.isReduceMotionEnabled {
+            let model = look ?? TrailLook(hair: 2, hat: 1, coat: 3, gear: 2)
+            if model != animatedLook {
+                retireCharacter()
+                image = Self.footprint
+                let canvas = TrailCastStage.mapCanvas(for: model)
+                canvas.frame = bounds
+                canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(canvas)
+                characterView = canvas
+                animatedLook = model
+            }
+            centerOffset = CGPoint(x: 0, y: -30)
+        } else {
+            retireCharacter()
+            image = selected ? (look.flatMap { PlazaScene.mapMarker(for: $0) } ?? Self.hiker) : portrait
+            centerOffset = CGPoint(x: 0, y: selected ? -30 : -26)
+        }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        retireCharacter()
         request?.cancel()
         request = nil
         portrait = nil
@@ -68,16 +113,17 @@ final class LiveAvatarView: MKAnnotationView {
         let delayed = now.timeIntervalSince(person.sampledAt) > 75
         alpha = delayed ? 0.62 : 1
         accessibilityLabel = person.name + "，" + person.area + (delayed ? L10n.ui("，更新延迟") : "")
-        let changed = look != person.look
-        look = person.look
-        guard boundID != person.id || revision != person.avatarRevision else {
-            if changed { refreshAppearance() }
+        let resolved = person.look ?? person.author.avatarLook
+        let changed = look != resolved
+        look = resolved
+        guard changed || boundID != person.id || revision != person.avatarRevision else {
             return
         }
         request?.cancel()
         boundID = person.id
         revision = person.avatarRevision
-        portrait = Self.frameImage(nil, person: person)
+        let automatic = person.author.avatarUrl == nil ? person.author.avatarLook.flatMap(TrailCastStage.portraitImage) : nil
+        portrait = Self.frameImage(automatic, person: person)
         refreshAppearance()
         request = Task { [weak self] in
             let avatar = await load(person)
@@ -85,7 +131,7 @@ final class LiveAvatarView: MKAnnotationView {
                   self.boundID == person.id, self.revision == person.avatarRevision,
                   (self.annotation as? LivePersonPin)?.id == person.id else { return }
             if avatar == nil && person.author.avatarUrl != nil { self.revision = nil }
-            self.portrait = Self.frameImage(avatar, person: person)
+            self.portrait = Self.frameImage(avatar ?? automatic, person: person)
             self.refreshAppearance()
         }
     }
@@ -234,7 +280,7 @@ struct LivePeopleSheet: View {
         NavigationStack {
             List(layer.selection) { person in
                 HStack {
-                    ChatPortrait(name: person.name, url: person.author.avatarUrl)
+                    ChatPortrait(name: person.name, url: person.author.avatarUrl, look: person.author.avatarLook)
                     if person.isMine {
                         Label(L10n.ui("我 · 正在共享精确位置"), systemImage: "location.fill").foregroundStyle(.green)
                     } else {

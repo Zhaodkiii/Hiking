@@ -919,6 +919,7 @@ final class ChatRuntime {
             let authorId: String
             let available: Bool
             let avatarUrl, avatarRevision, avatarExpiresAt: String?
+            let avatarLook: TrailLook?
         }
         let items: [Item]
     }
@@ -929,7 +930,7 @@ final class ChatRuntime {
                                  uniquingKeysWith: { _, latest in latest })
         let ids = authors.values.filter {
             guard let stamp = $0.avatarExpiresAt, let expiry = try? ChatWire.date(stamp) else { return true }
-            return $0.avatarUrl == nil || expiry.timeIntervalSinceNow < 30
+            return ($0.avatarUrl == nil && $0.avatarLook == nil) || expiry.timeIntervalSinceNow < 30
         }.map(\.id).sorted()
         for start in stride(from: 0, to: ids.count, by: 50) {
             let query = PortraitQuery(authorIds: Array(ids.dropFirst(start).prefix(50)))
@@ -938,6 +939,7 @@ final class ChatRuntime {
             let refreshed = page.items.compactMap { row -> ChatAuthor? in
                 guard var author = authors[row.authorId] else { return nil }
                 author.avatarUrl = row.available ? row.avatarUrl : nil
+                author.avatarLook = row.available ? row.avatarLook : nil
                 author.avatarRevision = row.avatarRevision
                 author.avatarExpiresAt = row.avatarExpiresAt
                 return author

@@ -1,0 +1,21 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>在路上 · V4</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f5ef;color:#102e25;font:16px system-ui;margin:0;padding:3vw}header,nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:26px;margin:0}button,nav a{font:600 15px system-ui;color:inherit;border:1px solid #d3d9cc;border-radius:50px;text-decoration:none;cursor:pointer;background:transparent;padding:10px 16px}button[aria-pressed=true],#zip{background:#103228;color:white}main{display:flex;gap:17px;overflow:auto;padding:25px 0 18px}figure{margin:0;flex:none;width:clamp(239px,32vh,380px)}img,video{border-radius:15px;width:100%;display:block;aspect-ratio:1320/2868;background:#dde5d7;object-fit:contain;box-shadow:0 3px 16px #102e2512}figcaption{font-size:14px;font-weight:650;margin-bottom:12px;display:flex;justify-content:space-between}a{color:#007359}p,footer{line-height:1.75;color:#47685f;max-width:950px}main::-webkit-scrollbar{height:9px}main::-webkit-scrollbar-thumb{background:#93ae9d;border-radius:6px}small{font-weight:500;color:#537263}.refs{padding:12px 0;font-size:14px;display:flex;gap:12px}
+</style>
+<header><h1>在路上 <small> / OnTrail　V4</small></h1><nav><button onclick="draw(false)">简体中文</button><button onclick="draw(true)">English</button><a id=zip>下载</a></nav></header>
+<p></p><main></main><footer></footer><br><nav><a href="../AppStore-V3/index.html">V3</a><a href="../AppStore-V2/index.html">V2</a><a href="../AppStore-V1/index.html">V1</a></nav>
+<script>
+function draw(en){
+ const L=(a,b)=>en?b:a,l=L('zh','en'),b=l+'/',titles=L(['预览短片','点头像，看行程','沿途弹幕','约伴出发','队伍距离','多线路对比','沿途实拍','海拔剖面','徒步记录'],['Film','Shared hike','Trail updates','Find your crew','Team distances','Compare trails','Trail photos','Elevation','Recording'])
+ document.querySelectorAll('button').forEach((x,i)=>x.setAttribute('aria-pressed',!!i===en))
+ let zip=document.querySelector('#zip');zip.textContent=L('下载中文版','Download English');zip.href='OnTrail-V4-'+L('zh-Hans','en-US')+'.zip'
+ document.querySelector('p').textContent=L('点击任意海报查看大图，下方链接可对照原始画面。首图放大了点开头像后的行程卡。','Open a poster for full size. The links below each preview show its sources. The first poster highlights the hike summary after selecting a hiker.')
+ const src=[['share.mov','members.png'],['detail.png'],['comments.png'],['roster.png'],['members.png'],['place.png'],['photo.png'],['profile.png'],['comments.png']]
+ document.querySelector('main').innerHTML=titles.map((t,i)=>{
+ let path=b+'final/'+(i?'0'+i+'.png':'00-OnTrail.mp4')
+ return '<figure><figcaption>'+(i?'0'+i+'　':'')+t+'</figcaption>'+(i?'<a target="_blank" href="'+path+'"><img src="'+path+'"></a>':'<video controls playsinline preload=metadata poster="'+b+'poster.png" src="'+path+'"></video>')+'<div class=refs>'+src[i].map((p,j)=>'<a target="_blank" href="'+b+'raw/'+p+'">'+L('原素材 ','Source ')+(j+1)+' ↗</a>').join('')+'</div></figure>'
+ }).join('')
+ document.querySelector('footer').textContent=L('本地模拟用户与行程数据。行程卡截自应用的原生共享面板。第 5、6 张使用你提供的真机截图。','Demo hikers and stats. The first poster uses the app’s shared hike panel. The ridge photo is a sample asset.')
+}
+draw(false)
+</script></html>

@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>在路上 · V2</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f7f2;color:#073d31;font:16px system-ui;margin:0}header,section,footer{margin:32px 4vw}header,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:27px;margin:0}button,a{font:600 15px system-ui;color:inherit;border:0;border-radius:50px;text-decoration:none;cursor:pointer;background:#e2ece6;padding:11px 20px}button[aria-pressed=true],header a{background:#004939;color:white}article{display:flex;gap:16px;overflow:auto;padding-bottom:18px}figure{margin:0;flex:none;width:clamp(218px,32vh,380px)}img,video{border-radius:18px;width:100%;display:block;aspect-ratio:1320/2868;background:#dceae0;object-fit:contain}figcaption{font-size:14px;font-weight:650;margin-bottom:10px}figure a{padding:0;background:none;cursor:zoom-in}footer{line-height:2;color:#466258}h2{font-size:18px}article::-webkit-scrollbar{height:9px}article::-webkit-scrollbar-thumb{background:#8dac9c;border-radius:6px}small{font-weight:500;color:#537263}
+</style>
+<header><h1>在路上 <small> / OnTrail &nbsp; V2</small></h1><nav><button onclick="setLang('zh')">简体中文</button><button onclick="setLang('en')">English</button><button onclick="compare=!compare;draw()">V2 ⇄ V1</button><button id="switchFilm" onclick="focusCut=!focusCut;draw()"></button><a id="zip">下载</a></nav></header>
+<main></main><footer></footer>
+<script>
+let lang='zh',compare=false,focusCut=true
+function setLang(l){lang=l;draw()}
+function draw(){
+ const en=lang==='en',L=(a,b)=>en?b:a
+ document.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',[!en,en,compare,focusCut][i]))
+ document.getElementById('switchFilm').innerText=focusCut?L('切换到 22 秒全功能版','Play 22s overview'):L('切换到 16 秒弹幕版','Play 16s trail chat')
+ zip.innerText=L('下载中文版','Download English');zip.href='OnTrail-V2-'+L('zh-Hans','en-US')+'.zip'
+ document.querySelector('main').innerHTML=(compare?[2,1]:[2]).map(v=>{
+ let base=(v==2?'':'../AppStore-V1/')+lang+'/',dir=base+'final/'
+ let titles=L(['动画短片','地点弹幕','附近线路','队伍位置','队伍聊天','地点聊天','路线详情'],['Motion film','Live trail chat','Nearby trails','Team locations','Team chat','Local chat','Trail details'])
+ let solo=focusCut&&v==2
+ if(v==2)titles[0]=solo?L('16 秒 · 地点弹幕','16s · Live trail chat'):L('22 秒 · 功能概览','22s · Overview')
+ return '<section><h2>V'+v+'　'+(v==2?L('武功山 · 路上的消息','Wugong Mountain · On the trail'):L('原版','Original'))+'</h2><article>'+titles.map((s,i)=>'<figure><figcaption>'+(v==1?(i?'0'+i:'V1'):((i?'0'+i+'　':'')+s))+'</figcaption>'+(i?'<a target="_blank" href="'+dir+'0'+i+'.png"><img src="'+dir+'0'+i+'.png"></a>':'<video controls playsinline preload="none" poster="'+base+(solo?'focus.png':'poster.png')+'" src="'+(solo?base+'Focus.mp4':dir+'00-OnTrail.mp4')+'"></video>')+'</figure>').join('')+'</article></section>'}).join('')
+ let rows=document.querySelectorAll('article');if(compare)rows.forEach((r,i)=>r.onscroll=()=>{let other=rows[1-i];if(Math.abs(other.scrollLeft-r.scrollLeft)>1)other.scrollLeft=r.scrollLeft})
+ document.querySelector('footer').innerHTML=L('点击图片查看原图。V2 ⇄ V1 可上下对照，左右滚动同步。<br>动画为宣传概念片。山景、路线分布和人员位置均为示意，消息来自离线测试。互动需登录，队友位置需主动共享。','Open images at full size or select V2 ⇄ V1 for synchronized comparison.<br>Concept film with illustrative terrain, routes and positions. Offline test messages. Sign-in is required for chat. Location sharing is opt-in.')+'<br><a target="_blank" href="'+lang+'/count.png">'+L('另看「数万条」文案版 · 数量待核实','Alternate trail count · pending verification')+'</a>'
+}
+draw()
+</script></html>

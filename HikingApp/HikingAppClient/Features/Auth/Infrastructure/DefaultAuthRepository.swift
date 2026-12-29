@@ -130,10 +130,10 @@ final class DefaultAuthRepository: AuthRepository {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         let displayName = {
-            let preferred = payload.fullName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if preferred.isEmpty == false { return preferred }
             let backendName = context.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if backendName.isEmpty == false { return backendName }
+            let preferred = payload.fullName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if preferred.isEmpty == false { return preferred }
             return L10n.text("auth.apple.default_display_name")
         }()
 

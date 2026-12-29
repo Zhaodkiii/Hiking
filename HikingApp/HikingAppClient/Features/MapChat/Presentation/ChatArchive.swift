@@ -140,7 +140,7 @@ private struct ArchivePage: View {
         HStack(alignment: .top, spacing: 10) {
             if let author = message.author {
                 Button { profile = author } label: {
-                    ChatPortrait(name: author.name, url: author.avatarUrl, size: 38).frame(width: 44, height: 44)
+                    ChatPortrait(name: author.name, url: author.avatarUrl, size: 38, look: author.avatarLook).frame(width: 44, height: 44)
                 }.buttonStyle(.plain).accessibilityHint(L10n.ui("查看个人主页"))
             }
             VStack(alignment: .leading, spacing: 6) {

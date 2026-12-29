@@ -68,12 +68,16 @@ def summary(user, profile):
             route_count=routes(None).count(),
         )
     mine = user.pk == profile.user_id
+    photo = avatars.public(profile.user).get("avatar_url")
+    manual = bool(photo) or avatars.AvatarProfile.objects.filter(user_id=profile.user_id, current__isnull=False).exists()
     return dict(
         public_id=str(profile.public_id),
         verified=profile.verified,
         nickname=profile.nickname,
         bio=profile.bio,
-        avatar_url=avatars.public(profile.user).get("avatar_url"),
+        avatar_url=photo,
+        has_custom_avatar=manual,
+        avatar_look=None if manual else profile.plaza_look or None,
         is_public=profile.is_public,
         is_self=mine,
         **projection(user, profile.user),
@@ -141,6 +145,7 @@ def require_formal(user):
 
 
 class PlazaLookInput(serializers.Serializer):
+    style = serializers.IntegerField(min_value=0, max_value=6, required=False)
     character = serializers.ChoiceField(choices=("Carl", "Russell", "Dug", "Kevin"), required=False)
     hair = serializers.IntegerField(min_value=0, max_value=2)
     hat = serializers.IntegerField(min_value=0, max_value=2)

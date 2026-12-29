@@ -347,7 +347,7 @@ struct TeamDetailsView: View {
                 if point != nil { focus(member.id) }
             } label: {
                 HStack {
-                    ChatPortrait(name: member.name, url: member.avatarUrl, live: true)
+                    ChatPortrait(name: member.name, url: member.avatarUrl, live: true, look: member.avatarLook)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(member.name).font(.body.weight(.medium))
                         if member.role == "leader" { Text(L10n.ui("队长")).font(.caption).foregroundStyle(.secondary) }

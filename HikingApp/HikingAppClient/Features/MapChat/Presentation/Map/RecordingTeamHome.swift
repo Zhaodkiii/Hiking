@@ -95,7 +95,7 @@ struct RecordingTeamHome: View {
                     HStack(spacing: -7) {
                         ForEach(value.members.prefix(3)) { person in
                             ChatPortrait(name: person.id == value.myId ? L10n.ui("我") : person.name,
-                                         url: person.avatarUrl, size: 36)
+                                         url: person.avatarUrl, size: 36, look: person.avatarLook)
                                 .overlay { Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2) }
                         }
                     }

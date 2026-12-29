@@ -105,7 +105,7 @@ actor HikingPublicCatalog {
         return try await withThrowingTaskGroup(of: [T].self) { group in
             var result: [T] = []
             for start in stride(from: 0, to: ids.count, by: 20) {
-                if start >= 60, let page = try await group.next() { result += page }
+                if start >= 40, let page = try await group.next() { result += page }
                 let chunk = Array(ids[start..<min(ids.count, start+20)])
                 group.addTask {
                     let batch: Batch<T> = try await Self.get(server, field: field, ids: chunk, fetch: fetch)

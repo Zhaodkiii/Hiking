@@ -360,9 +360,9 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
         let top = max(0, stops.list - travel)
         return ZStack(alignment: .bottom) {
             map
-                .environment(\.homeMapVisibleHeight, top)
+                .environment(\.homeMapVisibleHeight, hidden ? height : top)
                 .frame(width: proxy.size.width, height: height)
-                .accessibilityHidden(top < 1)
+                .accessibilityHidden(!hidden && top < 1)
 
             VStack(spacing: 0) {
                 header
@@ -425,7 +425,7 @@ private struct HomePanelSurface<MapContent: View, Header: View, Results: View>: 
         }
         .overlay(alignment: .top) {
             Color(uiColor: .systemBackground).frame(height: proxy.safeAreaInsets.top)
-                .offset(y: -proxy.safeAreaInsets.top).opacity(top < 1 ? 1 : 0)
+                .offset(y: -proxy.safeAreaInsets.top).opacity(!hidden && top < 1 ? 1 : 0)
                 .allowsHitTesting(false)
         }
     }

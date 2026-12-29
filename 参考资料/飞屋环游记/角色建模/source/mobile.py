@@ -74,4 +74,8 @@ for ob in bpy.context.scene.objects:
             library['@'+ob.name+'.'+pose.name]=dict(vertices=vertices.tobytes(),normals=mobile(normals).tobytes(),triangles=tri.tobytes())
 print('Expression channels:',sum(k.startswith('@') for k in library))
 print([(k,sum(len(v['triangles'])//12 for key,v in library.items() if key.startswith(k))) for k in ('Carl','Dug','Russell','Kevin')])
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from articulate import articulate
+articulate(library)
 (out/'UpCast.meshdata').write_bytes(plistlib.dumps(library,fmt=plistlib.FMT_BINARY))

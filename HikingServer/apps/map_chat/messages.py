@@ -328,7 +328,7 @@ def project_many(rows, user, reveal=None):
         locations = {
             x.message_id: x for x in MessageLocation.objects.filter(message_id__in=ids, state="attached")
         }
-    portraits = avatar_page(m.author.user for m in rows if m.author_id and not m.author.disabled_at)
+    portraits = avatar_page((m.author.user for m in rows if m.author_id and not m.author.disabled_at), viewer=user)
     return [
         _project(
             m, user, targets, media, reactions, cutoffs, identities, locations, portraits, m.pk == reveal

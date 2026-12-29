@@ -14,7 +14,7 @@ struct HikingPublisherRow: View {
                     HikingUserPage(api: api, id: author.publicId, selectRoute: selectRoute)
                 } label: {
                     HStack {
-                        HikerAvatar(url: author.avatarUrl, size: 46)
+                        HikerAvatar(url: author.avatarUrl, size: 46, look: author.avatarLook)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 if author.verified == true { Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue) }

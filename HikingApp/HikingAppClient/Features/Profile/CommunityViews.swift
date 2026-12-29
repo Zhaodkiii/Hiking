@@ -29,7 +29,7 @@ struct RecommendedHikers: View {
                                 HikingUserPage(api: api, id: author.publicId, selectRoute: selectRoute)
                             } label: {
                                 VStack {
-                                    HikerAvatar(url: author.avatarUrl, size: 54)
+                                    HikerAvatar(url: author.avatarUrl, size: 54, look: author.avatarLook)
                                     Text(author.nickname).lineLimit(1).font(.footnote.bold())
                                     Text(L10n.ui("{1} 条线路", "\(author.routeCount)")).font(.caption).foregroundStyle(.secondary)
                                 }.frame(width: 94)

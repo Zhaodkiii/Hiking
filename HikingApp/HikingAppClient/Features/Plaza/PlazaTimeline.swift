@@ -150,6 +150,52 @@ private struct TimelineStop: View {
     }
 }
 
+struct EmptyTrailInvitation: View {
+    let guest: Bool
+    let look: TrailLook?
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(guest ? L10n.ui("暂无公开队伍") : L10n.ui("还没有公开约伴"))
+                    .font(.headline)
+                    .accessibilityIdentifier("timeline.empty")
+                Button(action: action) {
+                    HStack(spacing: 5) {
+                        if !guest { Image(systemName: "plus") }
+                        Text(guest ? L10n.ui("登录查看同行") : L10n.ui("发起约伴"))
+                    }
+                    .font(.subheadline.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 15).padding(.vertical, 8)
+                    .background(Color.outingGreen, in: Capsule())
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityIdentifier(guest ? "timeline.login" : "place.create")
+            }.padding(.vertical, 13)
+            Spacer(minLength: 0)
+            LiveTrailCast(cast: [look ?? TrailLook()], height: 98, seed: 0)
+                .frame(width: 86)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 114)
+        .background {
+            GeometryReader { bounds in
+                Image("TrailMeadow").resizable().scaledToFill()
+                    .frame(width: bounds.size.width, height: bounds.size.height, alignment: .bottom)
+                    .accessibilityHidden(true)
+            }.allowsHitTesting(false)
+            LinearGradient(stops: [
+                .init(color: Color(uiColor: .secondarySystemBackground), location: 0),
+                .init(color: Color(uiColor: .secondarySystemBackground).opacity(0.94), location: 0.38),
+                .init(color: .clear, location: 0.83)
+            ], startPoint: .leading, endPoint: .trailing).allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+        .clipShape(.rect(cornerRadius: 20))
+    }
+}
+
 struct PlazaTimeline<Dates: View, Detail: View>: View {
     let visits: [PlazaVisit]
     let loading: Bool
@@ -185,10 +231,6 @@ struct PlazaTimeline<Dates: View, Detail: View>: View {
                 ProgressView().frame(height: 90)
             } else if let error {
                 Button(error + L10n.ui(" · 重试"), action: retry).frame(minHeight: 70)
-            } else if visits.isEmpty {
-                Text(guest ? L10n.ui("暂无公开队伍 · 登录查看单人") : L10n.ui("这段时间没有公开约伴"))
-                    .font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 70)
-                    .accessibilityIdentifier("timeline.empty")
             } else {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 0) {

@@ -125,7 +125,7 @@ struct HikingLivePeoplePanel: View {
 
     private func identity(_ person: LivePerson) -> some View {
         HStack(spacing: 11) {
-            ChatPortrait(name: person.name, url: person.author.avatarUrl, size: 46, live: true)
+            ChatPortrait(name: person.name, url: person.author.avatarUrl, size: 46, live: true, look: person.author.avatarLook)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Text(person.name).font(.headline)

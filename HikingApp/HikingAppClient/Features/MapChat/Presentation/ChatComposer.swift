@@ -295,7 +295,7 @@ struct ChatComposer: View {
                                 text += author.name + " "
                             } label: {
                                 HStack {
-                                    ChatPortrait(name: author.name, url: author.avatarUrl, size: 28)
+                                    ChatPortrait(name: author.name, url: author.avatarUrl, size: 28, look: author.avatarLook)
                                     Text(author.name)
                                 }.frame(minHeight: 44)
                             }

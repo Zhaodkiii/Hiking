@@ -40,7 +40,8 @@ def fail(code, status=400, **details):
 def name(user):
     if not user or not user.is_active:
         return "已注销"
-    return user.first_name[:80] if user.first_name and not user.first_name.startswith("device_") else "徒步者"
+    profile = getattr(user, "hikingprofile", None)
+    return profile.nickname if profile else "徒步者"
 
 
 def author_for(room, user):
@@ -77,11 +78,31 @@ def public_avatar(user):
     return {}
 
 
-def avatar_page(users):
+def avatar_page(users, *, viewer=None):
+    users = list(users)
     if settings.IM_AVATAR_RESOLVER:
         return {u.pk: public_avatar(u) for u in set(users) if u}
     from accounts.avatars import public_many
-    return public_many(users)
+    portraits = public_many(users)
+    if viewer is None:
+        return portraits
+    # A missing signed URL can also mean a transient failure. Never substitute
+    # a model for an existing upload, even when the image service is offline.
+    from accounts.avatars import AvatarProfile
+    from hiking_routes.profiles import visible_profiles
+    from hiking_routes.models import HikingProfile
+
+    missing = {u.pk for u in users if u and u.is_active} - portraits.keys()
+    if not missing:
+        return portraits
+    manual = AvatarProfile.objects.filter(current__isnull=False).values("user_id")
+    allowed = visible_profiles(viewer).values("user_id")
+    rows = HikingProfile.objects.filter(user_id__in=missing).exclude(user_id__in=manual)
+    rows = rows.filter(Q(user_id=viewer.pk) | Q(user_id__in=allowed)).exclude(plaza_look={})
+    for uid, look in rows.values_list("user_id", "plaza_look"):
+        if look:
+            portraits[uid] = dict(avatar_look=look, avatar_expires_at=now()+timedelta(seconds=180))
+    return portraits
 
 
 def public_author(author, portraits=None):
@@ -214,7 +235,7 @@ def visible_messages(room, user):
         if not m:
             return qs.none()
         qs = qs.filter(publish_seq__gte=m.visible_from_seq)
-    return qs.select_related("author__user", "room", "topic_place", "reply_to")
+    return qs.select_related("author__user__hikingprofile", "room", "topic_place", "reply_to")
 
 
 def inbox_for(room, user, folder="main"):

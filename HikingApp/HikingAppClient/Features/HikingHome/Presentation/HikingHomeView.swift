@@ -67,6 +67,7 @@ struct HikingHomeView: View {
     @State private var moreFailed = false
     @State private var selection: String?
     @State private var photoPin: HomePhotoPin?
+    @State private var requestedPlace: HomeExploreGroup?
     @State private var liveGroup: HomeExploreGroup?
     @State private var publicPlans = HikingHomeFeed<HikingPlan>()
     @State private var personalPlans: HikingHomePlanCache.Entry?
@@ -96,7 +97,8 @@ struct HikingHomeView: View {
 
     private var drawerSearch: HomeSearchDrawer? {
         guard searching else { return nil }
-        return HomeSearchDrawer(session: searchSession, api: destinationAPI, region: region, close: { searching = false }) { item in
+        return HomeSearchDrawer(session: searchSession, api: destinationAPI, region: region, close: { searching = false },
+                                showPlace: { requestedPlace = $0 }) { item in
             openDetail(item, false)
         } showLocation: { coordinate in
             detent = .map
@@ -129,9 +131,9 @@ struct HikingHomeView: View {
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
                         routePreview: selected?.route != nil && detent == .map && !searching,
                         browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
-            HikingHomeMap(search: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
-                          liveGroup: $liveGroup, selectRoute: selectPublishedRoute)
+                          liveGroup: $liveGroup, requestedPlace: $requestedPlace, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
                 .task(id: ObjectIdentifier(launch)) {
                     await launch.start(region: region, name: selectedRegionName, consent: allowIP)
@@ -411,7 +413,7 @@ struct HikingHomeView: View {
                 if let place = group.place, group.routes.count != 1 || layer == .places {
                     HikingHomePlaceCard(api: destinationAPI, place: place, routes: group.routes,
                                         region: regionName(place.regionCode), preview: false, navigate: navigate,
-                                        focus: { selection = $0 })
+                                        focus: { _ in requestedPlace = group })
                 } else if let route = group.routes.first {
                     HikingHomeRouteCard(api: destinationAPI, detailTransition: detailTransition,
                                         navigate: navigate, showMap: { selection = route.id },

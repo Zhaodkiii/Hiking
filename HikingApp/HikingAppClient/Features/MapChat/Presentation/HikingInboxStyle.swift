@@ -39,7 +39,7 @@ struct InboxPortrait: View {
     var body: some View {
         ZStack {
             if thread.type == "direct" {
-                ChatPortrait(name: thread.title, url: source, size: 50)
+                ChatPortrait(name: thread.title, url: source, size: 50, look:thread.avatarLook)
             } else {
                 Circle().fill(Color(red: 226/255, green: 238/255, blue: 228/255))
                 Image(systemName: thread.type == "team" ? "person.3.fill" : "mountain.2").font(.title3)

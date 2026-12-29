@@ -409,16 +409,30 @@ extension DestinationAPI {
                        body: nil as Empty?, authenticated: true)
     }
 
+    private func favoriteKey(_ routeID: String) async throws -> FavoriteReads.Key {
+        guard let accountID else { throw DestinationAPIError.signIn }
+        return .init(server: baseURL, account: accountID, generation: await tokens.sessionGeneration(),
+                     route: routeID.lowercased())
+    }
+
     func isFavorite(_ routeID: String) async throws -> Bool {
         struct Status: Decodable { let isFavorite: Bool }
-        let status: Status = try await send("me/favorites/\(routeID)/", method: "GET",
-                                            body: nil as Empty?, authenticated: true)
-        return status.isFavorite
+        let key = try await favoriteKey(routeID)
+        let value = try await FavoriteReads.shared.read(key) {
+            let status: Status = try await self.send("me/favorites/\(routeID)/", method: "GET",
+                                                      body: nil as Empty?, authenticated: true)
+            return status.isFavorite
+        }
+        try Task.checkCancellation()
+        guard await tokens.sessionGeneration() == key.generation else { throw CancellationError() }
+        return value
     }
 
     func setFavorite(_ favorite: Bool, routeID: String) async throws {
+        let key = try await favoriteKey(routeID)
         let _: EmptyResult = try await send("me/favorites/\(routeID)/", method: favorite ? "PUT" : "DELETE",
                                             body: Empty(), authenticated: true, noContent: EmptyResult())
+        FavoriteReads.shared.store(favorite, for: key)
     }
 
     func offlineManifest(routeID: String, version: Int) async throws -> HikingOfflineManifestLink {
@@ -461,5 +475,35 @@ extension EnvironmentValues {
     var destinationAPI: DestinationAPI? {
         get { self[DestinationAPIKey.self] }
         set { self[DestinationAPIKey.self] = newValue }
+    }
+}
+
+/// Several independent SwiftUI cards can present the same route at once.
+@MainActor
+final class FavoriteReads {
+    static let shared = FavoriteReads()
+    struct Key: Hashable {
+        let server: URL
+        let account: Int64
+        let generation: UUID
+        let route: String
+    }
+    private var pending: [Key: Task<Bool, Error>] = [:]
+    private var recent: [Key: (value: Bool, until: ContinuousClock.Instant)] = [:]
+
+    func read(_ key: Key, fetch: @escaping @MainActor () async throws -> Bool) async throws -> Bool {
+        if let hit = recent[key], hit.until > .now { return hit.value }
+        let task = pending[key] ?? Task { try await fetch() }
+        pending[key] = task
+        defer { if pending[key] == task { pending[key] = nil } }
+        let value = try await task.value
+        if pending[key] == task { store(value, for: key) }
+        return recent[key]?.value ?? value
+    }
+
+    func store(_ value: Bool, for key: Key) {
+        pending[key] = nil
+        recent = recent.filter { $0.value.until > .now }
+        recent[key] = (value, .now.advanced(by: .seconds(30)))
     }
 }

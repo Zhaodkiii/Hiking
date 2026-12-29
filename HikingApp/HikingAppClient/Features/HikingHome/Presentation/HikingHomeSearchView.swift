@@ -7,6 +7,7 @@ struct HomeSearchDrawer {
     let api: DestinationAPI
     let region: String
     let close: () -> Void
+    let showPlace: (HomeExploreGroup) -> Void
     let openDetail: (HikingHomeDestination) -> Void
     let showLocation: (CLLocationCoordinate2D) -> Void
 }
@@ -56,7 +57,7 @@ struct HikingHomeSearchView: View {
                     List { startContent }
                 } else {
                     HikingHomeSearchResults(api: drawer.api, region: drawer.region, term: term,
-                                            session: session, places: session.places, routes: session.routes, open: select)
+                                            session: session, places: session.places, routes: session.routes, showPlace: drawer.showPlace, open: select)
                         .id(term)
                 }
             }
@@ -313,6 +314,7 @@ private struct HikingHomeSearchResults: View {
     let places: DiscoveryResults<HikingDestination>
     let routes: DiscoveryResults<HikingPublishedRoute>
     private var scope: SearchScope { session.scope }
+    let showPlace: (HomeExploreGroup) -> Void
     let open: (HikingHomeDestination) -> Void
 
     @State private var initialLoadFinished = false
@@ -403,7 +405,9 @@ private struct HikingHomeSearchResults: View {
 
     @ViewBuilder private func mapButton(_ group: HomeExploreGroup) -> some View {
         if group.coordinate != nil {
-            Button(L10n.ui("在地图上查看"), systemImage: "map") { session.select(group) }
+            Button(L10n.ui("在地图上查看"), systemImage: "map") {
+                if group.place != nil { showPlace(group) } else { session.select(group) }
+            }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.tint)
                 .frame(width: 44, height: 44)

@@ -32,6 +32,11 @@ class ProfileTests(TestCase):
         look = dict(hair=1, hat=2, coat=5, gear=3, skill=1)
         self.assertEqual(self.client.put(url, look, format="json").status_code, 200)
         self.assertEqual(self.client.get(url).json()["data"]["look"], look)
+        for style in range(7):
+            selected = dict(look, style=style)
+            self.assertEqual(self.client.put(url, selected, format="json").status_code, 200)
+            self.assertEqual(self.client.get(url).json()["data"]["look"], selected)
+        self.assertEqual(self.client.put(url, dict(look, style=7), format="json").status_code, 400)
         for name in ("Carl", "Russell", "Dug", "Kevin"):
             selected = dict(look, character=name)
             self.assertEqual(self.client.put(url, selected, format="json").status_code, 200)
@@ -41,6 +46,33 @@ class ProfileTests(TestCase):
         self.assertEqual(self.client.get(url).json()["data"]["look"], look)
         self.assertEqual(self.client.put(url, dict(look, gear=999), format="json").status_code, 400)
         self.assertNotEqual(APIClient().get(url).status_code, 200)
+
+    def test_portrait_priority_and_visibility(self):
+        from accounts.models import AvatarAsset, AvatarProfile
+        from django.utils.timezone import now
+        from map_chat.core import avatar_page
+
+        look = dict(hair=2, hat=0, coat=4, gear=3, skill=2, style=4)
+        self.publish(False)
+        self.client.put(self.base+"me/plaza-look/",look,format="json")
+        def peer_look():
+            return avatar_page([self.owner], viewer=self.reader).get(self.owner.pk, {}).get("avatar_look")
+        def profile():
+            return self.client.get(self.mine).json()["data"]["profile"]
+        self.assertEqual(profile()["avatar_look"],look)
+        self.assertIsNone(peer_look())
+        self.publish()
+        self.assertEqual(peer_look(),look)
+        asset = AvatarAsset.objects.create(user=self.owner, byte_count=12, width=32, expires_at=now(), state="active")
+        AvatarProfile.objects.update_or_create(user=self.owner, defaults={"current":asset})
+        with self.settings(AVATAR_READ_ENABLED=False):
+            self.assertTrue(profile()["has_custom_avatar"])
+            self.assertIsNone(profile()["avatar_look"])
+            self.assertIsNone(peer_look())
+        AvatarProfile.objects.filter(user=self.owner).update(current=None)
+        self.assertEqual(peer_look(),look)
+        Block.objects.create(actor=self.owner,target=self.reader)
+        self.assertIsNone(peer_look())
 
     def test_visibility(self):
         self.assertTrue(self.client.get(self.mine).json()["data"]["profile"]["is_public"])

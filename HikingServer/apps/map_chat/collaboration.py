@@ -14,7 +14,7 @@ from hiking_plans.presentation import effective_join_state, occupied, public_pla
 from hiking_routes.models import Destination, RouteVersion
 
 from . import messages
-from .core import author_for, emit, fail, get_room, public_author
+from .core import author_for, avatar_page, emit, fail, get_room, public_author
 from .models import CardProgress, CardReminder, Message, Room, TeamCard, TeamMember
 from .personal import page
 
@@ -423,9 +423,10 @@ def handle(op, request, body, **params):
         rows, token = page(
             user, str(card.uuid), body, [r for r in members if status == "all" or r[2] == (status == "done")]
         )
+        portraits = avatar_page((m.user for m, _, _ in rows), viewer=user)
         return dict(
             counts=counts(members),
-            members=[dict(**public_author(author_for(room, m.user)), done=done) for m, _, done in rows],
+            members=[dict(**public_author(author_for(room, m.user), portraits), done=done) for m, _, done in rows],
             next=token,
         )
     if op == "remindMembers":

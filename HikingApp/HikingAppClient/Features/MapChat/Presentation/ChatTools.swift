@@ -18,6 +18,7 @@ private struct ChatReactionMember: Decodable, Identifiable {
     let id: String
     let name: String
     let avatarUrl: String?
+    let avatarLook: TrailLook?
     let key: String
     var rowID: String { id + "." + key }
 }
@@ -195,7 +196,7 @@ struct ChatToolView: View {
                 if !loading && members.isEmpty { Text(L10n.ui("暂无可见回应")).foregroundStyle(.secondary) }
                 ForEach(members, id: \.rowID) { author in
                     HStack {
-                        ChatPortrait(name: author.name, url: author.avatarUrl, size: 38)
+                        ChatPortrait(name: author.name, url: author.avatarUrl, size: 38, look: author.avatarLook)
                         Text(author.name)
                         Spacer()
                         Text(icons[author.key] ?? author.key)

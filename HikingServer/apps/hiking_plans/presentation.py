@@ -25,12 +25,13 @@ def uuid_value(value):
 
 def profile(user):
     # Username is an authentication identifier and can be derived from a phone or email.
-    return {"id": user.pk, "display_name": user.first_name.strip() or f"徒步者 {user.pk}"}
+    hiker = getattr(user, "hikingprofile", None)
+    return {"id": user.pk, "display_name": hiker.nickname if hiker else f"徒步者 {user.pk}"}
 
 
 def plan_query():
     return Plan.objects.select_related(
-        "organizer", "destination", "route_version__route",
+        "organizer__hikingprofile", "destination", "route_version__route",
     ).defer(
         "destination__draft", "destination__guide", "route_version__public_waypoints",
         "route_version__public_photos", "route_version__elevation_profile", "route_version__description",

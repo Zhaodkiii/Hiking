@@ -7,7 +7,8 @@ struct HikingHomeMapLocation {
 }
 
 struct HikingHomeMap: View {
-    var search: HomeSearchSession? = nil
+    var searchSession: HomeSearchSession? = nil
+    private var search: HomeSearchSession? { liveGroup == nil ? searchSession : nil }
     let preview: HomeBrowsePreview?
     var photoPin: HomePhotoPin? = nil
     let groups: [HomeExploreGroup]
@@ -21,6 +22,7 @@ struct HikingHomeMap: View {
     let controlsInset: CGFloat
     let locationTarget: HikingHomeMapLocation?
     @Binding var liveGroup: HomeExploreGroup?
+    @Binding var requestedPlace: HomeExploreGroup?
     let selectRoute: (HikingPublishedRoute) -> Void
 
     @Environment(ChatRuntime.self) private var runtime
@@ -122,6 +124,11 @@ struct HikingHomeMap: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: choices.isEmpty)
+            .onChange(of: requestedPlace?.id) {
+                guard let group = requestedPlace else { return }
+                requestedPlace = nil
+                enter(group)
+            }
             .onChange(of: search?.frameID) { choices = [] }
             .onChange(of: layer) { choices = [] }
             .alert(L10n.ui("暂时无法定位"), isPresented: $locationFailed) {
@@ -224,10 +231,11 @@ struct HikingHomeMap: View {
     }
 
     private func enter(_ group: HomeExploreGroup) {
-        if let search { search.select(group); return }
+        if let search, group.place == nil { search.select(group); return }
         guard place == nil else { return }
         guard group.place != nil else { selection = group.target; return }
-        selection = nil
+        search?.focused = false
+        if search == nil { selection = nil }
         loaded = nil
         failed = false
         connection = nil

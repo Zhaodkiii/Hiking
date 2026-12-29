@@ -105,24 +105,42 @@ struct PlazaWindow: View {
     @State private var refresh = 0
     @Environment(\.scenePhase) private var phase
 
+    @Environment(\.hikingPlanningActions) private var planning
+
+    private var emptyTimeline: Bool {
+        timeline && !loading && error == nil && visits.isEmpty
+    }
+
+    private func createOuting() {
+        if sample != nil { demoNotice = true } else { roster = true }
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             if !header {
                 HStack {
                     Text(timeline ? L10n.ui("找同行") : (place.name.contains("湖") ? L10n.ui("湖畔小广场") : L10n.ui("徒步小广场"))).font(.title.bold())
                     Spacer()
-                    Button { if sample != nil { demoNotice = true } else { roster = true } } label: {
-                        Label(L10n.ui("约伴"),systemImage:"plus").font(.headline)
-                            .padding(.horizontal,16).frame(height:34)
-                            .foregroundStyle(Color.outingGreen)
-                            .background(Color.green.opacity(0.16),in:Capsule()).frame(minHeight:44)
-                    }.buttonStyle(.plain).accessibilityIdentifier("place.create")
-                        .alert(L10n.ui("本地演示"),isPresented:$demoNotice) { Button(L10n.ui("知道了")) {} }
-                            message:{ Text(L10n.ui("在正式地点页可以登记单人出行或发起队伍。")) }
+                    if emptyTimeline {
+                        dateButton
+                    } else {
+                        Button(action: createOuting) {
+                            Label(L10n.ui("约伴"),systemImage:"plus").font(.headline)
+                                .padding(.horizontal,16).frame(height:34)
+                                .foregroundStyle(Color.outingGreen)
+                                .background(Color.green.opacity(0.16),in:Capsule()).frame(minHeight:44)
+                        }.buttonStyle(.plain).accessibilityIdentifier("place.create")
+                    }
                 }
                 .padding(.horizontal,11)
             }
-            if timeline {
+            if emptyTimeline {
+                EmptyTrailInvitation(guest: api.accountID == nil, look: TrailLook.cached(api)) {
+                    if api.accountID == nil && sample == nil { planning.signIn() }
+                    else { createOuting() }
+                }
+                .padding(.horizontal, 11)
+            } else if timeline {
                 PlazaTimeline(visits: visits, loading: loading, error: error, guest: api.accountID == nil,
                               retry: { refresh += 1 }, dateControl: { dateButton }) { visit in
                     PlazaExploration(api: api, place: place, routes: routes, selectRoute: selectRoute,
@@ -139,6 +157,8 @@ struct PlazaWindow: View {
             if event.object as? String == TrailLook.key(api) { refresh += 1 }
         }
         .onChange(of: phase) { _,v in if v == .active { refresh += 1 } }
+        .alert(L10n.ui("本地演示"),isPresented:$demoNotice) { Button(L10n.ui("知道了")) {} }
+            message:{ Text(L10n.ui("在正式地点页可以登记单人出行或发起队伍。")) }
         .sheet(isPresented:$roster,onDismiss:{ refresh += 1 }) {
             NavigationStack {
                 if let day {

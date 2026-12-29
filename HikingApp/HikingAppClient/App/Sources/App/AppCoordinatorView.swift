@@ -480,11 +480,9 @@ struct SupportMainCoordinatorView: View {
         }
         .task(id: LaunchWake(phase: scenePhase, reachable: hikingNetwork.hasEvaluatedPath ? hikingNetwork.isSatisfied : nil)) {
             guard scenePhase == .active, hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied else { return }
-            var resumed = true
             repeat {
                 await HikingCatalogSync.shared.refresh(api: destinationAPI)
-                await HikingCatalogSync.shared.syncLocalCatalog(server: destinationAPI.baseURL, force: resumed)
-                resumed = false
+                await HikingCatalogSync.shared.syncLocalCatalog(server: destinationAPI.baseURL)
                 do { try await Task.sleep(for: .seconds(Int.random(in: 90...150))) } catch { return }
             } while !Task.isCancelled
         }

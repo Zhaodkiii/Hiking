@@ -36,8 +36,8 @@ class LoginService:
         )
 
     @staticmethod
-    def _apply_is_pro(*, user, payload: dict[str, Any]) -> dict[str, Any]:
-        """保留客户端登录响应中的 is_pro 字段。"""
+    def _login_payload(*, user, payload: dict[str, Any]) -> dict[str, Any]:
+        payload["display_name"] = LoginService._resolve_user_display_name(user=user)
         payload["is_pro"] = False
         return payload
 
@@ -113,17 +113,10 @@ class LoginService:
         return (full_name or "").strip()
 
     @staticmethod
-    def _resolve_user_display_name(*, user, fallback_email: str = "") -> str:
-        name = (getattr(user, "first_name", None) or "").strip()
-        if name:
-            return name
-        email = (getattr(user, "email", None) or fallback_email or "").strip()
-        if email:
-            if "@" in email:
-                prefix = email.split("@", 1)[0].strip()
-                return prefix or email
-            return email
-        return "Apple User"
+    def _resolve_user_display_name(*, user) -> str:
+        from hiking_routes.nicknames import login_nickname
+
+        return login_nickname(user)
 
     @staticmethod
     def _maybe_backfill_apple_first_name(*, user, full_name: str) -> bool:
@@ -262,7 +255,7 @@ class LoginService:
             device_id=device_id,
             request_id=request_id,
         )
-        tokens = LoginService._apply_is_pro(
+        tokens = LoginService._login_payload(
             user=user,
             payload=LoginService._issue_tokens(
                 user,
@@ -424,13 +417,8 @@ class LoginService:
         if user is not None:
             _on_existing(user)
             result["email"] = user.email or ""
-            result["display_name"] = LoginService._resolve_user_display_name(
-                user=user,
-                fallback_email=user.email or chosen_email,
-            )
         else:
             result["email"] = chosen_email
-            result["display_name"] = LoginService._normalize_apple_full_name(full_name) or "Apple User"
 
         flow_logger.info(
             "Apple 登录鉴权成功并签发令牌",

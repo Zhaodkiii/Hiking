@@ -333,7 +333,7 @@ struct ConversationPage: View {
                     } label: {
                         HStack(spacing: 7) {
                             if let peer = room.peer {
-                                ChatPortrait(name: peer.author.name, url: peer.author.avatarUrl, size: 32)
+                                ChatPortrait(name: peer.author.name, url: peer.author.avatarUrl, size: 32, look: peer.author.avatarLook)
                             }
                             VStack(spacing: 1) {
                                 Text(room.title).font(.headline)
@@ -939,7 +939,7 @@ struct ChatRoomDetails: View {
                         ChatProfilePage(room: room, author: member, selectRoute: selectRoute)
                     } label: {
                         VStack {
-                            ChatPortrait(name: member.name, url: member.avatarUrl, size: 50)
+                            ChatPortrait(name: member.name, url: member.avatarUrl, size: 50, look: member.avatarLook)
                             Text(member.name).font(.caption).lineLimit(1).frame(width: 54)
                         }
                     }.buttonStyle(.plain)
@@ -1010,7 +1010,7 @@ private struct ChatMemberDirectory: View {
                 ChatProfilePage(room: room, author: member, selectRoute: selectRoute)
             } label: {
                 HStack {
-                    ChatPortrait(name: member.name, url: member.avatarUrl, size: 46)
+                    ChatPortrait(name: member.name, url: member.avatarUrl, size: 46, look: member.avatarLook)
                     Text(member.name)
                     if let info = details?.members.first(where: { $0.id == member.id }), info.role == "leader" {
                         Text(L10n.ui("队长")).font(.caption).foregroundStyle(.green).padding(5).background(.green.opacity(0.12), in: Capsule())

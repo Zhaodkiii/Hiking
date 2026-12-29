@@ -1,0 +1,95 @@
+<!doctype html><meta charset=utf-8><canvas></canvas><script src="lines.js"></script><script>
+const en=location.search.includes('en'),L=(a,b)=>en?b:a,C=document.querySelector('canvas'),g=C.getContext('2d',{alpha:false}),W=852,H=1848,F='#003e32',G='#007e58',lime='#d8ff56',ice='#edfaf5',A={}
+let ready=Promise.all(['ridge','cards','profile','rows','party','chat'].map(k=>{let m=A[k]=new Image;m.src=k=='ridge'?'ridge.png':L('zh','en')+'/raw/'+k+'.png';return m.decode()}))
+const clamp=x=>Math.min(1,Math.max(0,x)),ease=x=>1-(1-clamp(x))**3,smooth=x=>clamp(x)**2*(3-2*clamp(x))
+function box(x,y,w,h,r,c){g.beginPath();g.roundRect(x,y,w,h,r);if(c){g.fillStyle=c;g.fill()}}
+function dot(x,y,r,c){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=c;g.fill()}
+function font(size,weight=750){g.font=weight+' '+size+'px system-ui,"PingFang SC",sans-serif';g.letterSpacing= size>70?'-3px':'0px'}
+function txt(t,x,y,size,c=F,w=750,align='left',max=744){font(size,w);g.textAlign=align;g.fillStyle=c;g.fillText(t,x,y,max)}
+function shadow(v=1){g.shadowBlur=v*36;g.shadowOffsetY=v*14;g.shadowColor='#002a2744'}
+function badge(t,x,y,bg=F,fg='white',s=32){font(s);let w=g.measureText(t).width+52;shadow(.6);box(x-w/2,y-34,w,68,34,bg);shadow(0);txt(t,x,y+11,s,fg,750,'center')}
+function line(p,c,w,amount=1,len=2200){g.strokeStyle=c;g.lineWidth=w;g.lineJoin=g.lineCap='round';g.setLineDash(amount<1?[len*clamp(amount),4000]:[]);g.stroke(p);g.setLineDash([])}
+const d='M-20 1720 Q-5 1690 94 1591 C170 1537 32 1487 133 1368 Q244 1316 197 1304 C209 1241 350 1225 356 1144 C360 1075 667 1127 559 1016 Q488 973 638 937 C794 898 722 884 686 858 C653 831 715 849 655 797 C687 759 554 732 635 709 Q775 677 750 645 Q704 602 734 557'
+const path=new Path2D(d),meas=document.createElementNS('http://www.w3.org/2000/svg','path');meas.setAttribute('d',d);let len=meas.getTotalLength(),point=t=>meas.getPointAtLength(len*t)
+function ground(z=1,tx=0,ty=0){g.translate(426+tx,924+ty);g.scale(z,z);g.translate(-426,-924);g.drawImage(A.ridge,0,0,W,H)}
+function track(t=1){line(path,'#fffefa',19,t,len);line(path,'#ff631c',11,t,len)}
+function pin(t,label,side,bg,phase=0){
+ let {x,y}=point(t)
+ dot(x,y,36+phase*32,'#ffffff60');shadow(.7);dot(x,y,26,'white');shadow(0);dot(x,y,17,bg)
+ if(label){let cx=x+side*103;line(new Path2D('M'+x+' '+(y-25)+' l'+side*50+' -50 h'+side*50),'white',4);badge(label,cx,y-80,'white',F,30)}
+}
+function crop(k,sx,sy,sw,sh,x,y,w,r=34){let h=w*sh/sw;g.save();shadow(.95);box(x,y,w,h,r,'white');shadow(0);g.clip();g.drawImage(A[k],sx,sy,sw,sh,x,y,w,h);g.restore()}
+function comment(i,x,y,p=1,k=1){
+ if(p<=0)return
+ let w=(en?[730,754,587,755,714]:[493,560,605,560,560])[i],h=96
+ g.save();g.translate(x,y+52*(1-p));g.scale(k*(.88+.12*p),k*(.88+.12*p));g.globalAlpha*=p
+ crop('rows',en?226:299,1043+132*i,w,h,0,0,w,48);g.restore()
+}
+const copy=[[],['地点弹幕','边走边看','山上的消息','Live trail chat','Hike along.','Stay in the loop.'],['附近线路','附近的路','多到挑花眼','Nearby trails','So many trails','close to home.'],['队伍位置','谁在前，谁在后','看一眼就知道','Team locations','See who’s ahead','and who’s behind.'],['队伍聊天','走散了？','群里约个碰头点','Team chat','Split up?','Pick a meetup.'],['地点聊天','山顶有云海吗？','问问山上的人','Local chat','Clouds up top?','Ask the hikers.'],['路线详情','走多远，爬多高','出发前看清楚','Trail details','Know the climb','before you go.']]
+function title(i,t=9,white=false){
+ let a=copy[i],j=en?3:0
+ for(let b=0;b<3;b++){g.save();let p=ease((t-b*.09)/.55);g.globalAlpha*=p;g.translate(0,(1-p)*65)
+ if(!b){dot(75,110,12,white?lime:G);txt(a[j],102,123,35,white?lime:G)}
+ else txt(a[j+b],55,172+115*b,en?92:105,white?b==2?lime:'white':b==2?G:F,850)
+ g.restore()}
+}
+function topo(dark=false){
+ box(0,0,W,H,0,dark?F:'#e6f6ed')
+ for(let i=-15;i<130;i++){let p=new Path2D;for(let x=-5;x<875;x+=8){let y=i*18+66*Math.sin(x*.007+i*.093)+57*Math.cos(x*.012-i*.05)+70*Math.cos(i*.074+x*.004);p.lineTo(x,y)}line(p,dark?'#94ebbf26':'#13876229',i%5?1:2)}
+}
+function network(t=1){
+ let rand=()=>((seed=seed*16807%2147483647)/2147483647),seed=276
+ for(let i=0;i<25;i++){
+ let x=(i%5)*205+rand()*130-65,y=702+Math.floor(i/5)*144+rand()*88,p=new Path2D()
+ let a=tracks[i%tracks.length],m=.62+.39*rand(),b=rand()*6
+ g.save();g.translate(x,y);g.rotate(b);g.scale(m,m)
+ for(let [u,v] of a)p.lineTo(u,v)
+ let c=['#059269','#149cb5','#ff773b','#0b765c'][i%4]
+ line(p,'white',11,t,1230);line(p,c,6,t,1230);dot(...a[0],14,'white');dot(...a[0],8,c);g.restore()
+ }
+}
+function card(i,x,y,w){crop('cards',85,636+i*374,1036,320,x,y,w,42)}
+function foot(t){txt(t,426,1762,28,'white',600,'center')}
+function chat(k,x,y,w,t=10){
+ g.save();g.translate(x,y);g.scale(w/1206,w/1206)
+ shadow(1);box(0,0,1206,1590,60,'white');shadow(0);g.clip()
+ let m=A[k];g.drawImage(m,0,158,1206,196,0,0,1206,196)
+ let breaks=[458,680,843,1070,1300,1548]
+ for(let i=0;i<5;i++){let p=ease((t-.43*i)/.46);g.save();g.globalAlpha*=p;g.drawImage(m,0,breaks[i],1206,breaks[i+1]-breaks[i],0,breaks[i]-220+60*(1-p),1206,breaks[i+1]-breaks[i]);g.restore()}
+ g.drawImage(m,0,2310,1206,205,0,1385,1206,205);g.restore()
+}
+function fade(y,c){let gr=g.createLinearGradient(0,y,0,H);gr.addColorStop(0,'transparent');gr.addColorStop(1,c);box(0,y,W,H-y,0,gr)}
+function begin(video){C.width=video?886:1320;C.height=video?1920:2868;g.setTransform(C.width/W,0,0,C.height/H,0,0);g.imageSmoothingQuality='high'}
+function still(i){begin(false)
+ if(i==1){ground();track(.96);title(1);badge(L('武功山  ·  记录中','Wugong  ·  Recording'),238,575,F,lime,29)
+ comment(1,52,755,1,.86);comment(2,174,907,1,.89);comment(3,60,1134,1,.81);comment(4,175,1300,1,.86);pin(.12,'',0,G,.5)
+ fade(1480,F);foot(L('徒步记录中，查看同一地点的弹幕','See local comments as you track your hike.'))}
+ if(i==2){topo();network();title(2);card(2,43,1130,687);card(1,118,1357,685);card(0,43,1587,685)}
+ if(i==3){g.save();ground(1.19,-52,-20);track();pin(.76,L('小满','Mia'),-1,'#ff6f27');pin(.48,L('我','Me'),-1,G,.9);pin(.24,L('阿远','Leo'),1,'#3885ff');g.restore();title(3);fade(1430,F);badge(L('追光小队   ·   3 人','Sunrise Crew   ·   3'),426,1638,lime,F,34);foot(L('队友开启位置共享后可见','Teammates appear when they share location.'))}
+ if(i==4){topo(true);title(i,9,true);chat('party',52,535,748);foot(L('在队伍里发消息，约好再出发','Message the team and regroup.'))}
+ if(i==5){g.save();ground(1.26,75,45);g.restore();title(i);comment(1,44,526,1,.8);comment(2,218,654,1,.84);chat('chat',64,806,724)}
+ if(i==6){topo();title(i);crop('profile',0,300,1206,en?1740:1620,46,535,760);badge(L('石鼓寺   →   金顶','Shigu Temple   →   Golden Summit'),426,1724,F,lime,30)}
+ return C.toDataURL().split(',')[1]}
+function movie(t){begin(true)
+ let s=t
+ if(t<5){
+ g.save();ground(1.02+.019*t,-8*t,0);track(smooth(t/4.7));g.restore()
+ title(1,t+.74);badge(L('武功山  ·  记录中','Wugong  ·  Recording'),245,558,F,lime,29)
+ for(let i=0;i<5;i++){let p=ease((t+.33-i*.83)/.55);comment(i,(i%2?167:42)+Math.sin(t+i)*16,804+i*168-22*t,p,.84)}
+ }else if(t<9){
+ s=t-5;topo();g.save();g.translate(426,980);let z=1.23-.23*smooth(s/3.8);g.scale(z,z);g.translate(-426,-980);network(ease(s/2.3));g.restore()
+ box(0,0,W,452,0,'#e6f6ed');title(2,s)
+ for(let i=0;i<3;i++)card(2-i,(i%2?118:43)+(i%2?1:-1)*880*(1-ease((s-.68-i*.32)/.84)),1130+i*227,687)
+ }else if(t<15){
+ s=t-9;g.save();let z=1+.25*smooth(s/6);ground(z,-36*smooth(s/6),0);track(ease(s/2.8))
+ let a=[.68,.39,.22];for(let i=0;i<3;i++){let u=s-.6-i*.48;if(u<0)continue;g.save();g.globalAlpha=ease(u/.45);pin(a[i]+.092*smooth(u/4.5),L(['小满','我','阿远'],['Mia','Me','Leo'])[i],i==2?1:-1,['#ff631c',G,'#3885ff'][i],(u%1));g.restore()}
+ g.restore();title(3,s);fade(1440,F);foot(L('队友开启位置共享后可见','Teammates appear when they share location.'))
+ }else if(t<19.5){
+ s=t-15;topo(true);title(4,s,true);chat('party',52,543+1340*(1-ease(s/.66)),748,s-.6);foot(L('追光小队   ·   3 人','Sunrise Crew   ·   3'))
+ }else{
+ s=t-19.5;ground(1.09-.028*s);track(ease(s/1.7));txt(L('在路上','OnTrail'),426,293,125,F,900,'center');txt(L('一条山路，一路有回应','One trail. One conversation.'),426,397,46,G,750,'center')
+ }
+ for(let b of [5,9,15,19.5]){let q=(t-b+.3)/.6;if(q>0&&q<1){g.save();g.translate(-1300+2600*smooth(q),0);g.rotate(-.095);box(-640,-500,1220,3000,0,lime);box(-580,-500,1140,3000,0,ice);g.restore()}}
+ return C.toDataURL('image/jpeg',.945).split(',')[1]}
+</script>
+<script src="focus.js"></script>

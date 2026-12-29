@@ -335,7 +335,7 @@ struct LiveCommentRow: View {
                 if let author = message.author, !message.mine { inspect(author) }
                 else { show() }
             } label: {
-                ChatPortrait(name: name, url: message.author?.avatarUrl, size: 20, live: true)
+                ChatPortrait(name: name, url: message.author?.avatarUrl, size: 20, live: true, look: message.author?.avatarLook)
                     .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.7))
                     .contentShape(Circle().inset(by: scrollable ? 0 : -12))
             }
