@@ -103,9 +103,107 @@ nonisolated final class FeedbackSurfaceTests: XCTestCase {
         let card = try XCTUnwrap(layer.target)
         XCTAssertNil(layer.hitTest(card.center, with: nil))
         XCTAssertLessThan(card.frame.maxY, window.bounds.maxY - window.safeAreaInsets.bottom - 44)
-        XCTAssertGreaterThan(card.frame.minY, window.bounds.midY)
+        XCTAssertLessThan(card.frame.maxY, window.bounds.midY)
+        XCTAssertGreaterThanOrEqual(card.frame.minY, window.safeAreaInsets.top + 44)
+        XCTAssertLessThan(card.bounds.width, window.bounds.width * 0.75)
         XCTAssertTrue(window.isKeyWindow)
         try capture(window, "Feedback-FullScreen")
+    }
+
+    @MainActor func testWaypointAndMessageFeedbackShareTopAndSizeToContent() async throws {
+        let (window, assembly) = try await fixture()
+        defer { cleanup(window, assembly) }
+        let store = assembly.notificationStore
+        let feedback = AppFeedback(client: assembly.notificationClient)
+        let page = NotificationHostView(store: store) {
+            VStack {
+                Label("已偏离参考线路约 60 米", systemImage: "exclamationmark.triangle.fill")
+                    .padding().background(.yellow, in: .rect(cornerRadius: 12))
+                    .padding(.top, 54)
+                    .reserveFeedbackSpace()
+                Spacer()
+                HStack {
+                    Image(systemName: "camera")
+                    Spacer()
+                    Label("导航", systemImage: "location.fill")
+                }.padding()
+            }.background(Color(uiColor: .secondarySystemBackground))
+        }.environment(\.scenePhase, .active)
+        window.rootViewController = UIHostingController(rootView: page)
+        try await settle()
+        feedback.success(L10n.ui("已保存到活动地图"), source: "recording.waypoint")
+        try await settle()
+        let saved = try XCTUnwrap(overlay(window)?.target).frame
+        XCTAssertLessThan(saved.width, window.bounds.width * 0.75)
+        XCTAssertEqual(saved.midX, window.bounds.midX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(saved.minY, window.safeAreaInsets.top + 100)
+        XCTAssertLessThan(saved.maxY, window.bounds.midY)
+        XCTAssertEqual(saved.height, 44, accuracy: 1)
+        try capture(window, "Feedback-Waypoint")
+        store.dismissToast(id: store.currentToast?.id)
+
+        feedback.info("位置已复制")
+        try await settle()
+        let info = try XCTUnwrap(overlay(window)?.target)
+        XCTAssertLessThan(info.bounds.width, saved.width)
+        XCTAssertEqual(info.frame.minY, saved.minY, accuracy: 1)
+        XCTAssertFalse(info.isUserInteractionEnabled)
+        store.dismissToast(id: store.currentToast?.id)
+
+        feedback.warning("当前会话最多选择九张照片")
+        try await settle()
+        let warning = try XCTUnwrap(overlay(window)?.target)
+        XCTAssertTrue(warning.isUserInteractionEnabled)
+        XCTAssertEqual(warning.frame.minY, saved.minY, accuracy: 1)
+        store.dismissBanner(id: store.currentBanner?.id)
+
+        var opened = 0
+        assembly.notificationClient.publish(.init(message: "队伍有新消息", level: .info,
+            presentation: .banner, source: "notice.foreground", onTap: { opened += 1 }))
+        try await settle()
+        let banner = try XCTUnwrap(overlay(window)?.target)
+        XCTAssertEqual(banner.frame.minY, saved.minY, accuracy: 1)
+        XCTAssertTrue(banner.isUserInteractionEnabled)
+        let id = try XCTUnwrap(store.currentBanner?.id)
+        store.activate(id: id)
+        store.activate(id: id)
+        XCTAssertEqual(opened, 1)
+    }
+
+    @MainActor func testOfflineStatusPersistsAndDoesNotUseTransientQueue() async throws {
+        let (window, assembly) = try await fixture()
+        defer { cleanup(window, assembly) }
+        let store = assembly.notificationStore
+        let state = OfflineFixture()
+        let page = NotificationHostView(store: store) {
+            OfflineFixturePage(state: state)
+        }.environment(\.scenePhase, .active)
+        window.rootViewController = UIHostingController(rootView: page)
+        try await settle()
+        let onlineY = state.top
+        state.offline = true
+        try await settle()
+        XCTAssertEqual(state.top, onlineY, accuracy: 1)
+        try await Task.sleep(for: .seconds(3.9))
+        XCTAssertGreaterThan(state.top, onlineY + 20)
+        XCTAssertNil(store.currentMessage)
+        XCTAssertNil(overlay(window))
+        AppFeedback(client: assembly.notificationClient).success("已保存到本机")
+        try await settle()
+        let card = try XCTUnwrap(overlay(window)?.target)
+        XCTAssertGreaterThanOrEqual(card.frame.minY, state.top + 44)
+        try capture(window, "Feedback-Offline")
+        store.dismissToast(id: store.currentToast?.id)
+        state.localExplanation = true
+        try await settle()
+        XCTAssertEqual(state.top, onlineY, accuracy: 1)
+        state.localExplanation = false
+        try await settle()
+        XCTAssertGreaterThan(state.top, onlineY + 20)
+        state.offline = false
+        try await settle()
+        XCTAssertEqual(state.top, onlineY, accuracy: 1)
+        XCTAssertNil(store.currentMessage)
     }
 
     @MainActor func testNativeConfirmationBlocksDeliveryAndResumesExactlyOnce() async throws {
@@ -221,5 +319,25 @@ nonisolated final class FeedbackSurfaceTests: XCTestCase {
         XCTAssertEqual(hub.banner?.id, "5")
         hub.recording = true
         XCTAssertNil(hub.banner)
+    }
+}
+
+@MainActor @Observable private final class OfflineFixture {
+    var offline = false
+    var localExplanation = false
+    var top: CGFloat = 0
+}
+
+private struct OfflineFixturePage: View {
+    let state: OfflineFixture
+    var body: some View {
+        VStack {
+            Text("徒步记录").font(.headline).frame(height: 44)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { state.top = $0 }
+        .preference(key: PageOfflineStatus.self, value: state.localExplanation)
+        .modifier(OfflineStatusInset(offline: state.offline))
     }
 }

@@ -745,6 +745,23 @@ struct TrailCastStage: UIViewRepresentable {
         return view
     }
 
+    // Use the same fitted sleeves and skin tone as the wardrobe, even for a pole or map user.
+    static func cameraRig(for look: TrailLook) -> SCNNode {
+        var photographer = look
+        photographer.gear = 1
+        photographer.style = look.silhouette
+        let source = PlazaAssets.hiker(photographer, moving: false, slot: 0, grouped: false)
+        let rig = SCNNode()
+        rig.name = "recapCamera"
+        for name in ["shoulders", "loadout"] {
+            if let piece = source.childNode(withName: name, recursively: true) {
+                rig.addChildNode(piece)
+            }
+        }
+        rig.isHidden = true
+        return rig
+    }
+
     static func mapCanvas(for look: TrailLook, moving: Bool = true) -> SCNView {
         let view = TrailCastStage(cast:[look], seed:0, detail:false).makeCanvas()
         let actor = PlazaAssets.hiker(look, moving:moving, slot:0, grouped:false)

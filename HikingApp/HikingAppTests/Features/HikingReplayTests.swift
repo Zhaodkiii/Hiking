@@ -100,6 +100,8 @@ nonisolated final class HikingReplayTests: XCTestCase {
         XCTAssertEqual(timeline.highlights.map(\.url), [stops[1].photo!, stops[3].photo!])
         let first = try XCTUnwrap(timeline.highlights.first)
         XCTAssertEqual(timeline.frame(first.at + 0.5).progress, 0.2, accuracy: 0.001)
+        XCTAssertNil(timeline.frame(first.at + 0.5).photo)
+        XCTAssertNotNil(timeline.frame(first.at + 0.5).poseTime)
         XCTAssertEqual(timeline.frame(first.at + 1).photo, first.url)
         XCTAssertEqual(timeline.frame(timeline.duration).progress, 1)
         XCTAssertEqual(timeline.frame(timeline.duration).celebration, 1, accuracy: 0.001)
@@ -111,29 +113,70 @@ nonisolated final class HikingReplayTests: XCTestCase {
         let actor = try XCTUnwrap(walker.scene?.rootNode.childNode(withName: "mapHiker", recursively: false))
         walker.pose(phase: 0.25, heading: 0, walking: true)
         XCTAssertGreaterThan(abs(try XCTUnwrap(actor.childNode(withName: "boots", recursively: false)).eulerAngles.x), 0.1)
+        walker.pose(phase: 0, heading: 0, walking: false, poseTime: 0.92)
+        let rig = try XCTUnwrap(actor.childNode(withName: "recapCamera", recursively: true))
+        XCTAssertFalse(rig.isHidden)
+        XCTAssertGreaterThan(try XCTUnwrap(rig.childNode(withName: "loadout", recursively: true)).position.y, 0.38)
         walker.pose(phase: 0, heading: 0, walking: false, celebration: 1)
+        XCTAssertTrue(rig.isHidden)
         XCTAssertEqual(actor.eulerAngles.y, 0, accuracy: 0.01)
         XCTAssertEqual(actor.childNode(withName: "greeting", recursively: true)?.isHidden, false)
     }
 
-    @MainActor func testReplayScreenFollowsRoute() async throws {
+    @MainActor func testReplayScreenKeepsEntireRouteVisible() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }
-        let points = (0...200).map { i -> CLLocationCoordinate2D in
-            let t = Double(i) / 200
-            return .init(latitude: 30.224 + 0.005 * t, longitude: 120.117 + 0.002 * t + 0.00065 * sin(t * 11))
-        }
-        let heights = points.indices.map { i -> Double? in
-            let x = Double(i)
-            // A ridge near the first bend, followed by a descent and a smaller rise.
-            if x <= 60 { return 114 + 35 * x / 60 + 1.4 * sin(x * .pi / 10) }
-            if x <= 150 { return 149 - 29 * (x - 60) / 90 + 1.2 * sin((x - 60) * .pi / 15) }
-            return 120 + 10 * (x - 150) / 50
-        }
+        // Sample of the Sai Kung route used by the V8 film. No external files at runtime.
+        let samples: [(Double, Double, Double)] = [
+            (22.371216, 114.373458, 109.3),
+            (22.374147, 114.374301, 14.7),
+            (22.376141, 114.376413, 6.3),
+            (22.378174, 114.37761, 56.4),
+            (22.378932, 114.379531, 113.9),
+            (22.380568, 114.379616, 185.1),
+            (22.382734, 114.378083, 242.6),
+            (22.385343, 114.378225, 290.0),
+            (22.387842, 114.377303, 307.4),
+            (22.389742, 114.37571, 249.2),
+            (22.390044, 114.374485, 201.0),
+            (22.388685, 114.372113, 194.2),
+            (22.387236, 114.370489, 195.2),
+            (22.387369, 114.367872, 165.4),
+            (22.389812, 114.366304, 138.3),
+            (22.390995, 114.36582, 85.6),
+            (22.392663, 114.36906, 11.3),
+            (22.397099, 114.371019, 7.1),
+            (22.399525, 114.369282, 5.0),
+            (22.400285, 114.369507, 6.1),
+            (22.402214, 114.371078, 34.0),
+            (22.403845, 114.3724, 70.1),
+            (22.405688, 114.37389, 71.4),
+            (22.40782, 114.374451, 29.7),
+            (22.411038, 114.374331, 5.3),
+            (22.413974, 114.3724, 9.4),
+            (22.416313, 114.372127, 17.3),
+            (22.41903, 114.371058, 32.9),
+            (22.419197, 114.368085, 85.0),
+            (22.420764, 114.366349, 159.7),
+            (22.420397, 114.362571, 92.4),
+            (22.421407, 114.36031, 57.1),
+            (22.421617, 114.3564, 19.9),
+            (22.422146, 114.353536, 8.8),
+            (22.421704, 114.350749, 4.3),
+            (22.421797, 114.348187, 8.8),
+            (22.422891, 114.346535, 26.0),
+            (22.423507, 114.34391, 66.0),
+            (22.424865, 114.34158, 102.8),
+            (22.424944, 114.339049, 121.8),
+            (22.424135, 114.335941, 136.5),
+            (22.421613, 114.332448, 154.2),
+        ]
+        let points = samples.map { CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1) }
+        let heights = samples.map { Optional($0.2) }
         let path = try XCTUnwrap(HikingReplayPath(lines: [points], heights: [heights]))
         var record = HikingSavedRecord(id: UUID().uuidString, activity: "徒步", startedAt: .now, endedAt: .now,
-                                       seconds: 863, distanceMeters: path.length, ascentMeters: 45,
+                                       seconds: 15926, distanceMeters: path.length, ascentMeters: 628,
                                        descentMeters: 29, pointCount: points.count)
         record.hasElevation = true
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".jpg")
@@ -142,7 +185,7 @@ nonisolated final class HikingReplayTests: XCTestCase {
         let photo = HikingReplayStop(coordinate: path.frame(at: 0.46).coordinate, distance: path.length * 0.46,
                                      photo: url, symbol: "photo", title: "")
         var finishes = 0
-        let screen = HikingReplayView(path: path, record: record, title: "山林徒步 · 回放测试", stops: [photo],
+        let screen = HikingReplayView(path: path, record: record, title: "西贡 · 麦理浩径", stops: [photo],
                                        onFinish: { finishes += 1 })
         // This manually constructed UIWindow does not inherit SwiftUI's active Scene.
         let host = UIHostingController(rootView: screen.environment(\.scenePhase, .active))
@@ -168,27 +211,22 @@ nonisolated final class HikingReplayTests: XCTestCase {
         }
         for index in 0..<6 {
             try await Task.sleep(for: .seconds(1))
-            if index == 0 || index == 3 { capture("Walk-\(index)") }
+            if index == 0 || index == 4 || index == 5 { capture("Walk-\(index)") }
             if !UIAccessibility.isReduceMotionEnabled {
-                let center = map.convert(map.camera.centerCoordinate, toPointTo: map)
-                XCTAssertLessThan(abs(center.y - map.bounds.midY), map.bounds.height * 0.28)
-                let actor = map.annotations.compactMap { map.view(for: $0) }.first { pin in
-                    pin.subviews.contains { $0 is HikingReplayWalker }
+                XCTAssertEqual(map.camera.pitch, 0, accuracy: 0.01)
+                XCTAssertEqual(map.centerCoordinate.latitude, before.latitude, accuracy: 0.000001)
+                XCTAssertEqual(map.centerCoordinate.longitude, before.longitude, accuracy: 0.000001)
+                for sample in path.parts.joined() {
+                    XCTAssertTrue(map.bounds.insetBy(dx: 16, dy: 64).contains(map.convert(sample.coordinate, toPointTo: map)))
                 }
-                XCTAssertNotNil(actor)
-                if let actor {
-                    let location = actor.convert(CGPoint(x: actor.bounds.midX, y: actor.bounds.midY), to: map)
-                    XCTAssertTrue(map.bounds.insetBy(dx: 12, dy: 72).contains(location))
-                }
+                XCTAssertNotNil(map.subviews.flatMap(\.subviews).first { $0 is HikingReplayWalker })
             }
         }
-        if !UIAccessibility.isReduceMotionEnabled {
-            XCTAssertGreaterThan(map.camera.pitch, 0)
-            XCTAssertGreaterThan(map.centerCoordinate.latitude, before.latitude)
-        }
-        try await Task.sleep(for: .seconds(6))
+        try await Task.sleep(for: .seconds(10))
         XCTAssertEqual(finishes, UIAccessibility.isReduceMotionEnabled ? 1 : 0)
         XCTAssertEqual(map.camera.pitch, 0, accuracy: 1)
+        XCTAssertEqual(map.centerCoordinate.latitude, before.latitude, accuracy: 0.000001)
+        XCTAssertEqual(map.centerCoordinate.longitude, before.longitude, accuracy: 0.000001)
         capture("Recap")
     }
 }

@@ -102,10 +102,6 @@ struct NoticeCenterView: View {
         let items = filtered(service)
         let days = Dictionary(grouping: items) { Calendar.current.startOfDay(for: $0.date) }
         return List {
-            Picker(L10n.ui("状态"), selection: $unread) {
-                Text(L10n.ui("全部")).tag(false)
-                Text(L10n.ui("未读")).tag(true)
-            }.pickerStyle(.segmented).listRowSeparator(.hidden)
             if group != "all" {
                 Button(L10n.ui("清除筛选 · {1}", "\(groups[group] ?? "")"), systemImage: "xmark.circle") { group = "all" }
             }
@@ -169,6 +165,15 @@ struct NoticeCenterView: View {
             }
         }
         .listStyle(.plain)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Picker(L10n.ui("状态"), selection: $unread) {
+                Text(L10n.ui("全部")).tag(false)
+                Text(L10n.ui("未读")).tag(true)
+            }.pickerStyle(.segmented)
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(SettingsTheme.canvas)
+            .reserveFeedbackSpace()
+        }
         .task { await service.refresh() }
         .refreshable { await service.refresh(force: true) }
         .safeAreaInset(edge: .bottom) {
@@ -261,6 +266,7 @@ struct NoticeStatus: View {
         if !service.online {
             Label(L10n.ui("当前离线 · {1}", "\(service.verified?.formatted() ?? L10n.ui("等待首次同步"))"), systemImage: "wifi.slash")
                 .font(.footnote).foregroundStyle(.secondary)
+                .preference(key: PageOfflineStatus.self, value: true)
         } else if service.failed && !service.entries.isEmpty {
             Button(L10n.ui("部分通知暂不可用 · 重试")) { Task { await service.refresh(force: true) } }
         }

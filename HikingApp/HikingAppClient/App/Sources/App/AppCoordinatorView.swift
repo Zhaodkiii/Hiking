@@ -156,10 +156,6 @@ struct SupportMainCoordinatorView: View {
 
     @StateObject private var hikingCloud = HikingActivityCloudSync()
     @StateObject private var hikingNetwork = NetworkPathMonitor()
-    private var canShowOfflineNotice: Bool {
-        isOffline && !recordingVisible && !recordingSession.canResume && !pendingRecordingLink
-            && !showsAccountAccess && !showsDeviceAccountUpgradeSheet
-    }
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var importInbox = HikingImportInbox()
     @State private var navigationRoot = UUID()
@@ -216,15 +212,8 @@ struct SupportMainCoordinatorView: View {
 
     var body: some View {
         sessionRoot
-            .task(id: canShowOfflineNotice) {
-                let source = "network.offline"
-                dependencies.notificationStore.dismiss(source: source)
-                guard canShowOfflineNotice else { return }
-                // Ignore transient interruptions when switching between Wi-Fi and cellular.
-                do { try await Task.sleep(for: .milliseconds(850)) } catch { return }
-                guard !Task.isCancelled, canShowOfflineNotice else { return }
-                feedback.offline(source: source)
-            }
+            .modifier(OfflineStatusInset(offline: isOffline && !showsAccountAccess && !showsDeviceAccountUpgradeSheet,
+                                         recording: recordingVisible))
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 Task { await HikingCache.shared.memoryWarning() }
             }

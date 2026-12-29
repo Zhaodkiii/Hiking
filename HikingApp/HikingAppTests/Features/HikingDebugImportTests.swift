@@ -68,7 +68,7 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         let initialHeight = map.bounds.height
         try await Task.sleep(for: .seconds(14))
         XCTAssertTrue(map === findMap(host.view))
-        XCTAssertLessThan(map.bounds.height, initialHeight)
+        XCTAssertEqual(map.bounds.height, initialHeight, accuracy: 1)
         XCTAssertGreaterThan(map.bounds.height, 250)
         XCTAssertEqual(map.camera.pitch, 0, accuracy: 1)
         XCTAssertNil(try session.store?.syncActivityState(recordID: record.id))

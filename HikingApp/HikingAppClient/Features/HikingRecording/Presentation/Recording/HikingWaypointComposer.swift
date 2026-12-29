@@ -8,6 +8,21 @@ enum HikingWaypointMode: String, Identifiable {
     var id: Self { self }
 }
 
+enum WaypointMarkers {
+    // Keep SF Symbol identifiers for stored waypoints and existing map renderers.
+    typealias Option = (name: String, symbol: String, emoji: String)
+    static let options: [Option] = [
+        ("路标", "flag.fill", "🚩"), ("积水", "water.waves", "💧"),
+        ("危险", "exclamationmark.triangle", "⚠️"), ("障碍物", "road.lanes", "🪵"),
+        ("营地", "tent.fill", "⛺️"), ("水源", "spigot.fill", "⛲️"),
+        ("风景", "mountain.2.fill", "🌄"), ("野生动物", "pawprint", "🦌"),
+        ("泥泞", "drop", "🥾"), ("积雪", "snowflake", "❄️"),
+        ("结冰", "thermometer.snowflake", "🧊"), ("植被茂密", "leaf", "🌿"),
+        ("有毒植物", "allergens", "☠️"), ("侵蚀", "mountain.2", "🪨"),
+        ("野花", "camera.macro", "🌼"), ("蚊虫", "ant", "🦟"), ("秋叶", "leaf.fill", "🍁")
+    ]
+}
+
 struct HikingWaypointComposer: View {
     @ObservedObject var session: HikingRecordingSession
     let mode: HikingWaypointMode
@@ -45,12 +60,12 @@ struct HikingWaypointComposer: View {
         var capture: HikingPhotoCapture?
     }
 
-    private static let options = [
-        ("泥泞", "drop"), ("积水", "water.waves"), ("障碍物", "road.lanes"),
-        ("积雪", "snowflake"), ("结冰", "thermometer.snowflake"), ("野生动物", "pawprint"),
-        ("植被茂密", "leaf"), ("有毒植物", "allergens"), ("侵蚀", "mountain.2"),
-        ("野花", "camera.macro"), ("蚊虫", "ant"), ("秋叶", "leaf.fill")
-    ]
+    @State private var pickingPhotos = false
+    @State private var editingNote = false
+    @State private var expanded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    static let markerHeight: CGFloat = 506
+
     private let ink = Color(red: 0.087, green: 0.115, blue: 0.078)
     private let lime = Color(red: 0.57, green: 1, blue: 0.43)
     private var remaining: Int { HikingWaypointAttachment.limit - photos.count }
@@ -91,7 +106,7 @@ struct HikingWaypointComposer: View {
                     index = photos.count
                     photos += batch
                     reviewing = true
-                    if mode == .conditions { mediaOpen = true }
+                    if mode == .conditions && !mediaOpen { expanded = true }
                 } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "recording.waypoint") } }
             }
         }
@@ -114,8 +129,8 @@ struct HikingWaypointComposer: View {
 
     private var positionLabel: String {
         guard let anchor else { return mode == .conditions ? L10n.ui("等待定位") : L10n.ui("仅保存到活动相册") }
-        var parts = [mode == .conditions ? L10n.ui("标记位置") : L10n.ui("拍摄位置")]
-        if let distance { parts.append(RecordingRouteDistance.text(distance)) }
+        var parts = [mode == .conditions ? L10n.ui("当前位置") : L10n.ui("拍摄位置")]
+        if mode == .camera, let distance { parts.append(RecordingRouteDistance.text(distance)) }
         if (0...15).contains(anchor.verticalAccuracy), anchor.altitude.isFinite {
             parts.append(L10n.ui("海拔 {1} 米", "\(Int(anchor.altitude.rounded()))"))
         }
@@ -123,78 +138,140 @@ struct HikingWaypointComposer: View {
     }
 
     private var conditions: some View {
-        VStack(spacing: 10) {
-            Text(L10n.ui("添加标记")).font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                .overlay(alignment: .leading) {
-                    Button {
-                        if !photos.isEmpty || !note.isEmpty || !placeName.isEmpty || !selected.isEmpty { confirmLeaving = true }
-                        else { dismiss() }
-                    } label: {
-                        Image(systemName: "xmark").frame(width: 44, height: 44).background(.quaternary, in: Circle())
-                    }.accessibilityLabel(L10n.ui("关闭"))
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(L10n.ui("添加标记")).font(.title2.bold())
+                Spacer()
+                Button {
+                    if !photos.isEmpty || !note.isEmpty || !placeName.isEmpty || !selected.isEmpty { confirmLeaving = true }
+                    else { dismiss() }
+                } label: {
+                    Image(systemName: "xmark").font(.subheadline.bold()).foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32).background(Color(.systemGray6), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(L10n.ui("关闭"))
+            }
             Label(positionLabel, systemImage: "location.fill").font(.subheadline).foregroundStyle(.secondary)
             ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    HStack {
-                        TextField(L10n.ui("地点名称，例如岔路口"), text: $placeName).font(.title3.bold())
-                            .accessibilityIdentifier("waypoint.name")
-                        Image(systemName: "pencil").foregroundStyle(.secondary)
-                    }.frame(minHeight: 44)
-                    Divider()
-                    HStack {
-                        Text(L10n.ui("路况")).font(.headline)
-                        Text(L10n.ui("可多选")).font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        Button(allConditions ? L10n.ui("收起") : L10n.ui("全部"), systemImage: allConditions ? "chevron.up" : "chevron.down") {
-                            withAnimation { allConditions.toggle() }
-                        }.font(.subheadline.bold()).foregroundStyle(Color.outingGreen)
-                    }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 9) {
-                        ForEach(Self.options.filter { allConditions || Self.options.prefix(6).map(\.0).contains($0.0) || selected.contains($0.0) }, id: \.0) { name, icon in
-                            let on = selected.contains(name)
-                            Button {
-                                if on { selected.remove(name) } else { selected.insert(name) }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: on ? "checkmark" : icon)
-                                    Text(L10n.ui(name)).lineLimit(1).minimumScaleFactor(0.72)
-                                }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
-                                    .foregroundStyle(on ? .white : ink)
-                                    .background(on ? ink : Color(.secondarySystemBackground), in: Capsule())
-                            }.accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("waypoint.condition.\(icon)")
+                VStack(alignment: .leading, spacing: 12) {
+                    markerGrid
+                    if !photos.isEmpty { strip(dark: false) }
+                    if !trimmedName.isEmpty || !note.isEmpty {
+                        Button { editingNote = true } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                if !trimmedName.isEmpty { Text(trimmedName).font(.headline) }
+                                if !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(.secondary) }
+                            }.lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                                .background(Color(.systemGray6), in: .rect(cornerRadius: 12))
                         }
                     }
-                    Divider()
-                    HStack {
-                        Text(L10n.ui("照片")).font(.headline)
-                        Text("\(photos.count)").foregroundStyle(.secondary)
-                        Spacer()
-                        if remaining > 0 {
-                            PhotosPicker(selection: $galleryItems, maxSelectionCount: remaining,
-                                         selectionBehavior: .ordered, matching: .images) {
-                                Label(L10n.ui("相册"), systemImage: "photo.on.rectangle").font(.subheadline.bold())
-                            }.foregroundStyle(Color.outingGreen)
-                        }
-                    }
-                    strip(dark: false)
-                    Divider()
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(L10n.ui("备注")).font(.headline)
-                        TextField(L10n.ui("补充路况或提醒（选填）"), text: $note, axis: .vertical)
-                            .lineLimit(1...4).accessibilityIdentifier("waypoint.note")
-                    }.frame(minHeight: 44)
                     if anchor == nil, let warning = session.locationMessage {
                         Text(warning).font(.footnote).foregroundStyle(.secondary)
                     }
-                }
-            }.scrollDismissesKeyboard(.interactively)
+                }.padding(.vertical, 12)
+            }.scrollBounceBehavior(.basedOnSize)
+            Divider()
+            markerActions
             Button { save() } label: {
-                Text(L10n.ui("保存标记")).font(.headline).frame(maxWidth: .infinity, minHeight: 52)
-                    .background(canSaveCondition ? lime : Color(.systemGray5), in: Capsule())
+                Text(L10n.ui("保存标记")).font(.headline)
+                    .foregroundStyle(canSaveCondition ? Color.white : Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(canSaveCondition ? Color.outingGreen : Color(.systemGray5), in: Capsule())
             }.disabled(!canSaveCondition).accessibilityIdentifier("waypoint.saveConditions")
-        }.buttonStyle(.plain).foregroundStyle(ink).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 8)
-            .disabled(processing).overlay { if processing { ProgressView() } }
+        }
+        .buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8)
+        .presentationBackground(Color(.systemBackground))
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.height(Self.markerHeight), .large], selection: Binding(
+            get: { expanded || typeSize.isAccessibilitySize ? .large : .height(Self.markerHeight) },
+            set: { expanded = $0 == .large }
+        ))
+        .disabled(processing).overlay { if processing { ProgressView() } }
+        .onChange(of: photos.count) { _, count in if count > 0 { expanded = true } }
+        .photosPicker(isPresented: $pickingPhotos, selection: $galleryItems, maxSelectionCount: max(1, remaining),
+                      selectionBehavior: .ordered, matching: .images)
+        .sheet(isPresented: $editingNote, onDismiss: {
+            if !trimmedName.isEmpty || !note.isEmpty { expanded = true }
+        }) { markerNote }
+    }
+
+    private var markerGrid: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text(allConditions ? L10n.ui("全部标记") : L10n.ui("常用标记")).font(.headline)
+                Spacer()
+                Button {
+                    withAnimation(.snappy) {
+                        allConditions.toggle()
+                        expanded = allConditions || !photos.isEmpty || !note.isEmpty || !trimmedName.isEmpty
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(allConditions ? L10n.ui("收起") : L10n.ui("全部"))
+                        Image(systemName: allConditions ? "chevron.up" : "chevron.right").font(.caption.bold())
+                    }.foregroundStyle(Color.outingGreen).font(.subheadline.bold()).frame(minHeight: 44)
+                }
+            }
+            let columns = typeSize.isAccessibilitySize ? 2 : 4
+            let visible = WaypointMarkers.options.prefix(8) + WaypointMarkers.options.dropFirst(8).filter { allConditions || selected.contains($0.name) }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 16) {
+                ForEach(visible, id: \.symbol) { item in
+                    let on = selected.contains(item.name)
+                    Button {
+                        if on { selected.remove(item.name) } else { selected.insert(item.name) }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Text(verbatim: item.emoji).font(.system(size: 32))
+                                .frame(width: 62, height: 62)
+                                .background(on ? Color.outingGreen : Color(.systemGray6), in: Circle())
+                                .overlay(alignment: .topTrailing) {
+                                    if on {
+                                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(Color.outingGreen).frame(width: 20, height: 20)
+                                            .background(.white, in: Circle())
+                                            .overlay(Circle().stroke(Color.outingGreen, lineWidth: 1))
+                                    }
+                                }
+                            Text(L10n.ui(item.name)).font(.subheadline.weight(on ? .bold : .medium))
+                                .foregroundStyle(on ? Color.outingGreen : Color.primary)
+                                .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(L10n.ui(item.name))
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("waypoint.condition.\(item.symbol)")
+                    .sensoryFeedback(.selection, trigger: on)
+                }
+            }
+        }
+    }
+
+    private var markerActions: some View {
+        HStack(spacing: 0) {
+            Menu {
+                Button(L10n.ui("拍摄照片"), systemImage: "camera", action: openCamera)
+                Button(L10n.ui("从相册选择"), systemImage: "photo.on.rectangle") { pickingPhotos = true }
+            } label: {
+                Label(L10n.ui("添加照片"), systemImage: "camera").frame(maxWidth: .infinity, minHeight: 48)
+            }.disabled(remaining == 0).accessibilityIdentifier("waypoint.addPhotos")
+            Divider().frame(height: 20)
+            Button { editingNote = true } label: {
+                Label(note.isEmpty && trimmedName.isEmpty ? L10n.ui("添加备注") : L10n.ui("编辑备注"),
+                      systemImage: "pencil").frame(maxWidth: .infinity, minHeight: 48)
+            }.accessibilityIdentifier("waypoint.addNote")
+        }.font(.body.weight(.medium)).foregroundStyle(.primary).padding(.vertical, 6)
+    }
+
+    private var markerNote: some View {
+        NavigationStack {
+            Form {
+                TextField(L10n.ui("补充路况或提醒（选填）"), text: $note, axis: .vertical)
+                    .lineLimit(3...6).accessibilityIdentifier("waypoint.note")
+                TextField(L10n.ui("标记名称（选填）"), text: $placeName).accessibilityIdentifier("waypoint.name")
+            }
+            .navigationTitle(L10n.ui("备注")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(L10n.ui("完成")) { editingNote = false } }
+        }.presentationDetents([.medium, .large])
     }
 
     private struct CameraPermissionKey: Equatable {
@@ -356,7 +433,7 @@ struct HikingWaypointComposer: View {
                         } label: {
                             Image(systemName: dark ? "plus" : "camera.badge.plus").font(.title2)
                                 .frame(width: 74, height: 74)
-                                .background(dark ? Color.white.opacity(0.15) : lime.opacity(0.25), in: .rect(cornerRadius: 14))
+                                .background(dark ? Color.white.opacity(0.15) : Color(.systemGray6), in: .rect(cornerRadius: 14))
                         }.accessibilityLabel(dark ? L10n.ui("从相册追加") : L10n.ui("拍摄照片"))
                     }
                 }.padding(4)
@@ -478,8 +555,8 @@ struct HikingWaypointComposer: View {
                         session.requestMapLocation()
                         throw HikingWaypointFix.Unavailable.missing
                     }
-                    let items = Self.options.filter { selected.contains($0.0) }
-                    let labels = items.map { L10n.ui($0.0) }.joined(separator: L10n.usesChinese ? "、" : ", ")
+                    let items = WaypointMarkers.options.filter { selected.contains($0.name) }
+                    let labels = items.map { L10n.ui($0.name) }.joined(separator: L10n.usesChinese ? "、" : ", ")
                     let title = trimmedName.isEmpty ? (labels.isEmpty ? L10n.ui("地点照片") : labels) : trimmedName
                     let details = [trimmedName.isEmpty ? "" : labels, caption].filter { !$0.isEmpty }.joined(separator: "\n")
                     var attachments = [HikingWaypointAttachment]()
@@ -489,7 +566,7 @@ struct HikingWaypointComposer: View {
                                                  capture: shot.capture, markup: shot.draft.markup))
                     }
                     let first = attachments.first
-                    try session.addWaypoint(title: title, note: details, symbol: items.first?.1 ?? (mode == .camera ? "camera.fill" : "mappin"),
+                    try session.addWaypoint(title: title, note: details, symbol: items.first?.symbol ?? (mode == .camera ? "camera.fill" : "mappin"),
                                             location: anchor, photo: first?.data, photoDigest: first?.digest,
                                             capture: first?.capture, distanceAtCapture: distance, markup: first?.markup,
                                             additionalPhotos: Array(attachments.dropFirst()))

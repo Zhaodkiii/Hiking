@@ -154,6 +154,7 @@ struct HikingMapSurface: View {
     let isActive: Bool
     let isPaused: Bool
     let bottomInset: CGFloat
+    var viewportInset: CGFloat? = nil
     var drawer: RecordingDrawerGeometry? = nil
     var previewingRecovery = false
     let location: CLLocation?
@@ -250,7 +251,7 @@ struct HikingMapSurface: View {
                      compassOnRight: hasComments || (routeGuidance != nil && referenceID != nil), previewingRecovery: previewingRecovery, location: location, segments: segments, reference: reference, referenceID: referenceID,
                      tiles: showOffline ? offlineTiles : nil, style: style, showPlaces: showPlaces, showTrack: showTrack,
                      tracking: tracking, authorization: authorization, reduceMotion: reduceMotion,
-                     searchTarget: searchTarget, bottomInset: bottomInset,
+                     searchTarget: searchTarget, bottomInset: viewportInset ?? bottomInset,
                      waypoints: waypoints, onWaypointSelect: onWaypointSelect,
                      onWaypointCluster: onWaypointCluster, waypointClusterPresented: waypointClusterPresented,
                      highlightedWaypointID: highlightedWaypointID, draftWaypoint: draftWaypoint,
@@ -282,16 +283,19 @@ struct HikingMapSurface: View {
         showOffline = tiles != nil
     }
 
+    var controlsInset: CGFloat {
+        let liveHeight = drawer?.height ?? 0
+        return editingComment ? 0 : (liveHeight > 0 ? liveHeight : bottomInset)
+    }
+
     private var controls: some View {
         GeometryReader { geo in
-            let liveHeight = drawer?.height ?? 0
-            let controlsInset = editingComment ? 0 : (liveHeight > 0 ? liveHeight : bottomInset)
             let available = geo.size.height - controlsInset - inputHeight
-            let commentsTop = toolbarHeight + 28 // Leave room for the MapKit scale.
-            // The route picker hides the tool row, so comments can use that space.
-            let bottomClearance: CGFloat = editingComment || routePanelOpen ? 12 : 128
+            let commentsTop = toolbarHeight + 28
             let showShortcuts = isActive && !isPaused && !editingComment && recordingTools != nil &&
                 previewID == nil && available > toolbarHeight + 178
+            let showToolRow = !routePanelOpen && available > max(180, toolbarHeight + 64) && !editingComment
+            let bottomClearance: CGFloat = editingComment || routePanelOpen ? 12 : 128
             ZStack(alignment: .top) {
                 if available > 90 {
                     VStack(spacing: 4) {
@@ -359,6 +363,7 @@ struct HikingMapSurface: View {
                             .allowsHitTesting(false)
                         }
                     }.padding(.top, 4)
+                    .reserveFeedbackSpace()
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         toolbarHeight = $0 + 8
                     }
@@ -382,7 +387,7 @@ struct HikingMapSurface: View {
                         .padding(.bottom, controlsInset)
                 }
 
-                if !routePanelOpen && available > max(180, toolbarHeight + 64) && !editingComment {
+                if showToolRow {
                     HStack(alignment: .bottom) {
                         if !isActive {
                             navigationButton
@@ -671,7 +676,15 @@ class TrailMapCanvas: MKMapView {
     }
 }
 
-nonisolated final class HikingWaypointHighlight: MKPointAnnotation {}
+nonisolated final class HikingWaypointHighlight: MKPointAnnotation {
+    // Only a new, unsaved waypoint uses the generic green location flag.
+    let savedPoint: HikingWaypoint?
+
+    @MainActor init(savedPoint: HikingWaypoint?) {
+        self.savedPoint = savedPoint
+        super.init()
+    }
+}
 
 typealias RecordingMapHost = FullScreenMapHost<TrailMapCanvas>
 
@@ -790,7 +803,9 @@ private struct TrailMapView: UIViewRepresentable {
             state.waypointLayer.clearGroupSelection(on: map)
         }
         state.waypointClusterPresented = waypointClusterPresented
-        state.waypointLayer.draw(waypoints, on: map, useWGS84: state.useWGS84)
+        // Keep the selected item out of clustering while its enlarged pin is visible.
+        let visiblePoints = highlightedWaypointID.map { id in waypoints.filter { $0.id != id } } ?? waypoints
+        state.waypointLayer.draw(visiblePoints, on: map, useWGS84: state.useWGS84)
         state.updatePosition(on: map, animated: !reduceMotion)
         state.drawTracks(showTrack ? segments : [], on: map)
         state.updateGuide(self, on: map)
@@ -806,7 +821,7 @@ private struct TrailMapView: UIViewRepresentable {
         state.showSearchTarget(searchTarget, on: map, animated: !reduceMotion)
         state.focusMember(focusTarget, on: map, animated: !reduceMotion)
         state.highlight(draftWaypoint ?? highlightedWaypointID.flatMap { id in waypoints.first { $0.id == id } },
-                        on: map, animated: !reduceMotion)
+                        draft: draftWaypoint != nil, on: map, animated: !reduceMotion)
     }
 
     static func dismantleUIView(_ host: RecordingMapHost, coordinator: Coordinator) {
@@ -857,7 +872,7 @@ private struct TrailMapView: UIViewRepresentable {
         private var highlightPin: MKPointAnnotation?
         private var priorTracking: MKUserTrackingMode = .none
 
-        func highlight(_ point: HikingWaypoint?, on map: MKMapView, animated: Bool) {
+        func highlight(_ point: HikingWaypoint?, draft: Bool, on map: MKMapView, animated: Bool) {
             guard activeWaypoint != point?.id else { return }
             if let highlightPin { map.removeAnnotation(highlightPin) }
             highlightPin = nil
@@ -871,17 +886,18 @@ private struct TrailMapView: UIViewRepresentable {
             cancelFit()
             tracking?.cancelHeadingTransition()
             map.setUserTrackingMode(.none, animated: false)
-            let pin = HikingWaypointHighlight()
+            let pin = HikingWaypointHighlight(savedPoint: draft ? nil : point)
             pin.coordinate = display(point.coordinate)
             highlightPin = pin
             map.addAnnotation(pin)
             // Keep the zoom level and only pan when the sheet would hide the pin.
-            let visible = map.bounds.inset(by: map.layoutMargins).insetBy(dx: 38, dy: 38)
+            let visible = map.bounds.inset(by: map.layoutMargins)
+                .inset(by: UIEdgeInsets(top: draft ? 38 : 90, left: 44, bottom: 38, right: 44))
             if !visible.contains(map.convert(pin.coordinate, toPointTo: map)) {
                 map.setCenter(pin.coordinate, animated: animated)
             }
+            if !draft { map.selectAnnotation(pin, animated: animated) }
         }
-
 
         private var teamPins: [String: NearbyTeamPin] = [:]
         private var onNearby: (([NearbyTeam]) -> Void)?
@@ -1352,12 +1368,24 @@ private struct TrailMapView: UIViewRepresentable {
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             if let pin = annotation as? LiveHikePin { return LiveHikeInspector.view(pin, on: map) }
-            if annotation is HikingWaypointHighlight {
+            if let pin = annotation as? HikingWaypointHighlight {
+                if let point = pin.savedPoint, let url = point.photoURL {
+                    let photo = WaypointPhotoPin(annotation: pin, reuseIdentifier: nil)
+                    photo.load(url, count: point.photoURLs.count)
+                    photo.displayPriority = .required
+                    photo.zPriority = .max
+                    photo.accessibilityLabel = point.title
+                    return photo
+                }
                 let marker = map.dequeueReusableAnnotationView(withIdentifier: "waypoint-highlight") as? MKMarkerAnnotationView
                     ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "waypoint-highlight")
                 marker.annotation = annotation
-                marker.markerTintColor = UIColor(Color.outingGreen)
-                marker.glyphImage = UIImage(systemName: "flag.fill")
+                marker.markerTintColor = pin.savedPoint.map { HikingWaypointAnnotation.tint(for: $0.symbol) } ?? UIColor(Color.outingGreen)
+                marker.glyphImage = UIImage(systemName: pin.savedPoint?.symbol ?? "flag.fill")
+                marker.accessibilityLabel = pin.savedPoint?.title
+                marker.canShowCallout = false
+                marker.titleVisibility = .hidden
+                marker.zPriority = .max
                 marker.displayPriority = .required
                 return marker
             }
@@ -1379,18 +1407,6 @@ private struct TrailMapView: UIViewRepresentable {
                 return marker
             }
             if let view = liveLayer.view(for: annotation, on: map) { return view }
-            if let highlightPin, highlightPin === annotation {
-                let ring = MKAnnotationView(annotation: annotation, reuseIdentifier: nil)
-                ring.frame.size = CGSize(width: 38, height: 38)
-                ring.layer.cornerRadius = 19
-                ring.layer.borderWidth = 4
-                ring.layer.borderColor = UIColor.systemOrange.cgColor
-                ring.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.22)
-                ring.isEnabled = false
-                ring.displayPriority = .required
-                ring.zPriority = .max
-                return ring
-            }
             if let view = waypointLayer.view(for: annotation, on: map) { return view }
             if let markerPin, markerPin === annotation {
                 let view = (map.dequeueReusableAnnotationView(withIdentifier: "next-marker") as? MKMarkerAnnotationView)

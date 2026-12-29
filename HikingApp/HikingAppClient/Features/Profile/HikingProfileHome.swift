@@ -223,6 +223,7 @@ struct HikingProfileHome: View {
                 }
             }
             .font(.subheadline).padding(.horizontal, 18).padding(.vertical, 6)
+            .preference(key: PageOfflineStatus.self, value: offline)
             .accessibilityElement(children: .contain).accessibilityIdentifier("profile.syncStatus")
         }
     }

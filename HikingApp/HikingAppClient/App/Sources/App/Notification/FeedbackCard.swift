@@ -10,6 +10,7 @@ struct FeedbackCard: View {
 
     private var actionable: Bool { message.map { store.hasAction(id: $0.id) } ?? false }
     var interactive: Bool { message != nil && (expanded || voiceOver || actionable || message?.presentation == .banner) }
+    private var compact: Bool { message?.presentation == .toast && !interactive }
     var announcement: String {
         guard let message else { return L10n.ui("正在核验通知") }
         return [message.title, message.message].compactMap { $0 }.joined(separator: "，")
@@ -35,10 +36,10 @@ struct FeedbackCard: View {
         // Limit only floating feedback, leaving the underlying form and native dialogs untouched.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .buttonStyle(.plain)
-        .padding(.leading, 14).padding(.trailing, interactive ? 4 : 14)
+        .padding(.leading, compact ? 16 : 14).padding(.trailing, interactive ? 4 : 16)
         .padding(.vertical, 6)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: compact ? 22 : 18, style: .continuous)
             // A material in another UIWindow cannot reliably sample the content behind it.
             shape.fill(Color(uiColor: .secondarySystemBackground).opacity(opaque ? 1 : 0.98))
             shape.strokeBorder(.quaternary, lineWidth: 1)
@@ -64,14 +65,14 @@ struct FeedbackCard: View {
                 label(message)
             }
         } else {
-            ProgressView(L10n.ui("正在核验通知")).frame(maxWidth: .infinity).padding(.vertical, 6)
+            ProgressView(L10n.ui("正在核验通知")).padding(.vertical, 6)
         }
     }
 
     private func label(_ message: NotificationMessage) -> some View {
         let icon: (String, Color) = switch message.level {
         case .success: ("checkmark.circle.fill", .green)
-        case .info: (message.source == "network.offline" ? "wifi.slash" : (actionable ? "bell.badge.fill" : "info.circle.fill"), .blue)
+        case .info: (actionable ? "bell.badge.fill" : "info.circle.fill", .blue)
         case .warning: ("exclamationmark.triangle.fill", .orange)
         case .error: ("xmark.octagon.fill", .red)
         }
@@ -82,13 +83,15 @@ struct FeedbackCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 if let title = message.title, !title.isEmpty { Text(title).font(.headline) }
                 Text(message.message).font(actionable ? .headline : .subheadline)
-                if actionable {
-                    Text(message.enqueuedAt, style: .relative).font(.caption).foregroundStyle(.secondary)
-                }
             }.multilineTextAlignment(.leading)
+            if actionable {
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .frame(maxWidth: expanded ? .infinity : nil, minHeight: compact ? 32 : 44, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

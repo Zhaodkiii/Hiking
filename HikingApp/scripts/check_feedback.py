@@ -9,7 +9,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "HikingAppClient"
 RULES = {
-    "统一反馈": r"\b(?:feedback|appFeedback|notificationClient)\s*\.\s*(?:publish|success|error|warning|info|offline)\s*\(",
+    "统一反馈": r"\b(?:feedback|appFeedback|notificationClient)\s*\.\s*(?:publish|success|error|warning|info)\s*\(",
     "地图提示转发": r"\.chatNotice\s*\(",
     "原生警告框": r"\.alert\s*\(|\bUIAlertController\s*\(",
     "确认菜单": r"\.confirmationDialog\s*\(",
@@ -19,7 +19,7 @@ RULES = {
     "叠层候选": r"\.overlay\s*(?:\(|\{)",
     "提示关键词": r"(?i)\b\w*(?:toast|banner)\w*\b",
 }
-OBSOLETE = re.compile(r"\b(?:NoticeOverlay|notificationFullScreenCover|NotificationToastView|NotificationBannerView|showToast)\b")
+OBSOLETE = re.compile(r"\b(?:NoticeOverlay|notificationFullScreenCover|NotificationToastView|NotificationBannerView|showToast)\b|\b(?:appFeedback|feedback)\.offline\s*\(")
 
 
 def main():

@@ -169,6 +169,7 @@ struct HikingRecordingView: View {
     @Environment(\.hikingActivityCloudSync) private var photoCloud
     @State private var cameraOpen = false
     @State private var highlightedWaypointID: String?
+    @State private var waypointSheetHeight: CGFloat = 0
     @State private var draftWaypoint: HikingWaypoint?
     @State private var returnToRecording = false
     @State private var confirmDiscard = false
@@ -275,11 +276,21 @@ struct HikingRecordingView: View {
             let routesPresented = if case .routes? = live.sheet { true } else { false }
             // Chat temporarily covers the drawer. Keep MapKit's tracking margins stable on return.
             let keepDrawerSpace = drawerOpen || editingLiveMessage || live.openingChat || live.showingChat
-            let fixedInset = routesPresented || highlightedWaypointID != nil || draftWaypoint != nil
-            let inset: CGFloat = previewID != nil ? RecordingRoutePicker.previewHeight : fixedInset ? geo.size.height * (draftWaypoint == nil ? 0.52 : 0.72)
-                : keepDrawerSpace ? (drawer.mapHeight > 0 ? drawer.mapHeight : miniHeight) : 0
+            let drawerInset = keepDrawerSpace ? (drawer.mapHeight > 0 ? drawer.mapHeight : miniHeight) : 0
+            // Sheets can reframe the map without moving the controls behind them.
+            let viewportInset: CGFloat? = if previewID != nil {
+                RecordingRoutePicker.previewHeight
+            } else if draftWaypoint != nil {
+                min(HikingWaypointComposer.markerHeight, geo.size.height * 0.72)
+            } else if highlightedWaypointID != nil && waypointSheetHeight > 0 {
+                min(waypointSheetHeight, geo.size.height * 0.72)
+            } else if routesPresented || highlightedWaypointID != nil {
+                geo.size.height * 0.52
+            } else {
+                nil
+            }
             HikingMapSurface(isActive: session.canResume, isPaused: session.phase == .paused,
-                             bottomInset: inset, drawer: keepDrawerSpace && !fixedInset ? drawer : nil,
+                             bottomInset: drawerInset, viewportInset: viewportInset, drawer: keepDrawerSpace ? drawer : nil,
                              previewingRecovery: previewingRecovery, location: session.location, segments: session.segments,
                              reference: previewLines.isEmpty ? session.referenceSegments : previewLines, referenceID: session.mapReferenceID,
                              waypoints: session.waypoints, deviationStatus: session.deviationStatus,
@@ -481,6 +492,7 @@ struct HikingRecordingView: View {
             draftWaypoint = nil
         case .waypoint, .waypointGroup, .allWaypoints:
             highlightedWaypointID = nil
+            waypointSheetHeight = 0
         case .completion:
             completionDismissed()
             return
@@ -916,12 +928,12 @@ struct HikingRecordingView: View {
             .presentationDragIndicator(.hidden)
         case .waypoint(let waypoint):
             HikingRecordingWaypointBrowser(session: session,
-                points: waypoint.photoURL == nil ? [waypoint] : session.waypoints.filter { $0.photoURL != nil },
-                start: waypoint.id, highlighted: $highlightedWaypointID)
+                points: WaypointSummary.nearby(waypoint, in: session.waypoints),
+                start: waypoint.id, highlighted: $highlightedWaypointID, sheetHeight: $waypointSheetHeight)
         case .waypointGroup(let group):
             if let first = group.members.min(by: { $0.createdAt < $1.createdAt }) {
                 HikingRecordingWaypointBrowser(session: session, points: group.members,
-                    start: first.id, highlighted: $highlightedWaypointID)
+                    start: first.id, highlighted: $highlightedWaypointID, sheetHeight: $waypointSheetHeight)
             }
         case .allWaypoints:
             HikingWaypointClusterList(waypoints: session.waypoints, title: L10n.ui("沿途标记")).presentationDetents([.medium, .large])
@@ -955,7 +967,6 @@ struct HikingRecordingView: View {
                 draftWaypoint = HikingWaypoint(id: UUID().uuidString, coordinate: fix.coordinate, title: "标记位置",
                                                note: "", createdAt: fix.timestamp, photoURL: nil, symbol: "flag.fill")
             }
-                .presentationDetents([.fraction(0.72), .large]).presentationDragIndicator(.visible)
         case .referenceDetail(let record):
             NavigationStack {
                 HikingSavedActivityView(session: session, record: record, onOpenRecording: live.dismissSheet, onDeleted: {

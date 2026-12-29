@@ -206,6 +206,7 @@ struct ChatInboxList: View {
             .padding(.horizontal)
             .background(.background)
         }
+        .preference(key: PageOfflineStatus.self, value: runtime.offline && !validating)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh(); await NoticeHub.shared.current?.refresh(force:true) }
         .task { await refresh(ifStale: true) }

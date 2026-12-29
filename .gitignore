@@ -62,3 +62,29 @@ __pycache__/
 /marketing/archive/**/*.meshdata
 /参考资料/飞屋环游记/**/*.zip
 /参考资料/山野探险队/**/*.zip
+
+# Local regression evidence and reference material
+/captures/regression/
+/参考资料/山野探险队/
+/参考资料/徒步人物动作/
+/参考资料/*.zip
+
+# Local runtime, tooling and database artifacts
+/.local/
+/HikingServer/run/
+/HikingServer/logs/
+/HikingServer/tmp/
+/HikingServer/backoffice-web/.vite/
+/HikingServer/backoffice-web/dist/
+/HikingServer/backoffice-web/node_modules/
+.idea/
+.vscode/
+*.rdb
+*.pid
+*.log
+*.log.*
+*.xcuserstate
+xcuserdata/
+
+# Historical page previews remain available in the archive
+!/marketing/archive/AppStore-V[1-4]/*/final/00-OnTrail.mp4

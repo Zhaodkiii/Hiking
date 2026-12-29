@@ -91,7 +91,8 @@ struct RecordingMapComments: View {
     var body: some View {
         if let room = live.room, live.commentsEnabled, !live.showingPeople {
             let expanded = live.expandedComments || live.inputOpen
-            let suspended = recording.recordingRouteOffCourse(at: .now) || availableHeight < (live.inputOpen ? 64 : 140)
+            let minimumHeight: CGFloat = live.inputOpen ? 64 : 140
+            let suspended = recording.recordingRouteOffCourse(at: .now) || availableHeight < minimumHeight
             VStack(alignment: .leading, spacing: 0) {
 //                if !suspended && !live.inputOpen && runtime.transcript.contains(where: {
 //                    $0.roomId == room.id && $0.kind != "withdrawn" && $0.kind != "revoked"

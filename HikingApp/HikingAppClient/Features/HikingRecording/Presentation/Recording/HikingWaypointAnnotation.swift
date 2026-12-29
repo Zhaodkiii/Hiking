@@ -84,7 +84,7 @@ nonisolated final class HikingWaypointAnnotation: MKPointAnnotation {
     }
 }
 
-private final class WaypointPhotoPin: MKAnnotationView {
+final class WaypointPhotoPin: MKAnnotationView {
     private let photo = UIImageView()
     private let badge = UILabel()
     private var task: Task<Void, Never>?
@@ -92,7 +92,7 @@ private final class WaypointPhotoPin: MKAnnotationView {
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         // Pin geometry follows DreamHua's framed photo with its tip exactly on the coordinate.
-        let side: CGFloat = 54
+        let side: CGFloat = annotation is HikingWaypointHighlight ? 80 : 54
         let tail: CGFloat = 8
         frame.size = CGSize(width: side, height: side + tail)
         centerOffset = CGPoint(x: 0, y: -bounds.height / 2)
@@ -116,7 +116,7 @@ private final class WaypointPhotoPin: MKAnnotationView {
         photo.backgroundColor = .secondarySystemBackground
         photo.clipsToBounds = true
         frameView.addSubview(photo)
-        badge.frame = CGRect(x: 31, y: 31, width: 20, height: 18)
+        badge.frame = CGRect(x: side - 23, y: side - 23, width: 20, height: 18)
         badge.textAlignment = .center
         badge.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
         badge.backgroundColor = .black.withAlphaComponent(0.72)

@@ -19,11 +19,6 @@ struct AppFeedback: Sendable {
         send(.init(title: title, message: message, level: .info, source: source))
     }
 
-    @MainActor func offline(source: String) {
-        send(.init(message: L10n.text("network.offline_notice"), level: .info, source: source,
-                   autoDismissAfter: 3, expiresAt: .now.addingTimeInterval(8)))
-    }
-
     @MainActor func warning(_ message: String, title: String? = nil, source: String = "app") {
         send(.init(title: title, message: message, level: .warning, presentation: .banner, source: source))
     }

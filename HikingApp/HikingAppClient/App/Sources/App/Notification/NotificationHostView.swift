@@ -8,6 +8,7 @@ struct NotificationHostView<Content: View>: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let store: NotificationStore
+    @State private var reservedTop: CGFloat = 0
     let content: Content
 
     init(store: NotificationStore, @ViewBuilder content: () -> Content) {
@@ -17,9 +18,10 @@ struct NotificationHostView<Content: View>: View {
 
     var body: some View {
         content
+            .onPreferenceChange(FeedbackTopBoundary.self) { reservedTop = $0 }
             .background {
                 FeedbackSurface(store: store, resolving: NoticeHub.shared.current?.resolving == true,
-                                active: phase == .active, voiceOver: voiceOver)
+                                active: phase == .active, voiceOver: voiceOver, reservedTop: reservedTop)
             }
             .onChange(of: phase, initial: true) { _, phase in
                 if phase == .background { store.enterBackground() }
@@ -34,11 +36,12 @@ private struct FeedbackSurface: UIViewRepresentable {
     let resolving: Bool
     let active: Bool
     let voiceOver: Bool
+    let reservedTop: CGFloat
 
     func makeUIView(context: Context) -> FeedbackAnchor { FeedbackAnchor() }
 
     func updateUIView(_ view: FeedbackAnchor, context: Context) {
-        view.configure(store: store, resolving: resolving, active: active, voiceOver: voiceOver)
+        view.configure(store: store, resolving: resolving, active: active, voiceOver: voiceOver, reservedTop: reservedTop)
     }
 
     static func dismantleUIView(_ view: FeedbackAnchor, coordinator: ()) { view.detach() }
@@ -75,7 +78,8 @@ private final class FeedbackAnchor: UIView {
         let textSize: UIContentSizeCategory
     }
     private var measured: Measurement?
-    private var measuredHeight: CGFloat = 0
+    private var measuredSize: CGSize = .zero
+    private var reservedTop: CGFloat = 0
     private var refresh: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
 
@@ -107,7 +111,8 @@ private final class FeedbackAnchor: UIView {
         schedule()
     }
 
-    func configure(store: NotificationStore, resolving: Bool, active: Bool, voiceOver: Bool) {
+    func configure(store: NotificationStore, resolving: Bool, active: Bool, voiceOver: Bool, reservedTop: CGFloat) {
+        self.reservedTop = reservedTop
         isUserInteractionEnabled = false
         // SwiftUI can suspend updates to the presenting tree during a full-screen cover.
         // Observe delivery directly for the entire lifetime of the scene anchor.
@@ -244,18 +249,20 @@ private final class FeedbackAnchor: UIView {
     private func layoutCard(in source: UIWindow, top: UIViewController) {
         guard let surface, let card else { return }
         let safe = source.bounds.inset(by: source.safeAreaInsets)
-        let width = min(520, max(1, safe.width - 24))
+        let maxWidth = min(520, max(1, safe.width - 24))
         let keyboardY = source.keyboardLayoutGuide.layoutFrame.minY
         let bottom = min(safe.maxY, keyboardY > 0 ? keyboardY : safe.maxY)
-        let isToast = card.rootView.message?.presentation == .toast
-        let topEdge = safe.minY + (safe.height > 400 ? 60 : 48)
+        let baseline = safe.minY + (safe.height > 400 ? 60 : 48)
+        // A cover has its own toolbar. Do not reserve space for the hidden page.
+        let boundary = top.presentingViewController == nil ? reservedTop : 0
+        let topEdge = max(baseline, min(boundary, bottom - 68))
         let usable = max(44, bottom - topEdge - 12)
         let cap = min(usable, max(120, safe.height * 0.42))
         let traits = top.traitCollection
         if surface.overrideUserInterfaceStyle != traits.userInterfaceStyle {
             surface.overrideUserInterfaceStyle = traits.userInterfaceStyle
         }
-        let key = Measurement(width: width, heightLimit: cap, textSize: traits.preferredContentSizeCategory)
+        let key = Measurement(width: maxWidth, heightLimit: cap, textSize: traits.preferredContentSizeCategory)
         if measured != key {
             measured = key
             card.traitOverrides.preferredContentSizeCategory = key.textSize
@@ -263,18 +270,22 @@ private final class FeedbackAnchor: UIView {
             card.updateTraitsIfNeeded()
             card.view.updateTraitsIfNeeded()
             card.view.layoutIfNeeded()
-            let ideal = ceil(card.sizeThatFits(in: CGSize(width: width, height: 10_000)).height)
-            let scrollable = ideal > cap
+            // Measure the actual localized label, symbol and optional close control.
+            // Keep the window hit target as narrow as the visible card.
+            let ideal = card.sizeThatFits(in: CGSize(width: maxWidth, height: 10_000))
+            let scrollable = ceil(ideal.height) > cap
             if scrollable {
                 card.rootView.expanded = true
                 card.view.isUserInteractionEnabled = true
             } else {
                 card.view.isUserInteractionEnabled = card.rootView.interactive
             }
-            measuredHeight = scrollable ? cap : min(ideal, cap)
+            measuredSize = CGSize(width: scrollable ? maxWidth : min(maxWidth, ceil(ideal.width)),
+                                  height: scrollable ? cap : ceil(ideal.height))
         }
-        let height = measuredHeight
-        var y = isToast ? max(topEdge, bottom - height - 72) : topEdge
+        let width = measuredSize.width
+        let height = measuredSize.height
+        var y = topEdge
         if let view = top.viewIfLoaded {
             let sheetY = view.convert(view.bounds, to: source).minY
             let bar = (top as? UINavigationController)?.navigationBar

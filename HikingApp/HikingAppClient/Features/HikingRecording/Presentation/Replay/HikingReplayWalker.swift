@@ -18,6 +18,9 @@ final class HikingReplayWalker: SCNView {
     private var greeting: SCNNode?
     private var equipment: SCNNode?
     private var sleeve: SCNNode?
+    private var cameraRig: SCNNode?
+    private var originalShoulders: SCNNode?
+    private var head: SCNNode?
     private var torsoHeight: Float = 0
 
     init(look: TrailLook? = nil) {
@@ -37,6 +40,11 @@ final class HikingReplayWalker: SCNView {
                 trailActor = actor
                 legs = [left, right]
                 torso = actor.childNode(withName: "torso", recursively: false)
+                originalShoulders = torso?.childNode(withName: "shoulders", recursively: false)
+                head = torso?.childNode(withName: "portraitHead", recursively: false)
+                let rig = TrailCastStage.cameraRig(for: look)
+                torso?.addChildNode(rig)
+                cameraRig = rig
                 torsoHeight = torso?.position.y ?? 0
                 greeting = torso?.childNode(withName: "greeting", recursively: false)
                 equipment = torso?.childNode(withName: "loadout", recursively: false)
@@ -91,26 +99,46 @@ final class HikingReplayWalker: SCNView {
 
     required init?(coder: NSCoder) { nil }
 
-    func pose(phase: Double, heading: Double, walking: Bool, grade: Double = 0, celebration: Double = 0) {
+    func pose(phase: Double, heading: Double, walking: Bool, grade: Double = 0, celebration: Double = 0, poseTime: Double? = nil, strength: Double = 1) {
         guard ready else { return }
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         if let actor = trailActor {
             let cycle = Float(phase * 2 * .pi)
-            let stride: Float = walking ? sin(cycle) : 0
-            let turn = Float(min(1, celebration * 2.6))
+            let t = Float(poseTime ?? 0)
+            func ease(_ value: Float) -> Float {
+                let x = min(1, max(0, value))
+                return x * x * (3 - 2 * x)
+            }
+            let turn = ease(Float(celebration) * 2.6)
+            let aiming = ease(t / 0.48) * (1 - ease((t - 2.08) / 0.57))
+            let lift = ease((t - 0.24) / 0.52) * (1 - ease((t - 1.42) / 0.58))
+            let click = max(0, 1 - abs(t - Float(HikingRecapTimeline.shutter)) / 0.1)
+            let walkingWeight: Float = walking ? Float(strength) : 0
+            let stride = walkingWeight * sin(cycle)
             let angle = Float.pi - Float(heading) * .pi / 180
-            actor.eulerAngles.y = atan2(sin(angle), cos(angle)) * (1 - turn)
+            let yaw = atan2(sin(angle), cos(angle))
+            let portrait: Float = yaw < 0 ? -0.38 : 0.38
+            actor.eulerAngles.y = (yaw + (portrait - yaw) * aiming) * (1 - turn)
             for (i, leg) in legs.enumerated() {
                 let sign: Float = i == 0 ? 1 : -1
-                leg.eulerAngles.x = sign * 0.36 * stride
-                leg.position.y = leg.pivot.m42 + (walking ? 0.09 * max(0, sign * cos(cycle)) : 0)
+                let swing = max(0, sign * cos(cycle))
+                leg.eulerAngles.x = sign * 0.30 * stride
+                leg.position.y = leg.pivot.m42 + 0.075 * walkingWeight * swing * swing
             }
-            torso?.position.y = torsoHeight + 0.035 * stride * stride
-            torso?.eulerAngles.y = 0.095 * stride
-            torso?.eulerAngles.x = walking ? 0.06 + Float(max(-0.1, min(0.16, grade / 160))) : 0
+            torso?.position.y = torsoHeight + 0.016 * stride * stride - 0.025 * aiming
+            torso?.eulerAngles.y = 0.078 * stride
+            torso?.eulerAngles.x = walkingWeight * (0.04 + Float(max(-0.05, min(0.1, grade / 180))))
+            head?.eulerAngles.x = 0.11 * aiming - 0.08 * lift + 0.035 * click
+            head?.eulerAngles.y = -0.05 * stride
+            let camera = t > 0.18 && t < 2.18
+            cameraRig?.isHidden = !camera
+            cameraRig?.childNode(withName: "loadout", recursively: false)?.position =
+                SCNVector3(0, 0.423 * lift - 0.018 * click, 0.065 * lift)
+            cameraRig?.childNode(withName: "shoulders", recursively: false)?.eulerAngles.x = -1.55 * lift
             greeting?.isHidden = turn < 0.6
-            equipment?.isHidden = turn >= 0.6
+            equipment?.isHidden = camera || turn >= 0.6
+            originalShoulders?.isHidden = camera || turn >= 0.6
             sleeve?.eulerAngles.z = turn * 0.35 * sin(Float(celebration) * 15)
             SCNTransaction.commit()
             setNeedsDisplay()

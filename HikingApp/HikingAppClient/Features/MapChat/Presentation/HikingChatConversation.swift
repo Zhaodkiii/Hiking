@@ -258,6 +258,7 @@ struct ConversationPage: View {
                 }
                 if !runtime.connected {
                     connectionWarning
+                        .preference(key: PageOfflineStatus.self, value: runtime.offline)
                 }
                 if room.type == "team", room.teamEnded != true {
                     ChatPinnedCardBar(room: room)

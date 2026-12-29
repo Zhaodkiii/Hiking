@@ -64,7 +64,9 @@ struct HikingRecapTimeline {
     let path: HikingReplayPath
     let walk: Double
     let highlights: [(at: Double, url: URL)]
-    let hold = 1.65
+    static let photoDuration = 2.65
+    var hold: Double { Self.photoDuration }
+    static let shutter = 0.92
     var arrival: Double { walk + Double(highlights.count) * hold }
     var duration: Double { arrival + 1.35 }
 
@@ -83,21 +85,24 @@ struct HikingRecapTimeline {
         highlights = picks
     }
 
-    func frame(_ elapsed: Double) -> (progress: Double, resting: Bool, photo: URL?, celebration: Double) {
+    func frame(_ elapsed: Double) -> (progress: Double, resting: Bool, photo: URL?, poseTime: Double?, celebration: Double) {
         var time = elapsed
+        var poseTime: Double?
         var photo: URL?
         for highlight in highlights {
             if time < highlight.at { break }
             if time < highlight.at + hold {
+                let age = time - highlight.at
+                poseTime = age
                 time = highlight.at
-                photo = highlight.url
+                if age >= Self.shutter && age < hold - 0.26 { photo = highlight.url }
                 break
             }
             time -= hold
         }
         let position = path.position(at: min(1, time / walk) * (path.duration - path.closingDuration))
-        return (elapsed >= arrival ? 1 : position.progress, position.summit || photo != nil,
-                photo, min(1, max(0, (elapsed - arrival) / 1.35)))
+        return (elapsed >= arrival ? 1 : position.progress, position.summit || poseTime != nil,
+                photo, poseTime, min(1, max(0, (elapsed - arrival) / 1.35)))
     }
 }
 
@@ -126,13 +131,13 @@ struct HikingReplayView: View {
         let timeline = preparedTimeline ?? HikingRecapTimeline(path: path, stops: stops)
         let frame = timeline.frame(playhead)
         let progress = overview ? 1 : frame.progress
-        VStack(spacing: 0) {
+        ZStack(alignment: .bottom) {
             HikingReplayMap(path: path, progress: progress, overview: overview,
-                            reduceMotion: reduced, look: look ?? TrailLook.local(api), celebration: frame.celebration,
-                            sound: sound && scene == .active, resting: overview || frame.resting, pullingBack: overview ? 1 : frame.celebration,
-                            scrubbing: false, opening: min(1, playhead / 1.25), summit: frame.resting, stops: stops)
+                            look: look ?? TrailLook.local(api), celebration: frame.celebration,
+                            sound: sound && scene == .active, resting: overview || frame.resting,
+                            poseTime: frame.poseTime, photo: frame.photo, stops: stops)
                 .overlay {
-                    if !overview { playback(progress: progress, photo: frame.photo) }
+                    if !overview { playback(progress: progress) }
                 }
                 .overlay(alignment: .top) {
                     if completed && !dismissed && !reduced {
@@ -148,7 +153,10 @@ struct HikingReplayView: View {
                     }
                 }
             if completed && !dismissed && !reduced {
-                summary.transition(.move(edge: .bottom).combined(with: .opacity))
+                summary
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                    .padding(.horizontal, 12).padding(.bottom, 32)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .background(.background)
@@ -186,50 +194,36 @@ struct HikingReplayView: View {
         onFinish()
     }
 
-    private func playback(progress: Double, photo: URL?) -> some View {
-        GeometryReader { geo in
-            VStack {
-                HStack {
-                    Label(L10n.ui("徒步已保存"), systemImage: "checkmark.circle.fill")
-                    Spacer()
-                    Button { sound.toggle() } label: {
-                        Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .frame(width: 44, height: 44)
-                    }.accessibilityLabel(L10n.ui("回放音效"))
-                    .accessibilityValue(sound ? L10n.ui("开启") : L10n.ui("关闭"))
-                    Button(action: finish) { Text(L10n.ui("跳过")).frame(minWidth: 44, minHeight: 44) }
-                        .accessibilityIdentifier("completed.skipReplay")
-                }
-                .font(.headline)
-                .padding(.horizontal, 18).frame(minHeight: 48)
-                .background(.regularMaterial, in: Capsule())
+    private func playback(progress: Double) -> some View {
+        VStack {
+            HStack {
+                Label(L10n.ui("徒步已保存"), systemImage: "checkmark.circle.fill")
                 Spacer()
-                HStack(spacing: 16) {
-                    Text(String(format: "%.2f km", record.distanceMeters * progress / 1000))
-                        .font(.system(size: 25, weight: .bold, design: .rounded)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
-                    if path.profile.count > 1 {
-                        elevation(progress).frame(height: 34)
-                    } else {
-                        ProgressView(value: progress).tint(green)
-                    }
+                Button { sound.toggle() } label: {
+                    Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel(L10n.ui("回放音效"))
+                .accessibilityValue(sound ? L10n.ui("开启") : L10n.ui("关闭"))
+                Button(action: finish) { Text(L10n.ui("跳过")).frame(minWidth: 44, minHeight: 44) }
+                    .accessibilityIdentifier("completed.skipReplay")
+            }
+            .font(.headline)
+            .padding(.horizontal, 18).frame(minHeight: 48)
+            .background(.regularMaterial, in: Capsule())
+            Spacer()
+            HStack(spacing: 16) {
+                Text(String(format: "%.2f km", record.distanceMeters * progress / 1000))
+                    .font(.system(size: 25, weight: .bold, design: .rounded)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
+                if path.profile.count > 1 {
+                    elevation(progress).frame(height: 34)
+                } else {
+                    ProgressView(value: progress).tint(green)
                 }
-                .padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 32)
-            if let photo, geo.size.height > 330 {
-                HikingWaypointThumbnail(url: photo, pixels: 900)
-                    .frame(width: min(geo.size.width * 0.7, geo.size.height * 0.46),
-                           height: min(geo.size.width * 0.46, geo.size.height * 0.28))
-                    .clipShape(.rect(cornerRadius: 8)).padding(5)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.2), radius: 10, y: 5)
-                    .rotationEffect(.degrees(-3))
-                    .position(x: geo.size.width / 2, y: geo.size.height * 0.32)
-                    .transition(.scale(scale: 0.14, anchor: .bottom).combined(with: .opacity))
-            }
+            .padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         }
-        .animation(.easeInOut(duration: 0.25), value: photo)
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 32)
     }
 
     private func elevation(_ progress: Double) -> some View {
@@ -274,7 +268,7 @@ struct HikingReplayView: View {
     }
 
     private var actions: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 10) {
             Text(title).font(.title2.bold()).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 4) {
                 metric(distance, L10n.ui("距离"))
@@ -292,6 +286,6 @@ struct HikingReplayView: View {
                         .background(green.opacity(0.1), in: Circle())
                 }.accessibilityLabel(L10n.ui("分享数据"))
             }
-        }.padding(18)
+        }.padding(14)
     }
 }

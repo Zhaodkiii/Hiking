@@ -143,6 +143,18 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
             destination: nil, lines: [], areas: [], places: [], now: .now, focus: nil))
     }
 
+    @MainActor func testRecordingSheetsOnlyReframeMap() {
+        var surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 112,
+                                       location: nil, segments: [], reference: [],
+                                       authorization: .authorizedWhenInUse, onRequestLocation: {}, onClose: {})
+        let original = surface.controlsInset
+        XCTAssertEqual(original, 112)
+        for inset: CGFloat in [HikingWaypointComposer.markerHeight, 440, RecordingRoutePicker.previewHeight] {
+            surface.viewportInset = inset
+            XCTAssertEqual(surface.controlsInset, original)
+        }
+    }
+
     @MainActor func testPhotoSelectionMovesOneHighlightAndRestoresTracking() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -150,7 +162,8 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
         let canvas = TrackingMap()
         let points = [1.0, 1.01].map { longitude in
             HikingWaypoint(id: String(longitude), coordinate: .init(latitude: 1, longitude: longitude),
-                           title: "岔路", note: "", createdAt: .now, photoURL: nil, symbol: "flag")
+                           title: "障碍物", note: "", createdAt: .now,
+                           photoURL: longitude == 1 ? nil : URL(fileURLWithPath: "/tmp/test-waypoint.jpg"), symbol: "road.lanes")
         }
         var surface = HikingMapSurface(isActive: true, isPaused: false, bottomInset: 300, location: nil,
                                        segments: [], reference: [], waypoints: points,
@@ -167,7 +180,20 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(250))
             let pins = canvas.annotations.compactMap { $0 as? HikingWaypointHighlight }
             XCTAssertEqual(pins.count, 1)
-            XCTAssertEqual(try XCTUnwrap(pins.first).coordinate.longitude, point.coordinate.longitude, accuracy: 0.000001)
+            let pin = try XCTUnwrap(pins.first)
+            XCTAssertEqual(pin.coordinate.longitude, point.coordinate.longitude, accuracy: 0.000001)
+            XCTAssertTrue(canvas.selectedAnnotations.contains { $0 === pin })
+            let view = try XCTUnwrap(canvas.delegate?.mapView?(canvas, viewFor: pin))
+            if point.photoURL == nil {
+                let marker = try XCTUnwrap(view as? MKMarkerAnnotationView)
+                XCTAssertEqual(marker.markerTintColor, UIColor.systemOrange)
+                let normal = try XCTUnwrap(HikingWaypointAnnotation(point).view(in: canvas) as? MKMarkerAnnotationView)
+                XCTAssertNotNil(marker.glyphImage)
+                XCTAssertEqual(marker.glyphImage, normal.glyphImage)
+            } else {
+                XCTAssertTrue(view is WaypointPhotoPin)
+                XCTAssertGreaterThan(view.bounds.width, 54)
+            }
             XCTAssertEqual(canvas.userTrackingMode, .none)
         }
         surface.highlightedWaypointID = nil
