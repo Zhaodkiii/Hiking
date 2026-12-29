@@ -290,8 +290,8 @@ class NotificationCenterService(RecipientQueries):
         expires_in_seconds = max(0, int((expiry_at - now).total_seconds()))
         expires_in_minutes = max(1, math.ceil(expires_in_seconds / 60))
         return {
-            "brand_name": "DreamWhale",
-            "subject": "【DreamWhale】您的账号安全验证码",
+            "brand_name": "OnTrail · 在路上",
+            "subject": "OnTrail · Verification code / 邮箱验证码",
             "email": email,
             "code": code,
             "expires_at": expiry_at,

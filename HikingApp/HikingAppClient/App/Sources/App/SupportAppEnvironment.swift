@@ -40,9 +40,9 @@ enum SupportAppEnvironment: String, CaseIterable, Sendable {
     var siteBaseURL: URL {
         switch self {
         case .debug:
-            return URL(string: "https://www.dreamhua.top")!
+            return URL(string: "https://dreamwhale.top")!
         case .staging, .production:
-            return URL(string: "https://www.dreamhua.top")!
+            return URL(string: "https://dreamwhale.top")!
         }
     }
 

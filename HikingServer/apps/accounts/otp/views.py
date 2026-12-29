@@ -2,6 +2,7 @@ import logging
 
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework import status
 
 from common.response import success_response
@@ -19,7 +20,13 @@ from common.exceptions import APIError
 flow_logger = logging.getLogger("accounts.flow")
 
 
+class EmailSendThrottle(AnonRateThrottle):
+    scope = "email_otp"
+    rate = "20/hour"
+
+
 class EmailOTPRequestView(APIView):
+    throttle_classes = [EmailSendThrottle]
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -77,7 +84,6 @@ class EmailOTPVerifyView(APIView):
 
         bundle_id = serializer.validated_data.get("bundle_id", "") or ""
         device_id = serializer.validated_data.get("device_id", "") or ""
-        device_secret = serializer.validated_data.get("device_secret", "") or ""
         device_secret = serializer.validated_data.get("device_secret", "") or ""
 
         try:

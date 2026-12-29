@@ -1,7 +1,32 @@
 import Charts
 import SwiftUI
 
+@MainActor @Observable
+final class HikingProfileControls {
+    var data: MyHikingProfile?
+}
+
+struct HikingProfileToolbar: ToolbarContent {
+    let controls: HikingProfileControls
+    let api: DestinationAPI
+    let selectRoute: (HikingPublishedRoute) -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if let profile = controls.data?.profile {
+                NavigationLink {
+                    HikingUserPage(api: api, id: profile.publicId, selectRoute: selectRoute, preview: profile)
+                } label: { Label(L10n.ui("预览主页"), systemImage: "eye") }
+            }
+            NavigationLink(value: AccountRoute.settings) {
+                Label(L10n.ui("设置"), systemImage: "gearshape")
+            }
+        }
+    }
+}
+
 struct HikingProfileHome: View {
+    let controls: HikingProfileControls
     let api: DestinationAPI
     let formal: Bool
     let localName: String?
@@ -15,7 +40,7 @@ struct HikingProfileHome: View {
     var canManage = false
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.hikingActivityCloudSync) private var cloud
-    @State private var data: MyHikingProfile?
+    private var data: MyHikingProfile? { controls.data }
     @State private var editing = false
     @State private var failed = false
     @State private var showAwards = false
@@ -165,23 +190,10 @@ struct HikingProfileHome: View {
                 .navigationTransition(.zoom(sourceID: "hiker", in: transition))
         }
         .onChange(of: showingWardrobe) { if !showingWardrobe { look = TrailLook.cached(api) ?? data?.profile.avatarLook ?? TrailLook.presets[0] } }
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if let profile = data?.profile {
-                    NavigationLink {
-                        HikingUserPage(api: api, id: profile.publicId, selectRoute: selectRoute, preview: profile)
-                    } label: { Label(L10n.ui("预览主页"), systemImage: "eye") }
-                }
-                NavigationLink(value: AccountRoute.settings) {
-                    Label(L10n.ui("设置"), systemImage: "gearshape")
-                }
-            }
-        }
         .scrollEdgeEffectHidden(true, for: .top)
         .tint(.hikingPine)
         .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) {
-            if let data { ProfileEditor(api: api, profile: data.profile) { self.data = $0 } }
+            if let data { ProfileEditor(api: api, profile: data.profile) { controls.data = $0 } }
         }
         .sheet(isPresented: $showAwards) {
             ScrollView { HikingAwards(year: annual, rules: rules, expanded: true).padding(24) }
@@ -223,7 +235,7 @@ struct HikingProfileHome: View {
             if TrailLook.cached(api) == nil, let cloudLook = result.profile.avatarLook {
                 look = cloudLook
             }
-            data = result
+            controls.data = result
             failed = false
         } catch { if !Task.isCancelled { failed = true } }
     }

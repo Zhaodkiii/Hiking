@@ -1,5 +1,6 @@
 from django.urls import path
 
+from accounts.auth.google import GoogleLoginView
 from accounts.avatar_views import AvatarView
 from accounts.auth.views import (
     AppleLoginView,
@@ -35,6 +36,7 @@ urlpatterns = [
     path("accounts/me/avatar/uploads/<uuid:pk>/complete/", AvatarView.as_view(action="complete")),
     # Auth
     path("auth/password/login/", PasswordLoginView.as_view(), name="password_login"),
+    path("auth/google/login/", GoogleLoginView.as_view(), name="google_login"),
     path("auth/apple/login/", AppleLoginView.as_view(), name="apple_login"),
     path("auth/apple/web/login/", WebAppleLoginView.as_view(), name="apple_web_login"),
     path("auth/phone/web/otp/request/", WebPhoneOTPRequestView.as_view(), name="web_phone_otp_request"),

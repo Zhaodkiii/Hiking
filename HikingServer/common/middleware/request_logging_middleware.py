@@ -163,6 +163,7 @@ def _redact_sensitive_auth_body(value):
     sensitive_keys = {
         "authorization",
         "authorization_code",
+        "code_verifier", "device_secret", "authorizationcode", "codeverifier", "devicesecret",
         "code",
         "cookie",
         "id_token",

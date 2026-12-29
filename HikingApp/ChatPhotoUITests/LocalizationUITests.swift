@@ -169,3 +169,77 @@ extension LocalizationUITests {
         recordSettings("large-storage")
     }
 }
+
+extension LocalizationUITests {
+    @MainActor func testPhoneLoginInputWithoutSendingSMS() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-auth.login.initial_legal_prompt_accepted", "YES"]
+        app.launch()
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 45))
+        let close = app.buttons["recording.close"].firstMatch
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        tabs.buttons["我的"].tap()
+        let login = app.buttons["登录"].firstMatch
+        try XCTSkipUnless(login.waitForExistence(timeout: 8), "需要游客环境")
+        login.tap()
+        let phone = app.buttons["login.phone"].firstMatch
+        XCTAssertTrue(phone.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["login.email"].exists)
+        XCTAssertFalse(app.buttons["login.google"].exists)
+        try captureLogin("CN")
+        phone.tap()
+        let number = app.textFields["login.number"].firstMatch
+        XCTAssertTrue(number.waitForExistence(timeout: 8))
+        let send = app.buttons["获取验证码"].firstMatch
+        XCTAssertFalse(send.isEnabled)
+        number.tap()
+        number.typeText("13800001234")
+        XCTAssertTrue(send.isEnabled)
+        app.buttons["清空"].firstMatch.tap()
+        XCTAssertFalse(send.isEnabled)
+    }
+
+    @MainActor private func captureLogin(_ name: String) throws {
+        let screen = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor func testInternationalLogin() throws {
+        continueAfterFailure = false
+        for region in ["US", "IR"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_\(region)",
+                                   "-auth.login.initial_legal_prompt_accepted", "YES"]
+            app.launch()
+            let tabs = app.tabBars.firstMatch
+            XCTAssertTrue(tabs.waitForExistence(timeout: 45))
+            let close = app.buttons["recording.close"].firstMatch
+            if close.waitForExistence(timeout: 3) { close.tap() }
+            tabs.buttons["我的"].tap()
+            let login = app.buttons["登录"].firstMatch
+            try XCTSkipUnless(login.waitForExistence(timeout: 8), "需要游客环境")
+            login.tap()
+            let email = app.buttons["login.email"].firstMatch
+            XCTAssertTrue(email.waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["login.phone"].exists)
+            XCTAssertEqual(app.buttons["login.google"].exists, region == "US")
+            try captureLogin(region)
+            email.tap()
+            let address = app.textFields["login.address"].firstMatch
+            XCTAssertTrue(address.waitForExistence(timeout: 8))
+            let send = app.buttons["获取验证码"].firstMatch
+            XCTAssertFalse(send.isEnabled)
+            address.tap()
+            address.typeText("walker@example.org")
+            XCTAssertTrue(send.isEnabled)
+            try captureLogin("email")
+            app.terminate()
+        }
+    }
+}

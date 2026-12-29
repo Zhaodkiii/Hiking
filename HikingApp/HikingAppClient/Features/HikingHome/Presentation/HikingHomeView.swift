@@ -56,11 +56,13 @@ struct HikingHomeView: View {
     @State private var regions: [HikingRegion] = []
     @State private var regionsError = false
     @State private var routes = HikingHomeFeed<HikingPublishedRoute>()
-    @State private var places: [HikingDestination] = []
+    @State private var mapSnapshot: HomeMapSnapshot?
+    @State private var spinnerKey: String?
+    private var places: [HikingDestination] { mapSnapshot?.places ?? [] }
+    private var density: [HomeDensity]? { mapSnapshot?.density }
     @State private var layer = HomeLayer.mixed
     @State private var area: MKMapRect?
     @State private var order = HomeRouteOrder.recommended
-    @State private var density: [HomeDensity]?
     private var window: HomeWindow? {
         if let area { return HomeWindow(rect: area, distance: distance, layer: layer) }
         switch launch.opening {
@@ -73,7 +75,12 @@ struct HikingHomeView: View {
         }
     }
     private var routeKey: String { region + "|" + (window?.key ?? "pending") }
-    private var clusters: [HomeDensity] { isReady ? density ?? [] : [] }
+    private var retainedMap: HomeMapSnapshot? {
+        guard !isReady, let window, let mapSnapshot,
+              mapSnapshot.matches(window, region: region) else { return nil }
+        return mapSnapshot
+    }
+    private var clusters: [HomeDensity] { (isReady ? density : retainedMap?.density) ?? [] }
     @State private var nextCursor: String?
     @State private var recommendationFailed = false
     @State private var requestID: UUID?
@@ -140,11 +147,14 @@ struct HikingHomeView: View {
     var body: some View {
         // Keep the map pins and the visible rows in sync while new pages arrive.
         let groups = browsingSnapshot ?? exploreGroups(distance)
-        let selected = HomeBrowsePreview(groups: groups, selection: selection, layer: layer)
+        // Only the map may keep the prior window. The drawer and pagination
+        // always belong to the requested key.
+        let mapGroups = retainedMap?.groups(distance: distance, order: order, layer: layer) ?? groups
+        let selected = HomeBrowsePreview(groups: mapGroups, selection: selection, layer: layer)
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
                         routePreview: selected?.route != nil && detent == .map && !searching,
                         browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
-            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: groups, density: clusters, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: mapGroups, density: clusters, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, requestedPlace: $requestedPlace, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
@@ -156,7 +166,7 @@ struct HikingHomeView: View {
                         Group {
                             if case .failed = routes.content(for: routeKey) {
                                 Button(L10n.ui("加载失败，重试")) { Task { await loadRoutes(region) } }
-                            } else {
+                            } else if spinnerKey == routeKey {
                                 ProgressView().controlSize(.small).accessibilityLabel(L10n.ui("加载地点与线路"))
                             }
                         }.padding(12).background(.regularMaterial, in: Capsule()).padding(.top, 12)
@@ -164,7 +174,7 @@ struct HikingHomeView: View {
                 }
         } header: {
             if let selected, detent == .map {
-                preview(selected, groups: groups).transition(.identity)
+                preview(selected, groups: mapGroups).transition(.identity)
             } else {
                 HikingHomeSearchHeader(
                     detent: $detent,
@@ -208,7 +218,8 @@ struct HikingHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .hikingDiscoveryChanged)) { notification in
             if notification.object as? Bool == true {
                 routes = .init()
-                places = []
+                mapSnapshot = nil
+                browsingSnapshot = nil
                 liveGroup = nil
                 selection = nil
                 nextCursor = nil
@@ -229,6 +240,12 @@ struct HikingHomeView: View {
             await HomeWindow.afterMovement(dragging: area != nil) {
                 await loadRoutes(region)
             }
+        }
+        .task(id: routeKey) {
+            spinnerKey = nil
+            guard !isReady, retainedMap == nil else { return }
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            if !isReady && retainedMap == nil { spinnerKey = routeKey }
         }
         .task { await loadRegions() }
     }
@@ -648,8 +665,8 @@ struct HikingHomeView: View {
             let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
                 guard cursor == nil, selection == nil, routeKey == key, requestID == request,
                       let cached = snapshot as? HomeWindowPage else { return }
-                places = cached.destinations
-                density = cached.clusters
+                mapSnapshot = HomeMapSnapshot(window: window, region: current, area: area,
+                                              items: cached.items, places: cached.destinations, density: cached.clusters)
                 nextCursor = cached.nextCursor
                 routes.complete(request, items: cached.items, cacheDate: date)
             }) {
@@ -665,8 +682,8 @@ struct HikingHomeView: View {
             nextCursor = page.nextCursor
             moreFailed = false
             recommendationFailed = false
-            places = destinations
-            density = page.clusters
+            mapSnapshot = HomeMapSnapshot(window: window, region: current, area: area,
+                                          items: items, places: destinations, density: page.clusters)
             routes.complete(request, items: items, cacheDate: cacheDate)
             if let selection, !seen.contains(selection), !ids.contains(where: { "place-" + $0 == selection }) {
                 self.selection = nil
@@ -674,7 +691,8 @@ struct HikingHomeView: View {
         } catch {
             guard !Task.isCancelled, routeKey == key, requestID == request else { return }
             if case DestinationAPIError.http(let code, _) = error, [401, 403, 404, 410].contains(code) {
-                places = []
+                mapSnapshot = nil
+                browsingSnapshot = nil
                 liveGroup = nil
                 selection = nil
                 nextCursor = nil
@@ -1081,5 +1099,26 @@ extension HomeWindow {
         }
         guard !Task.isCancelled else { return }
         await load()
+    }
+}
+
+/// The last accepted page stays anchored to its own map bounds during a pan.
+struct HomeMapSnapshot {
+    let window: HomeWindow
+    let region: String
+    let area: MKMapRect?
+    let items: [HikingPublishedRoute]
+    let places: [HikingDestination]
+    let density: [HomeDensity]?
+
+    func matches(_ next: HomeWindow, region: String) -> Bool {
+        self.region == region && window.distance == next.distance && window.layer == next.layer &&
+            window.west < next.east && window.east > next.west &&
+            window.south < next.north && window.north > next.south
+    }
+
+    func groups(distance: HomeDistance, order: HomeRouteOrder, layer: HomeLayer) -> [HomeExploreGroup] {
+        let visible = HomeRouteResults(routes: items, area: nil).filtered(distance, order: order)
+        return HomeExploreGroup.make(routes: visible, places: places, layer: layer, area: area, distance: distance)
     }
 }

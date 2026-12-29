@@ -26,31 +26,39 @@ struct AppCoordinatorView: View {
     }
 }
 
-private struct AccountAccessView: View {
-    let dependencies: AppCoordinatorDependencies
-    @Environment(\.dismiss) private var dismiss
-    @StateObject private var networkMonitor = NetworkPathMonitor()
-    @StateObject private var lifecycle: AppLifecycleCoordinator
-
-    init(dependencies: AppCoordinatorDependencies) {
-        self.dependencies = dependencies
-        _lifecycle = StateObject(wrappedValue: dependencies.lifecycle)
-    }
+/// Delay login's initial consent sheet until online. Keep an open form mounted across outages.
+private struct AccountNetworkGate<Content: View>: View {
+    @ObservedObject var monitor: NetworkPathMonitor
+    @ViewBuilder let content: () -> Content
+    @State private var hasOpened = false
 
     var body: some View {
         ZStack {
-            sessionContent
-            if networkMonitor.hasEvaluatedPath, !networkMonitor.isSatisfied {
-                NetworkGateView(monitor: networkMonitor)
+            if hasOpened || monitor.isSatisfied {
+                content()
+                    .onAppear { hasOpened = true }
+                    .accessibilityHidden(!monitor.isSatisfied)
+            }
+            if !monitor.hasEvaluatedPath {
+                ProgressView()
+            } else if !monitor.isSatisfied {
+                NetworkGateView(monitor: monitor)
             }
         }
-        .task {
-            networkMonitor.start()
-        }
+    }
+}
+
+private struct AccountAccessView: View {
+    let dependencies: AppCoordinatorDependencies
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var lifecycle: AppLifecycleCoordinator
+
+    init(dependencies: AppCoordinatorDependencies) {
+        self.dependencies = dependencies
+        _lifecycle = ObservedObject(wrappedValue: dependencies.lifecycle)
     }
 
-    @ViewBuilder
-    private var sessionContent: some View {
+    var body: some View {
         switch lifecycle.sessionState {
         case .loading:
             AppLaunchScreenView()
@@ -127,6 +135,8 @@ struct SupportMainCoordinatorView: View {
 
     @StateObject private var hikingCloud = HikingActivityCloudSync()
     @StateObject private var hikingNetwork = NetworkPathMonitor()
+    @State private var offlineGuideVisible = false
+    @State private var continuedOffline = false
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var importInbox = HikingImportInbox()
     @State private var navigationRoot = UUID()
@@ -158,6 +168,7 @@ struct SupportMainCoordinatorView: View {
     @State private var searchingHome = false
     @Namespace private var homeTransition
     @State private var inbox = ChatInboxControls()
+    @State private var profileControls = HikingProfileControls()
     @State private var management = DestinationManagementControls()
 
     private var activityOwner: HikingActivityOwner {
@@ -182,7 +193,32 @@ struct SupportMainCoordinatorView: View {
     }
 
     var body: some View {
+        let showGuide = offlineGuideVisible && isOffline && !continuedOffline &&
+            !recordingVisible && !recordingSession.canResume && !pendingRecordingLink &&
+            !showsAccountAccess && !showsDeviceAccountUpgradeSheet
         sessionRoot
+            .allowsHitTesting(!showGuide)
+            .accessibilityHidden(showGuide)
+            .overlay {
+                if showGuide {
+                    NetworkGateView(monitor: hikingNetwork) { continuedOffline = true }
+                }
+            }
+            .task(id: isOffline) {
+                offlineGuideVisible = false
+                guard isOffline else {
+                    continuedOffline = false
+                    return
+                }
+                // Ignore brief interruptions during Wi-Fi / cellular handover.
+                do { try await Task.sleep(for: .milliseconds(850)) } catch { return }
+                offlineGuideVisible = true
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && isOffline {
+                    Task { await hikingNetwork.check(automatic: true) }
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 Task { await HikingCache.shared.memoryWarning() }
             }
@@ -204,6 +240,7 @@ struct SupportMainCoordinatorView: View {
                 .onChange(of: sourceTab) { searchingHome = false; inbox.searching = false }
                 .onChange(of: inbox.searching) { if !inbox.searching { inbox.search = "" } }
                 .toolbar { tabToolbar }
+                .toolbarBackground(sourceTab == .settings ? .hidden : .automatic, for: .navigationBar)
                 .navigationTitle(sourceTab.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarVisibility(sourceTab == .settings || !sourceTab.title.isEmpty ? .visible : .hidden, for: .navigationBar)
@@ -326,22 +363,26 @@ struct SupportMainCoordinatorView: View {
         }
         .sheet(isPresented: $showsAccountAccess, onDismiss: finishAccountAccess) {
             NavigationStack {
-                AccountAccessView(dependencies: dependencies)
+                AccountNetworkGate(monitor: hikingNetwork) {
+                    AccountAccessView(dependencies: dependencies)
+                }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button(L10n.ui("关闭")) { showsAccountAccess = false }
+                            Button(L10n.ui("关闭"), systemImage: "xmark") { showsAccountAccess = false }.labelStyle(.iconOnly)
                         }
                     }
             }
         }
         .sheet(isPresented: $showsDeviceAccountUpgradeSheet, onDismiss: finishAccountAccess) {
             NavigationStack {
-                LoginView(viewModel: upgradeLoginViewModel)
+                AccountNetworkGate(monitor: hikingNetwork) {
+                    LoginView(viewModel: upgradeLoginViewModel)
+                }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button(L10n.text("common.close", fallback: "关闭")) {
+                            Button(L10n.text("common.close", fallback: "关闭"), systemImage: "xmark") {
                                 showsDeviceAccountUpgradeSheet = false
-                            }
+                            }.labelStyle(.iconOnly)
                         }
                     }
             }
@@ -434,6 +475,7 @@ struct SupportMainCoordinatorView: View {
             adminAccountID = nil
             adminCapabilities = []
             inbox = ChatInboxControls()
+            profileControls = HikingProfileControls()
             management = DestinationManagementControls()
             HikingPublicationCoordinator.shared.stop()
             if let old {
@@ -474,6 +516,7 @@ struct SupportMainCoordinatorView: View {
         }
         .task {
             hikingNetwork.start()
+            await hikingNetwork.check(automatic: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             Task { await dependencies.sessionStore.restoreIfNeeded() }
@@ -637,6 +680,8 @@ struct SupportMainCoordinatorView: View {
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
         if showsInbox && !inbox.searching {
             ChatInboxToolbar(inbox: inbox)
+        } else if sourceTab == .settings {
+            HikingProfileToolbar(controls: profileControls, api: destinationAPI, selectRoute: chooseRoute)
         }
     }
 
@@ -727,7 +772,7 @@ struct SupportMainCoordinatorView: View {
 //            }
 
             Tab(L10n.ui("我的"), systemImage: "person.fill", value: SupportRootTab.settings) {
-                HikingProfileHome(api: destinationAPI, formal: formalOwner != nil,
+                HikingProfileHome(controls: profileControls, api: destinationAPI, formal: formalOwner != nil,
                                   localName: session?.accountLabel, cloudReady: cloudReady,
                                   offline: isOffline,
                                   cloudStatus: hikingCloud,

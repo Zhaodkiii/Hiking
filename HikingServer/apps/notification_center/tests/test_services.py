@@ -59,10 +59,10 @@ class NotificationCenterServiceTests(TestCase):
         self.assertEqual(result["status"], ChannelDelivery.Status.ACCEPTED)
         send_notification.assert_called_once()
         kwargs = send_notification.call_args.kwargs
-        self.assertEqual(kwargs["title"], "【DreamWhale】您的账号安全验证码")
+        self.assertEqual(kwargs["title"], "OnTrail · Verification code / 邮箱验证码")
         self.assertIn("334394", kwargs["body"])
         self.assertIn("334394", kwargs["html_body"])
-        self.assertIn("DreamWhale", kwargs["html_body"])
+        self.assertIn("OnTrail", kwargs["html_body"])
         self.assertIn("15", kwargs["html_body"])
 
     @patch("notification_center.tasks.relay_notification_outbox_task.delay")

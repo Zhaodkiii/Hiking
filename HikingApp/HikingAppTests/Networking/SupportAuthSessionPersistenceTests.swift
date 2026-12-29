@@ -546,6 +546,39 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
         XCTAssertFalse(AppLifecycleCoordinator.reauthenticationMessage(code: nil, message: "raw").contains("raw"))
     }
 
+    @MainActor
+    func testInternationalLoginPersistsSession() async throws {
+        for method in [UserSession.SignInMethod.email, .google] {
+            let engine = makeEngine()
+            let store = try makeSnapshotStore()
+            let repository = DefaultAuthRepository(backend: SupportBackend(engine: engine),
+                                                   snapshotStore: store, logger: ConsoleLogger())
+            let token = makeFakeJWT(expDate: Date().addingTimeInterval(3600), accountID: 77)
+            URLProtocolStub.requestHandler = { req in
+                let path = req.url?.path ?? ""
+                XCTAssertEqual(req.httpMethod, "POST")
+                if path.contains("otp/email/request") {
+                    return StubHTTPResponse(statusCode: 200, body: Data(#"{"code":0,"msg":"ok","data":{"otp_id":"challenge","expires_in":300}}"#.utf8))
+                }
+                XCTAssertTrue(path.contains(method == .email ? "otp/email/verify" : "auth/google/login"))
+                let body = #"{"code":0,"msg":"ok","data":{"user_id":77,"access_token":"\#(token)","refresh_token":"refresh","expires_in":3600,"token_type":"Bearer","email":"walker@example.org"}}"#
+                return StubHTTPResponse(statusCode: 200, body: Data(body.utf8))
+            }
+            if method == .email {
+                let challenge = try await repository.requestEmailOTP(email: "walker@example.org")
+                XCTAssertEqual(challenge.otpID, "challenge")
+                _ = try await repository.signInWithEmail(email: "walker@example.org", code: "123456", otpID: challenge.otpID)
+            } else {
+                _ = try await repository.signInWithGoogle(.init(authorizationCode: "code", codeVerifier: String(repeating: "x", count: 43), nonce: String(repeating: "n", count: 43)))
+            }
+            let saved = await store.load()
+            XCTAssertEqual(saved?.accountID, 77)
+            XCTAssertEqual(saved?.signInMethod, method)
+            let header = try await engine.tokenStore().authorizationHeaderValue()
+            XCTAssertEqual(header, "Bearer " + token)
+        }
+    }
+
     private func makeSnapshotStore() throws -> SessionSnapshotStore {
         try XCTUnwrap(SessionSnapshotStore(suiteName: suiteName))
     }

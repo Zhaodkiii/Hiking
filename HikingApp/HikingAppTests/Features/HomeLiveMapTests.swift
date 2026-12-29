@@ -153,7 +153,8 @@ extension HomeLiveMapTests {
         frame(5000)
         XCTAssertEqual(map.annotations.compactMap { $0 as? HomeMarker }.count, 2)
         XCTAssertEqual(viewport.previewInks.values.map { $0.1 }.sorted(), [3, 3, 5, 5])
-        let colors = map.annotations.compactMap { ($0 as? HomeMarker)?.routeColor }
+        let originalMarkers = map.annotations.compactMap { $0 as? HomeMarker }
+        let colors = originalMarkers.compactMap(\.routeColor)
         XCTAssertEqual(Set(colors).count, 2)
         let strokes = viewport.previewInks.values.filter { $0.1 == 3 }.map { $0.0 }
         XCTAssertEqual(Set(strokes), Set(colors.map { $0.withAlphaComponent(0.9) }))
@@ -162,6 +163,7 @@ extension HomeLiveMapTests {
         viewport.update(map, input: input(), animated: false)
         XCTAssertTrue(paths.allSatisfy { path in map.overlays.contains { $0 === path } })
         frame(5000, offset: 0.2)
+        XCTAssertTrue(originalMarkers.allSatisfy { pin in map.annotations.contains { $0 === pin } })
         XCTAssertTrue(map.overlays.isEmpty)
         frame(30000)
         XCTAssertEqual(map.annotations.compactMap { $0 as? HomeMarker }.count, 1)
@@ -556,5 +558,43 @@ extension HomeLiveMapTests {
         XCTAssertEqual(session.stop, .list)
         update()
         XCTAssertEqual(map.visibleMapRect.width, home.width, accuracy: 2)
+    }
+}
+
+extension HomeLiveMapTests {
+    @MainActor func testPanRetainsOnlyOverlappingWindowWithSameFilters() {
+        let rect = HomeMapFrame(center: .init(latitude: 31.8, longitude: 117.2), meters: 60000)
+            .rect(size: CGSize(width: 390, height: 810), bottom: 0)
+        let window = HomeWindow(rect: rect, distance: .all, layer: .mixed)
+        let snapshot = HomeMapSnapshot(window: window, region: "", area: rect, items: [], places: [], density: nil)
+        let pan = HomeWindow(rect: rect.offsetBy(dx: rect.width / 2, dy: 0), distance: .all, layer: .mixed)
+        XCTAssertNotEqual(window.key, pan.key)
+        XCTAssertTrue(snapshot.matches(pan, region: ""))
+        XCTAssertTrue(snapshot.matches(HomeWindow(rect: nil, distance: .all, layer: .mixed), region: ""))
+        XCTAssertFalse(snapshot.matches(pan, region: "CN-AH-HF"))
+        XCTAssertFalse(snapshot.matches(HomeWindow(rect: rect, distance: .short, layer: .mixed), region: ""))
+        XCTAssertFalse(snapshot.matches(HomeWindow(rect: rect, distance: .all, layer: .routes), region: ""))
+        let far = HomeWindow(rect: rect.offsetBy(dx: rect.width * 4, dy: 0), distance: .all, layer: .mixed)
+        XCTAssertFalse(snapshot.matches(far, region: ""))
+    }
+
+    @MainActor func testMapReusesSurvivingAnnotationAndClearsConfirmedEmptyResult() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let viewport = HomeMapViewport()
+        func update(_ bins: [HomeDensity]) -> [HomeMarker] {
+            let input = HomeMapBrowse(groups: [], density: bins, focus: nil, live: false,
+                                      satellite: false, location: nil, reset: 0, select: { _ in },
+                                      choose: { _ in }, updateArea: { _ in XCTFail() }, closePreview: {})
+            viewport.update(map, input: input, animated: false)
+            return map.annotations.compactMap { $0 as? HomeMarker }
+        }
+        let first = HomeDensity(lon: 117.2, lat: 31.8, routes: 3, places: 1)
+        let other = HomeDensity(lon: 120.6, lat: 31.3, routes: 8, places: 2)
+        let marker = try XCTUnwrap(update([first]).first)
+        let changed = HomeDensity(lon: first.lon, lat: first.lat, routes: 5, places: 2)
+        XCTAssertTrue(update([other, changed]).contains { $0 === marker })
+        XCTAssertEqual(marker.cluster.density?.routes, 5)
+        XCTAssertTrue(update([changed]).first === marker)
+        XCTAssertTrue(update([]).isEmpty)
     }
 }

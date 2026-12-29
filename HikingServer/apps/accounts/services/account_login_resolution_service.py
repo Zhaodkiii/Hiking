@@ -133,18 +133,29 @@ class AccountLoginResolutionService:
         # 正式身份本身不应因旧设备凭据异常而无法登录。首次绑定正式身份时，
         # 则必须验证已登记的设备凭据。
         if formal is None and normalized_device_id and (device_secret or "").strip():
-            DeviceCredentialService.verify_or_register(
-                identity_scope=scope,
-                device_id=normalized_device_id,
-                device_secret=device_secret,
-                ip_address=ip_address,
-                request_id=request_id,
-                allow_register=False,
-            )
-            device_identity = AccountLoginResolutionService._load_device_identity(
-                identity_scope=scope,
-                device_id=normalized_device_id,
-            )
+            try:
+                DeviceCredentialService.verify_or_register(
+                    identity_scope=scope,
+                    device_id=normalized_device_id,
+                    device_secret=device_secret,
+                    ip_address=ip_address,
+                    request_id=request_id,
+                    allow_register=False,
+                )
+            except APIError as exc:
+                # An installation can have a local secret before its first guest registration.
+                # A verified login can proceed without linking a guest, never with an invalid key.
+                if exc.code != 40162 or provider not in (SocialIdentity.Provider.GOOGLE, SocialIdentity.Provider.EMAIL):
+                    raise
+                if AccountLoginResolutionService._load_device_identity(
+                    identity_scope=scope, device_id=normalized_device_id,
+                ) is not None:
+                    raise
+            else:
+                device_identity = AccountLoginResolutionService._load_device_identity(
+                    identity_scope=scope,
+                    device_id=normalized_device_id,
+                )
 
         created_user = False
         account_resolution = "existing_identity_login"

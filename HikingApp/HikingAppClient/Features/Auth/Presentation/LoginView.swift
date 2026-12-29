@@ -11,10 +11,10 @@ struct LoginView: View {
     @ObservedObject var viewModel: LoginViewModel
     var mode: PresentationMode = .primarySignIn
 
-    @State private var path: [LoginRoute] = []
-    @State private var showPhoneLogin = true
-    @State private var tapCount = 0
-    @State private var lastTapTime: Date?
+    @Environment(\.webAuthenticationSession) private var browser
+    private let market = LoginMarket(country: SparkSystemInfo.shared.mostLikelyCountryCode)
+    @State private var showCodeLogin = false
+    @Environment(\.colorScheme) private var scheme
     @State private var hasAgreedToLegal = false
     @State private var legalAgreementShakeTrigger = 0
     @State private var showsLegalValidationHighlight = false
@@ -22,59 +22,69 @@ struct LoginView: View {
     @AppStorage("auth.login.initial_legal_prompt_accepted") private var hasAcceptedInitialLegalPrompt = false
 
     var body: some View {
-        CompatibleRouteNavigationContainer(path: $path, legacyStackStyle: true) {
+        GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 24) {
-                    headerCluster
-                    actionButtons
+                VStack(spacing: 0) {
+                    Image("LoginDawn").resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: min(540, proxy.size.height * (market.google ? 0.40 : 0.51)))
+                        .clipped()
+                        .mask(LinearGradient(stops: [
+                            .init(color: .black, location: 0.72),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .top, endPoint: .bottom))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.appName).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                        Text(L10n.text("auth.login.subtitle")).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: 420, alignment: .leading)
+                    .padding(.horizontal, 26)
+
+                    Spacer(minLength: 24)
+                    actionButtons.frame(maxWidth: 420).padding(.horizontal, 22)
+                    Spacer(minLength: 12)
                     LoginLegalAgreementNote(
                         hasAgreed: hasAgreedToLegal,
                         shakeTrigger: legalAgreementShakeTrigger,
                         showsValidationHighlight: showsLegalValidationHighlight,
-                        onOpenAgreementPrompt: {
-                            presentInitialLegalPrompt()
-                        }
-                    )
+                        onOpenAgreementPrompt: { presentInitialLegalPrompt() }
+                    ).padding(.horizontal, 16).padding(.bottom, 8)
                 }
-                .padding(24)
+                .frame(minHeight: proxy.size.height)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(L10n.text("auth.login.title"))
-                        .font(.headline)
-                        .fontWeight(.semibold)
-                }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollEdgeEffectHidden(true, for: .top)
+        }
+        .ignoresSafeArea(edges: .top)
+        .background(Color(uiColor: .systemBackground))
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showCodeLogin) {
+            if market.phone { PhoneLoginView(viewModel: viewModel) }
+            else { EmailLoginView(viewModel: viewModel) }
+        }
+        .disabled(viewModel.isLoading)
+        .interactiveDismissDisabled(viewModel.isLoading)
+        .overlay {
+            if viewModel.isLoading {
+                ProgressView()
+                    .scaleEffect(1.5)
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .disabled(viewModel.isLoading)
-            .interactiveDismissDisabled(viewModel.isLoading)
-            .overlay {
-                if viewModel.isLoading {
-                    ProgressView()
-                        .scaleEffect(1.5)
-                }
+        }
+        .sheet(isPresented: $showsInitialLegalPrompt) {
+            initialLegalPromptSheet
+        }
+        .onChange(of: hasAgreedToLegal) { _, agreed in
+            if agreed {
+                showsLegalValidationHighlight = false
             }
-            .sheet(isPresented: $showsInitialLegalPrompt) {
-                initialLegalPromptSheet
-            }
-            .onChange(of: hasAgreedToLegal) { agreed in
-                if agreed {
-                    showsLegalValidationHighlight = false
-                }
-            }
-            .onAppear {
-                if hasAcceptedInitialLegalPrompt {
-                    hasAgreedToLegal = true
-                } else {
-                    presentInitialLegalPrompt(showsWarning: false)
-                }
-            }
-        } destination: { route in
-            switch route {
-            case .phone:
-                PhoneLoginView(viewModel: viewModel)
-                    .navigationTitle(L10n.ui("手机号登录"))
+        }
+        .onAppear {
+            if hasAcceptedInitialLegalPrompt {
+                hasAgreedToLegal = true
+            } else {
+                presentInitialLegalPrompt(showsWarning: false)
             }
         }
     }
@@ -96,7 +106,6 @@ struct LoginView: View {
     @ViewBuilder
     private var initialLegalPromptSheet: some View {
         LoginInitialLegalPromptSheet(
-            fixedHeight: UIScreen.main.bounds.height * 0.5,
             onDecline: {
                 hasAcceptedInitialLegalPrompt = false
                 hasAgreedToLegal = false
@@ -109,41 +118,6 @@ struct LoginView: View {
                 showsInitialLegalPrompt = false
             }
         )
-    }
-
-    private var headerCluster: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(uiColor: .systemBlue), Color(uiColor: .systemIndigo)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "shield")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.white.opacity(0.95))
-                    .font(.largeTitle.weight(.semibold))
-            }
-            .frame(width: 90, height: 90)
-            .shadow(color: .black.opacity(0.08), radius: 12, x: 0, y: 4)
-            .onTapGesture {
-                handleIconTap()
-            }
-
-            VStack(spacing: 6) {
-                Text(String(format: L10n.text("auth.login.welcome"), L10n.appName))
-                    .font(.title3)
-                    .fontWeight(.semibold)
-                Text(L10n.text("auth.login.subtitle"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.bottom, 6)
-        }
-        .padding(.top, 28)
     }
 
     private var actionButtons: some View {
@@ -160,9 +134,9 @@ struct LoginView: View {
                         }
                     }
                 )
-                .signInWithAppleButtonStyle(.black)
-                .frame(maxWidth: 375)
-                .frame(height: 48)
+                .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
+                .frame(height: 54)
+                .clipShape(Capsule())
                 .frame(maxWidth: .infinity, alignment: .center)
                 .opacity(hasAgreedToLegal ? 1 : 0.55)
                 .allowsHitTesting(hasAgreedToLegal)
@@ -178,40 +152,38 @@ struct LoginView: View {
                 }
             }
 
-            if showPhoneLogin {
-                HStack {
-                    Rectangle().fill(Color.gray.opacity(0.2)).frame(height: 1)
-                    Text(L10n.ui("或"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                    Rectangle().fill(Color.gray.opacity(0.2)).frame(height: 1)
-                }
-                .padding(.vertical, 6)
-
+            if market.google {
                 Button {
-                    if hasAgreedToLegal {
-                        path.append(.phone)
-                    } else {
-                        requireLegalAgreementBeforeLogin()
+                    guard hasAgreedToLegal else { requireLegalAgreementBeforeLogin(); return }
+                    Task {
+                        await viewModel.signInWithGoogle { try await GoogleLogin.authorize(using: browser) }
                     }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "phone").font(.body)
-                        Text(L10n.text("auth.login.phone_button"))
-                            .font(.body)
-                            .fontWeight(.medium)
+                        Image("GoogleSignInMark").resizable().frame(width: 44, height: 44)
+                            .frame(width: 26, height: 26).clipped().accessibilityHidden(true)
+                        Text(L10n.text("auth.google.button")).font(.body.weight(.medium))
                     }
-                    .foregroundStyle(Color.accentColor)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                }
-                .buttonStyle(
-                    OutlinedButtonStyle(
-                        tint: Color.accentColor.opacity(0.35),
-                        hover: Color.accentColor.opacity(0.12)
-                    )
-                )
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(.white, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.gray, lineWidth: 1))
+                }.buttonStyle(.plain).accessibilityIdentifier("login.google")
             }
+
+            Button {
+                if hasAgreedToLegal { showCodeLogin = true }
+                else { requireLegalAgreementBeforeLogin() }
+            } label: {
+                Label(L10n.text(market.phone ? "auth.login.phone_button" : "auth.email.title"),
+                      systemImage: market.phone ? "iphone" : "envelope")
+                    .font(.headline).foregroundStyle(Color.hikingPine)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(Color.hikingPine.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.hikingPine, lineWidth: 1.5))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(market.phone ? "login.phone" : "login.email")
 
             if mode == .primarySignIn {
                 Button {
@@ -222,69 +194,23 @@ struct LoginView: View {
                     }
                 } label: {
                     Text(L10n.text("auth.login.guest_mode"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.bold()).foregroundStyle(Color.hikingPine)
+                        .frame(minHeight: 44)
                 }
                 .padding(.top, 4)
                 .accessibilityHint(L10n.text("auth.login.guest_mode.accessibility_hint"))
             }
         }
     }
-
-    private func handleIconTap() {
-        let now = Date()
-        if let lastTapTime, now.timeIntervalSince(lastTapTime) > 1.0 {
-            tapCount = 0
-        }
-
-        tapCount += 1
-        lastTapTime = now
-
-        if tapCount >= 3 {
-            showPhoneLogin = true
-            tapCount = 0
-        }
-    }
-
-    private var safetyCard: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "shield")
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Color(uiColor: .systemBlue))
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.text("auth.login.safety_title"))
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.primary)
-                Text(String(format: L10n.text("auth.login.safety_body"), L10n.appName))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color(uiColor: .separator).opacity(0.5))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-private enum LoginRoute: Hashable {
-    case phone
 }
 
 private struct LoginInitialLegalPromptSheet: View {
-    let fixedHeight: CGFloat
     let onDecline: () -> Void
     let onAgree: () -> Void
 
     var body: some View {
         AdaptiveSheetContainer(
             showConfirmButton: false,
-            fixedHeight: fixedHeight,
             toolbarHeight: 0,
             contentVerticalPadding: 0,
             toolbarPlacement: .hidden,
@@ -359,7 +285,7 @@ private struct LoginInitialLegalPromptContent: View {
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color(uiColor: .secondarySystemGroupedBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
 
@@ -368,8 +294,8 @@ private struct LoginInitialLegalPromptContent: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color(uiColor: .systemBlue))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color(red: 0.04, green: 0.36, blue: 0.26))
+                        .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -400,7 +326,7 @@ private struct LoginInitialLegalPromptContent: View {
                 } label: {
                     Text(L10n.text("auth.login.initial_prompt.terms_link"))
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.hikingPine)
                 }
                 .buttonStyle(.plain)
 
@@ -413,7 +339,7 @@ private struct LoginInitialLegalPromptContent: View {
                 } label: {
                     Text(L10n.text("auth.login.initial_prompt.privacy_link"))
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.hikingPine)
                 }
                 .buttonStyle(.plain)
             }

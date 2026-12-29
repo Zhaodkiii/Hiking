@@ -21,7 +21,11 @@ struct SupportOTPAPI {
         let refreshToken: String
         let expiresIn: Int
         let tokenType: String
-        let otpId: String
+        let email: String?
+        let displayName: String?
+        let isPro: Bool?
+        let isNewUser: Bool?
+        let isDeviceAccount: Bool?
     }
 
     /// 对齐 Spark `SparkOTPAPI.PhoneOTPVerifyResult`。
@@ -65,7 +69,7 @@ struct SupportOTPAPI {
         return try await configuration.executeDecoded(OTPRequestResponse.self, operation: operation)
     }
 
-    /// 对齐 Spark：解码后写 Keychain，返回 `AuthTokens`。
+    /// 登录成功后提交令牌，并保留账号信息供会话恢复。
     func verifyEmailOTP(
         otpID: String,
         email: String,
@@ -73,13 +77,24 @@ struct SupportOTPAPI {
         bundleID: String,
         deviceID: String,
         deviceSecret: String = ""
-    ) async throws -> AuthTokens {
+    ) async throws -> OTPVerifyResult {
         let body = EmailOTPVerifyRequest(otpID: otpID, email: email, code: code, bundleID: bundleID, deviceID: deviceID, deviceSecret: deviceSecret)
         let operation = CacheableSupportNetworkOperation(
             name: "OTP.VerifyEmail",
             apiName: "OTPAPI",
             request: .init(method: .post, path: "/api/v1/otp/email/verify/", body: .json(AnyEncodable(body)))
         )
+        return try await commitIdentity(operation)
+    }
+
+    func verifyGoogle(_ request: GoogleLoginRequest) async throws -> OTPVerifyResult {
+        try await commitIdentity(CacheableSupportNetworkOperation(
+            name: "Auth.Google", apiName: "AuthAPI",
+            request: .init(method: .post, path: "/api/v1/auth/google/login/", body: .json(AnyEncodable(request)))
+        ))
+    }
+
+    private func commitIdentity(_ operation: CacheableSupportNetworkOperation) async throws -> OTPVerifyResult {
         let generation = await configuration.engine.tokenStore().sessionGeneration()
         let result = try await configuration.executeDecoded(OTPVerifyResult.self, operation: operation)
         let tokens = AuthTokens(
@@ -89,11 +104,7 @@ struct SupportOTPAPI {
             tokenType: result.tokenType
         )
         try await configuration.engine.tokenStore().commitLogin(tokens, expected: generation)
-        configuration.logger.info(
-            "认证解码：邮箱 OTP 登录响应解析成功 userId=\(result.userId)",
-            module: .auth
-        )
-        return tokens
+        return result
     }
 
     /// - Parameters:

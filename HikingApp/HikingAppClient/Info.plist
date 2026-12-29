@@ -69,8 +69,14 @@
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>GoogleIOSClientID</key>
+	<string>646970880015-hgj2mm24o9eno03tnhmh578fci46r9lp.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>
 	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array><string>com.googleusercontent.apps.646970880015-hgj2mm24o9eno03tnhmh578fci46r9lp</string></array>
+		</dict>
 		<dict>
 			<key>CFBundleURLName</key>
 			<string>cn.zhaodk.hiking.recording</string>

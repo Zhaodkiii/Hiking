@@ -41,11 +41,19 @@ struct HomeMapBrowse {
 }
 
 final class HomeMarker: NSObject, MKAnnotation {
-    let cluster: HomeMapCluster
-    var coordinate: CLLocationCoordinate2D { cluster.coordinate }
-    let routeColor: UIColor?
+    private(set) var cluster: HomeMapCluster
+    @objc dynamic private(set) var coordinate: CLLocationCoordinate2D
+    private(set) var routeColor: UIColor?
+    func update(_ next: HomeMapCluster, color: UIColor?) {
+        cluster = next
+        routeColor = color
+        if coordinate.latitude != next.coordinate.latitude || coordinate.longitude != next.coordinate.longitude {
+            coordinate = next.coordinate
+        }
+    }
     init(_ cluster: HomeMapCluster, routeColor: UIColor? = nil) {
         self.cluster = cluster
+        self.coordinate = cluster.coordinate
         self.routeColor = routeColor
     }
 }
@@ -106,13 +114,12 @@ final class HomeMarkerView: MKAnnotationView {
 /// Owns exploration annotations and their route previews. The map, its gesture recognizers and the
 /// pre-focus camera survive every change of the live controls.
 @MainActor final class HomeMapViewport {
-    private var markers: [HomeMarker] = []
+    private var markers: [String: HomeMarker] = [:]
     private let palette: [UIColor] = [.systemOrange, .systemBlue, .systemPurple, .systemPink, .systemTeal, .systemBrown]
     private var colorIndices: [String: Int] = [:]
     func color(for version: String) -> UIColor? { colorIndices[version].map { palette[$0] } }
     private var previewPaths: [String: [MKPolyline]] = [:]
     private(set) var previewInks: [ObjectIdentifier: (UIColor, CGFloat)] = [:]
-    private var signature: [String] = []
     private var overview: MKMapRect?
     private var reset = 0
     private var locationID: UUID?
@@ -357,9 +364,8 @@ final class HomeMarkerView: MKAnnotationView {
     }
 
     private func removeAnnotations(_ map: MKMapView) {
-        map.removeAnnotations(markers)
-        markers = []
-        signature = []
+        map.removeAnnotations(Array(markers.values))
+        markers.removeAll()
     }
 
     // Keep assignments while zooming or opening a card. When the palette is
@@ -438,14 +444,31 @@ final class HomeMarkerView: MKAnnotationView {
                   group.place == nil, let route = group.routes.first else { return nil }
             return colorIndices[route.versionId]
         }
-        let keys = clusters.map { cluster in
-            if let d = cluster.density { return "\(cluster.id):\(d.routes):\(d.places)" }
-            return "\(badgeIndex(cluster) ?? -1):\(cluster.coordinate.latitude),\(cluster.coordinate.longitude):" + cluster.groups.map { $0.id + $0.label }.joined(separator: "|")
+        var next = [String: HomeMarker]()
+        var additions = [HomeMarker]()
+        for cluster in clusters {
+            let id = cluster.id
+            guard next[id] == nil else { continue }
+            let color = badgeIndex(cluster).map { palette[$0] }
+            if let marker = markers.removeValue(forKey: id) {
+                let old = marker.cluster
+                let changed = old.groups.count != cluster.groups.count ||
+                    old.groups.first?.label != cluster.groups.first?.label ||
+                    old.density?.routes != cluster.density?.routes ||
+                    old.density?.places != cluster.density?.places || marker.routeColor != color
+                // Even a visually identical badge must open the latest route versions.
+                marker.update(cluster, color: color)
+                if changed { (map.view(for: marker) as? HomeMarkerView)?.bind(marker) }
+                next[id] = marker
+            } else {
+                let marker = HomeMarker(cluster, routeColor: color)
+                additions.append(marker)
+                next[id] = marker
+            }
         }
-        guard keys != signature else { return }
-        removeAnnotations(map)
-        signature = keys
-        markers = clusters.map { HomeMarker($0, routeColor: badgeIndex($0).map { palette[$0] }) }
-        map.addAnnotations(markers)
+        let obsolete = Array(markers.values)
+        markers = next
+        if !additions.isEmpty { map.addAnnotations(additions) }
+        if !obsolete.isEmpty { map.removeAnnotations(obsolete) }
     }
 }

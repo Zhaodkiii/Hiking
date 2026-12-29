@@ -17,6 +17,7 @@ enum AuthViewModelError: LocalizedError {
 
 enum AuthUserFacingErrorMapper {
     enum Scenario: Sendable {
+        case google
         case appleSignIn
         case deviceSignIn
         case phoneOTPRequest
@@ -54,6 +55,9 @@ enum AuthUserFacingErrorMapper {
         case .transport:
             return L10n.text("auth.notification.network_unavailable")
         case .http(let statusCode, let backend, _):
+            if scenario == .google, [40191, 40192, 40392, 50371].contains(backend?.code ?? -1) {
+                return fallback(for: scenario)
+            }
             let backendMessage = BackendErrorLocalizer.message(for: backend, statusCode: statusCode)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if scenario == .deviceSignIn {
@@ -117,6 +121,7 @@ enum AuthUserFacingErrorMapper {
 
     private static func fallback(for scenario: Scenario) -> String {
         switch scenario {
+        case .google: return L10n.text("auth.google.failed")
         case .appleSignIn:
             return L10n.text("auth.notification.apple_sign_in_failed")
         case .deviceSignIn:

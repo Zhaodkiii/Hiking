@@ -1,4 +1,5 @@
 import hashlib
+import secrets
 import os
 import random
 import uuid
@@ -68,7 +69,6 @@ class OTPService:
         recent = (
             EmailOTP.objects.filter(
                 email=email,
-                device_id=device_id or "",
                 used_at__isnull=True,
                 expires_at__gt=now,
             )
@@ -83,12 +83,13 @@ class OTPService:
             raise OTPService._otp_request_rate_limited_error()
 
         otp_id = str(uuid.uuid4())
-        code = f"{random.randint(0, 999999):06d}"
+        code = f"{secrets.randbelow(1_000_000):06d}"
         code_hash = OTPService._hash_code(code)
         expires_at = now + timedelta(minutes=OTPService.OTP_EXPIRATION_MINUTES)
 
         # Persist before sending to avoid race conditions.
         EmailOTP.objects.create(
+            scene=scene,
             otp_id=otp_id,
             email=email,
             code_hash=code_hash,
@@ -417,8 +418,16 @@ class OTPService:
         return {"otp_id": otp_id, "expires_in": int((expires_at - now).total_seconds())}
 
     @staticmethod
-    @transaction.atomic
-    def verify_email_otp_and_issue_tokens(*, otp_id: str, email: str, code: str, request_id: str, ip_address: str, user_agent: str, bundle_id: str, device_id: str, device_secret: str = ""):
+    def verify_email_otp_and_issue_tokens(**kwargs):
+        # Commit the failed attempt counter before raising the public error.
+        with transaction.atomic():
+            result = OTPService._verify_email(**kwargs)
+        if isinstance(result, APIError):
+            raise result
+        return result
+
+    @staticmethod
+    def _verify_email(*, otp_id: str, email: str, code: str, request_id: str, ip_address: str, user_agent: str, bundle_id: str, device_id: str, device_secret: str = ""):
         flow_logger.info(
             "auth.otp.verify.service.begin",
             extra={"action": "auth.otp.verify.service", "request_id": request_id, "otp_id": otp_id, "bundle_id": bundle_id, "device_id": device_id},
@@ -436,7 +445,7 @@ class OTPService:
         )
         otp = (
             EmailOTP.objects.select_for_update()
-            .filter(otp_id=otp_id, email=email)
+            .filter(otp_id=otp_id, email=email, scene="login", bundle_id=bundle_id, device_id=device_id)
             .first()
         )
         if not otp:
@@ -466,7 +475,7 @@ class OTPService:
             raise APIError("OTP temporarily locked", code=42301, status_code=423)
 
         expected_hash = OTPService._hash_code(code)
-        if expected_hash != otp.code_hash:
+        if not secrets.compare_digest(expected_hash, otp.code_hash):
             otp.attempts += 1
             if otp.attempts >= OTPService.MAX_ATTEMPTS:
                 otp.locked_until = now + timedelta(minutes=OTPService.LOCKOUT_MINUTES)
@@ -486,7 +495,7 @@ class OTPService:
                 "auth.otp.verify.service.failed",
                 extra={"action": "auth.otp.verify.service", "request_id": request_id, "otp_id": otp_id, "reason": "invalid_otp"},
             )
-            raise APIError("Invalid OTP", code=40013, status_code=400)
+            return APIError("Invalid OTP", code=40013, status_code=400)
 
         otp.used_at = now
         otp.save(update_fields=["used_at"])
@@ -563,7 +572,7 @@ class OTPService:
                 "user.register.begin",
                 extra={"action": "user.register", "request_id": request_id, "channel": "email_otp"},
             )
-            new_user = User.objects.create(username=email, email=email)
+            new_user = User.objects.create(username="email_" + uuid.uuid4().hex, email=email)
             new_user.set_unusable_password()
             new_user.save(update_fields=["password"])
             flow_logger.info(

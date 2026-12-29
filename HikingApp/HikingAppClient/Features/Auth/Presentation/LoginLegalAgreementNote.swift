@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Checkbox + links for Terms of Service and Privacy Policy on the login screen.
 struct LoginLegalAgreementNote: View {
     let hasAgreed: Bool
     var shakeTrigger: Int
@@ -8,56 +7,26 @@ struct LoginLegalAgreementNote: View {
     let onOpenAgreementPrompt: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Button {
-                onOpenAgreementPrompt()
-            } label: {
-                Image(systemName: hasAgreed ? "checkmark.square.fill" : "square")
-                    .font(.body)
-                    .foregroundStyle(hasAgreed ? Color.accentColor : .secondary)
+        Button(action: onOpenAgreementPrompt) {
+            HStack(spacing: 8) {
+                Image(systemName: hasAgreed ? "checkmark.circle.fill" : "circle")
+                    .font(.body).foregroundStyle(hasAgreed ? Color.hikingPine : .secondary)
+                Text("\(lead) \(terms) \(join) \(privacy)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.text("auth.login.legal.toggle_accessibility"))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.text("auth.login.legal.checkbox_lead"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 2) {
-                    Text(L10n.text("auth.login.legal.terms"))
-                        .font(.caption2)
-                        .foregroundStyle(.blue)
-
-                    Text(L10n.text("auth.login.legal.conjunction"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-
-                    Text(L10n.text("auth.login.legal.privacy"))
-                        .font(.caption2)
-                        .foregroundStyle(.blue)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onOpenAgreementPrompt()
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(showsValidationHighlight ? Color.red.opacity(0.06) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(
-                    showsValidationHighlight ? Color.red.opacity(0.45) : Color.clear,
-                    lineWidth: 1
-                )
-        )
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(hasAgreed ? .isSelected : [])
+        .background(showsValidationHighlight ? Color.red.opacity(0.08) : .clear, in: .rect(cornerRadius: 10))
         .shakeOnTrigger(shakeTrigger)
-        .padding(.top, 4)
     }
+
+    private var lead: Text { Text(L10n.text("auth.login.legal.checkbox_lead")) }
+    private var terms: Text { Text(L10n.text("auth.login.legal.terms")).foregroundColor(.hikingPine) }
+    private var join: Text { Text(L10n.text("auth.login.legal.conjunction")) }
+    private var privacy: Text { Text(L10n.text("auth.login.legal.privacy")).foregroundColor(.hikingPine) }
 }

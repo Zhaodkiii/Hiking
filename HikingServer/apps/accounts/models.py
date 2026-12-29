@@ -282,6 +282,7 @@ class DeviceLoginCredential(models.Model):
 
 
 class EmailOTP(models.Model):
+    scene = models.CharField(max_length=32, default='login')
     otp_id = models.CharField(max_length=64, unique=True, db_index=True)
     email = models.EmailField(db_index=True)
     code_hash = models.CharField(max_length=64, db_index=True)

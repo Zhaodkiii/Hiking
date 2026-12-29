@@ -202,6 +202,38 @@ final class DefaultAuthRepository: AuthRepository {
         return session
     }
 
+    func requestEmailOTP(email: String) async throws -> PhoneOTPRequestContext {
+        let result = try await backend.otp.requestEmailOTP(email: email,
+            bundleID: Bundle.main.bundleIdentifier ?? "", deviceID: SupportKeychain.getOrCreatePersistentDeviceID())
+        return PhoneOTPRequestContext(otpID: result.otpID, expiresIn: result.expiresIn ?? 300)
+    }
+
+    func signInWithEmail(email: String, code: String, otpID: String) async throws -> UserSession {
+        let result = try await backend.otp.verifyEmailOTP(otpID: otpID, email: email, code: code,
+            bundleID: Bundle.main.bundleIdentifier ?? "", deviceID: SupportKeychain.getOrCreatePersistentDeviceID(),
+            deviceSecret: SupportKeychain.loadDeviceSecret() ?? "")
+        return try await saveIdentity(result, method: .email)
+    }
+
+    func signInWithGoogle(_ grant: GoogleAuthorization) async throws -> UserSession {
+        let result = try await backend.otp.verifyGoogle(GoogleLoginRequest(
+            authorizationCode: grant.authorizationCode, codeVerifier: grant.codeVerifier, nonce: grant.nonce,
+            bundleId: Bundle.main.bundleIdentifier ?? "", deviceId: SupportKeychain.getOrCreatePersistentDeviceID(),
+            deviceSecret: SupportKeychain.loadDeviceSecret() ?? ""))
+        return try await saveIdentity(result, method: .google)
+    }
+
+    private func saveIdentity(_ result: SupportOTPAPI.OTPVerifyResult, method: UserSession.SignInMethod) async throws -> UserSession {
+        let session = UserSession(accountID: result.userId, email: result.email ?? "",
+            displayName: result.displayName ?? result.email ?? "Google", signedInAt: Date(),
+            signInMethod: method, isPro: result.isPro ?? false, isNewUser: result.isNewUser ?? false,
+            isDeviceAccount: result.isDeviceAccount ?? false)
+        try await snapshotStore.save(session)
+        backend.deviceCache.cacheLastLoggedInAccountID(session.accountID)
+        await verifySnapshotAfterSave(expectedAccountID: session.accountID, signInMethod: method.rawValue)
+        return session
+    }
+
     func requestPhoneOTP(phoneNumber: String) async throws -> PhoneOTPRequestContext {
         let bundleId = Bundle.main.bundleIdentifier ?? "HikingApp"
         let deviceId = try SupportKeychain.getOrCreatePersistentDeviceID()

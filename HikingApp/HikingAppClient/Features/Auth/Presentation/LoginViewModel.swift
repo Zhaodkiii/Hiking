@@ -21,6 +21,7 @@ final class LoginViewModel: ObservableObject {
     private let signInWithDeviceUseCase: SignInWithDeviceUseCase
     private let requestPhoneOTPUseCase: RequestPhoneOTPUseCase
     private let signInWithPhoneOTPUseCase: SignInWithPhoneOTPUseCase
+    private let repository: any AuthRepository
     private let sessionStore: AppSessionStore
     private let notificationClient: any NotificationClient
     private let accountSwitchHandler: (any LoginAccountSwitchHandling)?
@@ -34,6 +35,7 @@ final class LoginViewModel: ObservableObject {
         signInWithDeviceUseCase: SignInWithDeviceUseCase,
         requestPhoneOTPUseCase: RequestPhoneOTPUseCase,
         signInWithPhoneOTPUseCase: SignInWithPhoneOTPUseCase,
+        repository: any AuthRepository,
         sessionStore: AppSessionStore,
         notificationClient: any NotificationClient,
         accountSwitchHandler: (any LoginAccountSwitchHandling)? = nil
@@ -42,6 +44,7 @@ final class LoginViewModel: ObservableObject {
         self.signInWithDeviceUseCase = signInWithDeviceUseCase
         self.requestPhoneOTPUseCase = requestPhoneOTPUseCase
         self.signInWithPhoneOTPUseCase = signInWithPhoneOTPUseCase
+        self.repository = repository
         self.sessionStore = sessionStore
         self.notificationClient = notificationClient
         self.accountSwitchHandler = accountSwitchHandler
@@ -177,33 +180,57 @@ final class LoginViewModel: ObservableObject {
         }
     }
 
+    func sendEmailOTP(_ email: String, resend: Bool = false) async -> PhoneOTPRequestContext? {
+        do {
+            return try await repository.requestEmailOTP(email: email)
+        } catch {
+            notifyFailure(message: AuthUserFacingErrorMapper.message(for: error, scenario: resend ? .phoneOTPResend : .phoneOTPRequest), error: error)
+            return nil
+        }
+    }
+
+    func signInWithGoogle(_ authenticate: () async throws -> GoogleAuthorization) async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let grant = try await authenticate()
+            await completeLogin(scenario: .google) { try await repository.signInWithGoogle(grant) }
+        } catch ASWebAuthenticationSessionError.canceledLogin {
+            return
+        } catch {
+            notifyFailure(message: L10n.text("auth.google.failed"), error: error)
+        }
+    }
+
+    func emailLogin(email: String, code: String, otpId: String) async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        await completeLogin(scenario: .phoneOTPLogin) {
+            try await repository.signInWithEmail(email: email, code: code, otpID: otpId)
+        }
+    }
+
     func phoneLogin(phoneNumber: String, verificationCode: String, otpId: String) async {
         guard isLoading == false else { return }
         isLoading = true
         defer { isLoading = false }
 
-        var accountSwitchStarted = false
+        await completeLogin(scenario: .phoneOTPLogin) {
+            try await signInWithPhoneOTPUseCase.execute(phoneNumber: phoneNumber, verificationCode: verificationCode, otpID: otpId)
+        }
+    }
+
+    private func completeLogin(scenario: AuthUserFacingErrorMapper.Scenario,
+                               perform: () async throws -> UserSession) async {
+        let previous = await prepareAccountSwitchIfNeeded()
         do {
-            let previousAccountID = await prepareAccountSwitchIfNeeded()
-            accountSwitchStarted = previousAccountID != nil
-            let session = try await signInWithPhoneOTPUseCase.execute(
-                phoneNumber: phoneNumber,
-                verificationCode: verificationCode,
-                otpID: otpId
-            )
-            accountSwitchStarted = false
-            logger.info(
-                "登录流程：手机号登录成功 accountID=\(session.accountID) isDeviceAccount=\(session.isDeviceAccount)",
-                module: .auth
-            )
-            await commitAuthenticatedSession(session, previousAccountID: previousAccountID)
+            let session = try await perform()
+            await commitAuthenticatedSession(session, previousAccountID: previous)
         } catch {
-            if accountSwitchStarted {
-                await finishAccountSwitch(commit: false)
-            }
-            let message = AuthUserFacingErrorMapper.message(for: error, scenario: .phoneOTPLogin)
-            logger.error("登录流程：手机号登录失败 error=\(message)", module: .auth)
-            notifyFailure(message: message, error: error)
+            if previous != nil { await finishAccountSwitch(commit: false) }
+            notifyFailure(message: AuthUserFacingErrorMapper.message(for: error, scenario: scenario), error: error)
         }
     }
 

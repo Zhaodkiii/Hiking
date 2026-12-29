@@ -408,3 +408,10 @@ HIKING_CHANGE_REGIONS = {}
 
 from .logging_config import *  # noqa: E402,F403
 from .messaging import *  # noqa: E402,F403
+
+# Public native OAuth client. No Google client secret is used by an installed app.
+GOOGLE_IOS_CLIENT_ID = os.getenv(
+    "GOOGLE_IOS_CLIENT_ID",
+    "646970880015-hgj2mm24o9eno03tnhmh578fci46r9lp.apps.googleusercontent.com",
+).strip()
+GOOGLE_IOS_BUNDLE_ID = "cn.zhaodk.DreamHua"

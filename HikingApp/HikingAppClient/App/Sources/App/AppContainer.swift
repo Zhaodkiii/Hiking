@@ -120,6 +120,7 @@ final class AppContainer {
                             signInWithDeviceUseCase: SignInWithDeviceUseCase(authRepository: auth.authRepository),
                             requestPhoneOTPUseCase: RequestPhoneOTPUseCase(authRepository: auth.authRepository),
                             signInWithPhoneOTPUseCase: SignInWithPhoneOTPUseCase(authRepository: auth.authRepository),
+                            repository: auth.authRepository,
                             sessionStore: sessionStore,
                             notificationClient: notification.notificationClient,
                             accountSwitchHandler: accountSessionRuntime
