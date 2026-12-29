@@ -1,0 +1,3 @@
+p='film.py'
+s=open(p).read().replace('s=win(t,12.7,16.3,.45)','s=win(t,14.85,16.3,.35)').replace('r=t-13.08-j*.36','r=t-12.72-j*.31').replace('ramp(t,15.64,16.18)','ramp(t,14.55+j*.055,14.92+j*.055)').replace('if s>.02:return im','if s>.02:return im').replace('label(im,443,483','label(im,443,442').replace('h=188+125','h=188+125').replace("tr('西湾  ·  已标记','Sai Wan  ·  Pinned')","tr('海湾  ·  已标记','Bay pinned')").replace('ww=int(682*s)','ww=int(630*s)').replace('ty=int(422+990','ty=int(435+990').replace("  for j,(yy,xx)","  for j,(yy,xx)").replace('posx,722+j*116','posx,527+j*103').replace("if 2.78<t<20.69:", "if 2.78<t<20.69:").replace('h*=1-ramp(t,20.32,20.73)','h*=1-ramp(t,20.32,20.73)').replace('if lift>0:human','if lift>0:human')
+open(p,'w').write(s)

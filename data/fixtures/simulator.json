@@ -1,0 +1,6 @@
+{
+  "version":"1.6.3",
+  "locales":{"zh-Hans":"zh_CN","en":"en_US"},
+  "scenes":{"outfit":["-plaza-test","-wardrobe"],"team":["-plaza-test","-team"],"place":["-plaza-test","-preview"]},
+  "clock":"09:41"
+}

@@ -553,6 +553,7 @@ struct SupportMainCoordinatorView: View {
             }
         }
         .onOpenURL { url in
+            if GoogleLogin.handle(url) { return }
             if url.isFileURL, ["gpx", "kml", "kmz"].contains(url.pathExtension.lowercased()) {
                 recordingSession.dismissLaunchRecovery()
                 if importInbox.active {

@@ -189,14 +189,14 @@ final class LoginViewModel: ObservableObject {
         }
     }
 
-    func signInWithGoogle(_ authenticate: () async throws -> GoogleAuthorization) async {
+    func signInWithGoogle() async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            let grant = try await authenticate()
+            let grant = try await GoogleLogin.authorize()
             await completeLogin(scenario: .google) { try await repository.signInWithGoogle(grant) }
-        } catch ASWebAuthenticationSessionError.canceledLogin {
+        } catch is CancellationError {
             return
         } catch {
             notifyFailure(message: L10n.text("auth.google.failed"), error: error)

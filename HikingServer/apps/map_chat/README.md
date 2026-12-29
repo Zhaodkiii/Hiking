@@ -1,6 +1,6 @@
 # 徒步即时通信服务端
 
-本目录包含 IM 业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片直传授权以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [需求契约](../../../需求/即时通讯/技术设计/契约/) 和 iOS。
+本目录包含 IM 业务表及其迁移、HTTP 和 WebSocket 网关、消息与关系逻辑、现场位置共享、图片直传授权以及举报治理。用户接口固定在 `/api/v1/hiking/map-chat/`，管理接口固定在 `/api/admin/v1/map-chat/`。HTTP 请求由 [openapi.json](openapi.json) 注册和校验。若修改协议，请同步 [契约检查](schema_checks.py) 和 iOS。
 
 ## 先决条件
 
@@ -69,7 +69,7 @@ celery -A hiking_server.celery worker --loglevel=INFO
 celery -A hiking_server.celery beat --loglevel=INFO
 ```
 
-部署包的 [Compose](../deployment/server/docker-compose.yml) 增加可选 im profile。先按现有流程将新版本打包进 build/current 并构建 web 镜像，运行迁移，更新 web、celery_worker、celery_beat。再从包含 .deploy.env 的部署根目录执行以下命令。旧版启停脚本按服务名操作，不会自动更新可选的 im_asgi。
+部署包的 [Compose](../../deployment/server/docker-compose.yml) 增加可选 im profile。先按现有流程将新版本打包进 build/current 并构建 web 镜像，运行迁移，更新 web、celery_worker、celery_beat。再从包含 .deploy.env 的部署根目录执行以下命令。旧版启停脚本按服务名操作，不会自动更新可选的 im_asgi。
 
 ```sh
 docker compose --env-file .deploy.env --profile im config --services
@@ -77,7 +77,7 @@ docker compose --env-file .deploy.env --profile im up -d --no-deps im_asgi
 docker compose --env-file .deploy.env --profile im ps im_asgi
 ```
 
-Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS server 中选择一个片段，用 nginx -t 验证后再按运维流程生效。改端口时同步替换 proxy_pass。根路径选 [map-chat.locations.inc](../deployment/server/nginx-host/map-chat.locations.inc)。开发环境的 /hiking 前缀选 [map-chat-dev.locations.inc](../deployment/server/nginx-host/map-chat-dev.locations.inc)，该文件已被 hiking-dev.locations.inc 引入，须一起安装，避免重复 include。开发流量经 28286 转发到本机 Daphne 18286。前者复用已有 /api/ 转发，后者还为管理接口单独放行 28286 端口。不要把 WS 转给 Gunicorn。
+Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS server 中选择一个片段，用 nginx -t 验证后再按运维流程生效。改端口时同步替换 proxy_pass。根路径选 [map-chat.locations.inc](../../deployment/server/nginx-host/map-chat.locations.inc)。开发环境的 /hiking 前缀选 [map-chat-dev.locations.inc](../../deployment/server/nginx-host/map-chat-dev.locations.inc)，该文件已被 hiking-dev.locations.inc 引入，须一起安装，避免重复 include。开发流量经 28286 转发到本机 Daphne 18286。前者复用已有 /api/ 转发，后者还为管理接口单独放行 28286 端口。不要把 WS 转给 Gunicorn。
 
 确认 HTTP 签票成功后在 30 秒内连接 `/ws/v1/hiking/map-chat/`，5 秒内以第一帧传 auth。票据仅一次有效，不加入 URL、日志或代理请求头。按 25 秒发送业务 ping。即使平台已收到 WS 推送也要通过 HTTP 追补水位，过期重建快照。账户信息、消息、工单及短链不应出现在网关请求体或错误追踪系统中。
 
@@ -114,7 +114,7 @@ Uvicorn 仅监听本机 IM_ASGI_PORT，默认 12027。宿主 Nginx 在 HTTPS ser
 - 同一账号同时最多 9 个未完成上传、18 个未绑定对象。每次 1–9 张，按文件 ID 保序，按客户端消息 ID 去重。私信陌生人配额在正式发布事务中检查并计入，失败回滚。
 - 提交过期附件返回 410 MEDIA_EXPIRED，已绑定返回 409 MEDIA_BOUND。取消和发布共用行锁。接收端折叠媒体需点击并获得读授权。
 - 定时正文由 Django 应用密钥派生的独立用途密钥封装。轮换时务必保留旧密钥在 SECRET_KEY_FALLBACKS 直至任务不再依赖。集合点坐标由 IM_PIN_KEY 单独保护。禁止把配置、正文、相簿标识、坐标或私有签名写入联调日志。
-- 详见 [服务端交付核验](../../../需求/即时通讯/18L-聊天交互与队伍协作/服务端交付核验.md)。
+- 详见 [队伍协作回归测试](test_18l.py)。
 
 ## 隔离验收记录
 

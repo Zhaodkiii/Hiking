@@ -9,9 +9,25 @@ iOS Bundle ID 为 cn.zhaodk.DreamHua。更换凭据时，同时调整 Info.plist
 ## 登录与会话
 
 * iOS 根据系统地区选择入口。CN 显示手机号，其余显示邮箱。Google 另按 GoogleLogin.swift 中的 googleMarkets 开放，未知地区和配置缺失时隐藏。地区取自设备设置，无法反映实时网络可达性。Apple 和游客入口保留。
-* Google 使用系统浏览器请求 openid，校验回调地址和 state，向 POST /api/v1/auth/google/login/ 提交授权码、PKCE verifier、nonce 及设备上下文。服务端兑换并校验 ID Token，使用身份范围、Google 和 sub 识别账号，避免按同名邮箱合并。重复登录应回到同一账号。授权取消后不切换会话。
+* iOS 使用 GoogleSignIn 9.2.0 完成授权、回调及令牌获取。登录开始前不调用业务 API。客户端生成 32 字节随机值并按 Base64 编码为 code_verifier，用 Base64(SHA256(bundle_id:device_id:code_verifier)) 作为 nonce。授权取消后不切换会话。
+* 授权完成后只向 POST /api/v1/auth/google/login/ 提交一次 id_token、code_verifier、bundle_id、device_id 和可选 device_secret。服务端离线核验 Google 签名、签发方、应用受众、有效期、签发时间及 nonce。只接受最近 5 分钟内签发的令牌，使用共享 Redis 原子去重，Redis 失联时拒绝登录。只按已验证的 Google sub 和身份范围登记用户，不通过邮箱自动合并。客户端不上传 Google 公钥、密码或访问令牌。
 * 邮箱通过 POST /api/v1/otp/email/request/ 申请验证码，scene 为 login。保存 otp_id，用相同的 email、bundle_id、device_id 和验证码访问 POST /api/v1/otp/email/verify/。默认 5 分钟有效，同一邮箱冷却 30 秒，连续错误 5 次锁定。拒绝跨设备、非登录场景和已用验证码。
 * 两种方式均沿用现有游客升级、登录审计、访问限制、令牌保存及账号快照流程。客户端的登录入口限制不等同于按来源 IP 拒绝 API 请求。
+
+## 手动更新 Google 公钥
+
+在能访问 Google 的可信开发机上进入 HikingServer。公钥只用于身份验签，来自 [Google 官方 JWKS](https://www.googleapis.com/oauth2/v3/certs)。客户端提交的密钥不可信。没有配置定时任务。
+
+| 目的 | 命令 |
+| --- | --- |
+| 获取并替换本地开发公钥 | `.venv/bin/python scripts/sync_google_keys.py` |
+| 获取并一次性同步至北京 | `REMOTE_HOST=root@39.106.39.110 scripts/deploy/sync_google_keys.sh` |
+
+同步只使用已验证主机密钥的 SSH，目标目录为 /opt/hiking/shared/credentials/google，Docker 以只读方式挂载。首次部署需更新 Compose 并重建服务容器。以后更新文件无需重启。下载失败不会覆盖已有文件。确认 API 所在环境的 Redis 可用，并保持服务器时间准确。
+
+同步命令输出 UTC 刷新期限，由官网 Cache-Control、Date 和 Age 决定。请在此前更新。如果 Google 提前启用新 kid，也需重新获取。缺少密钥、文件过期、异常或未知 kid 时服务端返回 50371，提示改用邮箱。已有业务会话不依赖此文件。仅手动更新无法保证 Google 登录持续可用。
+
+旧客户端提交授权码与新协议不兼容。上线时同步安排客户端更新，保留 Apple、邮箱和手机入口。[Google 官方验签说明](https://developers.google.com/identity/sign-in/ios/backend-auth)
 
 ## 部署与验收
 

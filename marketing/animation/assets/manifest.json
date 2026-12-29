@@ -1,0 +1,94 @@
+{
+  "marketing/animation/assets/zh/route.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/raw/route.png",
+    "sha256": "61aad39fc7c16575a88d649c0be603767e3234397aef7a733aef8f4b416a9ceb"
+  },
+  "marketing/animation/assets/zh/comments.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/raw/comments.png",
+    "sha256": "b5df08a97f5ffce7985e1ca9d70516b3ac7e90cf510df08c6319ad8784559cd1"
+  },
+  "marketing/animation/assets/zh/members.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/raw/members.png",
+    "sha256": "ef961bd22173c69c2ee0d26c1344c6164ff874adb7c268b0805273823c5e6c63"
+  },
+  "marketing/animation/assets/zh/profile.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/raw/profile.png",
+    "sha256": "77eaf7dbfc7dfe75704c95817ba409d53c213d83db37106daa246c791cfea0e3"
+  },
+  "marketing/animation/assets/zh/share.mov": {
+    "origin": "marketing/archive/AppStore-V4/zh/raw/share.mov",
+    "sha256": "9730a35313244d5951dc1ad10a2dbb9a29a01539f41b77ac824a07b8e7ad00e9"
+  },
+  "marketing/animation/assets/zh/detail.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/raw/detail.png",
+    "sha256": "41f0387095efa80dfeebf74666e8e93ba58fdf9c8645bd8f399e75650fd222d9"
+  },
+  "marketing/animation/assets/zh/live.mov": {
+    "origin": "marketing/archive/AppStore-V3/zh/raw/live.mov",
+    "sha256": "5bc68c39be1eef5c467e9091d9a7848208bb1998542826005a3afe56c9e34715"
+  },
+  "marketing/animation/assets/en/route.png": {
+    "origin": "marketing/archive/AppStore-V4/en/raw/route.png",
+    "sha256": "375288924dc5b6e83f221c4865edb28ccf0742ef32d903b351be984488675f13"
+  },
+  "marketing/animation/assets/en/comments.png": {
+    "origin": "marketing/archive/AppStore-V4/en/raw/comments.png",
+    "sha256": "1490da86b131f5bed620037bf3fe1c956c96897da75022b39db6ae4f841dd8b6"
+  },
+  "marketing/animation/assets/en/members.png": {
+    "origin": "marketing/archive/AppStore-V4/en/raw/members.png",
+    "sha256": "91f57e1711954e66d604216f0ef3cd2404d7d665d4c3a9791e424dd5c220d06a"
+  },
+  "marketing/animation/assets/en/profile.png": {
+    "origin": "marketing/archive/AppStore-V4/en/raw/profile.png",
+    "sha256": "0e0ce57ac7d0b8ee488f0b1b5480e17d2d2cdb6f9e2c718f61d3059524f8281c"
+  },
+  "marketing/animation/assets/en/share.mov": {
+    "origin": "marketing/archive/AppStore-V4/en/raw/share.mov",
+    "sha256": "cbf287886c4e5f7d09fc16536929dc3575c781f60e1e1a4700c483f3dafb0a5b"
+  },
+  "marketing/animation/assets/en/detail.png": {
+    "origin": "marketing/archive/AppStore-V4/en/raw/detail.png",
+    "sha256": "6202dfbcd940057a4b5dc618b946323702dce4f49e52f65dbc83c99cf0ae74e6"
+  },
+  "marketing/animation/assets/en/live.mov": {
+    "origin": "marketing/archive/AppStore-V3/en/raw/live.mov",
+    "sha256": "de98840ad78df4fed886ba7e9761377e237d9c3f77fd4581b0c7c7912b97416a"
+  },
+  "marketing/animation/assets/brand.png": {
+    "origin": "marketing/archive/AppStore-V4/brand.png",
+    "sha256": "d23f4ac233a8c282547c80e33f8b9a828b5db9de93c990075725caa3c87f038f"
+  },
+  "marketing/animation/assets/path.json": {
+    "origin": "marketing/archive/AppStore-V4/path.json",
+    "sha256": "061a7f672b5de617a0ae78b6e915b3deeee5d2fd1cc047fa32f19021f333a2f9"
+  },
+  "marketing/animation/assets/album.png": {
+    "origin": "captures/ios/legacy/线路详情-模拟器演示/05-全部照片.png",
+    "sha256": "180ff8d6492e5a3399110886f4a01a844beb365891a9e0c6418fce056b8ccb2f"
+  },
+  "marketing/animation/assets/TrailCrew.glb": {
+    "origin": "参考资料/山野探险队/TrailCrew.glb",
+    "sha256": "0427b620404cefea686dc8d2571f883262d08d25934c7eb79a46f2f19bcef65d"
+  },
+  "marketing/animation/assets/audio/step.wav": {
+    "origin": "marketing/archive/AppStore-V6/audio/step.wav",
+    "sha256": "09c207ef10b061ba1a3d4dce8c08737eab910dee2cd04f1a4cac79901c65e16c"
+  },
+  "marketing/animation/assets/audio/air.wav": {
+    "origin": "marketing/archive/AppStore-V6/audio/air.wav",
+    "sha256": "3d185da7cd69b0f81eb214920bd22152395f521247717741d64a343f00423fb0"
+  },
+  "marketing/animation/assets/audio/snap.wav": {
+    "origin": "marketing/archive/AppStore-V6/audio/snap.wav",
+    "sha256": "fac4e502c10733180ef65b223f723c31cfb455eb29c74809976a236621689251"
+  },
+  "marketing/animation/assets/audio/score.wav": {
+    "origin": "marketing/archive/AppStore-V6/audio/score.wav",
+    "sha256": "44a39fad9a623b27860c491cbfec779a56ad039044a9543fa660c710f0dbff16"
+  },
+  "marketing/animation/assets/audio/ping.wav": {
+    "origin": "marketing/archive/AppStore-V6/audio/ping.wav",
+    "sha256": "d97255590973877bff93eb185a552ec087b25757e0caf96c2762ade1ae65ff10"
+  }
+}

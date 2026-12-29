@@ -1,6 +1,6 @@
-import AuthenticationServices
+@preconcurrency import GoogleSignIn
+import UIKit
 import CryptoKit
-import SwiftUI
 
 struct LoginMarket {
     let country: String
@@ -29,39 +29,35 @@ enum GoogleLogin {
         id.split(separator: ".").reversed().joined(separator: ".")
     }
 
-    private static func encoded(_ bytes: Data) -> String {
-        bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    @MainActor static func handle(_ url: URL) -> Bool {
+        guard let id = clientID, url.scheme == scheme(id) else { return false }
+        return GIDSignIn.sharedInstance.handle(url)
     }
 
-    private static func random() -> String {
-        SymmetricKey(size: .bits256).withUnsafeBytes { encoded(Data($0)) }
-    }
-
-    @MainActor static func authorize(using browser: WebAuthenticationSession) async throws -> GoogleAuthorization {
-        guard let id = clientID else { throw URLError(.badURL) }
-        let callback = scheme(id)
-        let verifier = random(), state = random(), nonce = random()
-        var url = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
-        url.queryItems = [
-            URLQueryItem(name: "client_id", value: id),
-            URLQueryItem(name: "redirect_uri", value: callback + ":/oauth2redirect"),
-            URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: "openid"),
-            URLQueryItem(name: "state", value: state),
-            URLQueryItem(name: "nonce", value: nonce),
-            URLQueryItem(name: "code_challenge", value: encoded(Data(SHA256.hash(data: Data(verifier.utf8))))),
-            URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "prompt", value: "select_account")
-        ]
-        guard let start = url.url else { throw URLError(.badURL) }
-        let result = try await browser.authenticate(using: start, callbackURLScheme: callback)
-        guard result.scheme == callback, result.host == nil, result.path == "/oauth2redirect",
-              let items = URLComponents(url: result, resolvingAgainstBaseURL: false)?.queryItems,
-              items.filter({ $0.name == "state" }).map(\.value) == [state],
-              !items.contains(where: { $0.name == "error" }),
-              let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty
-        else { throw URLError(.badServerResponse) }
-        return GoogleAuthorization(authorizationCode: code, codeVerifier: verifier, nonce: nonce)
+    @MainActor static func authorize() async throws -> GoogleAuthorization {
+        guard let id = clientID,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil }),
+              var presenter = scene.keyWindow?.rootViewController else { throw URLError(.badURL) }
+        while let next = presenter.presentedViewController { presenter = next }
+        let device = try SupportKeychain.getOrCreatePersistentDeviceID()
+        let verifier = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+        let binding = [Bundle.main.bundleIdentifier ?? "", device, verifier].joined(separator: ":")
+        let nonce = Data(SHA256.hash(data: Data(binding.utf8))).base64EncodedString()
+        let sdk = GIDSignIn.sharedInstance
+        sdk.configuration = GIDConfiguration(clientID: id)
+        do {
+            let result = try await sdk.signIn(withPresenting: presenter, hint: nil,
+                                              additionalScopes: nil, nonce: nonce)
+            // Keep only the application's own session after the exchange.
+            defer { sdk.signOut() }
+            guard let token = result.user.idToken?.tokenString, !token.isEmpty else {
+                throw URLError(.badServerResponse)
+            }
+            return GoogleAuthorization(idToken: token, codeVerifier: verifier)
+        } catch let error as NSError where error.domain == GIDSignInError.errorDomain &&
+            error.code == GIDSignInError.canceled.rawValue {
+            throw CancellationError()
+        }
     }
 }

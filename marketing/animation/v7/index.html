@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hans"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>在路上 · V7 动作研究</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#f4f4ed;color:#12382c;font:16px/1.6 system-ui;max-width:1150px;padding:4vh 4vw}header,main,nav{display:flex;gap:20px;align-items:center;justify-content:space-between}header{font-weight:650;letter-spacing:.12em;border-bottom:1px solid #becdc0;padding-bottom:14px}small{color:#50705d}main{margin:4vh 0;gap:5vw}section{max-width:370px}h1{font-size:clamp(28px,3vw,44px);letter-spacing:-.04em;line-height:1.2}video{display:block;width:100%;height:min(70vh,72vw);border-radius:18px;background:#102a22;object-fit:contain}figure{margin:0;width:min(70vh,100%);flex:1}figcaption{text-align:center;font-size:14px;margin-top:10px}nav{display:grid;gap:8px;grid-template-columns:1fr 1fr;margin:30px 0}button{color:inherit;background:transparent;font:inherit;border:1px solid #bbccbe;border-radius:22px;padding:8px;cursor:pointer}button[aria-pressed=true]{color:white;background:#075e4a}button:hover{border-color:#075e4a}input{accent-color:#075e4a}@media(max-width:750px){main{flex-direction:column;align-items:stretch}section{max-width:none}nav{margin:10px 0}video{height:52vh}figure{align-self:center}h1{margin:8px 0}p{margin:6px 0}}
+</style>
+<header>在路上 <small>V7　/　动作研究</small></header>
+<main><section><small>05 秒　·　30 FPS</small><h1>脚踩在路线上</h1>
+<p>观察转弯时支撑脚的位置。右侧随脚步调整镜头，拉远后可以看到已经走过的路。</p>
+<nav><button data-id="comparison" aria-pressed="true">B 与 B2 对照</button><button data-id="A">A　走近</button><button data-id="B2">B2　跟拍</button><button data-id="C">C　拍照</button></nav>
+<label><input type="checkbox"> 半速检查动作</label></section>
+<figure><video playsinline controls autoplay muted loop src="output/comparison.mp4"></video><figcaption>左　匀速跟拍　　　右　按步落脚</figcaption></figure></main>
+<script>
+const $=s=>document.querySelector(s),v=$('video'),copy={comparison:[$('h1').textContent,$('p').textContent,$('figcaption').textContent],A:['四人一起走近','观察四个人的节奏、身体重心和装备轮廓。','客户端角色网格 · 山景'],B2:['走过海湾','在每一步的支撑期固定落点。打开声音，听脚步与落地的关系。','麦理浩径第 2 段 · 历史地图截图'],C:['留住落日','留意抬手、取景、按快门的间隔，再看照片落回路线的位置。','场景示意 · 非现场照片']}
+function speed(){v.playbackRate=$('input').checked?.5:1}
+$('input').onchange=speed
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{const id=b.dataset.id
+$('button[aria-pressed=true]').setAttribute('aria-pressed',false);b.setAttribute('aria-pressed',true)
+;[$('h1').textContent,$('p').textContent,$('figcaption').textContent]=copy[id]
+v.src='output/'+id+'.mp4';speed();v.play()})
+</script></html>

@@ -22,15 +22,13 @@ nonisolated enum SessionValidation: Sendable, Equatable {
 }
 
 nonisolated struct GoogleAuthorization: Sendable {
-    let authorizationCode: String
+    let idToken: String
     let codeVerifier: String
-    let nonce: String
 }
 
 nonisolated struct GoogleLoginRequest: Encodable, Sendable {
-    let authorizationCode: String
+    let idToken: String
     let codeVerifier: String
-    let nonce: String
     let bundleId: String
     let deviceId: String
     let deviceSecret: String

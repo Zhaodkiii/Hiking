@@ -1,0 +1,200 @@
+{
+  "swift": [
+    {
+      "identity": "app-check",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/app-check.git",
+      "state": {
+        "revision": "97f7d74dd0e8f3d0fe5fc75cc8957aa73bdc948a",
+        "version": "11.3.2"
+      }
+    },
+    {
+      "identity": "appauth-ios",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/openid/AppAuth-iOS.git",
+      "state": {
+        "revision": "a7caeda164dc5108bf4649472b28a5af65dc6f33",
+        "version": "2.1.0"
+      }
+    },
+    {
+      "identity": "googlesignin-ios",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/GoogleSignIn-iOS.git",
+      "state": {
+        "revision": "08d8dcecafb575f98879ffdbb8302c1b9ad65d19",
+        "version": "9.2.0"
+      }
+    },
+    {
+      "identity": "googleutilities",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/GoogleUtilities.git",
+      "state": {
+        "revision": "99383563de9881dab42b7e49b684f3a17eff7a8c",
+        "version": "8.1.6"
+      }
+    },
+    {
+      "identity": "gtm-session-fetcher",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/gtm-session-fetcher.git",
+      "state": {
+        "revision": "a2ab612cb980066ee56d90d60d8462992c07f24b",
+        "version": "3.5.0"
+      }
+    },
+    {
+      "identity": "gtmappauth",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/GTMAppAuth.git",
+      "state": {
+        "revision": "56e0ccf09a6dd29dc7e68bdf729598240ca8aa16",
+        "version": "5.0.0"
+      }
+    },
+    {
+      "identity": "interop-ios-for-google-sdks",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/interop-ios-for-google-sdks.git",
+      "state": {
+        "revision": "040d087ac2267d2ddd4cca36c757d1c6a05fdbfe",
+        "version": "101.0.0"
+      }
+    },
+    {
+      "identity": "promises",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/google/promises.git",
+      "state": {
+        "revision": "f4a19a3c313dc2616c70bb49d29a799fb16be837",
+        "version": "2.4.1"
+      }
+    }
+  ],
+  "javascript": {
+    "dependencies": {
+      "@ant-design/icons-vue": "^7.0.1",
+      "ant-design-vue": "^4.2.6",
+      "axios": "^1.14.0",
+      "dayjs": "^1.11.20",
+      "dompurify": "^3.4.10",
+      "leaflet": "^1.9.4",
+      "markdown-it": "^14.2.0",
+      "pinia": "^3.0.4",
+      "vue": "^3.5.30",
+      "vue-router": "^4.5.1"
+    },
+    "devDependencies": {
+      "@types/dompurify": "^3.2.0",
+      "@types/leaflet": "^1.9.23",
+      "@types/markdown-it": "^14.1.2",
+      "@types/node": "^24.12.0",
+      "@vitejs/plugin-vue": "^6.0.5",
+      "@vue/tsconfig": "^0.9.0",
+      "typescript": "~5.9.3",
+      "vite": "^8.0.1",
+      "vue-tsc": "^3.2.5"
+    },
+    "packageManager": {}
+  },
+  "requirements": {
+    "HikingServer/requirements/base.txt": [
+      "Django>=5.1,<6.1",
+      "djangorestframework>=3.15,<4.0",
+      "django-filter>=24.0,<26.0",
+      "djangorestframework-simplejwt>=5.3,<6.0",
+      "django-cors-headers>=4.4,<5.0",
+      "celery>=5.4,<6.0",
+      "redis>=6.4,<7.0",
+      "django-celery-beat>=2.6,<3.0",
+      "django-celery-results>=2.5,<3.0",
+      "python-dotenv>=1.0,<2.0",
+      "PyMySQL>=1.1,<2.0",
+      "certifi>=2024.8.30,<2027.0",
+      "aliyun-python-sdk-core>=2.14,<3.0",
+      "aliyun-python-sdk-sts>=3.1,<4.0",
+      "oss2>=2.19,<3.0",
+      "alibabacloud-dysmsapi20170525>=4.2.0",
+      "alibabacloud-credentials>=0.3.0",
+      "alibabacloud-tea-openapi>=0.3.0",
+      "alibabacloud-tea-util>=0.3.0",
+      "PyJWT>=2.8,<3.0",
+      "cryptography>=42.0,<47.0",
+      "httpx[http2]>=0.27,<1.0",
+      "gunicorn>=23.0,<24.0",
+      "Pillow>=12,<13",
+      "pillow-heif>=1,<2",
+      "",
+      "Shapely>=2.1,<3.0",
+      "daphne>=4.2.1,<5",
+      "channels>=4.2,<5",
+      "channels-redis>=4.2,<5",
+      "uvicorn[standard]>=0.34,<1",
+      "jsonschema[format-nongpl]>=4.23,<5",
+      "regex>=2024.11"
+    ],
+    "HikingServer/requirements/development.txt": [
+      "-r base.txt"
+    ],
+    "HikingServer/requirements/production.txt": [
+      "-r base.txt"
+    ],
+    "HikingServer/requirements-mysqlclient.txt": [
+      "-r requirements.txt",
+      "",
+      "# Optional: high-performance C driver for MySQL.",
+      "# On Apple Silicon you need system packages first:",
+      "#   brew install mysql-client pkg-config",
+      "#",
+      "# If build still fails, prefer PyMySQL-only setup (already included in requirements.txt).",
+      "mysqlclient>=2.2,<3.0"
+    ],
+    "HikingServer/requirements-osm.txt": [
+      "osmium>=4.0,<5"
+    ],
+    "HikingServer/requirements.txt": [
+      "-r requirements/development.txt"
+    ],
+    "marketing/animation/requirements.txt": [
+      "glcontext==3.0.0",
+      "moderngl==5.13.0",
+      "numpy==2.6.0",
+      "opencv-python-headless==5.1.0.95",
+      "pillow==12.3.0"
+    ]
+  },
+  "locks": {
+    "HikingApp/Vendor/GoogleSignIn-versions.json": "6f587d4a3039fdf9dbe18d0b2ff3870540b7e428dc9ad71b924f1092e75b2f36",
+    "HikingServer/backoffice-web/pnpm-lock.yaml": "22f6bc48720140e0454886c1bee54d77ff43a45042c9ef8db31fb678c86a7307"
+  },
+  "system": [
+    "macOS",
+    "Xcode + iOS Simulator",
+    "Python 3.12",
+    "FFmpeg + ffprobe",
+    "OpenGL 3.3",
+    "Node + pnpm",
+    "Redis",
+    "MySQL"
+  ],
+  "resources": [
+    "data/fixtures/location",
+    "参考资料/飞屋环游记/角色建模/UpCast.meshdata",
+    "HikingApp/HikingAppClient/Features/Plaza/TrailPlaza.meshdata",
+    "HikingApp/HikingAppClient/Features/Plaza/Vista0.png",
+    "HikingApp/HikingAppClient/Features/Plaza/Vista2.png",
+    "marketing/animation/assets/manifest.json",
+    "marketing/app-store/releases/1.6.3/manifest.json"
+  ],
+  "independent_repositories": {
+    "参考资料/聊天参考项目/ChatLayout": "dd4cb5c8f91623331ba023d0ab64d844f8436204",
+    "参考资料/聊天参考项目/Chat": "a1191692b180dc6d374c21061358ca6a1852650a",
+    "参考资料/聊天参考项目/MessageKit": "7f9741e2d44158a3e3b853bf4127a8801e635656",
+    "参考资料/聊天参考项目/stream-chat-swiftui": "9763c019c4ed5b1cbe287862b910acbeaafde255",
+    "参考资料/聊天参考项目/Signal-iOS": "6303e7f2a1b82e98584639bcdddbf238344f0b73",
+    "参考资料/聊天参考项目/element-x-ios": "2ddef9ad2682154e42ea4d63fa4178905fadc82f",
+    "参考资料/聊天参考项目/Telegram-iOS": "4334a025cfdfcbf10ed5d98d5f07914797e7c19f"
+  }
+}

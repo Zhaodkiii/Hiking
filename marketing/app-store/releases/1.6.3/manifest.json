@@ -1,0 +1,74 @@
+{
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/01.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/01.png",
+    "sha256": "a8787030b366a451ee0e90b4c051c2484ea17174b1fd244f29abc6802484f640"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/02.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/02.png",
+    "sha256": "0d4c77039fed23507121322eae03f5853b3a88e82929207ab7e85c1cd378f53e"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/03.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/03.png",
+    "sha256": "39d0e184487fcddc4ade834beeb5edc5118a96beaa6d1add8aea483d0f2ae22d"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/04.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/04.png",
+    "sha256": "821a982739c40df96126f3155059b99620f46cae7f83b5b26155590090a1ea77"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/05.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/05.png",
+    "sha256": "00092b470c23bf094e670472777426ab58d44a414c141d8edc79099422cd6846"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/06.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/06.png",
+    "sha256": "8aeb94d848d4b3dfa035fff493f2960dc2f79838c5193e6d1b46d800a7c0be89"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/07.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/07.png",
+    "sha256": "16ed496d7b80d2ea85cc2f06a4a50945f9bc2126b4e57ad7a0a3dd63e7cd7d70"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/08.png": {
+    "origin": "marketing/archive/AppStore-V4/zh/final/08.png",
+    "sha256": "35ddac9c7df31d551bfb64d6cc9f516383b3eb558c0fe286dd7c08f1484858e2"
+  },
+  "marketing/app-store/releases/1.6.3/media/zh-Hans/00-OnTrail-V5.mp4": {
+    "origin": "marketing/archive/AppStore-V5/OnTrail-V5-zh.mp4",
+    "sha256": "5512d3008fbc52125dec56bf66a61d4d84b66c0f40acbf8265561e891d556c89"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/01.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/01.png",
+    "sha256": "5c2387e8bfa2d8adfe9b9a8e3c72ec49b49e1efca2f6a82966e4d314ccbb2363"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/02.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/02.png",
+    "sha256": "924ab9be50cd33420ed4b13c2dc2e8e3ae6992da3bfd8f6d289b72a67cab7ebf"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/03.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/03.png",
+    "sha256": "a6c6f2dec44a69cadfb06f30b094384def7b71aac840162526c781bd2c5eb8c5"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/04.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/04.png",
+    "sha256": "67ce94954f99bbb6fe92baa25716be7fc1b2345a9dde5930ff083d806229909f"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/05.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/05.png",
+    "sha256": "466d73f5fb62630f2122375646ff396459156b8da9fc5308a00b83aa5db65e52"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/06.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/06.png",
+    "sha256": "bd7b7109cc0b628239c065fd85c355a19b0776f58e36b17002a8ecfe7bb0709b"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/07.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/07.png",
+    "sha256": "7dfe9ff1cb5f1683d1a288e9e45248d372cba66c52de600d1b3824178e16307f"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/08.png": {
+    "origin": "marketing/archive/AppStore-V4/en/final/08.png",
+    "sha256": "05ebcc2200b86416c4e00071304268ca1dbf097107457afc76c077c2cd7d0f9d"
+  },
+  "marketing/app-store/releases/1.6.3/media/en-US/00-OnTrail-V5.mp4": {
+    "origin": "marketing/archive/AppStore-V5/OnTrail-V5-en.mp4",
+    "sha256": "b23bd2af080c5f009908bd7113c6e3259a81612b94cb5ea3d38ae54e324df612"
+  }
+}

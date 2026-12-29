@@ -11,8 +11,21 @@ node_modules/
 __pycache__/
 *.tsbuildinfo
 
-# 宣传视频制作素材（保留本地）
-/AppStore-V5/
+/.local/
+.ruff_cache/
+.pytest_cache/
+.vite/
+*.pyc
 /参考资料/徒步人物动作/表情与重心/
+/marketing/archive/AppStore-V5/**
+!/marketing/archive/AppStore-V5/*.py
+!/marketing/archive/AppStore-V5/*.sh
+/marketing/archive/AppStore-V6/**
+!/marketing/archive/AppStore-V6/*.py
+!/marketing/archive/AppStore-V6/*.sh
+/marketing/animation/assets/generated/
+/marketing/animation/v7/output/
+/captures/ios/generated/
 
-/AppStore-V6/
+# 推广视频成片保留本地
+/marketing/app-store/releases/*/media/*/00-OnTrail-V5.mp4

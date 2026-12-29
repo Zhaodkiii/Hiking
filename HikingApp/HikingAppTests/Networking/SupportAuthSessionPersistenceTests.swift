@@ -569,7 +569,7 @@ nonisolated final class SupportAuthSessionPersistenceTests: XCTestCase {
                 XCTAssertEqual(challenge.otpID, "challenge")
                 _ = try await repository.signInWithEmail(email: "walker@example.org", code: "123456", otpID: challenge.otpID)
             } else {
-                _ = try await repository.signInWithGoogle(.init(authorizationCode: "code", codeVerifier: String(repeating: "x", count: 43), nonce: String(repeating: "n", count: 43)))
+                _ = try await repository.signInWithGoogle(.init(idToken: "test-id-token", codeVerifier: "test-verifier"))
             }
             let saved = await store.load()
             XCTAssertEqual(saved?.accountID, 77)

@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 lock_release
 [[ -s "$release/frontend-dist/index.html" ]] || exit 2
-mkdir -p "$HIKING_BASE"/shared/{logs,media,staticfiles,credentials/apns}
+mkdir -p "$HIKING_BASE"/shared/{logs,media,staticfiles,credentials/apns,credentials/google}
 compose config --quiet
 compose build web
 manage check --deploy --fail-level WARNING

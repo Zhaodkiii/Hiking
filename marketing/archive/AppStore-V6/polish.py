@@ -1,0 +1,18 @@
+p='base.py';s=open(p).read().replace('-i {path} -t {sec+0.2} -vf fps=30,scale=886:1920,tpad=stop_mode=clone:stop_duration=1','-i {path} -vf setpts=PTS-STARTPTS,fps=30,scale=886:1920,tpad=stop_mode=clone:stop_duration=3')
+open(p,'w').write(s)
+p='promo.py';s=open(p).read().replace('if 14.7<t<18:bubbles(im,t)',"""if 6.84<t<8.74:cap(im,tr('打卡成功','Checked in'),477-int(740*(1-win(t,6.84,8.74,.42))),43)
+ if 14.7<t<18:bubbles(im,t)""").replace("s[1:].lstrip()","s.lstrip()").replace('getlength(s)+122','getlength(s)+142').replace('0.0-no','0.0-no').replace('xy*0','xy*0')
+s=s.replace('if i!=1:xx+=math.copysign(980*(1-amt),off)','if i!=1:xx+=math.copysign(980*(1-amt),off);yy+=abs(off)*28').replace("if t<3.75:","if t<3.75:").replace("('一起去山里','Into the hills')","('一起去山里','Into the hills')")
+open(p,'w').write(s)
+p='store.py';s=open(p).read().replace('  if idx and i<12:',"""  if idx==2 and t>5.7:
+   u=win(t,5.7,9.97,.52);w=int(822+59*u);h=int(433+32*u)
+   c=im.crop((26,1382,860,1823));layer=im.copy()
+   yy=1382-int(u*89);rounded(layer,(443-w/2-2,yy-3,443+w/2+2,yy+h+4),45,'#abcebf')
+   tile(layer,c,443-w/2,yy,w,h,43);im=I.blend(im,layer,u)
+  if idx==3:
+   u=win(t,.3,3.95,.47);w=int(793+78*u);h=int(w*.941)
+   c=shots['members'].crop((78,1178,1128,2168));layer=im.copy()
+   yy=858-int(u*44);rounded(layer,(443-w/2-2,yy-3,443+w/2+2,yy+h+4),45,'#abcebf')
+   tile(layer,c,443-w/2,yy,w,h,43);im=I.blend(im,layer,u)
+  if idx and i<12:""").replace(',817,3.81',',263,3.81').replace("1+.065*ramp(t,0,3.9),.68,.69","1,.5,.5").replace("zoom(shots['route'],1.17-.17*ramp(t,0,2.8))","zoom(shots['route'],1.17-.17*ramp(t,0,2.8))")
+open(p,'w').write(s)

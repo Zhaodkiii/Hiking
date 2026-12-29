@@ -12,12 +12,14 @@ x-backend: &backend
     LOG_ROOT: /app/logs
     MEDIA_ROOT: /app/media
     STATIC_ROOT: /app/staticfiles
+    GOOGLE_JWKS_FILE: /run/hiking/google/jwks.json
   logging: *logging
   volumes:
     - ${HIKING_BASE:-/opt/hiking}/shared/logs:/app/logs
     - ${HIKING_BASE:-/opt/hiking}/shared/media:/app/media
     - ${HIKING_BASE:-/opt/hiking}/shared/staticfiles:/app/staticfiles
     - ${HIKING_BASE:-/opt/hiking}/shared/credentials/apns:/run/hiking/apns:ro
+    - ${HIKING_BASE:-/opt/hiking}/shared/credentials/google:/run/hiking/google:ro
   mem_limit: 512m
   stop_grace_period: 60s
 

@@ -217,7 +217,7 @@ final class DefaultAuthRepository: AuthRepository {
 
     func signInWithGoogle(_ grant: GoogleAuthorization) async throws -> UserSession {
         let result = try await backend.otp.verifyGoogle(GoogleLoginRequest(
-            authorizationCode: grant.authorizationCode, codeVerifier: grant.codeVerifier, nonce: grant.nonce,
+            idToken: grant.idToken, codeVerifier: grant.codeVerifier,
             bundleId: Bundle.main.bundleIdentifier ?? "", deviceId: SupportKeychain.getOrCreatePersistentDeviceID(),
             deviceSecret: SupportKeychain.loadDeviceSecret() ?? ""))
         return try await saveIdentity(result, method: .google)

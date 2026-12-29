@@ -11,7 +11,6 @@ struct LoginView: View {
     @ObservedObject var viewModel: LoginViewModel
     var mode: PresentationMode = .primarySignIn
 
-    @Environment(\.webAuthenticationSession) private var browser
     private let market = LoginMarket(country: SparkSystemInfo.shared.mostLikelyCountryCode)
     @State private var showCodeLogin = false
     @Environment(\.colorScheme) private var scheme
@@ -156,7 +155,7 @@ struct LoginView: View {
                 Button {
                     guard hasAgreedToLegal else { requireLegalAgreementBeforeLogin(); return }
                     Task {
-                        await viewModel.signInWithGoogle { try await GoogleLogin.authorize(using: browser) }
+                        await viewModel.signInWithGoogle()
                     }
                 } label: {
                     HStack(spacing: 10) {

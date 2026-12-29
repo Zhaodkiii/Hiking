@@ -415,3 +415,6 @@ GOOGLE_IOS_CLIENT_ID = os.getenv(
     "646970880015-hgj2mm24o9eno03tnhmh578fci46r9lp.apps.googleusercontent.com",
 ).strip()
 GOOGLE_IOS_BUNDLE_ID = "cn.zhaodk.DreamHua"
+
+# Managed outside the web process. Never fetch keys on a login request.
+GOOGLE_JWKS_FILE = os.getenv("GOOGLE_JWKS_FILE", str(BASE_DIR / ".runtime/google/jwks.json"))

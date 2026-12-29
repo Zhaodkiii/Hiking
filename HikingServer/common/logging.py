@@ -137,3 +137,29 @@ class DateFolderTimedRotatingFileHandler(logging.FileHandler):
         except OSError:
             # A full volume or failed midnight rollover must not fail the HTTP request.
             self.handleError(record)
+
+
+class BeatDispatchFilter(logging.Filter):
+    """Limit identical Beat announcements in development, before handler fan-out."""
+
+    def __init__(self, interval=60):
+        super().__init__()
+        from threading import Lock
+        self.interval = max(0, int(interval))
+        self._lock = Lock()
+        self._next = {}
+
+    def filter(self, record):
+        if (not self.interval or record.name != "celery.beat"
+                or record.levelno != logging.INFO or record.exc_info):
+            return True
+        message = record.getMessage()
+        if not message.startswith("Scheduler: Sending due task "):
+            return True
+        with self._lock:
+            if self._next.get(message, -1) > record.created:
+                return False
+            if len(self._next) >= 1024:
+                self._next.clear()
+            self._next[message] = record.created + self.interval
+        return True

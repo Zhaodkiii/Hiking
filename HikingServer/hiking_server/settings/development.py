@@ -1,5 +1,6 @@
 """Only local commands read the workspace .env file."""
 import os
+from copy import deepcopy as _deepcopy
 
 from dotenv import dotenv_values, load_dotenv
 
@@ -20,3 +21,13 @@ if "HIKING_CACHE_PROJECTIONS" not in os.environ:
     HIKING_CACHE_PROJECTIONS = frozenset({"files", "routes"})
 
 SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "false").lower() in ("1", "true", "yes")
+
+# Keep production and the shared base LOGGING dictionary unchanged.
+LOGGING = _deepcopy(LOGGING)  # noqa: F405
+LOGGING["filters"]["local_beat_dispatch"] = {
+    "()": "common.logging.BeatDispatchFilter",
+    "interval": os.getenv("LOG_BEAT_DISPATCH_INTERVAL", "60"),
+}
+LOGGING["loggers"]["celery.beat"] = {
+    "handlers": [], "propagate": True, "filters": ["local_beat_dispatch"],
+}

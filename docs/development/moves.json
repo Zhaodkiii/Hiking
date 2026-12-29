@@ -1,0 +1,21 @@
+{
+  "AppStore-V1": "marketing/archive/AppStore-V1",
+  "AppStore-V2": "marketing/archive/AppStore-V2",
+  "AppStore-V3": "marketing/archive/AppStore-V3",
+  "AppStore-V4": "marketing/archive/AppStore-V4",
+  "AppStore-V5": "marketing/archive/AppStore-V5",
+  "AppStore-V6": "marketing/archive/AppStore-V6",
+  "Hiking-RedPanda-V2.png": "design/brand/explorations/Hiking-RedPanda-V2.png",
+  "Hiking-RedPanda-V3.png": "design/brand/explorations/Hiking-RedPanda-V3.png",
+  "Hiking-Walker-1024.png": "design/brand/explorations/Hiking-Walker-1024.png",
+  "Hiking-RedPanda-Circle.png": "design/brand/explorations/Hiking-RedPanda-Circle.png",
+  "Hiking-Icon-Preview.html": "design/brand/explorations/Hiking-Icon-Preview.html",
+  "Hiking-Icon-Compare.html": "design/brand/explorations/Hiking-Icon-Compare.html",
+  "Hiking-RedPanda-Square.png": "design/brand/explorations/Hiking-RedPanda-Square.png",
+  "需求/本轮实测": "captures/regression/本轮实测",
+  "需求/即时通讯/测试": "data/fixtures/location",
+  "需求": "docs/product",
+  "设计原型": "design/prototypes",
+  "运行截图": "captures/ios/legacy",
+  "线路": "data/routes"
+}
