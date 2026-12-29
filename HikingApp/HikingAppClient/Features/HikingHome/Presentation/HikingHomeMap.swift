@@ -12,6 +12,7 @@ struct HikingHomeMap: View {
     let preview: HomeBrowsePreview?
     var photoPin: HomePhotoPin? = nil
     let groups: [HomeExploreGroup]
+    var density: [HomeDensity] = []
     let launch: HomeMapLaunch
     let region: String
     let loading: Bool
@@ -71,7 +72,7 @@ struct HikingHomeMap: View {
     }
 
     private var browse: HomeMapBrowse {
-        HomeMapBrowse(groups: search?.groups ?? groups, focus: liveGroup?.id ?? mapPreview?.focusID, live: place != nil,
+        HomeMapBrowse(groups: search?.groups ?? groups, density: search == nil ? density : [], focus: liveGroup?.id ?? mapPreview?.focusID, live: place != nil,
                       satellite: satellite, location: target, reset: reset, select: enter,
                       choose: { choices = $0 }, updateArea: { area = $0 }, closePreview: { selection = mapPreview?.parentID },
                       opening: launch.opening, loading: loading, bottom: controlsInset, region: region,
@@ -275,6 +276,7 @@ struct HikingHomeMap: View {
                 Button(L10n.ui("显示全部标记"), systemImage: "viewfinder") {
                     launch.interrupt()
                     launch.city = nil
+                    launch.opening = .overview
                     UserDefaults.standard.removeObject(forKey: HomeMapLaunch.historyKey)
                     selection = nil
                     area = nil

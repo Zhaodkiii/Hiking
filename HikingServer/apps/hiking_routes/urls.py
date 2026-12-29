@@ -1,3 +1,4 @@
+from .map_window import MapWindow
 from django.urls import path
 
 from . import views as v
@@ -10,6 +11,7 @@ from .spatial_catalog import SpatialCatalog, SpatialRooms
 from .community import Report, Recommendations
 
 urlpatterns = [
+    path("map-window/", MapWindow.as_view()),
     path("spatial-catalog/", SpatialCatalog.as_view()),
     path("spatial-catalog/rooms/", SpatialRooms.as_view()),
     path("resource-changes/", PublicChanges.as_view()),

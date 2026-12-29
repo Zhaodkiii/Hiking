@@ -23,21 +23,6 @@ final class HikingCatalogSync {
     private struct Visibility: Decodable { let visibleVersionIds: [UUID] }
     private var running = Set<URL>()
     private var nextCheck = [URL:Date]()
-    private var nextCatalogCheck = [URL:Date]()
-
-    // Check room metadata periodically even without a route visibility event.
-    func syncLocalCatalog(server: URL, force: Bool = false) async {
-        guard !Task.isCancelled, force || nextCatalogCheck[server, default: .distantPast] <= Date() else { return }
-        do {
-            let changed = try await HikingPublicCatalog.shared.refresh(server: server)
-            try Task.checkCancellation()
-            nextCatalogCheck[server] = Date().addingTimeInterval(600)
-            if changed { NotificationCenter.default.post(name: .hikingDiscoveryChanged, object: false) }
-        } catch {
-            nextCatalogCheck[server] = nil
-        }
-    }
-
     func refresh(api: DestinationAPI) async {
         let server = api.baseURL
         guard nextCheck[server, default:.distantPast] <= Date(),
@@ -95,7 +80,7 @@ final class HikingCatalogSync {
 
     func apply(_ page: Page, server: URL) async throws {
         guard !page.events.isEmpty || page.resetRequired else { return }
-        nextCatalogCheck[server] = nil
+        await HikingPublicCatalog.shared.expirePlaces(server: server)
         if page.resetRequired || page.events.contains(where: { $0.operation == "deny" && $0.target.kind == "destination" }) {
             await HikingPublicCatalog.shared.clear(server: server)
         }
@@ -134,7 +119,7 @@ final class HikingCatalogSync {
         } else {
             let targets = Set(page.events.map { $0.target.id })
             let affected = try await HikingCache.shared.invalidateAPI(targets)
-            if affected || removed {
+            if affected || removed || !page.events.isEmpty {
                 HikingDiscoveryReader.shared.reset()
                 NotificationCenter.default.post(name:.hikingDiscoveryChanged,object:removed)
             } else {
@@ -157,13 +142,13 @@ final class HikingCatalogSync {
     func published(server: URL) async {
         // A newly published route cannot occur in the previous page's dependency index.
         try? await invalidate(removed: false)
-        Task { await syncLocalCatalog(server: server, force: true) }
+        await HikingPublicCatalog.shared.expirePlaces(server: server)
     }
 
     func withdrawn(_ route: UUID, server: URL) async {
         HikingOfflineRouteStore.shared.block(routeID:route,server:server)
         revoke(route)
-        Task { await syncLocalCatalog(server: server, force: true) }
+        await HikingPublicCatalog.shared.expirePlaces(server: server)
         HikingGeometryResources.shared.reset()
         _ = try? await HikingCache.shared.invalidate([route], category: .resource)
         try? await evictImages(route:route,server:server)

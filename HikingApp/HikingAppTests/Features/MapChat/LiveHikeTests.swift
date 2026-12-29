@@ -1,9 +1,61 @@
 import MapKit
+import SceneKit
 import SwiftUI
 import XCTest
 @testable import HikingApp
 
 nonisolated final class LiveHikeTests: XCTestCase {
+    @MainActor func testTrailActingKeepsFeetPlantedAndSeparatesPerformances() throws {
+        var durations = Set<Double>()
+        for look in TrailLook.presets {
+            let first = TrailActing(look, slot: 0, rise: 0)
+            let next = TrailActing(look, slot: 1, rise: 0)
+            XCTAssertNotEqual(first.offset, next.offset)
+            XCTAssertTrue(durations.insert(first.duration).inserted)
+            let score = TrailActing.scores[look.silhouette]
+            XCTAssertEqual(score.first?.time, 0)
+            XCTAssertTrue(zip(score, score.dropFirst()).allSatisfy { $0.time < $1.time })
+            XCTAssertTrue(score.allSatisfy { $0.time < 8 && abs($0.shift) + $0.bend <= 1 })
+
+            let canvas = TrailCastStage.mapCanvas(for: look)
+            defer { canvas.isPlaying = false }
+            let root = try XCTUnwrap(canvas.scene?.rootNode)
+            func part(_ name: String) throws -> SCNNode {
+                try XCTUnwrap(root.childNode(withName: name, recursively: true))
+            }
+            func positions(_ geo: SCNGeometry) throws -> [SIMD3<Float>] {
+                let source = try XCTUnwrap(geo.sources(for: .vertex).first)
+                return source.data.withUnsafeBytes { data in
+                    (0..<source.vectorCount).map { index in
+                        let offset = index * source.dataStride + source.dataOffset
+                        func read(_ axis: Int) -> Float {
+                            data.loadUnaligned(fromByteOffset: offset + 4*axis, as: Float.self)
+                        }
+                        return SIMD3(read(0), read(1), read(2))
+                    }
+                }
+            }
+            for key in ["boots", "rightBoot"] {
+                let node = try part(key)
+                let neutral = try positions(XCTUnwrap(node.geometry))
+                let shapes = try XCTUnwrap(node.morpher?.targets)
+                XCTAssertEqual(shapes.count, 3)
+                for shape in shapes {
+                    let changed = try positions(shape)
+                    XCTAssertEqual(neutral.count, changed.count)
+                    let pairs = zip(neutral, changed)
+                    XCTAssertTrue(pairs.allSatisfy { $0.y > 0.23 || $0 == $1 })
+                    XCTAssertTrue(pairs.contains { $0.y > 0.4 && $0 != $1 })
+                }
+            }
+            for key in ["eyes", "pupils", "brows", "smile", "face"] {
+                XCTAssertFalse(try XCTUnwrap(part(key).morpher).animationKeys.isEmpty)
+            }
+            XCTAssertTrue(try part("stance").animationKeys.contains("reach"))
+            if look.gear == 2 { XCTAssertTrue(try part("pole").animationKeys.contains("plant")) }
+        }
+    }
+
     @MainActor func testHeadshotsAreDistinctAndReuseRenderedImages() throws {
         var looks = TrailLook.presets
         #if DEBUG

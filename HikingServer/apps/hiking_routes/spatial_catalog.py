@@ -33,7 +33,8 @@ class SpatialCatalog(PublicJSONView):
     @transaction.atomic
     def get(self, request):
         params = request.query_params
-        if params and set(params) not in ({"routes"}, {"destinations"}):
+        places_only = set(params) == {"places_only"} and params.get("places_only") == "1"
+        if not places_only and params and set(params) not in ({"routes"}, {"destinations"}):
             raise APIError("INVALID_ARGUMENT", status_code=400)
         if "routes" in params:
             rows = s.summary_routes().filter(uuid__in=_ids(params, "routes"))
@@ -52,7 +53,7 @@ class SpatialCatalog(PublicJSONView):
         versions = []
         for pk, rid, vid in routes.values_list("destination_id", "uuid", "published_version__uuid"):
             visible[pk].add(str(rid))
-            if not batch:
+            if not batch and not places_only:
                 versions.append({"id": str(rid), "version_id": str(vid)})
         active = {}
         if settings.IM_ENABLED:

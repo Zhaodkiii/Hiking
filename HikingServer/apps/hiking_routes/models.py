@@ -55,7 +55,10 @@ class Destination(CatalogObject):
 
     class Meta:
         db_table = "hiking_destination"
-        indexes = [models.Index(fields=["status", "region_code", "id"])]
+        indexes = [
+            models.Index(fields=["status", "region_code", "id"]),
+            models.Index(fields=["center_lon", "center_lat"], name="hike_dest_center"),
+        ]
 
 
 class DestinationAlias(models.Model):

@@ -83,6 +83,23 @@ nonisolated final class HikingDiscoveryReaderTests: XCTestCase {
                                      onCache:{_ in}) { String(decoding:$0,as:UTF8.self) }
     }
 
+    @MainActor func testMapWindowReusesDiskAcrossReaders() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mock = DiscoveryMock([(200, "window", "private, max-age=300")])
+        let request = URLRequest(url: URL(string: "https://example.org/map-window/?west=120000")!)
+        let policy = try XCTUnwrap(DiscoveryPolicy(path: "map-window/", search: false))
+        for _ in 0..<2 {
+            let reader = HikingDiscoveryReader(cache: HikingCache(root: root), transport: { try await mock.send($0) })
+            let text = try await reader.read(request, policy: policy, owner: nil, onCache: { _ in }) {
+                String(decoding: $0, as: UTF8.self)
+            }
+            XCTAssertEqual(text, "window")
+        }
+        let calls = await mock.calls
+        XCTAssertEqual(calls.count, 1)
+    }
+
     @MainActor func testOneTransferCancellationAnd304() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }

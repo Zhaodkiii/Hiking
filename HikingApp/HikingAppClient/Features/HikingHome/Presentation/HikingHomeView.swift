@@ -60,7 +60,20 @@ struct HikingHomeView: View {
     @State private var layer = HomeLayer.mixed
     @State private var area: MKMapRect?
     @State private var order = HomeRouteOrder.recommended
-    private var routeKey: String { region }
+    @State private var density: [HomeDensity]?
+    private var window: HomeWindow? {
+        if let area { return HomeWindow(rect: area, distance: distance, layer: layer) }
+        switch launch.opening {
+        case .pending: return nil
+        case .overview: return HomeWindow(rect: nil, distance: distance, layer: layer)
+        case .history(let rect): return HomeWindow(rect: rect, distance: distance, layer: layer)
+        case .nearby(let frame):
+            return HomeWindow(rect: frame.rect(size: CGSize(width: 390, height: 810), bottom: 0),
+                              distance: distance, layer: layer)
+        }
+    }
+    private var routeKey: String { region + "|" + (window?.key ?? "pending") }
+    private var clusters: [HomeDensity] { isReady ? density ?? [] : [] }
     @State private var nextCursor: String?
     @State private var recommendationFailed = false
     @State private var requestID: UUID?
@@ -131,7 +144,7 @@ struct HikingHomeView: View {
         HikingHomePanel(stop: $detent, search: drawerSearch, hidden: liveGroup != nil,
                         routePreview: selected?.route != nil && detent == .map && !searching,
                         browsingChanged: { busy in browsingSnapshot = busy ? groups : nil }) { inset in
-            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: groups, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
+            HikingHomeMap(searchSession: searching ? searchSession : nil, preview: selected, photoPin: photoPin, groups: groups, density: clusters, launch: launch, region: region, loading: requestID != nil, layer: $layer, area: $area, selection: $selection,
                           account: onAccountEntryTap, controlsInset: inset, locationTarget: locationTarget,
                           liveGroup: $liveGroup, requestedPlace: $requestedPlace, selectRoute: selectPublishedRoute)
                 .id(ObjectIdentifier(launch))
@@ -175,7 +188,7 @@ struct HikingHomeView: View {
         .sheet(isPresented: $showsDistance) { distancePicker }
         .sheet(isPresented: $showsRegions) { regionPicker }
         .environment(\.placeOpenRecording, { startRecording() })
-        .onChange(of: routeKey) {
+        .onChange(of: region) {
             browsingSnapshot = nil
             restartMap()
             liveGroup = nil
@@ -206,10 +219,16 @@ struct HikingHomeView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             refreshLifecycle.update(phase)
         }
-        .task(id: HomeRefresh(region: routeKey, accountID: personalReadAccount,
+        .task(id: HomeRefresh(region: region, accountID: personalReadAccount,
                               signedIn: cloudReady && planning.api?.accountID != nil, active: refreshLifecycle.active,
                               appearance: appearance, personalRetry: personalRetry)) {
             if refreshLifecycle.active { await refresh() }
+        }
+        .task(id: WindowRefresh(key: routeKey, active: refreshLifecycle.active, appearance: appearance)) {
+            guard refreshLifecycle.active, window != nil else { return }
+            await HomeWindow.afterMovement(dragging: area != nil) {
+                await loadRoutes(region)
+            }
         }
         .task { await loadRegions() }
     }
@@ -383,8 +402,8 @@ struct HikingHomeView: View {
                 }
             }
             HStack {
-                let count = visible.reduce(0) { $0 + $1.routes.count }
-                let placeCount = visible.compactMap(\.place).count
+                let count = density?.reduce(0) { $0 + $1.routes } ?? visible.reduce(0) { $0 + $1.routes.count }
+                let placeCount = density?.reduce(0) { $0 + $1.places } ?? visible.compactMap(\.place).count
                 let prefix = nextCursor == nil ? "" : L10n.ui("已加载 ")
                 let summary = count == 0 && placeCount > 0 ? L10n.ui("{1} 个地点", "\(placeCount)")
                     : (placeCount > 0 ? L10n.ui("{1} 个地点 · ", "\(placeCount)") : "") + L10n.ui("{1} 条线路", "\(count)")
@@ -396,17 +415,20 @@ struct HikingHomeView: View {
             }.font(.subheadline.weight(.semibold))
             if area != nil || layer != .mixed {
                 HStack {
-                    if area != nil { Button(L10n.ui("清除地图范围"), systemImage: "map") { area = nil } }
+                    if area != nil { Button(L10n.ui("清除地图范围"), systemImage: "map") { restartMap() } }
                     if layer != .mixed { Button(L10n.ui(layer.rawValue), systemImage: "xmark.circle") { layer = .mixed } }
                 }.font(.subheadline)
             }
-            if visible.isEmpty && nextCursor == nil && !recommendationFailed {
+            if !clusters.isEmpty {
+                Label("放大地图或点按聚合标记查看附近线路", systemImage: "plus.magnifyingglass")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else if visible.isEmpty && nextCursor == nil && !recommendationFailed {
                 ContentUnavailableView {
                     Label(L10n.ui("当前范围暂无结果"), systemImage: "map")
                 } description: {
                     Text(L10n.ui("试试放大搜索范围或调整筛选"))
                 } actions: {
-                    Button(L10n.ui("清除筛选")) { distance = .all; area = nil; region = ""; layer = .mixed }
+                    Button(L10n.ui("清除筛选")) { distance = .all; restartMap(); region = ""; layer = .mixed }
                 }
             }
             ForEach(visible) { group in
@@ -424,7 +446,8 @@ struct HikingHomeView: View {
                 if moreFailed {
                     Button(L10n.ui("加载失败，点此重试")) { Task { await loadRoutes(region, cursor: nextCursor) } }
                 } else {
-                    ProgressView(L10n.ui("正在加载更多地点与线路"))
+                    Button("加载更多地点与线路") { Task { await loadRoutes(region, cursor: nextCursor) } }
+                        .disabled(requestID != nil)
                 }
             }
         }
@@ -606,64 +629,45 @@ struct HikingHomeView: View {
         localDraftScope = draftScope
         downloadedRoute = HikingOfflineRouteStore.shared.packages(server: destinationAPI.baseURL).first
         recording.reloadVisibleRecords()
-        async let listedRoutes: Void = loadRoutes(current)
+        if HikingDiscoveryReader.intent == .refresh { await loadRoutes(current) }
         async let companionPlans: Void = loadPublicPlans(current)
         async let myItinerary: Void = loadPersonalPlans(cloudReady ? api : nil, offlineAccount: personalReadAccount)
-        _ = await (listedRoutes, companionPlans, myItinerary)
+        _ = await (companionPlans, myItinerary)
     }
 
     private func loadRoutes(_ current: String, cursor: String? = nil) async {
+        guard let window else { return }
         if let cursor, cursor != nextCursor || requestID != nil { return }
         let key = routeKey
         let request = routes.start(region: key)
         requestID = request
         defer { if requestID == request { requestID = nil } }
-        if cursor == nil, !isReady {
-            // Allow the independent destination snapshot to paint even when recommendations time out.
-            var timestamp: Date?
-            let snapshot = try? await HikingDiscoveryReader.$intent.withValue(.localOnly) {
-                try await destinationAPI.destinations(region: current) { timestamp = $0 }
-            }
-            guard !Task.isCancelled, routeKey == key, requestID == request else { return }
-            if let snapshot, !snapshot.items.isEmpty {
-                places = snapshot.items
-                routes.complete(request, items: [], cacheDate: timestamp)
-            }
-        }
+        if cursor == nil { nextCursor = nil }
         var cacheDate: Date?
         do {
-            var token = cursor
+            let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
+                guard cursor == nil, selection == nil, routeKey == key, requestID == request,
+                      let cached = snapshot as? HomeWindowPage else { return }
+                places = cached.destinations
+                density = cached.clusters
+                nextCursor = cached.nextCursor
+                routes.complete(request, items: cached.items, cacheDate: date)
+            }) {
+                try await destinationAPI.window(window, region: current, cursor: cursor) { cacheDate = $0 }
+            }
+            guard !Task.isCancelled, routeKey == key, requestID == request else { return }
             var items = cursor == nil ? [] : loadedRoutes
             var destinations = cursor == nil ? [] : places
             var seen = Set(items.map(\.id))
             var ids = Set(destinations.map(\.id))
-            var cursors = Set<String>()
-            repeat {
-                let firstPage = token == nil
-                let page = try await HikingDiscoveryReader.$preview.withValue({ snapshot, date in
-                    guard firstPage, selection == nil, routeKey == key, requestID == request,
-                          let cached = snapshot as? HomeExplorePage else { return }
-                    places = cached.destinations
-                    routes.complete(request, items: cached.items, cacheDate: date)
-                }) {
-                    try await destinationAPI.explore(query: "", region: current, cursor: token) {
-                        if let date = $0 { cacheDate = date }
-                    }
-                }
-                guard !Task.isCancelled, routeKey == key, requestID == request else { return }
-                items += page.items.filter { seen.insert($0.id).inserted }
-                destinations += page.destinations.filter { ids.insert($0.id).inserted }
-                token = page.nextCursor
-                if let token, !cursors.insert(token).inserted { throw DestinationAPIError.response }
-                // A selected route may be on a later page. Keep its card and camera
-                // until the complete result can confirm whether it still exists.
-                if selection != nil && token != nil { continue }
-                nextCursor = token
-                moreFailed = false
-                recommendationFailed = false
-                places = destinations
-                routes.complete(request, items: items, cacheDate: cacheDate)
-            } while token != nil
+            items += page.items.filter { seen.insert($0.id).inserted }
+            destinations += page.destinations.filter { ids.insert($0.id).inserted }
+            nextCursor = page.nextCursor
+            moreFailed = false
+            recommendationFailed = false
+            places = destinations
+            density = page.clusters
+            routes.complete(request, items: items, cacheDate: cacheDate)
             if let selection, !seen.contains(selection), !ids.contains(where: { "place-" + $0 == selection }) {
                 self.selection = nil
             }
@@ -701,6 +705,12 @@ struct HikingHomeView: View {
             regions = previous
             regionsError = true
         }
+    }
+
+    private struct WindowRefresh: Equatable {
+        let key: String
+        let active: Bool
+        let appearance: Int
     }
 
     private struct HomeRefresh: Equatable {
@@ -1061,5 +1071,15 @@ enum HomeDistance: String, CaseIterable {
         case .medium: meters > 5000 && meters <= 10000
         case .long: meters > 10000
         }
+    }
+}
+
+extension HomeWindow {
+    @MainActor static func afterMovement(dragging: Bool, load: () async -> Void) async {
+        if dragging {
+            do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        await load()
     }
 }

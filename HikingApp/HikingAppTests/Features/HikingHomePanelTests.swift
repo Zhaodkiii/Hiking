@@ -1,8 +1,41 @@
+import MapKit
 import SwiftUI
 import XCTest
 @testable import HikingApp
 
 nonisolated final class HikingHomePanelTests: XCTestCase {
+    @MainActor func testContinuousPanLoadsOnlyFinalWindow() async throws {
+        let rect = HomeMapFrame(center: .init(latitude: 31.3, longitude: 120.6), meters: 8000)
+            .rect(size: CGSize(width: 390, height: 810), bottom: 0)
+        var pending: Task<Void, Never>?
+        var loaded = [String]()
+        var last = ""
+        for i in 0..<30 {
+            let key = HomeWindow(rect: rect.offsetBy(dx: Double(i) * rect.width, dy: 0),
+                                 distance: .all, layer: .mixed).key
+            guard key != last else { continue }
+            last = key
+            pending?.cancel()
+            pending = Task { @MainActor in
+                await HomeWindow.afterMovement(dragging: true) { loaded.append(key) }
+            }
+            try await Task.sleep(for: .milliseconds(12))
+        }
+        await pending?.value
+        XCTAssertEqual(loaded, [last])
+    }
+
+    @MainActor func testWindowKeysAndZoom() {
+        let rect = HomeMapFrame(center: .init(latitude: 31.3, longitude: 120.6), meters: 8000)
+            .rect(size: CGSize(width: 390, height: 810), bottom: 0)
+        let local = HomeWindow(rect: rect, distance: .all, layer: .mixed)
+        XCTAssertFalse(local.overview)
+        XCTAssertEqual(local.key, HomeWindow(rect: rect.offsetBy(dx: 1, dy: 1), distance: .all, layer: .mixed).key)
+        XCTAssertNotEqual(local.key, HomeWindow(rect: rect, distance: .short, layer: .mixed).key)
+        XCTAssertNotEqual(local.key, HomeWindow(rect: rect, distance: .all, layer: .routes).key)
+        XCTAssertTrue(HomeWindow(rect: .world, distance: .all, layer: .mixed).overview)
+    }
+
     @MainActor func testFirstMapLayoutDoesNotBuildResults() async throws {
         let counts = try await layout(.map)
         XCTAssertGreaterThan(counts.headers, 0)

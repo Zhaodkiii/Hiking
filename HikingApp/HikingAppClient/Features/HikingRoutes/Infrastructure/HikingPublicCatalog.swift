@@ -31,6 +31,7 @@ actor HikingPublicCatalog {
     private var routes = [URL: Index]()
     private var active = [URL: Task<Bool, Error>]()
     private var placeSync = [URL: Task<(Manifest, Bool), Error>]()
+    private var checkedPlaces = [URL:Date]()
     private var epoch = UUID()
 
     init(cache: HikingCache = .shared, spatial: HikingLocalSpatial = .shared, fetch: Transport? = nil) {
@@ -57,6 +58,7 @@ actor HikingPublicCatalog {
     }
 
     func clear(server: URL? = nil) async {
+        checkedPlaces.removeAll()
         epoch = UUID()
         for task in active.values { task.cancel() }
         active.removeAll()
@@ -118,21 +120,27 @@ actor HikingPublicCatalog {
     }
 
     func ensurePlaces(server: URL) async throws {
-        if await spatial.tokens(server: server) != nil { return }
-        _ = try await syncPlaces(server)
+        if checkedPlaces[server, default: .distantPast] > Date(), await spatial.tokens(server: server) != nil { return }
+        _ = try await syncPlaces(server, placesOnly: true)
+        checkedPlaces[server] = Date().addingTimeInterval(600)
     }
 
-    private func syncPlaces(_ server: URL) async throws -> (Manifest, Bool) {
+    func expirePlaces(server: URL) {
+        UserDefaults.standard.set(UUID().uuidString, forKey: "home.window.revision")
+        checkedPlaces[server] = nil
+    }
+
+    private func syncPlaces(_ server: URL, placesOnly: Bool = false) async throws -> (Manifest, Bool) {
         if let task = placeSync[server] { return try await task.value }
         let start = epoch
-        let task = Task(priority: .utility) { try await self.updatePlaces(server) }
+        let task = Task(priority: .utility) { try await self.updatePlaces(server, placesOnly: placesOnly) }
         placeSync[server] = task
         defer { if start == epoch { placeSync[server] = nil } }
         return try await task.value
     }
 
-    private func updatePlaces(_ server: URL) async throws -> (Manifest, Bool) {
-        let manifest: Manifest = try await Self.get(server, fetch: fetch)
+    private func updatePlaces(_ server: URL, placesOnly: Bool) async throws -> (Manifest, Bool) {
+        let manifest: Manifest = try await Self.get(server, field: placesOnly ? "places_only" : nil, ids: ["1"], fetch: fetch)
         var tokens = [String: String]()
         for place in manifest.destinations {
             guard UUID(uuidString: place.id) != nil, !place.token.isEmpty,

@@ -16,7 +16,7 @@ nonisolated struct DiscoveryPolicy: Sendable {
             (fresh, ceiling) = (600, 7200)
         } else if p == ["regions"] {
             (fresh, ceiling) = (86400, 604800)
-        } else if p == ["routes"] || (p.count == 3 && p.first == "destinations" && id(1) && p.last == "routes") {
+        } else if p == ["map-window"] || p == ["routes"] || (p.count == 3 && p.first == "destinations" && id(1) && p.last == "routes") {
             (fresh, ceiling) = (300, 86400)
         } else if p == ["destinations"] || (p.count == 2 && p.first == "destinations" && id(1)) {
             (fresh, ceiling) = (1800, 604800)
@@ -141,7 +141,11 @@ final class HikingDiscoveryReader {
         request.setValue(language, forHTTPHeaderField: "Accept-Language")
         request.httpShouldHandleCookies = false
         request.timeoutInterval = 8
-        let key = HikingCacheKey(.api, scope: "public", parts: [url.absoluteString, language, request.value(forHTTPHeaderField: "Accept") ?? "",
+        // A new publication can affect a cached cluster even if the response contains no IDs.
+        let resource = url.lastPathComponent == "map-window"
+            ? url.absoluteString + "#" + (UserDefaults.standard.string(forKey: "home.window.revision") ?? "0")
+            : url.absoluteString
+        let key = HikingCacheKey(.api, scope: "public", parts: [resource, language, request.value(forHTTPHeaderField: "Accept") ?? "",
             policy.memoryOnly ? owner.map(String.init) ?? "visitor" : "anonymous"])
         let initial = epoch
         let generation = await cache.generation(for: key)

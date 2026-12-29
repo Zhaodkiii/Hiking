@@ -1,0 +1,14 @@
+    checks_failed......: 0.00%   0 out of 8
+    homepage_ms....................: avg=104.98ms med=104.98ms p(95)=104.98ms p(99)=104.98ms max=104.98ms
+    map_window_ms..................: avg=382.06ms med=382.06ms p(95)=382.06ms p(99)=382.06ms max=382.06ms
+    nearby_ms......................: avg=164.65ms med=164.65ms p(95)=164.65ms p(99)=164.65ms max=164.65ms
+    overview_ms....................: avg=110.73ms med=110.73ms p(95)=110.73ms p(99)=110.73ms max=110.73ms
+    page2_ms.......................: avg=116.84ms med=116.84ms p(95)=116.84ms p(99)=116.84ms max=116.84ms
+    revalidate_ms..................: avg=219.91ms med=219.91ms p(95)=219.91ms p(99)=219.91ms max=219.91ms
+    route_detail_ms................: avg=242.98ms med=242.98ms p(95)=242.98ms p(99)=242.98ms max=242.98ms
+    search_ms......................: avg=200.9ms  med=200.9ms  p(95)=200.9ms  p(99)=200.9ms  max=200.9ms 
+    status_503.....................: 0      0/s
+    http_req_duration..............: avg=192.88ms med=182.77ms p(95)=333.38ms p(99)=372.33ms max=382.06ms
+    http_req_failed................: 0.00%  0 out of 8
+    http_reqs......................: 8      0.405428/s
+time="2026-12-29T09:30:02+08:00" level=error msg="failed to handle the end-of-test summary" error="Could not save some summary information:\n\t- error saving summary to 'reports/production-smoke-20261229-092937.json' after 0 bytes: write reports/production-smoke-20261229-092937.json: no space left on device"

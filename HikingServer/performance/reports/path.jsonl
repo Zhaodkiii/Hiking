@@ -1,0 +1,5 @@
+{"loopback": {"tcp": 0.5, "tls": 33.0, "ttfb": 50.5, "total": 50.8}, "public": {"tcp": 3.3, "tls": 635.1, "ttfb": 1052.5, "total": 1052.6}}
+{"loopback": {"tcp": 0.4, "tls": 25.1, "ttfb": 35.0, "total": 35.1}, "public": {"tcp": 1.9, "tls": 805.4, "ttfb": 1317.8, "total": 1318.0}}
+{"loopback": {"tcp": 0.3, "tls": 37.4, "ttfb": 45.8, "total": 46.0}, "public": {"tcp": 2.5, "tls": 846.2, "ttfb": 1037.5, "total": 1037.6}}
+{"loopback": {"tcp": 0.3, "tls": 19.5, "ttfb": 28.6, "total": 28.7}, "public": {"tcp": 2.9, "tls": 803.9, "ttfb": 1005.5, "total": 1005.7}}
+{"loopback": {"tcp": 0.2, "tls": 19.7, "ttfb": 26.2, "total": 26.4}, "public": {"tcp": 2.8, "tls": 85.3, "ttfb": 173.6, "total": 173.7}}

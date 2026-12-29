@@ -8,6 +8,8 @@
 
 | GET 请求 | 客户端处理 |
 |---|---|
+| `map-window/` | 首页共用地图与列表数据，按当前范围和筛选条件读取下文所述聚合或单页结果 |
+| `spatial-catalog/?places_only=1` | 房间发现和地点匹配按需同步地点，不返回线路版本列表 |
 | `spatial-catalog/` | 读取所有公开目的地的 `id, token` 和线路的 `id, version_id`。移除清单中已经消失的条目 |
 | `spatial-catalog/?destinations=id1,id2` | 按目的地 ID 拉取最多 20 项，含边界描述符、指南、预报开关、当前可见房间 ID 和状态 |
 | `spatial-catalog/?routes=id1,id2` | 按线路 ID 拉取最多 20 项，返回线路预览、首张封面和文件描述符。点位及全部相册按需从详情读取 |
@@ -15,7 +17,15 @@
 
 按 ID 合并，不能依赖批次返回顺序。若批次缺项、摘要或版本不一致，重新获取清单。公开目录不含用户 GPS、账号、聊天消息或签名地址。
 
-首页请求 `routes/?explore=true`，响应包含 `items`、`destinations` 和 `next_cursor`。目的地包含本页线路所属地点以及无线路的独立地点。其他列表可用 `include_destinations=true` 仅获取本页线路关联地点。
+旧版首页请求 `routes/?explore=true`，响应包含 `items`、`destinations` 和 `next_cursor`。目的地包含本页线路所属地点以及无线路的独立地点。其他列表可用 `include_destinations=true` 仅获取本页线路关联地点。
+
+## 首页地图范围
+
+`GET map-window/?west=120000&east=120800&south=31000&north=31700` 使用 WGS84 千分之一度整数。线路以起点为准，缺失时回退到地点中心。支持 region、distance（all、short、medium、long）和 layer（mixed、places、routes）。
+
+- 跨度超过 3 度或传入 overview=true 时，仅返回 clusters。每项有 lon、lat、routes、places，客户端相加得到所请求范围的总数。聚合点最多 100 个，不返回预览与游标。
+- 小范围按到窗口中心的坐标距离分页，每页最多 20 条线路，另附所属地点及最多 20 个独立地点。仅地点模式每页最多 20 个地点。继续加载时保留参数并附带 next_cursor 作为 cursor。客户端只在用户点击时翻页。
+- iOS 使用向外取整的网格范围，拖动停止 280 毫秒后请求。启用 HIKING_CACHE_PROJECTIONS=files,routes 时，匿名非空窗口缓存 5 分钟，空结果 1 分钟。过期后使用 ETag 复验，非空结果最长保留 24 小时作为预览或故障回退。收到目录变更事件后换用新的缓存键。
 
 ## 批量签名
 

@@ -71,6 +71,7 @@ class RepresentationCacheMiddleware:
             isinstance(data, dict)
             and data.get("items") == []
             and not data.get("destinations")
+            and not data.get("clusters")
         ):
             fresh, maximum = 60, 60
         if policy == "files":

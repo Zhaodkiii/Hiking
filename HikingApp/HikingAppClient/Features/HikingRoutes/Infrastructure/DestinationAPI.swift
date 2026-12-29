@@ -18,17 +18,13 @@ struct DestinationAPI {
 
     func destinations(query: String = "", region: String = "", cursor: String? = nil,
                       onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingDestination> {
-        if HikingDiscoveryReader.intent != .refresh, LocalPage.accepts(cursor),
-           let matches = await HikingLocalSpatial.shared.destinations(server: baseURL, query: query, region: region) {
-            return LocalPage.page(matches, cursor: cursor)
-        }
         return try await get("destinations/", query: ["q": query, "region": region, "cursor": cursor], onCache: onCache)
     }
 
     func destination(_ id: String, exactBoundary: Bool = false, onCache: ((Date?) -> Void)? = nil) async throws -> HikingDestination {
         var place: HikingDestination
         let local = await HikingLocalSpatial.shared.destination(server: baseURL, id: id)
-        if HikingDiscoveryReader.intent != .refresh, let local {
+        if HikingDiscoveryReader.intent == .localOnly, let local {
             place = local
         } else {
             place = try await get("destinations/\(id)/", onCache: onCache)
@@ -50,45 +46,34 @@ struct DestinationAPI {
 
     func routes(destination id: String, relation: PlaceRelation? = nil, difficulty: String = "", maxDistance: Int? = nil, maxDuration: Int? = nil, maxAscent: Int? = nil,
                 cursor: String? = nil, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
-        if relation == nil, HikingDiscoveryReader.intent != .refresh,
-           let result = await HikingPublicCatalog.shared.browse(server: baseURL, cursor: cursor, limit: 20,
-                difficulty: difficulty, maxDistance: maxDistance, maxDuration: maxDuration, maxAscent: maxAscent, destination: id) {
-            return HikingPage(items: result.items, nextCursor: result.nextCursor)
-        }
         return try await get("destinations/\(id)/routes/", query: [
             "relation": relation?.rawValue, "difficulty": difficulty, "max_distance_m": maxDistance.map(String.init),
             "max_duration_s": maxDuration.map(String.init), "max_ascent_m": maxAscent.map(String.init), "cursor": cursor
         ], onCache: onCache)
     }
 
+    func window(_ window: HomeWindow, region: String, cursor: String?,
+                onCache: @escaping (Date?) -> Void) async throws -> HomeWindowPage {
+        var query = window.query
+        query["region"] = region
+        query["cursor"] = cursor
+        return try await get("map-window/", query: query, onCache: onCache)
+    }
+
     func explore(query: String, region: String, cursor: String?,
                  onCache: @escaping (Date?) -> Void) async throws -> HomeExplorePage {
-        if HikingDiscoveryReader.intent != .refresh,
-           let result = await HikingPublicCatalog.shared.browse(server: baseURL, query: query, region: region,
-                                                               cursor: cursor, limit: 50, includePlaces: true) {
-            return result
-        }
-        return try await get("routes/", query: ["q": query, "region": region, "limit": "50",
+        return try await get("routes/", query: ["q": query, "region": region, "limit": "20",
                                          "explore": "true",
                                          "cursor": cursor], onCache: onCache)
     }
 
     func homeRoutes(query: String = "", region: String = "", limit: Int = 8, cursor: String? = nil,
                     onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
-        if HikingDiscoveryReader.intent != .refresh,
-           let result = await HikingPublicCatalog.shared.browse(server: baseURL, query: query, region: region, cursor: cursor, limit: limit) {
-            return HikingPage(items: result.items, nextCursor: result.nextCursor)
-        }
         return try await get("routes/", query: ["q": query, "region": region, "limit": String(limit), "cursor": cursor], onCache: onCache)
     }
 
     func nearbyRoutes(center: CLLocationCoordinate2D, difficulty: String = "", maxDistance: Int?, maxDuration: Int?,
                       maxAscent: Int?, cursor: String?, onCache: ((Date?) -> Void)? = nil) async throws -> HikingPage<HikingPublishedRoute> {
-        if HikingDiscoveryReader.intent != .refresh,
-           let result = await HikingPublicCatalog.shared.browse(server: baseURL, cursor: cursor, limit: 20, center: center,
-                difficulty: difficulty, maxDistance: maxDistance, maxDuration: maxDuration, maxAscent: maxAscent) {
-            return HikingPage(items: result.items, nextCursor: result.nextCursor)
-        }
         return try await get("routes/nearby/", query: [
             "lon": String(center.longitude), "lat": String(center.latitude), "radius_m": "20000", "difficulty": difficulty,
             "max_distance_m": maxDistance.map(String.init), "max_duration_s": maxDuration.map(String.init),
@@ -126,14 +111,10 @@ struct DestinationAPI {
     }
 
     func routePreview(versionID: String) async -> HikingPublishedRoute? {
-        if HikingDiscoveryReader.intent != .refresh,
-           let match = await HikingPublicCatalog.shared.preview(server: baseURL, versionID: versionID) { return match }
         return try? await routeMetadata(versionID: versionID)
     }
 
     func routePreview(routeID: String) async -> HikingPublishedRoute? {
-        if HikingDiscoveryReader.intent != .refresh,
-           let match = await HikingPublicCatalog.shared.preview(server: baseURL, routeID: routeID) { return match }
         return try? await routeMetadata(routeID: routeID)
     }
 

@@ -66,7 +66,7 @@ private enum PlazaAssets {
             let geometry = SCNGeometry(sources: [xyz, normals, rgba], elements: [triangles])
             let mat = SCNMaterial()
             mat.lightingModel = .blinn
-            mat.specular.contents = UIColor(white:0.25,alpha:1)
+            mat.specular.contents = UIColor(white:0.14,alpha:1)
             mat.shininess = 0.22
             mat.isDoubleSided = true
             geometry.materials = [mat]
@@ -87,7 +87,7 @@ private enum PlazaAssets {
                 mat.specular.contents = UIColor(white:0.76,alpha:1)
                 mat.shininess = 0.71
             } else if name.hasPrefix("face") || name.hasSuffix("Hands") {
-                mat.specular.contents = UIColor(white:0.205,alpha:1)
+                mat.specular.contents = UIColor(red:0.145,green:0.084,blue:0.067,alpha:1)
                 mat.shininess = 0.125
             } else if name.hasPrefix("hair") {
                 mat.specular.contents = UIColor(red:0.51,green:0.34,blue:0.27,alpha:1)
@@ -118,8 +118,7 @@ private enum PlazaAssets {
                 continue
             }
             let track = CAKeyframeAnimation(keyPath:"weights[\(i)]")
-            track.duration = 6.8+Double(id)*0.33
-            track.timeOffset = Double(id)*0.41
+            track.duration = TrailPerformance.period(id)
             track.repeatCount = .infinity
             switch item.0 {
             case "Smile":
@@ -150,8 +149,11 @@ private enum PlazaAssets {
                 track.keyTimes = [0,0.17,0.258,0.326,0.395,0.52,0.7,0.8,0.92,1]
                 track.values = [0,0,0.9,0.03,0.62,0,0,0.57,0,0]
             default:
-                track.keyTimes = [0,0.082,0.094,0.114,0.734,0.744,0.767,1]
-                track.values = [0,0,1,0,0,1,0,0]
+                let blink = [[0.073,0.39,0.69],[0.2,0.56,0.85],[0.185,0.47,0.74],[0.31,0.65,0.87]][id]
+                let width = 0.09 / track.duration
+                let times = [0.0] + blink.flatMap { [$0-width,$0,$0+1.55*width] } + [1.0]
+                track.keyTimes = times.map { NSNumber(value:$0) }
+                track.values = [0,0,1,0,0,1,0,0,1,0,0]
             }
             if let times = track.keyTimes {
                 track.timingFunctions = Array(repeating: CAMediaTimingFunction(name:.easeInEaseOut),count:times.count-1)
@@ -191,9 +193,16 @@ private enum PlazaAssets {
             expressions(on: mesh,key:key,moving:moving,id:id)
             if moving {
                 if part == "iris" {
-                    TrailPerformance.glance(mesh, amount: [0.012,0.008,0.012,0][id], rate: [1.06,1,0.68,1][id])
-                } else if part == "rightLeg" && id == 1 {
-                    TrailPerformance.settle(mesh, hip: SCNVector3(0.155,0.48,0), rate: 0.88)
+                    TrailPerformance.glance(mesh, id:id)
+                } else if part == "ears" && id == 2 {
+                    TrailPerformance.pivot(mesh, SCNVector3(0,1.064,0.084))
+                    TrailPerformance.play(mesh,[(0.46,-0.22,0,-0.04),(0.84,-0.08,0,0.03),(1.24,0.26,0,0.18),
+                        (1.47,-0.11,0,-0.06),(1.74,0.02,0,0),(2.4,0.13,0,-0.21),(2.63,-0.05,0,0.08),
+                        (2.91,0,0,0),(3.68,0.09,0,0),(4.7,0,0,0)])
+                } else if part == "restHand" && id == 1 {
+                    TrailPerformance.pivot(mesh,SCNVector3(0.46,0.736,0.10))
+                    TrailPerformance.play(mesh,[(1.26,-0.33,0,0.14),(1.93,0.22,0,0.38),(2.5,-0.13,0,0.29),
+                        (3.38,0.07,0,0.33),(4.77,-0.26,0,0.02),(5.33,0.07,0,0.08),(7,0,0,0)])
                 } else if part == "waveHand" {
                     TrailPerformance.pivot(mesh,SCNVector3(-0.566,1.047,0.08))
                     mesh.eulerAngles.z = 1.53
@@ -202,7 +211,8 @@ private enum PlazaAssets {
                         (3.85,0,0.05,0.13),(4.9,0.08,0.16,1.58),(7,0,0,1.53)])
                 } else if part == "pack" {
                     TrailPerformance.pivot(mesh,SCNVector3(0,0.89,-0.25))
-                    TrailPerformance.play(mesh, [(0.43,-0.09,0,0.02),(0.82,0.06,0,-0.02),(1.37,0,0,0),(7.39,0,0,0)])
+                    TrailPerformance.play(mesh, [(0.74,-0.06,0,0.03),(1.42,0.08,0,-0.04),(2.06,-0.09,0,0.048),
+                        (2.31,0.04,0,-0.024),(2.63,0,0,0),(4.71,0.068,0,-0.06),(5.22,-0.03,0,0.025),(7,0,0,0)])
                 } else if part == "tail" {
                     TrailPerformance.pivot(mesh,SCNVector3(0,0.167,-0.32))
                     TrailPerformance.play(mesh, [(0.27,0,0.22,0.47),(0.56,0,-0.12,0),(0.81,0,0.16,0.33),(1.13,0,0,0),(1.84,0,0,0)])
@@ -222,7 +232,7 @@ private enum PlazaAssets {
             target.addChildNode(mesh)
         }
         if moving {
-            TrailPerformance.expedition(id: id, chest: chest, head: head, grouped: grouped)
+            TrailPerformance.expedition(id: id, chest: chest, head: head)
         }
         return root
     }
@@ -263,8 +273,14 @@ private enum PlazaAssets {
         root.addChildNode(boots)
         let other = tailored("rightBoot")
         root.addChildNode(other)
-        let rate = [1.11, 0.97, 1.21, 0.86, 1.05, 0.82, 1.25][style] + Double(slot % 5)*0.013
-        if moving { TrailPerformance.settle(other, hip: SCNVector3(0.145,0.71+rise,0), rate: rate, delay: [0.3,0.87,2.96,0,1.7,0.35,2.12][style]) }
+        // Splay the toes and stagger the ankles about the hips. The heel
+        // and toe remain planted as the leg above them changes shape.
+        for (index,leg) in [boots,other].enumerated() {
+            let side: Float = index == 0 ? -1 : 1
+            TrailPerformance.pivot(leg,SCNVector3(side*0.15,0.72+rise,0))
+            leg.eulerAngles.y = side * [0.18,0.11,0.13,0.2,0.16,0.23,0.15][style]
+            leg.position.z += side * [0.05,-0.024,0.02,0.064,-0.093,0.129,-0.058][style]
+        }
         let torso = SCNNode()
         torso.name = "torso"
         TrailPerformance.pivot(torso, SCNVector3(0,0.78,0))
@@ -286,11 +302,6 @@ private enum PlazaAssets {
             let shoulders = node("shoulders",tint:look.tint)
             torso.addChildNode(shoulders)
             TrailPerformance.pivot(shoulders,SCNVector3(0,1.182,0.012))
-            if moving {
-                let angle: Float = look.gear == 1 ? -1.57 : -0.51
-                TrailPerformance.play(shoulders,[(1.15,0,0,0),(1.43,0.08,0,0),(2.08,angle,0,0),
-                    (3.35,angle,0,0),(4.19,0,0,0),(7,0,0,0)],rate:rate)
-            }
         }
         let greeting = SCNNode()
         greeting.name = "greeting"
@@ -306,9 +317,6 @@ private enum PlazaAssets {
         forearm.addChildNode(palm)
         greeting.addChildNode(node("restSleeves",tint:look.tint))
         greeting.addChildNode(node("restHands",tint:complexion))
-        if moving && look.gear == 0 {
-            TrailPerformance.greet(arm: arm, forearm: forearm, palm: palm, rate: rate)
-        }
         if let prop = [1:"camera", 2:"pole", 3:"map"][look.gear] {
             gear.addChildNode(prop == "pole" ? tailored(prop) : node(prop))
         }
@@ -331,7 +339,9 @@ private enum PlazaAssets {
         let pupils = tailored("pupils")
         eyes.addChildNode(pupils)
         head.addChildNode(tailored("face", tint:complexion))
-        head.addChildNode(tailored("smile"))
+        let mouth = tailored("smile")
+        mouth.position.z = [0.001,0,0.002,0,0.011,0.008,0.009][style]
+        head.addChildNode(mouth)
         head.addChildNode(tailored("brows"))
         let hairName = (look.hat == 0 ? "" : "covered") + "hair" + String(look.hair)
         if style >= 4 {
@@ -347,31 +357,7 @@ private enum PlazaAssets {
             head.addChildNode(node("capBadge"))
         } else if look.hat == 2 { head.addChildNode(node("hat")) }
         if moving {
-            let delay = Double((slot*7+look.gear*3)%13)*0.11
-            TrailPerformance.hike(look, head: head, chest: torso, gear: gear, rate: rate)
-            TrailPerformance.glance(pupils, amount: [1,3].contains(look.gear) ? 0.007 : -0.007, rate: rate)
-            if let smile = head.childNode(withName: "smile", recursively: false) {
-                TrailPerformance.pivot(smile,SCNVector3(0,1.458,0))
-                let laugh = CAKeyframeAnimation(keyPath:"scale.y")
-                laugh.values = [[0.58,0.35,0.67,1.12,0.69,0.58], [0.81,0.91,0.39,0.41,1.16,0.81],
-                                [0.68,0.84,0.45,0.34,0.91,0.68], [0.95,1.17,0.67,0.41,0.82,0.95],
-                                [0.81,0.42,0.51,0.72,1.04,0.81], [0.64,1.12,0.78,0.42,0.95,0.64],
-                                [0.53,0.69,0.57,0.94,0.81,0.53]][style]
-                laugh.keyTimes = [0,0.16,0.37,0.49,0.66,1]
-                laugh.duration = 6.3*rate
-                laugh.repeatCount = .infinity
-                smile.addAnimation(laugh, forKey:"laugh")
-            }
-            if let brows = head.childNode(withName:"brows",recursively:false) {
-                TrailPerformance.play(brows,[(0.49,0,0.017,0),(1.5,0,0,0),(3.4,0,-0.007,0),(4.1,0,0.012,0),(5,0,0,0)],rate:rate,translate:true)
-            }
-            let blink = CAKeyframeAnimation(keyPath:"scale.y")
-            blink.values = [1,1,0.07,1,1]
-            blink.keyTimes = [0,0.76,0.782,0.804,1]
-            blink.duration = 3.25+delay
-            blink.timeOffset = delay
-            blink.repeatCount = .infinity
-            eyes.addAnimation(blink,forKey:"blink")
+            TrailActing(look,slot:slot,rise:rise).perform(root:root,torso:torso,head:head,load:gear)
         }
         return root
     }
@@ -825,14 +811,6 @@ struct TrailCastStage: UIViewRepresentable {
             actor.childNode(withName: "loadout", recursively: true)?.isHidden = wave
             actor.position = SCNVector3(offset * 1.14, 0, -abs(offset) * 0.14)
             actor.eulerAngles.y = -offset * 0.39 + (index % 2 == 0 ? -0.17 : 0.21)
-            let phase = (seed + index * 5) % 13
-            let turn = SCNAction.rotateBy(x: 0, y: offset > 0 ? -0.13 : 0.13, z: 0,
-                                          duration: 1.15 + Double(phase) * 0.05)
-            turn.timingMode = .easeInEaseOut
-            if animated {
-                actor.runAction(.repeatForever(.sequence([.wait(duration: Double(phase) * 0.15),
-                                                           turn, turn.reversed(), .wait(duration: 1.4)])))
-            }
             state.actors.addChildNode(actor)
         }
         view.isPlaying = animated
@@ -883,7 +861,9 @@ extension TrailCastStage {
         scene.rootNode.addChildNode(actor)
         let side: Float = style.isMultiple(of: 2) ? 1 : -1
         if let smile = head.childNode(withName:"smile", recursively:false) {
-            TrailPerformance.pivot(smile, SCNVector3(0,1.458,0.304))
+            let depth = smile.position.z
+            TrailPerformance.pivot(smile, SCNVector3(0,style >= 4 ? 1.436 : 1.458,0.304))
+            smile.position.z += depth
             smile.scale = SCNVector3(1.09,style == 4 ? 0.78 : 1.09,1)
             head.eulerAngles = SCNVector3(-0.035,side*0.19,-side*0.103)
             head.childNode(withName:"pupils",recursively:true)?.position.x = -side*0.007

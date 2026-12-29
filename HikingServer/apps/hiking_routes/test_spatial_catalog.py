@@ -192,3 +192,61 @@ class SpatialCatalogTests(TestCase):
         row, = self.client.get(CAT, {"routes": self.route.uuid}).json()["data"]["items"]
         self.assertNotIn("waypoints", row)
         self.assertEqual(row["photos"], version.public_photos[:1])
+
+    def test_map_windows(self):
+        client = APIClient()
+        url = BASE + "map-window/"
+        world = dict(west=-180000,east=180000,south=-85000,north=85000)
+        self.assertEqual(client.get(url,dict(world,east=-180000)).status_code,400)
+        result = client.get(url, world)
+        self.assertIn("max-age=300", result["Cache-Control"])
+        self.assertEqual(client.get(url, world, HTTP_IF_NONE_MATCH=result["ETag"]).status_code, 304)
+        data = result.json()["data"]
+        self.assertIsNone(data["next_cursor"])
+        for layer, omitted in (("routes", "places"), ("places", "routes")):
+            clusters = client.get(url, dict(world, layer=layer)).json()["data"]["clusters"]
+            self.assertTrue(all(cell[omitted] == 0 for cell in clusters))
+        self.assertFalse(data["items"])
+        self.assertFalse(data["destinations"])
+        self.assertGreater(sum(c["routes"] for c in data["clusters"]),0)
+        self.assertLessEqual(len(data["clusters"]),100)
+        x,y = int(self.place.center_lon*1000),int(self.place.center_lat*1000)
+        window = dict(west=x-500,east=x+500,south=y-500,north=y+500)
+        data = client.get(url,window).json()["data"]
+        self.assertIn(str(self.route.uuid),[r["id"] for r in data["items"]])
+        self.assertLessEqual(len(data["items"]),20)
+        data = client.get(url,dict(window,layer="places")).json()["data"]
+        self.assertFalse(data["items"])
+        self.assertIn(str(self.place.uuid),[p["id"] for p in data["destinations"]])
+        self.assertFalse(client.get(CAT,{"places_only":"1"}).json()["data"]["routes"])
+
+    def test_world_cache_honors_withdrawal(self):
+        from .map_window import _overviews
+        _overviews.clear()
+        self.addCleanup(_overviews.clear)
+        world = dict(west=-180000, east=180000, south=-90000, north=90000)
+        def count():
+            data = self.client.get(BASE + "map-window/", world).json()["data"]
+            return sum(row["routes"] for row in data["clusters"])
+        before = count()
+        self.assertEqual(before, count())
+        self.route.status = Route.Status.WITHDRAWN
+        self.route.save(update_fields=["status"])
+        self.assertEqual(count(), before - 1)
+
+    def test_window_index_missing_and_partial_start(self):
+        from .models import TrackIndex
+        x, y = self.place.center_lon, self.place.center_lat
+        window = dict(west=int(1000*x)-10, east=int(1000*x)+10,
+                      south=int(1000*y)-10, north=int(1000*y)+10)
+        def matches():
+            data = self.client.get(BASE + "map-window/", window).json()["data"]
+            return sum(row["id"] == str(self.route.uuid) for row in data["items"])
+        version = self.route.published_version
+        TrackIndex.objects.filter(version=version).delete()
+        self.assertEqual(matches(), 1)
+        for lon, lat, expected in ((x, y, 1), (None, y, 1), (x, None, 1),
+                                   (None, None, 1), (x+1, y, 0), (None, y+1, 0)):
+            TrackIndex.objects.update_or_create(version=version, defaults=dict(
+                revision=1, source_hash="test", start_lon=lon, start_lat=lat))
+            self.assertEqual(matches(), expected)

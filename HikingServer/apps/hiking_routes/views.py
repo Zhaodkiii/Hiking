@@ -290,11 +290,17 @@ class NearbyRoutes(PublicJSONView):
     def get(self, request):
         filters = validated(inputs.RouteListInput, request.query_params)
         params = validated(inputs.NearbyInput, request.query_params)
-        query = nearby_routes(s.route_filters(s.summary_routes(), filters), **params)
-        rows, cursor = page(request, query, {**filters, **params})
+        # Keep JSON geometry and guides out of the distance sort. Recheck public
+        # visibility when hydrating the page and never attach a stale distance.
+        query = nearby_routes(s.route_filters(s.published_routes(), filters), **params)
+        ranked = query.values("id", "published_version_id", "start_distance_m")
+        keys, cursor = page(request, ranked, {**filters, **params})
+        rows = s.route_filters(s.summary_routes(), filters).in_bulk([k["id"] for k in keys])
         return success_response({
-            "items": [{**s.route_summary(row),
-                       "start_distance_m": round(row.start_distance_m, 1)} for row in rows],
+            "items": [{**s.route_summary(rows[k["id"]]),
+                       "start_distance_m": round(k["start_distance_m"], 1)}
+                      for k in keys if k["id"] in rows
+                      and rows[k["id"]].published_version_id == k["published_version_id"]],
             "next_cursor": cursor,
         })
 

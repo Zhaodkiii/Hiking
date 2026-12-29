@@ -482,7 +482,6 @@ struct SupportMainCoordinatorView: View {
             guard scenePhase == .active, hikingNetwork.hasEvaluatedPath, hikingNetwork.isSatisfied else { return }
             repeat {
                 await HikingCatalogSync.shared.refresh(api: destinationAPI)
-                await HikingCatalogSync.shared.syncLocalCatalog(server: destinationAPI.baseURL)
                 do { try await Task.sleep(for: .seconds(Int.random(in: 90...150))) } catch { return }
             } while !Task.isCancelled
         }

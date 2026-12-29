@@ -4,6 +4,7 @@ import SwiftUI
 /// Inputs for the exploration layer of the shared MapKit surface.
 struct HomeMapBrowse {
     let groups: [HomeExploreGroup]
+    var density: [HomeDensity] = []
     let focus: String?
     let live: Bool
     let satellite: Bool
@@ -69,8 +70,13 @@ final class HomeMarkerView: MKAnnotationView {
     func bind(_ marker: HomeMarker) {
         annotation = marker
         let groups = marker.cluster.groups
-        let many = groups.count > 1
-        let label = many ? L10n.ui("{1} 处", "\(groups.count)") : groups[0].label
+        let many = groups.count > 1 || marker.cluster.density != nil
+        let label: String
+        if let bin = marker.cluster.density {
+            label = bin.routes > 0 ? L10n.ui("{1} 条线路", "\(bin.routes)") : L10n.ui("{1} 个地点", "\(bin.places)")
+        } else {
+            label = many ? L10n.ui("{1} 处", "\(groups.count)") : (groups.first?.label ?? "")
+        }
         var config = UIButton.Configuration.filled()
         config.baseBackgroundColor = .systemBackground
         config.baseForegroundColor = .label
@@ -78,7 +84,7 @@ final class HomeMarkerView: MKAnnotationView {
         config.contentInsets = .init(top: 6, leading: 9, bottom: 6, trailing: 10)
         config.attributedTitle = AttributedString(label, attributes: AttributeContainer().font(UIFont.boldSystemFont(ofSize: 13)))
         config.titleLineBreakMode = .byTruncatingTail
-        if many || groups[0].place != nil {
+        if many || groups.first?.place != nil {
             config.image = UIImage(systemName: many ? "square.stack.3d.up.fill" : "mountain.2.circle.fill")?
                 .withTintColor(.systemGreen, renderingMode: .alwaysOriginal)
             config.imagePadding = 5
@@ -253,6 +259,13 @@ final class HomeMarkerView: MKAnnotationView {
 
     func select(_ marker: HomeMarker, on map: MKMapView, input: HomeMapBrowse, animated: Bool) {
         let groups = marker.cluster.groups
+        if marker.cluster.density != nil {
+            beganPan()
+            let width = map.visibleMapRect.width * MKMetersPerMapPointAtLatitude(marker.coordinate.latitude)
+            let frame = HomeMapFrame(center: marker.coordinate, meters: min(1_500_000, max(20_000, width / 4)))
+            map.setVisibleMapRect(frame.rect(size: map.bounds.size, bottom: input.bottom), animated: animated)
+            return
+        }
         if groups.count == 1 { input.select(groups[0]); return }
         if groups.compactMap(\.coordinate).allSatisfy({ MKMapPoint($0).distance(to: MKMapPoint(marker.coordinate)) < 600 }) {
             input.choose(groups)
@@ -401,7 +414,11 @@ final class HomeMarkerView: MKAnnotationView {
 
     private func render(_ map: MKMapView, input: HomeMapBrowse) {
         guard map.bounds.width > 0 else { return }
-        let clusters = HomeMapCluster.make(input.markerGroups, scale: map.visibleMapRect.width / map.bounds.width)
+        var clusters = HomeMapCluster.make(input.markerGroups, scale: map.visibleMapRect.width / map.bounds.width)
+        for bin in input.density {
+            let center = HikingCoordinates.display(.init(latitude: bin.lat, longitude: bin.lon))
+            clusters.append(HomeMapCluster(coordinate: center, groups: [], density: bin))
+        }
         // Search and focused routes have their own overlays. Panning can change
         // which badges are visible even when the cluster signature is unchanged.
         let rect = map.visibleMapRect
@@ -422,7 +439,8 @@ final class HomeMarkerView: MKAnnotationView {
             return colorIndices[route.versionId]
         }
         let keys = clusters.map { cluster in
-            "\(badgeIndex(cluster) ?? -1):\(cluster.coordinate.latitude),\(cluster.coordinate.longitude):" + cluster.groups.map { $0.id + $0.label }.joined(separator: "|")
+            if let d = cluster.density { return "\(cluster.id):\(d.routes):\(d.places)" }
+            return "\(badgeIndex(cluster) ?? -1):\(cluster.coordinate.latitude),\(cluster.coordinate.longitude):" + cluster.groups.map { $0.id + $0.label }.joined(separator: "|")
         }
         guard keys != signature else { return }
         removeAnnotations(map)
