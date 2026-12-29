@@ -136,6 +136,7 @@ struct CustomCameraFullScreenView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIViewController {
         CustomCameraHostViewController(
+            feedback: context.environment.appFeedback,
             onMediaBatchCaptured: onMediaBatchCaptured,
             onImageCaptured: onImageCaptured,
             onVideoCaptured: onVideoCaptured,
@@ -158,6 +159,7 @@ final class CustomCameraHostViewController: UIHostingController<AnyView> {
 
     init(
         chatSession: ChatCameraSession? = nil,
+        feedback: AppFeedback = AppFeedback(),
         onMediaBatchCaptured: @escaping ([CustomCameraMedia]) -> Void,
         onImageCaptured: @escaping (UIImage) -> Void,
         onVideoCaptured: @escaping (URL, UIImage) -> Void,
@@ -195,7 +197,7 @@ final class CustomCameraHostViewController: UIHostingController<AnyView> {
                 onVideoCaptured(video, Self.makeVideoThumbnail(from: video))
             }
             .startSession()
-        super.init(rootView: AnyView(cameraView))
+        super.init(rootView: AnyView(cameraView.environment(\.appFeedback, feedback)))
     }
 
     @available(*, unavailable)

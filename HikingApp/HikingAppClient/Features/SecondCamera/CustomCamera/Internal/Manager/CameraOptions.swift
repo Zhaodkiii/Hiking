@@ -15,7 +15,6 @@ struct CameraOptions {
     var dimensions: [CMVideoDimensions] = []
     var size: CMVideoDimensions?
     var saving = false
-    var saveError: String?
     var configuring = false
     var finishing = false
     var locked = false

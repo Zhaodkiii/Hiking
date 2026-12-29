@@ -437,7 +437,7 @@ struct HikingHomeView: View {
                 }.font(.subheadline)
             }
             if !clusters.isEmpty {
-                Label("放大地图或点按聚合标记查看附近线路", systemImage: "plus.magnifyingglass")
+                Label(L10n.ui("放大地图或点按聚合标记查看附近线路"), systemImage: "plus.magnifyingglass")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else if visible.isEmpty && nextCursor == nil && !recommendationFailed {
                 ContentUnavailableView {
@@ -463,7 +463,7 @@ struct HikingHomeView: View {
                 if moreFailed {
                     Button(L10n.ui("加载失败，点此重试")) { Task { await loadRoutes(region, cursor: nextCursor) } }
                 } else {
-                    Button("加载更多地点与线路") { Task { await loadRoutes(region, cursor: nextCursor) } }
+                    Button(L10n.ui("加载更多地点与线路")) { Task { await loadRoutes(region, cursor: nextCursor) } }
                         .disabled(requestID != nil)
                 }
             }

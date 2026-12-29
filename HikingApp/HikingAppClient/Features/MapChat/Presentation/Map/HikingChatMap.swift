@@ -39,7 +39,7 @@ struct HikingChatMap: View {
     @State private var duration = 0
     @State private var anonymous = false
     @State private var confirm = false
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var retry = UUID()
     @State private var now = Date()
     @State private var offset = 0.0
@@ -104,9 +104,6 @@ struct HikingChatMap: View {
             } message: {
                 Text(L10n.ui("队员可以查看你的坐标、方向和线路进度，约每分钟更新一次。离开地图或进入后台将停止共享。"))
             }
-            .alert(L10n.ui("地图共享"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-                Button(L10n.ui("知道了")) { notice = nil }
-            } message: { Text(notice ?? "") }
             .onChange(of: phase) { _, value in if value == .background { clear() } }
             .onChange(of: recordingHere) { _, active in
                 if !active {
@@ -456,7 +453,7 @@ struct HikingChatMap: View {
                 if remaining <= Double(interval) { break }
             }
         } catch {
-            if !Task.isCancelled, epoch == generation { notice = error.localizedDescription }
+            if !Task.isCancelled, epoch == generation { feedback.error(error.localizedDescription, source: "chat.map") }
         }
         if !Task.isCancelled, epoch == generation {
             if anonymousOnly { anonymous = false } else { duration = 0; expires = nil }

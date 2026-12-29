@@ -82,6 +82,28 @@ extension ChatContractTests {
         XCTAssertTrue(ChatThumbnailPrefetch.candidates(in: [], visible: 5...5, room: "r", direction: 1).isEmpty)
     }
 
+    @MainActor func testImagePermissionRefreshKeepsReadableHistory() async throws {
+        let store = try ChatStore(directory: nil)
+        let message = photoMessage("a")
+        var room = ChatRoom(roomId: "r", title: "山路", type: "destination", state: "open", revision: 1,
+            timezone: "Asia/Shanghai", capabilities: ["read", "send", "text"], visibilityRevision: 4,
+            serverTime: message.publishedAt)
+        room.writeValidUntil = room.serverTime
+        try await store.history(.init(items: [message], watermark: "1", visibilityRevision: 4,
+                                      serverTime: message.publishedAt), in: room)
+        let stale = try await store.needsWriteRefresh(room.id)
+        XCTAssertTrue(stale)
+        let cached = try await store.room(room.id)
+        XCTAssertNotNil(cached)
+        room.capabilities.append("image")
+        room.writeValidUntil = "2099-12-13T02:01:00Z"
+        try await store.updateAccess(room)
+        let fresh = try await store.needsWriteRefresh(room.id)
+        XCTAssertFalse(fresh)
+        let updated = try await store.room(room.id)
+        XCTAssertTrue(updated?.capabilities.contains("image") == true)
+    }
+
     @MainActor func testOfflineFileOutlivesDownloadURLAndRoomRefreshWithoutRenewal() async throws {
         let message = photoMessage("a")
         let photo = try XCTUnwrap(message.media)

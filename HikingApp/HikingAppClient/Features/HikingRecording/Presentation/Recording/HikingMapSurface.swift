@@ -206,7 +206,7 @@ struct HikingMapSurface: View {
     private var authorized: Bool { HikingMapTracking.allowed(authorization) }
     @State private var toolbarHeight: CGFloat = 54
     @State private var inputHeight: CGFloat = 0
-    @State private var navigationFeedback: String?
+    @Environment(\.appFeedback) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Inspector: Int, Identifiable {
@@ -425,15 +425,9 @@ struct HikingMapSurface: View {
             if !previewingRecovery && authorization == .notDetermined { onRequestLocation() }
         }
         .onChange(of: tracking.mode) {
-            navigationFeedback = modeName
             onHeadingFollow?(authorized && tracking.mode != .none)
         }
         .onDisappear { onHeadingFollow?(false) }
-        .task(id: navigationFeedback) {
-            guard navigationFeedback != nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { navigationFeedback = nil }
-        }
         .foregroundStyle(.primary)
     }
 
@@ -535,7 +529,7 @@ struct HikingMapSurface: View {
         if case .approaching = deviationStatus, tracking.mode == .none, !isPaused, previewID == nil {
             return L10n.ui("回到我的位置")
         }
-        return navigationFeedback
+        return nil
     }
 
     private var navigationButton: some View {
@@ -566,7 +560,10 @@ struct HikingMapSurface: View {
 
     private func selectTracking(_ mode: MKUserTrackingMode) {
         guard authorized && !previewingRecovery else { onRequestLocation(); return }
+        let previous = tracking.mode
         tracking.selectFromControl(mode, heading: heading, animated: !reduceMotion)
+        // Panning, automatic fixes and restoring a session are not user requests for a mode change.
+        if previous != mode { feedback.info(mode.hikingButton.title, source: "recording.tracking") }
     }
 
     private func tool(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {

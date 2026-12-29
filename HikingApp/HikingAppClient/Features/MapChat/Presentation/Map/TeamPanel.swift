@@ -427,9 +427,6 @@ struct TeamDetailsView: View {
 
 extension View {
     func teamProblem(_ problem: Binding<String?>) -> some View {
-        alert(L10n.ui("操作未完成"), isPresented: Binding(get: { problem.wrappedValue != nil },
-                                            set: { if !$0 { problem.wrappedValue = nil } })) {
-            Button(L10n.ui("知道了"), role: .cancel) { problem.wrappedValue = nil }
-        } message: { Text(problem.wrappedValue ?? "") }
+        modifier(LiveChatNotice(kind: .teamError, notice: problem))
     }
 }

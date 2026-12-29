@@ -107,6 +107,9 @@ enum AuthAssembly {
 
 
 enum NotificationAssembly {
+    // System callbacks can arrive before the first SwiftUI view exists.
+    @MainActor static let live = makeCore(logger: ConsoleLogger())
+
     static func makeCore(logger: Logger) -> NotificationAssemblyProduct {
         logger.info("NotificationAssembly 装配通知核心", module: .app)
         let notificationStore = NotificationStore()
@@ -123,11 +126,7 @@ enum NotificationAssembly {
             inboxStore: notificationInboxStore,
             metricsStore: notificationMetricsStore
         )
-        let publishNotificationUseCase = PublishNotificationUseCase(
-            queue: notificationQueue,
-            deliveryCoordinator: notificationDelivery,
-            logger: logger
-        )
+        let publishNotificationUseCase = PublishNotificationUseCase(deliveryCoordinator: notificationDelivery)
         let notificationClient = DefaultNotificationClient(publishUseCase: publishNotificationUseCase)
         notificationDelivery.startIfNeeded()
         let routeCoordinator = RouteCoordinator(logger: logger)

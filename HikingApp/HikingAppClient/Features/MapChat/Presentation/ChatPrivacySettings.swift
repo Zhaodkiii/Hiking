@@ -6,7 +6,7 @@ struct ChatPrivacySettings: View {
     @State private var blocks = ChatPages<ChatRelation>()
     @State private var denies = ChatPages<ChatRelation>()
     @State private var cases = ChatPages<ChatCase>()
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var cleanup: ChatCleanup?
     @State private var preview: ChatCleanupPreview?
     @State private var appeal: ChatCase?
@@ -24,7 +24,7 @@ struct ChatPrivacySettings: View {
                 Button(L10n.ui("清除历史消息中的位置"), role: .destructive) {
                     Task {
                         do { preview = try await runtime.api.get("me/location-cleanups/preview/") }
-                        catch { notice = error.localizedDescription }
+                        catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.privacy") } }
                     }
                 }
                 if let cleanup {
@@ -63,7 +63,7 @@ struct ChatPrivacySettings: View {
                     cleanup = latest
                     if latest.completedAt != nil { runtime.invalidateArchive() }
                 } catch {
-                    if !Task.isCancelled { notice = L10n.ui("清除进度暂时不可用。") }
+                    if !Task.isCancelled { feedback.warning(L10n.ui("清除进度暂时不可用。"), source: "chat.privacy") }
                     return
                 }
             }
@@ -79,8 +79,8 @@ struct ChatPrivacySettings: View {
                             body: ChatStartCleanupBody(confirmationToken: item.confirmationToken,
                                                        clientRequestId: UUID().uuidString))
                         cleanup = job
-                        notice = job.completedAt == nil ? L10n.ui("已提交清除申请") : L10n.ui("已清除 {1} 条位置", "\(job.affectedCount)")
-                    } catch { notice = error.localizedDescription }
+                        feedback.success(job.completedAt == nil ? L10n.ui("已提交清除申请") : L10n.ui("已清除 {1} 条位置", "\(job.affectedCount)"), source: "chat.privacy")
+                    } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.privacy") } }
                 }
             }
         }
@@ -94,7 +94,7 @@ struct ChatPrivacySettings: View {
                         let _: ChatCase = try await runtime.api.post("me/appeals/",
                             body: ChatAppealBody(caseId: item.id, reason: reason))
                         await cases.load(runtime.api, "me/cases/")
-                    } catch { notice = error.localizedDescription }
+                    } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.privacy") } }
                 }
             }.disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -109,19 +109,18 @@ struct ChatPrivacySettings: View {
                         let list = path == "me/blocks/" ? blocks : denies
                         await list.load(runtime.api, path)
                         try await runtime.refreshThreads()
-                    } catch { notice = error.localizedDescription }
+                    } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.privacy") } }
                 }
             }
             Button(L10n.ui("取消"), role: .cancel) {}
         } message: { item in
             Text(removalPath == "me/blocks/" ? L10n.ui("将重新显示「{1}」的可见消息。", "\(item.name)") : L10n.ui("「{1}」可按当前隐私设置与你联系。", "\(item.name)"))
         }
-        .chatNotice($notice)
     }
 
     private func load() async {
         do { prefs = try await runtime.api.get("me/contact-settings/") }
-        catch { if !Task.isCancelled { notice = error.localizedDescription } }
+        catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.privacy") } }
         await blocks.load(runtime.api, "me/blocks/")
         await denies.load(runtime.api, "me/denies/")
         await cases.load(runtime.api, "me/cases/")
@@ -138,7 +137,7 @@ struct ChatPrivacySettings: View {
                     prefs = try await runtime.api.patch("me/contact-settings/",
                         body: ChatUpdatePrefsBody(allowStrangerDm: changed.allowStrangerDm,
                                                   expectedRevision: current.revision))
-                } catch { notice = error.localizedDescription; await load() }
+                } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.privacy") }; await load() }
             }
         })
     }

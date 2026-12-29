@@ -102,12 +102,11 @@ extension SecondCameraImageEditorViewController {
                         )
                         vc.model.append(item: item)
                         modal.dismiss {
-                            let toast = SecondCameraEditorToastController(text: SecondCameraEditorLocalizedString(
+                            guard vc.viewIfLoaded?.window != nil else { return }
+                            vc.feedback.info(SecondCameraEditorLocalizedString(
                                 "IMAGE_EDITOR_BLUR_TOAST",
                                 comment: "A toast indicating that you can blur more faces after detection",
-                            ))
-                            let inset = vc.view.safeAreaInsets.bottom + 90
-                            toast.presentToastView(from: .bottom, of: vc.view, inset: inset)
+                            ), source: "camera.blur")
                         }
                     }
                 }

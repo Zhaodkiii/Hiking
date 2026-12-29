@@ -105,7 +105,7 @@ struct HikingActivityDeletion: ViewModifier {
     @Binding var proposed: HikingSavedRecord?
     var onDeleted: () -> Void = {}
     @State private var pendingDelete: Deletion?
-    @State private var failure: String?
+    @Environment(\.appFeedback) private var feedback
 
     private struct Deletion {
         let record: HikingSavedRecord
@@ -130,7 +130,7 @@ struct HikingActivityDeletion: ViewModifier {
                   current.state?.ownerID == request.state?.ownerID,
                   current.state?.localRevision == request.state?.localRevision,
                   current.state?.serverRevision == request.state?.serverRevision else {
-                failure = L10n.ui("账号或活动版本已变化，请重新确认删除范围。")
+                feedback.error(L10n.ui("账号或活动版本已变化，请重新确认删除范围。"), title: L10n.ui("删除失败"), source: "recording.delete")
                 return
             }
             if current.linked, let account = current.state?.ownerID,
@@ -138,16 +138,16 @@ struct HikingActivityDeletion: ViewModifier {
                 do {
                     try HikingPublicationCoordinator.shared.cancelForActivityDeletion(account: account, activityID: activity)
                 } catch {
-                    failure = L10n.ui("无法保存取消发布请求，活动仍保留在本机。请重试。")
+                    feedback.error(L10n.ui("无法保存取消发布请求，活动仍保留在本机。请重试。"), title: L10n.ui("删除失败"), source: "recording.delete")
                     return
                 }
             }
             if session.delete(request.record) {
                 onDeleted()
             } else {
-                failure = session.locationMessage ?? L10n.ui("请稍后再试。")
+                feedback.error(session.locationMessage ?? L10n.ui("请稍后再试。"), title: L10n.ui("删除失败"), source: "recording.delete")
             }
-        } catch { failure = error.localizedDescription }
+        } catch { feedback.error(error.localizedDescription, title: L10n.ui("删除失败"), source: "recording.delete") }
     }
 
     func body(content: Content) -> some View {
@@ -155,7 +155,7 @@ struct HikingActivityDeletion: ViewModifier {
             guard let record = proposed else { return }
             proposed = nil
             do { pendingDelete = try deletion(for: record) }
-            catch { failure = error.localizedDescription }
+            catch { feedback.error(error.localizedDescription, title: L10n.ui("删除失败"), source: "recording.delete") }
         }
         .confirmationDialog(L10n.ui("删除这次徒步记录？"), isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
@@ -167,9 +167,6 @@ struct HikingActivityDeletion: ViewModifier {
                  ? L10n.ui("将删除本机和云端的活动并请求取消待发布任务。离线时，联网后才会生效，期间线路可能发布。已公开的线路仍会保留，需单独下架。")
                  : L10n.ui("将移除本机的活动、轨迹、标记、评价及照片。尚未备份的内容将无法恢复。已公开的线路仍会保留。"))
         }
-        .alert(L10n.ui("删除失败"), isPresented: Binding(
-            get: { failure != nil }, set: { if !$0 { failure = nil } }
-        )) { Button(L10n.ui("好")) {} } message: { Text(failure ?? "") }
     }
 }
 

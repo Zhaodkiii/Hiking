@@ -13,6 +13,30 @@ final class AccountManagementViewModel: ObservableObject {
     @Published private(set) var isRequestingIdentityReauthOTP = false
     @Published private(set) var isRequestingIdentityTargetOTP = false
     @Published private(set) var errorMessage: String?
+    @Published private(set) var otpError: String?
+    @Published private(set) var isVerifyingOTP = false
+    @Published private(set) var isRequestingDeactivationOTP = false
+
+    // Reopening the same operation with the same target is still a new flow.
+    private var identityAttempt = UUID()
+    private var deactivationAttempt = UUID()
+
+    private func resetIdentityAttempt() {
+        identityAttempt = UUID()
+        otpError = nil
+        stopIdentityCountdown()
+        isRequestingIdentityReauthOTP = false
+        isRequestingIdentityTargetOTP = false
+        isVerifyingOTP = false
+    }
+
+    private func resetDeactivationAttempt() {
+        deactivationAttempt = UUID()
+        otpError = nil
+        stopCountdown()
+        isRequestingDeactivationOTP = false
+    }
+
     @Published var options = AccountDeactivationOptions()
     @Published var otpCode = ""
     @Published var identityReauthOTPCode = ""
@@ -146,19 +170,20 @@ final class AccountManagementViewModel: ObservableObject {
             identityList = identities
             errorMessage = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
             errorMessage = localizedErrorMessage(for: error)
         }
     }
 
     func beginDeactivation() {
+        resetDeactivationAttempt()
         otpCode = ""
         errorMessage = nil
         flowState = .chooseVerification
     }
 
     func cancelFlow() {
-        stopCountdown()
+        resetDeactivationAttempt()
         otpCode = ""
         flowState = .idle
     }
@@ -189,6 +214,15 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func requestVerification(_ channel: AccountVerificationChannel) async {
+        guard !isRequestingDeactivationOTP, resendCountdown == 0 else { return }
+        switch flowState {
+        case .chooseVerification, .enteringOTP: break
+        default: return
+        }
+        let attempt = deactivationAttempt
+        isRequestingDeactivationOTP = true
+        defer { if deactivationAttempt == attempt { isRequestingDeactivationOTP = false } }
+        otpError = nil
         errorMessage = nil
         otpCode = ""
         switch channel {
@@ -200,16 +234,23 @@ final class AccountManagementViewModel: ObservableObject {
                     channel: channel,
                     session: currentSession
                 )
+                guard deactivationAttempt == attempt else { return }
                 flowState = .enteringOTP(channel, otpID: context.otpID)
                 startCountdown(seconds: min(max(context.expiresIn, 30), 120))
             } catch {
-                flowState = .failed(localizedErrorMessage(for: error))
+                guard deactivationAttempt == attempt, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
+                if case .enteringOTP = flowState {
+                    otpError = localizedErrorMessage(for: error)
+                } else {
+                    flowState = .failed(localizedErrorMessage(for: error))
+                }
             }
         }
     }
 
     func requestIdentityReauth(_ channel: AccountVerificationChannel) async {
-        guard let operation = identityFlowState.operation else { return }
+        guard case .choosingReauth(let operation) = identityFlowState else { return }
+        otpError = nil
         identityReauthOTPCode = ""
         errorMessage = nil
 
@@ -223,10 +264,12 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func requestIdentityReauthOTP(_ channel: AccountVerificationChannel) async {
-        guard isRequestingIdentityReauthOTP == false else { return }
-        guard case .reauthOTP(let operation, _, _) = identityFlowState else { return }
+        guard !isRequestingIdentityReauthOTP, !isVerifyingOTP, identityResendCountdown == 0 else { return }
+        guard case .reauthOTP(let operation, let expected, _) = identityFlowState, expected == channel else { return }
+        let attempt = identityAttempt
+        otpError = nil
         isRequestingIdentityReauthOTP = true
-        defer { isRequestingIdentityReauthOTP = false }
+        defer { if identityAttempt == attempt { isRequestingIdentityReauthOTP = false } }
 
         identityReauthOTPCode = ""
         errorMessage = nil
@@ -238,6 +281,7 @@ final class AccountManagementViewModel: ObservableObject {
                 purpose: operation.purpose,
                 session: currentSession
             )
+            guard attempt == identityAttempt else { return }
             switch result {
             case .otp(let otpID, let expiresIn):
                 identityFlowState = .reauthOTP(operation, channel, otpID: otpID)
@@ -246,21 +290,30 @@ final class AccountManagementViewModel: ObservableObject {
                 identityFlowState = .reauthApple(operation)
             }
         } catch {
-            identityFlowState = .reauthOTP(operation, channel, otpID: nil)
-            errorMessage = localizedErrorMessage(for: error)
+            guard attempt == identityAttempt, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
+            otpError = localizedErrorMessage(for: error)
         }
     }
 
     func verifyIdentityReauthOTPIfReady() {
-        guard identityReauthOTPCode.count == 6 else { return }
+        if !identityReauthOTPCode.isEmpty { otpError = nil }
+        guard !isVerifyingOTP, !isRequestingIdentityReauthOTP, identityReauthOTPCode.count == 6 else { return }
         guard case .reauthOTP(let operation, let channel, let otpID) = identityFlowState else { return }
         guard let otpID else { return }
-        Task { await verifyIdentityReauth(operation: operation, channel: channel, otpID: otpID) }
+        let attempt = identityAttempt
+        isVerifyingOTP = true
+        Task {
+            guard identityAttempt == attempt else { return }
+            defer { if identityAttempt == attempt { isVerifyingOTP = false } }
+            await verifyIdentityReauth(operation: operation, channel: channel, otpID: otpID)
+        }
     }
 
     func completeIdentityAppleReauth(identityToken: String, authorizationCode: String?, userIdentifier: String) {
         guard case .reauthApple(let operation) = identityFlowState else { return }
+        let attempt = identityAttempt
         Task {
+            guard attempt == identityAttempt else { return }
             await verifyIdentityReauth(
                 operation: operation,
                 channel: .apple,
@@ -278,7 +331,9 @@ final class AccountManagementViewModel: ObservableObject {
     func completeIdentityAppleBind(identityToken: String, authorizationCode: String?, userIdentifier: String) {
         guard case .enteringTarget(let operation, let ticket) = identityFlowState else { return }
         guard case .bind = operation else { return }
+        let attempt = identityAttempt
         Task {
+            guard attempt == identityAttempt else { return }
             await submitBindOrChange(
                 operation: operation,
                 ticket: ticket,
@@ -292,14 +347,16 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func handleIdentityAppleBindCancelled() {
-        guard case .enteringTarget(let operation, let ticket) = identityFlowState else { return }
-        identityFlowState = .enteringTarget(operation, ticket: ticket)
+        guard case .enteringTarget = identityFlowState else { return }
+        restartIdentityFlow()
     }
 
     func requestTargetOTP() async {
-        guard isRequestingIdentityTargetOTP == false else { return }
+        guard !isRequestingIdentityTargetOTP, !isVerifyingOTP, identityResendCountdown == 0 else { return }
+        let attempt = identityAttempt
+        otpError = nil
         isRequestingIdentityTargetOTP = true
-        defer { isRequestingIdentityTargetOTP = false }
+        defer { if identityAttempt == attempt { isRequestingIdentityTargetOTP = false } }
 
         identityTargetOTPCode = ""
         errorMessage = nil
@@ -315,10 +372,15 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func submitIdentityTargetOTPIfReady() {
-        guard identityTargetOTPCode.count == 6 else { return }
+        if !identityTargetOTPCode.isEmpty { otpError = nil }
+        guard !isRequestingIdentityTargetOTP, !isVerifyingOTP, identityTargetOTPCode.count == 6 else { return }
         guard case .targetOTP(let operation, let ticket, let otpID, let target) = identityFlowState else { return }
 
+        let attempt = identityAttempt
+        isVerifyingOTP = true
         Task {
+            guard attempt == identityAttempt else { return }
+            defer { if identityAttempt == attempt { isVerifyingOTP = false } }
             switch operation {
             case .bind(let provider):
                 switch (provider, target) {
@@ -379,7 +441,8 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func completeOTPIfReady() {
-        guard otpCode.count == 6 else { return }
+        if !otpCode.isEmpty { otpError = nil }
+        guard !isRequestingDeactivationOTP, otpCode.count == 6 else { return }
         guard case .enteringOTP(let channel, let otpID) = flowState else { return }
         switch channel {
         case .phone:
@@ -394,6 +457,7 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func completeAppleReauth(identityToken: String, authorizationCode: String?, userIdentifier: String) {
+        guard case .appleReauth = flowState else { return }
         flowState = .finalConfirmation(
             .apple(
                 identityToken: identityToken,
@@ -404,14 +468,17 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     func failAppleReauth(_ error: Error) {
-        flowState = .failed(error.localizedDescription)
+        guard case .appleReauth = flowState else { return }
+        if AuthUserFacingErrorMapper.isAppleSignInCancelled(error) {
+            beginDeactivation()
+            return
+        }
+        flowState = .failed(localizedErrorMessage(for: error))
     }
 
     func submitFinalDeactivation() async {
-        guard case .finalConfirmation(let verification) = flowState else {
-            flowState = .failed(AccountManagementError.missingVerificationProof.localizedDescription)
-            return
-        }
+        guard case .finalConfirmation(let verification) = flowState else { return }
+        let attempt = deactivationAttempt
         let original = sessionStore.state
         flowState = .submitting
         do {
@@ -420,7 +487,18 @@ final class AccountManagementViewModel: ObservableObject {
             flowState = .completed(result)
             await signOut(session: session)
         } catch {
-            flowState = .failed(localizedErrorMessage(for: error))
+            guard attempt == deactivationAttempt, sessionStore.state == original else { return }
+            if AuthUserFacingErrorMapper.verificationMessage(for: error) != nil {
+                otpCode = ""
+                switch verification {
+                case .phone(let id, _): flowState = .enteringOTP(.phone(profile?.phoneNumber ?? ""), otpID: id)
+                case .email(let id, _): flowState = .enteringOTP(.email(profile?.email ?? ""), otpID: id)
+                case .apple: flowState = .failed(localizedErrorMessage(for: error)); return
+                }
+                otpError = localizedErrorMessage(for: error)
+            } else {
+                flowState = .failed(localizedErrorMessage(for: error))
+            }
         }
     }
 
@@ -436,8 +514,13 @@ final class AccountManagementViewModel: ObservableObject {
             sessionStore.setSignedOut()
         } catch {
             sessionStore.cancelSignOut()
+            guard !Task.isCancelled, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
             errorMessage = localizedErrorMessage(for: error)
         }
+    }
+
+    func clearTargetIssue() {
+        if case .enteringTarget = identityFlowState { otpError = nil }
     }
 
     func clearError() {
@@ -451,7 +534,7 @@ final class AccountManagementViewModel: ObservableObject {
 
     func backToIdentityTargetInput() {
         guard case .targetOTP(let operation, let ticket, _, _) = identityFlowState else { return }
-        stopIdentityCountdown()
+        resetIdentityAttempt()
         identityTargetOTPCode = ""
         lockedIdentityTargetPhone = nil
         lockedIdentityTargetEmail = nil
@@ -490,6 +573,7 @@ final class AccountManagementViewModel: ObservableObject {
         appleCredentials: (String, String?, String)? = nil
     ) async {
         let provider = identityProvider(for: channel)
+        let attempt = identityAttempt
         let proof: AccountIdentityReauthProof
         switch channel {
         case .phone:
@@ -512,6 +596,7 @@ final class AccountManagementViewModel: ObservableObject {
                 proof: proof,
                 session: currentSession
             )
+            guard attempt == identityAttempt else { return }
             stopIdentityCountdown()
             identityReauthOTPCode = ""
             identityTargetInput = ""
@@ -522,10 +607,11 @@ final class AccountManagementViewModel: ObservableObject {
             identityTargetOTPCode = ""
             identityFlowState = .enteringTarget(operation, ticket: ticket.ticket)
         } catch {
-            if shouldStayOnReauthOTP(for: error) {
+            guard attempt == identityAttempt else { return }
+            if channel != .apple && shouldStayOnOTP(for: error) {
                 identityReauthOTPCode = ""
                 identityFlowState = .reauthOTP(operation, channel, otpID: otpID)
-                errorMessage = localizedErrorMessage(for: error)
+                if !AuthUserFacingErrorMapper.isCancelled(error) { otpError = localizedErrorMessage(for: error) }
                 return
             }
             handleIdentityOperationError(error, operation: operation, ticket: nil)
@@ -542,6 +628,7 @@ final class AccountManagementViewModel: ObservableObject {
         provider: AccountIdentityProvider? = nil,
         restoreTargetOTP: (otpID: String, target: AccountIdentityTargetSnapshot)? = nil
     ) async {
+        let attempt = identityAttempt
         identityFlowState = .submitting
         do {
             let updatedList: AccountIdentityList
@@ -573,14 +660,18 @@ final class AccountManagementViewModel: ObservableObject {
                     session: currentSession
                 )
             }
+            guard attempt == identityAttempt else { return }
             identityList = updatedList
             if let session = currentSession {
-                profile = try? await loadAccountProfileUseCase.execute(session: session)
+                let updatedProfile = try? await loadAccountProfileUseCase.execute(session: session)
+                guard attempt == identityAttempt else { return }
+                profile = updatedProfile
             }
             stopIdentityCountdown()
             clearIdentityFlowInputs(keepTarget: false)
             identityFlowState = .completed(operation)
         } catch {
+            guard attempt == identityAttempt else { return }
             handleIdentityOperationError(
                 error,
                 operation: operation,
@@ -591,6 +682,7 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     private func requestTargetOTPFromInput(operation: AccountIdentityOperation, ticket: String) async {
+        let attempt = identityAttempt
         switch operation.targetProvider {
         case .phone:
             let phone = identityTargetPhoneInput
@@ -607,6 +699,7 @@ final class AccountManagementViewModel: ObservableObject {
                     target: locked.e164,
                     operation: operation
                 )
+                guard attempt == identityAttempt else { return }
                 lockedIdentityTargetPhone = locked
                 identityTargetPhoneInput = PhoneNumberInputModel(
                     rawInput: locked.nationalNumber,
@@ -623,6 +716,7 @@ final class AccountManagementViewModel: ObservableObject {
                 )
                 startIdentityCountdown(seconds: min(max(context.expiresIn, 30), 120))
             } catch {
+                guard attempt == identityAttempt else { return }
                 lockedIdentityTargetPhone = nil
                 handleIdentityOperationError(error, operation: operation, ticket: ticket)
             }
@@ -636,6 +730,7 @@ final class AccountManagementViewModel: ObservableObject {
                     target: target,
                     operation: operation
                 )
+                guard attempt == identityAttempt else { return }
                 let locked = LockedEmailTarget(email: target)
                 lockedIdentityTargetEmail = locked
                 identityFlowState = .targetOTP(
@@ -646,6 +741,7 @@ final class AccountManagementViewModel: ObservableObject {
                 )
                 startIdentityCountdown(seconds: min(max(context.expiresIn, 30), 120))
             } catch {
+                guard attempt == identityAttempt else { return }
                 lockedIdentityTargetEmail = nil
                 handleIdentityOperationError(error, operation: operation, ticket: ticket)
             }
@@ -661,12 +757,14 @@ final class AccountManagementViewModel: ObservableObject {
         currentOtpID: String,
         target: AccountIdentityTargetSnapshot
     ) async {
+        let attempt = identityAttempt
         do {
             let context = try await requestTargetOTP(
                 provider: operation.targetProvider,
                 target: target.rawTarget,
                 operation: operation
             )
+            guard attempt == identityAttempt else { return }
             identityFlowState = .targetOTP(
                 operation,
                 ticket: ticket,
@@ -675,6 +773,7 @@ final class AccountManagementViewModel: ObservableObject {
             )
             startIdentityCountdown(seconds: min(max(context.expiresIn, 30), 120))
         } catch {
+            guard attempt == identityAttempt, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
             // 重发失败：保留原 otpID 与冻结目标，留在验证码页。
             identityFlowState = .targetOTP(
                 operation,
@@ -682,7 +781,7 @@ final class AccountManagementViewModel: ObservableObject {
                 otpID: currentOtpID,
                 target: target
             )
-            errorMessage = localizedErrorMessage(for: error)
+            otpError = localizedErrorMessage(for: error)
         }
     }
 
@@ -709,10 +808,10 @@ final class AccountManagementViewModel: ObservableObject {
         if shouldRestartIdentityReauth(for: error) {
             clearIdentityFlowInputs()
             identityFlowState = .choosingReauth(operation)
-            errorMessage = message
+            otpError = message
             return
         }
-        if shouldStayOnTargetOTP(for: error),
+        if shouldStayOnOTP(for: error),
            let ticket,
            let restoreTargetOTP {
             identityTargetOTPCode = ""
@@ -722,15 +821,15 @@ final class AccountManagementViewModel: ObservableObject {
                 otpID: restoreTargetOTP.otpID,
                 target: restoreTargetOTP.target
             )
-            errorMessage = message
+            if !AuthUserFacingErrorMapper.isCancelled(error) { otpError = message }
             return
         }
-        if shouldStayOnTargetInput(for: error), let ticket {
+        if shouldStayOnTargetInput(for: error) || AuthUserFacingErrorMapper.isNetworkUnavailable(error), let ticket {
             identityTargetOTPCode = ""
             lockedIdentityTargetPhone = nil
             lockedIdentityTargetEmail = nil
             identityFlowState = .enteringTarget(operation, ticket: ticket)
-            errorMessage = message
+            otpError = message
             return
         }
         identityFlowState = .failed(message)
@@ -748,27 +847,10 @@ final class AccountManagementViewModel: ObservableObject {
         return ticketErrors.contains(backend?.msg ?? "")
     }
 
-    private func shouldStayOnTargetOTP(for error: Error) -> Bool {
-        guard case .http(_, let backend, _) = error as? SupportNetworkError else {
-            return false
-        }
-        let stayErrors: Set<String> = [
-            "target_otp_invalid",
-            "target_otp_expired",
-            "invalid_otp"
-        ]
-        return stayErrors.contains(backend?.msg ?? "")
-    }
-
-    private func shouldStayOnReauthOTP(for error: Error) -> Bool {
-        guard case .http(_, let backend, _) = error as? SupportNetworkError else {
-            return false
-        }
-        let stayErrors: Set<String> = [
-            "otp_otp_invalid",
-            "invalid_otp"
-        ]
-        return stayErrors.contains(backend?.msg ?? "")
+    private func shouldStayOnOTP(for error: Error) -> Bool {
+        AuthUserFacingErrorMapper.verificationMessage(for: error) != nil
+            || AuthUserFacingErrorMapper.isNetworkUnavailable(error)
+            || AuthUserFacingErrorMapper.isCancelled(error)
     }
 
     private func shouldStayOnTargetInput(for error: Error) -> Bool {
@@ -782,6 +864,10 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     private func localizedErrorMessage(for error: Error) -> String {
+        if let message = AuthUserFacingErrorMapper.verificationMessage(for: error) { return message }
+        if AuthUserFacingErrorMapper.isNetworkUnavailable(error) {
+            return L10n.text("auth.notification.network_unavailable")
+        }
         if let networkError = error as? SupportNetworkError {
             switch networkError {
             case .http(let statusCode, let backend, _):
@@ -812,6 +898,7 @@ final class AccountManagementViewModel: ObservableObject {
     }
 
     private func clearIdentityFlowInputs(keepTarget: Bool = false) {
+        resetIdentityAttempt()
         identityReauthOTPCode = ""
         identityTargetOTPCode = ""
         lockedIdentityTargetPhone = nil
@@ -826,18 +913,13 @@ final class AccountManagementViewModel: ObservableObject {
     private func startCountdown(seconds: Int) {
         stopCountdown()
         resendCountdown = seconds
+        let deadline = Date.now.addingTimeInterval(TimeInterval(seconds))
         countdownTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                await MainActor.run {
-                    guard let self else { return }
-                    if self.resendCountdown > 0 {
-                        self.resendCountdown -= 1
-                    }
-                    if self.resendCountdown == 0 {
-                        self.stopCountdown()
-                    }
-                }
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                resendCountdown = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
+                if resendCountdown == 0 { return }
             }
         }
     }
@@ -851,18 +933,13 @@ final class AccountManagementViewModel: ObservableObject {
     private func startIdentityCountdown(seconds: Int) {
         stopIdentityCountdown()
         identityResendCountdown = seconds
+        let deadline = Date.now.addingTimeInterval(TimeInterval(seconds))
         identityCountdownTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                await MainActor.run {
-                    guard let self else { return }
-                    if self.identityResendCountdown > 0 {
-                        self.identityResendCountdown -= 1
-                    }
-                    if self.identityResendCountdown == 0 {
-                        self.stopIdentityCountdown()
-                    }
-                }
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                identityResendCountdown = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
+                if identityResendCountdown == 0 { return }
             }
         }
     }

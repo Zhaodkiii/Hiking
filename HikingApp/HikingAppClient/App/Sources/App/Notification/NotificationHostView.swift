@@ -1,7 +1,13 @@
+import Combine
 import SwiftUI
+import UIKit
 
+/// Attach once to the scene that actually contains this view, including when its
+/// SwiftUI hierarchy is covered by a native sheet or a full-screen controller.
 struct NotificationHostView<Content: View>: View {
-    @ObservedObject var store: NotificationStore
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    let store: NotificationStore
     let content: Content
 
     init(store: NotificationStore, @ViewBuilder content: () -> Content) {
@@ -11,136 +17,291 @@ struct NotificationHostView<Content: View>: View {
 
     var body: some View {
         content
-            .overlay(alignment: .top) {
-                VStack(spacing: 8) {
-                    if let banner = store.currentBanner {
-                        NotificationBannerView(
-                            message: banner,
-                            onTap: store.tapAction(for: banner.id),
-                            onDismiss: { store.dismissBanner(id: banner.id) }
-                        )
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    if let toast = store.currentToast {
-                        NotificationToastView(message: toast)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
+            .background {
+                FeedbackSurface(store: store, resolving: NoticeHub.shared.current?.resolving == true,
+                                active: phase == .active, voiceOver: voiceOver)
+            }
+            .onChange(of: phase, initial: true) { _, phase in
+                if phase == .background { store.enterBackground() }
+                else { store.setSceneActive(phase == .active) }
+            }
+            .onChange(of: voiceOver, initial: true) { _, value in store.setVoiceOverEnabled(value) }
+    }
+}
+
+private struct FeedbackSurface: UIViewRepresentable {
+    let store: NotificationStore
+    let resolving: Bool
+    let active: Bool
+    let voiceOver: Bool
+
+    func makeUIView(context: Context) -> FeedbackAnchor { FeedbackAnchor() }
+
+    func updateUIView(_ view: FeedbackAnchor, context: Context) {
+        view.configure(store: store, resolving: resolving, active: active, voiceOver: voiceOver)
+    }
+
+    static func dismantleUIView(_ view: FeedbackAnchor, coordinator: ()) { view.detach() }
+}
+
+/// Never make this window key. All points outside the interactive card, including
+/// the entire surface of a passive toast, must reach the underlying controller.
+final class FeedbackWindow: UIWindow {
+    weak var target: UIView?
+    override var canBecomeKey: Bool { false }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, let target, target.isUserInteractionEnabled,
+              target.bounds.contains(target.convert(point, from: self)) else { return nil }
+        return super.hitTest(point, with: event)
+    }
+}
+
+private final class FeedbackAnchor: UIView {
+    private weak var source: UIWindow?
+    private weak var store: NotificationStore?
+    private var messages: AnyCancellable?
+    private var sceneEvents: AnyCancellable?
+    private var surface: FeedbackWindow?
+    private var card: UIHostingController<FeedbackCard>?
+    private weak var alert: UIAlertController?
+    private var displayedID: UUID?
+    private var resolving = false
+    private var active = false
+    private var voiceOver = false
+    private var installedCheck = false
+    private struct Measurement: Equatable {
+        let width: CGFloat
+        let heightLimit: CGFloat
+        let textSize: UIContentSizeCategory
+    }
+    private var measured: Measurement?
+    private var measuredHeight: CGFloat = 0
+    private var refresh: Task<Void, Never>?
+    private var monitor: Task<Void, Never>?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Full-screen presentations can temporarily detach the source view.
+        guard let window else { return }
+        if source !== window {
+            removeSurface()
+            source = window
+            // Even when UIKit suspends the covered SwiftUI view, remove transient
+            // information before the system captures the application switcher.
+            if let scene = window.windowScene {
+                let events = NotificationCenter.default
+                sceneEvents = Publishers.Merge3(
+                    events.publisher(for: UIScene.willDeactivateNotification, object: scene),
+                    events.publisher(for: UIScene.didEnterBackgroundNotification, object: scene),
+                    events.publisher(for: UIScene.didActivateNotification, object: scene)
+                ).sink { [weak self] event in
+                    guard let self else { return }
+                    active = event.name == UIScene.didActivateNotification
+                    if !active { removeSurface() }
+                    if event.name == UIScene.didEnterBackgroundNotification { store?.enterBackground() }
+                    else { store?.setSceneActive(active) }
+                    schedule()
                 }
-                .padding(.top, 8)
-                .padding(.horizontal, 12)
             }
-            .alert(
-                store.currentAlert?.title ?? L10n.text("common.notice"),
-                isPresented: Binding(
-                    get: { store.currentAlert != nil },
-                    set: { if $0 == false { store.dismissAlert(id: store.currentAlert?.id) } }
-                ),
-                presenting: store.currentAlert
-            ) { _ in
-                Button(L10n.text("common.ok")) {
-                    store.dismissAlert(id: store.currentAlert?.id)
+        }
+        schedule()
+    }
+
+    func configure(store: NotificationStore, resolving: Bool, active: Bool, voiceOver: Bool) {
+        isUserInteractionEnabled = false
+        // SwiftUI can suspend updates to the presenting tree during a full-screen cover.
+        // Observe delivery directly for the entire lifetime of the scene anchor.
+        if self.store !== store {
+            self.store = store
+            messages = store.$currentMessage.sink { [weak self] _ in self?.schedule() }
+        }
+        self.resolving = resolving
+        self.active = active
+        if self.voiceOver != voiceOver {
+            self.voiceOver = voiceOver
+            removeSurface()
+        }
+        schedule()
+    }
+
+    private func schedule() {
+        refresh?.cancel()
+        refresh = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            self?.render()
+        }
+    }
+
+    func detach() {
+        sceneEvents = nil
+        messages = nil
+        refresh?.cancel()
+        monitor?.cancel()
+        monitor = nil
+        removeSurface()
+        if installedCheck { store?.setPresentationBlockCheck(nil) }
+        installedCheck = false
+        store = nil
+        source = nil
+    }
+
+    private func removeSurface() {
+        if let alert, alert.presentingViewController != nil { alert.dismiss(animated: false) }
+        alert = nil
+        surface?.isHidden = true
+        surface?.rootViewController = nil
+        surface?.windowScene = nil
+        surface = nil
+        measured = nil
+        card = nil
+        displayedID = nil
+    }
+
+    private func checkAgain() {
+        guard monitor == nil else { return }
+        // UIKit exposes no general notification for dismissal of another
+        // controller's alert. Observe only during transient feedback or a deferral.
+        let delay = voiceOver ? 400 : 200
+        monitor = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            self?.monitor = nil
+            self?.render()
+        }
+    }
+
+    private var shouldDefer: Bool {
+        guard let source, !source.isHidden, var top = source.rootViewController else { return true }
+        while let presented = top.presentedViewController { top = presented }
+        return (top is UIAlertController && top !== alert) || top.isBeingDismissed
+    }
+
+    private func render() {
+        guard active, let store, let source, let scene = source.windowScene,
+              var top = source.rootViewController else {
+            removeSurface()
+            return
+        }
+        while let presented = top.presentedViewController { top = presented }
+        if let alert, top === alert, displayedID == store.currentAlert?.id { return }
+        if !installedCheck {
+            installedCheck = true
+            store.setPresentationBlockCheck { [weak self] in
+                self?.shouldDefer ?? false
+            }
+        }
+        if shouldDefer {
+            if store.currentMessage != nil { store.coordinator?.startIfNeeded() }
+            removeSurface()
+            if resolving { checkAgain() }
+            return
+        }
+        let message = store.currentMessage
+        if displayedID != message?.id { removeSurface() }
+        guard message != nil || resolving else { removeSurface(); return }
+        if let message, message.presentation == .alert {
+            guard alert == nil else { return }
+            guard top.viewIfLoaded?.window != nil, !top.isBeingPresented else { checkAgain(); return }
+            let dialog = UIAlertController(title: message.title ?? L10n.text("common.notice"),
+                                           message: message.message, preferredStyle: .alert)
+            dialog.addAction(UIAlertAction(title: L10n.text("common.ok"), style: .default) { [weak store] _ in
+                store?.activate(id: message.id)
+            })
+            alert = dialog
+            displayedID = message.id
+            top.present(dialog, animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
+        if surface == nil {
+            let window = FeedbackWindow(windowScene: scene)
+            window.windowLevel = .normal + 1
+            window.backgroundColor = .clear
+            window.accessibilityViewIsModal = false
+            let root = UIViewController()
+            root.view.backgroundColor = .clear
+            window.rootViewController = root
+            let item = FeedbackCard(message: message, store: store, voiceOver: voiceOver)
+            let host = UIHostingController(rootView: item)
+            host.safeAreaRegions = []
+            host.view.backgroundColor = .clear
+            host.view.isUserInteractionEnabled = item.interactive
+            root.addChild(host)
+            root.view.addSubview(host.view)
+            host.didMove(toParent: root)
+            window.target = host.view
+            window.overrideUserInterfaceStyle = source.traitCollection.userInterfaceStyle
+            surface = window
+            card = host
+            displayedID = message?.id
+            window.isHidden = false
+            if voiceOver {
+                UIAccessibility.post(notification: .announcement, argument: item.announcement)
+            }
+        }
+        layoutCard(in: source, top: top)
+        checkAgain()
+    }
+
+    private func layoutCard(in source: UIWindow, top: UIViewController) {
+        guard let surface, let card else { return }
+        let safe = source.bounds.inset(by: source.safeAreaInsets)
+        let width = min(520, max(1, safe.width - 24))
+        let keyboardY = source.keyboardLayoutGuide.layoutFrame.minY
+        let bottom = min(safe.maxY, keyboardY > 0 ? keyboardY : safe.maxY)
+        let isToast = card.rootView.message?.presentation == .toast
+        let topEdge = safe.minY + (safe.height > 400 ? 60 : 48)
+        let usable = max(44, bottom - topEdge - 12)
+        let cap = min(usable, max(120, safe.height * 0.42))
+        let traits = top.traitCollection
+        if surface.overrideUserInterfaceStyle != traits.userInterfaceStyle {
+            surface.overrideUserInterfaceStyle = traits.userInterfaceStyle
+        }
+        let key = Measurement(width: width, heightLimit: cap, textSize: traits.preferredContentSizeCategory)
+        if measured != key {
+            measured = key
+            card.traitOverrides.preferredContentSizeCategory = key.textSize
+            card.rootView.expanded = false
+            card.updateTraitsIfNeeded()
+            card.view.updateTraitsIfNeeded()
+            card.view.layoutIfNeeded()
+            let ideal = ceil(card.sizeThatFits(in: CGSize(width: width, height: 10_000)).height)
+            let scrollable = ideal > cap
+            if scrollable {
+                card.rootView.expanded = true
+                card.view.isUserInteractionEnabled = true
+            } else {
+                card.view.isUserInteractionEnabled = card.rootView.interactive
+            }
+            measuredHeight = scrollable ? cap : min(ideal, cap)
+        }
+        let height = measuredHeight
+        var y = isToast ? max(topEdge, bottom - height - 72) : topEdge
+        if let view = top.viewIfLoaded {
+            let sheetY = view.convert(view.bounds, to: source).minY
+            let bar = (top as? UINavigationController)?.navigationBar
+            let controlsEnd = max(sheetY + 72, bar.map { $0.convert($0.bounds, to: source).maxY + 8 } ?? 0)
+            if top.presentingViewController != nil, y < controlsEnd, y + height > sheetY - 8 {
+                if controlsEnd + height <= bottom { y = controlsEnd }
+                else if sheetY - height - 8 >= topEdge { y = sheetY - height - 8 }
+            }
+            if let field = view.feedbackInput {
+                let rect = field.convert(field.bounds, to: source).insetBy(dx: 0, dy: -12)
+                if y < rect.maxY, y + height > rect.minY {
+                    if rect.maxY + height < bottom { y = rect.maxY }
+                    else if rect.minY - height >= topEdge { y = rect.minY - height }
                 }
-            } message: { alert in
-                Text(alert.message)
             }
-            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: store.currentBanner?.id)
-            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: store.currentToast?.id)
-    }
-}
-
-private struct NotificationToastView: View {
-    let message: NotificationMessage
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol(for: message.level))
-                .foregroundStyle(color(for: message.level))
-            Text(message.message)
-                .font(.footnote)
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.regularMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.quaternary, lineWidth: 1)
-                )
-        )
+        let frame = source.convert(CGRect(x: safe.midX - width / 2, y: y, width: width, height: height), to: surface)
+        if card.view.frame != frame { card.view.frame = frame }
     }
 }
 
-private struct NotificationBannerView: View {
-    let message: NotificationMessage
-    let onTap: (@MainActor @Sendable () -> Void)?
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol(for: message.level))
-                .foregroundStyle(color(for: message.level))
-            VStack(alignment: .leading, spacing: 2) {
-                if let title = message.title, title.isEmpty == false {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                }
-                Text(message.message)
-                    .font(.footnote)
-                    .foregroundStyle(.primary)
-            }
-            Spacer(minLength: 0)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
+private extension UIView {
+    var feedbackInput: UIView? {
+        if isFirstResponder && self is UITextInput { return self }
+        for child in subviews where !child.isHidden {
+            if let field = child.feedbackInput { return field }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.regularMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(.quaternary, lineWidth: 1)
-                )
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard let onTap else { return }
-            onDismiss()
-            onTap()
-        }
-    }
-}
-
-private func symbol(for level: NotificationLevel) -> String {
-    switch level {
-    case .success:
-        return "checkmark.circle.fill"
-    case .error:
-        return "xmark.octagon.fill"
-    case .warning:
-        return "exclamationmark.triangle.fill"
-    case .info:
-        return "info.circle.fill"
-    }
-}
-
-private func color(for level: NotificationLevel) -> Color {
-    switch level {
-    case .success:
-        return Color(uiColor: .systemGreen)
-    case .error:
-        return Color(uiColor: .systemRed)
-    case .warning:
-        return Color(uiColor: .systemOrange)
-    case .info:
-        return Color(uiColor: .systemBlue)
+        return nil
     }
 }

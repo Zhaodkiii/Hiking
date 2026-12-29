@@ -87,7 +87,7 @@ struct HikingTeamsView: View {
     @State private var failed = false
     @State private var generation = UUID()
     @State private var refresh = UUID()
-    @State private var mapsFailed = false
+    @Environment(\.appFeedback) private var feedback
     @State private var continueDraft = false
     @State private var inviteAfterPublish: String?
     @State private var confirming = false
@@ -183,7 +183,6 @@ struct HikingTeamsView: View {
                 TeamDecisionView(api: api, plan: plan, item: item)
             }
         }
-        .alert(L10n.ui("无法打开地图"), isPresented: $mapsFailed) { Button(L10n.ui("好")) {} }
     }
 
     private var sheetActions: HikingPlanningActions {
@@ -364,9 +363,11 @@ struct HikingTeamsView: View {
                     Button {
                         let item = MKMapItem(location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude), address: nil)
                         item.name = meeting?.address ?? plan.displayTitle
-                        mapsFailed = !item.openInMaps(launchOptions: [
+                        if !item.openInMaps(launchOptions: [
                             MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault
-                        ])
+                        ]) {
+                            feedback.error(L10n.ui("无法打开地图"), source: "teams.navigation")
+                        }
                     } label: { primary(L10n.ui("导航到集合点"), "location.fill") }
                 } else {
                     NavigationLink { detail(plan) } label: {

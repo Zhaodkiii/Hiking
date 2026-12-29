@@ -67,7 +67,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
         recipient.titleLabel?.adjustsFontForContentSizeCategory = true
         recipient.addAction(UIAction { [weak self] _ in
             guard let self, let album = self.album else { return }
-            self.albumAlert(L10n.ui("发送给 ") + album.config.roomTitle)
+            album.config.feedback.info(L10n.ui("发送给 ") + album.config.roomTitle, source: "chat.album")
         }, for: .touchUpInside)
         refreshRecipient()
         caption.borderStyle = .roundedRect
@@ -306,7 +306,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
             }
         } else {
             do { try session.append([current]) }
-            catch { albumAlert(error.localizedDescription); return }
+            catch { album?.config.feedback.error(error.localizedDescription, source: "chat.album"); return }
         }
         sync()
     }
@@ -321,7 +321,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
             do {
                 let result = try await ChatAlbumMedia.image(item, edge: 6000, progress: { _ in })
                 guard let self, !Task.isCancelled, current.id == item.id else { return }
-                let editor = ChatCameraBridge.editor(image: result) { [weak self] edited in
+                let editor = ChatCameraBridge.editor(image: result, feedback: album.config.feedback) { [weak self] edited in
                     guard let self, self.current.id == item.id else { return }
                     self.changing = false
                     self.edit.isEnabled = true
@@ -331,7 +331,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
                     if let i = self.session.index(item.id) { self.session.selected[i] = self.current }
                     else {
                         do { try self.session.append([self.current]) }
-                        catch { self.albumAlert(error.localizedDescription); return }
+                        catch { self.album?.config.feedback.error(error.localizedDescription, source: "chat.album"); return }
                     }
                     self.display()
                 }
@@ -339,7 +339,7 @@ final class ChatAlbumPreview: UIViewController, UIScrollViewDelegate, UITextFiel
             } catch {
                 self?.changing = false
                 self?.edit.isEnabled = true
-                if !Task.isCancelled { self?.albumAlert(error.localizedDescription) }
+                if !Task.isCancelled { self?.album?.config.feedback.error(error.localizedDescription, source: "chat.album") }
             }
         }
     }

@@ -9,69 +9,6 @@ struct NoticeWake: Hashable {
     let reachable: Bool
 }
 
-struct NoticeOverlay: View {
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.accessibilityReduceMotion) private var reducedMotion
-    @State private var hub = NoticeHub.shared
-    @State private var interacting = false
-    var body: some View {
-        VStack {
-            if hub.current?.resolving == true {
-                ProgressView(L10n.ui("正在核验通知")).padding().background(.regularMaterial, in: .rect(cornerRadius: 18))
-            } else if let message = hub.message {
-                HStack {
-                    Text(message)
-                    Spacer()
-                    Button(L10n.ui("关闭")) { hub.message = nil }
-                }.padding().background(.regularMaterial, in: .rect(cornerRadius: 18))
-                    .task(id: message) {
-                        do { try await Task.sleep(for: .seconds(6)) } catch { return }
-                        if !voiceOver { hub.message = nil }
-                    }
-            } else if let banner = hub.banner {
-                HStack {
-                    Button {
-                        hub.tapBanner(banner)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(banner.title).font(.headline)
-                                Text(banner.createdAt, style: .relative).font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: "bell.badge.fill").foregroundStyle(.tint)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                    Button(L10n.ui("关闭"), systemImage: "xmark.circle.fill") { hub.dismissBanner(banner.id) }
-                        .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 44, height: 44)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.regularMaterial, in: .rect(cornerRadius: 18))
-                .shadow(color: .black.opacity(0.09), radius: 9, y: 5)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 1).onChanged { _ in interacting = true }
-                        .onEnded { movement in
-                            interacting = false
-                            if movement.translation.height < -20 { hub.dismissBanner(banner.id) }
-                        }
-                )
-                .task(id: banner.id) {
-                    do {
-                        try await Task.sleep(for: .seconds(4))
-                        while interacting { try await Task.sleep(for: .seconds(1)) }
-                    } catch { return }
-                    if hub.banner?.id == banner.id && !voiceOver { hub.dismissBanner(banner.id) }
-                }
-                .transition(reducedMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(reducedMotion ? nil : .snappy, value: hub.banner?.id)
-        .padding(.horizontal, 12).padding(.top, 8)
-    }
-}
-
 struct NoticeDestinationView: View {
     let link: NoticeLink
     let api: DestinationAPI

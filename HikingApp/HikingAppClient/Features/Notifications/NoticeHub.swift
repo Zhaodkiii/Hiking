@@ -157,7 +157,25 @@ final class NoticeHub {
     @ObservationIgnored weak var app: AppContainer?
     var current: NoticeSession?
     @ObservationIgnored private var restoring: Task<Void, Never>?
-    var message: String?
+    private var feedback: NotificationAssemblyProduct { NotificationAssembly.live }
+    private static let foreground = "notice.foreground"
+    private static let status = "notice.status"
+
+    var message: String? {
+        get {
+            guard let shown = feedback.notificationStore.currentMessage, shown.source == Self.status else { return nil }
+            return shown.message
+        }
+        set {
+            guard let newValue else {
+                feedback.notificationStore.dismiss(source: Self.status)
+                return
+            }
+            feedback.notificationClient.publish(.init(
+                message: newValue, level: .warning, presentation: .banner, source: Self.status,
+                autoDismissAfter: 6, coalescingKey: Self.status))
+        }
+    }
     var link: NoticeLink?
     var focus: NoticeLink?
     private(set) var inboxTap: UUID?
@@ -192,35 +210,46 @@ final class NoticeHub {
         }
     }
 
-    var banner: NoticeBanner?
-    private var waiting: [NoticeBanner] = []
-
-    func offer(_ new: NoticeBanner) {
-        guard active else { return }
-        if banner == nil || new.group == banner?.group {
-            banner = new
-            current?.track("foreground_presented", new.id)
-            return
-        }
-        waiting.removeAll { $0.group == new.group || $0.expires < Date() }
-        if waiting.count < 2 { waiting.append(new) }
+    var banner: (id: String, title: String)? {
+        guard let item = feedback.notificationStore.currentBanner, item.source == Self.foreground else { return nil }
+        return (item.dedupeKey, item.message)
     }
+
+    func offer(_ new: NoticeBanner, onPresent: (@MainActor @Sendable () -> Void)? = nil) {
+        guard active, !recording, visibleRoom != new.group, new.expires > Date() else { return }
+        let owner = current
+        feedback.notificationClient.publish(.init(
+            message: new.title, level: .info, presentation: .banner,
+            dedupeKey: new.id, source: Self.foreground, autoDismissAfter: 4,
+            expiresAt: new.expires, coalescingKey: "notice.room." + new.group,
+            onPresent: { [weak owner] in
+                owner?.track("foreground_presented", new.id)
+                onPresent?()
+            },
+            onTap: { [weak self, weak owner] in
+                guard let self, let owner, owner === self.current, new.expires > Date() else { return }
+                self.tapBanner(new)
+            }))
+    }
+
     func dismissBanner(_ id: String) {
-        waiting.removeAll { $0.id == id || $0.expires < Date() || $0.group == visibleRoom }
-        guard banner?.id == id else { return }
-        banner = nil
-        guard active, !waiting.isEmpty else { return }
-        let next = waiting.removeFirst()
-        offer(next)
+        feedback.notificationStore.dismiss(source: Self.foreground, dedupeKey: id)
     }
 
     func clearBanners() {
-        waiting.removeAll()
-        banner = nil
+        feedback.notificationStore.dismiss(source: Self.foreground)
     }
-    var recording = false
-    var visibleRoom: String?
-    var active = false
+    var recording = false {
+        didSet { if recording { clearBanners() } }
+    }
+    var visibleRoom: String? {
+        didSet {
+            if let visibleRoom { feedback.notificationStore.dismiss(coalescingKey: "notice.room." + visibleRoom) }
+        }
+    }
+    var active = false {
+        didSet { if !active { clearBanners() } }
+    }
     @ObservationIgnored var token = Data()
     private var identity = ""
     private var lifecycle = UUID()
@@ -443,9 +472,8 @@ final class NoticeHub {
     }
 }
 
-struct NoticeBanner: Identifiable {
+nonisolated struct NoticeBanner: Identifiable, Sendable {
     let group: String
-    let createdAt = Date.now
     let expires = Date.now.addingTimeInterval(10)
     let id: String
     let route: String

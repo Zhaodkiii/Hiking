@@ -29,3 +29,7 @@ __pycache__/
 
 # 推广视频成片保留本地
 /marketing/app-store/releases/*/media/*/00-OnTrail-V5.mp4
+
+/marketing/animation/v7/complete/output/
+/marketing/animation/v8/complete/output/
+/marketing/animation/v8/complete/picker/

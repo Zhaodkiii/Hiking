@@ -6,7 +6,7 @@ struct ChatContacts: View {
     @State private var query = ""
     @State private var selected: ChatRoom?
     @State private var opening = false
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
 
     var body: some View {
         List {
@@ -34,7 +34,7 @@ struct ChatContacts: View {
                             Task {
                                 defer { opening = false }
                                 do { selected = try await runtime.api.post("direct/", body: ChatDirectInput(contactId: person.id)) }
-                                catch { notice = error.localizedDescription }
+                                catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.contacts") } }
                             }
                         }.buttonStyle(.borderless).labelStyle(.iconOnly).frame(width: 44, height: 44).disabled(opening)
                     }
@@ -44,7 +44,6 @@ struct ChatContacts: View {
         }
         .navigationTitle(L10n.ui("联系人"))
         .navigationDestination(item: $selected) { HikingChatConversation(roomID: $0.id) }
-        .chatNotice($notice)
         .searchable(text: $query, prompt: L10n.ui("搜索好友"))
         .task { await friends.load(runtime.api, "friends/") }
         .refreshable { await friends.load(runtime.api, "friends/") }
@@ -126,7 +125,7 @@ struct ChatProfilePage: View {
     @State private var selfProfile: MyHikingProfile?
     @State private var direct: ChatRoom?
     @State private var error: String?
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var confirm: String?
     @State private var busy = false
 
@@ -186,7 +185,6 @@ struct ChatProfilePage: View {
         }
         .navigationDestination(item: $direct) { target in HikingChatConversation(roomID: target.id) }
         .task { await resolve() }
-        .chatNotice($notice)
     }
 
     private func resolve() async {
@@ -245,7 +243,7 @@ struct ChatProfilePage: View {
                     dismiss()
                     try? await runtime.refreshThreads()
                 }
-            } catch { notice = error.localizedDescription }
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.contacts") } }
         }
     }
 }
@@ -257,7 +255,7 @@ struct ChatReportView: View {
     @State private var category = "spam"
     @State private var detail = ""
     @State private var requestID = UUID().uuidString
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var busy = false
 
     var body: some View {
@@ -279,14 +277,13 @@ struct ChatReportView: View {
                                 body: ChatReportBody(category: category, detail: detail.isEmpty ? nil : detail,
                                                      clientRequestId: requestID))
                             dismiss()
-                        } catch { notice = error.localizedDescription }
+                        } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.contacts") } }
                     }
                 }.disabled(busy)
                 Text(L10n.ui("提交后可在联系人 → 隐私与举报中查看处理进展。")).font(.footnote)
             }
             .navigationTitle(L10n.ui("举报消息")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(L10n.ui("取消")) { dismiss() } }
-            .chatNotice($notice)
         }
     }
 }

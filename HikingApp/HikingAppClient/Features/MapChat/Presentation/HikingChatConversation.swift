@@ -112,7 +112,7 @@ struct ConversationPage: View {
     @State private var sourceRoom: ChatRoom?
     @State private var details: ChatRoom?
     @State private var requestedMap = false
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var jump = 0
     @State private var firstUnread: String?
     @State private var attempt = UUID()
@@ -203,11 +203,10 @@ struct ConversationPage: View {
         .onChange(of: phase) { _, value in if value == .background { sharing.stop() } }
         .onChange(of: runtime.lastError) { _, value in
             if let value, runtime.activeRoom?.id == roomID {
-                notice = value
+                feedback.error(value, source: "chat.conversation")
                 runtime.lastError = nil
             }
         }
-        .chatNotice($notice)
     }
 
     private func load() async {
@@ -320,7 +319,7 @@ struct ConversationPage: View {
         }
         .onChange(of: room.revision) { sharing.stop() }
         .onChange(of: sharing.warning) { _, message in
-            if let message { notice = message; sharing.warning = nil }
+            if let message { feedback.warning(message, source: "chat.conversation"); sharing.warning = nil }
         }
         .navigationTitle(room.title)
         .toolbar {
@@ -441,8 +440,8 @@ struct ConversationPage: View {
                 try await runtime.refreshThreads()
             } catch DestinationAPIError.http(409, _) {
                 try? await runtime.refreshThreads()
-                notice = L10n.ui("关注状态已更新，请确认后重试。")
-            } catch { notice = error.localizedDescription }
+                feedback.warning(L10n.ui("关注状态已更新，请确认后重试。"), source: "chat.conversation")
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.conversation") } }
         }
     }
 }
@@ -560,7 +559,7 @@ struct ChatTimelineView<Bottom: View>: View {
     @State private var recordingPhoto: ChatPreviewSelection?
     @State private var atBottom = false
     @State private var target: ChatScrollRequest?
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var loading = false
     @State private var highlighted: String?
 
@@ -600,6 +599,7 @@ struct ChatTimelineView<Bottom: View>: View {
             .padding(.bottom, message == nil ? 6 : 0)
             .environment(runtime)
             .environment(pair)
+            .environment(\.appFeedback, feedback)
             .environment(\.destinationAPI, runtime.destinationAPI)
             .environment(\.chatImageSession, session)
             .environment(\.chatImageRecording, recording)
@@ -623,6 +623,7 @@ struct ChatTimelineView<Bottom: View>: View {
                     runtime: runtime, viewport: viewport, configuration: cell,
                     bottom: AnyView(bottom()
                         .environment(runtime)
+                        .environment(\.appFeedback, feedback)
                         .environment(\.destinationAPI, runtime.destinationAPI)
                         .environment(\.chatImageSession, session)
                         .environment(\.chatImageRecording, recording)
@@ -659,7 +660,7 @@ struct ChatTimelineView<Bottom: View>: View {
                 switch position {
                 case .timeline(let message): session.focusMessage = message
                 case .archive: context(link.anchor)
-                case .missing: notice = runtime.offline ? L10n.ui("联网后可定位消息") : L10n.ui("暂时无法定位这条消息")
+                case .missing: feedback.info(runtime.offline ? L10n.ui("联网后可定位消息") : L10n.ui("暂时无法定位这条消息"), source: "chat.conversation")
                 }
             }
             .task(id: visible ? session.focusMessage?.id : nil) {
@@ -683,9 +684,8 @@ struct ChatTimelineView<Bottom: View>: View {
                     try await Task.sleep(for: .milliseconds(250))
                     guard !Task.isCancelled, atBottom, runtime.activeRoom?.id == room.id else { return }
                     try await runtime.read(through: visibleThrough)
-                } catch { if !Task.isCancelled { notice = error.localizedDescription } }
+                } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.conversation") } }
             }
-            .chatNotice($notice)
     }
 
     private func timelineRow(_ message: ChatMessage, previous: ChatMessage?) -> some View {
@@ -744,7 +744,7 @@ struct ChatTimelineView<Bottom: View>: View {
             defer { loading = false }
             do {
                 try await runtime.loadEarlier()
-            } catch { notice = error.localizedDescription }
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.conversation") } }
         }
     }
 }
@@ -764,7 +764,7 @@ struct ChatRoomDetails: View {
     @State private var busy = false
     @State private var failure: String?
     @State private var history = false
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var route: HikingPublishedRoute?
     @State private var threadUpdate: ChatThread?
     @State private var available = true
@@ -855,7 +855,6 @@ struct ChatRoomDetails: View {
                 team.enter(info)
             }, focus: { _ in }, follow: { _ in }, recordingMode: false)
         }
-        .chatNotice($notice)
     }
 
     @ViewBuilder private var header: some View {
@@ -992,8 +991,8 @@ struct ChatRoomDetails: View {
             } catch DestinationAPIError.http(409, _) {
                 threadUpdate = nil
                 try? await runtime.refreshThreads()
-                notice = L10n.ui("会话设置已更新，请确认后重试。")
-            } catch { notice = error.localizedDescription }
+                feedback.warning(L10n.ui("会话设置已更新，请确认后重试。"), source: "chat.conversation")
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.conversation") } }
         }
     }
 }

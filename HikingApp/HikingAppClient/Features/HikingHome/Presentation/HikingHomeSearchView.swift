@@ -21,7 +21,7 @@ struct HikingHomeSearchView: View {
     @AppStorage private var historyData: Data
     @State private var confirmClear = false
     @State private var pendingRecent: RecentSearch?
-    @State private var message: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var location = SearchLocation()
     @State private var closingAfterKeyboard = false
 
@@ -121,13 +121,6 @@ struct HikingHomeSearchView: View {
             closingAfterKeyboard = false
             location.cancel()
         }
-        .alert(L10n.ui("暂时无法打开"), isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button(L10n.ui("好"), role: .cancel) { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
     }
 
     private var searchHeader: some View {
@@ -195,7 +188,7 @@ struct HikingHomeSearchView: View {
                         session.focused = false
                         drawer.showLocation(coordinate)
                     case .failure(let error):
-                        message = error.localizedDescription
+                        feedback.error(error.localizedDescription, title: L10n.ui("暂时无法打开"), source: "home.search")
                     }
                 }
             } label: {
@@ -254,7 +247,7 @@ struct HikingHomeSearchView: View {
             select(item)
         } catch {
             guard !Task.isCancelled, pendingRecent == entry else { return }
-            message = error.localizedDescription
+            feedback.error(error.localizedDescription, title: L10n.ui("暂时无法打开"), source: "home.search")
         }
     }
 }

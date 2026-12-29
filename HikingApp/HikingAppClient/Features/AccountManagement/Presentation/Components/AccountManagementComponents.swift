@@ -29,6 +29,8 @@ struct AccountDetails: View {
 struct VerificationMethodCard: View {
     var title: String = L10n.text("account_management.verify.security_title")
     var message: String = L10n.text("account_management.verify.security_message")
+    var isSending = false
+    var errorMessage: String?
     let channels: [AccountVerificationChannel]
     let maskedTarget: (AccountVerificationChannel) -> String
     let onSelect: (AccountVerificationChannel) -> Void
@@ -43,6 +45,7 @@ struct VerificationMethodCard: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
+            OTPInlineError(message: errorMessage)
             VStack(spacing: 8) {
                 ForEach(Array(channels.enumerated()), id: \.offset) { _, channel in
                     Button {
@@ -70,7 +73,9 @@ struct VerificationMethodCard: View {
                 }
             }
 
+            .disabled(isSending)
             HStack {
+                if isSending { ProgressView() }
                 Spacer()
                 Button(L10n.text("common.cancel"), action: onCancel)
                     .buttonStyle(.bordered)
@@ -99,6 +104,8 @@ struct OTPVerificationCard: View {
     var footerHint: String? = nil
     var hasSentCode: Bool = true
     var isSendingCode: Bool = false
+    var isVerifying = false
+    var errorMessage: String?
     @Binding var code: String
     let countdown: Int
     let onBack: () -> Void
@@ -110,7 +117,9 @@ struct OTPVerificationCard: View {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel(L10n.ui("返回"))
                 Spacer()
             }
             VStack(spacing: 6) {
@@ -135,8 +144,11 @@ struct OTPVerificationCard: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            VerificationCodeField(code: $code, length: 6)
-            if countdown > 0 {
+            VerificationCodeField(code: $code, errorMessage: errorMessage)
+                .disabled(!hasSentCode || isSendingCode || isVerifying)
+            if isVerifying {
+                ProgressView()
+            } else if countdown > 0 {
                 Text(
                     String(
                         format: L10n.text("account_management.otp.resend_countdown"),
@@ -313,6 +325,7 @@ struct IdentityTargetInputCard: View {
     var isEmailLocked: Bool = false
     var canSendOTP: Bool = false
     var isSendingOTP: Bool = false
+    var errorMessage: String?
     let onBack: () -> Void
     let onSendOTP: () -> Void
 
@@ -322,7 +335,9 @@ struct IdentityTargetInputCard: View {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel(L10n.ui("返回"))
                 Spacer()
             }
             VStack(spacing: 6) {
@@ -339,7 +354,7 @@ struct IdentityTargetInputCard: View {
                     Text(L10n.text("account_management.identity.target.phone.placeholder"))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
-                    PhoneNumberInputView(model: $phoneInput, isLocked: isPhoneLocked)
+                    PhoneNumberInputView(model: $phoneInput, isLocked: isPhoneLocked || isSendingOTP)
                     if phoneInput.rawInput.isEmpty == false, phoneInput.isValid == false {
                         Text(L10n.text("account_management.identity.phone.invalid", fallback: "手机号格式不正确"))
                             .font(.caption)
@@ -351,12 +366,13 @@ struct IdentityTargetInputCard: View {
                     Text(placeholder)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
-                    EmailAddressInputView(model: $emailInput, isLocked: isEmailLocked)
+                    EmailAddressInputView(model: $emailInput, isLocked: isEmailLocked || isSendingOTP)
                 }
             case .apple:
                 EmptyView()
             }
             
+            OTPInlineError(message: errorMessage)
             Button(action: onSendOTP) {
                 HStack(spacing: 8) {
                     if isSendingOTP {
@@ -465,10 +481,18 @@ private struct BulletLine: View {
 
 private extension View {
     func accountOverlayCard(maxWidth: CGFloat = 420) -> some View {
-        self
-            .padding(18)
-            .frame(maxWidth: maxWidth)
-            .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .padding(.horizontal, 16)
+        ScrollView {
+            self
+                .padding(18)
+                .frame(maxWidth: maxWidth)
+                .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityAddTraits(.isModal)
     }
 }

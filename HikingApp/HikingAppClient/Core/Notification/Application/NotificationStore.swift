@@ -3,71 +3,59 @@ import Foundation
 
 @MainActor
 final class NotificationStore: ObservableObject {
-    @Published private(set) var currentToast: NotificationMessage?
-    @Published private(set) var currentBanner: NotificationMessage?
-    @Published private(set) var currentAlert: NotificationMessage?
+    @Published private(set) var currentMessage: NotificationMessage?
     @Published private(set) var inboxItems: [NotificationInboxItem] = []
     @Published private(set) var metricsSnapshot: NotificationMetricsSnapshot = .zero
 
-    private var alertDismissContinuation: CheckedContinuation<Void, Never>?
-    private var activeAlertID: UUID?
+    weak var coordinator: NotificationDeliveryCoordinator?
 
-    /// onTap closures keyed by NotificationMessage.id (never Codable, not in message struct).
-    private var tapActions: [UUID: @MainActor @Sendable () -> Void] = [:]
+    var currentToast: NotificationMessage? { currentMessage?.presentation == .toast ? currentMessage : nil }
+    var currentBanner: NotificationMessage? { currentMessage?.presentation == .banner ? currentMessage : nil }
+    var currentAlert: NotificationMessage? { currentMessage?.presentation == .alert ? currentMessage : nil }
 
-    func registerTapAction(for messageID: UUID, action: @escaping @MainActor @Sendable () -> Void) {
-        tapActions[messageID] = action
+    func render(_ message: NotificationMessage?) {
+        if currentMessage?.id != message?.id { currentMessage = message }
     }
 
-    func tapAction(for messageID: UUID) -> ((@MainActor @Sendable () -> Void))? {
-        tapActions[messageID]
+    func hasAction(id: UUID) -> Bool { currentMessage?.id == id && coordinator?.hasAction(id: id) == true }
+
+    func activate(id: UUID) {
+        guard currentMessage?.id == id else { return }
+        coordinator?.dismiss(id: id, activating: true)
     }
 
-    func present(_ message: NotificationMessage) {
-        switch message.presentation {
-        case .toast:
-            currentToast = message
-        case .banner:
-            currentBanner = message
-        case .alert:
-            currentAlert = message
-            activeAlertID = message.id
-        }
+    func dismissToast(id: UUID?) { dismiss(currentToast, id: id) }
+    func dismissBanner(id: UUID?) { dismiss(currentBanner, id: id) }
+    func dismissAlert(id: UUID?) { dismiss(currentAlert, id: id) }
+
+    private func dismiss(_ message: NotificationMessage?, id: UUID?) {
+        guard let message, id == nil || message.id == id else { return }
+        coordinator?.dismiss(id: message.id, activating: false)
     }
 
-    func dismissToast(id: UUID?) {
-        guard currentToast?.id == id || id == nil else { return }
-        currentToast = nil
+    func dismiss(source: String) { coordinator?.cancel { $0.source == source } }
+    func dismiss(source: String, dedupeKey: String) {
+        let key = dedupeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        coordinator?.cancel { $0.source == source && $0.dedupeKey == key }
     }
 
-    func dismissBanner(id: UUID?) {
-        guard currentBanner?.id == id || id == nil else { return }
-        if let id { tapActions.removeValue(forKey: id) }
-        currentBanner = nil
+    func dismiss(coalescingKey: String) { coordinator?.cancel { $0.coalescingKey == coalescingKey } }
+    func setInteractionPaused(_ paused: Bool, id: UUID) { coordinator?.setInteractionPaused(paused, id: id) }
+    func setVoiceOverEnabled(_ enabled: Bool) { coordinator?.setVoiceOverEnabled(enabled) }
+    /// Use a weak host capture. The check runs before any presentation callback.
+    func setPresentationBlockCheck(_ check: (@MainActor () -> Bool)?) {
+        coordinator?.setPresentationBlockCheck(check)
     }
 
-    func dismissAlert(id: UUID?) {
-        guard currentAlert?.id == id || id == nil else { return }
-        currentAlert = nil
-        activeAlertID = nil
-        alertDismissContinuation?.resume()
-        alertDismissContinuation = nil
+    func setPresentationBlocked(_ blocked: Bool) { coordinator?.setPresentationBlocked(blocked) }
+    func setSceneActive(_ active: Bool) { coordinator?.setSceneActive(active) }
+    func enterBackground() { coordinator?.enterBackground() }
+    func resetForAccountChange(preservingSignInSuccess: Bool = false) {
+        coordinator?.resetForAccountChange(preservingSignInSuccess: preservingSignInSuccess)
     }
 
-    func waitForAlertDismissal(id: UUID) async {
-        if activeAlertID != id {
-            return
-        }
-        await withCheckedContinuation { continuation in
-            self.alertDismissContinuation = continuation
-        }
-    }
-
-    func replaceInboxItems(_ items: [NotificationInboxItem]) {
-        inboxItems = items
-    }
-
-    func replaceMetrics(_ snapshot: NotificationMetricsSnapshot) {
-        metricsSnapshot = snapshot
+    func updateDashboard(items: [NotificationInboxItem], metrics: NotificationMetricsSnapshot) {
+        if inboxItems != items { inboxItems = items }
+        if metricsSnapshot != metrics { metricsSnapshot = metrics }
     }
 }

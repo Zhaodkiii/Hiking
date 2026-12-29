@@ -335,7 +335,7 @@ final class RecordingLiveSession {
     var presenting: Bool { sheetPresentation != nil || coversRecordingDrawer }
     var coversRecordingDrawer: Bool {
         showingPeople || openingChat || showingChat || confirmingExit || member != nil ||
-            privateRoom != nil || notice != nil
+            privateRoom != nil
     }
     var sharing: ChatPublicShare { session.sharing }
     var room: ChatRoom? {

@@ -1,9 +1,10 @@
+import Combine
 import SwiftUI
 
 @main
 struct HikingAppApp: App {
     @UIApplicationDelegateAdaptor(HikingTransferAppDelegate.self) private var transferDelegate
-    @State private var container = AppContainer.live()
+    @StateObject private var launch = HikingLaunchAccess()
 
     var body: some Scene {
         WindowGroup {
@@ -18,13 +19,97 @@ struct HikingAppApp: App {
                     // Unit tests mount isolated views and stores. Avoid launching background sync.
                     Color.clear
                 } else {
-                    ContentView(dependencies: container.contentDependencies)
+                    applicationContent
                         .onAppear { ChatPhotoTiming.mark("launch", UUID().uuidString) }
                 }
             #else
-                ContentView(dependencies: container.contentDependencies)
+                applicationContent
             #endif
         }
+    }
+
+    @ViewBuilder
+    private var applicationContent: some View {
+        if launch.canEnter {
+            ContentView(dependencies: launch.container.contentDependencies)
+        } else {
+            FirstConnectionView { launch.completeFirstConnection() }
+        }
+    }
+}
+
+/// Installation-local, independent of login. Earlier releases created the track store
+/// on entry, including on devices that now need to recover an unfinished hike.
+@MainActor
+final class HikingLaunchAccess: ObservableObject {
+    private static let key = "hiking.firstConnection.completed.v1"
+    private let defaults: UserDefaults
+    @Published private(set) var canEnter: Bool
+    private(set) lazy var container: AppContainer = {
+        let app = AppContainer.live()
+        // Only the actual app launch owns the interval before a scene is mounted.
+        app.contentDependencies.notificationStore.setSceneActive(false)
+        return app
+    }()
+
+    init(defaults: UserDefaults = .standard, files: URL = HikingFiles.root) {
+        self.defaults = defaults
+        let existing = defaults.bool(forKey: Self.key)
+        canEnter = existing || FileManager.default.fileExists(atPath: files.appending(path: "Tracks/tracks.sqlite").path)
+        if canEnter && !existing { defaults.set(true, forKey: Self.key) }
+    }
+
+    func completeFirstConnection() {
+        guard !canEnter else { return }
+        defaults.set(true, forKey: Self.key)
+        canEnter = true
+    }
+}
+
+private struct FirstConnectionView: View {
+    let onConnected: () -> Void
+    @StateObject private var monitor = NetworkPathMonitor()
+    @Environment(\.scenePhase) private var phase
+    @State private var attempted = false
+    @State private var retryPending = false
+
+    var body: some View {
+        ZStack {
+            if !monitor.hasReachedServer && (attempted || (monitor.hasEvaluatedPath && !monitor.isSatisfied)) {
+                NetworkGateView(monitor: monitor)
+            } else {
+                AppLaunchScreenView()
+            }
+        }
+        .task {
+            monitor.start()
+            await monitor.check(automatic: true)
+            attempted = true
+        }
+        .onChange(of: monitor.hasReachedServer) { _, reached in
+            if reached { onConnected() }
+        }
+        .onChange(of: monitor.isSatisfied) { _, connected in
+            if connected && !monitor.hasReachedServer { retry() }
+        }
+        .onChange(of: monitor.isChecking) { _, checking in
+            if !checking && retryPending && !monitor.hasReachedServer {
+                retryPending = false
+                retry()
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { retry() }
+        }
+    }
+
+    private func retry() {
+        // The permission alert can close before the first denied request finishes.
+        if monitor.isChecking {
+            retryPending = true
+            return
+        }
+        Task { await monitor.check(automatic: true) }
     }
 }
 

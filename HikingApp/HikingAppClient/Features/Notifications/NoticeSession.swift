@@ -29,7 +29,15 @@ final class NoticeSession {
     var entries = [NoticeValue]()
     var counters: NoticeValue = .null
     private var countersConfirmed = false
-    var prefs: NoticeValue = [:]
+    var prefs: NoticeValue = [:] {
+        didSet {
+            guard hub.current === self else { return }
+            if !prefs["in_app_banner"].bool(true) || quiet(at: .now)
+                || (oldValue["in_app_detail"].bool() && !prefs["in_app_detail"].bool()) {
+                hub.clearBanners()
+            }
+        }
+    }
     var devices: [NoticeValue] = []
     var preferenceRevision = ""
     var reminders: [NoticeValue] = []
@@ -565,11 +573,11 @@ final class NoticeSession {
             title = L10n.ui("徒步有新消息", L10n.appName)
         }
         hub.offer(.init(group: room ?? event, id: event, route: route, title: title,
-                        opensInbox: scene.hasPrefix("im.") && scene != "im.request"))
-        guard hub.banner?.id == event else { return }
-        if prefs["in_app_haptic"].bool() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        if prefs["in_app_sound"].bool() { AudioServicesPlaySystemSound(1007) }
-
+                        opensInbox: scene.hasPrefix("im.") && scene != "im.request")) { [weak self] in
+            guard let self, alive else { return }
+            if prefs["in_app_haptic"].bool() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            if prefs["in_app_sound"].bool() { AudioServicesPlaySystemSound(1007) }
+        }
     }
 }
 

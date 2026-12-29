@@ -14,7 +14,7 @@ struct HikingReviewEditorView: View {
     @State private var isLoaded = false
     @State private var isClosing = false
     @State private var showExitOptions = false
-    @State private var errorMessage: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var isImporting = false
 
     private let ink = Color(red: 0.09, green: 0.12, blue: 0.08)
@@ -68,13 +68,10 @@ struct HikingReviewEditorView: View {
             Button(L10n.ui("保留草稿并退出")) { if persistDraft() { close() } }
             Button(L10n.ui("放弃修改"), role: .destructive) {
                 do { try session.discardDraft(for: record); close() }
-                catch { errorMessage = error.localizedDescription }
+                catch { feedback.error(error.localizedDescription, title: L10n.ui("未能完成操作"), source: "recording.review") }
             }
             Button(L10n.ui("继续编辑"), role: .cancel) {}
         }
-        .alert(L10n.ui("未能完成操作"), isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button(L10n.ui("好"), role: .cancel) {}
-        } message: { Text(errorMessage ?? "") }
     }
 
     private var header: some View {
@@ -227,7 +224,7 @@ struct HikingReviewEditorView: View {
                 try session.saveReview(value, for: record)
                 isClosing = true
                 onSaved()
-            } catch { errorMessage = error.localizedDescription }
+            } catch { feedback.error(error.localizedDescription, title: L10n.ui("未能完成操作"), source: "recording.review") }
         } label: {
             Text(L10n.ui("保存评价")).font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(review.rating > 0 ? Color.white : Color.secondary)
@@ -248,7 +245,7 @@ struct HikingReviewEditorView: View {
             baseline = saved
             review = lastDraft ?? saved
             isLoaded = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { feedback.error(error.localizedDescription, title: L10n.ui("未能完成操作"), source: "recording.review") }
     }
 
     @discardableResult private func persistDraft() -> Bool {
@@ -258,7 +255,7 @@ struct HikingReviewEditorView: View {
             try session.saveReview(review, for: record, draft: true)
             lastDraft = review
             return true
-        } catch { errorMessage = error.localizedDescription; return false }
+        } catch { feedback.error(error.localizedDescription, title: L10n.ui("未能完成操作"), source: "recording.review"); return false }
     }
 
     private func close() {

@@ -6,7 +6,11 @@ struct RecordingLiveShareToggle: View {
 
     var placeDetails = true
     @State private var confirming = false
-    @State private var failed = false
+    @Environment(\.appFeedback) private var feedback
+
+    private func reportShareFailure() {
+        feedback.error(L10n.ui("无法更新公开设置，请检查登录状态和本地存储"), source: "recording.share")
+    }
 
     var body: some View {
         let broadcast = recording.broadcast
@@ -14,7 +18,7 @@ struct RecordingLiveShareToggle: View {
             if value { confirming = true }
             else {
                 do { try broadcast.makePrivate(recording) }
-                catch { broadcast.stop(); live.sharing.stop(); failed = true }
+                catch { broadcast.stop(); live.sharing.stop(); reportShareFailure() }
             }
         })) {
             if placeDetails {
@@ -29,12 +33,11 @@ struct RecordingLiveShareToggle: View {
                 do {
                     try broadcast.start(recording)
                     if placeDetails { live.sharing.start() }
-                } catch { failed = true }
+                } catch { reportShareFailure() }
             }
         } message: {
             Text((placeDetails ? L10n.ui("将同时开启位置共享。") : "") + L10n.ui("共享位置时，现场所有人（含场外成员）能看到从起点开始的精确轨迹、运动数据、标记和照片。结束后将备份并发布本次线路，其他人可查看和下载。"))
         }
-        .alert(L10n.ui("无法更新公开设置，请检查登录状态和本地存储"), isPresented: $failed) { Button(L10n.ui("确定")) {} }
         if placeDetails && broadcast.isPublic {
             Divider()
             HStack {

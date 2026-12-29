@@ -11,7 +11,7 @@ struct HikingRecordingWaypointBrowser: View {
     @State private var deleting = false
     @State private var title = ""
     @State private var note = ""
-    @State private var failure: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var fullScreen = false
     @Namespace private var zoom
 
@@ -75,7 +75,7 @@ struct HikingRecordingWaypointBrowser: View {
                     Button(L10n.ui("取消"), role: .cancel) {}
                     Button(L10n.ui("保存")) {
                         do { try session.changeWaypoint(id: point.id, edits: (title.trimmingCharacters(in: .whitespacesAndNewlines), note)) }
-                        catch { failure = error.localizedDescription }
+                        catch { feedback.error(error.localizedDescription, title: L10n.ui("无法修改标记"), source: "recording.waypoint") }
                     }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .alert(point.photoURL == nil ? L10n.ui("删除这个标记？") : L10n.ui("删除这个标记及其照片？"), isPresented: $deleting) {
@@ -85,7 +85,7 @@ struct HikingRecordingWaypointBrowser: View {
                             try session.changeWaypoint(id: point.id, edits: nil)
                             if points.count == 1 { highlighted = nil; dismiss() }
                             else { move(index + 1 < points.count ? index + 1 : index - 1, in: points) }
-                        } catch { failure = error.localizedDescription }
+                        } catch { feedback.error(error.localizedDescription, title: L10n.ui("无法修改标记"), source: "recording.waypoint") }
                     }
                 }
                 .imagePreviewPresentation(isPresented: $fullScreen, sourceID: selection, in: zoom) {
@@ -103,9 +103,6 @@ struct HikingRecordingWaypointBrowser: View {
             }
         }
         .onChange(of: selection, initial: true) { highlighted = selection }
-        .alert(L10n.ui("无法修改标记"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button(L10n.ui("好")) {}
-        } message: { Text(failure ?? "") }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
     }
 

@@ -15,7 +15,9 @@ struct HikingReplayMap: UIViewRepresentable {
     let progress: Double
     let overview: Bool
     let reduceMotion: Bool
-    let satellite: Bool
+    let look: TrailLook
+    let celebration: Double
+    let sound: Bool
     let resting: Bool
     let pullingBack: Double
     let scrubbing: Bool
@@ -23,7 +25,7 @@ struct HikingReplayMap: UIViewRepresentable {
     let summit: Bool
     var stops: [HikingReplayStop] = []
 
-    func makeCoordinator() -> Coordinator { Coordinator(path: path, stops: stops) }
+    func makeCoordinator() -> Coordinator { Coordinator(path: path, stops: stops, look: look) }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = ReplayMapCanvas()
@@ -38,7 +40,7 @@ struct HikingReplayMap: UIViewRepresentable {
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
-        context.coordinator.show(progress, overview: overview, reduceMotion: reduceMotion, satellite: satellite, resting: resting,
+        context.coordinator.show(progress, overview: overview, reduceMotion: reduceMotion, celebration: celebration, sound: sound, resting: resting,
                                  pullingBack: pullingBack, scrubbing: scrubbing, opening: opening,
                                  atSummit: summit, map: map)
     }
@@ -50,7 +52,7 @@ struct HikingReplayMap: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         let path: HikingReplayPath
-        let walker = HikingReplayWalker()
+        let walker: HikingReplayWalker
         private let traveler = MKPointAnnotation()
         private let start = MKPointAnnotation()
         private let finish = MKPointAnnotation()
@@ -61,7 +63,6 @@ struct HikingReplayMap: UIViewRepresentable {
         private var previous: HikingReplayPath.Frame?
         private var lastProgress = -1.0
         private var showingAll: Bool?
-        private var usingSatellite = false
         private var bases: [MKPolyline] = []
         private var lastTime = CACurrentMediaTime()
         private var facing = 0.0
@@ -87,50 +88,24 @@ struct HikingReplayMap: UIViewRepresentable {
             }
         }
         private let stops: [Stop]
-        private var focused: Stop?
         private var centerPoint: MKMapPoint?
-        private var focusUntil = 0.0
-        private var nextStop = 0
 
-        init(path: HikingReplayPath, stops: [HikingReplayStop]) {
+        init(path: HikingReplayPath, stops: [HikingReplayStop], look: TrailLook) {
+            walker = HikingReplayWalker(look: look)
             self.path = path
             self.stops = stops.map(Stop.init)
         }
 
-        private func focusPhoto(on map: MKMapView, meters: Double, now: Double, overview: Bool) {
-            if overview || now >= focusUntil {
-                if let focused { configure(map.view(for: focused), stop: focused, large: false) }
-                focused = nil
-            }
-            guard !overview else { return }
-            while nextStop < stops.count, stops[nextStop].item.distance <= meters {
-                let stop = stops[nextStop]
-                nextStop += 1
-                guard focused == nil, stop.item.photo != nil, stop.item.distance >= 0,
-                      let view = map.view(for: stop) else { continue }
-                focused = stop
-                focusUntil = now + 1.15
-                configure(view, stop: stop, large: true)
-            }
-        }
-
-        private func configure(_ view: MKAnnotationView?, stop: Stop, large: Bool) {
+        private func configure(_ view: MKAnnotationView?, stop: Stop) {
             guard let view, let url = stop.item.photo else { return }
-            let size = large ? CGSize(width: 146, height: 90) : CGSize(width: 38, height: 38)
+            let size = CGSize(width: 48, height: 48)
             view.subviews.forEach { $0.removeFromSuperview() }
             view.bounds.size = size
             view.centerOffset = CGPoint(x: 0, y: -size.height / 2 - 4)
-            view.displayPriority = large ? .required : .defaultHigh
-            view.zPriority = large ? .max : .defaultSelected
+            view.displayPriority = .defaultHigh
+            view.zPriority = .defaultSelected
             let content = UIHostingConfiguration {
-                HStack(spacing: 2) {
-                    HikingWaypointThumbnail(url: url, pixels: 480)
-                    if large {
-                        ForEach(stop.item.group.dropFirst().prefix(2), id: \.self) { extra in
-                            HikingWaypointThumbnail(url: extra, pixels: 320)
-                        }
-                    }
-                }
+                HikingWaypointThumbnail(url: url, pixels: 180)
                     .overlay(alignment: .bottomTrailing) {
                         if stop.item.group.count > 1 {
                             Text("\(stop.item.group.count)").font(.caption2.bold()).foregroundStyle(.white)
@@ -141,10 +116,6 @@ struct HikingReplayMap: UIViewRepresentable {
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2))
             }.margins(.all, 0).makeContentView()
             content.frame = view.bounds
-            if large {
-                content.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-                UIView.animate(withDuration: 0.22) { content.transform = .identity }
-            }
             view.addSubview(content)
         }
 
@@ -156,6 +127,7 @@ struct HikingReplayMap: UIViewRepresentable {
                 bases.append(base)
                 lines.append(trace)
                 indices[ObjectIdentifier(trace)] = index
+                indices[ObjectIdentifier(base)] = index
                 bounds = bounds.union(base.boundingMapRect)
                 map.addOverlays([base, trace], level: .aboveLabels)
             }
@@ -220,8 +192,8 @@ struct HikingReplayMap: UIViewRepresentable {
                               y: (before.y + 2 * here.y + after.y) / 4)
         }
 
-        func show(_ progress: Double, overview: Bool, reduceMotion: Bool, satellite: Bool,
-                  resting: Bool, pullingBack: Double, scrubbing: Bool, opening: Double,
+        func show(_ progress: Double, overview: Bool, reduceMotion: Bool, celebration: Double,
+                  sound: Bool, resting: Bool, pullingBack: Double, scrubbing: Bool, opening: Double,
                   atSummit: Bool, map: MKMapView) {
             let frame = path.frame(at: progress)
             let now = CACurrentMediaTime()
@@ -240,17 +212,11 @@ struct HikingReplayMap: UIViewRepresentable {
             size = map.bounds.size
 
             // Keep the terrain configuration stable throughout the flight.
-            if first || usingSatellite != satellite {
-                usingSatellite = satellite
-                if satellite {
-                    let config = MKHybridMapConfiguration(elevationStyle: .realistic)
-                    config.pointOfInterestFilter = .excludingAll
-                    map.preferredConfiguration = config
-                } else {
-                    let config = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
-                    config.pointOfInterestFilter = .excludingAll
-                    map.preferredConfiguration = config
-                }
+            if first {
+                map.overrideUserInterfaceStyle = .light
+                let config = MKStandardMapConfiguration(elevationStyle: .realistic)
+                config.pointOfInterestFilter = .excludingAll
+                map.preferredConfiguration = config
             }
             if switching && !first {
                 for line in bases + lines {
@@ -260,11 +226,12 @@ struct HikingReplayMap: UIViewRepresentable {
                 }
             }
             for index in min(old, frame.part)...max(old, frame.part) {
-                (map.renderer(for: lines[index]) as? MKPolylineRenderer)?.strokeEnd = amount(index, frame)
+                for line in [bases[index], lines[index]] {
+                    (map.renderer(for: line) as? MKPolylineRenderer)?.strokeEnd = amount(index, frame)
+                }
             }
 
             let meters = progress * path.length
-            focusPhoto(on: map, meters: meters, now: now, overview: overview)
             let forward = course(frame.part, meters: meters, behind: 100, ahead: 220,
                                  fallback: reset ? frame.bearing : heading)
             let direction = course(frame.part, meters: meters, behind: 9, ahead: 18,
@@ -289,7 +256,11 @@ struct HikingReplayMap: UIViewRepresentable {
                 slope += (grade - slope) * (1 - exp(-elapsed / 0.35))
                 // Keep a readable stride at 4x while slowing naturally on steep climbs.
                 let cadence = min(1.13, 0.67 + travel / max(elapsed, 0.001) / 780)
+                let previousStep = Int(phase * 2)
                 phase += elapsed * cadence / (1 + min(0.22, abs(slope) * 0.005))
+                if sound && !resting && !overview && progress < 1 && Int(phase * 2) != previousStep {
+                    RecapSounds.play("step")
+                }
             }
 
             if overview {
@@ -308,7 +279,7 @@ struct HikingReplayMap: UIViewRepresentable {
                 summitBlend += (summitTarget - summitBlend) * (1 - exp(-elapsed / 0.32))
                 let intro = 1 - opening * opening * (3 - 2 * opening)
                 let steepness = min(1, abs(slope) / 45)
-                let baseline = min(1900, 1280 + path.length * 0.062)
+                let baseline = min(7800, 620 + path.length * 0.32)
                 // Allow extra clearance above high ridges and damp changes in local grade.
                 let clearance = min(950, elevation * 0.32) + 210 * steepness + 850 * safetyLift
                 let zoom = (baseline + clearance) * (1 + 0.32 * intro + 0.10 * summitBlend + 0.28 * pullingBack)
@@ -317,7 +288,7 @@ struct HikingReplayMap: UIViewRepresentable {
                 let radians = bearing * .pi / 180
                 let target = cameraTarget(frame, meters: meters)
                 let last = centerPoint ?? target
-                let alpha = reset || switching || old != frame.part ? 1 : 1 - exp(-elapsed / 0.23)
+                let alpha = reset || switching || old != frame.part ? 1 : 1 - exp(-elapsed / 0.105)
                 let point = MKMapPoint(x: last.x + (target.x - last.x) * alpha,
                                        y: last.y + (target.y - last.y) * alpha)
                 centerPoint = point
@@ -329,9 +300,9 @@ struct HikingReplayMap: UIViewRepresentable {
             }
             traveler.coordinate = frame.coordinate
             let walking = !reduceMotion && !resting && progress > 0 && progress < 1
-            walker.pose(phase: phase, heading: facing - map.camera.heading, walking: walking, grade: slope)
+            walker.pose(phase: phase, heading: facing - map.camera.heading, walking: walking, grade: slope, celebration: celebration)
             walker.isHidden = overview || reduceMotion || !walker.ready
-            let side: CGFloat = overview ? 32 : 78 - 16 * pullingBack
+            let side: CGFloat = overview ? 32 : 88 - 12 * pullingBack
             placeWalker(on: map, side: side, overview: overview, walking: walking)
             travelerPin?.isHidden = overview
             if overview { shadow.isHidden = true }
@@ -417,8 +388,8 @@ struct HikingReplayMap: UIViewRepresentable {
         }
 
         private func width(for line: MKPolyline) -> CGFloat {
-            let covered = indices[ObjectIdentifier(line)] != nil
-            return showingAll == true ? (covered ? 2.25 : 1.5) : (covered ? 3 : 1.75)
+            let covered = indices[ObjectIdentifier(line)].map { lines[$0] === line } ?? false
+            return showingAll == true ? (covered ? 4 : 7) : (covered ? 5 : 8)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
@@ -428,7 +399,7 @@ struct HikingReplayMap: UIViewRepresentable {
             renderer.lineCap = .round
             renderer.lineJoin = .round
             if let i = indices[ObjectIdentifier(line)] {
-                renderer.strokeColor = UIColor(red: 0.23, green: 0.79, blue: 0.68, alpha: 0.97)
+                renderer.strokeColor = lines[i] === line ? UIColor(red: 1, green: 0.39, blue: 0.10, alpha: 1) : .white
                 renderer.strokeEnd = previous.map { amount(i, $0) } ?? 0
             } else {
                 renderer.strokeColor = UIColor.white.withAlphaComponent(0.62)
@@ -447,7 +418,7 @@ struct HikingReplayMap: UIViewRepresentable {
                 if stop.item.photo != nil {
                     let pin = MKAnnotationView(annotation: stop, reuseIdentifier: nil)
                     pin.clusteringIdentifier = "hikePhotos"
-                    configure(pin, stop: stop, large: focused === stop)
+                    configure(pin, stop: stop)
                     return pin
                 }
                 let flag = MKMarkerAnnotationView(annotation: stop, reuseIdentifier: nil)
@@ -476,7 +447,7 @@ struct HikingReplayMap: UIViewRepresentable {
             if annotation === summit {
                 marker.glyphImage = UIImage(systemName: "mountain.2.fill")
                 marker.titleVisibility = .visible
-            } else { marker.glyphText = annotation === start ? L10n.ui("起") : L10n.ui("终") }
+            } else { marker.glyphImage = UIImage(systemName: annotation === start ? "figure.hiking" : "flag.checkered") }
             return marker
         }
     }

@@ -54,7 +54,8 @@ struct CommunityReportButton: View {
     @State private var reason = ""
     @State private var kind = ""
     @State private var busy = false
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
+    @State private var submissionError: String?
     private struct Submission: Encodable {
         let target, category, reason: String
         let photo: String?
@@ -64,6 +65,7 @@ struct CommunityReportButton: View {
     var body: some View {
         Button {
             guard planning.api?.accountID != nil else { planning.signIn(); return }
+            submissionError = nil
             kind = photos == nil ? "profile" : "route"
             open = true
         } label: {
@@ -86,7 +88,9 @@ struct CommunityReportButton: View {
                         }
                     }
                     TextField(L10n.ui("请说明原因，最多 500 字"), text: $reason, axis: .vertical).lineLimit(3...8)
+                    if let submissionError { Text(submissionError).foregroundStyle(.red) }
                     Button(L10n.ui("提交举报")) {
+                        submissionError = nil
                         busy = true
                         Task {
                             defer { busy = false }
@@ -95,16 +99,14 @@ struct CommunityReportButton: View {
                             do {
                                 let _: Receipt = try await api.send("reports/", method: "POST", body: body, authenticated: true)
                                 reason = ""
-                                notice = L10n.ui("举报已提交")
-                            } catch { notice = L10n.ui("提交失败，请确认举报对象仍公开且不属于自己。") }
+                                open = false
+                                feedback.success(L10n.ui("举报已提交"), source: "profile.report")
+                            } catch { submissionError = L10n.ui("提交失败，请确认举报对象仍公开且不属于自己。") }
                         }
                     }.disabled(busy || reason.count > 500 || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .navigationTitle(L10n.ui("举报")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button(L10n.ui("取消")) { open = false }.disabled(busy) }
-                .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-                    Button(L10n.ui("好")) { if reason.isEmpty { open = false } }
-                }
             }.interactiveDismissDisabled(busy)
         }
     }

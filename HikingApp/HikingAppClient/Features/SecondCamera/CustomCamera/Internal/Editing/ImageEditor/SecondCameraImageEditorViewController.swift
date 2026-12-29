@@ -11,6 +11,7 @@ import PureLayout
 class SecondCameraImageEditorViewController: SecondCameraEditorViewController {
 
     let model: SecondCameraImageEditorModel
+    var feedback = AppFeedback()
     private weak var secondCameraStickerSheetDelegate: SecondCameraStickerPickerSheetDelegate?
 
     // We only want to let users undo changes made in this view.

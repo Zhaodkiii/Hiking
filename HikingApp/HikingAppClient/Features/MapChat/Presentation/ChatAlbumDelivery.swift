@@ -7,7 +7,7 @@ extension ChatAlbumController {
     func openCamera() {
         guard !stopped, presentedViewController == nil else { return }
         let remaining = session.limit - session.selected.count
-        guard remaining > 0 else { albumAlert(L10n.ui("已达到本次选择上限")); return }
+        guard remaining > 0 else { config.feedback.warning(L10n.ui("已达到本次选择上限"), source: "chat.album"); return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined:
             Task { [weak self] in
@@ -15,25 +15,25 @@ extension ChatAlbumController {
                 self?.openCamera()
             }
             return
-        case .restricted: albumAlert(L10n.ui("此设备限制了相机访问")); return
+        case .restricted: config.feedback.warning(L10n.ui("此设备限制了相机访问"), source: "chat.album"); return
         case .authorized: break
         default:
             albumAlert(L10n.ui("未获相机访问权限"), action: L10n.ui("前往设置")) { [weak self] in self?.settings() }
             return
         }
-        guard AVCaptureDevice.default(for: .video) != nil else { albumAlert(L10n.ui("当前设备没有可用相机")); return }
+        guard AVCaptureDevice.default(for: .video) != nil else { config.feedback.warning(L10n.ui("当前设备没有可用相机"), source: "chat.album"); return }
         camera.setActive(false)
         // Weakly track photos while the camera owns them. Removing a photo
         // from the in-camera rail releases its reservation for the next append.
         let additions = NSMapTable<UIImage, ChatAlbumOrigin>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
         var completed = false
         ChatPhotoTiming.mark("camera", config.timingID)
-        let screen = ChatCameraBridge.camera(limit: remaining) { [weak self] available, reply in
+        let screen = ChatCameraBridge.camera(limit: remaining, feedback: config.feedback) { [weak self] available, reply in
             guard let self, !self.stopped, available > 0, var host = self.presentedViewController else { reply([]); return }
             while let child = host.presentedViewController, !child.isBeingDismissed, !(child is UIAlertController) {
                 host = child
             }
-            let append = ChatAlbumController(config: ChatAlbumPicker(roomType: self.config.roomType, limit: available, caption: "", categories: [], onSend: { _,_,_,_,_ in throw ChatAlbumFailure.unavailable }, onCancel: {}))
+            let append = ChatAlbumController(config: ChatAlbumPicker(roomType: self.config.roomType, limit: available, caption: "", categories: [], onSend: { _,_,_,_,_ in throw ChatAlbumFailure.unavailable }, onCancel: {}, feedback: self.config.feedback))
             append.session.excluded = Set(self.session.selected.map(\.id) + (additions.objectEnumerator()?.allObjects as? [ChatAlbumOrigin] ?? []).map { $0.item.id })
             append.expanded = self.expanded
             append.source.collection = self.source.collection
@@ -81,7 +81,7 @@ extension ChatAlbumController {
                 self.revalidate()
                 self.refreshSelection()
                 self.openPreview(nil, at: items.first)
-            } catch { self.albumAlert(error.localizedDescription) }
+            } catch { self.config.feedback.error(error.localizedDescription, source: "chat.album") }
         }
         present(screen, animated: true)
     }
@@ -104,8 +104,8 @@ extension ChatAlbumController {
     func commit() {
         guard !stopped, !handedOff, export == nil, !session.selected.isEmpty else { return }
         revalidate()
-        guard session.selected.count <= config.limit else { albumAlert(L10n.ui("会话图片权限已改变，请重新选择")); return }
-        guard !session.selected.contains(where: \.unavailable) else { albumAlert(ChatAlbumFailure.permission.localizedDescription); return }
+        guard session.selected.count <= config.limit else { config.feedback.warning(L10n.ui("会话图片权限已改变，请重新选择"), source: "chat.album"); return }
+        guard !session.selected.contains(where: \.unavailable) else { config.feedback.warning(ChatAlbumFailure.permission.localizedDescription, source: "chat.album"); return }
         if !appending, let handoff = config.handoff {
             handoff(self)
             return

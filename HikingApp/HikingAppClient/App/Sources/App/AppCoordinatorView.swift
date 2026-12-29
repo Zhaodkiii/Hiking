@@ -18,6 +18,20 @@ struct AppCoordinatorView: View {
     var body: some View {
         SupportMainCoordinatorView(session: localSession, identityReady: lifecycle.sessionState != .loading,
                                    cloudReady: lifecycle.canUseCloud, dependencies: dependencies)
+            .onChange(of: FeedbackIdentity(localSession)) { previous, next in
+                dependencies.notificationStore.resetForAccountChange(
+                    preservingSignInSuccess: previous == nil && next != nil)
+            }
+    }
+
+    private struct FeedbackIdentity: Equatable {
+        let account: Int64
+        let signedInAt: Date
+        init?(_ session: UserSession?) {
+            guard let session else { return nil }
+            account = session.accountID
+            signedInAt = session.signedInAt
+        }
     }
 
     private var localSession: UserSession? {
@@ -28,6 +42,7 @@ struct AppCoordinatorView: View {
 
 /// Delay login's initial consent sheet until online. Keep an open form mounted across outages.
 private struct AccountNetworkGate<Content: View>: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var monitor: NetworkPathMonitor
     @ViewBuilder let content: () -> Content
     @State private var hasOpened = false
@@ -43,6 +58,11 @@ private struct AccountNetworkGate<Content: View>: View {
                 ProgressView()
             } else if !monitor.isSatisfied {
                 NetworkGateView(monitor: monitor)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && !monitor.isSatisfied {
+                Task { await monitor.check(automatic: true) }
             }
         }
     }
@@ -107,6 +127,7 @@ struct SupportMainCoordinatorView: View {
     let identityReady: Bool
     let dependencies: AppCoordinatorDependencies
 
+    @Environment(\.appFeedback) private var feedback
     @StateObject private var upgradeLoginViewModel: LoginViewModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var adminAccountID: Int64?
@@ -135,12 +156,15 @@ struct SupportMainCoordinatorView: View {
 
     @StateObject private var hikingCloud = HikingActivityCloudSync()
     @StateObject private var hikingNetwork = NetworkPathMonitor()
-    @State private var offlineGuideVisible = false
-    @State private var continuedOffline = false
+    private var canShowOfflineNotice: Bool {
+        isOffline && !recordingVisible && !recordingSession.canResume && !pendingRecordingLink
+            && !showsAccountAccess && !showsDeviceAccountUpgradeSheet
+    }
     @State private var showsDeviceAccountUpgradeSheet = false
     @State private var importInbox = HikingImportInbox()
     @State private var navigationRoot = UUID()
     @State private var homeMounted = false
+    @State private var checkedLaunchRecovery = false
     @State private var selectedTab: SupportRootTab = .healthHome
     @State private var teamOwner: Int64?
     @State private var createdTeams = [HikingPlan]()
@@ -160,8 +184,6 @@ struct SupportMainCoordinatorView: View {
     @State private var boundOwner: HikingActivityOwner?
     @State private var pendingRecordingLink = false
     @State private var routeToApply: HikingPublishedRoute?
-    @State private var routeSelectionError = false
-    @State private var planRecordingError = false
     @State private var planningSignInLink: HikingPlanLink?
     @State private var showsAccountAccess = false
     @State private var path = NavigationPath()
@@ -178,7 +200,7 @@ struct SupportMainCoordinatorView: View {
     private var canPresentRecovery: Bool {
         guard notices.inboxTap == nil, scenePhase == .active, boundOwner == activityOwner, identityReady else { return false }
         return !recordingVisible && !showsAccountAccess && !showsDeviceAccountUpgradeSheet &&
-            !pendingRecordingLink && !planRecordingError && !routeSelectionError &&
+            !pendingRecordingLink &&
             routeToApply == nil && selectedTab == .healthHome && path.isEmpty && !searchingHome
     }
 
@@ -193,31 +215,15 @@ struct SupportMainCoordinatorView: View {
     }
 
     var body: some View {
-        let showGuide = offlineGuideVisible && isOffline && !continuedOffline &&
-            !recordingVisible && !recordingSession.canResume && !pendingRecordingLink &&
-            !showsAccountAccess && !showsDeviceAccountUpgradeSheet
         sessionRoot
-            .allowsHitTesting(!showGuide)
-            .accessibilityHidden(showGuide)
-            .overlay {
-                if showGuide {
-                    NetworkGateView(monitor: hikingNetwork) { continuedOffline = true }
-                }
-            }
-            .task(id: isOffline) {
-                offlineGuideVisible = false
-                guard isOffline else {
-                    continuedOffline = false
-                    return
-                }
-                // Ignore brief interruptions during Wi-Fi / cellular handover.
+            .task(id: canShowOfflineNotice) {
+                let source = "network.offline"
+                dependencies.notificationStore.dismiss(source: source)
+                guard canShowOfflineNotice else { return }
+                // Ignore transient interruptions when switching between Wi-Fi and cellular.
                 do { try await Task.sleep(for: .milliseconds(850)) } catch { return }
-                offlineGuideVisible = true
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active && isOffline {
-                    Task { await hikingNetwork.check(automatic: true) }
-                }
+                guard !Task.isCancelled, canShowOfflineNotice else { return }
+                feedback.offline(source: source)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 Task { await HikingCache.shared.memoryWarning() }
@@ -343,11 +349,6 @@ struct SupportMainCoordinatorView: View {
         } message: {
             Text((dependencies.lifecycle.invalidationMessage ?? "") + L10n.ui(" 未同步的记录保留在本机，登录原账号后可继续。"))
         }
-        .alert(L10n.ui("暂时无法从计划开始记录"), isPresented: $planRecordingError) {
-            Button(L10n.ui("好"), role: .cancel) {}
-        } message: {
-            Text(L10n.ui("请先结束当前活动，或检查本机记录库是否可用。"))
-        }
         .alert(L10n.ui("将线路用于当前徒步？"), isPresented: Binding(
             get: { routeToApply != nil }, set: { if !$0 { routeToApply = nil } }
         ), presenting: routeToApply) { route in
@@ -355,11 +356,6 @@ struct SupportMainCoordinatorView: View {
             Button(L10n.ui("取消"), role: .cancel) {}
         } message: { route in
             Text(L10n.ui("当前徒步将参考「{1}」。已经记录的轨迹会保留。", "\(route.title)"))
-        }
-        .alert(L10n.ui("无法使用这条线路"), isPresented: $routeSelectionError) {
-            Button(L10n.ui("好"), role: .cancel) {}
-        } message: {
-            Text(L10n.ui("请重新打开线路详情后重试。"))
         }
         .sheet(isPresented: $showsAccountAccess, onDismiss: finishAccountAccess) {
             NavigationStack {
@@ -387,7 +383,6 @@ struct SupportMainCoordinatorView: View {
                     }
             }
         }
-        .overlay(alignment:.top) { if scenePhase == .active { NoticeOverlay() } }
         .task(id:NoticeWake(owner:formalOwner,login:session?.signedInAt,ready:identityReady,
                             phase:scenePhase,online:cloudReady,reachable:!isOffline)) {
             guard identityReady else { return }
@@ -497,8 +492,9 @@ struct SupportMainCoordinatorView: View {
             guard canPresentRecovery else { return }
             // Allow an incoming file or launch URL to claim navigation first.
             await Task.yield()
-            guard !Task.isCancelled, canPresentRecovery, recordingSession.consumeLaunchRecovery() else { return }
-            openHiking()
+            guard !Task.isCancelled, canPresentRecovery else { return }
+            if recordingSession.consumeLaunchRecovery() { openHiking() }
+            checkedLaunchRecovery = true
         }
     }
 
@@ -516,7 +512,6 @@ struct SupportMainCoordinatorView: View {
         }
         .task {
             hikingNetwork.start()
-            await hikingNetwork.check(automatic: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             Task { await dependencies.sessionStore.restoreIfNeeded() }
@@ -796,6 +791,7 @@ struct SupportMainCoordinatorView: View {
 
     private var shouldMountHome: Bool {
         !homeMounted && identityReady && scenePhase == .active &&
+            (!recordingSession.restoredOnLaunch || checkedLaunchRecovery) &&
             selectedTab == .healthHome && notices.inboxTap == nil
     }
 
@@ -879,7 +875,10 @@ struct SupportMainCoordinatorView: View {
 
     private func applyRoute(_ route: HikingPublishedRoute) {
         if recordingSession.selectPublishedReference(route) { openHiking() }
-        else { routeSelectionError = true }
+        else {
+            feedback.error(L10n.ui("请重新打开线路详情后重试。"),
+                           title: L10n.ui("无法使用这条线路"), source: "routes.selection")
+        }
     }
 
     private func openPendingRecording() {
@@ -898,7 +897,8 @@ struct SupportMainCoordinatorView: View {
         let version = versionID.flatMap(UUID.init(uuidString:))
         guard versionID == nil || version != nil,
               recordingSession.prepareForPlan(.init(planID: id, versionID: version), route: route) else {
-            planRecordingError = true
+            feedback.error(L10n.ui("请先结束当前活动，或检查本机记录库是否可用。"),
+                           title: L10n.ui("暂时无法从计划开始记录"), source: "planning.recording")
             return
         }
         openHiking()

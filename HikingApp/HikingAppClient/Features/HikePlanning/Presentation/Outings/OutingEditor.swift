@@ -18,7 +18,7 @@ struct OutingEditor: View {
     @State private var discard = false
     @State private var confirm = false
     @State private var busy = false
-    @State private var error: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var previous: OutingRequest?
     @State private var key = UUID().uuidString
 
@@ -96,7 +96,7 @@ struct OutingEditor: View {
         .task {
             if let available { routes = available; return }
             do { routes = try await api.outingCalendar(place, day).routes }
-            catch { if !Task.isCancelled { self.error = outingError(error) } }
+            catch { if !Task.isCancelled { feedback.error(outingError(error), title: L10n.ui("出行提示"), source: "outings.edit") } }
         }
         .confirmationDialog(L10n.ui("取消前往？待处理的邀请会失效。"), isPresented: $cancel, titleVisibility: .visible) {
             Button(L10n.ui("取消前往"), role: .destructive) { Task { await submit(true) } }
@@ -107,9 +107,6 @@ struct OutingEditor: View {
         .confirmationDialog(L10n.ui("相关待处理邀请将失效，继续保存？"), isPresented: $confirm, titleVisibility: .visible) {
             Button(L10n.ui("保存修改")) { Task { await submit(false) } }
         }
-        .alert(L10n.ui("出行提示"), isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button(L10n.ui("知道了")) { error = nil }
-        } message: { Text(error ?? "") }
     }
 
     private func submit(_ removing: Bool) async {
@@ -125,6 +122,6 @@ struct OutingEditor: View {
             try await api.outing(removing ? "cancel" : "solo", body, key: key)
             dismiss()
             changed(removing ? person.date : day)
-        } catch { self.error = outingError(error) }
+        } catch { feedback.error(outingError(error), title: L10n.ui("出行提示"), source: "outings.edit") }
     }
 }

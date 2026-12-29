@@ -59,7 +59,7 @@ struct ChatBubble: View {
     let context: (String) -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(OutingConversation.self) private var pair: OutingConversation?
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
 
     private var state: String? {
         if let id = message.clientMessageId, let state = runtime.pending[id] { return state }
@@ -98,7 +98,6 @@ struct ChatBubble: View {
             }
             .padding(message.mine ? .leading : .trailing, typeSize.isAccessibilitySize ? (message.mine ? 24 : 4) : message.mine ? 76 : 34)
             .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
-            .chatNotice($notice)
             .sheet(item: $tool) { item in ChatToolView(tool: item, room: room) }
         }
     }
@@ -239,7 +238,7 @@ struct ChatBubble: View {
                     Button {
                         guard runtime.messages.contains(where: { $0.id == message.id && $0.pin == pin }) else { return }
                         UIPasteboard.general.setItems([["public.utf8-plain-text":pin.label]], options: [.localOnly:true, .expirationDate:Date().addingTimeInterval(120)])
-                        notice = L10n.ui("已复制位置名称")
+                        feedback.success(L10n.ui("已复制位置名称"), source: "chat.message")
                     } label: { Label(pin.label, systemImage: "mappin.circle") }.buttonStyle(.plain)
                     Text(L10n.ui("静态位置 · ") + ChatDate.display(pin.sampledAt)).font(.caption)
                 }
@@ -355,7 +354,7 @@ struct ChatBubble: View {
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
         Task {
             do { try await action() }
-            catch { notice = error.localizedDescription }
+            catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.message") } }
         }
     }
 }

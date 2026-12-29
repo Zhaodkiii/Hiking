@@ -8,6 +8,7 @@ final class NetworkPathMonitor: ObservableObject {
 
     @Published private(set) var hasEvaluatedPath = false
     @Published private(set) var isSatisfied = false
+    @Published private(set) var hasReachedServer = false
     @Published private(set) var isChecking = false
     @Published private(set) var feedback: CheckResult?
 
@@ -20,6 +21,8 @@ final class NetworkPathMonitor: ObservableObject {
     init(probe: @escaping () async -> CheckResult = { await NetworkPathMonitor.checkServer() }) {
         self.probe = probe
     }
+
+    deinit { monitor.cancel() }
 
     func start() {
         guard !didStart else { return }
@@ -54,14 +57,15 @@ final class NetworkPathMonitor: ObservableObject {
         }
         guard !Task.isCancelled else { return }
         if result == .reachable {
-            if revision == pathRevision {
+            if revision == pathRevision || isSatisfied {
+                hasReachedServer = true
                 updatePath(connected: true)
             } else if !isSatisfied && !automatic {
                 feedback = .offline
             }
         } else if revision == pathRevision || !isSatisfied {
             if result == .restricted || result == .offline { updatePath(connected: false) }
-            if !automatic || result == .restricted { feedback = result }
+            if !automatic || result == .restricted || result == .inconclusive { feedback = result }
         }
     }
 

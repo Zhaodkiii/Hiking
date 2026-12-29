@@ -7,7 +7,7 @@ struct HikingPublicationLibrary: View {
     @Environment(\.hikingActivityCloudSync) private var cloud
     @ObservedObject private var queue = HikingPublicationCoordinator.shared
     @State private var selectedIntent: HikingPublicationIntent?
-    @State private var notice:String?
+    @Environment(\.appFeedback) private var feedback
     @State private var routes: [HikingOwnedRoute] = []
     @State private var previews: [HikingRoutePublicationPreview] = []
     @State private var routesCursor: String?
@@ -21,7 +21,6 @@ struct HikingPublicationLibrary: View {
 
     var body: some View {
         List {
-            if let notice { Text(notice) }
             if let transaction {
                 Section(L10n.ui("待确认")) {
                     Text(L10n.ui("上次提交仍在等待服务端回执。"))
@@ -163,8 +162,8 @@ struct HikingPublicationLibrary: View {
                 try candidate.write(candidate.libraryID == nil ? .init() : local)
                 break
             }
-            notice=L10n.ui("线路已公开")
             try files.write(HikingRoutePublicationDraft())
+            feedback.success(L10n.ui("线路已公开"), source: "routes.publish")
             transaction = nil
             activePreview = nil
             reviewing = false

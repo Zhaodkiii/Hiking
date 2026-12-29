@@ -20,7 +20,7 @@ struct PlazaExploration<Dates: View>: View {
     @State private var editor: OutingPerson?
     @State private var room: ChatRoom?
     @State private var target: OutingPerson?
-    @State private var message: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var fetched: HikingPublishedRoute?
     @State private var showTrail: String?
     @AppStorage("plaza.environment") private var vista = PlazaVista.ridge
@@ -73,9 +73,6 @@ struct PlazaExploration<Dates: View>: View {
                     OutingEditor(api:api,place:place,day:person.date,person:person,available:nil) { _ in reload() }
                 }
             }
-            .alert(L10n.ui("约伴"),isPresented:Binding(get:{ message != nil },set:{ if !$0 { message = nil } })) {
-                Button(L10n.ui("知道了")) {}
-            } message: { Text(message ?? "") }
             .task(id:current?.routeID) {
                 guard !sample, let id = current?.routeID, !available.contains(where:{ $0.versionId == id }) else { return }
                 let route = try? await api.routeVersion(id)
@@ -122,7 +119,7 @@ struct PlazaExploration<Dates: View>: View {
     }
     private func activate(_ visit: PlazaVisit) {
         guard !busy else { return }
-        if sample { message = L10n.ui("本地演示，不会发送申请或邀请。"); return }
+        if sample { feedback.info(L10n.ui("本地演示，不会发送申请或邀请。"), source: "plaza.outing"); return }
         if let t = visit.team { team = t.id;return }
         guard let p = visit.person else { return }
         if p.mine { editor = p;return }
@@ -134,7 +131,7 @@ struct PlazaExploration<Dates: View>: View {
                 guard let token = response.token else { throw DestinationAPIError.response }
                 target = p
                 room = try await runtime.api.post("direct/",body:ChatDirectInput(contactToken:token))
-            } catch { message = outingError(error) }
+            } catch { if !Task.isCancelled { feedback.error(outingError(error), source: "plaza.outing") } }
         }
     }
 }

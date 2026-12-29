@@ -28,6 +28,7 @@ struct ChatTextEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> ChatInputBar { ChatInputBar() }
 
     func updateUIView(_ bar: ChatInputBar, context: Context) {
+        bar.feedback = context.environment.appFeedback
         bar.onEdit = { text = $0 }
         bar.onFocus = { focused = $0 }
         bar.onSubmit = submit
@@ -56,6 +57,7 @@ private final class ChatTextView: UITextView {
 }
 
 final class ChatInputBar: UIView, UITextViewDelegate {
+    var feedback = AppFeedback()
     private let editor = ChatTextView()
     private let prompt = UILabel()
     private let mode = UIButton(type: .system)
@@ -208,7 +210,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
 
     private func presentTool(_ name: String) {
         guard editor.markedTextRange == nil else {
-            UIAccessibility.post(notification: .announcement, argument: L10n.ui("请先完成选词"))
+            feedback.warning(L10n.ui("请先完成选词"), source: "chat.composer")
             return
         }
         selection?.range = editor.selectedRange
@@ -219,7 +221,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
         guard gesture.state == .began, send.isEnabled else { return }
         send.cancelTracking(with: nil)
         guard canSchedule else {
-            UIAccessibility.post(notification: .announcement, argument: L10n.ui("当前消息不支持定时发送"))
+            feedback.warning(L10n.ui("当前消息不支持定时发送"), source: "chat.composer")
             return
         }
         UISelectionFeedbackGenerator().selectionChanged()
@@ -281,7 +283,7 @@ final class ChatInputBar: UIView, UITextViewDelegate {
     @objc private func sendTapped() {
         guard send.isEnabled else { return }
         guard editor.markedTextRange == nil else {
-            UIAccessibility.post(notification: .announcement, argument: L10n.ui("请先完成选词"))
+            feedback.warning(L10n.ui("请先完成选词"), source: "chat.composer")
             return
         }
         if onSubmit?() == true {

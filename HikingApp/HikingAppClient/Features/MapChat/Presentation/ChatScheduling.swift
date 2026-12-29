@@ -12,7 +12,7 @@ struct ChatScheduleView: View {
     @State private var original = ""
     @State private var sendAt = Date().addingTimeInterval(3600)
     @State private var working = false
-    @State private var error: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var creating = false
     @State private var key = UUID().uuidString
     @Environment(ChatRuntime.self) private var runtime
@@ -78,7 +78,6 @@ struct ChatScheduleView: View {
         .refreshable { if !working && !creating && editing == nil { run { try await reload() } } }
         .onChange(of: bodyText) { key = UUID().uuidString }
         .onChange(of: sendAt) { key = UUID().uuidString }
-        .chatNotice($error)
     }
 
     private func start(_ job: ChatScheduled? = nil) {
@@ -125,7 +124,7 @@ struct ChatScheduleView: View {
         working = true
         Task {
             defer { working = false }
-            do { try await operation() } catch { self.error = error.localizedDescription }
+            do { try await operation() } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.schedule") } }
         }
     }
 }

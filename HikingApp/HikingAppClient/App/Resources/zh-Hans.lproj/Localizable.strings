@@ -5,7 +5,7 @@
 "network.gate.check" = "重新检查网络";
 "network.gate.checking" = "正在检查网络…";
 "network.gate.settings" = "打开系统设置";
-"network.gate.continue" = "继续离线使用";
+"network.offline_notice" = "网络已断开，当前为离线模式";
 "network.gate.retry_failed" = "仍未连接，网络恢复后将自动继续。";
 "network.gate.restricted" = "无线数据访问受限，请检查系统设置。";
 "network.gate.inconclusive" = "暂时无法确认网络状态，请稍后重试。";

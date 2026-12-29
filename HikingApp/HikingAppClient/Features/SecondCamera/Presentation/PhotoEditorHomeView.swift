@@ -8,7 +8,7 @@ struct PhotoEditorHomeView: View {
     @State private var previewImage: UIImage?
     @State private var isLoadingPhoto = false
     @State private var isPresentingEditor = false
-    @State private var alertMessage: String?
+    @Environment(\.appFeedback) private var feedback
 
     var body: some View {
         ZStack {
@@ -68,11 +68,6 @@ struct PhotoEditorHomeView: View {
                 .ignoresSafeArea()
             }
         }
-        .alert(L10n.ui("照片编辑"), isPresented: alertBinding) {
-            Button(L10n.ui("确定"), role: .cancel) {}
-        } message: {
-            Text(alertMessage ?? "")
-        }
     }
 
     @ViewBuilder
@@ -103,13 +98,6 @@ struct PhotoEditorHomeView: View {
         }
     }
 
-    private var alertBinding: Binding<Bool> {
-        Binding(
-            get: { alertMessage != nil },
-            set: { if !$0 { alertMessage = nil } }
-        )
-    }
-
     @MainActor
     private func loadPhotoAndOpenEditor(_ item: PhotosPickerItem) async {
         isLoadingPhoto = true
@@ -130,7 +118,9 @@ struct PhotoEditorHomeView: View {
             previewImage = image
             isPresentingEditor = true
         } catch {
-            alertMessage = (error as? LocalizedError)?.errorDescription ?? L10n.ui("照片读取失败，请重新选择。")
+            if !Task.isCancelled {
+                feedback.error((error as? LocalizedError)?.errorDescription ?? L10n.ui("照片读取失败，请重新选择。"), source: "camera.editor")
+            }
         }
     }
 
@@ -143,12 +133,14 @@ struct PhotoEditorHomeView: View {
 
     private func saveEditedPhoto() {
         guard let image = editingSession?.model.renderOutput() ?? previewImage else { return }
-        CameraMediaSaver.saveImage(image) { result in
-            switch result {
-            case .success:
-                alertMessage = L10n.ui("照片已保存到系统相册。")
-            case .failure(let error):
-                alertMessage = error.localizedDescription
+        CameraMediaSaver.saveImage(image) { [feedback] result in
+            Task { @MainActor in
+                switch result {
+                case .success:
+                    feedback.success(L10n.ui("照片已保存到系统相册。"), source: "camera.editor")
+                case .failure(let error):
+                    feedback.error(error.localizedDescription, source: "camera.editor")
+                }
             }
         }
     }

@@ -31,7 +31,8 @@ struct HikingWaypointComposer: View {
     @State private var confirmLeaving = false
     @State private var confirmDelete = false
     @State private var processing = false
-    @State private var message: String?
+    @Environment(\.appFeedback) private var feedback
+    @Environment(\.hikingActivityCloudSync) private var photoCloud
     @State private var anchor: CLLocation?
     @State private var distance: Double?
     @State private var shutter: HikingPhotoCapture?
@@ -64,9 +65,6 @@ struct HikingWaypointComposer: View {
             if mode == .conditions {
                 conditions
                     .fullScreenCover(isPresented: $mediaOpen) { media }
-                    .alert(L10n.ui("地点标记"), isPresented: alertBinding(active: !mediaOpen)) {
-                        Button(L10n.ui("好")) { message = nil }
-                    } message: { Text(message ?? "") }
                     .confirmationDialog(L10n.ui("放弃这个标记？"), isPresented: $confirmLeaving, titleVisibility: .visible) {
                         if !photos.isEmpty {
                             Button(L10n.ui("放弃标记，保留照片")) { save(albumOnly: true) }
@@ -94,7 +92,7 @@ struct HikingWaypointComposer: View {
                     photos += batch
                     reviewing = true
                     if mode == .conditions { mediaOpen = true }
-                } catch { message = error.localizedDescription }
+                } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "recording.waypoint") } }
             }
         }
         .onAppear {
@@ -112,10 +110,6 @@ struct HikingWaypointComposer: View {
             onAnchor?(fix)
             distance = session.distanceMeters
         }
-    }
-
-    private func alertBinding(active: Bool) -> Binding<Bool> {
-        Binding(get: { active && message != nil }, set: { if !$0 && active { message = nil } })
     }
 
     private var positionLabel: String {
@@ -216,9 +210,6 @@ struct HikingWaypointComposer: View {
         .interactiveDismissDisabled()
         .photosPicker(isPresented: $galleryOpen, selection: $galleryItems, maxSelectionCount: max(1, remaining),
                       selectionBehavior: .ordered, matching: .images)
-        .alert(L10n.ui("沿途照片"), isPresented: alertBinding(active: true)) {
-            Button(L10n.ui("好")) { message = nil }
-        } message: { Text(message ?? "") }
         .task(id: CameraPermissionKey(scene: scene, reviewing: reviewing)) {
             guard scene == .active, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
             cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
@@ -297,7 +288,7 @@ struct HikingWaypointComposer: View {
         guard !processing, remaining > 0 else { return false }
         let now = Date()
         guard let capture = session.photoCapture(at: now) else {
-            message = L10n.ui("当前徒步无法保存照片，请核对账号和记录状态。")
+            feedback.error(L10n.ui("当前徒步无法保存照片，请核对账号和记录状态。"), source: "recording.waypoint")
             return false
         }
         pendingDistance = session.distanceMeters
@@ -313,7 +304,7 @@ struct HikingWaypointComposer: View {
         processing = false
         shutter = nil
         cameraID = UUID()
-        message = reason
+        feedback.error(reason, source: "recording.waypoint")
     }
 
     private func receivePhoto(_ image: UIImage) {
@@ -459,6 +450,14 @@ struct HikingWaypointComposer: View {
         }
     }
 
+    private func savedMessage(albumOnly: Bool) -> String {
+        guard albumOnly || !photos.isEmpty else { return L10n.ui("已保存到活动地图") }
+        if let photoCloud, photoCloud.isEnabled, photoCloud.waitingForPhotoNetwork {
+            return photoCloud.wifiOnly ? L10n.ui("照片已保存，等待 Wi-Fi") : L10n.ui("照片已保存，等待联网")
+        }
+        return albumOnly ? L10n.ui("已保存到活动相册") : L10n.ui("照片已保存")
+    }
+
     private func save(albumOnly: Bool = false) {
         guard !processing else { return }
         processing = true
@@ -495,9 +494,13 @@ struct HikingWaypointComposer: View {
                                             capture: first?.capture, distanceAtCapture: distance, markup: first?.markup,
                                             additionalPhotos: Array(attachments.dropFirst()))
                 }
+                // One confirmation per committed batch. Restoring an old track must never simulate a save.
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if !session.usingTestTrack {
+                    feedback.success(savedMessage(albumOnly: albumOnly), source: "recording.waypoint")
+                }
                 dismiss()
-            } catch { message = error.localizedDescription }
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "recording.waypoint") } }
         }
     }
 }

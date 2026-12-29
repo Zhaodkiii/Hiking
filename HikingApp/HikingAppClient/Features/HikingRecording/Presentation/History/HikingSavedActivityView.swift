@@ -18,7 +18,7 @@ struct HikingSavedActivityView: View {
     @State private var availableHeight: CGFloat = 0
     @State private var publicationLookup = UUID()
     @State private var checkingVisibility = true
-    private var expanded: Bool { autoReplay && !replayDone && !reducedMotion && !trimmed && !draftFailed }
+    private var expanded: Bool { autoReplay && finishIssue == nil && !replayDone && !reducedMotion && !trimmed && !draftFailed }
     @State private var proposedDeletion: HikingSavedRecord?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.destinationAPI) private var destinationAPI
@@ -48,7 +48,6 @@ struct HikingSavedActivityView: View {
     @State private var editingPhotos = false
     @State private var albumValue = HikingReview()
     @State private var importing = false
-    @State private var albumError: String?
     @State private var mapPanel = false
     @State private var openRecorderAfterMap = false
     private struct MapPreview: Identifiable {
@@ -56,7 +55,7 @@ struct HikingSavedActivityView: View {
         let elevation: HikingElevationProfile
     }
     @State private var mapPreview: MapPreview?
-    @State private var showSaveFeedback = false
+    @Environment(\.appFeedback) private var feedback
     @Namespace private var photoTransition
     @State private var showPhotos = false
     @State private var source: HikingLocalPublication?
@@ -208,7 +207,8 @@ struct HikingSavedActivityView: View {
             signalGaps = mapSamples.filter { $0.first?.segmentReason == "signal_recovered" }.count
             loadReview()
             publishedReference = try? session.store?.readPublishedReference(for: record.id)
-            if autoReplay && !replayDone {
+            if autoReplay && !expanded { replayDone = true }
+            if expanded {
                 let lines = segments
                 let heights = mapSamples.map { $0.map(\.altitude) }
                 let path = await Task.detached(priority: .userInitiated) {
@@ -220,22 +220,6 @@ struct HikingSavedActivityView: View {
                     replayPath = path
                 } else { replayDone = true }
             }
-        }
-        .overlay(alignment: .bottom) {
-            if showSaveFeedback {
-                Label(L10n.ui("评价已保存到本机"), systemImage: "checkmark.circle.fill")
-                    .font(.headline).padding(.vertical, 12).padding(.horizontal, 20)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.bottom, 16).allowsHitTesting(false)
-            }
-        }
-        .task(id: showSaveFeedback) {
-            guard showSaveFeedback else { return }
-            UIAccessibility.post(notification: .announcement, argument: L10n.ui("评价已保存到本机"))
-            do {
-                try await Task.sleep(for: .seconds(2))
-                showSaveFeedback = false
-            } catch { }
         }
         .sheet(isPresented: $showDestinationPicker) {
             HikingActivityDestinationPicker(segments: publicLines, current: destination) { value in
@@ -252,7 +236,7 @@ struct HikingSavedActivityView: View {
             HikingReviewEditorView(session: session, record: record,
                                    onClose: { editing = false }, onSaved: {
                                        editing = false
-                                       showSaveFeedback = true
+                                       feedback.success(L10n.ui("评价已保存到本机"), source: "recording.review")
                                    })
                 .presentationDetents([.large])
         }
@@ -272,9 +256,6 @@ struct HikingSavedActivityView: View {
                         Button(L10n.ui("完成")) { editingPhotos = false }.disabled(importing)
                     }
                 }
-                .alert(L10n.ui("照片未能保存"), isPresented: Binding(get: { albumError != nil }, set: { if !$0 { albumError = nil } })) {
-                    Button(L10n.ui("好")) {}
-                } message: { Text(albumError ?? "") }
             }
             .interactiveDismissDisabled(importing)
             .presentationDetents([.medium, .large])
@@ -304,7 +285,7 @@ struct HikingSavedActivityView: View {
                             Button(session.canResume ? L10n.ui("沿此路线走") : L10n.ui("再走一次")) {
                                 session.selectReference(record)
                                 guard session.referenceRecordID == record.id else {
-                                    replayError = session.locationMessage
+                                    feedback.error(session.locationMessage ?? L10n.ui("无法设置参考线路"), source: "recording.reference")
                                     return
                                 }
                                 leaveMapForRecorder()
@@ -325,9 +306,6 @@ struct HikingSavedActivityView: View {
                 .interactiveDismissDisabled()
                 .sheet(item: $selectedMapWaypoint) { HikingWaypointDetail(waypoint: $0) }
                 .sheet(item: $selectedCluster) { HikingWaypointClusterDetail(group: $0) }
-                .alert(L10n.ui("无法设置参考线路"), isPresented: Binding(get: { replayError != nil }, set: { if !$0 { replayError = nil } })) {
-                    Button(L10n.ui("好")) {}
-                } message: { Text(replayError ?? "") }
             }
         }
         .imagePreviewPresentation(isPresented: $showPhotos, sourceID: photoPage, in: photoTransition) {
@@ -352,7 +330,6 @@ struct HikingSavedActivityView: View {
         }
     }
 
-    @State private var replayError: String?
 
     private func leaveMapForRecorder() {
         openRecorderAfterMap = true
@@ -364,7 +341,7 @@ struct HikingSavedActivityView: View {
             try session.saveAlbum(albumValue, for: record)
             return true
         } catch {
-            albumError = error.localizedDescription
+            feedback.error(error.localizedDescription, title: L10n.ui("照片未能保存"), source: "recording.album")
             loadReview()
             return false
         }

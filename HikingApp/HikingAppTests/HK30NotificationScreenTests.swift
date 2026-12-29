@@ -20,12 +20,23 @@ nonisolated final class HK30NotificationScreenTests: XCTestCase {
         }
         window.rootViewController = host
         window.makeKeyAndVisible()
+        // Wait for the real list task and SQLite projection before capturing S10.
+        // The sync callback can finish after the navigation transition on a busy simulator.
+        if name == "HK30-S10" {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while runtime.services == nil && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
         try await Task.sleep(for: .milliseconds(520))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         if landscape { XCTAssertGreaterThan(window.bounds.width, window.bounds.height) }
         let frame = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
             XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            for case let surface as FeedbackWindow in window.windowScene?.windows ?? [] where !surface.isHidden {
+                XCTAssertTrue(surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: true))
+            }
         }
         XCTAssertGreaterThan(try XCTUnwrap(frame.pngData()).count, 8000)
         let attachment = XCTAttachment(image: frame)
@@ -176,7 +187,11 @@ extension HK30NotificationScreenTests {
         let runtime = ChatRuntime(
             api: api,
             exchange: { method, path, _, _, _ in
-                XCTAssertEqual(method, path == "inbox/sync/" ? "POST" : "GET")
+                if path == "me/changes/" {
+                    XCTAssertEqual(method, "POST", path)
+                    return try encoder.encode(ChatPrivateChanges(changes: [], cursor: "local", hasMore: false))
+                }
+                XCTAssertEqual(method, path == "inbox/sync/" ? "POST" : "GET", path)
                 if path == "inbox/" {
                     return try encoder.encode(ChatInbox(items: [request], serverTime: now, badge: 0, requestUnread: 1))
                 }
@@ -244,7 +259,7 @@ extension HK30NotificationScreenTests {
         try await capture("HK30-S19-S48", ServiceNoticeDetail(id: id), in: window, runtime: runtime)
         hub.offer(.init(group: id, id: id, route: id, title: "行程有更新，点按查看"))
         try await capture(
-            "HK30-S20", NoticeCenterView().overlay(alignment: .top) { NoticeOverlay() }, in: window, runtime: runtime)
+            "HK30-S20", NotificationHostView(store: NotificationAssembly.live.notificationStore) { NoticeCenterView() }, in: window, runtime: runtime)
         hub.clearBanners()
         try await capture("HK30-S23", ChatMessageRequests(), in: window, runtime: runtime)
         service.reminders = [plan]
@@ -264,11 +279,11 @@ extension HK30NotificationScreenTests {
         XCTAssertNil(runtime.recordingTeam)
         service.resolving = true
         try await capture(
-            "HK30-S31", NoticeOverlay().frame(maxHeight: .infinity, alignment: .top), in: window, runtime: runtime)
+            "HK30-S31", NotificationHostView(store: NotificationAssembly.live.notificationStore) { Color.clear }, in: window, runtime: runtime)
         service.resolving = false
         hub.message = "通知已失效或没有访问权限"
         try await capture(
-            "HK30-S32", NoticeCenterView().overlay(alignment: .top) { NoticeOverlay() }, in: window, runtime: runtime)
+            "HK30-S32", NotificationHostView(store: NotificationAssembly.live.notificationStore) { NoticeCenterView() }, in: window, runtime: runtime)
         hub.message = nil
         try await capture("HK30-S35", NoticeTopics(service: service), in: window, runtime: runtime)
         let room = ChatRoom(

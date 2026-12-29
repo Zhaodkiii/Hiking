@@ -381,7 +381,7 @@ extension HK30NotificationTests {
         XCTAssertNil(hub.banner)
         hub.recording = false
         await session.present(event: rowID, route: rowID, room: nil, claim: false, scene: "im.direct")
-        XCTAssertEqual(hub.banner?.title, (L10n.usesChinese ? "徒步有新消息" : "New Hiking Message"))
+        XCTAssertEqual(hub.banner?.title, (L10n.usesChinese ? "\(L10n.appName)有新消息" : "New \(L10n.appName) Message"))
         var pos = ChatUnreadPosition()
         pos.append(event)
         pos.append(rowID)

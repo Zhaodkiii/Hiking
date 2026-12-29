@@ -45,7 +45,8 @@ struct PhoneLoginView: View {
     @State private var regions: [PhoneRegion] = defaultRegions
     @State private var chosenRegion: PhoneRegion
     @State private var phone: String = ""
-    @State private var isRequesting: Bool = false
+    @State private var request = OTPFormAction()
+    private var isRequesting: Bool { request.isRunning }
     @State private var otpId: String?
     @State private var isApplyingAutoRegion: Bool = false
     @FocusState private var isPhoneFocused: Bool
@@ -96,6 +97,9 @@ struct PhoneLoginView: View {
             .font(.title3.monospacedDigit())
             .overlay(alignment: .bottom) { Divider() }
             .disabled(isRequesting)
+            .onChange(of: phone) { request.clearError() }
+            .onChange(of: chosenRegion.dial) { request.clearError() }
+            OTPInlineError(message: request.issue)
 
             Button(action: requestOTP) {
                 HStack {
@@ -111,6 +115,7 @@ struct PhoneLoginView: View {
             .disabled(!phoneIsLikelyValid || isRequesting)
         }
         .onAppear { isPhoneFocused = true }
+        .onDisappear { request.cancel() }
         .navigationDestination(isPresented: Binding(
             get: { otpId != nil },
             set: { if !$0 { otpId = nil } }
@@ -153,14 +158,9 @@ struct PhoneLoginView: View {
     private func requestOTP() {
         guard phoneIsLikelyValid, !isRequesting else { return }
         isPhoneFocused = false
-        isRequesting = true
-        Task { @MainActor in
-            let full = PhoneNumberNormalizer.normalize(rawInput: phone, defaultDial: chosenRegion.dial).e164
-            let response = await viewModel.sendOTP(phoneNumber: full)
-            isRequesting = false
-            if let response {
-                otpId = response.otpID
-            }
+        let destination = LoginDestination.phone(chosenRegion, phone)
+        request.run(.phoneOTPRequest) {
+            otpId = try await viewModel.requestCode(for: destination).otpID
         }
     }
 }
@@ -168,7 +168,8 @@ struct PhoneLoginView: View {
 struct EmailLoginView: View {
     @ObservedObject var viewModel: LoginViewModel
     @State private var input = ""
-    @State private var sending = false
+    @State private var send = OTPFormAction()
+    private var sending: Bool { send.isRunning }
     @State private var otpID: String?
     @FocusState private var focused: Bool
 
@@ -193,6 +194,8 @@ struct EmailLoginView: View {
                 }
             }
             .frame(minHeight: 48).overlay(alignment: .bottom) { Divider() }.disabled(sending)
+            .onChange(of: input) { send.clearError() }
+            OTPInlineError(message: send.issue)
             Button(action: request) {
                 HStack {
                     if sending { ProgressView().tint(.white) }
@@ -203,6 +206,7 @@ struct EmailLoginView: View {
             }.buttonStyle(.plain).opacity(valid ? 1 : 0.48).disabled(!valid || sending)
         }
         .onAppear { focused = true }
+        .onDisappear { send.cancel() }
         .navigationDestination(item: $otpID) { id in
             OTPVerifyView(viewModel: viewModel, destination: .email(address), otpId: id)
         }
@@ -210,11 +214,10 @@ struct EmailLoginView: View {
 
     private func request() {
         guard valid, !sending else { return }
-        sending = true
         focused = false
-        Task {
-            otpID = await viewModel.sendEmailOTP(address)?.otpID
-            sending = false
+        let destination = LoginDestination.email(address)
+        send.run(.phoneOTPRequest) {
+            otpID = try await viewModel.requestCode(for: destination).otpID
         }
     }
 }
@@ -230,6 +233,7 @@ enum LoginDestination {
             return region.dial + " " + value.prefix(3) + "****" + value.suffix(value.count >= 11 ? 4 : 2)
         case .email(let address):
             let parts = address.split(separator: "@")
+            guard parts.count == 2 else { return "***" }
             return String(parts[0].prefix(1)) + "***@" + parts[1]
         }
     }
@@ -237,23 +241,89 @@ enum LoginDestination {
     var isEmail: Bool { if case .email = self { return true }; return false }
 }
 
+/// Owned by one navigation destination. An abandoned request must never publish
+/// feedback, replace the current OTP or release a newer request's busy state.
+@MainActor @Observable
+final class OTPFormAction {
+    private(set) var isRunning = false
+    private(set) var issue: String?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func clearError() { issue = nil }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        isRunning = false
+        clearError()
+    }
+
+    func run(
+        _ scenario: AuthUserFacingErrorMapper.Scenario,
+        onRejected: @escaping () -> Void = {},
+        operation: @escaping @MainActor () async throws -> Void
+    ) {
+        guard !isRunning else { return }
+        isRunning = true
+        clearError()
+        task = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    isRunning = false
+                    task = nil
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                try await operation()
+            } catch {
+                guard !Task.isCancelled, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
+                if scenario == .phoneOTPLogin, AuthUserFacingErrorMapper.verificationMessage(for: error) != nil {
+                    onRejected()
+                }
+                issue = AuthUserFacingErrorMapper.message(for: error, scenario: scenario)
+            }
+        }
+    }
+}
+
 struct OTPVerifyView: View {
-    @ObservedObject var viewModel: LoginViewModel
     let destination: LoginDestination
+    let submit: (String, String) async throws -> Void
+    let resend: () async throws -> PhoneOTPRequestContext
 
-    @State var otpId: String
-    @State private var code: String = ""
-    @State private var isVerifying: Bool = false
-    @State private var countdown: Int = 60
-
-    @State private var isResending = false
+    @State private var otpId: String
+    @State private var code = ""
+    @State private var action = OTPFormAction()
+    @State private var countdown = 60
     @State private var resendAt = Date.now.addingTimeInterval(60)
+
+    init(viewModel: LoginViewModel, destination: LoginDestination, otpId: String) {
+        self.init(destination: destination, otpId: otpId) { code, id in
+            try await viewModel.verifyCode(code, otpID: id, for: destination)
+        } resend: {
+            try await viewModel.requestCode(for: destination, resend: true)
+        }
+    }
+
+    init(destination: LoginDestination, otpId: String,
+         submit: @escaping (String, String) async throws -> Void,
+         resend: @escaping () async throws -> PhoneOTPRequestContext) {
+        self.destination = destination
+        self.submit = submit
+        self.resend = resend
+        _otpId = State(initialValue: otpId)
+    }
 
     var body: some View {
         LoginForm(title: L10n.text("auth.otp.title"),
                   subtitle: "\(L10n.text("auth.otp.sent_to")) \(destination.masked)") {
-            VerificationCodeField(code: $code, length: 6, underlined: true, onComplete: verify)
-                .disabled(isVerifying || isResending)
+            VerificationCodeField(code: $code, length: 6, underlined: true,
+                                  errorMessage: action.issue, onComplete: verify)
+                .onChange(of: code) { _, value in
+                    if !value.isEmpty { action.clearError() }
+                }
+                .disabled(action.isRunning)
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     if countdown > 0 {
@@ -263,17 +333,18 @@ struct OTPVerifyView: View {
                         Button(L10n.text("auth.otp.resend"), action: resendOTP)
                     }
                     Spacer()
-                    if isVerifying || isResending {
+                    if action.isRunning {
                         ProgressView()
                     } else if code.count == 6 {
                         Button(L10n.text("auth.otp.verify_and_login"), action: verify)
                     }
                 }
-                .disabled(isVerifying || isResending)
+                .disabled(action.isRunning)
                 .font(.subheadline).frame(minHeight: 44)
                 Text(L10n.text(destination.isEmail ? "auth.email.hint" : "auth.otp.safety_hint")).font(.footnote).foregroundStyle(.secondary)
             }
         }
+        .onDisappear { action.cancel() }
         .task(id: resendAt) {
             while !Task.isCancelled {
                 countdown = max(0, Int(ceil(resendAt.timeIntervalSinceNow)))
@@ -284,39 +355,23 @@ struct OTPVerifyView: View {
     }
 
     private func resendOTP() {
-        guard !isResending, !isVerifying, countdown == 0 else { return }
-        isResending = true
-        Task { @MainActor in
-            let response: PhoneOTPRequestContext?
-            switch destination {
-            case let .phone(region, phone):
-                let full = PhoneNumberNormalizer.normalize(rawInput: phone, defaultDial: region.dial).e164
-                response = await viewModel.sendOTP(phoneNumber: full, isResend: true)
-            case .email(let address):
-                response = await viewModel.sendEmailOTP(address, resend: true)
-            }
-            isResending = false
-            if let response {
-                code = ""
-                otpId = response.otpID
-                resendAt = .now.addingTimeInterval(60)
-            }
+        guard countdown == 0 else { return }
+        action.run(.phoneOTPResend) {
+            let response = try await resend()
+            try Task.checkCancellation()
+            code = ""
+            otpId = response.otpID
+            countdown = 60
+            resendAt = .now.addingTimeInterval(60)
         }
     }
 
     private func verify() {
         guard code.count == 6 else { return }
-        guard !isVerifying, !isResending else { return }
-        isVerifying = true
-        Task { @MainActor in
-            switch destination {
-            case let .phone(region, phone):
-                let full = PhoneNumberNormalizer.normalize(rawInput: phone, defaultDial: region.dial).e164
-                await viewModel.phoneLogin(phoneNumber: full, verificationCode: code, otpId: otpId)
-            case .email(let address):
-                await viewModel.emailLogin(email: address, code: code, otpId: otpId)
-            }
-            isVerifying = false
+        let submitted = code
+        let id = otpId
+        action.run(.phoneOTPLogin, onRejected: { code = "" }) {
+            try await submit(submitted, id)
         }
     }
 }

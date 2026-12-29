@@ -51,7 +51,7 @@ private struct FollowButton: View {
     let changed: (Hiker) -> Void
     @Environment(\.hikingPlanningActions) private var planning
     @State private var busy = false
-    @State private var failed = false
+    @Environment(\.appFeedback) private var feedback
     private struct Result: Decodable {
         let following: Bool
         let followsMe: Bool
@@ -77,11 +77,11 @@ private struct FollowButton: View {
                         value.relationRevision = result.relationRevision
                         value.contactId = result.contactId
                         changed(value)
-                    } catch { failed = true }
+                    } catch { if !Task.isCancelled { feedback.error(L10n.ui("关注状态更新失败，请稍后重试"), source: "profile.follow") } }
                 }
             }
             .fixedSize().buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.bold())
-            .disabled(busy).alert(L10n.ui("关注状态更新失败，请稍后重试"), isPresented: $failed) { Button(L10n.ui("好")) {} }
+            .disabled(busy)
         }
     }
 }
@@ -97,7 +97,7 @@ struct HikingUserPage: View {
     @State private var direct: ChatRoom?
     @State private var opening = false
     @State private var photos = false
-    @State private var errorText: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var page: HikingAuthorPage?
     @State private var failed = false
     @State private var busy = false
@@ -123,7 +123,7 @@ struct HikingUserPage: View {
                                     defer { opening = false }
                                     do {
                                         direct = try await runtime.api.post("direct/", body: ChatDirectInput(contactId: contact))
-                                    } catch { errorText = error.localizedDescription }
+                                    } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "profile.chat") } }
                                 }
                             }.buttonStyle(.borderedProminent).tint(.blue).disabled(opening)
                         }
@@ -166,7 +166,6 @@ struct HikingUserPage: View {
                 }
             }
         }
-        .chatNotice($errorText)
         .navigationDestination(item: $direct) { HikingChatConversation(roomID: $0.id) }
         .navigationDestination(item: $selected) { destination in
             if case let .route(route) = destination {

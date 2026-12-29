@@ -448,7 +448,7 @@ struct HikingRouteFavoriteButton: View {
     let routeID: String
     @State private var isFavorite: Bool?
     @State private var isUpdating = false
-    @State private var message: String?
+    @Environment(\.appFeedback) private var feedback
 
     private var label: String {
         if api.accountID == nil { return L10n.ui("登录后可收藏线路") }
@@ -458,7 +458,7 @@ struct HikingRouteFavoriteButton: View {
     var body: some View {
         Button {
             if api.accountID == nil {
-                message = L10n.ui("登录后可收藏线路。")
+                feedback.info(L10n.ui("登录后可收藏线路。"), source: "routes.favorite")
             } else {
                 Task { await toggleFavorite() }
             }
@@ -473,14 +473,6 @@ struct HikingRouteFavoriteButton: View {
             let result = try? await api.isFavorite(routeID)
             if !Task.isCancelled, !isUpdating, isFavorite == nil { isFavorite = result }
         }
-        .alert(L10n.ui("线路收藏"), isPresented: Binding(
-            get: { message != nil },
-            set: { if !$0 { message = nil } }
-        )) {
-            Button(L10n.ui("好"), role: .cancel) { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
     }
 
     private func toggleFavorite() async {
@@ -492,7 +484,7 @@ struct HikingRouteFavoriteButton: View {
             try await api.setFavorite(!current, routeID: routeID)
             isFavorite = !current
         } catch {
-            message = error.localizedDescription
+            feedback.error(error.localizedDescription, title: L10n.ui("线路收藏"), source: "routes.favorite")
         }
     }
 }

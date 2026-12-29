@@ -2,11 +2,49 @@ import XCTest
 @testable import HikingApp
 
 nonisolated final class NetworkGuideTests: XCTestCase {
+    @MainActor func testOnlyFirstConnectionBlocksLaunch() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let files = URL.temporaryDirectory.appending(path: suite)
+        let first = HikingLaunchAccess(defaults: defaults, files: files)
+        XCTAssertFalse(first.canEnter)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.path))
+        XCTAssertFalse(HikingLaunchAccess(defaults: defaults, files: files).canEnter)
+        first.completeFirstConnection()
+        XCTAssertTrue(first.canEnter)
+        XCTAssertTrue(HikingLaunchAccess(defaults: defaults, files: files).canEnter)
+    }
+
+    @MainActor func testLegacyTrackStoreBypassesFirstConnectionBeforeRecovery() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let files = URL.temporaryDirectory.appending(path: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: files)
+        }
+        let tracks = files.appending(path: "Tracks")
+        try FileManager.default.createDirectory(at: tracks, withIntermediateDirectories: true)
+        try Data().write(to: tracks.appending(path: "tracks.sqlite"))
+        XCTAssertTrue(HikingLaunchAccess(defaults: defaults, files: files).canEnter)
+        try FileManager.default.removeItem(at: tracks)
+        XCTAssertTrue(HikingLaunchAccess(defaults: defaults, files: files).canEnter)
+    }
+
+    @MainActor func testPathAloneDoesNotUnlockFirstLaunch() async {
+        let monitor = NetworkPathMonitor(probe: { .inconclusive })
+        monitor.updatePath(connected: true)
+        await monitor.check(automatic: true)
+        XCTAssertFalse(monitor.hasReachedServer)
+    }
+
     @MainActor func testInitialRequestDoesNotWaitForPath() async {
         let monitor = NetworkPathMonitor(probe: { .reachable })
         await monitor.check(automatic: true)
         XCTAssertTrue(monitor.isSatisfied)
         XCTAssertTrue(monitor.hasEvaluatedPath)
+        XCTAssertTrue(monitor.hasReachedServer)
     }
 
     @MainActor func testDeniedDataAccessAndRecovery() async {
@@ -38,7 +76,7 @@ nonisolated final class NetworkGuideTests: XCTestCase {
         monitor.updatePath(connected: true)
         await monitor.check(automatic: true)
         XCTAssertTrue(monitor.isSatisfied)
-        XCTAssertNil(monitor.feedback)
+        XCTAssertEqual(monitor.feedback, .inconclusive)
     }
 
     @MainActor func testRepeatedCheckAndLateFailureAfterRecovery() async {

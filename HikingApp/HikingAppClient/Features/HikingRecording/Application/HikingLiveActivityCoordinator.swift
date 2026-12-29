@@ -7,6 +7,14 @@ import OSLog
 
 @MainActor
 final class HikingLiveActivityCoordinator {
+    var activitiesAllowed: Bool? {
+        #if canImport(ActivityKit) && os(iOS) && !targetEnvironment(macCatalyst)
+        enabled ? ActivityAuthorizationInfo().areActivitiesEnabled : nil
+        #else
+        nil
+        #endif
+    }
+
     private let enabled: Bool
     init(enabled: Bool) {
         self.enabled = enabled && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -70,7 +78,7 @@ final class HikingLiveActivityCoordinator {
         enqueue {
             if let current = Live.activities.first(where: { $0.attributes.hikeID == header.id }) {
                 await current.update(content)
-            } else if transition && running && ActivityAuthorizationInfo().areActivitiesEnabled {
+            } else if transition && running && self.activitiesAllowed == true {
                 do {
                     _ = try Live.request(attributes: HikingLiveAttributes(hikeID: header.id), content: content, pushType: nil)
                 } catch {

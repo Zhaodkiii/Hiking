@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct NoticeCenterView: View {
+    @Environment(\.appFeedback) private var feedback
     @Environment(ChatRuntime.self) private var runtime
     @State private var unread: Bool
     init(unread: Bool = false) {
@@ -48,7 +49,7 @@ struct NoticeCenterView: View {
                             snapshot = response?["snapshot"] ?? .null
                             count = snapshot == .null ? selection.count : Int(response?["scoped_unread"].text ?? "")
                             if count == 0 {
-                                service.hub.message = L10n.ui("当前筛选下没有未读通知")
+                                feedback.info(L10n.ui("当前筛选下没有未读通知"), source: "notice.center")
                                 return
                             }
                             confirm = true

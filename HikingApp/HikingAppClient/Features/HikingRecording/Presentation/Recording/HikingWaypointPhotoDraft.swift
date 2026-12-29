@@ -86,7 +86,11 @@ struct HikingWaypointMarkupTools: View {
     @Binding var draft: HikingWaypointPhotoDraft?
     @State private var editor: SecondCameraImageEditingSession?
     @State private var showing = false
-    @State private var error = false
+    @Environment(\.appFeedback) private var feedback
+
+    private func reportFailure() {
+        feedback.error(L10n.ui("无法处理照片，已保留之前的草稿。"), source: "recording.markup")
+    }
     @State private var reset = false
 
     @State private var crop = false
@@ -96,7 +100,7 @@ struct HikingWaypointMarkupTools: View {
             crop = cropping
             editor = try draft?.begin()
             showing = editor != nil
-        } catch { self.error = true }
+        } catch { reportFailure() }
     }
 
     var body: some View {
@@ -123,16 +127,15 @@ struct HikingWaypointMarkupTools: View {
                         switch result {
                         case .completed(let image):
                             do { try draft?.accept(image, session: editor) }
-                            catch { self.error = true }
+                            catch { reportFailure() }
                         case .cancelled: break
-                        case .failed: error = true
+                        case .failed: reportFailure()
                         }
                         showing = false
                     })
                     .ignoresSafeArea().interactiveDismissDisabled()
             }
         }
-        .alert(L10n.ui("无法处理照片，已保留之前的草稿。"), isPresented: $error) { Button(L10n.ui("好")) {} }
     }
 }
 
@@ -156,11 +159,14 @@ private struct WaypointEditor: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> SecondCameraImageEditorViewController {
         let editor = SecondCameraImageEditorViewController(model: model, secondCameraStickerSheetDelegate: nil)
+        editor.feedback = context.environment.appFeedback
         editor.startCroppingOnViewAppear = crop
         editor.onChatResult = onChatResult
         editor.secondCameraFullScreenCoverDismissHandler = onDismiss
         return editor
     }
 
-    func updateUIViewController(_ editor: SecondCameraImageEditorViewController, context: Context) {}
+    func updateUIViewController(_ editor: SecondCameraImageEditorViewController, context: Context) {
+        editor.feedback = context.environment.appFeedback
+    }
 }

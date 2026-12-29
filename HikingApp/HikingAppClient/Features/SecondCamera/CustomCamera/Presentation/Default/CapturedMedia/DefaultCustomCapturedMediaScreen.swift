@@ -30,7 +30,7 @@ struct DefaultCustomCapturedMediaScreen: CustomCapturedMediaScreen {
     @State var isShowingCropEditor = false
     @State var isShowingQualityPicker = false
     @State var isShowingPhotoPicker = false
-    @State var editorErrorMessage: String?
+    @Environment(\.appFeedback) private var feedback
     @State var isSavingCurrentImage = false
 
     init(_ context: SecondCameraCapturedMediaContext) {
@@ -147,20 +147,9 @@ struct DefaultCustomCapturedMediaScreen: CustomCapturedMediaScreen {
                 },
                 onFailure: { error in
                     isShowingPhotoPicker = false
-                    editorErrorMessage = error.localizedDescription
+                    feedback.error(error.localizedDescription, title: SecondCameraEditorL10n.Error.editorGeneric, source: "camera.editor")
                 }
             )
-        }
-        .alert(
-            SecondCameraEditorL10n.Error.editorGeneric,
-            isPresented: Binding(
-                get: { editorErrorMessage != nil },
-                set: { if !$0 { editorErrorMessage = nil } }
-            )
-        ) {
-            Button(SecondCameraEditorL10n.Error.ok, role: .cancel) { editorErrorMessage = nil }
-        } message: {
-            Text(editorErrorMessage ?? "")
         }
     }
 }
@@ -270,7 +259,7 @@ extension DefaultCustomCapturedMediaScreen {
                 }
             }
         } catch {
-            editorErrorMessage = SecondCameraEditorL10n.Error.editorInitFailed
+            feedback.error(SecondCameraEditorL10n.Error.editorInitFailed, title: SecondCameraEditorL10n.Error.editorGeneric, source: "camera.editor")
         }
     }
 
@@ -317,25 +306,20 @@ extension DefaultCustomCapturedMediaScreen {
         guard let approvalItem = previewStore.selectedItem?.approvalItem,
               let options = previewStore.selectedItem?.imageOutputOptions
         else {
-            editorErrorMessage = SecondCameraEditorL10n.Error.noImageToSave
+            feedback.error(SecondCameraEditorL10n.Error.noImageToSave, title: SecondCameraEditorL10n.Error.editorGeneric, source: "camera.editor")
             return
         }
         isSavingCurrentImage = true
         Task { @MainActor in
             defer { isSavingCurrentImage = false }
             do {
-                let host = UIApplication.shared.connectedScenes
-                    .compactMap { $0 as? UIWindowScene }
-                    .flatMap(\.windows)
-                    .first { $0.isKeyWindow }?
-                    .rootViewController
                 try await SecondCameraEditorSaveController.saveSecondCameraEditedMedia(
                     approvalItem: approvalItem,
-                    options: options,
-                    presentingViewController: host ?? UIViewController()
+                    options: options
                 )
+                feedback.success(L10n.ui("照片已保存到系统相册。"), source: "camera.editor")
             } catch {
-                editorErrorMessage = (error as? LocalizedError)?.errorDescription ?? L10n.ui("保存失败")
+                feedback.error((error as? LocalizedError)?.errorDescription ?? L10n.ui("保存失败"), title: SecondCameraEditorL10n.Error.editorGeneric, source: "camera.editor")
             }
         }
     }
@@ -345,7 +329,7 @@ extension DefaultCustomCapturedMediaScreen {
             var images = [UIImage]()
             for item in previewStore.items {
                 guard let image = item.renderedPreviewImage, let source = item.media.getImage() else {
-                    editorErrorMessage = L10n.ui("有照片尚未完成处理，请重试")
+                    feedback.error(L10n.ui("有照片尚未完成处理，请重试"), title: SecondCameraEditorL10n.Error.editorGeneric, source: "camera.editor")
                     return
                 }
                 if case .systemLibrary = item.source {

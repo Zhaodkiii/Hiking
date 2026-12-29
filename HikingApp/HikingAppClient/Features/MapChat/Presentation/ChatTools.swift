@@ -39,7 +39,7 @@ struct ChatToolView: View {
     var allowScheduleDraft = false
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.dismiss) private var dismiss
-    @State private var error: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var busy = false
     @State private var picked = Set<String>()
     @State private var target: ChatThread?
@@ -96,7 +96,6 @@ struct ChatToolView: View {
                         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: .circle) } }
                         .disabled(busy)
                         .navigationDestination(item: $share) { ChatResourceDetail(resource: $0) }
-                        .chatNotice($error)
                 }
             }
         }
@@ -112,7 +111,7 @@ struct ChatToolView: View {
             do {
                 if !remoteQuery.isEmpty { try await Task.sleep(for: .milliseconds(260)) }
                 try await load()
-            } catch { if !Task.isCancelled { self.error = ChatAttachmentError.message(error) } }
+            } catch { if !Task.isCancelled { feedback.error(ChatAttachmentError.message(error), source: "chat.tools") } }
         }
         .confirmationDialog(L10n.ui("确认分享给“{1}”", "\(room.title)"), isPresented: Binding(
             get: { pendingResource != nil || pendingPlace != nil },
@@ -316,7 +315,7 @@ struct ChatToolView: View {
             do {
                 guard room.id == runtime.activeRoom?.id else { throw ChatFailure.stale }
                 try await operation()
-            } catch { self.error = ChatAttachmentError.message(error) }
+            } catch { if !Task.isCancelled { feedback.error(ChatAttachmentError.message(error), source: "chat.tools") } }
         }
     }
 

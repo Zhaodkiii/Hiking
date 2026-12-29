@@ -97,43 +97,6 @@ public class SecondCameraEditorActivityIndicatorViewController: UIViewController
     }
 }
 
-public final class SecondCameraEditorToastController {
-    private let text: String
-
-    public init(text: String) {
-        self.text = text
-    }
-
-    public enum Position { case bottom, top }
-
-    public func presentToastView(from position: Position, of view: UIView, inset: CGFloat) {
-        let label = UILabel()
-        label.text = text
-        label.textColor = .white
-        label.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-        label.textAlignment = .center
-        label.numberOfLines = 0
-        label.layer.cornerRadius = 8
-        label.clipsToBounds = true
-        label.alpha = 0
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
-            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            position == .bottom
-                ? label.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -inset)
-                : label.topAnchor.constraint(equalTo: view.topAnchor, constant: inset),
-        ])
-        UIView.animate(withDuration: 0.2) { label.alpha = 1 } completion: { _ in
-            UIView.animate(withDuration: 0.2, delay: 2.0) { label.alpha = 0 } completion: { _ in
-                label.removeFromSuperview()
-            }
-        }
-    }
-}
-
 public class SecondCameraEditorSelectionButton: UIButton {}
 public class SecondCameraEditorViewOnceTooltip: UIView {}
 public struct SecondCameraStickerInfo: Hashable {

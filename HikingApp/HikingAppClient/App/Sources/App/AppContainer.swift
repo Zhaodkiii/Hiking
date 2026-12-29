@@ -56,12 +56,12 @@ final class AppContainer {
     }
 
     static func live() -> AppContainer {
-        let app = live(environment: SupportAppEnvironment.current)
+        let app = live(environment: SupportAppEnvironment.current, notificationCore: NotificationAssembly.live)
         NoticeHub.shared.app = app
         return app
     }
 
-    static func live(environment: SupportAppEnvironment) -> AppContainer {
+    static func live(environment: SupportAppEnvironment, notificationCore: NotificationAssemblyProduct? = nil) -> AppContainer {
         SupportLogger.configure(level: environment.logLevel, subsystem: environment.subsystem)
         let logger = ConsoleLogger()
         logger.info("AppContainer 开始组合各领域 Assembly", module: .app)
@@ -74,7 +74,7 @@ final class AppContainer {
             logger: logger
         )
         let auth = AuthAssembly.makeCore(backend: backend, logger: logger)
-        let notification = NotificationAssembly.makeCore(logger: logger)
+        let notification = notificationCore ?? NotificationAssembly.makeCore(logger: logger)
 
         let tokenProvider = backend.tokenProvider()
         let sessionStore = AppSessionStore(

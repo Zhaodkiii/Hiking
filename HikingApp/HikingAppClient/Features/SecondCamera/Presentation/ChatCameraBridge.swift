@@ -21,10 +21,10 @@ enum ChatCameraBridge {
         objc_setAssociatedObject(image, &sourceKey, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    static func camera(limit: Int, requestAlbum: @escaping Album, completion: @escaping Images) -> UIViewController {
+    static func camera(limit: Int, feedback: AppFeedback, requestAlbum: @escaping Album, completion: @escaping Images) -> UIViewController {
         let session = ChatCameraSession(limit: limit, requestAlbum: requestAlbum, completion: completion)
         let host = CustomCameraHostViewController(
-            chatSession: session,
+            chatSession: session, feedback: feedback,
             onMediaBatchCaptured: { _ in assertionFailure("Unexpected standalone callback") },
             onImageCaptured: { _ in assertionFailure("Unexpected single capture") },
             onVideoCaptured: { _, _ in assertionFailure("Video disabled in chat") },
@@ -36,8 +36,8 @@ enum ChatCameraBridge {
         return host
     }
 
-    static func editor(image: UIImage, completion: @escaping @MainActor (UIImage?) -> Void) -> UIViewController {
-        let host = ChatEditorHost(image: image, completion: completion)
+    static func editor(image: UIImage, feedback: AppFeedback, completion: @escaping @MainActor (UIImage?) -> Void) -> UIViewController {
+        let host = ChatEditorHost(image: image, feedback: feedback, completion: completion)
         host.modalPresentationStyle = .fullScreen
         host.isModalInPresentation = true
         return host
@@ -217,10 +217,12 @@ final class ChatCameraTileView: UIView {
 
 private final class ChatEditorHost: UIViewController {
     private let image: UIImage
+    private let feedback: AppFeedback
     private var completion: (@MainActor (UIImage?) -> Void)?
 
-    init(image: UIImage, completion: @escaping @MainActor (UIImage?) -> Void) {
+    init(image: UIImage, feedback: AppFeedback, completion: @escaping @MainActor (UIImage?) -> Void) {
         self.image = image
+        self.feedback = feedback
         self.completion = completion
         super.init(nibName: nil, bundle: nil)
     }
@@ -235,7 +237,7 @@ private final class ChatEditorHost: UIViewController {
             guard let self, let completion = self.completion else { return }
             self.completion = nil
             self.dismiss(animated: true) { completion(result) }
-        })
+        }.environment(\.appFeedback, feedback))
         addChild(child)
         child.view.frame = view.bounds
         child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

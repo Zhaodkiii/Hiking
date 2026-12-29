@@ -149,10 +149,6 @@ final class LoginViewModel: ObservableObject {
             }
             if AuthUserFacingErrorMapper.isAppleSignInCancelled(error) {
                 logger.info("登录流程：用户取消 Apple 登录", module: .auth)
-                notificationClient.info(
-                    L10n.text("auth.notification.apple_sign_in_cancelled"),
-                    source: notificationSource
-                )
                 return
             }
 
@@ -162,31 +158,22 @@ final class LoginViewModel: ObservableObject {
         }
     }
 
-    func sendOTP(phoneNumber: String, isResend: Bool = false) async -> PhoneOTPRequestContext? {
-        let scenario: AuthUserFacingErrorMapper.Scenario = isResend ? .phoneOTPResend : .phoneOTPRequest
-
-        do {
-            let context = try await requestPhoneOTPUseCase.execute(phoneNumber: phoneNumber)
-            let successMessage = isResend
-                ? L10n.text("auth.notification.otp_resent")
-                : L10n.text("auth.notification.otp_sent")
-            notificationClient.success(successMessage, source: notificationSource)
-            return context
-        } catch {
-            let message = AuthUserFacingErrorMapper.message(for: error, scenario: scenario)
-            logger.error("登录流程：验证码\(isResend ? "重发" : "发送")失败 error=\(message)", module: .auth)
-            notifyFailure(message: message, error: error)
-            return nil
+    func requestCode(for destination: LoginDestination, resend: Bool = false) async throws -> PhoneOTPRequestContext {
+        try Task.checkCancellation()
+        let context: PhoneOTPRequestContext
+        switch destination {
+        case .phone(let region, let phone):
+            let full = PhoneNumberNormalizer.normalize(rawInput: phone, defaultDial: region.dial).e164
+            context = try await requestPhoneOTPUseCase.execute(phoneNumber: full)
+        case .email(let address):
+            context = try await repository.requestEmailOTP(email: address)
         }
-    }
-
-    func sendEmailOTP(_ email: String, resend: Bool = false) async -> PhoneOTPRequestContext? {
-        do {
-            return try await repository.requestEmailOTP(email: email)
-        } catch {
-            notifyFailure(message: AuthUserFacingErrorMapper.message(for: error, scenario: resend ? .phoneOTPResend : .phoneOTPRequest), error: error)
-            return nil
-        }
+        try Task.checkCancellation()
+        notificationClient.success(
+            L10n.text(resend ? "auth.notification.otp_resent" : "auth.notification.otp_sent"),
+            source: notificationSource
+        )
+        return context
     }
 
     func signInWithGoogle() async {
@@ -195,46 +182,44 @@ final class LoginViewModel: ObservableObject {
         defer { isLoading = false }
         do {
             let grant = try await GoogleLogin.authorize()
-            await completeLogin(scenario: .google) { try await repository.signInWithGoogle(grant) }
+            try await completeLogin() { try await repository.signInWithGoogle(grant) }
         } catch is CancellationError {
             return
         } catch {
-            notifyFailure(message: L10n.text("auth.google.failed"), error: error)
+            notifyFailure(message: AuthUserFacingErrorMapper.message(for: error, scenario: .google), error: error)
         }
     }
 
-    func emailLogin(email: String, code: String, otpId: String) async {
-        guard !isLoading else { return }
+    func verifyCode(_ code: String, otpID: String, for destination: LoginDestination) async throws {
+        guard !isLoading else { throw CancellationError() }
         isLoading = true
         defer { isLoading = false }
-        await completeLogin(scenario: .phoneOTPLogin) {
-            try await repository.signInWithEmail(email: email, code: code, otpID: otpId)
+        try await completeLogin {
+            switch destination {
+            case .phone(let region, let phone):
+                let full = PhoneNumberNormalizer.normalize(rawInput: phone, defaultDial: region.dial).e164
+                return try await signInWithPhoneOTPUseCase.execute(phoneNumber: full, verificationCode: code, otpID: otpID)
+            case .email(let address):
+                return try await repository.signInWithEmail(email: address, code: code, otpID: otpID)
+            }
         }
     }
 
-    func phoneLogin(phoneNumber: String, verificationCode: String, otpId: String) async {
-        guard isLoading == false else { return }
-        isLoading = true
-        defer { isLoading = false }
-
-        await completeLogin(scenario: .phoneOTPLogin) {
-            try await signInWithPhoneOTPUseCase.execute(phoneNumber: phoneNumber, verificationCode: verificationCode, otpID: otpId)
-        }
-    }
-
-    private func completeLogin(scenario: AuthUserFacingErrorMapper.Scenario,
-                               perform: () async throws -> UserSession) async {
+    private func completeLogin(perform: () async throws -> UserSession) async throws {
+        try Task.checkCancellation()
         let previous = await prepareAccountSwitchIfNeeded()
         do {
+            try Task.checkCancellation()
             let session = try await perform()
             await commitAuthenticatedSession(session, previousAccountID: previous)
         } catch {
             if previous != nil { await finishAccountSwitch(commit: false) }
-            notifyFailure(message: AuthUserFacingErrorMapper.message(for: error, scenario: scenario), error: error)
+            throw error
         }
     }
 
     private func notifyFailure(message: String, error: Error) {
+        guard !Task.isCancelled, !AuthUserFacingErrorMapper.isCancelled(error) else { return }
         if AuthUserFacingErrorMapper.isNetworkUnavailable(error) {
             notificationClient.warning(message, source: notificationSource)
         } else {

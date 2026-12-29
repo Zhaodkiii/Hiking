@@ -26,6 +26,7 @@ extension DefaultCustomCameraScreen {
     }
 
     func handlePhotoPickerFailure(_ error: Error) {
+        feedback.error(error.localizedDescription, title: L10n.ui("相册选择失败"), source: "camera.picker")
         SparkLogger.log(
             level: .error,
             module: .camera,

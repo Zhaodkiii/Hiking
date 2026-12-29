@@ -12,6 +12,7 @@ struct ChatAlbumPicker {
     let onSend: ([Data], String, Bool, Bool, [String]) async throws -> Void
     let onCancel: () -> Void
     var roomTitle: String = ""
+    var feedback = AppFeedback()
     var draftStore: ChatStore? = nil
     var roomID: String = ""
     var timingID: String = ""
@@ -34,11 +35,11 @@ extension UIButton {
 }
 
 extension UIViewController {
-    func albumAlert(_ text: String, action: String? = nil, perform: (() -> Void)? = nil) {
+    func albumAlert(_ text: String, action: String, perform: @escaping () -> Void) {
         guard presentedViewController == nil, viewIfLoaded?.window != nil else { return }
         let alert = UIAlertController(title: text, message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: action == nil ? L10n.ui("知道了") : L10n.ui("取消"), style: .cancel))
-        if let action { alert.addAction(UIAlertAction(title: action, style: .default) { _ in perform?() }) }
+        alert.addAction(UIAlertAction(title: L10n.ui("取消"), style: .cancel))
+        alert.addAction(UIAlertAction(title: action, style: .default) { _ in perform() })
         present(alert, animated: true)
     }
 }
@@ -143,7 +144,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
         recipient.accessibilityIdentifier = "chat.album.recipient"
         recipient.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            self.albumAlert(L10n.ui("发送给 ") + self.config.roomTitle)
+            self.config.feedback.info(L10n.ui("发送给 ") + self.config.roomTitle, source: "chat.album")
         }, for: .touchUpInside)
         [grip, close, titleButton].forEach(header.addSubview)
         grip.backgroundColor = .tertiarySystemFill
@@ -767,8 +768,8 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             return
         }
         guard let asset = asset(path) else { return }
-        guard asset.mediaType == .image else { albumAlert(L10n.ui("暂不支持发送视频")); return }
-        guard !session.excluded.contains(asset.localIdentifier) else { albumAlert(L10n.ui("此照片已添加")); return }
+        guard asset.mediaType == .image else { config.feedback.warning(L10n.ui("暂不支持发送视频"), source: "chat.album"); return }
+        guard !session.excluded.contains(asset.localIdentifier) else { config.feedback.warning(L10n.ui("此照片已添加"), source: "chat.album"); return }
         openPreview(asset)
     }
 
@@ -784,7 +785,7 @@ final class ChatAlbumController: UIViewController, UICollectionViewDataSource, U
             let cell = grid.visibleCells.compactMap { $0 as? ChatAlbumPhotoCell }.first { $0.id == selected.id }
             if let thumb = cell?.thumbnail.image, !thumb.isSymbolImage { selected.senderThumbnail = thumb }
             do { try session.append([selected]) }
-            catch { albumAlert(session.limit == 1 ? L10n.ui("当前只能发送单张照片") : L10n.ui("最多选择 {1} 张", "\(session.limit)")); return }
+            catch { config.feedback.warning(session.limit == 1 ? L10n.ui("当前只能发送单张照片") : L10n.ui("最多选择 {1} 张", "\(session.limit)"), source: "chat.album"); return }
         }
         tabs.feedback.selectionChanged()
         month.alpha = 0

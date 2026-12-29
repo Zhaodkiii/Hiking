@@ -6,8 +6,7 @@ enum SecondCameraEditorSaveController {
     @MainActor
     static func saveSecondCameraEditedMedia(
         approvalItem: SecondCameraAttachmentApprovalItem,
-        options: SecondCameraImageOutputOptions,
-        presentingViewController: UIViewController,
+        options: SecondCameraImageOutputOptions
     ) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {

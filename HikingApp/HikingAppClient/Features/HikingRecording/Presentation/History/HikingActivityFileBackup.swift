@@ -173,7 +173,7 @@ struct HikingPhotoTransferSheet: View {
     @State private var replacement: HikingPhotoTransfer?
     @State private var chosen: PhotosPickerItem?
     @State private var showingPicker = false
-    @State private var error: String?
+    @Environment(\.appFeedback) private var feedback
 
     var body: some View {
         let progress = cloud.photoProgress(for: record)
@@ -226,12 +226,9 @@ struct HikingPhotoTransferSheet: View {
                     guard let data = try await chosen.loadTransferable(type: Data.self) else { throw HikingReviewError.unreadablePhoto }
                     try await cloud.restoreOriginal(replacement, data: data)
                 } catch {
-                    self.error = L10n.ui("请选择与原件完全相同的照片。如需换图，请取消发布并编辑原记录。")
+                    feedback.error(L10n.ui("请选择与原件完全相同的照片。如需换图，请取消发布并编辑原记录。"), title: L10n.ui("未能重新关联"), source: "recording.backup")
                 }
             }
-            .alert(L10n.ui("未能重新关联"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button(L10n.ui("好")) { error = nil }
-            } message: { Text(error ?? "") }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L10n.ui("完成")) { dismiss() }

@@ -14,7 +14,7 @@ struct HikingImportFlow: View {
     let initialURL: URL?
     let openDetail: (HikingGPXFiles.Entry) -> Void
     let setReference: (HikingPublishedReference) throws -> Void
-    @State private var referenceError: String?
+    @Environment(\.appFeedback) private var feedback
     let refresh: ([HikingGPXFiles.Entry]) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var sources = [HikingGPXFiles.Source]()
@@ -71,9 +71,6 @@ struct HikingImportFlow: View {
         .presentationDetents(choosing && !health ? [.medium, .large] : [.large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(busy)
-        .alert(L10n.ui("暂时无法跟走"), isPresented: Binding(get: { referenceError != nil }, set: { if !$0 { referenceError = nil } })) {
-            Button(L10n.ui("好")) {}
-        } message: { Text(referenceError ?? "") }
         .fileImporter(isPresented: $picking, allowedContentTypes: ["gpx","kml","kmz"].compactMap {
             UTType(filenameExtension: $0)
         }, allowsMultipleSelection: true) { result in
@@ -160,7 +157,7 @@ struct HikingImportFlow: View {
                 try setReference(doc.reference(name: source.entry.name))
                 dismiss()
             } catch {
-                if !Task.isCancelled { referenceError = error.localizedDescription }
+                if !Task.isCancelled { feedback.error(error.localizedDescription, title: L10n.ui("暂时无法跟走"), source: "recording.reference") }
             }
         }
     }

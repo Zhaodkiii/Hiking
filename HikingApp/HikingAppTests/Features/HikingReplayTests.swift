@@ -90,6 +90,32 @@ nonisolated final class HikingReplayTests: XCTestCase {
         }
     }
 
+    @MainActor func testRecapPausesOnlyAtSpacedPhotosAndEndsAtFinish() throws {
+        let path = try XCTUnwrap(HikingReplayPath(lines: [[p(0), p(0.01)]], heights: []))
+        let stops = [-0.1, 0.2, 0.21, 0.8, 0.9].map { fraction in
+            HikingReplayStop(coordinate: path.frame(at: fraction).coordinate, distance: path.length * fraction,
+                             photo: URL(fileURLWithPath: "/tmp/\(fraction).jpg"), symbol: "photo", title: "")
+        }
+        let timeline = HikingRecapTimeline(path: path, stops: stops)
+        XCTAssertEqual(timeline.highlights.map(\.url), [stops[1].photo!, stops[3].photo!])
+        let first = try XCTUnwrap(timeline.highlights.first)
+        XCTAssertEqual(timeline.frame(first.at + 0.5).progress, 0.2, accuracy: 0.001)
+        XCTAssertEqual(timeline.frame(first.at + 1).photo, first.url)
+        XCTAssertEqual(timeline.frame(timeline.duration).progress, 1)
+        XCTAssertEqual(timeline.frame(timeline.duration).celebration, 1, accuracy: 0.001)
+        XCTAssertNil(timeline.frame(timeline.duration).photo)
+    }
+
+    @MainActor func testWardrobeWalker() throws {
+        let walker = HikingReplayWalker(look: TrailLook.presets[0])
+        let actor = try XCTUnwrap(walker.scene?.rootNode.childNode(withName: "mapHiker", recursively: false))
+        walker.pose(phase: 0.25, heading: 0, walking: true)
+        XCTAssertGreaterThan(abs(try XCTUnwrap(actor.childNode(withName: "boots", recursively: false)).eulerAngles.x), 0.1)
+        walker.pose(phase: 0, heading: 0, walking: false, celebration: 1)
+        XCTAssertEqual(actor.eulerAngles.y, 0, accuracy: 0.01)
+        XCTAssertEqual(actor.childNode(withName: "greeting", recursively: true)?.isHidden, false)
+    }
+
     @MainActor func testReplayScreenFollowsRoute() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -110,8 +136,13 @@ nonisolated final class HikingReplayTests: XCTestCase {
                                        seconds: 863, distanceMeters: path.length, ascentMeters: 45,
                                        descentMeters: 29, pointCount: points.count)
         record.hasElevation = true
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try XCTUnwrap(UIImage(named: "HikingHomeHero")?.jpegData(compressionQuality: 0.85)).write(to: url)
+        let photo = HikingReplayStop(coordinate: path.frame(at: 0.46).coordinate, distance: path.length * 0.46,
+                                     photo: url, symbol: "photo", title: "")
         var finishes = 0
-        let screen = HikingReplayView(path: path, record: record, title: "山林徒步 · 回放测试",
+        let screen = HikingReplayView(path: path, record: record, title: "山林徒步 · 回放测试", stops: [photo],
                                        onFinish: { finishes += 1 })
         // This manually constructed UIWindow does not inherit SwiftUI's active Scene.
         let host = UIHostingController(rootView: screen.environment(\.scenePhase, .active))
@@ -126,8 +157,18 @@ nonisolated final class HikingReplayTests: XCTestCase {
         let map = try XCTUnwrap(find(host.view))
         XCTAssertEqual(map.overlays.compactMap { $0 as? MKPolyline }.count, 2)
         let before = map.centerCoordinate
-        for _ in 0..<6 {
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        for index in 0..<6 {
             try await Task.sleep(for: .seconds(1))
+            if index == 0 || index == 3 { capture("Walk-\(index)") }
             if !UIAccessibility.isReduceMotionEnabled {
                 let center = map.convert(map.camera.centerCoordinate, toPointTo: map)
                 XCTAssertLessThan(abs(center.y - map.bounds.midY), map.bounds.height * 0.28)
@@ -145,14 +186,9 @@ nonisolated final class HikingReplayTests: XCTestCase {
             XCTAssertGreaterThan(map.camera.pitch, 0)
             XCTAssertGreaterThan(map.centerCoordinate.latitude, before.latitude)
         }
-        for _ in 0..<22 where finishes == 0 { try await Task.sleep(for: .seconds(1)) }
-        XCTAssertEqual(finishes, 1)
-        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-        }
-        let shot = XCTAttachment(image: image)
-        shot.name = "Replay screen"
-        shot.lifetime = .keepAlways
-        add(shot)
+        try await Task.sleep(for: .seconds(6))
+        XCTAssertEqual(finishes, UIAccessibility.isReduceMotionEnabled ? 1 : 0)
+        XCTAssertEqual(map.camera.pitch, 0, accuracy: 1)
+        capture("Recap")
     }
 }

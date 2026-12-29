@@ -180,6 +180,9 @@ nonisolated final class HK30LiveConversationTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(260))
         let frame = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            for case let surface as FeedbackWindow in window.windowScene?.windows ?? [] where !surface.isHidden {
+                XCTAssertTrue(surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: true))
+            }
         }
         XCTAssertGreaterThan(try XCTUnwrap(frame.pngData()).count, 12000)
         let attachment = XCTAttachment(image: frame)
@@ -862,13 +865,16 @@ extension HK30LiveConversationTests {
         scroll.setContentOffset(.init(x: 0, y: scroll.contentSize.height - scroll.bounds.height), animated: true)
         try await Task.sleep(for: .milliseconds(300))
         try await capture("HK30-R3-large-actions", window: window)
-        let notice = NoticeOverlay().frame(maxHeight: .infinity, alignment: .top)
+        let notice = NotificationHostView(store: NotificationAssembly.live.notificationStore) { Color.clear }
             .environment(\.locale, Locale(identifier: "zh_CN")).dynamicTypeSize(.accessibility5)
-        window.rootViewController = UIHostingController(rootView: notice)
+        let host = UIHostingController(rootView: notice.environment(\.scenePhase, .active))
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.rootViewController = host
         await session.present(
             event: fixture.ids[0], route: fixture.ids[1], room: fixture.roomID, claim: false, scene: "im.direct")
         XCTAssertEqual(hub.banner?.id, fixture.ids[0])
         try await capture("HK30-R3-large-banner", window: window)
+        XCTAssertTrue(scene.windows.contains { $0 is FeedbackWindow && !$0.isHidden })
         hub.dismissBanner(fixture.ids[0])
         XCTAssertNil(hub.banner)
     }

@@ -1,13 +1,36 @@
 import SwiftUI
 
+/// A map and its place sheet may briefly observe the same session during a transition.
+/// Claim only the current event, before publishing, so neither host replays a stale notice.
+@MainActor
+enum LiveChatFeedback {
+    static func take(_ expected: String?, from pending: Binding<String?>) -> String? {
+        guard let expected, pending.wrappedValue == expected else { return nil }
+        pending.wrappedValue = nil
+        return expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : expected
+    }
+}
+
+struct LiveChatNotice: ViewModifier {
+    enum Kind { case sharing, teamError }
+    var kind: Kind = .sharing
+    @Binding var notice: String?
+    @Environment(\.appFeedback) private var feedback
+
+    func body(content: Content) -> some View {
+        content.onChange(of: notice, initial: true) { _, value in
+            guard let message = LiveChatFeedback.take(value, from: $notice) else { return }
+            switch kind {
+            case .sharing: feedback.warning(message, source: "chat.live")
+            case .teamError: feedback.error(message, title: L10n.ui("操作未完成"), source: "chat.team")
+            }
+        }
+    }
+}
+
 extension View {
     func chatNotice(_ notice: Binding<String?>) -> some View {
-        alert(L10n.ui("消息提示"), isPresented: Binding(
-            get: { notice.wrappedValue != nil },
-            set: { if !$0 { notice.wrappedValue = nil } }
-        )) {
-            Button(L10n.ui("好"), role: .cancel) { notice.wrappedValue = nil }
-        } message: { Text(notice.wrappedValue ?? "") }
+        modifier(LiveChatNotice(notice: notice))
     }
 }
 

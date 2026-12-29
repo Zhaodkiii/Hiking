@@ -3,7 +3,6 @@ import UIKit
 
 struct NetworkGateView: View {
     @ObservedObject var monitor: NetworkPathMonitor
-    var continueOffline: (() -> Void)? = nil
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -66,11 +65,6 @@ struct NetworkGateView: View {
                                 .font(.body.weight(.medium)).frame(minHeight: 44)
                         }
                         .tint(scheme == .dark ? .mint : pine)
-                        if let continueOffline {
-                            Button(action: continueOffline) {
-                                Text(L10n.text("network.gate.continue")).font(.subheadline).frame(minHeight: 44)
-                            }.foregroundStyle(.secondary)
-                        }
                     }
                     .frame(maxWidth: 400)
                     .padding(.horizontal, 26)

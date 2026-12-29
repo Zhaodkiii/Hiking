@@ -397,7 +397,7 @@ private struct ChatThreadRow: View {
     let thread: ChatThread
     let reload: () async -> Void
     @Environment(ChatRuntime.self) private var runtime
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
 
     var body: some View {
         let draft = runtime.draft(for: thread.id)
@@ -466,7 +466,6 @@ private struct ChatThreadRow: View {
             }
             Button(L10n.ui("移出列表"), role: .destructive) { confirm = true }
         }
-        .chatNotice($notice)
     }
 
     private func change(_ body: ChatSetThreadBody) {
@@ -481,8 +480,8 @@ private struct ChatThreadRow: View {
                 await reload()
             } catch DestinationAPIError.http(409, _) {
                 await reload()
-                notice = L10n.ui("会话设置已更新，请确认后重试。")
-            } catch { notice = error.localizedDescription }
+                feedback.warning(L10n.ui("会话设置已更新，请确认后重试。"), source: "chat.list")
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.list") } }
         }
     }
 }

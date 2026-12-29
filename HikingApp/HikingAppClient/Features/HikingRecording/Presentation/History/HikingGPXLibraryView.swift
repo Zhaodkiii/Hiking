@@ -42,7 +42,6 @@ struct HikingGPXLibraryView: View {
     @State private var rename: HikingGPXFiles.Entry?
     @State private var removing: HikingGPXFiles.Entry?
     @State private var name = ""
-    @State private var error: String?
     @State private var input: URL?
     @State private var openEntry: HikingGPXFiles.Entry?
     @State private var openedInitial = false
@@ -66,6 +65,7 @@ struct HikingGPXLibraryView: View {
     @State private var referenceID: UUID?
     @ObservedObject private var publisher = QuickRoutePublisher.shared
     @State private var activities = false
+    @Environment(\.appFeedback) private var feedback
     @State private var importedNotice: String?
     @State private var undoBatch: [HikingGPXFiles.Entry] = []
     @State private var undoFolder: URL?
@@ -93,17 +93,17 @@ struct HikingGPXLibraryView: View {
                     let issues = await session.addHistory(history, files: library)
                     if library.folder == files.folder, !issues.isEmpty {
                         session.historyImportIssues = issues
-                        error = issues.joined(separator: "\n")
+                        feedback.error(issues.joined(separator: "\n"), title: L10n.ui("线路处理失败"), source: "recording.import")
                     }
                 }
             }
         }
     }
 
-    private var importToast: some View {
+    private var importUndoBar: some View {
         HStack {
             Label(importedNotice ?? "", systemImage: "checkmark.circle.fill")
-            if !undoBatch.isEmpty { Button(L10n.ui("撤销")) { finishImport(undo: true) }.fontWeight(.semibold) }
+            Button(L10n.ui("撤销")) { finishImport(undo: true) }.fontWeight(.semibold).frame(minHeight: 44)
         }
         .padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
         .task(id: noticeID) {
@@ -212,10 +212,10 @@ struct HikingGPXLibraryView: View {
                 .navigationTitle(L10n.ui("我的"))
                 .navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $search, prompt: activities ? L10n.ui("搜索活动") : L10n.ui("搜索路线"))
-                .overlay(alignment: .bottom) {
-                    if importedNotice != nil && !importing { importToast }
-                }
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !undoBatch.isEmpty && !importing { importUndoBar }
         }
         .toolbar {
             if !embedded {
@@ -250,7 +250,7 @@ struct HikingGPXLibraryView: View {
                         guard let api, api.accountID != nil else { throw DestinationAPIError.signIn }
                         try await api.withdrawPublishedRoute(value.published, key: UUID())
                         await refreshRoutes()
-                    } catch { self.error = error.localizedDescription }
+                    } catch { feedback.error(error.localizedDescription, title: L10n.ui("线路处理失败"), source: "recording.library") }
                 }
             }
         } message: { _ in Text(L10n.ui("停止公开展示和新的下载。已下载的副本、原活动和私密原件仍保留。")) }
@@ -274,10 +274,16 @@ struct HikingGPXLibraryView: View {
             }) { saved in
                 if !saved.isEmpty {
                     activities = saved.allSatisfy { $0.workoutID != nil }
-                    noticeID = UUID()
-                    undoFolder = files.folder
-                    undoBatch.append(contentsOf: saved.filter { $0.workoutID != nil })
-                    importedNotice = L10n.ui("已导入 {1} 项", "\(saved.count)")
+                    let message = L10n.ui("已导入 {1} 项", "\(saved.count)")
+                    let undoable = saved.filter { $0.workoutID != nil }
+                    if undoable.isEmpty {
+                        feedback.success(message, source: "recording.import")
+                    } else {
+                        noticeID = UUID()
+                        undoFolder = files.folder
+                        undoBatch.append(contentsOf: undoable)
+                        importedNotice = message
+                    }
                 }
                 search = ""
                 query = HikingLibraryQuery()
@@ -304,7 +310,6 @@ struct HikingGPXLibraryView: View {
             withdrawing = nil
             importing = false
             search = ""
-            error = nil
         }
         .task(id: files.folder) {
             selection = nil
@@ -352,7 +357,7 @@ struct HikingGPXLibraryView: View {
                 } else {
                     selection = source
                 }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, title: L10n.ui("线路处理失败"), source: "recording.library") } }
         }
         .alert(L10n.ui("重命名"), isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
             TextField(L10n.ui("名称"), text: $name)
@@ -364,9 +369,6 @@ struct HikingGPXLibraryView: View {
         ), titleVisibility: .visible, presenting: removing) { item in
             Button(L10n.ui("删除文件"), role: .destructive) { perform { try files.remove(item) } }
         }
-        .alert(L10n.ui("线路处理失败"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button(L10n.ui("好")) {}
-        } message: { Text(error ?? "") }
     }
 
     private func detail(_ item: HikingGPXFiles.Entry) -> some View {
@@ -434,7 +436,7 @@ struct HikingGPXLibraryView: View {
         do {
             try action()
             showLocal(try files.list())
-        } catch { self.error = error.localizedDescription }
+        } catch { feedback.error(error.localizedDescription, title: L10n.ui("线路处理失败"), source: "recording.library") }
     }
 }
 
@@ -499,7 +501,8 @@ struct HikingGPXPreview: View {
     @State private var routesOnly = false
     @State private var chosenSegment: Int?
     @State private var system: CoordinateSystem = .wgs84
-    @State private var error: String?
+    @Environment(\.appFeedback) private var feedback
+    @State private var preparationError: String?
     @State private var confirm = false
     @State private var markers: [HikingWaypoint] = []
     @State private var lines: [[CLLocationCoordinate2D]] = []
@@ -521,7 +524,7 @@ struct HikingGPXPreview: View {
                 try session.selectGPXReference(normalized.reference(name: source.entry.name, libraryID: source.id))
             }
             onOpenRecording()
-        } catch { self.error = error.localizedDescription }
+        } catch { feedback.error(error.localizedDescription, title: L10n.ui("无法处理轨迹"), source: "recording.track") }
     }
 
     @concurrent private static func geometrySummary(_ doc: HikingGPXDocument) async -> ImportSummary {
@@ -594,7 +597,7 @@ struct HikingGPXPreview: View {
                 if current == nil {
                     Button(L10n.ui("保存原件到本机")) {
                         do { saved = try files.save(source, system: system) }
-                        catch { self.error = error.localizedDescription }
+                        catch { feedback.error(error.localizedDescription, title: L10n.ui("无法处理轨迹"), source: "recording.track") }
                     }
                 }
             }
@@ -613,7 +616,11 @@ struct HikingGPXPreview: View {
                     }
                 }
                 HikingGPXMarkerList(markers: markers)
-            } else if error == nil { ProgressView(L10n.ui("正在准备轨迹…")) }
+            } else if let preparationError {
+                ContentUnavailableView(L10n.ui("无法处理轨迹"), systemImage: "map", description: Text(preparationError))
+            } else {
+                ProgressView(L10n.ui("正在准备轨迹…"))
+            }
         }
         .navigationTitle(L10n.ui("线路详情")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -654,6 +661,7 @@ struct HikingGPXPreview: View {
         }
         .onChange(of: routesOnly) { _, _ in chosenSegment = nil }
         .task(id: key) {
+            preparationError = nil
             normalized = nil
             do {
                 var input = source.document
@@ -683,7 +691,7 @@ struct HikingGPXPreview: View {
                                                                 wholeTrack: !routesOnly && chosenSegment == nil)
                 }
                 normalized = data
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { if !Task.isCancelled { preparationError = error.localizedDescription } }
         }
         .confirmationDialog(L10n.ui("创建续录副本？"), isPresented: $confirm, titleVisibility: .visible) {
             Button(L10n.ui("创建并进入录制")) {
@@ -694,14 +702,11 @@ struct HikingGPXPreview: View {
                     let header = try store.createGPXContinuation(normalized)
                     try session.continueFromGPX(header)
                     onOpenRecording()
-                } catch { self.error = error.localizedDescription }
+                } catch { feedback.error(error.localizedDescription, title: L10n.ui("无法处理轨迹"), source: "recording.track") }
             }
         } message: {
             Text(L10n.ui("保留历史路径和航点，从新段开始计时与计算里程。开启自动同步时，保存活动后也会同步这些历史数据。"))
         }
-        .alert(L10n.ui("无法处理轨迹"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button(L10n.ui("好")) {}
-        } message: { Text(error ?? "") }
     }
 }
 

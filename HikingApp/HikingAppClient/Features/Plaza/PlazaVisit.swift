@@ -96,7 +96,7 @@ struct PlazaWindow: View {
     @State private var calendar = false
     @State private var full = false
     @State private var roster = false
-    @State private var demoNotice = false
+    @Environment(\.appFeedback) private var feedback
     @State private var visits: [PlazaVisit] = []
     @State private var page: CGFloat = 0
     @State private var focus: Int?
@@ -112,7 +112,7 @@ struct PlazaWindow: View {
     }
 
     private func createOuting() {
-        if sample != nil { demoNotice = true } else { roster = true }
+        if sample != nil { feedback.info(L10n.ui("在正式地点页可以登记单人出行或发起队伍。"), title: L10n.ui("本地演示"), source: "plaza.visit") } else { roster = true }
     }
 
     var body: some View {
@@ -157,8 +157,6 @@ struct PlazaWindow: View {
             if event.object as? String == TrailLook.key(api) { refresh += 1 }
         }
         .onChange(of: phase) { _,v in if v == .active { refresh += 1 } }
-        .alert(L10n.ui("本地演示"),isPresented:$demoNotice) { Button(L10n.ui("知道了")) {} }
-            message:{ Text(L10n.ui("在正式地点页可以登记单人出行或发起队伍。")) }
         .sheet(isPresented:$roster,onDismiss:{ refresh += 1 }) {
             NavigationStack {
                 if let day {

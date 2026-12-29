@@ -12,12 +12,40 @@ final class HikingReplayWalker: SCNView {
     private var ground: Float?
     private(set) var ready = false
 
-    init() {
+    private var trailActor: SCNNode?
+    private var legs: [SCNNode] = []
+    private var torso: SCNNode?
+    private var greeting: SCNNode?
+    private var equipment: SCNNode?
+    private var sleeve: SCNNode?
+    private var torsoHeight: Float = 0
+
+    init(look: TrailLook? = nil) {
         super.init(frame: CGRect(x: 0, y: 0, width: 60, height: 60), options: nil)
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
         preferredFramesPerSecond = 30
+        if let look {
+            let stage = TrailCastStage.mapCanvas(for: look, moving: false)
+            if let actor = stage.scene?.rootNode.childNode(withName: "mapHiker", recursively: false),
+               let left = actor.childNode(withName: "boots", recursively: false), left.geometry != nil,
+               let right = actor.childNode(withName: "rightBoot", recursively: false) {
+                scene = stage.scene
+                pointOfView = stage.pointOfView
+                antialiasingMode = .multisampling2X
+                trailActor = actor
+                legs = [left, right]
+                torso = actor.childNode(withName: "torso", recursively: false)
+                torsoHeight = torso?.position.y ?? 0
+                greeting = torso?.childNode(withName: "greeting", recursively: false)
+                equipment = torso?.childNode(withName: "loadout", recursively: false)
+                sleeve = greeting?.childNode(withName: "waveSleeves", recursively: true)
+                ready = true
+                pose(phase: 0, heading: 0, walking: false)
+                return
+            }
+        }
         guard let url = Bundle.main.url(forResource: "HikingEllie", withExtension: "usdz"),
               let asset = try? SCNScene(url: url) else { return }
         asset.rootNode.enumerateChildNodes { [self] node, _ in
@@ -63,10 +91,31 @@ final class HikingReplayWalker: SCNView {
 
     required init?(coder: NSCoder) { nil }
 
-    func pose(phase: Double, heading: Double, walking: Bool, grade: Double = 0) {
+    func pose(phase: Double, heading: Double, walking: Bool, grade: Double = 0, celebration: Double = 0) {
         guard ready else { return }
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
+        if let actor = trailActor {
+            let cycle = Float(phase * 2 * .pi)
+            let stride: Float = walking ? sin(cycle) : 0
+            let turn = Float(min(1, celebration * 2.6))
+            let angle = Float.pi - Float(heading) * .pi / 180
+            actor.eulerAngles.y = atan2(sin(angle), cos(angle)) * (1 - turn)
+            for (i, leg) in legs.enumerated() {
+                let sign: Float = i == 0 ? 1 : -1
+                leg.eulerAngles.x = sign * 0.36 * stride
+                leg.position.y = leg.pivot.m42 + (walking ? 0.09 * max(0, sign * cos(cycle)) : 0)
+            }
+            torso?.position.y = torsoHeight + 0.035 * stride * stride
+            torso?.eulerAngles.y = 0.095 * stride
+            torso?.eulerAngles.x = walking ? 0.06 + Float(max(-0.1, min(0.16, grade / 160))) : 0
+            greeting?.isHidden = turn < 0.6
+            equipment?.isHidden = turn >= 0.6
+            sleeve?.eulerAngles.z = turn * 0.35 * sin(Float(celebration) * 15)
+            SCNTransaction.commit()
+            setNeedsDisplay()
+            return
+        }
         model.simdOrientation = simd_quatf(angle: 0, axis: V(0,1,0))
         for (key, joint) in bones { if let base = rest[key] { joint.simdOrientation = base } }
         let a = Float(phase) * 2 * .pi

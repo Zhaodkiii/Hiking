@@ -34,7 +34,7 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         XCTAssertEqual(try other.records().map(\.id), [original.id])
     }
 
-    @MainActor func testImportedCompletionAutoplaysAndCollapsesLocally() async throws {
+    @MainActor func testImportedCompletionAutoplaysAndHoldsOverviewLocally() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -65,13 +65,12 @@ nonisolated final class HikingDebugImportTests: XCTestCase {
         }
         let map = try XCTUnwrap(findMap(host.view))
         XCTAssertGreaterThan(map.bounds.height, 400)
-        for _ in 0..<100 {
-            if abs(map.bounds.height - 236) < 1 { break }
-            try await Task.sleep(for: .milliseconds(250))
-        }
-        try await Task.sleep(for: .seconds(1))
+        let initialHeight = map.bounds.height
+        try await Task.sleep(for: .seconds(14))
         XCTAssertTrue(map === findMap(host.view))
-        XCTAssertEqual(map.bounds.height, 236, accuracy: 1)
+        XCTAssertLessThan(map.bounds.height, initialHeight)
+        XCTAssertGreaterThan(map.bounds.height, 250)
+        XCTAssertEqual(map.camera.pitch, 0, accuracy: 1)
         XCTAssertNil(try session.store?.syncActivityState(recordID: record.id))
     }
 

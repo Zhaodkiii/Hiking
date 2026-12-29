@@ -6,7 +6,7 @@ import CoreLocation
 import MapKit
 
 enum RecordingSheet: Identifiable {
-    case activity, gps, history, routes, conditions, allWaypoints
+    case activity, gps, permissions, history, routes, conditions, allWaypoints
     case referenceDetail(HikingSavedRecord)
     case waypoint(HikingWaypoint)
     case waypointGroup(HikingWaypointGroup)
@@ -18,6 +18,7 @@ enum RecordingSheet: Identifiable {
         switch self {
         case .activity: "activity"
         case .gps: "gps"
+        case .permissions: "permissions"
         case .history: "history"
         case .routes: "routes"
         case .conditions: "conditions"
@@ -144,7 +145,7 @@ struct HikingRecordingView: View {
     @State private var mapPhoto: ChatPreviewSelection?
     #if DEBUG
     @State private var pickingTestHike = false
-    @State private var testHikeFailure: String?
+    @Environment(\.appFeedback) private var feedback
     #endif
     @State private var closing = false
     @State private var confirmClosePhoto = false
@@ -166,28 +167,6 @@ struct HikingRecordingView: View {
         return live.coversRecordingDrawer || editingLiveMessage
     }
     @Environment(\.hikingActivityCloudSync) private var photoCloud
-    private var savedMessage: String {
-        let album = savedMarkerID == session.unlocatedPhotoID?.uuidString
-        guard album || session.waypoints.last?.photoURL != nil else { return L10n.ui("已保存到活动地图") }
-        if let photoCloud, photoCloud.isEnabled, photoCloud.waitingForPhotoNetwork {
-            return photoCloud.wifiOnly ? L10n.ui("照片已保存，等待 Wi-Fi") : L10n.ui("照片已保存，等待联网")
-        }
-        return album ? L10n.ui("已保存到活动相册") : L10n.ui("照片已保存")
-    }
-    private var savedFeedback: some View {
-        let url = savedMarkerID == session.unlocatedPhotoID?.uuidString
-            ? session.unlocatedPhotoThumbnail : session.waypoints.last?.photoURL
-        return HStack(spacing: 6) {
-            if let url {
-                HikingWaypointThumbnail(url: url).frame(width: 28, height: 28).clipShape(Circle())
-            } else {
-                Image(systemName: "checkmark.circle.fill")
-            }
-            Text(savedMessage)
-        }
-        .accessibilityElement(children: .combine)
-    }
-    @State private var savedMarkerID: String?
     @State private var cameraOpen = false
     @State private var highlightedWaypointID: String?
     @State private var draftWaypoint: HikingWaypoint?
@@ -197,6 +176,7 @@ struct HikingRecordingView: View {
     @State private var endAtCheckpoint = true
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
+    @AppStorage("hiking.recording.liveActivityNoticeSeen") private var liveActivityNoticeSeen = false
     @AppStorage("hiking.recording.screenOn") private var screenOn = false
 
     private var previewRecord: HikingSavedRecord? {
@@ -255,15 +235,6 @@ struct HikingRecordingView: View {
         }
         .onChange(of: liveCoversDrawer) {
             updateDrawerVisibility()
-        }
-        .onChange(of: session.waypoints.count) { previous, current in
-            savedMarkerID = !session.usingTestTrack && current > previous ? session.waypoints.last?.id : nil
-        }
-        .onChange(of: session.unlocatedPhotoID) { _, id in savedMarkerID = id?.uuidString }
-        .task(id: savedMarkerID) {
-            guard savedMarkerID != nil else { return }
-            try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { savedMarkerID = nil }
         }
         .onChange(of: screenOn) { updateScreen() }
         .onChange(of: session.phase) { _, new in
@@ -424,13 +395,6 @@ struct HikingRecordingView: View {
         .preferredColorScheme(.light)
         .foregroundStyle(ink)
         .tint(ink)
-        .overlay(alignment: .top) {
-            if savedMarkerID != nil {
-                savedFeedback
-                    .font(.caption.bold()).padding(8)
-                    .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
-            }
-        }
     }
 
     private func presentations<Content: View>(_ content: Content, host: RecordingSheetPresentation.Host) -> some View {
@@ -445,13 +409,9 @@ struct HikingRecordingView: View {
                     try await HikingDebugImport.shared.replace(with: result.get(), recording: session)
                     updateDrawerDetent(Self.low)
                 } catch CocoaError.userCancelled { }
-                catch { testHikeFailure = error.localizedDescription }
+                catch { feedback.error(error.localizedDescription, title: L10n.ui("测试行程导入失败"), source: "recording.debug") }
             }
         }
-        .alert(L10n.ui("测试行程导入失败"), isPresented: Binding(get: { active && testHikeFailure != nil },
-                                             set: { if !$0 { testHikeFailure = nil } })) {
-            Button(L10n.ui("知道了")) { testHikeFailure = nil }
-        } message: { Text(testHikeFailure ?? "") }
         #endif
         .sheet(item: sheetBinding(for: host), onDismiss: { sheetDismissed(from: host) }) { item in
             sheetContent(item)
@@ -792,6 +752,7 @@ struct HikingRecordingView: View {
                     row("figure.hiking", L10n.ui("活动类型"), L10n.ui(session.activity)) { live.present(.activity) }
                     row("map", L10n.ui("参考线路"), session.publishedReference?.title ?? previewRecord.map { L10n.ui($0.activity) } ?? L10n.ui("选择")) { live.present(.routes) }
                     if expanded {
+                        row("location.shield", L10n.ui("记录权限"), "") { live.present(.permissions) }
                         row("clock.arrow.circlepath", L10n.ui("本地徒步记录"), "\(session.records.count)") { live.present(.history) }
                         Toggle(L10n.ui("记录时保持亮屏"), isOn: $screenOn).padding(.vertical, 6)
                         Toggle(L10n.ui("本次定位诊断"), isOn: $session.recordsDiagnostics)
@@ -929,7 +890,12 @@ struct HikingRecordingView: View {
     }
 
     private func start() {
-        session.start()
+        guard session.phase == .ready else { return }
+        if session.recordingPermissions.needsReview(noticeSeen: liveActivityNoticeSeen) {
+            live.present(.permissions)
+        } else {
+            session.start()
+        }
     }
 
     private func pill(_ title: String, color: Color? = nil, labelColor: Color = .white, id: String, action: @escaping () -> Void) -> some View {
@@ -961,6 +927,17 @@ struct HikingRecordingView: View {
             HikingWaypointClusterList(waypoints: session.waypoints, title: L10n.ui("沿途标记")).presentationDetents([.medium, .large])
         case .activity:
             TrailActivityPicker(selection: $session.activity).presentationDetents([.large])
+        case .permissions:
+            RecordingPermissionSheet(session: session, lime: lime, ink: ink) {
+                live.dismissSheet()
+            } start: {
+                guard session.phase == .ready, scene == .active else { return }
+                let current = session.recordingPermissions
+                guard current.canStart else { return }
+                if current.liveActivities == false { liveActivityNoticeSeen = true }
+                session.start()
+                if session.phase == .recording { live.dismissSheet() }
+            }
         case .gps:
             VStack(spacing: 18) {
                 Image(systemName: "location.circle").font(.largeTitle)

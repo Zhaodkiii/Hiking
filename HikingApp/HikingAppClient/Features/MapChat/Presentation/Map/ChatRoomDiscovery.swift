@@ -13,7 +13,7 @@ struct ChatRoomDiscovery: View {
     @State private var lastQuery: [String: String] = [:]
     @State private var next: String?
     @State private var loading = false
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var request = UUID()
     @State private var pending: ChatDiscovery?
     @State private var selected: ChatDiscovery?
@@ -33,7 +33,7 @@ struct ChatRoomDiscovery: View {
                 .overlay(alignment: .bottom) {
                     Button(L10n.ui("搜索这片区域"), systemImage: "viewfinder") {
                         guard let viewport, let box = Self.bounds(viewport) else {
-                            notice = L10n.ui("请放大地图后再搜索，或直接输入地点名称。")
+                            feedback.warning(L10n.ui("请放大地图后再搜索，或直接输入地点名称。"), source: "chat.discovery")
                             return
                         }
                         text = ""
@@ -93,7 +93,6 @@ struct ChatRoomDiscovery: View {
         .navigationDestination(item: $selected) { item in
             HikingChatConversation(roomID: item.roomId, startOnMap: true)
         }
-        .chatNotice($notice)
     }
 
     static func bounds(_ region: MKCoordinateRegion) -> String? {
@@ -127,7 +126,7 @@ struct ChatRoomDiscovery: View {
                 }
                 let page = try await api.discoverRooms(terms, preview: show)
                 show(page)
-            } catch { if request == id { notice = error.localizedDescription } }
+            } catch { if request == id, !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.discovery") } }
         }
     }
 }

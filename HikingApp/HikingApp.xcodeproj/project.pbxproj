@@ -6,21 +6,13 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin XCLocalSwiftPackageReference section */
-		AB12CD34AB12CD34AB12CD31 = {isa = XCLocalSwiftPackageReference; relativePath = "Vendor/GoogleSignIn-iOS"; };
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		AB12CD34AB12CD34AB12CD32 = {isa = XCSwiftPackageProductDependency; package = AB12CD34AB12CD34AB12CD31; productName = GoogleSignIn; };
-/* End XCSwiftPackageProductDependency section */
-
 /* Begin PBXBuildFile section */
-		AB12CD34AB12CD34AB12CD33 = {isa = PBXBuildFile; productRef = AB12CD34AB12CD34AB12CD32; };
 		162C23F356AD6852D2190005 /* HikingLiveWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 162C23F356AD6852D2190001 /* HikingLiveWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A1OSS0012FFB252D00137E68 /* CoreTelephony.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0112FFB252D00137E68 /* CoreTelephony.framework */; };
 		A1OSS0022FFB252D00137E68 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0122FFB252D00137E68 /* SystemConfiguration.framework */; };
 		A1OSS0032FFB252D00137E68 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A1OSS0132FFB252D00137E68 /* libresolv.tbd */; };
 		A1TEST0D2FFB401000137E68 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1TEST0C2FFB401000137E68 /* XCTest.framework */; };
+		AB12CD34AB12CD34AB12CD33 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = AB12CD34AB12CD34AB12CD32 /* GoogleSignIn */; };
 		CA6E4AA356AD6852D2190005 /* HikingLockCamera.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = CA6E4AA356AD6852D2190001 /* HikingLockCamera.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D82A1F1555AE434DAA22BB01 /* UpCast.meshdata in Resources */ = {isa = PBXBuildFile; fileRef = D82A1F1555AE434DAA22BB02 /* UpCast.meshdata */; };
 /* End PBXBuildFile section */
@@ -290,7 +282,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AB12CD34AB12CD34AB12CD33,
+				AB12CD34AB12CD34AB12CD33 /* GoogleSignIn in Frameworks */,
 				A1OSS0022FFB252D00137E68 /* SystemConfiguration.framework in Frameworks */,
 				A1OSS0012FFB252D00137E68 /* CoreTelephony.framework in Frameworks */,
 				A1OSS0032FFB252D00137E68 /* libresolv.tbd in Frameworks */,
@@ -531,7 +523,7 @@
 			);
 			name = HikingApp;
 			packageProductDependencies = (
-				AB12CD34AB12CD34AB12CD32,
+				AB12CD34AB12CD34AB12CD32 /* GoogleSignIn */,
 			);
 			productName = HikingApp;
 			productReference = 85EA7EF22FFB252D00137E68 /* HikingApp.app */;
@@ -644,7 +636,7 @@
 			mainGroup = 85EA7EE92FFB252D00137E68;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				AB12CD34AB12CD34AB12CD31,
+				AB12CD34AB12CD34AB12CD31 /* XCLocalSwiftPackageReference "Vendor/GoogleSignIn-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 85EA7EF32FFB252D00137E68 /* Products */;
@@ -1247,6 +1239,21 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AB12CD34AB12CD34AB12CD31 /* XCLocalSwiftPackageReference "Vendor/GoogleSignIn-iOS" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Vendor/GoogleSignIn-iOS";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AB12CD34AB12CD34AB12CD32 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB12CD34AB12CD34AB12CD31 /* XCLocalSwiftPackageReference "Vendor/GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 85EA7EEA2FFB252D00137E68 /* Project object */;
 }

@@ -73,6 +73,7 @@ extension DefaultCustomCapturedMediaScreen {
                 secondCameraStickerSheetDelegate: nil
             )
             let coordinator = context.coordinator
+            editor.feedback = context.environment.appFeedback
             editor.onChatResult = onChatResult
             editor.secondCameraFullScreenCoverDismissHandler = { [weak coordinator] in
                 coordinator?.onDismiss()
@@ -84,6 +85,7 @@ extension DefaultCustomCapturedMediaScreen {
             _ uiViewController: SecondCameraImageEditorViewController,
             context: Context
         ) {
+            uiViewController.feedback = context.environment.appFeedback
             uiViewController.onChatResult = onChatResult
             context.coordinator.onDismiss = onDismiss
             let coordinator = context.coordinator

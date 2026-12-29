@@ -95,6 +95,7 @@ import SwiftUI
  */
 internal struct CustomCameraView: View {
     @ObservedObject var manager: CustomCameraManager
+    @Environment(\.appFeedback) private var feedback
     @Environment(\.scenePhase) private var scenePhase
     @Namespace var namespace
     var config: Config = .init()
@@ -104,9 +105,6 @@ internal struct CustomCameraView: View {
         ZStack(content: createContent)
             .disabled(manager.tools.saving)
             .overlay { if manager.tools.saving { ProgressView(L10n.ui("正在保存")).padding().background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
-            .alert(L10n.ui("保存失败"), isPresented: Binding(get: { manager.tools.saveError != nil }, set: { if !$0 { manager.tools.saveError = nil } })) {
-                Button(L10n.ui("好"), role: .cancel) {}
-            } message: { Text(manager.tools.saveError ?? "") }
             .onDisappear(perform: onDisappear)
             .onChange(of: manager.attributes.capturedMedia, perform: onCapturedMediaChange)
             .onChange(of: scenePhase, perform: onScenePhaseChange)
@@ -332,7 +330,8 @@ private extension CustomCameraView {
                 notifyUserOfCapturedMediaBatch(renderedMedia)
                 manager.clearCapturedMediaSession()
             } catch {
-                manager.tools.saveError = L10n.ui("请检查相册权限和剩余空间后重试。\n") + error.localizedDescription
+                feedback.error(L10n.ui("请检查相册权限和剩余空间后重试。\n") + error.localizedDescription,
+                               title: L10n.ui("保存失败"), source: "camera.capture")
             }
         }
     }

@@ -66,6 +66,27 @@ struct AccountManagementView: View {
                 }
             }
             .settingsSurface()
+            .accessibilityHidden(viewModel.flowState.isOverlayPresented || viewModel.identityFlowState.isOverlayPresented)
+            .safeAreaInset(edge: .bottom) {
+                if let message = viewModel.errorMessage {
+                    HStack(spacing: 12) {
+                        OTPInlineError(message: message)
+                        if viewModel.profile == nil && cloudReady {
+                            Button(L10n.ui("重试")) {
+                                Task { await viewModel.load(session: session) }
+                            }
+                            .disabled(viewModel.isLoadingProfile)
+                        }
+                        Button(action: viewModel.clearError) {
+                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel(L10n.ui("关闭"))
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+                }
+            }
 
             if viewModel.flowState.isOverlayPresented {
                 deactivationOverlay
@@ -83,18 +104,6 @@ struct AccountManagementView: View {
         .task(id: cloudReady) {
             guard cloudReady else { return }
             await viewModel.load(session: session)
-        }
-        .alert(L10n.text("common.operation_failed"), isPresented: Binding(
-            get: { viewModel.errorMessage != nil },
-            set: { presented in
-                if presented == false {
-                    viewModel.clearError()
-                }
-            }
-        )) {
-            Button(L10n.text("common.ok")) {}
-        } message: {
-            Text(viewModel.errorMessage ?? "")
         }
         .alert(L10n.text("account_management.sign_out.confirm.title"), isPresented: $showSignOutConfirm) {
             Button(L10n.text("settings.sign_out"), role: .destructive) {
@@ -266,6 +275,7 @@ struct AccountManagementView: View {
             switch viewModel.flowState {
             case .chooseVerification:
                 VerificationMethodCard(
+                    isSending: viewModel.isRequestingDeactivationOTP,
                     channels: viewModel.availableVerificationChannels,
                     maskedTarget: { viewModel.maskedTarget(for: $0) },
                     onSelect: { channel in
@@ -278,6 +288,8 @@ struct AccountManagementView: View {
                     title: L10n.text("account_management.deactivation.otp.title"),
                     subtitle: L10n.text("account_management.deactivation.otp.subtitle"),
                     target: viewModel.maskedTarget(for: channel),
+                    isSendingCode: viewModel.isRequestingDeactivationOTP,
+                    errorMessage: viewModel.otpError,
                     code: $viewModel.otpCode,
                     countdown: viewModel.resendCountdown,
                     onBack: {
@@ -335,6 +347,7 @@ struct AccountManagementView: View {
                 VerificationMethodCard(
                     title: L10n.text("account_management.verify.security_title"),
                     message: L10n.text("account_management.identity.reauth.message"),
+                    errorMessage: viewModel.otpError,
                     channels: viewModel.availableIdentityVerificationChannels,
                     maskedTarget: { viewModel.maskedTarget(for: $0) },
                     onSelect: { channel in
@@ -349,6 +362,8 @@ struct AccountManagementView: View {
                     target: viewModel.maskedTarget(for: channel),
                     hasSentCode: otpID != nil,
                     isSendingCode: viewModel.isRequestingIdentityReauthOTP,
+                    isVerifying: viewModel.isVerifyingOTP,
+                    errorMessage: viewModel.otpError,
                     code: $viewModel.identityReauthOTPCode,
                     countdown: viewModel.identityResendCountdown,
                     onBack: {
@@ -385,11 +400,14 @@ struct AccountManagementView: View {
                         isEmailLocked: viewModel.lockedIdentityTargetEmail != nil,
                         canSendOTP: viewModel.canRequestIdentityTargetOTP,
                         isSendingOTP: viewModel.isRequestingIdentityTargetOTP,
+                        errorMessage: viewModel.otpError,
                         onBack: viewModel.restartIdentityFlow,
                         onSendOTP: {
                             Task { await viewModel.requestTargetOTP() }
                         }
                     )
+                    .onChange(of: viewModel.identityTargetPhoneInput.rawInput) { viewModel.clearTargetIssue() }
+                    .onChange(of: viewModel.identityTargetEmailInput.normalizedEmail) { viewModel.clearTargetIssue() }
                 }
             case .targetOTP(let operation, _, _, _):
                 OTPVerificationCard(
@@ -407,6 +425,9 @@ struct AccountManagementView: View {
                                 fallback: "如需修改邮箱，请返回上一步"
                             )
                             : nil,
+                    isSendingCode: viewModel.isRequestingIdentityTargetOTP,
+                    isVerifying: viewModel.isVerifyingOTP,
+                    errorMessage: viewModel.otpError,
                     code: $viewModel.identityTargetOTPCode,
                     countdown: viewModel.identityResendCountdown,
                     onBack: viewModel.backToIdentityTargetInput,

@@ -1,77 +1,103 @@
 import SwiftUI
 
+/// A single native input keeps AutoFill, paste, keyboard and VoiceOver in sync.
+/// Only the visual digits are redrawn. Never paint a second copy of the code.
 struct VerificationCodeField: View {
     @Binding var code: String
     var length: Int = 6
     var underlined = false
-    var onComplete: (() -> Void)? = nil
-    @FocusState private var isKeyboardShowing: Bool
+    var errorMessage: String?
+    var onComplete: (() -> Void)?
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    static func normalized(_ input: String, length: Int) -> String {
+        String(input.unicodeScalars.lazy.compactMap { scalar -> Character? in
+            guard scalar.properties.numericType == .decimal,
+                  let value = Character(scalar).wholeNumberValue else { return nil }
+            return Character(String(value))
+        }.prefix(max(0, length)))
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(0..<length, id: \.self) { index in
-                if underlined {
-                    Text(character(at: index)).font(.title.monospacedDigit().weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .overlay {
-                            if isActive(index) { Capsule().fill(Color.hikingPine).frame(width: 2, height: 26) }
-                        }
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(isActive(index) ? Color.hikingPine : Color(uiColor: .separator))
-                                .frame(height: isActive(index) ? 2 : 1)
-                        }
-                        .accessibilityHidden(true)
-                } else {
-                    ZStack {
-                        Text(character(at: index))
-                            .font(.title3)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .frame(width: 46, height: 54)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(borderColor(for: index), lineWidth: isActive(index) ? 2 : 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-            }
-        }
-        .background(
+        VStack(alignment: .leading, spacing: 10) {
             TextField("", text: Binding(
                 get: { code },
-                set: { code = String($0.filter(\.isWholeNumber).prefix(length)) }
+                set: { code = Self.normalized($0, length: length) }
             ))
-                .accessibilityLabel(L10n.text("auth.otp.title"))
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .frame(width: 1, height: 1)
-                .opacity(0.01)
-                .focused($isKeyboardShowing)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture { isKeyboardShowing = true }
-        .onAppear { isKeyboardShowing = true }
-        .onChange(of: code) { _, value in
-            guard value.count == length else { return }
-            isKeyboardShowing = false
-            DispatchQueue.main.async {
-                onComplete?()
+            .textFieldStyle(.plain)
+            .keyboardType(.numberPad)
+            .textContentType(.oneTimeCode)
+            .autocorrectionDisabled()
+            .foregroundStyle(.clear).tint(.clear)
+            .focused($focused)
+            .accessibilityLabel(L10n.text("auth.otp.title"))
+            .accessibilityIdentifier("otp.input")
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .contentShape(Rectangle())
+            .overlay {
+                HStack(spacing: 10) {
+                    ForEach(0..<length, id: \.self) { index in
+                        digit(at: index)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
+            .environment(\.layoutDirection, .leftToRight)
+            .onAppear { focused = enabled }
+            .onChange(of: enabled) { _, enabled in
+                if enabled && code.count < length { focused = true }
+            }
+            .onChange(of: code) { _, value in
+                if value.count == length { onComplete?() }
+                if value.isEmpty && enabled { focused = true }
+            }
+            OTPInlineError(message: errorMessage)
         }
     }
 
-    private func character(at index: Int) -> String {
-        guard index < code.count else { return "" }
-        let i = code.index(code.startIndex, offsetBy: index)
-        return String(code[i])
+    @ViewBuilder private func digit(at index: Int) -> some View {
+        let active = focused && enabled && code.count == index
+        let border: Color = errorMessage != nil ? .red : active ? .hikingPine : Color(uiColor: .separator)
+        let width: CGFloat = active ? 2 : 1
+        Text(index < code.count ? String(code[code.index(code.startIndex, offsetBy: index)]) : "")
+            .font((underlined ? Font.title : .title3).monospacedDigit().weight(.medium))
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if !underlined {
+                    RoundedRectangle(cornerRadius: 10).fill(Color(uiColor: .secondarySystemGroupedBackground))
+                }
+            }
+            .overlay {
+                if active { Capsule().fill(Color.hikingPine).frame(width: 2, height: 26) }
+            }
+            .overlay(alignment: .bottom) {
+                if underlined {
+                    Rectangle().fill(border).frame(height: width)
+                } else {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(border, lineWidth: width)
+                }
+            }
     }
+}
 
-    private func isActive(_ index: Int) -> Bool {
-        isKeyboardShowing && code.count == index
-    }
+struct OTPInlineError: View {
+    let message: String?
 
-    private func borderColor(for index: Int) -> Color {
-        isActive(index) ? .yellow : .gray.opacity(0.6)
+    var body: some View {
+        if let message {
+            Label(message, systemImage: "exclamationmark.circle.fill")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("otp.error")
+                .onChange(of: message, initial: true) { _, value in
+                    AccessibilityNotification.Announcement(value).post()
+                }
+        }
     }
 }

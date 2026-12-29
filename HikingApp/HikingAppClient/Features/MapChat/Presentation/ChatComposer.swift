@@ -63,7 +63,7 @@ struct ChatComposer: View {
     private func openEditor(_ name: String) {
         guard !busy, !ChatCompositionProbe.active, runtime.activeRoom?.id == room.id else { return }
         if name == "定时发送" && (!maySchedule || trimmed.isEmpty) {
-            notice = L10n.ui("仅支持将符合条件的纯文字消息定时发送")
+            feedback.warning(L10n.ui("仅支持将符合条件的纯文字消息定时发送"), source: "chat.composer")
             return
         }
         if mapControls != nil {
@@ -103,7 +103,7 @@ struct ChatComposer: View {
         }
     }
 
-    @State private var notice: String?
+    @Environment(\.appFeedback) private var feedback
     @State private var visible = false
     @State private var busy = false
     @FocusState private var mapFocused: Bool
@@ -342,9 +342,9 @@ struct ChatComposer: View {
         .onChange(of: runtime.mentionTarget) { _, author in
             guard visible,room.type != "direct",let author,runtime.activeRoom?.id == room.id else { return }
             runtime.mentionTarget = nil
-            guard tagged.count < 10 else { notice = L10n.ui("最多提及 10 位成员"); return }
+            guard tagged.count < 10 else { feedback.warning(L10n.ui("最多提及 10 位成员"), source: "chat.composer"); return }
             let label = "@\(author.name)"
-            guard !tagged.values.contains(label) else { notice = L10n.ui("该昵称已在提及列表中"); return }
+            guard !tagged.values.contains(label) else { feedback.warning(L10n.ui("该昵称已在提及列表中"), source: "chat.composer"); return }
             tagged[author.id] = label
             text += label+" "
             focused = true
@@ -373,6 +373,10 @@ struct ChatComposer: View {
             guard interruptedMapInput, scene == .active, !mapFocused, canRestoreMapInput else { return }
             mapFocused = true
         }
+        .task(id: mapFocused && scene == .active) {
+            guard mapFocused, scene == .active else { return }
+            await runtime.refreshComposerAccess(room.id)
+        }
         .onChange(of: mapFocused) { _, active in
             if active { interruptedMapInput = false }
         }
@@ -386,6 +390,7 @@ struct ChatComposer: View {
         }
         .task(id: room.id) {
             albumStore = try? await runtime.store()
+            await runtime.refreshComposerAccess(room.id)
         }
         .background {
             ChatAttachmentPresenter(visible: showAlbum, config: attachmentConfiguration, didClose: finishAlbum, open: presentAlbum)
@@ -414,7 +419,6 @@ struct ChatComposer: View {
                 ChatPinPicker(route: route) { submit(pin: $0) }
             }
         }
-        .chatNotice(Binding(get: { selectedPreview == nil ? notice : nil }, set: { notice = $0 }))
     }
 
     private var categories: [String] {
@@ -458,7 +462,7 @@ struct ChatComposer: View {
     private var attachmentConfiguration: ChatAlbumPicker {
         var config = ChatAlbumPicker(roomType: room.type, limit: room.chatImageLimit, caption: albumDraft,
                         categories: categories, onSend: { _,_,_,_,_ in throw ChatFailure.stale },
-                        onCancel: { showAlbum = false }, roomTitle: room.title,
+                        onCancel: { showAlbum = false }, roomTitle: room.title, feedback: feedback,
                         draftStore: albumStore, roomID: room.id, timingID: albumTrace,
                         handoff: prepareAlbum, restorePending: { picker in
                             albumPreparation.restore(picker, room: room, epoch: albumEpoch)
@@ -502,6 +506,7 @@ struct ChatComposer: View {
             }
         }
         .environment(runtime)
+        .environment(\.appFeedback, feedback)
         .environment(\.destinationAPI, runtime.destinationAPI)
         .environment(\.hikingPlanningActions, HikingPlanningActions(api: runtime.destinationAPI)))
     }
@@ -585,7 +590,6 @@ struct ChatComposer: View {
                 Button(L10n.ui("放弃"), role: .destructive) { removeAttachment() }
                 Button(L10n.ui("继续编辑"), role: .cancel) {}
             }
-            .chatNotice($notice)
         }.preferredColorScheme(.dark).interactiveDismissDisabled()
     }
 
@@ -670,14 +674,14 @@ struct ChatComposer: View {
                     preview = try await probe.preview(room: room, runtime: runtime)
                     if text.isEmpty { text = L10n.ui("分享大致位置") }
                 }
-            } catch { notice = ChatAttachmentError.message(error) }
+            } catch { if !Task.isCancelled { feedback.error(ChatAttachmentError.message(error), source: "chat.composer") } }
         }
     }
 
     private func submit(pin: ChatPin? = nil) {
         guard !busy, albumPreparation.task == nil, room.id == runtime.activeRoom?.id, room.chatAllowsSend else { return }
         guard !ChatCompositionProbe.active else {
-            UIAccessibility.post(notification: .announcement, argument: L10n.ui("请先完成选词"))
+            feedback.warning(L10n.ui("请先完成选词"), source: "chat.composer")
             return
         }
         let draftID = attachment?.id
@@ -687,15 +691,15 @@ struct ChatComposer: View {
         guard trimmed.count <= 500, trimmed.utf8.count <= 8192,
               trimmed.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count <= 8,
               !trimmed.contains("\0") else {
-            notice = L10n.ui("每条消息最多 500 个字符、8 行和 8192 字节，请精简后重试。")
+            feedback.warning(L10n.ui("每条消息最多 500 个字符、8 行和 8192 字节，请精简后重试。"), source: "chat.composer")
             return
         }
         if let sampled = ChatDate.parse(presence?.sampledAt), -sampled.timeIntervalSinceNow > 60 {
-            notice = L10n.ui("现场身份已过期，请重新获取或移除。")
+            feedback.warning(L10n.ui("现场身份已过期，请重新获取或移除。"), source: "chat.composer")
             return
         }
         if let preview, (ChatDate.parse(preview.expiresAt) ?? .distantPast) <= Date() {
-            notice = L10n.ui("位置预览已过期，请重新预览或移除位置。")
+            feedback.warning(L10n.ui("位置预览已过期，请重新预览或移除位置。"), source: "chat.composer")
             return
         }
         let kind = pin != nil ? "team_pin" : !hasImage ? "text" : trimmed.isEmpty ? "image" : "image_text"
@@ -725,7 +729,7 @@ struct ChatComposer: View {
                 presence = nil
                 place = nil
                 if mapControls == nil { sent() }
-            } catch { notice = error.localizedDescription }
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.composer") } }
             return
         }
         // Relinquish the native first responder before removing the send button.
@@ -761,7 +765,7 @@ struct ChatComposer: View {
                 presence = nil
                 place = nil
                 sent()
-            } catch { notice = error.localizedDescription }
+            } catch { if !Task.isCancelled { feedback.error(error.localizedDescription, source: "chat.composer") } }
         }
     }
 }

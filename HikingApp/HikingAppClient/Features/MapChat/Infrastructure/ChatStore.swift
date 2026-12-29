@@ -184,6 +184,13 @@ actor ChatStore {
         guard rows.first?.first == String(room.visibilityRevision) else { throw ChatFailure.stale }
     }
 
+    // The timeline can remain readable long after composition rights expire.
+    func needsWriteRefresh(_ id: String) throws -> Bool {
+        let row = try db.rows("SELECT write_until FROM room_access WHERE room=?", [id]).first
+        guard let value = row?.first, let expiry = Int64(value) else { return true }
+        return expiry <= now
+    }
+
     func room(_ id: String, offline: Bool = false) throws -> ChatRoom? {
         guard let row = try db.rows("""
             SELECT info FROM room_access AS a JOIN checkpoint AS c USING(room)

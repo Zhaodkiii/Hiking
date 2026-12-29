@@ -24,7 +24,7 @@ struct DefaultCustomCameraScreen: CustomCameraScreen {
     var config: Config = .init()
 
     @State private var isPhotoPickerPresented = false
-    @State private var photoLibraryErrorMessage: String?
+    @Environment(\.appFeedback) var feedback
 
 
     internal var body: some View {
@@ -71,24 +71,8 @@ struct DefaultCustomCameraScreen: CustomCameraScreen {
                 onFailure: { error in
                     isPhotoPickerPresented = false
                     handlePhotoPickerFailure(error)
-                    photoLibraryErrorMessage = error.localizedDescription
                 }
             )
-        }
-        .alert(
-            L10n.ui("相册选择失败"),
-            isPresented: Binding(
-                get: { photoLibraryErrorMessage != nil },
-                set: { isPresented in
-                    if !isPresented { photoLibraryErrorMessage = nil }
-                }
-            )
-        ) {
-            Button(L10n.ui("确定"), role: .cancel) {
-                photoLibraryErrorMessage = nil
-            }
-        } message: {
-            Text(photoLibraryErrorMessage ?? "")
         }
     }
 }

@@ -156,6 +156,12 @@ final class HikingRecordingSession: NSObject, ObservableObject, @preconcurrency 
     }
 
     func dismissLaunchRecovery() { pendingRecovery = false }
+    var recordingPermissions: RecordingPermissions {
+        RecordingPermissions(location: manager.authorizationStatus,
+                             precise: manager.accuracyAuthorization == .fullAccuracy,
+                             liveActivities: liveActivity.activitiesAllowed)
+    }
+
     var needsLocationSettings: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
     private var referenceDeviation = HikingReferenceDeviation()
     private var writer: HikingRecordingWriter?

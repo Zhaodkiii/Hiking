@@ -15,6 +15,7 @@ struct ContentView: View {
                 onDismiss: { CameraLaunch.shared.presented = false }
             ).ignoresSafeArea()
         }
+        .environment(\.appFeedback, AppFeedback(client: dependencies.notificationClient))
         .task {
             dependencies.routeCoordinator.startSystemEventRouting()
             await dependencies.notificationDeliveryCoordinator.refreshDashboard()

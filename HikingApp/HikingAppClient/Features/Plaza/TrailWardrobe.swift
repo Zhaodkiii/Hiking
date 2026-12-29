@@ -37,7 +37,7 @@ struct TrailWardrobe: View {
     @State private var angle: Float = 0
     @GestureState private var drag: CGFloat = 0
     @State private var working = false
-    @State private var message: String?
+    @Environment(\.appFeedback) private var feedback
     private struct Response: Decodable { let look: TrailLook? }
 
     private var customizable: Bool {
@@ -136,13 +136,10 @@ struct TrailWardrobe: View {
                         #endif
                         try cache()
                     }
-                } catch { message = L10n.ui("未能读取云端形象，暂时使用本机搭配。") }
+                } catch { if !Task.isCancelled { feedback.warning(L10n.ui("未能读取云端形象，暂时使用本机搭配。"), source: "plaza.wardrobe") } }
             }
         }
         .disabled(working)
-        .alert(L10n.ui("徒步形象"), isPresented: Binding(get:{ message != nil },set:{ if !$0 { message = nil } })) {
-            Button(L10n.ui("知道了")) {}
-        } message: { Text(message ?? "") }
     }
 
     private var header: some View {
@@ -329,7 +326,7 @@ struct TrailWardrobe: View {
             saved = true
             if !reduceMotion { try? await Task.sleep(for: .milliseconds(480)) }
             dismiss()
-        } catch { message = L10n.ui("已保存在本机，未能同步。请检查网络后重新保存。") }
+        } catch { feedback.warning(L10n.ui("已保存在本机，未能同步。请检查网络后重新保存。"), source: "plaza.wardrobe") }
     }
 }
 

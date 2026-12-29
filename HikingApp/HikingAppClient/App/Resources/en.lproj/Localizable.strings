@@ -5,7 +5,7 @@
 "network.gate.check" = "Check again";
 "network.gate.checking" = "Checking connection…";
 "network.gate.settings" = "Open Settings";
-"network.gate.continue" = "Continue offline";
+"network.offline_notice" = "You’re offline";
 "network.gate.retry_failed" = "Still offline. We’ll continue when you reconnect.";
 "network.gate.restricted" = "Data access is restricted. Check your settings.";
 "network.gate.inconclusive" = "Couldn’t verify the connection. Please try again shortly.";

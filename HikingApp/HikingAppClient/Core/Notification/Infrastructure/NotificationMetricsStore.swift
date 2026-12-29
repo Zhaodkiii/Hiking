@@ -1,11 +1,22 @@
 import Foundation
 
-actor NotificationMetricsStore {
+@MainActor
+final class NotificationMetricsStore {
     private var enqueuedCount = 0
     private var displayedCount = 0
     private var droppedDuplicateCount = 0
     private var droppedOverflowCount = 0
+    private var droppedOtherCount = 0
     private var accumulatedDisplayLatencyMs: Double = 0
+
+    func reset() {
+        enqueuedCount = 0
+        displayedCount = 0
+        droppedDuplicateCount = 0
+        droppedOverflowCount = 0
+        droppedOtherCount = 0
+        accumulatedDisplayLatencyMs = 0
+    }
 
     func recordEnqueued() {
         enqueuedCount += 1
@@ -17,6 +28,8 @@ actor NotificationMetricsStore {
             droppedDuplicateCount += 1
         case .queueOverflow:
             droppedOverflowCount += 1
+        case .expired, .superseded, .background, .cancelled:
+            droppedOtherCount += 1
         }
     }
 
@@ -38,6 +51,7 @@ actor NotificationMetricsStore {
             displayedCount: displayedCount,
             droppedDuplicateCount: droppedDuplicateCount,
             droppedOverflowCount: droppedOverflowCount,
+            droppedOtherCount: droppedOtherCount,
             averageDisplayLatencyMs: averageLatency
         )
     }

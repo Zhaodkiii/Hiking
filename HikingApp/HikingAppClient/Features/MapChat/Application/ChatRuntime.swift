@@ -1183,6 +1183,14 @@ final class ChatRuntime {
         }
     }
 
+    func refreshComposerAccess(_ id: String) async {
+        guard !imageOffline, let room = activeRoom, room.id == id, room.teamEnded != true else { return }
+        let token = roomGeneration
+        guard (try? await store().needsWriteRefresh(id)) != false,
+              roomGeneration == token, !imageOffline, !Task.isCancelled else { return }
+        await refreshRoom(room)
+    }
+
     private func refreshRoom(_ room: ChatRoom) async {
         if let refreshAccess { return await refreshAccess.value }
         let token = roomGeneration

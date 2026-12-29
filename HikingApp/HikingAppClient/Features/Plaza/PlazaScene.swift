@@ -745,9 +745,10 @@ struct TrailCastStage: UIViewRepresentable {
         return view
     }
 
-    static func mapCanvas(for look: TrailLook) -> SCNView {
+    static func mapCanvas(for look: TrailLook, moving: Bool = true) -> SCNView {
         let view = TrailCastStage(cast:[look], seed:0, detail:false).makeCanvas()
-        let actor = PlazaAssets.hiker(look, moving:true, slot:0, grouped:false)
+        let actor = PlazaAssets.hiker(look, moving:moving, slot:0, grouped:false)
+        actor.name = "mapHiker"
         configureArms(actor, gear:look.gear)
         actor.childNode(withName:"shadow", recursively:false)?.removeFromParentNode()
         actor.eulerAngles.y = look.gear == 1 ? 0.37 : -0.36
@@ -765,7 +766,7 @@ struct TrailCastStage: UIViewRepresentable {
             camera.position = SCNVector3(0,center.y + 1.22,8)
             camera.look(at:center)
         }
-        view.isPlaying = true
+        view.isPlaying = moving
         return view
     }
 

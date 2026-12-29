@@ -25,6 +25,36 @@ enum AuthUserFacingErrorMapper {
         case phoneOTPLogin
     }
 
+    static func isCancelled(_ error: Error) -> Bool {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return true }
+        if let network = error as? SupportNetworkError {
+            switch network {
+            case .cancelled: return true
+            case .transport(let underlying): return underlying.code == .cancelled
+            default: break
+            }
+        }
+        return false
+    }
+
+    /// The accounts service returns both human-readable errors ("Invalid OTP")
+    /// and machine codes ("otp_otp_invalid") depending on the verification flow.
+    static func verificationMessage(for error: Error) -> String? {
+        guard case .http(_, let backend?, _) = error as? SupportNetworkError else { return nil }
+        switch backend.msg.lowercased().replacingOccurrences(of: " ", with: "_") {
+        case "invalid_otp", "otp_otp_invalid", "target_otp_invalid":
+            return L10n.text("api_error.msg.invalid_otp")
+        case "otp_expired", "otp_otp_expired", "target_otp_expired":
+            return L10n.text("api_error.msg.otp_expired")
+        case "otp_already_used": return L10n.text("api_error.msg.otp_already_used")
+        case "otp_not_found": return L10n.text("api_error.msg.otp_not_found")
+        case "otp_unavailable": return L10n.text("api_error.msg.otp_unavailable")
+        case "otp_sms_not_sent": return L10n.text("api_error.msg.otp_sms_not_sent")
+        case "otp_temporarily_locked": return L10n.text("api_error.msg.otp_temporarily_locked")
+        default: return nil
+        }
+    }
+
     static func isAppleSignInCancelled(_ error: Error) -> Bool {
         if let authError = error as? ASAuthorizationError {
             return authError.code == .canceled
@@ -38,6 +68,8 @@ enum AuthUserFacingErrorMapper {
         if isNetworkUnavailable(error) {
             return L10n.text("auth.notification.network_unavailable")
         }
+
+        if let message = verificationMessage(for: error) { return message }
 
         if let credentialMessage = (error as? AuthViewModelError)?.errorDescription {
             return credentialMessage
@@ -97,6 +129,7 @@ enum AuthUserFacingErrorMapper {
     /// 避免把 requestId、堆栈等技术信息直接展示给用户。
     private static func isSafeUserFacingBackendMessage(_ message: String) -> Bool {
         let lowered = message.lowercased()
+        if lowered.contains("_") || lowered.contains("://") || lowered.count > 200 { return false }
         let blockedMarkers = ["requestid", "request_id", "trace", "stack", "token", "exception"]
         return blockedMarkers.contains { lowered.contains($0) } == false
     }

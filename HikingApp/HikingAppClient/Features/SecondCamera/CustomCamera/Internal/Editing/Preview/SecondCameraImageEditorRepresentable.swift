@@ -16,6 +16,7 @@ struct SecondCameraImageEditorRepresentable: UIViewControllerRepresentable {
             secondCameraStickerSheetDelegate: context.secondCameraStickerSheetDelegate
         )
         let coordinator = swiftUIContext.coordinator
+        editor.feedback = swiftUIContext.environment.appFeedback
         editor.secondCameraFullScreenCoverDismissHandler = { [weak coordinator] in
             coordinator?.onDismiss()
         }
@@ -28,6 +29,7 @@ struct SecondCameraImageEditorRepresentable: UIViewControllerRepresentable {
     ) {
         swiftUIContext.coordinator.onDismiss = onDismiss
         let coordinator = swiftUIContext.coordinator
+        uiViewController.feedback = swiftUIContext.environment.appFeedback
         uiViewController.secondCameraFullScreenCoverDismissHandler = { [weak coordinator] in
             coordinator?.onDismiss()
         }
