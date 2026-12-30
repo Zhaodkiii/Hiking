@@ -151,11 +151,13 @@ python manage.py test --settings=hiking_server.test_settings
 - 隔离测试使用 `.venv/bin/python manage.py test map_chat hiking_plans --settings=hiking_server.test_settings`。上线前单独复测 MySQL 并发最后名额、Redis 回收和真机后台续约。
 - 每名队员使用本人的记录 UUID 作为 `activity_id`。进入队伍时发送 `resume_activity`，个人记录结束发送 `finish_activity`。上次活动迟到请求返回 409 ACTIVITY_CHANGED。单人结束会停止其共享，所有仍在队内的成员均明确结束后才关闭房间；退出和移除也会重新计算。无报告、锁屏、失联和暂停均不视为结束。
 
-### 地图公开队伍
+### 地图人员与所属队伍
 
-- 队长有有效队内共享位置时，向 `plan-live/{plan_id}/` 发送 `{"action":"map_visibility","map_visible":true}`，传 false 随时关闭。默认关闭，独立于日历招募。位置只保留在共享缓存中，数据库只保存独立随机授权标识。停止共享、退出记录、结束队伍和转让队长会撤销授权。失联最迟 120 秒后从地图消失。重开共享须主动重新公开。
-- 正式账号调用 `GET plan-live/nearby/?lat=27.45&lon=114.14` 获取约 5 公里内最近的 100 支公开队伍。约 278 米网格中心用于排序、范围判定和展示。结果不包含已加入队伍及互相屏蔽的队长，客户端不应缓存过期标记。网关日志应屏蔽经纬度查询参数。
-- 向 `plan-live/join/` 发送 plan_id、via_map=true 和 action。预览、申请、查看和撤回分别用 preview、apply、status、withdraw。申请须队长批准，未公开时不能凭 ID 加入。三种渠道共用每人每队一条申请，先提交的有效申请保留其来源。地图授权撤销时单独清理地图申请，失效时禁止审批。
+- 首页探索不加载人员。地点现场通过当前地点的 `rooms/{id}/avatar-shares/` 及其位置订阅获取人员，遵循已核实地点边界、位置有效期、头像共享和屏蔽规则。队伍没有独立坐标、图钉或查询接口。
+- 录制时使用 `GET avatar-shares/nearby/?lat=27.45&lon=114.14` 查询 5 公里内最多 100 位公开共享位置的人员。客户端定位取整至 0.01 度并传 `rounded=true` 时额外返回 800 米缓冲区候选项，客户端按实际定位复核 5 公里。无有效定位时不按地图中心兜底。网关日志应屏蔽经纬度查询参数。
+- 两个接口及位置推送复用同一份 Avatar 数据。可选字段 `team` 提供队名、人数、上限、队长名、公开线路、被点击者身份 `role` 和查看者的申请状态 `status`。仅共同成员可收到 `member_id` 与 `room_id`，用于在录制地图合并同一人的公开位置与队内位置。队内位置仍走独立成员鉴权，绝不生成公开人物。缺少 team 仅表示没有可展示的队伍。两人同行邀请仅对开放邀请的公开同行计划提供。
+- 队长开启队内位置共享后，向 `plan-live/{plan_id}/` 发送 `{"action":"map_visibility","map_visible":true}` 可允许他人从成员卡片申请入队。默认关闭，独立于日历招募。队长主动停止共享、撤销授权、转让或结束队伍将取消公开。队长最后一次有效上报超过 30 分钟也会停止对外展示。授权缓存只记录队长共享会话标识，不缓存位置。优先展示本人当前正在共享的队伍，否则展示同地点已到出发日的有效队伍，同等情况下优先展示共同队伍。
+- 向 `plan-live/join/` 发送 plan_id、via_map=true 和 action。预览、申请、查看和撤回分别用 preview、apply、status、withdraw。申请须队长批准，未公开时不能凭 ID 加入。撤销授权时清理地图申请，失效时禁止审批。
 
 ### 队伍和地点位置订阅
 
@@ -175,4 +177,4 @@ python manage.py test --settings=hiking_server.test_settings
 
 脚本固定监听 127.0.0.1，每次在系统临时目录下新建 `hiking-hk27-随机值/`。控制台仅打印文件路径。测试包从该目录的 `info` 读取 JSON，使用 `base_url`、`account`、`plan`、`room`、`place`、`destination`、`route` 分别作为 API 地址、当前账号、队伍计划、队内聊天房间、地点聊天房间、地点和线路版本 ID。使用同目录 `token` 的内容作为山行的 Bearer 凭据，`peer-token` 对应小溪（`peer_account`），五小时有效，每次重启重新读取。不要将 token 写入项目、截图或日志。
 
-iPhone 18 Pro 模拟定位设为 27.450, 114.140。默认测试账号山行是云海小队的队员，小溪为队长，阿远为另一名队员。默认不公开，两个账号可直接在今天登记单人同行。添加 `--recruiting` 时队伍在武功山当天日历公开招募，此时请改用明天测试单人同行。两名模拟队友每 10 秒更新位置。另有地图公开的「金顶日出队」，队长林间的账号与队伍标识对应 `info.nearby_account` 和 `info.nearby_plan`，可用 `nearby-token` 审批。传入 `--leader` 则山行为队长，便于验收发线和审批。模拟地点武功山及环线坐标仅用于测试，不能用于实际导航。脚本强制使用全新临时 SQLite、内存缓存和测试数据，关闭发图、头像读取与真实网络外连。支持现场和队内文字、定位与跟线。按 Ctrl+C 关闭并自动清除临时数据库、凭据和会话。执行 `.venv/bin/python scripts/verify_map_chat.py` 核对 OpenAPI 副本与接口覆盖情况。
+iPhone 18 Pro 模拟定位设为 27.450, 114.140。默认测试账号山行是云海小队的队员，小溪为队长，阿远为另一名队员。默认不公开，两个账号可直接在今天登记单人同行。添加 `--recruiting` 时队伍在武功山当天日历公开招募，此时请改用明天测试单人同行。两名模拟队友每 10 秒更新位置。在地图上点选林间可查看「金顶日出队」。林间的账号与队伍标识对应 `info.nearby_account` 和 `info.nearby_plan`，可用 `nearby-token` 审批。传入 `--leader` 则山行为队长，便于验收发线和审批。模拟地点武功山及环线坐标仅用于测试，不能用于实际导航。脚本强制使用全新临时 SQLite、内存缓存和测试数据，关闭发图、头像读取与真实网络外连。支持现场和队内文字、定位与跟线。按 Ctrl+C 关闭并自动清除临时数据库、凭据和会话。执行 `.venv/bin/python scripts/verify_map_chat.py` 核对 OpenAPI 副本与接口覆盖情况。

@@ -3979,24 +3979,6 @@
         }
       }
     },
-    "{1}暂无可加入的队伍": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1} · No teams to join"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1}暂无可加入的队伍"
-          }
-        }
-      }
-    },
     "{1}，{2}人预计前往": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -9537,24 +9519,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止现场位置共享，保留徒步记录和公开设置"
-          }
-        }
-      }
-    },
-    "停止现场和队内位置共享，隐藏附近队伍及弹幕。徒步记录和跟线继续。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop live and team location sharing and hide nearby teams and comments. Recording and guidance continue."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "停止现场和队内位置共享，隐藏附近队伍及弹幕。徒步记录和跟线继续。"
           }
         }
       }
@@ -16777,24 +16741,6 @@
         }
       }
     },
-    "只影响你的地图，不会公开本队": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only changes your map. Your team stays private"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只影响你的地图，不会公开本队"
-          }
-        }
-      }
-    },
     "只有确认在地点范围内才能共享位置。": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -18915,24 +18861,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在地图上查看"
-          }
-        }
-      }
-    },
-    "在地图上看附近队伍": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Nearby Teams"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在地图上看附近队伍"
           }
         }
       }
@@ -22353,24 +22281,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "将放弃未发送的图片。"
-          }
-        }
-      }
-    },
-    "将显示队长昵称和大致位置（约 278 米网格），允许附近的人申请入队。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nearby people see the leader’s nickname and approximate location on a roughly 278 m grid and can request to join. When offline, the last location remains for 30 minutes, then a sharing member’s location may be used."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将显示队长昵称和大致位置（约 278 米网格），允许附近的人申请入队。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。"
           }
         }
       }
@@ -35335,24 +35245,6 @@
         }
       }
     },
-    "显示现场头像": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Live Avatars"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示现场头像"
-          }
-        }
-      }
-    },
     "显示类型": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -35403,24 +35295,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示轨迹"
-          }
-        }
-      }
-    },
-    "显示队长昵称和大致位置，可申请入队": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show leader nickname and approximate location. Allow join requests"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示队长昵称和大致位置，可申请入队"
           }
         }
       }
@@ -44245,24 +44119,6 @@
         }
       }
     },
-    "正在查找附近队伍": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finding nearby teams"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在查找附近队伍"
-          }
-        }
-      }
-    },
     "正在校验本机线路": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -49429,24 +49285,6 @@
         }
       }
     },
-    "现场头像": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Avatars"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现场头像"
-          }
-        }
-      }
-    },
     "现场徒友 {1}": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -54105,24 +53943,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "系统与安全"
-          }
-        }
-      }
-    },
-    "系统允许时锁屏继续共享。对外展示仅显示队长昵称和大致位置（约 278 米网格），附近的人可申请加入。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。主动关闭共享会停止展示。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sharing continues when locked if permitted. Nearby people see the leader’s nickname and approximate location on a roughly 278 m grid and can request to join. When offline, the last location remains for 30 minutes, then a sharing member’s location may be used. Turning sharing off ends visibility."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "系统允许时锁屏继续共享。对外展示仅显示队长昵称和大致位置（约 278 米网格），附近的人可申请加入。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。主动关闭共享会停止展示。"
           }
         }
       }
@@ -59577,24 +59397,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "认路"
-          }
-        }
-      }
-    },
-    "让附近的人看到本队": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Team Nearby"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "让附近的人看到本队"
           }
         }
       }
@@ -68581,24 +68383,6 @@
         }
       }
     },
-    "队伍已移出附近地图": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team removed from nearby map"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队伍已移出附近地图"
-          }
-        }
-      }
-    },
     "队伍已结束 · 只读": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -68775,24 +68559,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "队伍或线路已更新，请重新确认。"
-          }
-        }
-      }
-    },
-    "队伍来源": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team Source"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队伍来源"
           }
         }
       }
@@ -69247,24 +69013,6 @@
         }
       }
     },
-    "队员大致位置": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approximate Member Location"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队员大致位置"
-          }
-        }
-      }
-    },
     "队长": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -69319,24 +69067,6 @@
         }
       }
     },
-    "队长大致位置": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approximate Leader Location"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队长大致位置"
-          }
-        }
-      }
-    },
     "队长已拒绝本次申请": {
       "generatesSymbol": false,
       "extractionState": "manual",
@@ -69369,24 +69099,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "队长推荐"
-          }
-        }
-      }
-    },
-    "队长断网超过 30 分钟后，正在共享的队员大致位置可能用于队伍标记。": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "If the leader is offline for over 30 minutes, a sharing member’s approximate location may mark the team."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "队长断网超过 30 分钟后，正在共享的队员大致位置可能用于队伍标记。"
           }
         }
       }
@@ -69765,42 +69477,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "附近起点"
-          }
-        }
-      }
-    },
-    "附近队伍": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nearby Teams"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "附近队伍"
-          }
-        }
-      }
-    },
-    "附近队伍加载失败，正在重试": {
-      "generatesSymbol": false,
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t load teams. Retrying"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "附近队伍加载失败，正在重试"
           }
         }
       }
@@ -71889,6 +71565,258 @@
           "stringUnit": {
             "state": "translated",
             "value": "两步路导入 · 开发样本。难度按里程粗分，未实地核验。"
+          }
+        }
+      }
+    },
+    "我的队友": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teammate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的队友"
+          }
+        }
+      }
+    },
+    "独自徒步": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiking solo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自徒步"
+          }
+        }
+      }
+    },
+    "打招呼": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Say hello"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打招呼"
+          }
+        }
+      }
+    },
+    "邀请组队": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite to hike"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀请组队"
+          }
+        }
+      }
+    },
+    "邀请{1}一起徒步？": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite {1} to hike together?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀请{1}一起徒步？"
+          }
+        }
+      }
+    },
+    "发送同行邀请": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send invitation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送同行邀请"
+          }
+        }
+      }
+    },
+    "申请入队": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request to join"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "申请入队"
+          }
+        }
+      }
+    },
+    "显示现场人员": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show people on site"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示现场人员"
+          }
+        }
+      }
+    },
+    "请先处理未发送的图片。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish or discard the unsent photo first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先处理未发送的图片。"
+          }
+        }
+      }
+    },
+    "停止现场和队内位置共享，隐藏附近人员及弹幕。徒步记录和跟线继续。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop sharing in this place and with your team. Hide nearby hikers and live comments. Recording and navigation will continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止现场和队内位置共享，隐藏附近人员及弹幕。徒步记录和跟线继续。"
+          }
+        }
+      }
+    },
+    "队内位置仅队友可见。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only teammates can see team locations. If enabled, people can see your team and ask to join from the cards of members who share their location publicly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队内位置仅队友可见。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。"
+          }
+        }
+      }
+    },
+    "已共享现场位置的成员卡片将显示队名、身份和人数。其他人可以申请入队。": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Members sharing their location publicly will show the team name, role and size on their cards. Others can request to join."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已共享现场位置的成员卡片将显示队名、身份和人数。其他人可以申请入队。"
+          }
+        }
+      }
+    },
+    "在现场成员卡片中显示队伍": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the team on public member cards"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在现场成员卡片中显示队伍"
+          }
+        }
+      }
+    },
+    "在成员卡片中显示队伍": {
+      "generatesSymbol": false,
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show team on member cards"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在成员卡片中显示队伍"
           }
         }
       }

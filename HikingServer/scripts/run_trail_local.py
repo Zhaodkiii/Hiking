@@ -205,8 +205,8 @@ def seed(directory, port, as_leader, recruiting=False):
     leases = {}
     for group in groups:
         update_positions(*group, leases)
-    items = post(a, "plan-live/nearby/", dict(lat=27.45, lon=114.14), "get")["items"]
-    if not any(item["plan_id"] == str(nearby.uuid) for item in items):
+    items = post(a, "avatar-shares/nearby/", dict(lat=27.45, lon=114.14), "get")["items"]
+    if not any(item["avatar"]["team"]["plan_id"] == str(nearby.uuid) for item in items):
         raise RuntimeError("Nearby discovery fixture is unavailable")
     info = dict(
         nearby_plan=str(nearby.uuid),
@@ -311,6 +311,16 @@ def update_positions(team, room, peers, visible, leases):
             if visible and not lease.get("visible"):
                 post(u, f"plan-live/{team.uuid}/", dict(action="map_visibility", map_visible=True))
                 lease["visible"] = True
+            if visible:
+                from map_chat.models import Room
+                url = f"rooms/{Room.objects.get(destination_id=team.destination_id).uuid}/avatar-shares/"
+                if "avatar" not in lease:
+                    lease["avatar"] = post(u, url, dict(takeover=True, policy_version=1,
+                        client_session_id=str(uuid4()), boundary_revision=1))
+                avatar = lease["avatar"]
+                post(u, url + avatar["session_id"] + "/", dict(generation=avatar["generation"],
+                     seq=str(int(time.time())), sampled_at=now().isoformat(), boundary_revision=1,
+                     point=dict(lon=x, lat=y), accuracy_band="good"), "put")
         except RuntimeError:
             leases.pop(u, None)
 

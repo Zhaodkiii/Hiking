@@ -4,19 +4,27 @@ import Observation
 /// Recording-scoped team membership is independent of the currently displayed chat room.
 @MainActor @Observable
 final class TrailTeamSession {
-    private(set) var team: PlanLiveSnapshot?
+    private(set) var team: PlanLiveSnapshot? { didSet { refreshMapPeople() } }
     private(set) var items: [PlanLiveSnapshot] = []
     private(set) var recording = true
+    private(set) var positions: [ChatTeamPoint] = [] { didSet { refreshMapPeople() } }
     private(set) var mapPeople: [LivePerson] = []
-    private(set) var positions: [ChatTeamPoint] = [] {
-        didSet {
-            mapPeople = positions.compactMap { point -> LivePerson? in
-                guard let date = ChatDate.parse(point.sampledAt), let expiry = ChatDate.parse(point.expiresAt) else { return nil }
-                return LivePerson(id: point.id, author: point.author, area: L10n.ui("队内 · 精度约 {1} 米", "\(Int(point.accuracyM))"),
-                                  coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
-                                  avatarRevision: point.author.avatarRevision ?? point.author.avatarUrl ?? "",
-                                  sampledAt: date, expiresAt: expiry, look: point.look)
-            }
+
+    // A GPS fix or camera update should not rebuild the roster and parse every timestamp.
+    private func refreshMapPeople() {
+        guard let team, !positions.isEmpty else { mapPeople = []; return }
+        let roles = Dictionary(team.members.map { ($0.id, $0.role) }, uniquingKeysWith: { first, _ in first })
+        let leader = team.members.first { $0.role == "leader" }?.name ?? ""
+        mapPeople = positions.compactMap { point in
+            guard let role = roles[point.author.id], let date = ChatDate.parse(point.sampledAt),
+                  let expiry = ChatDate.parse(point.expiresAt) else { return nil }
+            let membership = PersonTeam(planId: team.id, title: team.title, leaderName: leader,
+                role: role, count: team.members.count, maxPeople: team.maxPeople, status: "member",
+                memberId: point.author.id, roomId: team.roomId, routeTitle: team.routeTitle)
+            return LivePerson(id: point.id, author: point.author, area: L10n.ui("我的队友"),
+                              coordinate: .init(latitude: point.point.lat, longitude: point.point.lon),
+                              sampledAt: date, expiresAt: expiry, sourceRoomID: team.roomId,
+                              look: point.look, team: membership, teamOnly: true)
         }
     }
     private(set) var expiredMemberIDs = Set<String>()
@@ -200,7 +208,6 @@ final class TrailTeamSession {
             activities.removeAll()
         }
         stopSharing()
-        clearNearby()
         binding = UUID()
         revision = UUID()
         snapshotTask?.cancel()
@@ -213,67 +220,6 @@ final class TrailTeamSession {
         offset = 0
         locationService.observe(nil)
         notice = nil
-    }
-
-    private(set) var nearby: [NearbyTeam] = []
-    private var discoveryMessage: String? = L10n.ui("正在查找附近队伍")
-    private var searchScope = L10n.ui("附近")
-    var nearbyStatus: String {
-        if let discoveryMessage { return discoveryMessage }
-        return nearby.isEmpty ? L10n.ui("{1}暂无可加入的队伍", "\(searchScope)") : L10n.ui("{1} · {2} 支队伍", "\(searchScope)", "\(nearby.count)")
-    }
-    @ObservationIgnored private var lastSearch: CLLocation?
-    @ObservationIgnored private var nextNearby = Date.distantPast
-    @ObservationIgnored private var discoveryKey = UUID()
-
-    func clearNearby() {
-        discoveryKey = UUID()
-        nextNearby = .distantPast
-        lastSearch = nil
-        discoveryMessage = L10n.ui("正在查找附近队伍")
-        if !nearby.isEmpty { nearby = [] }
-    }
-
-    func updateNearby(_ location: CLLocation?, mapCenter: CLLocationCoordinate2D?) async {
-        let now = Date()
-        let point: CLLocationCoordinate2D
-        let source: String
-        if recording, let location, CLLocationCoordinate2DIsValid(location.coordinate),
-           (0...100).contains(location.horizontalAccuracy), (-2...30).contains(now.timeIntervalSince(location.timestamp)) {
-            point = location.coordinate
-            source = L10n.ui("附近")
-        } else if let mapCenter, CLLocationCoordinate2DIsValid(mapCenter) {
-            point = mapCenter
-            source = L10n.ui("地图中心附近")
-        } else {
-            clearNearby()
-            discoveryMessage = L10n.ui("等待定位或放大地图")
-            return
-        }
-        let center = CLLocation(latitude: point.latitude, longitude: point.longitude)
-        if let lastSearch, center.distance(from: lastSearch) > 1500 { nextNearby = .distantPast }
-        if nearby.contains(where: { !$0.valid(at: now) }) { nearby.removeAll { !$0.valid(at: now) } }
-        guard now >= nextNearby else { return }
-        nextNearby = now.addingTimeInterval(12)
-        let key = UUID()
-        discoveryKey = key
-        // Public discovery only needs a coarse search centre. Never put the raw fix in a URL.
-        func coarse(_ value: Double) -> String { String((value * 100).rounded() / 100) }
-        lastSearch = center
-        do {
-            let page: NearbyTeamPage = try await api.get("plan-live/nearby/",
-                query: ["lat": coarse(point.latitude), "lon": coarse(point.longitude)])
-            guard key == discoveryKey, !Task.isCancelled else { return }
-            let fresh = page.items.filter { (!recording || $0.id != team?.id) && $0.valid(at: Date()) }
-            searchScope = source
-            discoveryMessage = nil
-            if nearby != fresh { nearby = fresh }
-        } catch {
-            if key == discoveryKey && !Task.isCancelled {
-                discoveryMessage = L10n.ui("附近队伍加载失败，正在重试")
-                nearby = []
-            }
-        }
     }
 
     func setMapVisible(_ visible: Bool) async throws {
@@ -289,11 +235,6 @@ final class TrailTeamSession {
         let body = MapTeamJoinCommand(planId: planID, action: action)
         let result: TrailTeamJoin = try await request { try await api.post("plan-live/join/", body: body) }
         guard token == binding else { throw CancellationError() }
-        if let i = nearby.firstIndex(where: { $0.id == planID }) {
-            discoveryKey = UUID()
-            if result.status == "member" { nearby.remove(at: i) }
-            else { nearby[i].pending = result.status == "pending" }
-        }
         return result
     }
 

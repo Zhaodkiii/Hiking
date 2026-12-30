@@ -4,7 +4,7 @@ import re
 import time
 from collections import Counter
 from datetime import timedelta
-from math import ceil, floor
+from math import ceil, cos, floor, radians
 from uuid import uuid4
 
 from django.conf import settings
@@ -294,7 +294,7 @@ def _check(room, kind, user, body):
 
 
 def _visible_authors(room, user, kind, points):
-    if kind == "team":
+    if kind in ("team", "avatar"):
         from hiking_plans.outings import excluded
         hidden = excluded(user)
     else:
@@ -334,7 +334,10 @@ def live_avatar_owner(user, sid, *, publishing=False):
 
 
 def _snapshot(room, user, kind, ids=None):
-    points = list(_live(room, kind, ids))
+    return _project_snapshot(room, user, kind, list(_live(room, kind, ids)))
+
+
+def _project_snapshot(room, user, kind, points):
     version = (
         dict(member_revision=room.member_revision)
         if kind == "team"
@@ -355,17 +358,21 @@ def _snapshot(room, user, kind, ids=None):
             from hiking_routes.models import HikingProfile
             looks[user.pk] = HikingProfile.objects.filter(user=user).values_list("plaza_look", flat=True).first()
     invitations = {}
+    teams = {}
     if kind == "avatar" and room.destination_id and peers:
-        from hiking_plans.outings import Outing, excluded, solo_data, today
+        from .discovery import person_teams
+        teams = person_teams(user, room.destination_id, peers, hidden)
+        from hiking_plans.outings import Outing, solo_data, today
         # A position lease alone does not authorize a contact request.
         eligible = Outing.objects.filter(
-            destination_id=room.destination_id, day=today(), user_id__in=peers - excluded(user),
+            destination_id=room.destination_id, day=today(), user_id__in=peers - teams.keys(),
             visible=True, invites=True,
         ).select_related("destination", "user__hikingprofile", "route_version")
         from hiking_plans.direct_pairs import active
-        paired = {uid for pair in active().filter(destination_id=room.destination_id, day=today())
-                  .values_list("sender_id", "recipient_id") for uid in pair}
-        invitations = {row.user_id: solo_data(row, user, portraits) for row in eligible if row.user_id not in paired}
+        if eligible:
+            paired = {uid for pair in active().filter(destination_id=room.destination_id, day=today())
+                      .values_list("sender_id", "recipient_id") for uid in pair}
+            invitations = {row.user_id: solo_data(row, user, portraits) for row in eligible if row.user_id not in paired}
     items = []
     for row in points:
         uid = row["uid"]
@@ -374,10 +381,59 @@ def _snapshot(room, user, kind, ids=None):
         fields = {k: v for k, v in row.items() if k not in ("uid", "version", "room_rev")}
         if looks.get(uid):
             fields["look"] = looks[uid]
-        if uid in invitations:
+        if uid in teams:
+            fields["team"] = teams[uid]
+        elif uid in invitations:
             fields["outing"] = invitations[uid]
         items.append(dict(fields, author=public_author(authors[uid], portraits)))
     return dict(items=items, server_time=now(), **version)
+
+
+def search_radius(body):
+    # Rounding a fix to 0.01° displaces it by at most 787 m. The recording
+    # client checks the final 5 km locally without sending the original GPS fix.
+    return 5800 if body.get("rounded") else 5000
+
+
+def nearby_avatars(user, body):
+    """Only public destination shares. Team locations always require membership."""
+    if not settings.IM_AVATARS:
+        fail("SHARING_DISABLED", 403)
+    if Restriction.objects.filter(user=user, kind="avatar", revoked_at=None, ends_at__gt=now()).exists():
+        fail("RESTRICTED", 403)
+    lon, lat = body["lon"], body["lat"]
+    radius = search_radius(body)
+    dy = radius / 110_000
+    dx = dy / max(1e-9, cos(radians(min(90, abs(lat) + dy))))
+    rooms = Room.objects.filter(
+        type="destination", state="open", avatar_enabled=True, operator_disabled=False,
+        destination__status="published", destination__active_boundary__quality="verified",
+        destination__active_boundary__min_lat__lte=lat + dy,
+        destination__active_boundary__max_lat__gte=lat - dy,
+    ).select_related("destination__active_boundary").defer("destination__active_boundary__geometry")
+    if abs(lon) + dx < 180:
+        rooms = rooms.filter(destination__active_boundary__min_lon__lte=lon + dx,
+                             destination__active_boundary__max_lon__gte=lon - dx)
+    candidates = list(rooms)
+    indexes = CACHE.get_many([_index(room, "avatar") for room in candidates])
+    results = []
+    for room in candidates:
+        ids = indexes.get(_index(room, "avatar"))
+        if not ids:
+            continue
+        # Filter before loading profiles, then apply the same per-viewer
+        # permissions as GET rooms/{id}/avatar-shares/.
+        points, distances = [], {}
+        for point in _live(room, "avatar", ids):
+            center = point["center"]
+            meters = distance((center["lon"], center["lat"]), (lon, lat))
+            if meters <= radius:
+                points.append(point)
+                distances[point["session_id"]] = meters
+        for avatar in _project_snapshot(room, user, "avatar", points)["items"]:
+            results.append((distances[avatar["session_id"]], dict(room_id=str(room.uuid), avatar=avatar)))
+    results.sort(key=lambda pair: (pair[0], pair[1]["avatar"]["session_id"]))
+    return dict(items=[item for _, item in results[:100]], server_time=now())
 
 
 def _dirty(room, kind, *, count):
@@ -423,6 +479,8 @@ def ensure_map_nonce(lease):
 @transaction.atomic
 def handle(op, request, body, **kwargs):
     user = request.user
+    if op == "avatarNearby":
+        return nearby_avatars(user, body)
     if op in ("presence", "previewLocation"):
         room = get_room(user, kwargs["room_id"])
         return _distribution(room) if op == "presence" else _preview(user, room, body)
@@ -613,8 +671,8 @@ def handle(op, request, body, **kwargs):
     CACHE.set("im:point:" + sid, point, max(1, ceil((expires - now()).total_seconds())))
     count = _update_index(room, kind, sid, stamp + timedelta(seconds=TTL[kind]))
     if trail and trail.map_consent:
-        from .discovery import remember
-        remember(trail, point)
+        from .discovery import renew
+        renew(trail, point)
     _dirty(room, kind, count=count)
     result = dict(accepted=True, expires_at=expires, lease_until=end)
     if kind == "avatar":

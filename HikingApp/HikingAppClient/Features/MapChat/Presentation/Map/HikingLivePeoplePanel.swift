@@ -1,16 +1,16 @@
+import MapKit
 import SwiftUI
 
 /// Only the card participates in hit testing. The map and its navigation stack stay in place.
 struct HikingLivePeoplePanel: View {
     @ObservedObject var layer: LiveAvatarLayer
+    let live: RecordingLiveSession
     let profile: (LivePerson) -> Void
-    let onDirect: (ChatRoom, OutingPerson) -> Void
+    let onDirect: (ChatRoom, OutingPerson?) -> Void
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var personID: String?
-    @State private var busy = false
-    @State private var error: String?
     @GestureState private var drag: CGFloat = 0
 
     private var selected: LivePerson? {
@@ -38,7 +38,6 @@ struct HikingLivePeoplePanel: View {
             }
         }
         .onChange(of: selected?.id, initial: true) { _, id in
-            error = nil
             layer.hike.selectAvatar(id)
         }
         .onChange(of: scene) { _, phase in
@@ -103,7 +102,17 @@ struct HikingLivePeoplePanel: View {
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         ForEach(layer.selection) { person in
-                            Button { personID = person.id } label: {
+                            Button {
+                                if let map = layer.hike.map, let pin = map.annotations.compactMap({ $0 as? LivePersonPin })
+                                    .first(where: { $0.id == person.id }) {
+                                    let meters = min(500, map.visibleMapRect.width * MKMetersPerMapPointAtLatitude(pin.coordinate.latitude))
+                                    if meters > 0 {
+                                        map.setRegion(.init(center: pin.coordinate, latitudinalMeters: meters,
+                                                            longitudinalMeters: meters), animated: !reduceMotion)
+                                    }
+                                }
+                                personID = person.id
+                            } label: {
                                 identity(person)
                             }.buttonStyle(.plain)
                         }
@@ -125,13 +134,22 @@ struct HikingLivePeoplePanel: View {
 
     private func identity(_ person: LivePerson) -> some View {
         HStack(spacing: 11) {
-            ChatPortrait(name: person.name, url: person.author.avatarUrl, size: 46, live: true, look: person.author.avatarLook)
+            if let image = person.hiker {
+                Image(uiImage: image).resizable().scaledToFit().frame(width: 52, height: 56)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Text(person.name).font(.headline)
                     Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
                 }
-                Text(person.area).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    if person.team?.isMember == true { Text(L10n.ui("我的队友")) }
+                    else if person.outing != nil && person.team == nil { Text(L10n.ui("独自徒步")) }
+                    else { Text(person.area) }
+                    Text("·")
+                    Text(person.sampledAt, style: .relative)
+                }.font(.caption).foregroundStyle(.secondary)
             }.lineLimit(1)
             Spacer(minLength: 0)
         }.contentShape(Rectangle())
@@ -158,38 +176,15 @@ struct HikingLivePeoplePanel: View {
                 }
             } else if let stats = layer.hike.result?.summary {
                 LiveHikeSummary(hike: layer.hike, stats: stats)
-            } else {
-                HStack {
-                    Label(layer.hike.failed ? L10n.ui("暂时无法获取徒步信息") : L10n.ui("仅共享位置"), systemImage: "location.circle")
-                    Spacer()
-                    Text(person.sampledAt, style: .relative)
-                }.font(.footnote).foregroundStyle(.secondary)
+            } else if layer.hike.failed {
+                Label(L10n.ui("暂时无法获取徒步信息"), systemImage: "location.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            if let outing = person.outing, !person.isMine, layer.hike.selected == nil {
-                HStack {
-                    if !outing.note.isEmpty { Text(outing.note).lineLimit(2) }
-                    if outing.invites && !outing.mine && outing.visible {
-                        Spacer()
-                        Button(L10n.ui("聊一聊")) { Task { await prepare(outing) } }.disabled(busy)
-                    }
-                }.font(.subheadline)
-                if let error { Text(error).foregroundStyle(.red).font(.footnote) }
+            if !person.isMine, layer.hike.selected == nil {
+                PersonActions(person: person, live: live, layer: layer, onDirect: onDirect)
+                    .id([person.id, person.team?.id ?? "", person.outing?.id ?? ""])
             }
         }
-    }
-
-    private func prepare(_ outing: OutingPerson) async {
-        busy = true
-        error = nil
-        defer { busy = false }
-        do {
-            let response = try await runtime.destinationAPI.outing("contact", .init(id: outing.id))
-            guard let token = response.token, selected?.outing?.id == outing.id else { return }
-            let direct: ChatRoom = try await runtime.api.post("direct/", body: ChatDirectInput(contactToken: token))
-            guard selected?.outing?.id == outing.id else { return }
-            onDirect(direct, outing)
-            layer.dismiss()
-        } catch { self.error = outingError(error) }
     }
 }
 

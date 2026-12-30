@@ -24,8 +24,6 @@ struct TeamEntranceView: View {
     @State private var pendingAction: (() -> Void)?
 
     var live: RecordingLiveSession? = nil
-    @State private var nearby = false
-    @State private var inspecting: NearbyTeam?
     @Environment(\.dismiss) private var dismiss
     @State private var closing = false
 
@@ -50,42 +48,23 @@ struct TeamEntranceView: View {
                     Button { dismiss() } label: { TeamPanelIcon(symbol: "xmark") }
                         .accessibilityLabel(live.teamOnMap ? L10n.ui("返回队伍") : L10n.ui("关闭")).accessibilityIdentifier("team.panel.close")
                 }.padding(.top, 22).confirmInteractionOff(live, isPresented: $closing)
-                Picker(L10n.ui("队伍来源"), selection: $nearby) {
-                    Text(L10n.ui("我的计划")).tag(false)
-                    Text(L10n.ui("附近队伍")).tag(true)
-                }.pickerStyle(.segmented)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if nearby, let live {
-                        TeamDiscoveryToggle(live: live).padding(.vertical, 10)
-                        if live.discoverTeams {
-                            if session.nearby.isEmpty {
-                                Text(session.nearbyStatus).foregroundStyle(.secondary).padding(.vertical, 24)
-                            }
-                            ForEach(session.nearby) { item in
-                                Divider()
-                                Button { inspecting = item } label: {
-                                    entry(item.title, L10n.ui("{1} · {2}/{3} 人", "\(item.leaderName)", "\(item.count)", "\(item.maxPeople)"), item.pending ? L10n.ui("已申请") : L10n.ui("查看"))
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    } else {
-                        ForEach(plans) { item in
-                            Button { open(item.id) } label: {
-                                entry(item.title, [item.departureLabel, L10n.ui("{1}/{2} 人", String(item.members.count), String(item.maxPeople)),
-                                    item.requests.isEmpty ? "" : L10n.ui("{1} 条申请", String(item.requests.count))]
-                                    .filter { !$0.isEmpty }.joined(separator: "　·　"),
-                                      live?.teamOnMap == true && session.team?.id == item.id ? L10n.ui("当前") : L10n.ui("进入"))
-                            }.buttonStyle(.plain).accessibilityIdentifier("team.enter.\(item.id)")
-                            if item.id != plans.last?.id { Divider().padding(.leading, 58) }
-                        }
-                        if let directoryError {
-                            Text(directoryError).font(.footnote).foregroundStyle(.secondary)
-                            Button(L10n.ui("重新加载")) { Task { await load() } }.frame(minHeight: 44)
-                        } else if plans.isEmpty {
-                            ContentUnavailableView(L10n.ui("暂无进行中的计划"), systemImage: "person.2", description: Text(L10n.ui("扫码加入，或发起自己的队伍。")))
-                        }
+                    ForEach(plans) { item in
+                        Button { open(item.id) } label: {
+                            entry(item.title, [item.departureLabel, L10n.ui("{1}/{2} 人", String(item.members.count), String(item.maxPeople)),
+                                item.requests.isEmpty ? "" : L10n.ui("{1} 条申请", String(item.requests.count))]
+                                .filter { !$0.isEmpty }.joined(separator: "　·　"),
+                                  live?.teamOnMap == true && session.team?.id == item.id ? L10n.ui("当前") : L10n.ui("进入"))
+                        }.buttonStyle(.plain).accessibilityIdentifier("team.enter.\(item.id)")
+                        if item.id != plans.last?.id { Divider().padding(.leading, 58) }
+                    }
+                    if let directoryError {
+                        Text(directoryError).font(.footnote).foregroundStyle(.secondary)
+                        Button(L10n.ui("重新加载")) { Task { await load() } }.frame(minHeight: 44)
+                    } else if plans.isEmpty {
+                        ContentUnavailableView(L10n.ui("暂无进行中的计划"), systemImage: "person.2", description: Text(L10n.ui("扫码加入，或发起自己的队伍。")))
                     }
                 }
             }.scrollBounceBehavior(.basedOnSize)
@@ -106,13 +85,6 @@ struct TeamEntranceView: View {
         .interactiveDismissDisabled(busy)
         .navigationTitle(L10n.ui("加入队伍"))
         .toolbar(live == nil ? .visible : .hidden, for: .navigationBar)
-        .navigationDestination(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
-            if let inspecting, let live {
-                ScrollView {
-                    NearbyTeamCard(enterTeam: enter, completed: { self.inspecting = nil; completed() }, team: inspecting, live: live).padding()
-                }.navigationTitle(L10n.ui("附近队伍")).toolbar(.visible, for: .navigationBar)
-            }
-        }
         .navigationDestination(isPresented: $codeInput) {
             TeamCodeEntry(session: session, initial: code, busy: busy) { open($0) }
                 .id(code)

@@ -16,11 +16,8 @@ struct TeamMapChannel: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.recordingMapPresented) private var covered
     private var suspended: Bool { covered || phase == .background }
-    @StateObject private var layer = LiveAvatarLayer(load: TeamMapChannel.avatar)
+    @StateObject private var layer = LiveAvatarLayer()
 
-    @MainActor private static func avatar(_ person: LivePerson) async -> UIImage? {
-        await AvatarImages.load(person.author.avatarUrl)
-    }
     @EnvironmentObject private var recording: HikingRecordingSession
     @State private var teamList = false
     @State private var focus: HikingMapSearchTarget?
@@ -278,7 +275,7 @@ struct TeamMapChannel: View {
                     }
                     return LivePerson(id: row.id, author: row.author, area: parts.joined(separator: " · "),
                         coordinate: .init(latitude: row.point.lat, longitude: row.point.lon),
-                        avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
+
                         sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt), look: row.look)
                 }
                 refreshFailed = false

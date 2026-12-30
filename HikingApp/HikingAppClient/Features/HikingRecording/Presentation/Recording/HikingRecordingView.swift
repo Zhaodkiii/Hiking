@@ -321,10 +321,7 @@ struct HikingRecordingView: View {
                                  else { live.present(.routes) }
                              }) : nil,
                              focusTarget: live.focusedMember,
-                             onDiscoveryCenter: { [weak live] in live?.discoveryCenter = $0 },
-                             nearbyTeams: recordingOnMap && live.discoverTeams && !live.inputOpen && previewID == nil ? live.team.nearby : [],
-                             onNearby: { if !live.presenting { live.openNearbyTeams($0) } },
-                             livePeople: live.people, inspector: live.selection.hike, onLive: live.showPeople, overviewID: overviewID,
+                             livePeople: recordingOnMap && previewID == nil ? live.people : [], peopleLayer: live.selection, overviewID: overviewID,
                              nextMarker: previewID == nil ? session.recordingRouteMarker(at: .now) : nil,
                              previewID: previewID,
                              authorization: session.mapAuthorization, heading: session.heading,

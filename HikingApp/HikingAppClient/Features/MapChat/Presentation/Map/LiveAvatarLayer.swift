@@ -8,13 +8,24 @@ struct LivePerson: Identifiable {
     let author: ChatAuthor
     var name: String { isMine ? L10n.ui("我") : author.name }
     let area: String
-    let coordinate: CLLocationCoordinate2D
-    let avatarRevision: String
+    var coordinate: CLLocationCoordinate2D
     let sampledAt: Date
     let expiresAt: Date
+    var sourceRoomID: String? = nil
     var isMine = false
     var outing: OutingPerson? = nil
     var look: TrailLook? = nil
+    var team: PersonTeam? = nil
+    var teamOnly = false
+
+    var outfit: TrailLook {
+        if let look = look ?? author.avatarLook { return look }
+        // Stable across reuse, independent of whether a photo is configured.
+        let index = author.id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % TrailLook.presets.count }
+        return TrailLook.presets[index]
+    }
+
+    @MainActor var hiker: UIImage? { PlazaScene.mapMarker(for: outfit) ?? UIImage(named: "LiveHiker") }
 }
 
 final class LivePersonPin: NSObject, MKAnnotation {
@@ -29,24 +40,21 @@ final class LivePersonPin: NSObject, MKAnnotation {
 
 @MainActor
 final class LiveAvatarView: MKAnnotationView {
-    typealias Loader = @MainActor (LivePerson) async -> UIImage?
-    private var request: Task<Void, Never>?
-    private var boundID: String?
-    private var revision: String?
-    private var portrait: UIImage?
     private var look: TrailLook?
-    // KayKit Adventurers, Rogue by Kay Lousberg (CC0), adapted and rendered in Blender.
-    private static let hiker = UIImage(named: "LiveHiker")
-
+    private let ring = CAShapeLayer()
     private var animatedLook: TrailLook?
     private(set) var characterView: SCNView?
-    private static let pinSize = CGSize(width: 74, height: 74)
-    private static let footprint = UIGraphicsImageRenderer(size: pinSize).image { context in
-        let cg = context.cgContext
-        cg.setShadow(offset: .zero, blur: 4, color: UIColor.black.withAlphaComponent(0.28).cgColor)
-        cg.setFillColor(UIColor.black.withAlphaComponent(0.17).cgColor)
-        cg.fillEllipse(in: CGRect(x: 18, y: 64, width: 38, height: 5))
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        displayPriority = .required
+        collisionMode = .rectangle
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        isOpaque = false
+        layer.insertSublayer(ring, at: 0)
     }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic marker") }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -70,100 +78,90 @@ final class LiveAvatarView: MKAnnotationView {
         let selected = (annotation as? LivePersonPin)?.showsHiker == true
         clusteringIdentifier = selected ? nil : "im.live.people"
         zPriority = selected ? .max : .defaultUnselected
-        // Only the selected, visible annotation owns a running SceneKit surface.
-        if selected, window != nil, !UIAccessibility.isReduceMotionEnabled {
-            let model = look ?? TrailLook(hair: 2, hat: 1, coat: 3, gear: 2)
-            if model != animatedLook {
+        guard let look else { return }
+        // Reserve a fixed hit area, using a cached still except for the selection.
+        let animated = selected && window != nil && !UIAccessibility.isReduceMotionEnabled
+        let side: CGFloat = selected ? 74 : 52
+        image = animated ? nil : (PlazaScene.mapMarker(for: look) ?? UIImage(named: "LiveHiker"))
+        bounds.size = CGSize(width: side, height: side)
+        centerOffset = CGPoint(x: 0, y: -side * 0.415)
+        let width: CGFloat = selected ? 54 : 26
+        let height: CGFloat = selected ? 13 : 5
+        let ground = CGRect(x: (side - width) / 2, y: side * 0.915 - height / 2, width: width, height: height)
+        ring.path = UIBezierPath(ovalIn: ground).cgPath
+        ring.fillColor = UIColor.black.withAlphaComponent(0.12).cgColor
+        ring.strokeColor = selected ? UIColor(Color.outingGreen).cgColor : nil
+        ring.lineWidth = 2
+        if animated {
+            if animatedLook != look {
                 retireCharacter()
-                image = Self.footprint
-                let canvas = TrailCastStage.mapCanvas(for: model)
+                let canvas = TrailCastStage.mapCanvas(for: look)
                 canvas.frame = bounds
                 canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 addSubview(canvas)
                 characterView = canvas
-                animatedLook = model
+                animatedLook = look
             }
-            centerOffset = CGPoint(x: 0, y: -30)
         } else {
             retireCharacter()
-            image = selected ? (look.flatMap { PlazaScene.mapMarker(for: $0) } ?? Self.hiker) : portrait
-            centerOffset = CGPoint(x: 0, y: selected ? -30 : -26)
         }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         retireCharacter()
-        request?.cancel()
-        request = nil
-        portrait = nil
         look = nil
         image = nil
-        boundID = nil
-        revision = nil
+        ring.path = nil
         accessibilityLabel = nil
         alpha = 1
     }
 
-    func bind(_ person: LivePerson, now: Date, load: @escaping Loader) {
-        displayPriority = .required
-        collisionMode = .rectangle
-        canShowCallout = false
-        isAccessibilityElement = true
+    func bind(_ person: LivePerson, now: Date) {
         let delayed = now.timeIntervalSince(person.sampledAt) > 75
         alpha = delayed ? 0.62 : 1
         accessibilityLabel = person.name + "，" + person.area + (delayed ? L10n.ui("，更新延迟") : "")
-        let resolved = person.look ?? person.author.avatarLook
-        let changed = look != resolved
-        look = resolved
-        guard changed || boundID != person.id || revision != person.avatarRevision else {
-            return
-        }
-        request?.cancel()
-        boundID = person.id
-        revision = person.avatarRevision
-        let automatic = person.author.avatarUrl == nil ? person.author.avatarLook.flatMap(TrailCastStage.portraitImage) : nil
-        portrait = Self.frameImage(automatic, person: person)
+        guard look != person.outfit else { return }
+        look = person.outfit
         refreshAppearance()
-        request = Task { [weak self] in
-            let avatar = await load(person)
-            guard !Task.isCancelled, let self,
-                  self.boundID == person.id, self.revision == person.avatarRevision,
-                  (self.annotation as? LivePersonPin)?.id == person.id else { return }
-            if avatar == nil && person.author.avatarUrl != nil { self.revision = nil }
-            self.portrait = Self.frameImage(avatar ?? automatic, person: person)
-            self.refreshAppearance()
-        }
     }
+}
 
-    private static func frameImage(_ photo: UIImage?, person: LivePerson) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 46, height: 52)).image { _ in
-            (person.isMine ? UIColor.systemGreen : UIColor.systemBackground).setFill()
-            let body = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 46, height: 46), cornerRadius: 23)
-            body.fill()
-            let tip = UIBezierPath()
-            tip.move(to: CGPoint(x: 16, y: 45))
-            tip.addLine(to: CGPoint(x: 23, y: 52))
-            tip.addLine(to: CGPoint(x: 30, y: 45))
-            tip.fill()
-            let rect = CGRect(x: 3, y: 3, width: 40, height: 40)
-            UIBezierPath(roundedRect: rect, cornerRadius: 20).addClip()
-            UIColor(red: 0.82, green: 0.95, blue: 0.88, alpha: 1).setFill()
-            UIRectFill(rect)
-            guard let photo, min(photo.size.width, photo.size.height) > 0 else {
-                let text = String(person.name.prefix(2)) as NSString
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: UIColor(red: 0.01, green: 0.31, blue: 0.21, alpha: 1)
-                ]
-                let size = text.size(withAttributes: attributes)
-                text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
-                          withAttributes: attributes)
-                return
-            }
-            let scale = 40 / min(photo.size.width, photo.size.height)
-            let w = photo.size.width * scale, h = photo.size.height * scale
-            photo.draw(in: CGRect(x: 23 - w / 2, y: 23 - h / 2, width: w, height: h))
+/// A count always denotes people. No team affiliation is encoded on the map.
+final class PeopleClusterView: MKAnnotationView {
+    private var count = 0
+
+    func configure(count: Int) {
+        guard count != self.count else { return }
+        self.count = count
+        let label = L10n.ui("{1}人", "\(count)") as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 12),
+            .foregroundColor: UIColor(Color.outingGreen)
+        ]
+        let text = label.size(withAttributes: attributes)
+        let width = max(65, ceil(text.width) + 18)
+        let size = CGSize(width: width, height: 68)
+        let left = PlazaScene.mapMarker(for: TrailLook.presets[0]) ?? UIImage(named: "LiveHiker")
+        let right = PlazaScene.mapMarker(for: TrailLook.presets[1]) ?? UIImage(named: "LiveHiker")
+        image = UIGraphicsImageRenderer(size: size).image { context in
+            let mid = width / 2
+            left?.draw(in: CGRect(x: mid - 34, y: 23, width: 44, height: 44))
+            right?.draw(in: CGRect(x: mid - 10, y: 23, width: 44, height: 44))
+            let rect = CGRect(x: mid - text.width / 2 - 6, y: 2, width: text.width + 12, height: 20)
+            context.cgContext.setShadow(offset: CGSize(width: 0, height: 1), blur: 3,
+                                        color: UIColor.black.withAlphaComponent(0.19).cgColor)
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: 10).fill()
+            context.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
+            label.draw(at: CGPoint(x: mid - text.width / 2, y: rect.midY - text.height / 2),
+                       withAttributes: attributes)
         }
+        centerOffset = CGPoint(x: 0, y: -30)
+        displayPriority = .required
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = L10n.ui("附近共 {1} 人，查看名单", "\(count)")
     }
 }
 
@@ -172,24 +170,22 @@ final class LiveAvatarLayer: ObservableObject {
     let hike = LiveHikeInspector()
     private var pins: [String: LivePersonPin] = [:]
     private var people: [String: LivePerson] = [:]
-    private let load: LiveAvatarView.Loader
     @Published private(set) var selection: [LivePerson] = [] {
         didSet {
             if selection.isEmpty && !oldValue.isEmpty { hike.selectAvatar(nil); hike.clear() }
         }
     }
-    init(load: @escaping LiveAvatarView.Loader) { self.load = load }
 
     // 传完整可见快照，不能把单个增量事件当全量。倒序事件由上游先排除。
-    func apply(_ snapshot: [LivePerson], on map: MKMapView, now: Date, inspector: LiveHikeInspector? = nil) {
-        let detail = inspector ?? hike
+    func apply(_ snapshot: [LivePerson], on map: MKMapView, now: Date) {
+        guard !snapshot.isEmpty || !pins.isEmpty || !selection.isEmpty else { return }
         people = Dictionary(snapshot.filter {
             $0.expiresAt > now
         }.map { ($0.id, $0) }, uniquingKeysWith: { $0.sampledAt >= $1.sampledAt ? $0 : $1 })
         if !selection.isEmpty {
             let refreshed = selection.compactMap { people[$0.id] }
             if refreshed.count != selection.count ||
-                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.look != $0.1.look || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
+                zip(refreshed, selection).contains(where: { $0.0.sampledAt != $0.1.sampledAt || $0.0.author != $0.1.author || $0.0.look != $0.1.look || $0.0.team != $0.1.team || $0.0.outing?.revision != $0.1.outing?.revision || $0.0.outing?.id != $0.1.outing?.id }) {
                 let selected = selection.map(\.id)
                 Task { @MainActor [weak self] in
                     guard let self, self.selection.map(\.id) == selected else { return }
@@ -206,16 +202,16 @@ final class LiveAvatarLayer: ObservableObject {
                 if pin.coordinate.latitude != point.latitude || pin.coordinate.longitude != point.longitude {
                     pin.coordinate = point
                 }
-                (map.view(for: pin) as? LiveAvatarView)?.bind(person, now: now, load: load)
+                (map.view(for: pin) as? LiveAvatarView)?.bind(person, now: now)
             } else {
                 let pin = LivePersonPin(person)
-                pin.showsHiker = detail.avatarID == person.id
+                pin.showsHiker = hike.avatarID == person.id
                 pins[person.id] = pin
                 added.append(pin)
             }
         }
         if !added.isEmpty { map.addAnnotations(added) }
-        if let id = detail.avatarID { detail.updateLocation(pins[id]?.coordinate) }
+        if let id = hike.avatarID { hike.updateLocation(pins[id]?.coordinate) }
     }
 
     func detach(from map: MKMapView) {
@@ -236,21 +232,15 @@ final class LiveAvatarLayer: ObservableObject {
             let view = (map.dequeueReusableAnnotationView(withIdentifier: key) as? LiveAvatarView)
                 ?? LiveAvatarView(annotation: pin, reuseIdentifier: key)
             view.annotation = pin
-            view.bind(person, now: Date(), load: load)
+            view.bind(person, now: Date())
             return view
         }
         guard let cluster = annotation as? MKClusterAnnotation, let group = members(cluster) else { return nil }
         let key = "im.live.cluster"
-        let marker = (map.dequeueReusableAnnotationView(withIdentifier: key) as? MKMarkerAnnotationView)
-            ?? MKMarkerAnnotationView(annotation: cluster, reuseIdentifier: key)
+        let marker = (map.dequeueReusableAnnotationView(withIdentifier: key) as? PeopleClusterView)
+            ?? PeopleClusterView(annotation: cluster, reuseIdentifier: key)
         marker.annotation = cluster
-        marker.clusteringIdentifier = nil
-        marker.canShowCallout = false
-        marker.markerTintColor = .systemGreen
-        marker.glyphText = String(group.count)
-        marker.titleVisibility = .hidden
-        marker.subtitleVisibility = .hidden
-        marker.accessibilityLabel = L10n.ui("附近共 {1} 人，查看名单", "\(group.count)")
+        marker.configure(count: group.count)
         return marker
     }
 
@@ -280,7 +270,7 @@ struct LivePeopleSheet: View {
         NavigationStack {
             List(layer.selection) { person in
                 HStack {
-                    ChatPortrait(name: person.name, url: person.author.avatarUrl, look: person.author.avatarLook)
+                    if let image = person.hiker { Image(uiImage: image).resizable().frame(width: 48, height: 48) }
                     if person.isMine {
                         Label(L10n.ui("我 · 正在共享精确位置"), systemImage: "location.fill").foregroundStyle(.green)
                     } else {
@@ -316,8 +306,7 @@ extension LivePerson {
     init(avatar row: ChatAvatar) throws {
         self.init(id: row.id, author: row.author, area: row.label,
                   coordinate: .init(latitude: row.center.lat, longitude: row.center.lon),
-                  avatarRevision: row.author.avatarRevision ?? row.author.avatarUrl ?? "",
                   sampledAt: try ChatWire.date(row.sampledAt), expiresAt: try ChatWire.date(row.expiresAt),
-                  outing: row.outing, look: row.look)
+                  outing: row.outing, look: row.look, team: row.team)
     }
 }

@@ -96,7 +96,7 @@ final class LiveHikeInspector {
 
     func watch(_ person: LivePerson?, api: DestinationAPI) async {
         guard !Task.isCancelled else { return }
-        guard let person, !person.isMine, let sid = UUID(uuidString: person.id),
+        guard let person, !person.isMine, !person.teamOnly, let sid = UUID(uuidString: person.id),
               let owner = api.accountID, api.cloudAllowed() else { clear(); return }
         if sessionID != sid || viewerID != owner { clear() }
         let client = HikingOSSBackend(baseURL: api.baseURL, accountID: owner, tokens: api.tokens)

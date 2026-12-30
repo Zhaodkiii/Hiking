@@ -1,22 +1,19 @@
-"""Publish coarse team markers while map consent and a recent position exist."""
+"""Viewer-specific team membership on live people. No team coordinates are published."""
 
 from datetime import timedelta
-from math import cos, floor, radians
 from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, F, Q
 from django.utils.timezone import now
 
 from hiking_plans.models import Participant, Plan
-from hiking_plans.outings import excluded
 from hiking_plans.presentation import effective_lifecycle
-from hiking_routes.geometry import distance
 
 from .core import fail, name
-from .models import Room, TeamMember
-from .sharing import CACHE, _live, _owner
+from .models import Author, Room, TeamMember
+from .sharing import CACHE, _owner
 
 
 def clear(team):
@@ -24,212 +21,143 @@ def clear(team):
     team.participants.filter(application_source="map", status="pending").update(status="expired")
 
 
-RETENTION = timedelta(minutes=30)
-LIVE = timedelta(minutes=2)
+def _key(plan):
+    return f"im:published-team:{plan.map_consent}"
 
 
-def marker_key(consent, user_id):
-    return f"im:team-map:{consent}:{user_id}"
-
-
-def remember(team, point):
-    if not team.map_consent:
-        return
-    lon, lat = cell(point["point"])
-    if point["uid"] == team.organizer_id:
-        CACHE.set(f"im:team-map-leader:{team.map_consent}", point["session_id"],
-                  max(1, int((team.ends_eta - now()).total_seconds())))
-    CACHE.set(
-        marker_key(team.map_consent, point["uid"]),
-        dict(lon=lon, lat=lat, sampled_at=point["sampled_at"], session_id=point["session_id"]),
-        int(RETENTION.total_seconds()),
-    )
+def renew(plan, point):
+    # Keep only consent liveness and the leader lease that may revoke it.
+    if plan.map_consent and point["uid"] == plan.organizer_id:
+        ttl = (point["sampled_at"] + timedelta(minutes=30) - now()).total_seconds()
+        CACHE.set(_key(plan), point["session_id"], max(1, int(ttl)))
 
 
 @transaction.atomic
 def stop_sharing(plan_id, user_id, session_id):
-    team = Plan.objects.select_for_update().filter(uuid=plan_id).first()
+    team = Plan.objects.select_for_update().filter(uuid=plan_id, organizer_id=user_id).first()
     if not team or not team.map_consent:
         return
-    key = marker_key(team.map_consent, user_id)
-    marker = CACHE.get(key)
     owner = CACHE.get(_owner("team", user_id))
     if owner and owner != session_id:
-        active = CACHE.get(f"im:lease:{owner}")
-        if active and active["room"] == str(Room.objects.only("uuid").get(plan=team).uuid):
+        lease = CACHE.get(f"im:lease:{owner}")
+        if lease and lease["room"] == str(Room.objects.only("uuid").get(plan=team).uuid):
             return
-        owner = None
-    last_session = marker["session_id"] if marker else None
-    if user_id == team.organizer_id:
-        last_session = CACHE.get(f"im:team-map-leader:{team.map_consent}", last_session)
-    if not owner and last_session != session_id:
-        return
-    CACHE.delete(key)
-    if team.organizer_id == user_id:
+    if owner == session_id or CACHE.get(_key(team)) == session_id:
         clear(team)
         team.save(update_fields=["map_consent"])
 
 
-def marker_for(team, room, blocked=()):
-    if not (team.map_consent and settings.IM_TEAM_LIVE and room.state == "open"
-            and not room.operator_disabled and effective_lifecycle(team, now()) in ("scheduled", "confirmed")
-            and not team.hidden_at and team.ends_eta > now()):
+def _leader_sample(team, room):
+    if not settings.IM_TEAM_LIVE or room.state != "open" or room.operator_disabled:
         return None
-
-    leader = team.organizer_id
-    leader_live = next(samples([room]), None)
-    if leader_live:
-        point = leader_live[2]
-        lon, lat = cell(point["point"])
-        return dict(lon=lon, lat=lat, sampled_at=point["sampled_at"], location_source="leader")
-
+    uid = team.organizer_id
+    sid = CACHE.get(_owner("team", uid))
+    if not sid:
+        return None
+    values = CACHE.get_many([f"im:lease:{sid}", f"im:point:{sid}"])
+    lease = values.get(f"im:lease:{sid}")
+    point = values.get(f"im:point:{sid}")
     stamp = now()
-    last = CACHE.get(marker_key(team.map_consent, leader))
-    if last and stamp - last["sampled_at"] < RETENTION:
-        return dict(lon=last["lon"], lat=last["lat"], sampled_at=last["sampled_at"], location_source="leader")
-
-    members = set(TeamMember.objects.filter(room=room, revoked_at=None, user__is_active=True)
-                  .exclude(user_id__in=blocked).values_list("user_id", flat=True))
-    members.discard(leader)
-    live = max((p for p in _live(room, "team")
-                if p["uid"] in members and stamp - p["sampled_at"] < LIVE),
-               key=lambda p: (p["sampled_at"], p["uid"]), default=None)
-    if live:
-        lon, lat = cell(live["point"])
-        return dict(lon=lon, lat=lat, sampled_at=live["sampled_at"], location_source="member")
-
-    recent = max((p for p in CACHE.get_many([marker_key(team.map_consent, uid) for uid in members]).values()
-                  if stamp - p["sampled_at"] < RETENTION),
-                 key=lambda p: (p["sampled_at"], p["session_id"]), default=None)
-    if recent:
-        return dict(lon=recent["lon"], lat=recent["lat"], sampled_at=recent["sampled_at"], location_source="member")
+    if (lease and point and lease.get("map_nonce") and lease["kind"] == "team"
+            and lease["uid"] == point["uid"] == uid and lease["room"] == str(room.uuid)
+            and point["session_id"] == sid and lease["reply"]["lease_until"] > stamp
+            and point["expires_at"] > stamp and point["sampled_at"] + timedelta(seconds=120) > stamp
+            and point["version"] == room.member_revision and point["room_rev"] == room.revision):
+        return point
     return None
 
 
-def samples(rooms):
-    owners = CACHE.get_many([_owner("team", room.plan.organizer_id) for room in rooms])
-    values = CACHE.get_many([f"im:{kind}:{sid}" for sid in owners.values() for kind in ("lease", "point")])
-    for room in rooms:
-        uid = room.plan.organizer_id
-        sid = owners.get(_owner("team", uid))
-        lease = values.get(f"im:lease:{sid}")
-        point = values.get(f"im:point:{sid}")
-        stamp = now()
-        if (
-            settings.IM_TEAM_LIVE
-            and room.state == "open"
-            and not room.operator_disabled
-            and lease
-            and point
-            and lease.get("map_nonce")
-            and lease["kind"] == "team"
-            and lease["uid"] == point["uid"] == uid
-            and lease["room"] == str(room.uuid)
-            and point["session_id"] == sid
-            and lease["reply"]["lease_until"] > stamp
-            and point["expires_at"] > stamp
-            and point["sampled_at"] + timedelta(seconds=120) > stamp
-            and point["version"] == room.member_revision
-            and point["room_rev"] == room.revision
-        ):
-            yield room, lease["map_nonce"], point
-
-
 def visible(team, room):
-    return marker_for(team, room) is not None
+    stamp = now()
+    return bool(settings.IM_TEAM_LIVE and team.map_consent and room.state == "open"
+                and not room.operator_disabled and not team.hidden_at and team.ends_eta > stamp
+                and effective_lifecycle(team, stamp) in ("scheduled", "confirmed")
+                and CACHE.get(_key(team)))
 
 
 def change(team, room, enabled):
     if not enabled:
         clear(team)
         return
-    current = next(samples([room]), None)
+    current = _leader_sample(team, room)
     if not current:
         fail("SHARING_DISABLED", 409)
     if not team.map_consent:
         team.map_consent = uuid4()
-    remember(team, current[2])
+    renew(team, current)
 
 
-def cell(point):
-    # Longitude resolution depends only on the released latitude band, never on the true latitude.
-    lat = (min(35999, floor(point["lat"] * 400)) + 0.5) / 400
-    columns = max(1, round(360 * 400 * cos(radians(lat))))
-    column = floor((point["lon"] + 180) * columns / 360) % columns
-    return (column + 0.5) * 360 / columns - 180, lat
+def person_teams(viewer, destination_id, peers, hidden):
+    """Project at most one current association per authorized public avatar.
 
+    Never derive a public person from the roster or a private team location.
+    Prefer the currently shared team, then a common team, then the most
+    recent active team at this destination. Never enumerate future outings.
+    """
+    from .trail import active_plans, available_routes, departure_day, trip_zone
 
-def nearby(user, body):
-    from .trail import available_routes
-
-    mine = TeamMember.objects.filter(user=user, revoked_at=None).values("room_id")
-    blocked = excluded(user)
-    query = (
-        Room.objects.filter(
-            plan__map_consent__isnull=False,
-            plan__ends_eta__gt=now(),
-            plan__organizer__is_active=True,
-            plan__hidden_at=None,
-            plan__lifecycle__in=("scheduled", "confirmed"),
-            state="open",
-            operator_disabled=False,
-        )
-        .exclude(pk__in=mine)
-        .exclude(plan__organizer_id__in=blocked)
-        .select_related(
-            "plan__organizer",
-        )
-    )
-    results = []
-    for room in query.iterator(chunk_size=128):
-        plan = room.plan
-        marker = marker_for(plan, room, blocked)
-        if not marker:
+    if not settings.IM_TRAIL_TEAMS or not settings.IM_TEAM_LIVE or not peers:
+        return {}
+    # Most location updates involve only solo hikers. Avoid joining plans for
+    # every subscriber when none of the changed authors currently has a team.
+    if not TeamMember.objects.filter(user_id__in=peers, revoked_at=None).exists():
+        return {}
+    valid = TeamMember.objects.filter(revoked_at=None, itinerary_revision=F("room__plan__itinerary_revision"),
+                                      room__state="open", room__operator_disabled=False)
+    common = valid.filter(user=viewer).values("room_id")
+    entries = list(valid.filter(user_id__in=peers, room__plan__in=active_plans())
+                   .filter(Q(room_id__in=common) | Q(room__plan__map_consent__isnull=False))
+                   .exclude(room__plan__organizer_id__in=hidden - {viewer.pk})
+                   .select_related("room__plan__organizer__hikingprofile").order_by("-joined_at", "-pk"))
+    if not entries:
+        return {}
+    room_ids = {e.room_id for e in entries}
+    mine = set(valid.filter(user=viewer, room_id__in=room_ids).values_list("room_id", flat=True))
+    enabled = CACHE.get_many({_key(e.room.plan) for e in entries if e.room.plan.map_consent})
+    owners = CACHE.get_many([_owner("team", uid) for uid in peers])
+    leases = CACHE.get_many([f"im:lease:{sid}" for sid in owners.values()])
+    chosen, priorities = {}, {}
+    stamp = now()
+    for e in entries:
+        plan, uid = e.room.plan, e.user_id
+        if e.room_id not in mine and (not plan.map_consent or _key(plan) not in enabled):
             continue
-        meters = distance((marker["lon"], marker["lat"]), (body["lon"], body["lat"]))
-        if meters <= 5000:
-            results.append((
-                meters,
-                plan,
-                dict(
-                    marker,
-                    plan_id=str(plan.uuid),
-                    title=plan.title,
-                    leader_name=name(plan.organizer),
-                    max_people=plan.max_people,
-                    expires_at=min(marker["sampled_at"] + RETENTION, plan.ends_eta),
-                ),
-            ))
-    selected = sorted(results, key=lambda row: (row[0], row[1].pk))[:100]
-    if not selected:
-        return dict(items=[])
-    pending = Participant.objects.filter(
-        Q(application_expires_at=None) | Q(application_expires_at__gt=now()),
-        plan_id=OuterRef("pk"), user=user, status="pending"
-    )
-    teams = (
-        Plan.objects.filter(pk__in=[t.pk for _, t, _ in selected])
-        .annotate(
-            pending=Exists(pending),
-            size=Count(
-                "participants",
-                filter=Q(participants__status="accepted", participants__user__is_active=True),
-            ),
-        )
-        .in_bulk()
-    )
-    titles = dict(
-        available_routes()
-        .filter(pk__in=[t.route_version_id for _, t, _ in selected])
-        .values_list("pk", "title")
-    )
-    items = []
-    for _, team, item in selected:
-        row = teams.get(team.pk)
-        if not row or row.map_consent != team.map_consent or item["expires_at"] <= now():
+        if plan.attendance.get(str(uid), {}).get("finished"):
             continue
-        item.update(count=row.size + 1, pending=row.pending)
-        if team.route_version_id in titles:
-            item["route_title"] = titles[team.route_version_id]
-        items.append(item)
-    return dict(items=items)
+        sid = owners.get(_owner("team", uid))
+        lease = leases.get(f"im:lease:{sid}")
+        sharing = bool(lease and lease["room"] == str(e.room.uuid) and lease["reply"]["lease_until"] > stamp)
+        if not sharing and (plan.destination_id != destination_id or not plan.starts_at or
+                            departure_day(plan) > stamp.astimezone(trip_zone(plan)).date()):
+            continue
+        priority = (sharing, e.room_id in mine)
+        if uid not in chosen or priority > priorities[uid]:
+            chosen[uid], priorities[uid] = e, priority
+    if not chosen:
+        return {}
+    rooms = {e.room_id for e in chosen.values()}
+    sizes = dict(valid.filter(room_id__in=rooms, user__is_active=True)
+                 .values_list("room_id").annotate(total=Count("pk")))
+    links = {(rid, uid): str(aid) for rid, uid, aid in Author.objects.filter(
+        room_id__in=rooms & mine, user_id__in=chosen, disabled_at=None
+    ).values_list("room_id", "user_id", "public_uuid")}
+    applications = dict(Participant.objects.filter(
+        Q(status="rejected") | (Q(status="pending") &
+                                (Q(application_expires_at=None) | Q(application_expires_at__gt=stamp))),
+        user=viewer, plan_id__in={e.room.plan_id for e in chosen.values()},
+    ).values_list("plan_id", "status"))
+    versions = {e.room.plan.route_version_id for e in chosen.values()} - {None}
+    routes = dict(available_routes().filter(pk__in=versions).values_list("pk", "title")) if versions else {}
+    result = {}
+    for uid, e in chosen.items():
+        plan = e.room.plan
+        data = dict(plan_id=str(plan.uuid), title=plan.title, leader_name=name(plan.organizer),
+                    role="leader" if plan.organizer_id == uid else "member",
+                    count=sizes[e.room_id], max_people=plan.max_people,
+                    status="member" if e.room_id in mine else applications.get(plan.pk, "available"))
+        if (e.room_id, uid) in links:
+            data.update(member_id=links[e.room_id, uid], room_id=str(e.room.uuid))
+        if plan.route_version_id in routes:
+            data["route_title"] = routes[plan.route_version_id]
+        result[uid] = data
+    return result

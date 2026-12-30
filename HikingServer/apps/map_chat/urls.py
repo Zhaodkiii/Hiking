@@ -333,7 +333,7 @@ class Endpoint(APIView):
         if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
             fail("PAYLOAD_TOO_LARGE", 413)
         if op in (personal.OPS | collaboration.OPS) or op in {
-            "trailNearby",
+            "avatarNearby",
             "avatarLinks",
             "send",
             "ticket",

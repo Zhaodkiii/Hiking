@@ -79,32 +79,22 @@ nonisolated struct TrailTeamAction: Encodable, Sendable {
     var expectedItineraryRevision: Int?
 }
 
-nonisolated struct NearbyTeam: Decodable, Identifiable, Equatable, Sendable {
+/// The role belongs to the selected person. Status describes the viewer.
+nonisolated struct PersonTeam: Codable, Identifiable, Hashable, Sendable {
     let planId: String
-    let title, leaderName: String
-    let count, maxPeople: Int
-    let routeTitle: String?
-    let lat, lon: Double
-    let sampledAt, expiresAt: String
-    var pending: Bool
-    let locationSource: String?
+    let title: String
+    let leaderName: String
+    let role: String
+    let count: Int
+    let maxPeople: Int
+    let status: String
+    var memberId: String?
+    var roomId: String?
+    var routeTitle: String?
     var id: String { planId }
-
-    var sourceLabel: String { locationSource == "member" ? L10n.ui("队员大致位置") : L10n.ui("队长大致位置") }
-
-    func locationAge(at now: Date) -> String? {
-        guard let sample = try? ChatWire.date(sampledAt), now.timeIntervalSince(sample) >= 120 else { return nil }
-        return L10n.ui("{1} 分钟前更新", "\(Int(now.timeIntervalSince(sample) / 60))")
-    }
-
-    func valid(at now: Date) -> Bool {
-        guard (-90...90).contains(lat), (-180...180).contains(lon),
-              let sample = try? ChatWire.date(sampledAt), let end = try? ChatWire.date(expiresAt) else { return false }
-        return end > now && (-10..<1800).contains(now.timeIntervalSince(sample))
-    }
+    var isMember: Bool { status == "member" }
 }
 
-nonisolated struct NearbyTeamPage: Decodable { let items: [NearbyTeam] }
 nonisolated struct MapTeamJoinCommand: Encodable {
     let planId, action: String
     let viaMap = true

@@ -136,10 +136,10 @@ nonisolated final class HikingMapIntegrationTests: XCTestCase {
                 XCTAssertEqual(map.bounds.size, window.bounds.size)
             }
         }
-        try check(HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
+        try check(HikingLiveMapSurface(layer: LiveAvatarLayer(), people: [],
             destination: nil, routes: [], places: [], now: .now, selectedID: .constant(nil),
             showTracks: false, mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: .channel("fixture")))
-        try check(HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [],
+        try check(HikingLiveMapSurface(layer: LiveAvatarLayer(), people: [],
             destination: nil, routes: [], places: [], now: .now, selectedID: .constant(nil),
             showTracks: true, mode: .standard, location: nil, recenter: 0, reduceMotion: true, home: .channel("team")))
     }

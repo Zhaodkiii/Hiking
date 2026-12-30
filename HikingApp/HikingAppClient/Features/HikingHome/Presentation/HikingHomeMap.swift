@@ -30,7 +30,7 @@ struct HikingHomeMap: View {
     @Environment(ChatRuntime.self) private var runtime
     @Environment(\.hikingPlanningActions) private var planning
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var avatars = LiveAvatarLayer(load: { await AvatarImages.load($0.author.avatarUrl) })
+    @StateObject private var avatars = LiveAvatarLayer()
     @State private var live = RecordingLiveSession()
     @State private var initializedStandalone = false
     @State private var choices: [HomeExploreGroup] = []
@@ -176,7 +176,7 @@ struct HikingHomeMap: View {
                 await LiveRouteLoader.load(api: runtime.destinationAPI, destination: place, routes: liveGroup?.routes ?? [],
                                            loaded: $loaded, failed: $failed)
             }
-            .modifier(HomeMapTeams(live: live, activity: browse.mode))
+            .modifier(HomeMapTeams(live: live, destinationID: place?.id))
             .modifier(HomeLiveHost(live: live, place: place, routes: items, selectRoute: selectRoute,
                                    directTarget: $directTarget, connection: $connection,
                                    reconnect: reconnect, showPeople: showPeople, routesVisibility: $routesVisibility,
@@ -215,6 +215,11 @@ struct HikingHomeMap: View {
             .sheet(isPresented: $sharingSheet) { sharingOptions }
     }
 
+    private var inCurrentPlace: Bool {
+        guard let place else { return false }
+        return live.room?.destinationId?.caseInsensitiveCompare(place.id) == .orderedSame
+    }
+
     private var mapComments: AnyView? {
         guard let room = live.room else { return nil }
         return AnyView(LiveMapComments(enabled: live.commentsEnabled,
@@ -223,13 +228,13 @@ struct HikingHomeMap: View {
     }
 
     private var canvas: some View {
-        HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline ? live.people : [],
+        HikingLiveMapCanvas(layer: avatars, people: showPeople && !runtime.offline && inCurrentPlace ? live.placePeople : [],
                             destination: place ?? mapPreview?.group.place, routes: items, places: live.room?.places ?? [],
                             now: live.locationTime, selectedID: mapRouteID,
                             showRoutes: $routesVisibility.visible,
                             showPeople: $showPeople, showDanmaku: $live.commentsEnabled,
                             onProfile: { live.member = $0 },
-                            hasRoom: live.room != nil, home: browse, comments: mapComments, discovery: live)
+                            hasRoom: live.room != nil, home: browse, comments: mapComments, live: place == nil ? nil : live)
             .environment(\.openOutingChat, { room, person in
                 directTarget = person
                 live.sharing.stop()
@@ -285,8 +290,6 @@ struct HikingHomeMap: View {
             Button(L10n.ui("账户"), systemImage: "person.crop.circle", action: account)
                 .accessibilityIdentifier("hiking.home.account")
             Spacer()
-            Button(L10n.ui("队伍"), systemImage: "person.2", action: openTeams)
-                .accessibilityIdentifier("home.teams")
             Menu {
                 Picker(L10n.ui("显示内容"), selection: $layer) {
                     ForEach(HomeLayer.allCases, id: \.self) { Text(L10n.ui($0.rawValue)).tag($0) }
@@ -321,16 +324,18 @@ struct HikingHomeMap: View {
                 VStack(spacing: 0) {
                     Text(place?.name ?? items.first?.title ?? L10n.ui("现场地图")).font(.headline)
                     if live.sharing.request != nil { Text(L10n.ui("正在共享位置")).font(.caption) }
-                    else if live.room != nil && showPeople && !runtime.offline {
-                        Text(live.people.isEmpty ? L10n.ui("暂无位置共享") : L10n.ui("{1} 人共享位置", "\(live.people.count)")).font(.caption)
+                    else if inCurrentPlace && showPeople && !runtime.offline {
+                        Text(live.placePeople.isEmpty ? L10n.ui("暂无位置共享") : L10n.ui("{1} 人共享位置", "\(live.placePeople.count)")).font(.caption)
                     } else { Text(L10n.ui("地点详情")).font(.caption) }
                 }.lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
                     .glassEffect(.regular.interactive())
             }.buttonStyle(.plain).disabled(place == nil).accessibilityIdentifier("home.livePlace")
             Spacer()
             Menu {
-                Button(L10n.ui("队伍"), systemImage: "person.2", action: openTeams)
-                    .accessibilityIdentifier("home.teams")
+                if place != nil {
+                    Button(L10n.ui("队伍"), systemImage: "person.2", action: openTeams)
+                        .accessibilityIdentifier("live.teams")
+                }
                 if place != nil { Button(L10n.ui("地点详情"), systemImage: "mountain.2") { placeDetail = true } }
                 if live.sharing.request != nil {
                     Button(L10n.ui("停止共享位置"), systemImage: "location.slash", role: .destructive) { live.sharing.stop() }
@@ -338,7 +343,7 @@ struct HikingHomeMap: View {
                     Button(L10n.ui("共享我的位置"), systemImage: "location") { shareMinutes = 0; sharingSheet = true }
                 }
                 if live.room != nil {
-                    Toggle(L10n.ui("显示现场头像"), isOn: $showPeople)
+                    Toggle(L10n.ui("显示现场人员"), isOn: $showPeople)
                     Toggle(L10n.ui("显示弹幕"), isOn: $live.commentsEnabled)
                 }
             } label: { Label(L10n.ui("更多"), systemImage: live.sharing.request == nil ? "ellipsis" : "location.fill") }

@@ -40,12 +40,8 @@ struct HikingMapSurface: View {
     var boundaryID: String? = nil
     var routeGuidance: AnyView? = nil
     var focusTarget: HikingMapSearchTarget? = nil
-    var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
-    var nearbyTeams: [NearbyTeam] = []
-    var onNearby: (([NearbyTeam]) -> Void)?
     var livePeople: [LivePerson] = []
-    var inspector: LiveHikeInspector?
-    var onLive: (([LivePerson]) -> Void)? = nil
+    var peopleLayer: LiveAvatarLayer?
     var overviewID = 0
     var nextMarker: HikingReferenceMarker? = nil
     var previewID: UUID? = nil
@@ -121,7 +117,7 @@ struct HikingMapSurface: View {
                      heading: heading,
                      boundaryPlace: boundaryPlace?.id == boundaryID && previewID == nil ? boundaryPlace : nil,
                      boundaryAPI: destinationAPI,
-                     focusTarget: focusTarget, onDiscoveryCenter: onDiscoveryCenter, nearbyTeams: nearbyTeams, onNearby: onNearby, livePeople: livePeople, inspector: inspector, onLive: onLive, overviewID: overviewID,
+                     focusTarget: focusTarget, livePeople: livePeople, peopleLayer: peopleLayer, overviewID: overviewID,
                      nextMarker: nextMarker, previewID: previewID, offRoutePoint: offRoutePoint)
             .id(showOffline ? offlineTiles?.version : nil)
             .ignoresSafeArea()
@@ -576,23 +572,23 @@ private struct TrailMapView: HikingMapContent {
     let boundaryPlace: HikingDestination?
     let boundaryAPI: DestinationAPI?
     let focusTarget: HikingMapSearchTarget?
-    let onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
-    let nearbyTeams: [NearbyTeam]
-    let onNearby: (([NearbyTeam]) -> Void)?
     let livePeople: [LivePerson]
-    let inspector: LiveHikeInspector?
-    let onLive: (([LivePerson]) -> Void)?
+    let peopleLayer: LiveAvatarLayer?
     let overviewID: Int
     let nextMarker: HikingReferenceMarker?
     let previewID: UUID?
     let offRoutePoint: CLLocationCoordinate2D?
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(people: peopleLayer ?? LiveAvatarLayer()) }
 
     func createMap() -> TrailMapCanvas { makeCanvas() }
 
     func configure(_ map: TrailMapCanvas, coordinator: Coordinator) {
         coordinator.tracking = tracking
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.dismissPeople))
+        tap.delegate = coordinator
+        tap.cancelsTouchesInView = false
+        map.addGestureRecognizer(tap)
         if let tiles, let offline = try? HikingRasterOverlay(tiles: tiles) {
             coordinator.useWGS84 = true
             map.addOverlay(offline, level: .aboveRoads)
@@ -631,13 +627,8 @@ private struct TrailMapView: HikingMapContent {
                            paused: paused && isRecordingActivity, preview: previewingRecovery)
         state.fix = location
         state.heading = heading
-        state.onDiscoveryCenter = onDiscoveryCenter
-        state.reportDiscoveryCenter(map)
         state.updateBoundary(boundaryPlace, api: boundaryAPI, on: map)
-        state.community.updateTeams(nearbyTeams, on: map, offline: state.useWGS84, select: onNearby)
-        state.inspector = inspector
-        state.community.updatePeople(livePeople, on: map, now: Date(), offline: state.useWGS84,
-                                     inspector: inspector, select: onLive)
+        state.community.updatePeople(livePeople, on: map, now: Date(), offline: state.useWGS84)
         state.showMarker(nextMarker, on: map)
         state.waypointLayer.onSelect = onWaypointSelect
         state.waypointLayer.onCluster = onWaypointCluster
@@ -669,13 +660,12 @@ private struct TrailMapView: HikingMapContent {
 
     static func releaseMap(_ map: TrailMapCanvas, coordinator: Coordinator) {
         coordinator.boundaries.clear(map)
-        coordinator.community.avatars.detach(from: map)
-        coordinator.inspector?.detach(from: map)
+        coordinator.community.detach(from: map)
         coordinator.cancelFit()
         coordinator.resumeFollow?.cancel()
     }
 
-    final class Coordinator: NSObject, MKMapViewDelegate {
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var useWGS84 = false
         let boundaries = HikingBoundaryOverlay()
         private var boundary: (place: HikingDestination, api: DestinationAPI)?
@@ -717,8 +707,18 @@ private struct TrailMapView: HikingMapContent {
         private var searchPin: MKPointAnnotation?
         let waypointLayer = HikingMapWaypoints()
         var waypointClusterPresented: Bool?
-        weak var inspector: LiveHikeInspector?
-        let community = MapCommunityLayer(avatars: LiveAvatarLayer { await AvatarImages.load($0.author.avatarUrl) })
+        let community: LiveAvatarLayer
+        init(people: LiveAvatarLayer) { community = people }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            !community.selection.isEmpty && LiveAvatarLayer.isBackground(touch)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+
+        @objc func dismissPeople() { community.dismiss() }
+
         private var markerPin: MKPointAnnotation?
         private var activeWaypoint: String?
         private var highlightPin: MKPointAnnotation?
@@ -794,18 +794,12 @@ private struct TrailMapView: HikingMapContent {
             updatePosition(on: mapView, animated: false)
         }
 
-        var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
-
-        func reportDiscoveryCenter(_ map: MKMapView) {
-            onDiscoveryCenter?(MapCommunityLayer.discoveryCenter(map, offline: useWGS84))
-        }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             tracking?.finishHeadingTransition(on: mapView)
             for case let pin as RouteDirectionPin in guidePins {
                 mapView.view(for: pin)?.transform = pin.rotation(on: mapView)
             }
-            reportDiscoveryCenter(mapView)
             if let boundary {
                 boundaries.update(mapView, places: [boundary.place], api: boundary.api)
                 boundaries.refreshStyle(mapView)
@@ -1150,7 +1144,7 @@ private struct TrailMapView: HikingMapContent {
                 view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
             }) {
                 tracking?.cancelHeadingTransition()
-                inspector?.panned()
+                community.hike.panned()
                 settledFit?.cancel()
                 resumeFollow?.cancel()
             }
@@ -1166,7 +1160,7 @@ private struct TrailMapView: HikingMapContent {
             }
             if let pin = view.annotation as? LiveHikePin {
                 mapView.deselectAnnotation(pin, animated: false)
-                inspector?.selected = pin.markerID
+                community.hike.selected = pin.markerID
                 return
             }
             if let annotation = view.annotation, community.select(annotation, on: mapView) { return }
@@ -1257,7 +1251,7 @@ private struct TrailMapView: HikingMapContent {
             return nil
         }
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if let renderer = inspector?.renderer(overlay) { return renderer }
+            if let renderer = community.hike.renderer(overlay) { return renderer }
             if let raster = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: raster) }
             if let circle = overlay as? MKCircle {
                 let renderer = MKCircleRenderer(circle: circle)

@@ -205,8 +205,7 @@ def apply(user, body, replay=False):
     else:
         fail("INVALID_ARGUMENT")
     room = Room.objects.get(plan=plan)
-    # Approving a member changes the room revision, invalidating the public
-    # sample. Let that member see the result before the next GPS update.
+    # A newly approved member may still read the result after publication ends.
     if via_map and not discovery.visible(plan, room):
         if body["action"] != "status" or not members(room).filter(user=user).exists():
             fail("TEAM_NOT_FOUND", 404)
@@ -457,8 +456,6 @@ def handle(op, request, body, **kwargs):
         )
     ):
         fail("TEAM_DISABLED", 403)
-    if op == "trailNearby":
-        return discovery.nearby(user, body)
     if op == "trailList":
         return listing(user)
     if op == "trailJoin":

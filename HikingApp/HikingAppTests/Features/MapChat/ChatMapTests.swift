@@ -158,7 +158,7 @@ nonisolated final class ChatMapTests: XCTestCase {
         func person(_ id: String) -> LivePerson {
             LivePerson(id: id, author: .init(id: id, name: id), area: "附近",
                        coordinate: .init(latitude: 31.7053, longitude: 117.2696),
-                       avatarRevision: "", sampledAt: now, expiresAt: end)
+                       sampledAt: now, expiresAt: end)
         }
         let share = ChatPublicShare()
         let peer = person("peer"), me = person("self")
@@ -175,7 +175,7 @@ nonisolated final class ChatMapTests: XCTestCase {
         XCTAssertEqual(share.visible(peers: [peer, me], showPeers: true, now: now).count, 2)
         XCTAssertEqual(share.visible(peers: [peer], showPeers: false, now: now).first?.name, (L10n.usesChinese ? "我" : "Me"))
         XCTAssertTrue(share.visible(peers: [peer], showPeers: true, now: end).isEmpty)
-        let layer = LiveAvatarLayer { _ in nil }
+        let layer = LiveAvatarLayer()
         let map = MKMapView()
         layer.apply(snapshot(), on: map, now: now)
         let pins = map.annotations.compactMap { $0 as? LivePersonPin }
@@ -184,7 +184,7 @@ nonisolated final class ChatMapTests: XCTestCase {
             XCTAssertEqual(layer.view(for: pin, on: map)?.clusteringIdentifier, "im.live.people")
         }
         let cluster = MKClusterAnnotation(memberAnnotations: pins)
-        XCTAssertEqual((layer.view(for: cluster, on: map) as? MKMarkerAnnotationView)?.glyphText, "2")
+        XCTAssertTrue(layer.view(for: cluster, on: map) is PeopleClusterView)
         XCTAssertTrue(layer.select(cluster, on: map))
         XCTAssertEqual(Set(layer.selection.map(\.name)), [(L10n.usesChinese ? "我" : "Me"), "peer"])
         share.stop()
@@ -197,11 +197,11 @@ nonisolated final class ChatMapTests: XCTestCase {
     }
 
     @MainActor func testPinIdentityAndExpiry() async {
-        let layer = LiveAvatarLayer { _ in nil }
+        let layer = LiveAvatarLayer()
         let map = MKMapView()
         let now = Date()
         let pin = LivePerson(id: "one", author: .init(id: "member", name: "成员"), area: "附近",
-                             coordinate: .init(latitude: 30, longitude: 110), avatarRevision: "",
+                             coordinate: .init(latitude: 30, longitude: 110),
                              sampledAt: now, expiresAt: now.addingTimeInterval(90))
         layer.apply([pin, pin], on: map, now: now)
         let markers = map.annotations.compactMap { $0 as? LivePersonPin }

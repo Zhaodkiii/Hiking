@@ -66,8 +66,11 @@ class SimulationTests(LiveServerTestCase):
         live = self.client.get("/api/v1/hiking/live/" + head.leases["avatar"]["session_id"] + "/")
         self.assertTrue(live.json()["data"]["available"])
         point = head.points[-1]
-        nearby = self.client.get(self.root + "plan-live/nearby/", {k: point[k] for k in ("lat", "lon")})
-        self.assertEqual(nearby.json()["data"]["items"][0]["plan_id"], team["id"])
+        nearby = self.client.get(self.root + "avatar-shares/nearby/", {k: point[k] for k in ("lat", "lon")})
+        person = next(i["avatar"] for i in nearby.json()["data"]["items"]
+                      if i["avatar"]["session_id"] == head.leases["avatar"]["session_id"])
+        self.assertEqual(person["team"]["plan_id"], team["id"])
+        self.assertEqual(person["team"]["role"], "leader")
         result = self.client.post(
             self.root + "plan-live/join/",
             {"plan_id": team["id"], "via_map": True, "action": "apply"},

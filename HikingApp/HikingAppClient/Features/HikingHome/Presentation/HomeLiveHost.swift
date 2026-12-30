@@ -90,7 +90,7 @@ private struct HomeTeamRoom: Identifiable, Hashable {
 
 struct HomeMapTeams: ViewModifier {
     @Bindable var live: RecordingLiveSession
-    let activity: HikingMapActivity
+    let destinationID: String?
     @Environment(ChatRuntime.self) private var runtime
     @State private var pending: HomeTeamRoom?
     @State private var room: HomeTeamRoom?
@@ -104,7 +104,11 @@ struct HomeMapTeams: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .modifier(NearbyTeamHost(live: live, activity: activity))
+            .task(id: runtime.destinationAPI.accountID) { live.team.bind(runtime, recording: false) }
+            .onChange(of: destinationID) {
+                live.dismissTeamSheet()
+                pending = nil
+            }
             .sheet(item: panel, onDismiss: {
                 live.resetSheetPresentation()
                 if pending != nil { live.leave() }

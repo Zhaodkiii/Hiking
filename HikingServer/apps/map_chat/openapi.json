@@ -4925,12 +4925,12 @@
         ]
       }
     },
-    "/api/v1/hiking/map-chat/plan-live/nearby/": {
+    "/api/v1/hiking/map-chat/avatar-shares/nearby/": {
       "get": {
-        "operationId": "trailNearby",
-        "summary": "查找 5 公里内的公开队伍，最多 100 支",
+        "operationId": "avatarNearby",
+        "summary": "按录制位置查询附近公开共享的现场人员，最多 100 人",
         "tags": [
-          "trail"
+          "rooms"
         ],
         "responses": {
           "200": {
@@ -4947,7 +4947,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/TrailNearby"
+                      "$ref": "#/components/schemas/NearbyAvatars"
                     }
                   },
                   "additionalProperties": false,
@@ -4981,6 +4981,12 @@
               "minimum": -180,
               "maximum": 180
             }
+          },
+          {
+            "name": "rounded",
+            "in": "query",
+            "schema": {"type": "boolean"},
+            "description": "中心已取整至 0.01 度，附加 800 米候选范围，客户端按原定位复核 5 公里"
           }
         ]
       }
@@ -10563,6 +10569,7 @@
       "Avatar": {
         "type": "object",
         "properties": {
+          "team": {"$ref": "#/components/schemas/PersonTeam"},
           "look": {
             "$ref": "#/components/schemas/TrailLook"
           },
@@ -12242,87 +12249,42 @@
           "reason"
         ]
       },
-      "NearbyTeam": {
+      "PersonTeam": {
         "type": "object",
+        "description": "当前可见的所属队伍。role 是被点击者身份，status 是查看者入队状态。仅同队成员可获取队内成员和房间标识。",
         "properties": {
-          "plan_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "leader_name": {
-            "type": "string"
-          },
-          "count": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "max_people": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 1000
-          },
-          "lat": {
-            "type": "number",
-            "minimum": -90,
-            "maximum": 90
-          },
-          "lon": {
-            "type": "number",
-            "minimum": -180,
-            "maximum": 180
-          },
-          "location_source": {
-            "type": "string",
-            "enum": [
-              "leader",
-              "member"
-            ]
-          },
-          "sampled_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "pending": {
-            "type": "boolean"
-          },
-          "route_title": {
-            "type": "string"
-          }
+          "plan_id": {"type": "string", "format": "uuid"},
+          "title": {"type": "string"},
+          "leader_name": {"type": "string"},
+          "role": {"type": "string", "enum": ["leader","member"]},
+          "count": {"type": "integer", "minimum": 1},
+          "max_people": {"type": "integer","minimum": 2,"maximum": 1000},
+          "status": {"type": "string","enum": ["available","member","pending","rejected"]},
+          "member_id": {"type": "string", "format": "uuid"},
+          "room_id": {"type": "string", "format": "uuid"},
+          "route_title": {"type": "string"}
         },
-        "required": [
-          "plan_id",
-          "title",
-          "leader_name",
-          "count",
-          "max_people",
-          "lat",
-          "lon",
-          "sampled_at",
-          "expires_at",
-          "pending"
-        ],
+        "required": ["plan_id","title","leader_name","role","count","max_people","status"],
         "additionalProperties": false
       },
-      "TrailNearby": {
+      "NearbyAvatars": {
         "type": "object",
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/NearbyTeam"
+              "type": "object",
+              "properties": {
+                "room_id": {"type": "string", "format": "uuid"},
+                "avatar": {"$ref": "#/components/schemas/Avatar"}
+              },
+              "required": ["room_id", "avatar"],
+              "additionalProperties": false
             }
-          }
+          },
+          "server_time": {"type": "string", "format": "date-time"}
         },
-        "required": [
-          "items"
-        ],
+        "required": ["items", "server_time"],
         "additionalProperties": false
       },
       "Coverage": {

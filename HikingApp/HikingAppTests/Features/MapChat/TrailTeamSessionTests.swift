@@ -113,9 +113,16 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
             return ChatPositions(items: rows, memberRevision: revision,
                                  serverTime: now.addingTimeInterval(seconds).ISO8601Format())
         }
+        live.updateDiscoveryFix(CLLocation(latitude: 27, longitude: 114))
         live.team.receivePositions(snapshot(0, ["me", "b", "unknown"]))
         XCTAssertFalse(live.activeTeam)
         XCTAssertEqual(live.people.map(\.id), ["pin-b"])
+        live.selection.show(live.people)
+        live.showingPeople = true
+        XCTAssertTrue(live.showingPeople)
+        XCTAssertTrue(live.selection.selection.first?.team?.isMember == true)
+        XCTAssertTrue(live.selection.selection.first?.teamOnly == true)
+        XCTAssertNil(live.sheet)
         live.focus("b")
         XCTAssertNotNil(live.focusedMember)
         live.team.receivePositions(snapshot(2, []))
@@ -259,36 +266,67 @@ nonisolated final class TrailTeamSessionTests: XCTestCase {
         await Task.yield()
     }
 
-    @MainActor func testBrowseNearbyUsesOnlyRoundedMapCenterAndLeavesRecorderAlone() async throws {
-        var calls = 0
-        let client = try runtime { method, path, query, body, _ in
-            calls += 1
-            XCTAssertEqual(method, "GET")
-            XCTAssertEqual(path, "plan-live/nearby/")
-            XCTAssertEqual(query, ["lat": "31.23", "lon": "117.46"])
-            XCTAssertNil(body)
-            return Data("""
-                {"items":[{"plan_id":"p","title":"小队","leader_name":"队长","count":2,"max_people":5,
-                "lat":31.23,"lon":117.46,"pending":false,"sampled_at":"\(Date().ISO8601Format())",
-                "expires_at":"\(Date().addingTimeInterval(120).ISO8601Format())"}]}
-                """.utf8)
+    @MainActor func testRecordingOnlyQueriesPeopleAndKeepsSourceRoomAndMembership() async throws {
+        let now = Date()
+        func fix(_ latitude: Double, accuracy: Double = 8, age: Double = 0) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: latitude, longitude: 117.45678), altitude: 0,
+                       horizontalAccuracy: accuracy, verticalAccuracy: 10, timestamp: now.addingTimeInterval(-age))
         }
-        let recorder = TrailTeamSession()
-        recorder.bind(client)
-        let browse = TrailTeamSession()
-        browse.bind(client, recording: false)
-        let fix = CLLocation(coordinate: .init(latitude: 30, longitude: 119), altitude: 0,
-                             horizontalAccuracy: 5, verticalAccuracy: 10, timestamp: .now)
-        await browse.updateNearby(fix, mapCenter: nil)
-        XCTAssertEqual(calls, 0)
-        await browse.updateNearby(fix, mapCenter: .init(latitude: 31.23456, longitude: 117.45678))
-        XCTAssertEqual(calls, 1)
-        XCTAssertEqual(browse.nearby.map(\.id), ["p"])
-        XCTAssertNil(browse.team)
-        XCTAssertFalse(browse.sharing)
-        XCTAssertTrue(client.recordingTeam === recorder)
-        await browse.updateNearby(fix, mapCenter: nil)
-        XCTAssertTrue(browse.nearby.isEmpty)
+        XCTAssertNil(RecordingPeopleQuery(fix: nil))
+        XCTAssertNil(RecordingPeopleQuery(fix: fix(31.23, accuracy: 200)))
+        XCTAssertNil(RecordingPeopleQuery(fix: fix(31.23, age: 32)))
+        let client = try runtime { method, path, query, _, _ in
+            XCTAssertEqual(method, "GET")
+            XCTAssertEqual(query, ["lat": "31.23", "lon": "117.46", "rounded": "true"])
+            let time = now.ISO8601Format()
+            let end = now.addingTimeInterval(90).ISO8601Format()
+            let items = [31.24, 31.281].enumerated().map { index, lat in
+                XCTAssertEqual(path, "avatar-shares/nearby/")
+                return """
+                {"room_id":"park","avatar":{"author":{"id":"a\(index)","name":"队友"},"session_id":"s\(index)",
+                "team":{"plan_id":"p","title":"小队","leader_name":"我","count":2,"max_people":20,
+                        "role":"member","status":"member","room_id":"r","member_id":"b"},
+                "area_key":"area","label":"山","center":{"lat":\(lat),"lon":117.46},
+                "sampled_at":"\(time)","expires_at":"\(end)"}}
+                """
+            }
+            return Data("""
+            {"server_time":"\(time)","items":[\(items.joined(separator: ","))]}
+            """.utf8)
+        }
+        let live = RecordingLiveSession()
+        let here = fix(31.23456)
+        live.updateDiscoveryFix(here)
+        let request = try XCTUnwrap(RecordingPeopleQuery(fix: here))
+        await live.loadNearbyPeople(request, runtime: client)
+        XCTAssertEqual(live.people.first?.team?.id, "p")
+        XCTAssertEqual(live.people.map(\.id), ["s0"])
+        XCTAssertEqual(live.people.first?.sourceRoomID, "park")
+        XCTAssertNil(client.activeRoom)
+        XCTAssertFalse(live.joined)
+
+        // Different author and session IDs, but the public share belongs to teammate b.
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        live.team.enter(try decoder.decode(PlanLiveSnapshot.self, from: info))
+        let point = ChatTeamPoint(sessionId: "private-b", author: .init(id: "b", name: "阿远"),
+                                  point: .init(lon: 117.46, lat: 31.24), sampledAt: now.ISO8601Format(),
+                                  expiresAt: now.addingTimeInterval(90).ISO8601Format(), accuracyM: 5)
+        live.team.receivePositions(.init(items: [point], memberRevision: 2, serverTime: now.ISO8601Format()))
+        XCTAssertEqual(live.team.mapPeople.map(\.id), ["private-b"])
+        XCTAssertEqual(live.people.map(\.id), ["s0"])
+        live.selection.show(live.people)
+        live.showingPeople = true
+        XCTAssertTrue(live.showingPeople)
+        live.updateDiscoveryFix(fix(32))
+        XCTAssertFalse(live.showingPeople)
+        XCTAssertTrue(live.people.isEmpty)
+        live.updateDiscoveryFix(nil)
+        XCTAssertTrue(live.people.isEmpty)
+        live.closeMapInteraction()
+        live.updateDiscoveryFix(here)
+        XCTAssertTrue(live.people.isEmpty)
+        XCTAssertNil(live.selection.selection.first)
     }
 
     @MainActor func testMapApplicationUsesPlanID() async throws {

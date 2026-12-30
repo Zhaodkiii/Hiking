@@ -111,7 +111,7 @@ struct RecordingPlaceSheet: View {
                         reconnecting = true
                     }.frame(minHeight: 48)
                 }
-                let count = live.placePeople.count
+                let count = live.recordingPlacePeople.count
                 Button(action: live.showPlacePeople) {
                     HStack {
                         PlaceLabel(L10n.ui("现场人员"), icon: "person.2")

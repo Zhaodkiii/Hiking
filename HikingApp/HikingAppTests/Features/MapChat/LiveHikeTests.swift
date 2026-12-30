@@ -96,7 +96,7 @@ nonisolated final class LiveHikeTests: XCTestCase {
     @MainActor func testLiveMapUsesSelectedPersonsCharacter() async throws {
         let windowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: windowScene)
-        let layer = LiveAvatarLayer { _ in nil }
+        let layer = LiveAvatarLayer()
         let server = try XCTUnwrap(URL(string: "https://chat.example.invalid"))
         let auth = AuthTokenProvider(transport: URLSessionNetworkTransport(), baseURL: server,
                                      keychainService: "Hiking.MapTests.\(UUID())")
@@ -105,12 +105,12 @@ nonisolated final class LiveHikeTests: XCTestCase {
         defer { window.isHidden = true; runtime.stop() }
         var person = LivePerson(id: "peer", author: .init(id: "peer", name: "徒步者"),
                                 area: "合肥市包河区附近", coordinate: .init(latitude: 31.82, longitude: 117.31),
-                                avatarRevision: "", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
+                                sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
         person.look = TrailLook(character: "Russell")
         let map = HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: [],
             places: [], now: Date(), selectedID: .constant(nil), showTracks: false, mode: .standard,
             location: nil, recenter: 0, reduceMotion: true, home: .channel("fixture"))
-        let panel = HikingLivePeoplePanel(layer: layer, profile: { _ in }, onDirect: { _,_ in })
+        let panel = HikingLivePeoplePanel(layer: layer, live: RecordingLiveSession(), profile: { _ in }, onDirect: { _,_ in })
         let host = UIHostingController(rootView: map.ignoresSafeArea().overlay(alignment: .bottom) {
             panel.environment(runtime)
         })
@@ -148,18 +148,18 @@ nonisolated final class LiveHikeTests: XCTestCase {
     @MainActor func testSelectedMapLookAndReuse() throws {
         var person = LivePerson(id: "peer", author: .init(id: "peer", name: "徒步者"),
                                 area: "附近", coordinate: .init(latitude: 31, longitude: 117),
-                                avatarRevision: "1", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
+                                sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
         let pin = LivePersonPin(person)
         pin.showsHiker = true
         let view = LiveAvatarView(annotation: pin, reuseIdentifier: "pin")
-        view.bind(person, now: Date()) { _ in nil }
+        view.bind(person, now: Date())
         let fallback = try XCTUnwrap(view.image)
         var frames = Set<Data>()
         for name in TrailLook.characters + ["Custom"] {
             var look = TrailLook.presets[0]
             if name != "Custom" { look.character = name }
             person.look = look
-            view.bind(person, now: Date()) { _ in nil }
+            view.bind(person, now: Date())
             let image = try XCTUnwrap(view.image)
             XCTAssertTrue(image === PlazaScene.mapMarker(for: look))
             XCTAssertEqual(image.size.height, 64)
@@ -170,11 +170,12 @@ nonisolated final class LiveHikeTests: XCTestCase {
             add(attachment)
         }
         person.look = nil
-        view.bind(person, now: Date()) { _ in nil }
+        view.bind(person, now: Date())
         XCTAssertTrue(view.image === fallback)
         pin.showsHiker = false
         view.refreshAppearance()
-        XCTAssertEqual(view.image?.size.height, 52)
+        XCTAssertEqual(view.bounds.height, 52)
+        XCTAssertTrue(view.image === fallback)
         view.prepareForReuse()
         XCTAssertNil(view.image)
     }
@@ -213,12 +214,12 @@ nonisolated final class LiveHikeTests: XCTestCase {
         let runtime = ChatRuntime(api: DestinationAPI(baseURL: server, accountID: nil, tokens: auth),
                                   store: try ChatStore(directory: nil))
         defer { runtime.stop() }
-        let layer = LiveAvatarLayer { _ in nil }
+        let layer = LiveAvatarLayer()
         let person = LivePerson(id: "peer", author: .init(id: "peer", name: "徒步者"),
                                 area: "合肥市包河区附近", coordinate: .init(latitude: 31, longitude: 117),
-                                avatarRevision: "", sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
+                                sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
         func height() -> CGFloat {
-            let card = HikingLivePeoplePanel(layer: layer, profile: { _ in }, onDirect: { _, _ in })
+            let card = HikingLivePeoplePanel(layer: layer, live: RecordingLiveSession(), profile: { _ in }, onDirect: { _, _ in })
                 .environment(runtime)
                 .dynamicTypeSize(.large)
             let host = UIHostingController(rootView: card)
@@ -233,10 +234,10 @@ nonisolated final class LiveHikeTests: XCTestCase {
     @MainActor func testTemporaryMapRemovalKeepsSelectionUntilExplicitExit() throws {
         let frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         let map = MKMapView(frame: frame)
-        let layer = LiveAvatarLayer { _ in nil }
+        let layer = LiveAvatarLayer()
         let origin = CLLocationCoordinate2D(latitude: 31, longitude: 117)
         let person = LivePerson(id: "peer", author: .init(id: "peer", name: "徒步者"),
-                                area: "附近", coordinate: origin, avatarRevision: "",
+                                area: "附近", coordinate: origin,
                                 sampledAt: Date(), expiresAt: Date().addingTimeInterval(90))
         layer.hike.map = map
         layer.apply([person], on: map, now: Date())
@@ -261,7 +262,7 @@ nonisolated final class LiveHikeTests: XCTestCase {
         XCTAssertTrue(restored.showsHiker)
         layer.dismiss()
         XCTAssertFalse(restored.showsHiker)
-        XCTAssertEqual(layer.view(for: restored, on: returned)?.image?.size.height, 52)
+        XCTAssertEqual(layer.view(for: restored, on: returned)?.image?.size.height, 64)
         XCTAssertNil(layer.hike.selected)
         XCTAssertTrue(returned.overlays.isEmpty)
     }

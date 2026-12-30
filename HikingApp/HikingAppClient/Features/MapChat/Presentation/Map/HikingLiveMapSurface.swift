@@ -26,9 +26,6 @@ struct HikingLiveMapSurface: HikingMapContent {
     var home: HomeMapBrowse
     var detail: LiveRouteDetail? = nil
     var boundaryAPI: DestinationAPI? = nil
-    var nearbyTeams: [NearbyTeam] = []
-    var onNearby: (([NearbyTeam]) -> Void)?
-    var onDiscoveryCenter: ((CLLocationCoordinate2D?) -> Void)?
     var focusTarget: HikingMapSearchTarget?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -89,11 +86,8 @@ struct HikingLiveMapSurface: HikingMapContent {
         private var lastMode: TrailMapStyle?
         private var placeCamera: (id: String, rect: MKMapRect)?
 
-        private let community: MapCommunityLayer
-
         init(_ model: HikingLiveMapSurface) {
             self.model = model
-            community = MapCommunityLayer(avatars: model.layer)
         }
 
         func update(_ map: MKMapView, model next: HikingLiveMapSurface) {
@@ -160,9 +154,7 @@ struct HikingLiveMapSurface: HikingMapContent {
                 photoPin = photo
                 if let photo { map.addAnnotation(photo) }
             }
-            community.updatePeople(next.people, on: map, now: next.now)
-            community.updateTeams(next.nearbyTeams, on: map, select: next.onNearby)
-            defer { next.onDiscoveryCenter?(MapCommunityLayer.discoveryCenter(map)) }
+            next.layer.updatePeople(next.people, on: map, now: next.now)
             let home = next.home
             if home.focus == nil, home.location != nil, !map.showsUserLocation {
                 let status = CLLocationManager().authorizationStatus
@@ -341,7 +333,7 @@ struct HikingLiveMapSurface: HikingMapContent {
                 view.bind(marker)
                 return view
             }
-            if let view = community.view(for: annotation, on: mapView) { return view }
+            if let view = model.layer.view(for: annotation, on: mapView) { return view }
             guard let pin = annotation as? MKPointAnnotation else { return nil }
             let key = "live.map.landmark"
             let marker = (mapView.dequeueReusableAnnotationView(withIdentifier: key) as? MKMarkerAnnotationView)
@@ -374,16 +366,11 @@ struct HikingLiveMapSurface: HikingMapContent {
                 viewport.select(marker, on: mapView, input: model.home, animated: !model.reduceMotion)
                 return
             }
-            _ = community.select(annotation, on: mapView)
+            _ = model.layer.select(annotation, on: mapView)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            var view = touch.view
-            while let current = view {
-                if current is MKAnnotationView || current is UIControl { return false }
-                view = current.superview
-            }
-            return true
+            LiveAvatarLayer.isBackground(touch)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -401,13 +388,13 @@ struct HikingLiveMapSurface: HikingMapContent {
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            model.onDiscoveryCenter?(MapCommunityLayer.discoveryCenter(mapView))
             viewport.moved(mapView, input: model.home)
             updateBoundaries(mapView)
             boundaries.refreshStyle(mapView)
         }
 
         @objc func tap(_ recognizer: UITapGestureRecognizer) {
+            if !model.layer.selection.isEmpty { model.layer.dismiss(); return }
             guard let map = recognizer.view as? MKMapView, model.showTracks else { return }
             if !model.home.live, model.home.search == nil, model.home.preview == nil {
                 if model.home.focus != nil { model.home.closePreview() }

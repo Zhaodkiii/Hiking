@@ -25,7 +25,7 @@ nonisolated final class HomeLiveMapTests: XCTestCase {
     @MainActor func testInitialSharingOnlySetsRouteVisibilityOnce() {
         let now = Date()
         let person = LivePerson(id: "p", author: .init(id: "p", name: "访客"), area: "附近",
-                                coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                                coordinate: .init(latitude: 31, longitude: 117),
                                 sampledAt: now, expiresAt: now.addingTimeInterval(30))
         var visibility = LiveRouteVisibility.waiting
         XCTAssertFalse(visibility.visible)
@@ -183,7 +183,7 @@ extension HomeLiveMapTests {
         let groups = HomeExploreGroup.make(routes: [a, b, c], places: [], layer: .routes, area: nil, distance: .all)
         let home = HomeMapBrowse(groups: groups, focus: nil, mode: .explore, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
-        let model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
+        let model = HikingLiveMapSurface(layer: LiveAvatarLayer(), people: [], destination: nil,
                                          routes: [], places: [], now: Date(), selectedID: .constant(nil),
                                          showTracks: false, mode: .standard, location: nil, recenter: 0,
                                          reduceMotion: true, home: home)
@@ -218,7 +218,7 @@ extension HomeLiveMapTests {
         XCTAssertEqual(track.homePhotos.map(\.id), [cover.id, first.id, second.id])
         var opened: UUID?
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        var model = HikingLiveMapSurface(layer: LiveAvatarLayer(load: { _ in nil }), people: [], destination: nil,
+        var model = HikingLiveMapSurface(layer: LiveAvatarLayer(), people: [], destination: nil,
                                          routes: [track], places: [], now: Date(), selectedID: .constant(track.versionId),
                                          showTracks: true, mode: .standard, location: nil, recenter: 0, reduceMotion: true,
                                          home: HomeMapBrowse(groups: [], focus: track.id, mode: .explore, satellite: false,
@@ -255,38 +255,31 @@ extension HomeLiveMapTests {
         } catch DestinationAPIError.response {}
     }
 
-    @MainActor func testSharedCommunityGroupsTeamsKeepsPinsAndRejectsExpiredSelection() throws {
-        let map = TrailMapCanvas(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let layer = MapCommunityLayer(avatars: LiveAvatarLayer(load: { _ in nil }))
-        func team(_ id: String, expired: Bool = false) -> NearbyTeam {
-            NearbyTeam(planId: id, title: id, leaderName: "队长", count: 2, maxPeople: 6,
-                       routeTitle: nil, lat: 31.8, lon: 117.2, sampledAt: Date().ISO8601Format(),
-                       expiresAt: Date().addingTimeInterval(expired ? -60 : 60).ISO8601Format(),
-                       pending: false, locationSource: nil)
-        }
-        var selected: [String] = []
-        let select: ([NearbyTeam]) -> Void = { selected = $0.map(\.id) }
-        layer.updateTeams([team("a"), team("b")], on: map, select: select)
-        let pins = map.annotations.compactMap { $0 as? NearbyTeamPin }
+    @MainActor func testSharedCommunityUsesOnePersonPinAndKeepsTeamInsideCard() throws {
+        let map = MKMapView()
+        let layer = LiveAvatarLayer()
+        let now = Date()
+        let person = LivePerson(id: "p", author: .init(id: "a", name: "阿远"), area: "公园",
+            coordinate: .init(latitude: 31, longitude: 117), sampledAt: now, expiresAt: now.addingTimeInterval(90),
+            team: PersonTeam(planId: "t", title: "环湖", leaderName: "阿远", role: "leader",
+                             count: 6, maxPeople: 10, status: "available"))
+        layer.updatePeople([person, person], on: map, now: now)
+        let pins = map.annotations.compactMap { $0 as? LivePersonPin }
         XCTAssertEqual(pins.count, 1)
         let pin = try XCTUnwrap(pins.first)
         XCTAssertTrue(layer.select(pin, on: map))
-        XCTAssertEqual(selected, ["a", "b"])
-        layer.updateTeams([team("a", expired: true), team("c")], on: map, select: select)
-        XCTAssertTrue(map.annotations.contains { $0 === pin })
-        XCTAssertTrue(layer.select(pin, on: map))
-        XCTAssertEqual(selected, ["c"])
-        layer.updateTeams([], on: map, select: nil)
-        XCTAssertFalse(map.annotations.contains { $0 is NearbyTeamPin })
+        XCTAssertEqual(layer.selection.first?.team, person.team)
+        layer.updatePeople([], on: map, now: now)
+        XCTAssertFalse(map.annotations.contains { $0 is LivePersonPin })
     }
 
     @MainActor func testSwitchingLiveLayersKeepsCameraAndRestoresSelection() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let layer = LiveAvatarLayer(load: { _ in nil })
+        let layer = LiveAvatarLayer()
         let routes = [try route("a")]
         let now = Date()
         let person = LivePerson(id: "p", author: .init(id: "p", name: "队友"), area: "附近",
-                                coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                                coordinate: .init(latitude: 31, longitude: 117),
                                 sampledAt: now, expiresAt: now.addingTimeInterval(90))
         func model(_ tracks: Bool) -> HikingLiveMapSurface {
             HikingLiveMapSurface(layer: layer, people: [person], destination: nil, routes: routes,
@@ -314,7 +307,7 @@ extension HomeLiveMapTests {
         """)
         let detail = try await LiveRouteDetail.prepare(full, for: routes[0])
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let layer = LiveAvatarLayer(load: { _ in nil })
+        let layer = LiveAvatarLayer()
         let home = HomeMapBrowse(groups: [], focus: "place", mode: .live, satellite: false, location: nil,
                                  reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
         func model(_ id: String?, _ detail: LiveRouteDetail? = nil) -> HikingLiveMapSurface {
@@ -493,7 +486,7 @@ extension HomeLiveMapTests {
                       try route("c", coordinates: "[[[117.06,31],[117.07,31.01]]]")]
         let group = HomeExploreGroup(place: place, routes: routes)
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let layer = LiveAvatarLayer(load: { _ in nil })
+        let layer = LiveAvatarLayer()
         var selection: String?
         func model() -> HikingLiveMapSurface {
             let preview = HomeBrowsePreview(groups: [group], selection: selection, layer: .mixed)

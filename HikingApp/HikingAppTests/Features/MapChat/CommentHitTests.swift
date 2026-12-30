@@ -21,9 +21,9 @@ nonisolated final class CommentHitTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         let comments = UIView()
         let input = UIView()
-        let layer = LiveAvatarLayer(load: { _ in nil })
+        let layer = LiveAvatarLayer()
         let person = LivePerson(id: "p", author: .init(id: "p", name: "徒步者"), area: "附近",
-                                coordinate: .init(latitude: 31, longitude: 117), avatarRevision: "",
+                                coordinate: .init(latitude: 31, longitude: 117),
                                 sampledAt: .now, expiresAt: Date().addingTimeInterval(90))
         let browse = HomeMapBrowse(groups: [], focus: "fixture", mode: .live, satellite: false, location: nil,
                                    reset: 0, select: { _ in }, choose: { _ in }, updateArea: { _ in }, closePreview: {})
@@ -151,8 +151,9 @@ nonisolated final class CommentHitTests: XCTestCase {
             live.expandedComments = expanded
             try await Task.sleep(for: .milliseconds(300))
             XCTAssertFalse(touchesMap(28, 22))
-            XCTAssertEqual(touchesMap(40, 130), !expanded)
-            XCTAssertTrue(touchesMap(map.bounds.width - 30, 130))
+            XCTAssertEqual(touchesMap(40, 64), !expanded)
+            XCTAssertTrue(touchesMap(40, 90), "The map below the two-line feed stays interactive")
+            XCTAssertTrue(touchesMap(map.bounds.width - 30, 64))
         }
         live.commentsEnabled = false
         try await Task.sleep(for: .milliseconds(200))

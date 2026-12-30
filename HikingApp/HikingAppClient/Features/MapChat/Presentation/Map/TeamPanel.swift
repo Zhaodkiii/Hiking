@@ -2,7 +2,7 @@ import CoreLocation
 import SwiftUI
 
 enum TeamPanel: String, Identifiable {
-    case join, details, invite, route, create, edit, chat, sharing, manage, nearby
+    case join, details, invite, route, create, edit, chat, sharing, manage
     var id: String { rawValue }
 }
 
@@ -35,7 +35,6 @@ struct TeamPanelView: View {
         case .details: live == nil ? .large : .height(400)
         case .sharing: .height(404)
         case .route: .height(532)
-        case .nearby: .medium
         case .invite: .fraction(0.74)
         case .manage, .create, .edit, .chat: .large
         }
@@ -76,14 +75,6 @@ struct TeamPanelView: View {
                 TeamEntranceView(session: team, enter: enter, prefilledCode: rootOverride == nil ? prefilledCode : nil,
                                  create: { path.append(.create) }, completed: entered,
                                  recordingMode: recordingMode, live: live)
-            } else if destination == .nearby, let live {
-                ScrollView {
-                    VStack(spacing: 24) {
-                        ForEach(live.nearbySelection) { item in
-                            NearbyTeamCard(enterTeam: enter, completed: entered, team: item, live: live)
-                        }
-                    }.padding()
-                }.navigationTitle(L10n.ui("附近队伍"))
             } else if destination == .create {
                 HikingPlanEditorView(api: runtime.destinationAPI) { item in
                     entering = true
@@ -113,7 +104,7 @@ struct TeamPanelView: View {
                     if let live { RecordingTeamHome(live: live, value: value) { path.append($0) } }
                 case .details, .manage, .sharing:
                     TeamDetailsView(session: team, value: value, recordingMode: recordingMode,
-                                    live: live, sharingOnly: destination == .sharing, push: { path.append($0) }) { id in
+                                    sharingOnly: destination == .sharing, push: { path.append($0) }) { id in
                         focus(id)
                         dismiss()
                     }
@@ -121,7 +112,7 @@ struct TeamPanelView: View {
                     HikingPlanDetailView(api: runtime.destinationAPI, planID: value.id,
                                          onStart: planning.start, onSignIn: planning.signIn)
                 case .chat: HikingChatConversation(roomID: value.roomId)
-                case .join, .create, .nearby: EmptyView()
+                case .join, .create: EmptyView()
                 }
             } else {
                 ContentUnavailableView(L10n.ui("队伍已失效"), systemImage: "person.2.slash", description: Text(L10n.ui("个人记录和跟线将继续。")))
@@ -141,7 +132,6 @@ struct TeamDetailsView: View {
     let session: TrailTeamSession
     let value: PlanLiveSnapshot
     let recordingMode: Bool
-    var live: RecordingLiveSession? = nil
     var sharingOnly = false
     @State private var confirmVisibility = false
     let push: (TeamPanel) -> Void
@@ -286,18 +276,11 @@ struct TeamDetailsView: View {
                 if value.isLeader {
                     Divider()
                     mapVisibility.padding(.vertical, 15)
-                } else if value.mapEnabled == true {
-                    Text(L10n.ui("队长断网超过 30 分钟后，正在共享的队员大致位置可能用于队伍标记。"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let live {
-                    Divider()
-                    TeamDiscoveryToggle(live: live).padding(.vertical, 15)
                 }
                 if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 if session.offline { Label(L10n.ui("网络中断，轨迹仍在记录"), systemImage: "wifi.slash").font(.footnote) }
                 DisclosureGroup(L10n.ui("共享规则")) {
-                    Text(L10n.ui("系统允许时锁屏继续共享。对外展示仅显示队长昵称和大致位置（约 278 米网格），附近的人可申请加入。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。主动关闭共享会停止展示。"))
+                    Text(L10n.ui("队内位置仅队友可见。开启队伍展示后，其他人可在主动共享现场位置的成员资料中查看队伍并申请加入。"))
                         .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
                 }.font(.subheadline).padding(.vertical, 14)
             }.padding(.horizontal, 22)
@@ -308,18 +291,18 @@ struct TeamDetailsView: View {
             Button(L10n.ui("允许展示")) { setVisibility(true) }
             Button(L10n.ui("取消"), role: .cancel) {}
         } message: {
-            Text(L10n.ui("将显示队长昵称和大致位置（约 278 米网格），允许附近的人申请入队。断网时保留最后位置，30 分钟后可改用正在共享位置的队员。"))
+            Text(L10n.ui("已共享现场位置的成员卡片将显示队名、身份和人数。其他人可以申请入队。"))
         }
     }
 
     private var mapVisibility: some View {
         let enabled = value.mapEnabled ?? (value.mapVisible == true)
         let hint = enabled ? (value.mapVisible == true ? L10n.ui("附近的人可申请入队") : L10n.ui("位置暂未更新，恢复后重新展示"))
-            : !session.sharing ? L10n.ui("需先开启队内共享") : !session.mapLocationReady ? L10n.ui("等待位置上传后即可展示") : L10n.ui("显示队长昵称和大致位置，可申请入队")
+            : !session.sharing ? L10n.ui("需先开启队内共享") : !session.mapLocationReady ? L10n.ui("等待位置上传后即可展示") : L10n.ui("在现场成员卡片中显示队伍")
         return Toggle(isOn: Binding(get: { enabled }, set: { visible in
             if visible { confirmVisibility = true } else { setVisibility(false) }
         })) {
-            PlaceLabel(L10n.ui("让附近的人看到本队"), icon: "antenna.radiowaves.left.and.right", hint: hint)
+            PlaceLabel(L10n.ui("在成员卡片中显示队伍"), icon: "antenna.radiowaves.left.and.right", hint: hint)
         }
         .disabled(busy || (!enabled && (!session.mapLocationReady || session.offline)))
         .accessibilityIdentifier("team.mapVisible")

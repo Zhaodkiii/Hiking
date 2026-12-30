@@ -66,7 +66,7 @@ struct RecordingTeamHost: ViewModifier {
                     live.team.stopSharing()
                 }
             }
-            .modifier(NearbyTeamHost(live: live))
+            .modifier(RecordingPeopleHost(live: live))
             .confirmationDialog(L10n.ui("取消发图并切换？"), isPresented: Binding(
                 get: { live.pendingChannel != nil },
                 set: { if !$0 { live.pendingChannel = nil } }

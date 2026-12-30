@@ -7,15 +7,6 @@ import Observation
 final class RecordingLiveSession {
     let session = ConversationSession()
     let team = TrailTeamSession()
-    // Used for coarse discovery only. Never pass the viewport to the track or sharing APIs.
-    @ObservationIgnored var discoveryCenter: CLLocationCoordinate2D?
-    private(set) var nearbySelection: [NearbyTeam] = []
-    func openNearbyTeams(_ teams: [NearbyTeam]) {
-        guard !presenting, !teams.isEmpty else { return }
-        guard checkTeamSwitch() else { return }
-        nearbySelection = teams
-        present(.team(.nearby))
-    }
     func checkTeamSwitch() -> Bool {
         if hasUnsentPhoto {
             notice = L10n.ui("请先处理当前照片，再从队伍列表进入。")
@@ -23,8 +14,6 @@ final class RecordingLiveSession {
         }
         return true
     }
-    var showNearby = true
-    var discoverTeams: Bool { showNearby && !explicitlyOff }
     private(set) var sheetPresentation: RecordingSheetPresentation?
     var sheet: RecordingSheet? { sheetPresentation?.sheet }
     var teamSheetPresented: Bool {
@@ -97,7 +86,7 @@ final class RecordingLiveSession {
     }
 
     func resetSheetPresentation() {
-        if teamSheetPresented { previewInvite = nil; nearbySelection = [] }
+        if teamSheetPresented { previewInvite = nil }
         sheetPresentation = nil
     }
 
@@ -287,6 +276,8 @@ final class RecordingLiveSession {
     }
 
     func closeMapInteraction() {
+        discoveryFix = nil
+        clearNearbyPeople()
         mapEntry = nil
         discardPhoto()
         team.stopSharing()
@@ -297,7 +288,6 @@ final class RecordingLiveSession {
         if case .place? = sheet { dismissSheet() }
         pendingChannel = nil
         clearRoom()
-        nearbySelection = []
     }
 
     func removeTeamChannel() {
@@ -307,7 +297,6 @@ final class RecordingLiveSession {
 
     func endSession() {
         skippedPlace = false
-        discoveryCenter = nil
         closeMapInteraction()
         pendingInvite = nil
         previewInvite = nil
@@ -320,7 +309,7 @@ final class RecordingLiveSession {
         runtime = nil
     }
 
-    let selection = LiveAvatarLayer(load: { _ in nil })
+    let selection = LiveAvatarLayer()
     private(set) var roomID: String?
     private(set) var title = ""
     private(set) var entering = false
@@ -394,10 +383,83 @@ final class RecordingLiveSession {
         return sharing.visible(peers: peers, showPeers: true, now: now)
     }
 
-    var people: [LivePerson] { team.mapPeople + placePeople }
+    private struct NearbyPage: Decodable {
+        struct Item: Decodable { let roomId: String; let avatar: ChatAvatar }
+        let items: [Item]
+        let serverTime: String
+    }
+    private(set) var discoveryFix: CLLocation?
+    private var nearbyPeople: [LivePerson] = []
+    private var peopleQuery: RecordingPeopleQuery?
+    private var peopleGeneration = UUID()
+    private var nearbyOffset: TimeInterval = 0
+
+    func clearNearbyPeople() {
+        peopleGeneration = UUID()
+        peopleQuery = nil
+        nearbyPeople = []
+    }
+
+    func updateDiscoveryFix(_ location: CLLocation?) {
+        let fix = RecordingPeopleQuery.validFix(location)
+        if discoveryFix !== fix { discoveryFix = fix }
+        let current = Date().addingTimeInterval(nearbyOffset)
+        if nearbyPeople.contains(where: { $0.expiresAt <= current }) {
+            nearbyPeople.removeAll { $0.expiresAt <= current }
+        }
+        if showingPeople { refreshSelection() }
+    }
+
+    func loadNearbyPeople(_ query: RecordingPeopleQuery, runtime: ChatRuntime) async {
+        guard !explicitlyOff, let account = runtime.destinationAPI.accountID,
+              query == RecordingPeopleQuery(fix: discoveryFix) else { return }
+        let key = UUID()
+        peopleGeneration = key
+        do {
+            let page: NearbyPage = try await runtime.api.get("avatar-shares/nearby/", query: query.parameters)
+            guard !Task.isCancelled, key == peopleGeneration, account == runtime.destinationAPI.accountID else { return }
+            nearbyOffset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
+            nearbyPeople = try page.items.map {
+                var person = try LivePerson(avatar: $0.avatar)
+                person.sourceRoomID = $0.roomId
+                return person
+            }
+            peopleQuery = query
+        } catch {
+            if !Task.isCancelled, key == peopleGeneration { clearNearbyPeople() }
+        }
+    }
+
+    var recordingPlacePeople: [LivePerson] {
+        guard let fix = RecordingPeopleQuery.validFix(discoveryFix), !explicitlyOff else { return [] }
+        return placePeople.filter { RecordingPeopleQuery.contains($0.coordinate, from: fix) }
+    }
+
+    var people: [LivePerson] {
+        guard !explicitlyOff, let fix = RecordingPeopleQuery.validFix(discoveryFix) else { return [] }
+        var result = recordingPlacePeople
+        if peopleQuery == RecordingPeopleQuery(fix: fix) {
+            // The current place already has a real-time feed. Never replace newer positions
+            // with a polling snapshot or show the same session twice.
+            var seen = Set(result.map(\.id))
+            let current = Date().addingTimeInterval(nearbyOffset)
+            for person in nearbyPeople where person.sourceRoomID != roomID &&
+                person.expiresAt > current && RecordingPeopleQuery.contains(person.coordinate, from: fix) &&
+                seen.insert(person.id).inserted {
+                result.append(person)
+            }
+        }
+        // A public share and a private teammate share use different session IDs.
+        // Only the server can link their room-scoped author IDs for fellow members.
+        let publicMembers = Set(result.compactMap { $0.team?.memberId })
+        result += team.mapPeople.filter {
+            !publicMembers.contains($0.author.id) && RecordingPeopleQuery.contains($0.coordinate, from: fix)
+        }
+        return result
+    }
 
     func showPlacePeople() {
-        let members = placePeople
+        let members = recordingPlacePeople
         guard !members.isEmpty else { return }
         selection.show(members)
         showingPeople = true
@@ -498,26 +560,12 @@ final class RecordingLiveSession {
         showingPeople = false
     }
 
-    func showPeople(_ members: [LivePerson]) {
-        let ids = Set(members.map(\.id))
-        let visible = people.filter { ids.contains($0.id) }
-        guard !visible.isEmpty else { return }
-        let teammates = visible.filter { person in team.positions.contains { $0.id == person.id } }
-        if !teammates.isEmpty {
-            if let first = teammates.first, teammates.count == 1 { focus(first.author.id) }
-            present(.team(.details))
-            return
-        }
-        selection.show(visible)
-        showingPeople = true
-    }
-
     private func refreshSelection() {
         guard showingPeople else { return }
         let ids = Set(selection.selection.map(\.id))
-        let visible = placePeople.filter { ids.contains($0.id) }
+        let visible = people.filter { ids.contains($0.id) }
         if visible.isEmpty { selection.dismiss(); showingPeople = false }
-        else { selection.show(visible) }
+        else if visible.count != ids.count { selection.show(visible) }
     }
 
     func monitor(onPositions: (([LivePerson], Date) -> Void)? = nil) async {
@@ -531,7 +579,11 @@ final class RecordingLiveSession {
                 guard generation == key, runtime.activeRoom?.id == room.id else { return }
                 do {
                     offset = try ChatWire.date(page.serverTime).timeIntervalSinceNow
-                    peers = try page.items.map { try LivePerson(avatar: $0) }
+                    peers = try page.items.map { row in
+                        var person = try LivePerson(avatar: row)
+                        person.sourceRoomID = room.id
+                        return person
+                    }
                     onPositions?(peers, locationTime)
                     connectionDelayed = false
                 } catch { connectionDelayed = true }

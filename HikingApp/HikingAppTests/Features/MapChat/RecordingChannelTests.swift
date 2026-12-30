@@ -98,25 +98,6 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertFalse(live.explicitlyOff)
     }
 
-    @MainActor func testNearbyTeamsUseRecordingSheetAndClearSelectionOnDismiss() {
-        let live = RecordingLiveSession()
-        let candidate = NearbyTeam(planId: "lake", title: "环湖", leaderName: "队长", count: 2,
-                                   maxPeople: 6, routeTitle: nil, lat: 31.8, lon: 117.2,
-                                   sampledAt: Date().ISO8601Format(),
-                                   expiresAt: Date().addingTimeInterval(60).ISO8601Format(),
-                                   pending: false, locationSource: nil)
-        live.openNearbyTeams([candidate])
-        live.attachSheet(to: .drawer)
-        XCTAssertEqual(live.nearbySelection, [candidate])
-        XCTAssertFalse(live.coversRecordingDrawer)
-        live.openPlaceSheet()
-        XCTAssertEqual(live.sheet?.id, RecordingSheet.team(.nearby).id)
-        live.dismissTeamSheet()
-        XCTAssertNil(live.sheetDidDismiss(from: .map))
-        XCTAssertNotNil(live.sheetDidDismiss(from: .drawer))
-        XCTAssertTrue(live.nearbySelection.isEmpty)
-    }
-
     @MainActor func testRecordingSheetKeepsItsHostUntilDismissed() {
         let live = RecordingLiveSession()
         live.previewInvite = "123456"
@@ -506,13 +487,10 @@ nonisolated final class RecordingChannelTests: XCTestCase {
             await cache.store(data, for: key, generation: await cache.generation(for: key))
         }
         let chat = ChatRuntime(api: api, store: try ChatStore(directory: nil))
-        let browse = TrailTeamSession()
-        browse.bind(chat, recording: false)
-        await browse.updateNearby(nil, mapCenter: .init(latitude: 27.45, longitude: 114.14))
-        XCTAssertTrue(browse.nearby.contains { $0.id == fixture.nearby_plan })
-        XCTAssertNil(browse.team)
-        XCTAssertFalse(browse.sharing)
-        browse.close()
+        let placePage: ChatAvatars = try await chat.api.get("rooms/\(fixture.place)/avatar-shares/")
+        let guideAvatar = try XCTUnwrap(placePage.items.first { $0.team?.planId == fixture.nearby_plan })
+        XCTAssertEqual(guideAvatar.team?.role, "leader")
+        XCTAssertNil(chat.activeRoom)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let manager = FixSource()
@@ -528,10 +506,10 @@ nonisolated final class RecordingChannelTests: XCTestCase {
             .environmentObject(record).environment(chat).environment(\.destinationAPI, api))
         window.makeKeyAndVisible()
         defer { live.endSession(); chat.stop(); window.isHidden = true; window.rootViewController = nil }
-        var weakFix = true
+        var accuracy = 300.0
         func fix() {
             let loc = CLLocation(coordinate: .init(latitude: 27.450, longitude: 114.140), altitude: 1327,
-                                 horizontalAccuracy: weakFix ? 300 : 6, verticalAccuracy: 5, timestamp: .now)
+                                 horizontalAccuracy: accuracy, verticalAccuracy: 5, timestamp: .now)
             record.locationManager(manager, didUpdateLocations: [loc])
         }
         func snap(_ name: String, _ delay: Int = 2100) async throws {
@@ -552,21 +530,35 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         XCTAssertEqual(live.roomID, fixture.room)
         XCTAssertTrue(live.activeTeam)
         XCTAssertNil(record.reliableRecordingFix(at: .now))
-        XCTAssertTrue(live.team.nearbyStatus.contains((L10n.usesChinese ? "地图中心" : "Map Center")))
+        XCTAssertFalse(nearbyMap.annotations.contains { $0 is LivePersonPin })
+        XCTAssertTrue(live.people.isEmpty)
+        // Enough for nearby discovery, still insufficient for automatic room entry.
+        accuracy = 70
+        fix()
+        for _ in 0..<60 where !live.people.contains(where: { $0.id == guideAvatar.id }) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(400))
         XCTAssertFalse(live.team.sharing)
-        let publicTeam = try XCTUnwrap(live.team.nearby.first { $0.id == fixture.nearby_plan })
-        let marker = try XCTUnwrap(nearbyMap.annotations.compactMap { $0 as? NearbyTeamPin }.first)
-        XCTAssertTrue(marker.teams.contains(publicTeam))
-        let markerView = try XCTUnwrap(nearbyMap.view(for: marker))
+        let publicTeam = try XCTUnwrap(live.people.first { $0.id == guideAvatar.id }?.team)
+        let marker = try XCTUnwrap(nearbyMap.annotations.compactMap { $0 as? LivePersonPin }.first { $0.id == guideAvatar.id })
+        XCTAssertEqual(publicTeam.id, fixture.nearby_plan)
         try await snap("discovery", 900)
+        // Teammates and public people share a single cluster at overview scale.
+        // Zoom to the person before selecting the individual annotation.
+        nearbyMap.setRegion(MKCoordinateRegion(center: marker.coordinate,
+                            latitudinalMeters: 650, longitudinalMeters: 650), animated: false)
+        try await snap("individual", 900)
+        let markerView = try XCTUnwrap(nearbyMap.view(for: marker) as? LiveAvatarView)
         XCTAssertTrue(nearbyMap.bounds.contains(nearbyMap.convert(marker.coordinate, toPointTo: nearbyMap)))
         XCTAssertFalse(markerView.isHidden)
         nearbyMap.delegate?.mapView?(nearbyMap, didSelect: markerView)
         try await snap("nearby")
         XCTAssertNil(record.reliableRecordingFix(at: .now))
-        XCTAssertTrue(live.nearbySelection.contains { $0.id == publicTeam.id })
-        XCTAssertEqual(live.sheet?.id, RecordingSheet.team(.nearby).id)
-        live.dismissTeamSheet()
+        XCTAssertTrue(live.showingPeople)
+        XCTAssertEqual(live.selection.selection.first?.team, publicTeam)
+        XCTAssertNil(live.sheet)
+        live.selection.dismiss()
         try await Task.sleep(for: .milliseconds(550))
         let applied = try await live.team.joinFromMap(planID: publicTeam.id, action: "apply")
         XCTAssertEqual(applied.status, "pending")
@@ -585,7 +577,7 @@ nonisolated final class RecordingChannelTests: XCTestCase {
         try await leader.act("approve", targetId: XCTUnwrap(leader.team?.requests.first?.id))
         let approved = try await live.team.joinFromMap(planID: publicTeam.id, action: "status")
         XCTAssertEqual(approved.status, "member")
-        weakFix = false
+        accuracy = 6
         XCTAssertFalse(live.team.sharing)
         leader.close()
         guide.stop()

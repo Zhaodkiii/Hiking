@@ -115,6 +115,8 @@ struct ChatStoragePanel: View {
 /// Resolve the scoped identity inside the pushed destination. No contact data sheet.
 struct ChatProfilePage: View {
     var room: ChatRoom?
+    var sourceRoomID: String?
+    private var authorRoomID: String? { sourceRoomID ?? room?.id }
     var author: ChatAuthor?
     var contactID: String?
     var selectRoute: ((HikingPublishedRoute) -> Void)?
@@ -165,7 +167,7 @@ struct ChatProfilePage: View {
             if let target, target.actions.contains("deny") || target.actions.contains("block") {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu(L10n.ui("更多"), systemImage: "ellipsis") {
-                        if target.actions.contains("block"), room != nil {
+                        if target.actions.contains("block"), authorRoomID != nil {
                             Button(L10n.ui("屏蔽此人的消息"), role: .destructive) { confirm = "block" }
                         }
                         if target.actions.contains("deny") {
@@ -190,8 +192,8 @@ struct ChatProfilePage: View {
     private func resolve() async {
         do {
             let card: ChatCard
-            if let room, let author {
-                card = try await runtime.api.get("rooms/\(room.id)/authors/\(author.id)/card/")
+            if let authorRoomID, let author {
+                card = try await runtime.api.get("rooms/\(authorRoomID)/authors/\(author.id)/card/")
                 if let resolved = card.author, resolved.id != author.id { throw ChatFailure.stale }
             } else if let contactID {
                 card = try await runtime.api.get("contacts/\(contactID)/profile/")
@@ -232,9 +234,9 @@ struct ChatProfilePage: View {
                     if let room { runtime.removeImage(in: room.id) }
                     direct = result
                 } else {
-                    if action == "block", let room, let author {
+                    if action == "block", let authorRoomID, let author {
                         let _: ChatRelation = try await runtime.api.post("me/blocks/",
-                            body: ChatCreateBlocksBody(roomId: room.id, publicAuthorId: author.id))
+                            body: ChatCreateBlocksBody(roomId: authorRoomID, publicAuthorId: author.id))
                     } else if action == "deny" {
                         let _: ChatRelation = try await runtime.api.post("me/denies/",
                             body: ChatCreateDeniesBody(contactId: target.contactId, contactToken: token))

@@ -2,7 +2,7 @@ import MapKit
 import SwiftUI
 
 extension EnvironmentValues {
-    @Entry var openOutingChat: ((ChatRoom, OutingPerson) -> Void)? = nil
+    @Entry var openOutingChat: ((ChatRoom, OutingPerson?) -> Void)? = nil
 }
 
 struct HikingLiveMapCanvas: View {
@@ -21,7 +21,7 @@ struct HikingLiveMapCanvas: View {
     var hasRoom = false
     var home: HomeMapBrowse
     var comments: AnyView?
-    var discovery: RecordingLiveSession?
+    var live: RecordingLiveSession?
     var focusTarget: HikingMapSearchTarget?
     var teamChannel = false
 
@@ -56,9 +56,6 @@ struct HikingLiveMapCanvas: View {
                              selectedID: $selectedID, showTracks: showTracks,
                              mode: mode, location: location, recenter: recenter, reduceMotion: reduceMotion, home: home,
                              detail: detail, boundaryAPI: runtime.destinationAPI,
-                             nearbyTeams: discovery?.discoverTeams == true ? discovery?.team.nearby ?? [] : [],
-                             onNearby: discovery?.openNearbyTeams,
-                             onDiscoveryCenter: { [weak discovery] in discovery?.discoveryCenter = $0 },
                              focusTarget: focusTarget)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
@@ -87,8 +84,8 @@ struct HikingLiveMapCanvas: View {
             .sheet(isPresented: $showLayers) { layerSheet }
             .sheet(isPresented: $locationError) { locationSheet }
             .overlay(alignment: .bottom) {
-                if !teamChannel {
-                    HikingLivePeoplePanel(layer: layer, profile: { onProfile($0.author) },
+                if !teamChannel, let live {
+                    HikingLivePeoplePanel(layer: layer, live: live, profile: { onProfile($0.author) },
                                           onDirect: { openChat?($0, $1) })
                 }
             }
@@ -117,7 +114,8 @@ struct HikingLiveMapCanvas: View {
                         .font(.caption.bold()).buttonStyle(.glass)
                         .accessibilityIdentifier("live.retryTrack")
                 }
-                comments
+                comments.opacity(layer.selection.isEmpty ? 1 : 0)
+                    .allowsHitTesting(layer.selection.isEmpty).accessibilityHidden(!layer.selection.isEmpty)
             }
             Spacer(minLength: 4)
             VStack(spacing: 12) {
@@ -190,12 +188,11 @@ struct HikingLiveMapCanvas: View {
                     }
                     if hasRoom {
                         VStack(spacing: 10) {
-                            Toggle(L10n.ui("现场头像"), systemImage: "person.2", isOn: $showPeople)
+                            Toggle(L10n.ui("现场人员"), systemImage: "person.2", isOn: $showPeople)
                             Divider()
                             Toggle(L10n.ui("显示弹幕"), systemImage: "text.bubble", isOn: $showDanmaku)
                         }.padding().background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 18))
                     }
-                    if let discovery { TeamDiscoveryToggle(live: discovery) }
                     Button(L10n.ui("完成")) { showLayers = false }.buttonStyle(OutingButton())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             }

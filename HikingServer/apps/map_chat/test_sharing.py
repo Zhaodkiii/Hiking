@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from hiking_plans.models import Participant, Plan
 from hiking_routes.models import Destination, DestinationBoundary
 
-from .models import Receipt, Room
+from .models import Block, Receipt, Room
 from .sharing import CACHE
 from .urls import route, spec, validate
 
@@ -181,6 +181,32 @@ class SharingTests(TestCase):
                                generation=lease["generation"], **dict(self.exact(), sampled_at=sample.isoformat()))
             self.assertEqual(result["lease_until"], lease["lease_until"])
             self.assertEqual(result["expires_at"], lease["lease_until"])
+
+    def test_nearby_avatars_obey_radius_room_and_viewer_permissions(self):
+        path = self.root + "avatar-shares/nearby/"
+        center = dict(lat=30, lon=110)
+        lease = self.start()
+        target = self.path + lease["session_id"] + "/"
+        avatar = self.call("put", target, generation=lease["generation"], seq="1", **self.exact())["own_avatar"]
+        self.assertEqual(self.call("get", path, **center)["items"], [])
+        self.client.force_authenticate(self.b)
+        self.call("get", path, status=400, lat=30)
+        self.assertEqual(self.call("get", path, lat=30.1, lon=110)["items"], [])
+        # Just over 5 km from the rounded center, potentially within 5 km of the fix.
+        self.assertFalse(self.call("get", path, lat=30.05, lon=110)["items"])
+        self.assertTrue(self.call("get", path, lat=30.05, lon=110, rounded="true")["items"])
+        self.assertEqual(self.call("get", path, **center)["items"],
+                         [dict(room_id=str(self.room.uuid), avatar=avatar)])
+        block = Block.objects.create(actor=self.b, target=self.a)
+        self.assertFalse(self.call("get", path, **center)["items"])
+        block.delete()
+        Room.objects.filter(pk=self.room.pk).update(avatar_enabled=False)
+        self.assertFalse(self.call("get", path, **center)["items"])
+        Room.objects.filter(pk=self.room.pk).update(avatar_enabled=True)
+        self.client.force_authenticate(self.a)
+        self.call("delete", target)
+        self.client.force_authenticate(self.b)
+        self.assertFalse(self.call("get", path, **center)["items"])
 
     def test_two_public_avatars_and_stop_independent_of_anonymous_counts(self):
         def publish():

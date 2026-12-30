@@ -185,21 +185,34 @@ private struct RecordingLiveHost: ViewModifier {
     @EnvironmentObject private var recording: HikingRecordingSession
     @Environment(\.scenePhase) private var scene
 
+    @State private var profileRoomID: String?
+
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .bottom) {
                 if live.showingPeople {
-                    HikingLivePeoplePanel(layer: live.selection, profile: { live.member = $0.author },
+                    HikingLivePeoplePanel(layer: live.selection, live: live, profile: { person in
+                        profileRoomID = person.sourceRoomID
+                        live.member = person.author
+                    },
                                           onDirect: { room, target in
                         live.sharing.stop()
                         directTarget = target
                         live.privateRoom = room
                     })
-                    .onReceive(live.selection.$selection) { if $0.isEmpty { live.showingPeople = false } }
                 }
             }
+            .onReceive(live.selection.$selection) { people in
+                if live.showingPeople == people.isEmpty { live.showingPeople = !people.isEmpty }
+            }
+            .onChange(of: live.member) { if live.member == nil { profileRoomID = nil } }
             .navigationDestination(item: $live.member) { author in
-                if let room = live.room {
+                if let profileRoomID {
+                    ChatProfilePage(sourceRoomID: profileRoomID, author: author, onBlocked: {
+                        live.clearNearbyPeople()
+                        live.selection.dismiss()
+                    })
+                } else if let room = live.room {
                     ChatProfilePage(room: room, author: author, onBlocked: { live.leave() })
                 }
             }

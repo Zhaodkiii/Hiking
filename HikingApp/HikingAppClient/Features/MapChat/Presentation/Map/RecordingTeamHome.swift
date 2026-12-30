@@ -1,19 +1,5 @@
 import SwiftUI
 
-struct TeamDiscoveryToggle: View {
-    let live: RecordingLiveSession
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { live.discoverTeams }, set: { enabled in
-            live.showNearby = enabled
-            if enabled { live.explicitlyOff = false }
-        })) {
-            PlaceLabel(L10n.ui("在地图上看附近队伍"), icon: "map", hint: L10n.ui("只影响你的地图，不会公开本队"))
-        }
-        .accessibilityIdentifier("recording.channel.nearbyTeams")
-    }
-}
-
 extension PlanLiveSnapshot {
     var departureLabel: String {
         let date = day.map { raw in OutingClock.wire.date(from: raw).map { OutingClock.display("MMMd").string(from: $0) } ?? raw }
@@ -130,7 +116,7 @@ extension View {
             Button(L10n.ui("关闭全部互动"), role: .destructive) { live.disableInteraction() }
             Button(L10n.ui("取消"), role: .cancel) {}
         } message: {
-            Text((live.hasUnsentPhoto ? L10n.ui("将放弃未发送的图片。") : "") + L10n.ui("停止现场和队内位置共享，隐藏附近队伍及弹幕。徒步记录和跟线继续。"))
+            Text((live.hasUnsentPhoto ? L10n.ui("将放弃未发送的图片。") : "") + L10n.ui("停止现场和队内位置共享，隐藏附近人员及弹幕。徒步记录和跟线继续。"))
         }
     }
 }
